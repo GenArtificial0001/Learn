@@ -5,6 +5,7 @@ Web didáctica y **auto actualizable** para aprender Inteligencia Artificial en 
 - **Temario** de 109 lecciones basado en los programas de UC Berkeley (CS188), Stanford (CS229 y CS224N), MIT (6.S191), la Universidad de Tokio y Tsinghua, con la Licenciatura en IA de la UTN (Plan 2026) como referencia local.
 - **Lecciones** cortas con diagramas, gráficos, fórmulas, interactivos, glosario español-inglés y cuestionario.
 - **Novedades** de IA explicadas, siempre con enlace a la fuente original.
+- **Diccionario de IA**: cada concepto técnico que aparece en lecciones y novedades se puede tocar y abre una ventana con su explicación y un gráfico, diagrama o interactivo, sin salir de la página.
 - **Progreso**: cómo crece la web y cuánto estudiaste vos (guardado en tu navegador).
 - Se actualiza **todos los días a las 6, 12 y 17 hs** (hora de Argentina).
 
@@ -15,11 +16,12 @@ Es una web estática (HTML, CSS y JavaScript sin servidor), pensada para GitHub 
 ```
 index.html               la página (una sola, con rutas #/…)
 assets/css/style.css     estilos (modo claro y oscuro)
-assets/js/app.js         vistas: inicio, temario, lección, novedades, progreso, glosario
+assets/js/app.js         vistas: inicio, temario, lección, novedades, progreso, diccionario
 assets/js/widgets.js     interactivos de las lecciones
 data/temario.json        temario completo por bloques y módulos
 data/lecciones/*.json    una lección por archivo + indice.json
 data/noticias.json       novedades
+data/diccionario.json    diccionario de conceptos (se marcan solos en el texto)
 data/progreso.json       próximo paso y registro de actualizaciones
 tools/validar.py         valida los datos antes de subir
 UPDATE.md                cómo agregar una actualización

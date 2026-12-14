@@ -10,7 +10,7 @@ import sys
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(RAIZ, "data")
-WIDGETS = {"mundo-aspiradora", "busqueda-grilla", "crecimiento-arbol", "router-moe"}
+WIDGETS = {"mundo-aspiradora", "busqueda-grilla", "crecimiento-arbol", "router-moe", "ajustar-parametros"}
 TIPOS = {"texto", "idea", "analogia", "diagrama", "grafico", "formula", "codigo", "tabla", "interactivo"}
 errores, avisos = [], []
 
@@ -25,6 +25,62 @@ def cargar(rel):
         return None
 
 
+def validar_bloque(donde, b):
+    if b.get("tipo") not in TIPOS:
+        errores.append(f"{donde}: bloque con tipo desconocido {b.get('tipo')}")
+    if b.get("tipo") == "interactivo" and b.get("widget") not in WIDGETS:
+        errores.append(f"{donde}: widget desconocido {b.get('widget')}")
+    if b.get("tipo") == "grafico" and "chart" not in b:
+        errores.append(f"{donde}: gráfico sin 'chart'")
+    if b.get("tipo") == "diagrama" and not b.get("mermaid"):
+        errores.append(f"{donde}: diagrama sin 'mermaid'")
+    if b.get("tipo") == "formula" and not b.get("tex"):
+        errores.append(f"{donde}: fórmula sin 'tex'")
+
+
+def validar_diccionario(publicadas, lecciones):
+    d = cargar("diccionario.json")
+    if d is None:
+        return
+    ids, variantes = set(), {}
+    for t in d.get("terminos", []):
+        i = t.get("id", "")
+        donde = f"diccionario {i or '?'}"
+        if not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", i):
+            errores.append(f"{donde}: id inválido (usá minúsculas, números y guiones)")
+        if i in ids:
+            errores.append(f"{donde}: id repetido")
+        ids.add(i)
+        for k in ("termino", "en", "categoria", "variantes", "corto", "explicacion", "visual"):
+            if not t.get(k):
+                errores.append(f"{donde}: falta '{k}'")
+        for v in [t.get("termino", "")] + t.get("variantes", []):
+            k = v.lower().strip()
+            if not k:
+                errores.append(f"{donde}: variante vacía")
+            elif k in variantes and variantes[k] != i:
+                errores.append(f"{donde}: la variante '{v}' ya es de '{variantes[k]}' (cada forma tiene que llevar a un solo término)")
+            else:
+                variantes[k] = i
+        for b in t.get("visual", []):
+            validar_bloque(donde, b)
+        if t.get("leccion") and t["leccion"] not in publicadas:
+            errores.append(f"{donde}: la lección {t['leccion']} no está publicada")
+        for a in t.get("ambito", []):
+            if a not in ("lecciones", "noticias"):
+                errores.append(f"{donde}: ámbito inválido {a}")
+    for t in d.get("terminos", []):
+        for r in t.get("relacionados", []):
+            if r not in ids:
+                errores.append(f"diccionario {t.get('id')}: relacionado '{r}' no existe")
+    for lid, L in lecciones:
+        for g in L.get("glosario", []):
+            es = g.get("es", "").lower()
+            formas = {es} | {x.strip() for x in re.split(r"\s*/\s*", es)}
+            if not formas & set(variantes):
+                avisos.append(f"{lid}: el término de glosario '{g.get('es')}' no está en el diccionario")
+
+
 def main():
     temario = cargar("temario.json")
     indice = cargar("lecciones/indice.json")
@@ -33,7 +89,7 @@ def main():
     if None in (temario, indice, noticias, progreso):
         return
     ids_temario = {l["id"] for b in temario["bloques"] for m in b["modulos"] for l in m["lecciones"]}
-    vistos, ordenes = set(), set()
+    vistos, ordenes, lecciones = set(), set(), []
     for l in indice["lecciones"]:
         i = l["id"]
         if i in vistos:
@@ -56,15 +112,9 @@ def main():
         for k in ("titulo", "bloques", "resumen", "glosario", "quiz", "fuentes"):
             if not L.get(k):
                 errores.append(f"{i}: falta '{k}'")
+        lecciones.append((i, L))
         for b in L.get("bloques", []):
-            if b.get("tipo") not in TIPOS:
-                errores.append(f"{i}: bloque con tipo desconocido {b.get('tipo')}")
-            if b.get("tipo") == "interactivo" and b.get("widget") not in WIDGETS:
-                errores.append(f"{i}: widget desconocido {b.get('widget')}")
-            if b.get("tipo") == "grafico" and "chart" not in b:
-                errores.append(f"{i}: gráfico sin 'chart'")
-            if b.get("tipo") == "diagrama" and not b.get("mermaid"):
-                errores.append(f"{i}: diagrama sin 'mermaid'")
+            validar_bloque(i, b)
         for q in L.get("quiz", []):
             if not (0 <= q.get("correcta", -1) < len(q.get("opciones", []))):
                 errores.append(f"{i}: pregunta con 'correcta' fuera de rango: {q.get('pregunta', '')[:40]}")
@@ -90,6 +140,7 @@ def main():
             errores.append(f"noticia {n.get('id')}: la URL debe ser https")
         if n.get("leccion") and n["leccion"] not in vistos:
             errores.append(f"noticia {n.get('id')}: la lección relacionada {n['leccion']} no está publicada")
+    validar_diccionario(vistos, lecciones)
     prox = progreso.get("proximo", {})
     if prox.get("temario") and prox["temario"] in vistos:
         errores.append(f"progreso: próxima lección {prox['temario']} ya está publicada")

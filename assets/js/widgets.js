@@ -255,4 +255,67 @@
     }
     el.querySelector(".k").oninput = upd; upd();
   };
+  /* ---------------- 5. Ajustar parámetros: una recta con 2 parámetros y el entrenamiento que los mueve ---------------- */
+  W["ajustar-parametros"] = function (el, p) {
+    // puntos fijos cerca de y = 2x + 1 (con un poco de ruido), para que el ejemplo sea siempre el mismo
+    const pts = p.puntos || [[0.5, 2.3], [1.5, 3.6], [2.5, 6.4], [3.5, 7.7], [4.5, 10.4], [5.5, 11.6], [6.5, 14.3], [7.5, 15.6], [8.5, 18.2], [9.5, 19.9]];
+    let w = p.w ?? 0.3, b = p.b ?? 6;
+    el.innerHTML = `
+      <canvas class="lienzo" width="560" height="300" style="width:100%;max-width:560px;height:auto;display:block;margin:0 auto;border:1px solid var(--border);border-radius:10px;background:var(--surface)"></canvas>
+      <label>Parámetro <i>w</i> (pendiente): <b class="vw"></b><input type="range" class="w" min="-1" max="4" step="0.05"></label>
+      <label>Parámetro <i>b</i> (corte): <b class="vb"></b><input type="range" class="b" min="-5" max="10" step="0.05"></label>
+      <div class="btn-row" style="margin-top:8px"><button class="btn entrenar">▶ Entrenar</button><button class="btn secondary azar">Parámetros al azar</button></div>
+      <div class="w-info">Modelo: <b class="formula-w"></b> · Error promedio: <b class="err"></b> <span class="estado-err"></span></div>`;
+    const cv = el.querySelector("canvas"), ctx = cv.getContext("2d");
+    const sw = el.querySelector(".w"), sb = el.querySelector(".b");
+    const fmt = (n) => n.toLocaleString("es-AR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const error = () => pts.reduce((a, [x, y]) => a + (w * x + b - y) ** 2, 0) / pts.length;
+    function dibujar() {
+      const cs = getComputedStyle(document.documentElement);
+      const col = (v, d) => cs.getPropertyValue(v).trim() || d;
+      const W0 = cv.width, H0 = cv.height, m = 30, X = (x) => m + (x / 10) * (W0 - 2 * m), Y = (y) => H0 - m - (y / 22) * (H0 - 2 * m);
+      ctx.clearRect(0, 0, W0, H0);
+      ctx.strokeStyle = col("--border", "#ccc"); ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(m, Y(0)); ctx.lineTo(W0 - m, Y(0)); ctx.moveTo(X(0), m / 2); ctx.lineTo(X(0), H0 - m); ctx.stroke();
+      ctx.fillStyle = col("--muted", "#888"); ctx.font = "12px system-ui, sans-serif";
+      ctx.fillText("x", W0 - m + 6, Y(0) + 4); ctx.fillText("y", X(0) - 4, m / 2 - 2);
+      // errores: una línea desde cada punto hasta la recta
+      ctx.strokeStyle = col("--danger", "#e03131"); ctx.setLineDash([3, 3]);
+      pts.forEach(([x, y]) => { ctx.beginPath(); ctx.moveTo(X(x), Y(y)); ctx.lineTo(X(x), Y(w * x + b)); ctx.stroke(); });
+      ctx.setLineDash([]);
+      ctx.strokeStyle = col("--accent", "#3b5bdb"); ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(X(0), Y(b)); ctx.lineTo(X(10), Y(w * 10 + b)); ctx.stroke();
+      ctx.fillStyle = col("--accent-2", "#0ca678");
+      pts.forEach(([x, y]) => { ctx.beginPath(); ctx.arc(X(x), Y(y), 5, 0, 2 * Math.PI); ctx.fill(); });
+    }
+    function upd() {
+      sw.value = w; sb.value = b;
+      el.querySelector(".vw").textContent = fmt(w); el.querySelector(".vb").textContent = fmt(b);
+      el.querySelector(".formula-w").textContent = `y = ${fmt(w)} · x + ${fmt(b)}`;
+      const e = error();
+      el.querySelector(".err").textContent = fmt(e);
+      el.querySelector(".estado-err").textContent = e < 0.6 ? "· ¡Muy bien ajustado!" : e < 3 ? "· Cerca" : "· Lejos: las líneas rojas son los errores";
+      dibujar();
+    }
+    let timer = null;
+    const parar = () => { if (timer) { clearInterval(timer); timer = null; el.querySelector(".entrenar").textContent = "▶ Entrenar"; } };
+    sw.oninput = () => { parar(); w = Number(sw.value); upd(); };
+    sb.oninput = () => { parar(); b = Number(sb.value); upd(); };
+    el.querySelector(".azar").onclick = () => { parar(); w = Math.round((Math.random() * 5 - 1) * 20) / 20; b = Math.round((Math.random() * 15 - 5) * 20) / 20; upd(); };
+    el.querySelector(".entrenar").onclick = (ev) => {
+      if (timer) { parar(); return; }
+      ev.target.textContent = "⏸ Pausar";
+      let pasos = 0;
+      timer = setInterval(() => {
+        if (!document.body.contains(el)) { parar(); return; }
+        // descenso por gradiente: mover cada parámetro un poquito en la dirección que baja el error
+        let gw = 0, gb = 0;
+        pts.forEach(([x, y]) => { const d = w * x + b - y; gw += (2 * d * x) / pts.length; gb += (2 * d) / pts.length; });
+        w -= 0.015 * gw; b -= 0.15 * gb; pasos++;
+        upd();
+        if (error() < 0.115 || pasos > 400) parar();
+      }, 40);
+    };
+    upd();
+  };
 })();

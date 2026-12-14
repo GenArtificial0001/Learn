@@ -1,6 +1,6 @@
 # Cómo actualizar la web (guía para la rutina de las 6, 12 y 17 hs)
 
-Esta guía la sigue la actualización automática que corre **todos los días a las 6, 12 y 17 hs (hora de Argentina, UTC-3)**. Cada corrida agrega novedades y **una** lección, marca el progreso, valida y sube los cambios. La web lee todo de `data/`, así que **una actualización solo agrega o edita archivos JSON**: no hace falta tocar HTML, CSS ni JS.
+Esta guía la sigue la actualización automática que corre **todos los días a las 6, 12 y 17 hs (hora de Argentina, UTC-3)**. Cada corrida agrega novedades y **una** lección, suma al diccionario los conceptos nuevos, marca el progreso, valida y sube los cambios. La web lee todo de `data/`, así que **una actualización solo agrega o edita archivos JSON**: no hace falta tocar HTML, CSS ni JS.
 
 Todo el contenido va en **español rioplatense** (voseo), con los términos técnicos también en inglés.
 
@@ -96,6 +96,7 @@ Interactivos disponibles (`widget` y sus `params`):
 - `busqueda-grilla`: laberinto con BFS, DFS, costo uniforme, voraz y A*. `{"algoritmos": ["bfs","dfs","ucs","voraz","astar"], "filas": 12, "columnas": 16, "muros": [[r,c],…], "pantano": [[r,c],…]}` (el pantano cuesta 5).
 - `crecimiento-arbol`: cuánto crece b^d. `{"b": 3, "d": 6}`.
 - `router-moe`: router de Mezcla de Expertos. `{"k": 2}`.
+- `ajustar-parametros`: una recta con dos parámetros (pendiente y corte) que se mueven a mano o con descenso por gradiente. `{"w": 0.3, "b": 6}` (valores iniciales, opcionales).
 
 Si una lección necesita un interactivo nuevo, se puede agregar en `assets/js/widgets.js` (`window.WIDGETS["nombre"] = function (el, params) {…}`), sumar su nombre a `WIDGETS` en `tools/validar.py` y documentarlo en esta lista. Hacelo solo si aporta de verdad; con diagramas y gráficos alcanza casi siempre.
 
@@ -116,7 +117,45 @@ Si una lección necesita un interactivo nuevo, se puede agregar en `assets/js/wi
 
 `orden` = el mayor `orden` que haya + 1. `tipo` = `temario` o `novedad`.
 
-## 3. Marcar el progreso
+## 3. Diccionario de conceptos (todas las corridas)
+
+La web tiene un **diccionario de IA** en `data/diccionario.json`. En lecciones y novedades, cada palabra que aparece en el diccionario se marca **sola** (subrayado punteado) y, al tocarla, abre una ventana con la explicación y un visual, sin salir de la página. También hay una página con todo el diccionario (`#/diccionario`).
+
+Por eso, en cada corrida:
+
+1. Revisá el texto de la lección y de las novedades que agregaste. Por cada **término técnico de IA** que no esté en el diccionario (buscalo en `variantes` de todos los términos), agregá una entrada. También todos los términos del `glosario` de la lección nueva (el validador avisa si falta alguno).
+2. Si el término ya existe pero aparece escrito de otra forma (plural, sigla, en inglés), sumá esa forma a sus `variantes`. Así se marca solo.
+3. No agregues palabras comunes que no son de IA ("modelo" solo, "datos" solo, "costo"): se marcarían en todos lados.
+
+Formato de cada término (en la lista `terminos`; el orden no importa, la web los ordena):
+
+```json
+{
+  "id": "parametros",
+  "termino": "Parámetros",
+  "en": "parameters",
+  "categoria": "Modelos",
+  "variantes": ["parámetros", "parámetro", "pesos"],
+  "corto": "Una línea que lo define en palabras simples.",
+  "explicacion": "Dos a cuatro oraciones en Markdown, para alguien que nunca lo vio. **Negritas** para las palabras clave.",
+  "analogia": "Opcional: una comparación con algo cotidiano.",
+  "visual": [ { "tipo": "diagrama", "titulo": "…", "mermaid": "flowchart LR\n  A[\"…\"] --> B[\"…\"]", "pie": "…" } ],
+  "relacionados": ["entrenamiento", "red-neuronal"],
+  "leccion": "N-001",
+  "ambito": ["lecciones"]
+}
+```
+
+- `id`: minúsculas, números y guiones, sin acentos; no se cambia nunca.
+- `variantes`: todas las formas en que aparece en el texto (singular, plural, sigla, inglés). La búsqueda no distingue mayúsculas. **Una misma forma no puede estar en dos términos** (el validador lo controla); si dos términos se pisan, usá formas más largas ("heurística admisible" en vez de "admisible").
+- `visual`: **al menos uno**, con los mismos tipos de bloque de las lecciones (`diagrama`, `grafico`, `formula`, `tabla`, `interactivo`…). Las mismas reglas de datos: reales con su fuente en `pie`, calculados, o marcados como ilustrativos.
+- `categoria`: usá una de las que ya existen (Fundamentos, Modelos, Modelos de lenguaje, Arquitecturas, Agentes, Búsqueda, Evaluación, Infraestructura, Ecosistema, Seguridad, Ciencia) o una nueva solo si hace falta.
+- `relacionados`: ids que ya existan en el diccionario.
+- `leccion` (opcional): la lección publicada que lo explica a fondo.
+- `ambito` (opcional): `["lecciones"]` o `["noticias"]` si la palabra solo es técnica en ese contexto (por ejemplo, "frontera" en búsqueda vs. "modelo de frontera" en noticias). Sin `ambito`, se marca en los dos.
+- Si cambiás algo, actualizá también `actualizado` (fecha) al principio del archivo.
+
+## 4. Marcar el progreso
 
 En `data/progreso.json`:
 
@@ -128,19 +167,19 @@ En `data/progreso.json`:
 
 El avance personal (lecciones estudiadas y cuestionarios) lo guarda la web en el navegador de quien la usa: la rutina no lo toca.
 
-## 4. Validar
+## 5. Validar
 
 ```bash
 python3 tools/validar.py
 ```
 
-Tiene que terminar en `OK: datos válidos`. Revisa que los JSON sean válidos, que no haya lecciones ni noticias repetidas, que las lecciones tengan todo lo necesario y que `progreso.json` sea coherente. Si da error, corregilo antes de seguir.
+Tiene que terminar en `OK: datos válidos`. Revisa que los JSON sean válidos, que no haya lecciones ni noticias repetidas, que las lecciones tengan todo lo necesario, que el diccionario esté completo y sin formas repetidas, y que `progreso.json` sea coherente. Si da error, corregilo antes de seguir.
 
-## 5. Subir
+## 6. Subir
 
 ```bash
 git add data/
-git commit -m "Actualización AAAA-MM-DD HH hs: L-004 y 3 novedades"
+git commit -m "Actualización AAAA-MM-DD HH hs: L-004, 3 novedades y 2 conceptos nuevos"
 git push origin main
 ```
 

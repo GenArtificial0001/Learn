@@ -54,7 +54,7 @@
   }
   const PALETA = ["#3b5bdb", "#0ca678", "#f08c00", "#e03131", "#7048e8", "#1098ad", "#d6336c", "#5c940d"];
 
-  function nuevoChart(canvas, config) {
+  function nuevoChart(canvas, config, destino = charts) {
     if (!window.Chart) { canvas.parentElement.innerHTML = '<p class="aviso">No se pudo cargar la librería de gráficos.</p>'; return; }
     const c = colores();
     Chart.defaults.color = c.text;
@@ -68,7 +68,7 @@
       if (!ds.borderColor) ds.borderColor = (cfg.type === "doughnut" || cfg.type === "pie") ? "transparent" : col;
       delete ds.color;
     });
-    charts.push(new Chart(canvas, cfg));
+    destino.push(new Chart(canvas, cfg));
   }
 
   function setMenu(r) {
@@ -91,6 +91,164 @@
     for (const b of temario.bloques) for (const m of b.modulos) for (const l of m.lecciones) if (l.id === id) return { bloque: b, modulo: m, leccion: l };
     return null;
   }
+
+  // ---------- diccionario de conceptos ----------
+  // data/diccionario.json: cada término tiene "variantes" (las formas en que aparece en el texto).
+  // Al mostrar una lección o una novedad, se buscan esas variantes y se convierten en botones que abren la ventana del término.
+  let dicc = null;
+  async function diccionario() {
+    if (dicc) return dicc;
+    const d = await cargar("data/diccionario.json").catch(() => ({ terminos: [] }));
+    const porId = new Map(), porVariante = new Map();
+    for (const t of d.terminos || []) {
+      porId.set(t.id, t);
+      for (const v of [t.termino, ...(t.variantes || [])]) {
+        const k = v.toLowerCase();
+        if (!porVariante.has(k)) porVariante.set(k, t);
+      }
+    }
+    const variantes = [...porVariante.keys()].sort((a, b) => b.length - a.length);
+    const escRe = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    let re = null;
+    if (variantes.length) {
+      try { re = new RegExp(`(?<![\\p{L}\\p{N}_])(?:${variantes.map(escRe).join("|")})(?![\\p{L}\\p{N}_])`, "giu"); }
+      catch (e) { re = new RegExp(`(?:^|\\b)(?:${variantes.map(escRe).join("|")})(?=\\b|$)`, "gi"); }
+    }
+    dicc = { terminos: d.terminos || [], porId, porVariante, re };
+    return dicc;
+  }
+
+  const NO_MARCAR = "a, button, code, pre, kbd, h1, input, select, textarea, label, script, style, svg, canvas, .mermaid, .katex, .formula, .widget, .termino, .chart-box, .no-terminos";
+
+  // Convierte en botones los términos del diccionario dentro de cada contenedor.
+  // Marca solo la primera aparición de cada término por contenedor, para no llenar el texto de subrayados.
+  function marcarTerminos(contenedores, ambito, excluir) {
+    if (!dicc || !dicc.re) return;
+    const lista = contenedores && contenedores.nodeType === 1 ? [contenedores] : [...(contenedores || [])];
+    for (const raiz of lista) {
+      const vistos = new Set(excluir ? [excluir] : []);
+      const walker = document.createTreeWalker(raiz, NodeFilter.SHOW_TEXT, {
+        acceptNode: (n) => (!n.nodeValue.trim() || (n.parentElement && n.parentElement.closest(NO_MARCAR)) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+      });
+      const nodos = [];
+      while (walker.nextNode()) nodos.push(walker.currentNode);
+      for (const nodo of nodos) {
+        const texto = nodo.nodeValue;
+        dicc.re.lastIndex = 0;
+        let m, ultimo = 0;
+        const frag = document.createDocumentFragment();
+        let cambio = false;
+        while ((m = dicc.re.exec(texto))) {
+          const t = dicc.porVariante.get(m[0].toLowerCase());
+          if (!t || vistos.has(t.id) || (t.ambito && ambito && !t.ambito.includes(ambito))) continue;
+          vistos.add(t.id);
+          frag.appendChild(document.createTextNode(texto.slice(ultimo, m.index)));
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "termino";
+          btn.dataset.t = t.id;
+          btn.title = `${t.termino}: ${t.corto}`;
+          btn.textContent = m[0];
+          frag.appendChild(btn);
+          ultimo = m.index + m[0].length;
+          cambio = true;
+        }
+        if (cambio) {
+          frag.appendChild(document.createTextNode(texto.slice(ultimo)));
+          nodo.parentNode.replaceChild(frag, nodo);
+        }
+      }
+    }
+  }
+
+  // ventana (modal) del término: se abre encima de la página, sin salir de ella
+  const modalCharts = [];
+  let modalHist = [], modalFoco = null;
+  function crearModal() {
+    let fondo = document.getElementById("modal-termino");
+    if (fondo) return fondo;
+    fondo = document.createElement("div");
+    fondo.id = "modal-termino";
+    fondo.className = "modal-fondo";
+    fondo.hidden = true;
+    fondo.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-titulo" tabindex="-1">
+      <div class="modal-barra">
+        <button type="button" class="btn secondary modal-atras" hidden>← Volver</button>
+        <span class="small muted">Diccionario de IA</span>
+        <button type="button" class="modal-cerrar" aria-label="Cerrar">✕</button>
+      </div>
+      <div class="modal-cuerpo"></div>
+    </div>`;
+    document.body.appendChild(fondo);
+    fondo.addEventListener("click", (e) => { if (e.target === fondo) cerrarTermino(); });
+    fondo.querySelector(".modal-cerrar").addEventListener("click", cerrarTermino);
+    fondo.querySelector(".modal-atras").addEventListener("click", () => { modalHist.pop(); const prev = modalHist.pop(); if (prev) abrirTermino(prev); });
+    return fondo;
+  }
+
+  function cerrarTermino() {
+    const fondo = document.getElementById("modal-termino");
+    if (!fondo || fondo.hidden) return;
+    while (modalCharts.length) { try { modalCharts.pop().destroy(); } catch (e) { /* nada */ } }
+    fondo.hidden = true;
+    fondo.querySelector(".modal-cuerpo").innerHTML = "";
+    document.body.classList.remove("modal-abierto");
+    modalHist = [];
+    if (location.hash.startsWith("#/diccionario/")) history.replaceState(null, "", "#/diccionario");
+    if (modalFoco && document.body.contains(modalFoco)) modalFoco.focus();
+    modalFoco = null;
+  }
+
+  async function abrirTermino(id) {
+    await diccionario();
+    const t = dicc.porId.get(id);
+    if (!t) return;
+    const fondo = crearModal();
+    if (fondo.hidden) { modalFoco = document.activeElement; modalHist = []; }
+    modalHist.push(id);
+    while (modalCharts.length) { try { modalCharts.pop().destroy(); } catch (e) { /* nada */ } }
+    const cuerpo = fondo.querySelector(".modal-cuerpo");
+    const rel = (t.relacionados || []).map((r) => dicc.porId.get(r)).filter(Boolean);
+    cuerpo.innerHTML = `
+      <h2 id="modal-titulo" style="margin-top:0">${esc(t.termino)}</h2>
+      <div style="margin-bottom:8px"><span class="chip">en inglés: ${esc(t.en)}</span> <span class="chip accent">${esc(t.categoria)}</span></div>
+      <p class="lead modal-corto">${esc(t.corto)}</p>
+      <div class="modal-visual"></div>
+      <div class="modal-texto">${md(t.explicacion)}</div>
+      ${t.analogia ? `<div class="analogia"><b>🔎 Para imaginarlo</b>${md(t.analogia)}</div>` : ""}
+      ${rel.length ? `<div class="modal-rel"><b>Conceptos relacionados:</b> ${rel.map((r) => `<button type="button" class="chip-btn" data-t="${esc(r.id)}">${esc(r.termino)}</button>`).join(" ")}</div>` : ""}
+      <div class="modal-pie small">
+        ${t.leccion ? `<a href="#/leccion/${esc(t.leccion)}">Ver la lección ${esc(t.leccion)} →</a>` : ""}
+        <a href="#/diccionario">Ver todo el diccionario →</a>
+      </div>`;
+    fondo.querySelector(".modal-atras").hidden = modalHist.length < 2;
+    fondo.hidden = false;
+    document.body.classList.add("modal-abierto");
+    const vis = cuerpo.querySelector(".modal-visual");
+    for (const b of t.visual || []) vis.appendChild(renderBloque(b, modalCharts));
+    renderMermaid(vis);
+    marcarTerminos(cuerpo.querySelector(".modal-texto"), null, t.id);
+    cuerpo.querySelectorAll(".modal-pie a").forEach((a) => a.addEventListener("click", () => cerrarTermino()));
+    fondo.querySelector(".modal").scrollTop = 0;
+    fondo.querySelector(".modal").focus();
+  }
+
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest && e.target.closest("button.termino, button.chip-btn[data-t]");
+    if (b && b.dataset.t) { e.preventDefault(); abrirTermino(b.dataset.t); }
+  });
+  document.addEventListener("keydown", (e) => {
+    const fondo = document.getElementById("modal-termino");
+    if (!fondo || fondo.hidden) return;
+    if (e.key === "Escape") { cerrarTermino(); return; }
+    if (e.key === "Tab") {  // mantener el foco dentro de la ventana
+      const f = [...fondo.querySelectorAll("button, a[href], input, select, [tabindex]")].filter((x) => !x.hidden && x.offsetParent !== null);
+      if (!f.length) return;
+      const i = f.indexOf(document.activeElement);
+      if (e.shiftKey && i <= 0) { e.preventDefault(); f[f.length - 1].focus(); }
+      else if (!e.shiftKey && i === f.length - 1) { e.preventDefault(); f[0].focus(); }
+    }
+  });
 
   // ---------- vistas ----------
   async function vistaInicio() {
@@ -152,6 +310,8 @@
       options: { indexAxis: "y", scales: { x: { stacked: true }, y: { stacked: true } }, plugins: { legend: { position: "bottom" } } },
     });
     pieActualizacion(progreso);
+    await diccionario();
+    marcarTerminos(app.querySelectorAll(".noticia"), "noticias");
   }
 
   function tarjetaNoticia(n) {
@@ -275,6 +435,8 @@
     for (const b of L.bloques || []) cont.appendChild(renderBloque(b));
     renderMermaid(cont);
     if (L.quiz?.length) renderQuiz(document.getElementById("quiz"), id, L.quiz);
+    await diccionario();
+    marcarTerminos(app.querySelectorAll(".leccion-head .lead, .leccion > .card, .bloque-l"), "lecciones");
     document.getElementById("marcar").addEventListener("click", () => {
       const e = leer(LS_ESTUDIADAS);
       if (e[id]) delete e[id]; else e[id] = hoyISO();
@@ -283,7 +445,7 @@
     });
   }
 
-  function renderBloque(b) {
+  function renderBloque(b, destino = charts) {
     const d = document.createElement("section");
     d.className = "bloque-l " + (b.tipo || "");
     const titulo = b.titulo ? `<div class="fig-t">${esc(b.titulo)}</div>` : "";
@@ -303,7 +465,7 @@
         break;
       case "grafico": {
         d.innerHTML = `<div class="figura">${titulo}<div class="chart-box"><canvas></canvas></div>${pie}</div>`;
-        setTimeout(() => nuevoChart(d.querySelector("canvas"), b.chart), 0);
+        setTimeout(() => nuevoChart(d.querySelector("canvas"), b.chart, destino), 0);
         break;
       }
       case "formula": {
@@ -386,11 +548,13 @@
       const porFecha = {};
       filtradas.forEach((n) => (porFecha[n.fecha] = porFecha[n.fecha] || []).push(n));
       document.getElementById("lista-noticias").innerHTML = Object.entries(porFecha).map(([f, ns]) => `<h2>${esc(fechaLarga(f))}</h2><div class="grid">${ns.map(tarjetaNoticia).join("")}</div>`).join("") || '<p class="aviso">No hay novedades en esta categoría.</p>';
+      marcarTerminos(document.querySelectorAll("#lista-noticias .noticia"), "noticias");
     };
     document.querySelectorAll("#filtros button").forEach((b) => b.addEventListener("click", () => {
       document.querySelectorAll("#filtros button").forEach((x) => x.classList.toggle("on", x === b));
       pintar(b.dataset.c);
     }));
+    await diccionario();
     pintar("Todas");
     const cuenta = {};
     lista.forEach((n) => (cuenta[n.categoria] = (cuenta[n.categoria] || 0) + 1));
@@ -469,24 +633,62 @@
     void noticias;
   }
 
-  async function vistaGlosario() {
+  async function vistaDiccionario(abrir) {
     const { indice } = await datos();
-    const pub = leccionesPublicadas(indice);
-    const lecciones = await Promise.all(pub.map((l) => cargar(`data/lecciones/${l.archivo || l.id + ".json"}`).then((L) => ({ id: l.id, L })).catch(() => null)));
-    const terminos = [];
-    lecciones.filter(Boolean).forEach(({ id, L }) => (L.glosario || []).forEach((g) => terminos.push({ ...g, id })));
-    terminos.sort((a, b) => a.es.localeCompare(b.es, "es"));
+    await diccionario();
+    const pub = new Set(leccionesPublicadas(indice).map((l) => l.id));
+    const terminos = dicc.terminos.slice().sort((a, b) => a.termino.localeCompare(b.termino, "es"));
+    const cats = ["Todas", ...[...new Set(terminos.map((t) => t.categoria))].sort((a, b) => a.localeCompare(b, "es"))];
+    const inicial = (t) => t.termino.normalize("NFD").replace(/[̀-ͯ]/g, "").charAt(0).toUpperCase();
     app.innerHTML = `
-      <h1>Glosario</h1>
-      <p class="lead">Todos los términos de las lecciones, en español y en inglés (así los vas a encontrar en papers y cursos).</p>
-      <input type="search" id="bg" placeholder="Buscar término…" aria-label="Buscar en el glosario" style="width:100%;margin:8px 0 16px">
-      <div class="card"><dl class="glosario" id="gl">
-        ${terminos.map((g) => `<div data-t="${esc((g.es + " " + g.en).toLowerCase())}"><dt>${esc(g.es)} <span class="en">· ${esc(g.en)}</span></dt><dd>${mdInline(g.def)} <a class="small" href="#/leccion/${esc(g.id)}">(${esc(g.id)})</a></dd></div>`).join("")}
-      </dl></div>`;
-    document.getElementById("bg").addEventListener("input", (e) => {
-      const q = e.target.value.trim().toLowerCase();
-      document.querySelectorAll("#gl > div").forEach((d) => d.classList.toggle("oculto", q && !d.dataset.t.includes(q)));
+      <h1>Diccionario de IA</h1>
+      <p class="lead">Cada concepto explicado en palabras simples, con un dibujo, un gráfico o un interactivo. En las lecciones y novedades, las palabras <button type="button" class="termino no-click" tabindex="-1" aria-hidden="true">subrayadas así</button> abren esta misma ayuda sin salir de la página.</p>
+      <div class="grid cols-4" style="margin:12px 0">
+        <div class="card stat"><div class="num">${terminos.length}</div><div class="label">conceptos</div></div>
+        <div class="card stat"><div class="num">${cats.length - 1}</div><div class="label">temas</div></div>
+        <div class="card stat"><div class="num">${terminos.reduce((a, t) => a + (t.visual || []).length, 0)}</div><div class="label">gráficos, diagramas e interactivos</div></div>
+        <div class="card stat"><div class="num">${terminos.filter((t) => t.leccion && pub.has(t.leccion)).length}</div><div class="label">con lección publicada</div></div>
+      </div>
+      <input type="search" id="bd" placeholder="Buscar un concepto, en español o en inglés…" aria-label="Buscar en el diccionario" style="width:100%;margin:8px 0 10px">
+      <div class="filtros" id="cats">${cats.map((c, i) => `<button class="${i === 0 ? "on" : ""}" data-c="${esc(c)}">${esc(c)}</button>`).join("")}</div>
+      <div id="dic"></div>
+      <div class="card" style="margin-top:16px"><h3 style="margin-top:0">Conceptos por tema</h3><div style="position:relative;height:260px"><canvas id="ch-dic"></canvas></div></div>`;
+    let cat = "Todas";
+    const pintar = () => {
+      const q = document.getElementById("bd").value.trim().toLowerCase();
+      const lista = terminos.filter((t) => (cat === "Todas" || t.categoria === cat) &&
+        (!q || [t.termino, t.en, t.corto, ...(t.variantes || [])].join(" ").toLowerCase().includes(q)));
+      const grupos = {};
+      lista.forEach((t) => (grupos[inicial(t)] = grupos[inicial(t)] || []).push(t));
+      document.getElementById("dic").innerHTML = Object.entries(grupos).map(([l, ts]) => `
+        <h2 class="letra">${esc(l)}</h2>
+        <div class="grid cols-3">${ts.map((t) => `
+          <button type="button" class="card tarjeta-termino" data-t="${esc(t.id)}">
+            <span class="tt">${esc(t.termino)}</span>
+            <span class="en">${esc(t.en)}</span>
+            <span class="corto">${esc(t.corto)}</span>
+            <span class="chip">${esc(t.categoria)}</span>
+          </button>`).join("")}</div>`).join("") || '<p class="aviso">No encontré ese concepto. Probá con otra palabra o en inglés.</p>';
+    };
+    document.getElementById("bd").addEventListener("input", pintar);
+    document.querySelectorAll("#cats button").forEach((b) => b.addEventListener("click", () => {
+      document.querySelectorAll("#cats button").forEach((x) => x.classList.toggle("on", x === b));
+      cat = b.dataset.c; pintar();
+    }));
+    document.getElementById("dic").addEventListener("click", (e) => {
+      const b = e.target.closest(".tarjeta-termino");
+      if (b) abrirTermino(b.dataset.t);
     });
+    pintar();
+    const cuenta = {};
+    terminos.forEach((t) => (cuenta[t.categoria] = (cuenta[t.categoria] || 0) + 1));
+    const orden = Object.entries(cuenta).sort((a, b) => b[1] - a[1]);
+    nuevoChart(document.getElementById("ch-dic"), {
+      type: "bar",
+      data: { labels: orden.map((x) => x[0]), datasets: [{ label: "Conceptos", data: orden.map((x) => x[1]), backgroundColor: PALETA }] },
+      options: { indexAxis: "y", plugins: { legend: { display: false } }, scales: { x: { ticks: { precision: 0 } } } },
+    });
+    if (abrir && dicc.porId.has(abrir)) abrirTermino(abrir);
   }
 
   async function vistaAcerca() {
@@ -502,7 +704,7 @@
         <ul>
           <li>Se alternan lecciones: una del temario, en orden, y otra con un tema nuevo que salió de las noticias.</li>
           <li>Cada novedad enlaza a su fuente original. Primero laboratorios (Anthropic, OpenAI, Google DeepMind, Meta), después papers (arXiv, Hugging Face) y universidades (BAIR, Stanford HAI, MIT).</li>
-          <li>Los términos técnicos van siempre también en inglés.</li>
+          <li>Los términos técnicos van siempre también en inglés, y los que están en el <a href="#/diccionario">diccionario</a> se pueden tocar para ver su explicación con un gráfico.</li>
         </ul>
         <h3>Tu progreso</h3>
         <p style="margin-bottom:0">Las lecciones que marcás como estudiadas y tus resultados en los cuestionarios quedan guardados solo en tu navegador. No hay cuentas ni se envía nada.</p>
@@ -517,11 +719,12 @@
 
   // ---------- router ----------
   async function router() {
+    cerrarTermino();
     limpiarCharts();
     const h = location.hash.replace(/^#\/?/, "");
     const [ruta, param] = h.split("/");
     const r = ruta || "inicio";
-    setMenu(r === "leccion" ? "temario" : r);
+    setMenu(r === "leccion" ? "temario" : r === "glosario" ? "diccionario" : r);
     window.scrollTo(0, 0);
     try {
       if (r === "inicio") await vistaInicio();
@@ -529,7 +732,7 @@
       else if (r === "leccion" && param) await vistaLeccion(decodeURIComponent(param));
       else if (r === "noticias") await vistaNoticias();
       else if (r === "progreso") await vistaProgreso();
-      else if (r === "glosario") await vistaGlosario();
+      else if (r === "diccionario" || r === "glosario") await vistaDiccionario(param ? decodeURIComponent(param) : null);
       else if (r === "acerca") await vistaAcerca();
       else app.innerHTML = '<h1>No encontrado</h1><p><a href="#/">Volver al inicio</a></p>';
       if (r !== "inicio") datos().then((d) => pieActualizacion(d.progreso)).catch(() => {});
