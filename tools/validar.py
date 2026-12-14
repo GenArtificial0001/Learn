@@ -1,0 +1,110 @@
+"""Valida los datos de la web antes de subir una actualización.
+
+Uso: python3 tools/validar.py
+Sale con código 1 si encuentra errores. Correlo siempre antes de hacer commit.
+"""
+import json
+import os
+import re
+import sys
+
+RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DATA = os.path.join(RAIZ, "data")
+WIDGETS = {"mundo-aspiradora", "busqueda-grilla", "crecimiento-arbol", "router-moe"}
+TIPOS = {"texto", "idea", "analogia", "diagrama", "grafico", "formula", "codigo", "tabla", "interactivo"}
+errores, avisos = [], []
+
+
+def cargar(rel):
+    ruta = os.path.join(DATA, rel)
+    try:
+        with open(ruta, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception as e:  # noqa: BLE001
+        errores.append(f"{rel}: JSON inválido o faltante ({e})")
+        return None
+
+
+def main():
+    temario = cargar("temario.json")
+    indice = cargar("lecciones/indice.json")
+    noticias = cargar("noticias.json")
+    progreso = cargar("progreso.json")
+    if None in (temario, indice, noticias, progreso):
+        return
+    ids_temario = {l["id"] for b in temario["bloques"] for m in b["modulos"] for l in m["lecciones"]}
+    vistos, ordenes = set(), set()
+    for l in indice["lecciones"]:
+        i = l["id"]
+        if i in vistos:
+            errores.append(f"indice: lección repetida {i}")
+        vistos.add(i)
+        if l.get("orden") in ordenes:
+            errores.append(f"indice: orden repetido {l.get('orden')} ({i})")
+        ordenes.add(l.get("orden"))
+        if i not in ids_temario:
+            errores.append(f"indice: {i} no está en temario.json (las N-xxx van en el módulo MN del Bloque N)")
+        if l.get("tipo") not in ("temario", "novedad"):
+            errores.append(f"indice: {i} tiene tipo inválido")
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", l.get("fecha", "")):
+            errores.append(f"indice: {i} tiene fecha inválida")
+        L = cargar("lecciones/" + l.get("archivo", i + ".json"))
+        if not L:
+            continue
+        if L.get("id") != i:
+            errores.append(f"{i}: el id del archivo no coincide")
+        for k in ("titulo", "bloques", "resumen", "glosario", "quiz", "fuentes"):
+            if not L.get(k):
+                errores.append(f"{i}: falta '{k}'")
+        for b in L.get("bloques", []):
+            if b.get("tipo") not in TIPOS:
+                errores.append(f"{i}: bloque con tipo desconocido {b.get('tipo')}")
+            if b.get("tipo") == "interactivo" and b.get("widget") not in WIDGETS:
+                errores.append(f"{i}: widget desconocido {b.get('widget')}")
+            if b.get("tipo") == "grafico" and "chart" not in b:
+                errores.append(f"{i}: gráfico sin 'chart'")
+            if b.get("tipo") == "diagrama" and not b.get("mermaid"):
+                errores.append(f"{i}: diagrama sin 'mermaid'")
+        for q in L.get("quiz", []):
+            if not (0 <= q.get("correcta", -1) < len(q.get("opciones", []))):
+                errores.append(f"{i}: pregunta con 'correcta' fuera de rango: {q.get('pregunta', '')[:40]}")
+        for f in L.get("fuentes", []):
+            if not str(f.get("url", "")).startswith("https://"):
+                errores.append(f"{i}: fuente sin URL https")
+        tipos = {b.get("tipo") for b in L.get("bloques", [])}
+        if not tipos & {"diagrama", "grafico", "interactivo"}:
+            avisos.append(f"{i}: no tiene ningún gráfico, diagrama ni interactivo")
+    urls, nids = set(), set()
+    for n in noticias["noticias"]:
+        for k in ("id", "fecha", "categoria", "titulo", "resumen", "fuente", "url"):
+            if not n.get(k):
+                errores.append(f"noticia {n.get('id')}: falta '{k}'")
+        if n.get("id") in nids:
+            errores.append(f"noticia repetida (id): {n.get('id')}")
+        nids.add(n.get("id"))
+        u = str(n.get("url", "")).split("#")[0].rstrip("/")
+        if u in urls:
+            errores.append(f"noticia repetida (url): {n.get('url')}")
+        urls.add(u)
+        if not str(n.get("url", "")).startswith("https://"):
+            errores.append(f"noticia {n.get('id')}: la URL debe ser https")
+        if n.get("leccion") and n["leccion"] not in vistos:
+            errores.append(f"noticia {n.get('id')}: la lección relacionada {n['leccion']} no está publicada")
+    prox = progreso.get("proximo", {})
+    if prox.get("temario") and prox["temario"] in vistos:
+        errores.append(f"progreso: próxima lección {prox['temario']} ya está publicada")
+    if prox.get("temario") and prox["temario"] not in ids_temario:
+        errores.append(f"progreso: próxima lección {prox['temario']} no existe en el temario")
+    for a in progreso.get("actualizaciones", []):
+        for x in a.get("lecciones", []):
+            if x not in vistos:
+                errores.append(f"progreso: actualización {a.get('fecha')} menciona {x}, que no está publicada")
+
+
+main()
+for a in avisos:
+    print("AVISO:", a)
+for e in errores:
+    print("ERROR:", e)
+print("OK: datos válidos" if not errores else f"{len(errores)} errores")
+sys.exit(1 if errores else 0)
