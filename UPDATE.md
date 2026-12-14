@@ -180,12 +180,37 @@ Tiene que terminar en `OK: datos válidos`. Revisa que los JSON sean válidos, q
 ```bash
 git add data/
 git commit -m "Actualización AAAA-MM-DD HH hs: L-004, 3 novedades y 2 conceptos nuevos"
+git pull --rebase origin main   # puede haber audio nuevo que subió la acción "Grabar audio"
 git push origin main
 ```
 
 GitHub Pages publica la rama `main` sola en un minuto o dos.
 
+## 7. Audio grabado (no hace falta hacer nada)
+
+Cada lección y cada novedad tiene un audio `.mp3` con voz en español, para escucharlo con la pantalla bloqueada. **Lo graba solo GitHub**: la acción `.github/workflows/audio.yml` ("Grabar audio") corre cada vez que llegan cambios a `main` en `data/lecciones/` o `data/noticias.json`, graba lo nuevo o lo que cambió y lo sube a `main` en una commit propia ("Audio: grabar…"). Tarda unos minutos.
+
+- **No edites a mano** `audio/` ni `audio/indice.json`.
+- Por eso, antes de cada `git push`, hacé `git pull --rebase origin main` (paso 6).
+- Las lecciones y novedades salen leídas tal cual se ven en la web: el texto lo saca `tools/audio/segmentos.js` con el mismo código de la página, así que no hay que escribir nada aparte. Los diagramas, gráficos e interactivos no se leen, solo se nombran.
+- Si se cambia el texto de una lección o novedad, el audio se vuelve a grabar solo (cada audio guarda una "huella" del texto).
+- Mientras el audio de algo nuevo no está, la web lo lee con la voz del navegador.
+
+Para grabar a mano en una computadora (opcional):
+
+```bash
+cd tools/audio && npm install && cd ../..
+pip install piper-tts==1.9.1          # y tener ffmpeg instalado
+python -m piper_tts.download_voices es_AR-daniela-high --download-dir voces
+node tools/audio/segmentos.js > /tmp/segmentos.json
+python3 tools/audio/grabar.py /tmp/segmentos.json --modelo voces/es_AR-daniela-high.onnx
+```
+
+También se puede correr la acción a mano: pestaña **Actions** del repo → "Grabar audio" → **Run workflow**.
+
 ## Reglas que no se rompen
+
+- No tocar `audio/`: lo maneja la acción "Grabar audio".
 
 - No repetir: ni lecciones (mirá el índice) ni noticias (mirá URLs y hechos).
 - No borrar contenido publicado. Si algo estaba mal, corregilo en el mismo archivo y anotalo en la `nota` de la actualización.

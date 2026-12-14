@@ -258,22 +258,34 @@
   const hayVoz = () => !!(window.Voz && window.Voz.soportado);
   const botonVoz = (clase, texto, extra = "") => (hayVoz() ? `<button type="button" class="btn secondary voz-btn ${clase}" ${extra}>${texto}</button>` : "");
   function ordenLecciones(indice) { return leccionesPublicadas(indice).slice().sort((a, b) => a.orden - b.orden); }
+  const ordenParaVoz = (indice) => ordenLecciones(indice).map((l) => ({ id: l.id, titulo: l.titulo }));
   // empieza la lectura continua en una lección (la primera sin estudiar, si no se indica otra)
   function escucharLecciones(indice, desde) {
     const orden = ordenLecciones(indice);
     if (!orden.length || !hayVoz()) return;
-    Voz.desbloquear();
     const est = leer(LS_ESTUDIADAS);
-    const id = desde || (orden.find((l) => !est[l.id]) || orden[0]).id;
+    const meta = (desde && orden.find((l) => l.id === desde)) || orden.find((l) => !est[l.id]) || orden[0];
+    const id = meta.id;
     Voz.seguirLecciones = true;
+    if (Voz.tieneAudio(id)) {
+      // con audio grabado arranca ya, dentro del toque (así el iPhone lo deja sonar), y después se muestra la lección
+      Voz.reproducir([], { titulo: meta.titulo, tipo: "leccion", id, clave: id, orden: ordenParaVoz(indice) });
+      if (location.hash !== "#/leccion/" + id) location.hash = "#/leccion/" + id;
+      return;
+    }
+    Voz.desbloquear();
     Voz.pendiente = id;
     if (location.hash === "#/leccion/" + id) router(); else location.hash = "#/leccion/" + id;
   }
-  function leerLeccion(L, id, siguiente) {
-    Voz.reproducir(Voz.segmentosDe(app.querySelector("article.leccion")), { titulo: L.titulo, tipo: "leccion", id, siguiente: siguiente || null });
+  function leerLeccion(L, id, indice) {
+    const raiz = app.querySelector("article.leccion");
+    Voz.reproducir(Voz.segmentosDe(raiz), { titulo: L.titulo, tipo: "leccion", id, clave: id, raiz, orden: ordenParaVoz(indice) });
   }
+  // lee una novedad (raiz = su tarjeta) o todas las tarjetas que hay dentro de raiz
   function leerNoticias(raiz, titulo) {
-    Voz.reproducir(Voz.segmentosDe(raiz), { titulo, tipo: "noticias" });
+    const tarjetas = raiz.matches(".noticia") ? [raiz] : [...raiz.querySelectorAll(".noticia")];
+    const cola = tarjetas.filter((t) => t.dataset.id).map((t) => ({ clave: "noticia:" + t.dataset.id, titulo: t.querySelector("h3")?.textContent || titulo, raiz: t }));
+    Voz.reproducir(Voz.segmentosDe(raiz), { titulo, tipo: "noticias", cola });
   }
   app.addEventListener("click", (e) => {
     const b = e.target.closest && e.target.closest(".voz-noticia");
@@ -348,7 +360,7 @@
   }
 
   function tarjetaNoticia(n) {
-    return `<article class="card noticia">
+    return `<article class="card noticia" data-id="${esc(n.id)}">
       <div class="meta"><span>${esc(fechaLarga(n.fecha))}</span><span class="chip">${esc(n.categoria)}</span>${n.origen ? `<span>${esc(n.origen)}</span>` : ""}</div>
       <h3>${esc(n.titulo)}</h3>
       <div class="n-resumen">${esc(n.resumen)}</div>
@@ -475,9 +487,10 @@
     await diccionario();
     marcarTerminos(app.querySelectorAll(".leccion-head .lead, .leccion > .card, .bloque-l"), "lecciones");
     if (hayVoz()) {
-      app.querySelector(".voz-leccion").addEventListener("click", () => { Voz.seguirLecciones = false; leerLeccion(L, id, next?.id); });
-      app.querySelector(".voz-seguidas").addEventListener("click", () => { Voz.seguirLecciones = true; leerLeccion(L, id, next?.id); });
-      if (Voz.pendiente === id) { Voz.pendiente = null; setTimeout(() => leerLeccion(L, id, next?.id), 400); }
+      app.querySelector(".voz-leccion").addEventListener("click", () => { Voz.seguirLecciones = false; leerLeccion(L, id, indice); });
+      app.querySelector(".voz-seguidas").addEventListener("click", () => { Voz.seguirLecciones = true; leerLeccion(L, id, indice); });
+      Voz.alMostrar(id, app.querySelector("article.leccion"));
+      if (Voz.pendiente === id) { Voz.pendiente = null; setTimeout(() => leerLeccion(L, id, indice), 400); }
     }
     document.getElementById("marcar").addEventListener("click", () => {
       const e = leer(LS_ESTUDIADAS);
@@ -751,10 +764,10 @@
           <li>Los términos técnicos van siempre también en inglés, y los que están en el <a href="#/diccionario">diccionario</a> se pueden tocar para ver su explicación con un gráfico.</li>
         </ul>
         <h3>Escuchar en vez de leer</h3>
-        <p>Cada lección, novedad y concepto del diccionario tiene un botón <b>Escuchar</b> que lo lee en voz alta con la voz de tu navegador, gratis y sin instalar nada. Podés pausar, saltar de párrafo, cambiar la velocidad y elegir la voz en español. Con <b>Escuchar las lecciones seguidas</b> pasa sola de una lección a la siguiente, ideal con auriculares.</p>
+        <p>Cada lección, novedad y concepto del diccionario tiene un botón <b>Escuchar</b>, gratis y sin instalar nada. Podés pausar, saltar de párrafo y cambiar la velocidad. Con <b>Escuchar las lecciones seguidas</b> pasa sola de una lección a la siguiente, ideal con auriculares.</p>
         <ul>
-          <li>La calidad de la voz depende de tu dispositivo. En computadora, Edge y Chrome suelen traer voces en español muy naturales.</li>
-          <li><b>En iPhone y iPad la voz se corta si se bloquea la pantalla o cambiás de app.</b> La web intenta mantener la pantalla prendida mientras escuchás; si se corta, tocá ▶ para seguir donde quedó.</li>
+          <li><b>Las lecciones y novedades tienen audio grabado</b> con una voz libre en español (Piper). Ese audio <b>sigue sonando con la pantalla bloqueada</b>, con el celular en el bolsillo o con otra app abierta, y se maneja desde la pantalla bloqueada o los auriculares. El audio de lo nuevo se graba solo unos minutos después de cada actualización.</li>
+          <li>Lo que todavía no tiene audio grabado, y los conceptos del diccionario, se leen con la voz de tu navegador, y ahí podés elegir la voz. <b>En iPhone y iPad esa voz se corta si se bloquea la pantalla o cambiás de app</b>; si se corta, tocá ▶ para seguir donde quedó.</li>
           <li>Los diagramas, gráficos e interactivos no se leen: se nombran para que sepas que están en pantalla.</li>
         </ul>
         <h3>Tu progreso</h3>

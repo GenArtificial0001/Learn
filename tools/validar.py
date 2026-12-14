@@ -150,6 +150,32 @@ def main():
         for x in a.get("lecciones", []):
             if x not in vistos:
                 errores.append(f"progreso: actualización {a.get('fecha')} menciona {x}, que no está publicada")
+    validar_audio(vistos, noticias.get("noticias", []))
+
+
+def validar_audio(lecciones, noticias):
+    """El audio grabado lo genera GitHub Actions (tools/audio). Acá solo se revisa que el índice no apunte a archivos que faltan."""
+    from pathlib import Path
+    raiz = Path(RAIZ)
+    p = raiz / "audio" / "indice.json"
+    if not p.exists():
+        avisos.append("todavía no hay audio grabado (lo graba la acción 'Grabar audio' de GitHub)")
+        return
+    try:
+        idx = json.loads(p.read_text(encoding="utf-8"))
+    except Exception as e:  # noqa: BLE001
+        errores.append(f"audio/indice.json: JSON inválido ({e})")
+        return
+    for clave, it in idx.get("items", {}).items():
+        arch = it.get("archivo", "")
+        if not arch.startswith("audio/") or not (raiz / arch).is_file():
+            errores.append(f"audio {clave}: falta el archivo {arch}")
+        m = it.get("marcas", [])
+        if not m or any(b < a for a, b in zip(m, m[1:])):
+            errores.append(f"audio {clave}: marcas de tiempo inválidas")
+    sin = [l for l in lecciones if l not in idx.get("items", {})] + [n.get("id") for n in noticias if "noticia:" + str(n.get("id")) not in idx.get("items", {})]
+    if sin:
+        avisos.append(f"{len(sin)} lecciones o novedades todavía sin audio grabado (se graban solas al subir a main): {', '.join(map(str, sin[:8]))}")
 
 
 main()
