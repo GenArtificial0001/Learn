@@ -190,6 +190,7 @@
     const fondo = document.getElementById("modal-termino");
     if (!fondo || fondo.hidden) return;
     while (modalCharts.length) { try { modalCharts.pop().destroy(); } catch (e) { /* nada */ } }
+    if (hayVoz()) Voz.alCerrarModal();
     fondo.hidden = true;
     fondo.querySelector(".modal-cuerpo").innerHTML = "";
     document.body.classList.remove("modal-abierto");
@@ -211,7 +212,8 @@
     const rel = (t.relacionados || []).map((r) => dicc.porId.get(r)).filter(Boolean);
     cuerpo.innerHTML = `
       <h2 id="modal-titulo" style="margin-top:0">${esc(t.termino)}</h2>
-      <div style="margin-bottom:8px"><span class="chip">en inglés: ${esc(t.en)}</span> <span class="chip accent">${esc(t.categoria)}</span></div>
+      <div style="margin-bottom:8px"><span class="chip">en inglés: ${esc(t.en)}</span> <span class="chip accent">${esc(t.categoria)}</span>
+        ${hayVoz() ? '<button type="button" class="chip-btn voz-termino no-voz">🔊 Escuchar</button>' : ""}</div>
       <p class="lead modal-corto">${esc(t.corto)}</p>
       <div class="modal-visual"></div>
       <div class="modal-texto">${md(t.explicacion)}</div>
@@ -229,6 +231,8 @@
     renderMermaid(vis);
     marcarTerminos(cuerpo.querySelector(".modal-texto"), null, t.id);
     cuerpo.querySelectorAll(".modal-pie a").forEach((a) => a.addEventListener("click", () => cerrarTermino()));
+    cuerpo.querySelector(".voz-termino")?.addEventListener("click", () => Voz.reproducir(Voz.segmentosDe(cuerpo), { titulo: t.termino, tipo: "termino" }));
+    if (hayVoz() && Voz.info.tipo === "termino") Voz.detener(true);
     fondo.querySelector(".modal").scrollTop = 0;
     fondo.querySelector(".modal").focus();
   }
@@ -250,6 +254,32 @@
     }
   });
 
+  // ---------- voz ----------
+  const hayVoz = () => !!(window.Voz && window.Voz.soportado);
+  const botonVoz = (clase, texto, extra = "") => (hayVoz() ? `<button type="button" class="btn secondary voz-btn ${clase}" ${extra}>${texto}</button>` : "");
+  function ordenLecciones(indice) { return leccionesPublicadas(indice).slice().sort((a, b) => a.orden - b.orden); }
+  // empieza la lectura continua en una lección (la primera sin estudiar, si no se indica otra)
+  function escucharLecciones(indice, desde) {
+    const orden = ordenLecciones(indice);
+    if (!orden.length || !hayVoz()) return;
+    Voz.desbloquear();
+    const est = leer(LS_ESTUDIADAS);
+    const id = desde || (orden.find((l) => !est[l.id]) || orden[0]).id;
+    Voz.seguirLecciones = true;
+    Voz.pendiente = id;
+    if (location.hash === "#/leccion/" + id) router(); else location.hash = "#/leccion/" + id;
+  }
+  function leerLeccion(L, id, siguiente) {
+    Voz.reproducir(Voz.segmentosDe(app.querySelector("article.leccion")), { titulo: L.titulo, tipo: "leccion", id, siguiente: siguiente || null });
+  }
+  function leerNoticias(raiz, titulo) {
+    Voz.reproducir(Voz.segmentosDe(raiz), { titulo, tipo: "noticias" });
+  }
+  app.addEventListener("click", (e) => {
+    const b = e.target.closest && e.target.closest(".voz-noticia");
+    if (b) leerNoticias(b.closest(".noticia"), "Novedad");
+  });
+
   // ---------- vistas ----------
   async function vistaInicio() {
     const { temario, indice, noticias, progreso } = await datos();
@@ -269,6 +299,7 @@
         <div class="btn-row">
           ${ultima ? `<a class="btn" href="#/leccion/${esc(ultima.id)}">Ir a la lección más nueva</a>` : ""}
           <a class="btn secondary" href="#/temario">Ver el temario completo</a>
+          ${botonVoz("voz-todas", "🎧 Escuchar las lecciones seguidas")}
         </div>
       </section>
 
@@ -294,8 +325,8 @@
         </div>
       </div>
 
-      <h2>Últimas novedades</h2>
-      <div class="grid">${ult.map(tarjetaNoticia).join("")}</div>
+      <h2>Últimas novedades ${botonVoz("voz-ultimas", "🔊 Escuchar")}</h2>
+      <div class="grid" id="ultimas">${ult.map(tarjetaNoticia).join("")}</div>
       <p><a href="#/noticias">Ver todas las novedades →</a></p>
     `;
     const porBloque = temario.bloques.filter((b) => b.id !== "N").map((b) => {
@@ -312,16 +343,19 @@
     pieActualizacion(progreso);
     await diccionario();
     marcarTerminos(app.querySelectorAll(".noticia"), "noticias");
+    app.querySelector(".voz-todas")?.addEventListener("click", () => escucharLecciones(indice));
+    app.querySelector(".voz-ultimas")?.addEventListener("click", () => leerNoticias(document.getElementById("ultimas"), "Últimas novedades"));
   }
 
   function tarjetaNoticia(n) {
     return `<article class="card noticia">
       <div class="meta"><span>${esc(fechaLarga(n.fecha))}</span><span class="chip">${esc(n.categoria)}</span>${n.origen ? `<span>${esc(n.origen)}</span>` : ""}</div>
       <h3>${esc(n.titulo)}</h3>
-      <div>${esc(n.resumen)}</div>
-      ${n.por_que_importa ? `<div class="importa"><b>Por qué importa:</b> ${esc(n.por_que_importa)}</div>` : ""}
+      <div class="n-resumen">${esc(n.resumen)}</div>
+      ${n.por_que_importa ? `<div class="importa n-importa"><b>Por qué importa:</b> ${esc(n.por_que_importa)}</div>` : ""}
       <div class="meta">Fuente: <a href="${esc(safeUrl(n.url))}" target="_blank" rel="noopener noreferrer">${esc(n.fuente)}</a>
-        ${n.leccion ? ` · <a href="#/leccion/${esc(n.leccion)}">Lección relacionada</a>` : ""}</div>
+        ${n.leccion ? ` · <a href="#/leccion/${esc(n.leccion)}">Lección relacionada</a>` : ""}
+        ${hayVoz() ? ' · <button type="button" class="enlace-btn voz-noticia no-voz">🔊 Escuchar</button>' : ""}</div>
     </article>`;
   }
 
@@ -333,6 +367,7 @@
     app.innerHTML = `
       <h1>${esc(temario.titulo)}</h1>
       <p class="lead">${esc(temario.descripcion)}</p>
+      ${hayVoz() ? `<div class="btn-row">${botonVoz("voz-todas", "🎧 Escuchar las lecciones seguidas")}<span class="small muted">Empieza por la primera que no marcaste como estudiada.</span></div>` : ""}
       <div class="btn-row" style="margin:12px 0 20px">
         <input type="search" id="buscar" placeholder="Buscar un tema…" aria-label="Buscar en el temario" style="flex:1;min-width:220px">
         <select id="filtro" aria-label="Filtrar lecciones">
@@ -384,6 +419,7 @@
     };
     buscar.addEventListener("input", aplicar);
     filtro.addEventListener("change", aplicar);
+    app.querySelector(".voz-todas")?.addEventListener("click", () => escucharLecciones(indice));
   }
 
   async function vistaLeccion(id) {
@@ -405,7 +441,7 @@
     app.innerHTML = `
       <article class="leccion">
         <div class="leccion-head">
-          <p class="small muted"><a href="#/temario">Temario</a> › ${esc(info ? info.modulo.titulo : (L.modulo || "Novedades"))}</p>
+          <p class="small muted no-voz"><a href="#/temario">Temario</a> › ${esc(info ? info.modulo.titulo : (L.modulo || "Novedades"))}</p>
           <h1>${esc(L.titulo)}</h1>
           ${L.subtitulo ? `<p class="lead">${esc(L.subtitulo)}</p>` : ""}
           <div>
@@ -415,13 +451,14 @@
             ${meta.tipo === "novedad" ? '<span class="chip accent">Tema nuevo salido de las noticias</span>' : ""}
             ${est[id] ? '<span class="chip ok">✓ estudiada</span>' : ""}
           </div>
+          ${hayVoz() ? `<div class="btn-row voz-acciones no-voz">${botonVoz("voz-leccion", "🔊 Escuchar la lección")}${botonVoz("voz-seguidas", "🎧 Escuchar desde acá, lección tras lección")}</div>` : ""}
         </div>
-        ${L.objetivos?.length ? `<div class="card"><b>Al terminar vas a poder:</b><ul class="objetivos">${L.objetivos.map((o) => `<li>${mdInline(o)}</li>`).join("")}</ul></div>` : ""}
+        ${L.objetivos?.length ? `<div class="card"><b>Al terminar vas a poder:</b><ul class="objetivos" data-voz-antes="Al terminar vas a poder:">${L.objetivos.map((o) => `<li>${mdInline(o)}</li>`).join("")}</ul></div>` : ""}
         <div id="bloques-l"></div>
         ${L.resumen?.length ? `<div class="bloque-l card"><h3 style="margin-top:0">En resumen</h3><ul>${L.resumen.map((r) => `<li>${mdInline(r)}</li>`).join("")}</ul></div>` : ""}
         ${L.glosario?.length ? `<div class="bloque-l card"><h3 style="margin-top:0">Glosario (español · inglés)</h3><dl class="glosario">${L.glosario.map((g) => `<dt>${esc(g.es)} <span class="en">· ${esc(g.en)}</span></dt><dd>${mdInline(g.def)}</dd>`).join("")}</dl></div>` : ""}
-        ${L.quiz?.length ? `<div class="bloque-l card quiz" id="quiz"><h3 style="margin-top:0">Ponete a prueba</h3></div>` : ""}
-        ${L.fuentes?.length ? `<div class="bloque-l"><h3>Para profundizar (fuentes)</h3><ul>${L.fuentes.map((f) => `<li><a href="${esc(safeUrl(f.url))}" target="_blank" rel="noopener noreferrer">${esc(f.nombre)}</a>${f.nota ? ` · <span class="muted">${esc(f.nota)}</span>` : ""}</li>`).join("")}</ul></div>` : ""}
+        ${L.quiz?.length ? `<div class="bloque-l card quiz" id="quiz" data-voz="Al final hay un cuestionario para responder en pantalla."><h3 style="margin-top:0">Ponete a prueba</h3></div>` : ""}
+        ${L.fuentes?.length ? `<div class="bloque-l" data-voz="La lección termina con las fuentes para profundizar, que están en pantalla."><h3>Para profundizar (fuentes)</h3><ul>${L.fuentes.map((f) => `<li><a href="${esc(safeUrl(f.url))}" target="_blank" rel="noopener noreferrer">${esc(f.nombre)}</a>${f.nota ? ` · <span class="muted">${esc(f.nota)}</span>` : ""}</li>`).join("")}</ul></div>` : ""}
         <div class="btn-row" style="margin-top:20px">
           <button class="btn ${est[id] ? "secondary" : "ok"}" id="marcar">${est[id] ? "Desmarcar como estudiada" : "✓ Marcar como estudiada"}</button>
         </div>
@@ -437,6 +474,11 @@
     if (L.quiz?.length) renderQuiz(document.getElementById("quiz"), id, L.quiz);
     await diccionario();
     marcarTerminos(app.querySelectorAll(".leccion-head .lead, .leccion > .card, .bloque-l"), "lecciones");
+    if (hayVoz()) {
+      app.querySelector(".voz-leccion").addEventListener("click", () => { Voz.seguirLecciones = false; leerLeccion(L, id, next?.id); });
+      app.querySelector(".voz-seguidas").addEventListener("click", () => { Voz.seguirLecciones = true; leerLeccion(L, id, next?.id); });
+      if (Voz.pendiente === id) { Voz.pendiente = null; setTimeout(() => leerLeccion(L, id, next?.id), 400); }
+    }
     document.getElementById("marcar").addEventListener("click", () => {
       const e = leer(LS_ESTUDIADAS);
       if (e[id]) delete e[id]; else e[id] = hoyISO();
@@ -540,6 +582,7 @@
     app.innerHTML = `
       <h1>Novedades de IA</h1>
       <p class="lead">Lo más importante que pasa en IA, explicado en español. Primero las fuentes que publican primero: laboratorios, papers y universidades.</p>
+      ${hayVoz() ? `<div class="btn-row" style="margin-bottom:8px">${botonVoz("voz-todas-n", "🎧 Escuchar todas las que se ven")}</div>` : ""}
       <div class="filtros" id="filtros">${cats.map((c, i) => `<button class="${i === 0 ? "on" : ""}" data-c="${esc(c)}">${esc(c)}</button>`).join("")}</div>
       <div class="card" style="margin-bottom:16px"><div class="chart-box" style="position:relative;height:220px"><canvas id="ch-cat"></canvas></div></div>
       <div id="lista-noticias"></div>`;
@@ -556,6 +599,7 @@
     }));
     await diccionario();
     pintar("Todas");
+    app.querySelector(".voz-todas-n")?.addEventListener("click", () => leerNoticias(document.getElementById("lista-noticias"), "Novedades de IA"));
     const cuenta = {};
     lista.forEach((n) => (cuenta[n.categoria] = (cuenta[n.categoria] || 0) + 1));
     nuevoChart(document.getElementById("ch-cat"), {
@@ -706,6 +750,13 @@
           <li>Cada novedad enlaza a su fuente original. Primero laboratorios (Anthropic, OpenAI, Google DeepMind, Meta), después papers (arXiv, Hugging Face) y universidades (BAIR, Stanford HAI, MIT).</li>
           <li>Los términos técnicos van siempre también en inglés, y los que están en el <a href="#/diccionario">diccionario</a> se pueden tocar para ver su explicación con un gráfico.</li>
         </ul>
+        <h3>Escuchar en vez de leer</h3>
+        <p>Cada lección, novedad y concepto del diccionario tiene un botón <b>Escuchar</b> que lo lee en voz alta con la voz de tu navegador, gratis y sin instalar nada. Podés pausar, saltar de párrafo, cambiar la velocidad y elegir la voz en español. Con <b>Escuchar las lecciones seguidas</b> pasa sola de una lección a la siguiente, ideal con auriculares.</p>
+        <ul>
+          <li>La calidad de la voz depende de tu dispositivo. En computadora, Edge y Chrome suelen traer voces en español muy naturales.</li>
+          <li><b>En iPhone y iPad la voz se corta si se bloquea la pantalla o cambiás de app.</b> La web intenta mantener la pantalla prendida mientras escuchás; si se corta, tocá ▶ para seguir donde quedó.</li>
+          <li>Los diagramas, gráficos e interactivos no se leen: se nombran para que sepas que están en pantalla.</li>
+        </ul>
         <h3>Tu progreso</h3>
         <p style="margin-bottom:0">Las lecciones que marcás como estudiadas y tus resultados en los cuestionarios quedan guardados solo en tu navegador. No hay cuentas ni se envía nada.</p>
       </div>`;
@@ -724,6 +775,7 @@
     const h = location.hash.replace(/^#\/?/, "");
     const [ruta, param] = h.split("/");
     const r = ruta || "inicio";
+    if (hayVoz()) Voz.alNavegar(r, param ? decodeURIComponent(param) : null);
     setMenu(r === "leccion" ? "temario" : r === "glosario" ? "diccionario" : r);
     window.scrollTo(0, 0);
     try {

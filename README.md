@@ -6,6 +6,7 @@ Web didáctica y **auto actualizable** para aprender Inteligencia Artificial en 
 - **Lecciones** cortas con diagramas, gráficos, fórmulas, interactivos, glosario español-inglés y cuestionario.
 - **Novedades** de IA explicadas, siempre con enlace a la fuente original.
 - **Diccionario de IA**: cada concepto técnico que aparece en lecciones y novedades se puede tocar y abre una ventana con su explicación y un gráfico, diagrama o interactivo, sin salir de la página.
+- **Escuchar con voz**: botón 🔊 Escuchar en cada lección, novedad y concepto del diccionario, con la voz en español del navegador (gratis). Tiene pausa, velocidad, elección de voz y un modo que lee las lecciones seguidas. En iPhone la voz se corta al bloquear la pantalla.
 - **Progreso**: cómo crece la web y cuánto estudiaste vos (guardado en tu navegador).
 - Se actualiza **todos los días a las 6, 12 y 17 hs** (hora de Argentina).
 
@@ -16,6 +17,7 @@ Es una web estática (HTML, CSS y JavaScript sin servidor), pensada para GitHub 
 ```
 index.html               la página (una sola, con rutas #/…)
 assets/css/style.css     estilos (modo claro y oscuro)
+assets/js/voz.js         lectura en voz alta (Web Speech API)
 assets/js/app.js         vistas: inicio, temario, lección, novedades, progreso, diccionario
 assets/js/widgets.js     interactivos de las lecciones
 data/temario.json        temario completo por bloques y módulos
