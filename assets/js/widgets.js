@@ -319,3 +319,59 @@
     upd();
   };
 })();
+
+/* ---------------- 6. Calculadora de tokens: cuánto cuesta usar un modelo por API ---------------- */
+(function () {
+  "use strict";
+  const W = (window.WIDGETS = window.WIDGETS || {});
+  // params: { modelos: [{ nombre, entrada, salida }] } con precios en dólares por millón de tokens,
+  //         entrada, salida, pedidos: valores iniciales; fuente: texto que se muestra debajo.
+  W["calculadora-tokens"] = function (el, p) {
+    const modelos = (p.modelos || []).map((m) => ({ ...m }));
+    const fmt = (n) => (n < 0.01 && n > 0 ? n.toLocaleString("es-AR", { maximumSignificantDigits: 2 }) : n.toLocaleString("es-AR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+    el.classList.add("calc-tokens");
+    el.innerHTML = `
+      <div class="fila">
+        <label>Modelo<select class="modelo">${modelos.map((m, i) => `<option value="${i}">${m.nombre}</option>`).join("")}</select></label>
+        <label>Precio de entrada (US$ por millón de tokens)<input type="number" class="pin" min="0" step="0.01"></label>
+        <label>Precio de salida (US$ por millón de tokens)<input type="number" class="pout" min="0" step="0.01"></label>
+      </div>
+      <div class="fila">
+        <label>Tokens que mandás en cada pedido<input type="number" class="tin" min="0" step="100" value="${p.entrada ?? 2000}"></label>
+        <label>Tokens que responde el modelo<input type="number" class="tout" min="0" step="100" value="${p.salida ?? 500}"></label>
+        <label>Pedidos por día<input type="number" class="ped" min="0" step="10" value="${p.pedidos ?? 200}"></label>
+      </div>
+      <div class="resultado">
+        <div>Cada pedido<b class="r-ped"></b></div>
+        <div>Por día<b class="r-dia"></b></div>
+        <div>Por mes (30 días)<b class="r-mes"></b></div>
+      </div>
+      <div style="position:relative;height:220px;margin-top:12px"><canvas></canvas></div>
+      <p class="small muted">${p.fuente || "Los precios se pueden editar: revisalos siempre en la página oficial de cada empresa."}</p>`;
+    const $ = (s) => el.querySelector(s);
+    let chart = null;
+    const costo = (m, tin, tout) => (tin * m.entrada + tout * m.salida) / 1e6;
+    function cargarModelo() { const m = modelos[$(".modelo").value]; if (!m) return; $(".pin").value = m.entrada; $(".pout").value = m.salida; upd(); }
+    function upd() {
+      const m = modelos[$(".modelo").value];
+      if (m) { m.entrada = Math.max(0, Number($(".pin").value) || 0); m.salida = Math.max(0, Number($(".pout").value) || 0); }
+      const tin = Math.max(0, Number($(".tin").value) || 0), tout = Math.max(0, Number($(".tout").value) || 0), ped = Math.max(0, Number($(".ped").value) || 0);
+      const c = m ? costo(m, tin, tout) : 0;
+      $(".r-ped").textContent = "US$ " + fmt(c);
+      $(".r-dia").textContent = "US$ " + fmt(c * ped);
+      $(".r-mes").textContent = "US$ " + fmt(c * ped * 30);
+      if (!window.Chart) return;
+      const datos = modelos.map((x) => Math.round(costo(x, tin, tout) * ped * 30 * 100) / 100);
+      if (chart) { chart.data.datasets[0].data = datos; chart.update(); return; }
+      const cs = getComputedStyle(document.documentElement);
+      chart = new Chart(el.querySelector("canvas"), {
+        type: "bar",
+        data: { labels: modelos.map((x) => x.nombre), datasets: [{ label: "Costo por mes (US$) con estos números", data: datos, backgroundColor: cs.getPropertyValue("--accent").trim() || "#3b5bdb" }] },
+        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: "bottom" } }, scales: { y: { beginAtZero: true } } },
+      });
+    }
+    $(".modelo").onchange = cargarModelo;
+    [".pin", ".pout", ".tin", ".tout", ".ped"].forEach((s) => { $(s).oninput = upd; });
+    cargarModelo();
+  };
+})();

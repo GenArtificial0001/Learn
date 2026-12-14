@@ -10,8 +10,8 @@ import sys
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(RAIZ, "data")
-WIDGETS = {"mundo-aspiradora", "busqueda-grilla", "crecimiento-arbol", "router-moe", "ajustar-parametros"}
-TIPOS = {"texto", "idea", "analogia", "diagrama", "grafico", "formula", "codigo", "tabla", "interactivo"}
+WIDGETS = {"mundo-aspiradora", "busqueda-grilla", "crecimiento-arbol", "router-moe", "ajustar-parametros", "calculadora-tokens"}
+TIPOS = {"texto", "idea", "analogia", "diagrama", "grafico", "formula", "codigo", "tabla", "interactivo", "pasos", "ejercicio", "prompt"}
 errores, avisos = [], []
 
 
@@ -36,6 +36,15 @@ def validar_bloque(donde, b):
         errores.append(f"{donde}: diagrama sin 'mermaid'")
     if b.get("tipo") == "formula" and not b.get("tex"):
         errores.append(f"{donde}: fórmula sin 'tex'")
+    if b.get("tipo") == "pasos" and not b.get("pasos"):
+        errores.append(f"{donde}: bloque 'pasos' sin la lista 'pasos'")
+    if b.get("tipo") == "ejercicio" and not (b.get("md") or b.get("pasos")):
+        errores.append(f"{donde}: ejercicio sin 'md' ni 'pasos'")
+    if b.get("tipo") == "prompt" and not b.get("texto"):
+        errores.append(f"{donde}: prompt sin 'texto'")
+    texto = json.dumps(b, ensure_ascii=False)
+    if re.search(r"sk-ant-[A-Za-z0-9]|sk-[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_-]{20,}|EAA[A-Za-z0-9]{20,}", texto):
+        errores.append(f"{donde}: parece haber una clave de API real; en los ejemplos usá variables de entorno")
 
 
 def validar_diccionario(publicadas, lecciones):
@@ -81,6 +90,40 @@ def validar_diccionario(publicadas, lecciones):
                 avisos.append(f"{lid}: el término de glosario '{g.get('es')}' no está en el diccionario")
 
 
+def validar_practica():
+    """data/practica.json: niveles y rutas de la sección "Aprendé a usar". Devuelve los ids de sus lecciones."""
+    p = cargar("practica.json")
+    if p is None:
+        return set()
+    niveles = {n.get("id") for n in p.get("niveles", [])}
+    if not niveles:
+        errores.append("practica.json: faltan los niveles")
+    ids, rutas = set(), set()
+    for r in p.get("rutas", []):
+        rid = r.get("id", "")
+        if not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", rid) or rid in rutas:
+            errores.append(f"practica.json: id de ruta inválido o repetido: {rid}")
+        rutas.add(rid)
+        for k in ("titulo", "descripcion", "fuentes", "lecciones"):
+            if not r.get(k):
+                errores.append(f"practica.json ruta {rid}: falta '{k}'")
+        for f in r.get("fuentes", []):
+            if not str(f.get("url", "")).startswith("https://"):
+                errores.append(f"practica.json ruta {rid}: fuente sin URL https")
+        for l in r.get("lecciones", []):
+            i = l.get("id", "")
+            if not re.fullmatch(r"P-\d{3}", i):
+                errores.append(f"practica.json: id de lección inválido {i} (usá P-001, P-002…)")
+            if i in ids:
+                errores.append(f"practica.json: lección repetida {i}")
+            ids.add(i)
+            if l.get("nivel") not in niveles:
+                errores.append(f"practica.json {i}: nivel desconocido {l.get('nivel')}")
+            if not l.get("titulo"):
+                errores.append(f"practica.json {i}: falta 'titulo'")
+    return ids
+
+
 def main():
     temario = cargar("temario.json")
     indice = cargar("lecciones/indice.json")
@@ -89,6 +132,7 @@ def main():
     if None in (temario, indice, noticias, progreso):
         return
     ids_temario = {l["id"] for b in temario["bloques"] for m in b["modulos"] for l in m["lecciones"]}
+    ids_practica = validar_practica()
     vistos, ordenes, lecciones = set(), set(), []
     for l in indice["lecciones"]:
         i = l["id"]
@@ -98,9 +142,12 @@ def main():
         if l.get("orden") in ordenes:
             errores.append(f"indice: orden repetido {l.get('orden')} ({i})")
         ordenes.add(l.get("orden"))
-        if i not in ids_temario:
+        if l.get("tipo") == "practica":
+            if i not in ids_practica:
+                errores.append(f"indice: {i} es práctica pero no está en practica.json")
+        elif i not in ids_temario:
             errores.append(f"indice: {i} no está en temario.json (las N-xxx van en el módulo MN del Bloque N)")
-        if l.get("tipo") not in ("temario", "novedad"):
+        if l.get("tipo") not in ("temario", "novedad", "practica"):
             errores.append(f"indice: {i} tiene tipo inválido")
         if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", l.get("fecha", "")):
             errores.append(f"indice: {i} tiene fecha inválida")

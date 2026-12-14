@@ -208,9 +208,23 @@ python3 tools/audio/grabar.py /tmp/segmentos.json --modelo voces/es_AR-daniela-h
 
 También se puede correr la acción a mano: pestaña **Actions** del repo → "Grabar audio" → **Run workflow**.
 
+## Sección práctica "Aprendé a usar" (la rutina no la toca)
+
+La sección `#/practica` enseña a usar herramientas (Claude, ChatGPT, Gemini, Codex, Antigravity, Meta AI, n8n, APIs y desarrollo con agentes). Su programa está en `data/practica.json` (`niveles` y `rutas`, cada ruta con sus `lecciones` `P-001`…`P-066`). **La rutina de las 6, 12 y 17 hs no escribe ni cambia lecciones prácticas**: se escriben en una tarea aparte, porque cada paso hay que compararlo con la documentación oficial del día.
+
+Para quien escriba una lección práctica:
+
+- El archivo es `data/lecciones/P-xxx.json`, con el mismo formato que las demás, más el campo `"verificado": "AAAA-MM-DD"` (la fecha en que se comparó con las fuentes oficiales).
+- En `data/lecciones/indice.json` va con `"tipo": "practica"`. El id tiene que existir en `data/practica.json`.
+- Tres tipos de bloque extra: `pasos` (`titulo`, `pasos` y opcional `md`/`pie`), `ejercicio` (`titulo`, `md` o `pasos`, y `listo`: cómo saber que salió) y `prompt` (`titulo`, `texto` para copiar, opcional `herramienta` y `pie`).
+- Interactivo `calculadora-tokens`: `{"modelos": [{"nombre", "entrada", "salida"}], "entrada", "salida", "pedidos", "fuente"}` (precios en USD por millón de tokens).
+- Si algo no se pudo confirmar en la fuente oficial, se dice en la lección.
+- **Nunca claves de API reales ni datos personales**: en los ejemplos, variables de entorno (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`). El validador frena si encuentra algo que parece una clave.
+
 ## Reglas que no se rompen
 
 - No tocar `audio/`: lo maneja la acción "Grabar audio".
+- No tocar las lecciones `P-` ni `data/practica.json` (ver la sección práctica).
 
 - No repetir: ni lecciones (mirá el índice) ni noticias (mirá URLs y hechos).
 - No borrar contenido publicado. Si algo estaba mal, corregilo en el mismo archivo y anotalo en la `nota` de la actualización.

@@ -31,6 +31,7 @@
       .replace(/\bIA\b/g, "inteligencia artificial")
       .replace(/\bL-0*(\d+)\b/g, "lección $1")
       .replace(/\bN-0*(\d+)\b/g, "lección de novedades $1")
+      .replace(/\bP-0*(\d+)\b/g, "lección práctica $1")
       .replace(/·/g, ",").replace(/→/g, ", luego, ").replace(/×/g, " por ").replace(/≤/g, " menor o igual que ")
       .replace(/≥/g, " mayor o igual que ").replace(/≈/g, " aproximadamente ").replace(/[|_*#>]+/g, " ")
       .replace(/\s+/g, " ").trim();

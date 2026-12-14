@@ -36,7 +36,8 @@
     cargar("data/lecciones/indice.json"),
     cargar("data/noticias.json"),
     cargar("data/progreso.json"),
-  ]).then(([temario, indice, noticias, progreso]) => ({ temario, indice, noticias, progreso }));
+    cargar("data/practica.json").catch(() => ({ niveles: [], rutas: [] })),
+  ]).then(([temario, indice, noticias, progreso, practica]) => ({ temario, indice, noticias, progreso, practica }));
 
   function limpiarCharts() { while (charts.length) { try { charts.pop().destroy(); } catch (e) { /* nada */ } } }
 
@@ -84,6 +85,16 @@
   }
 
   function leccionesPublicadas(indice) { return indice.lecciones || []; }
+  // Las lecciones de "Aprendé a usar" (tipo "practica") son otra familia: no cuentan para el temario
+  // y la lectura seguida o los botones anterior/siguiente no se mezclan con las del temario.
+  const esPractica = (l) => !!l && l.tipo === "practica";
+  const familia = (l) => (esPractica(l) ? "practica" : "teoria");
+  const leccionesTeoria = (indice) => leccionesPublicadas(indice).filter((l) => !esPractica(l));
+  function infoPractica(practica, id) {
+    for (const r of practica.rutas || []) for (const l of r.lecciones) if (l.id === id) return { ruta: r, leccion: l };
+    return null;
+  }
+  const nombreNivel = (practica, n) => ((practica.niveles || []).find((x) => x.id === n) || {}).nombre || n;
   function totalTemario(temario) {
     return temario.bloques.filter((b) => b.id !== "N").reduce((a, b) => a + b.modulos.reduce((x, m) => x + m.lecciones.length, 0), 0);
   }
@@ -257,11 +268,13 @@
   // ---------- voz ----------
   const hayVoz = () => !!(window.Voz && window.Voz.soportado);
   const botonVoz = (clase, texto, extra = "") => (hayVoz() ? `<button type="button" class="btn secondary voz-btn ${clase}" ${extra}>${texto}</button>` : "");
-  function ordenLecciones(indice) { return leccionesPublicadas(indice).slice().sort((a, b) => a.orden - b.orden); }
-  const ordenParaVoz = (indice) => ordenLecciones(indice).map((l) => ({ id: l.id, titulo: l.titulo }));
+  function ordenLecciones(indice, fam = "teoria") { return leccionesPublicadas(indice).filter((l) => familia(l) === fam).sort((a, b) => a.orden - b.orden); }
+  const famDe = (indice, id) => familia(leccionesPublicadas(indice).find((l) => l.id === id));
+  const ordenParaVoz = (indice, fam = "teoria") => ordenLecciones(indice, fam).map((l) => ({ id: l.id, titulo: l.titulo }));
   // empieza la lectura continua en una lección (la primera sin estudiar, si no se indica otra)
-  function escucharLecciones(indice, desde) {
-    const orden = ordenLecciones(indice);
+  function escucharLecciones(indice, desde, fam) {
+    fam = fam || (desde ? famDe(indice, desde) : "teoria");
+    const orden = ordenLecciones(indice, fam);
     if (!orden.length || !hayVoz()) return;
     const est = leer(LS_ESTUDIADAS);
     const meta = (desde && orden.find((l) => l.id === desde)) || orden.find((l) => !est[l.id]) || orden[0];
@@ -269,7 +282,7 @@
     Voz.seguirLecciones = true;
     if (Voz.tieneAudio(id)) {
       // con audio grabado arranca ya, dentro del toque (así el iPhone lo deja sonar), y después se muestra la lección
-      Voz.reproducir([], { titulo: meta.titulo, tipo: "leccion", id, clave: id, orden: ordenParaVoz(indice) });
+      Voz.reproducir([], { titulo: meta.titulo, tipo: "leccion", id, clave: id, orden: ordenParaVoz(indice, fam) });
       if (location.hash !== "#/leccion/" + id) location.hash = "#/leccion/" + id;
       return;
     }
@@ -279,7 +292,7 @@
   }
   function leerLeccion(L, id, indice) {
     const raiz = app.querySelector("article.leccion");
-    Voz.reproducir(Voz.segmentosDe(raiz), { titulo: L.titulo, tipo: "leccion", id, clave: id, raiz, orden: ordenParaVoz(indice) });
+    Voz.reproducir(Voz.segmentosDe(raiz), { titulo: L.titulo, tipo: "leccion", id, clave: id, raiz, orden: ordenParaVoz(indice, famDe(indice, id)) });
   }
   // lee una novedad (raiz = su tarjeta) o todas las tarjetas que hay dentro de raiz
   function leerNoticias(raiz, titulo) {
@@ -294,8 +307,10 @@
 
   // ---------- vistas ----------
   async function vistaInicio() {
-    const { temario, indice, noticias, progreso } = await datos();
-    const pub = leccionesPublicadas(indice);
+    const { temario, indice, noticias, progreso, practica } = await datos();
+    const pub = leccionesTeoria(indice);
+    const pubP = leccionesPublicadas(indice).filter(esPractica);
+    const totalP = (practica.rutas || []).reduce((a, r) => a + r.lecciones.length, 0);
     const total = totalTemario(temario);
     const pubTemario = pub.filter((l) => l.tipo === "temario").length;
     const estudiadas = Object.keys(leer(LS_ESTUDIADAS)).filter((id) => pub.some((l) => l.id === id)).length;
@@ -321,6 +336,13 @@
         <div class="card stat"><div class="num">${(noticias.noticias || []).length}</div><div class="label">novedades explicadas</div></div>
         <div class="card stat"><div class="num">${estudiadas}</div><div class="label">lecciones que marcaste como estudiadas</div></div>
       </div>
+
+      ${totalP ? `<a class="card card-practica" href="#/practica">
+        <span class="chip accent">Nuevo</span>
+        <h2>Aprendé a usar la IA, sin tanta teoría</h2>
+        <p>Rutas prácticas por herramienta: Claude, ChatGPT, Gemini y AI Studio, Codex, Antigravity, Meta AI, n8n y WhatsApp, APIs de IA, y cómo pasar del vibe coding a desarrollar bien con un equipo de agentes. Por niveles: inicial, intermedio y avanzado.</p>
+        <span class="small muted">${pubP.length} lecciones listas de ${totalP} en el programa · Ir a la sección →</span>
+      </a>` : ""}
 
       <div class="grid cols-2" style="margin-top:16px">
         <div class="card">
@@ -434,33 +456,128 @@
     app.querySelector(".voz-todas")?.addEventListener("click", () => escucharLecciones(indice));
   }
 
+  async function vistaPractica(abrir) {
+    const { indice, practica } = await datos();
+    const pub = new Map(leccionesPublicadas(indice).filter(esPractica).map((l) => [l.id, l]));
+    const est = leer(LS_ESTUDIADAS);
+    const niveles = practica.niveles || [];
+    const rutas = practica.rutas || [];
+    const total = rutas.reduce((a, r) => a + r.lecciones.length, 0);
+    app.innerHTML = `
+      <h1>${esc(practica.titulo || "Aprendé a usar")}</h1>
+      <p class="lead">${esc(practica.descripcion || "")}</p>
+      <div class="btn-row">
+        ${pub.size ? `<a class="btn" href="#/leccion/${esc([...pub.values()].sort((a, b) => a.orden - b.orden)[0].id)}">Empezar por la primera</a>` : ""}
+        ${pub.size ? botonVoz("voz-practica", "🎧 Escuchar las lecciones prácticas seguidas") : ""}
+      </div>
+      <h2>¿Por dónde empiezo? Elegí tu nivel</h2>
+      <div class="grid cols-3 niveles">
+        ${niveles.map((n) => `<button type="button" class="card nivel-card nivel-${esc(n.id)}" data-nivel="${esc(n.id)}">
+          <b class="nivel-nom">${esc(n.nombre)} · ${esc(n.lema)}</b>
+          <span class="nivel-d"><b>Para vos si:</b> ${esc(n.para)}</span>
+          <span class="nivel-d small"><b>Vas a lograr:</b> ${esc(n.logras)}</span>
+        </button>`).join("")}
+      </div>
+      <p class="small muted">${esc(practica.nota || "")}</p>
+      <div class="btn-row" style="margin:12px 0 4px">
+        <input type="search" id="buscar-p" placeholder="Buscar una herramienta o tema…" aria-label="Buscar en Aprendé a usar" style="flex:1;min-width:220px">
+        <select id="filtro-nivel" aria-label="Filtrar por nivel">
+          <option value="todos">Todos los niveles</option>
+          ${niveles.map((n) => `<option value="${esc(n.id)}">${esc(n.nombre)}</option>`).join("")}
+        </select>
+        <select id="filtro-estado" aria-label="Filtrar por estado">
+          <option value="todas">Todas</option><option value="publicadas">Ya escritas</option><option value="pendientes">Por escribir</option><option value="estudiadas">Estudiadas por mí</option>
+        </select>
+      </div>
+      <div class="card" style="margin:16px 0"><h3 style="margin-top:0">El programa: ${total} lecciones en ${rutas.length} rutas</h3>
+        <div style="position:relative;height:${Math.max(280, rutas.length * 30)}px"><canvas id="ch-practica"></canvas></div>
+        <p class="small muted" style="margin-bottom:0">Cantidad de lecciones de cada ruta, por nivel. Datos: el programa de esta sección.</p></div>
+      <div id="rutas">
+      ${rutas.map((r) => {
+        const np = r.lecciones.filter((l) => pub.has(l.id)).length;
+        return `<details class="card modulo ruta" id="ruta-${esc(r.id)}" ${abrir === r.id || (!abrir && np) ? "open" : ""}>
+          <summary><span><span class="ruta-ico" aria-hidden="true">${esc(r.icono || "")}</span> ${esc(r.titulo)}</span><span class="muted small">${np}/${r.lecciones.length}</span></summary>
+          <p class="small">${esc(r.descripcion)}</p>
+          <p class="small muted no-voz">Fuentes oficiales: ${(r.fuentes || []).map((f) => `<a class="chip" href="${esc(safeUrl(f.url))}" target="_blank" rel="noopener noreferrer">${esc(f.nombre)}</a>`).join("")}</p>
+          <ul class="lista-lecciones">
+            ${r.lecciones.map((l) => {
+              const p = pub.has(l.id);
+              return `<li class="${p ? "publicada" : "pendiente"}${est[l.id] ? " estudiada" : ""}" data-nivel="${esc(l.nivel)}" data-txt="${esc((l.id + " " + l.titulo + " " + r.titulo).toLowerCase())}">
+                <span class="lid">${esc(l.id)}</span>
+                <span class="ltit">${p ? `<a href="#/leccion/${esc(l.id)}">${esc(l.titulo)}</a>` : esc(l.titulo)}
+                  <span class="chip nivel-${esc(l.nivel)}">${esc(l.nivel)}</span>
+                  ${l.sumado ? `<span class="chip" title="Tema sumado de otro curso">+ ${esc(l.sumado)}</span>` : ""}</span>
+                <span class="estado">${est[l.id] ? '<span class="chip ok">✓ estudiada</span>' : p ? '<span class="chip accent">lista</span>' : '<span class="small muted">próximamente</span>'}</span>
+              </li>`;
+            }).join("")}
+          </ul>
+        </details>`;
+      }).join("")}
+      </div>`;
+    const colN = { inicial: "#0ca678", intermedio: "#3b5bdb", avanzado: "#e8590c" };
+    nuevoChart(document.getElementById("ch-practica"), {
+      type: "bar",
+      data: { labels: rutas.map((r) => r.titulo.split(":")[0]), datasets: niveles.map((n) => ({ label: n.nombre, data: rutas.map((r) => r.lecciones.filter((l) => l.nivel === n.id).length), color: colN[n.id] || "#adb5bd" })) },
+      options: { indexAxis: "y", maintainAspectRatio: false, scales: { x: { stacked: true, ticks: { precision: 0 } }, y: { stacked: true } }, plugins: { legend: { position: "bottom" } } },
+    });
+    const buscar = document.getElementById("buscar-p"), fNivel = document.getElementById("filtro-nivel"), fEst = document.getElementById("filtro-estado");
+    const aplicar = () => {
+      const q = buscar.value.trim().toLowerCase(), n = fNivel.value, f = fEst.value;
+      document.querySelectorAll("#rutas li[data-txt]").forEach((li) => {
+        const ok = (!q || li.dataset.txt.includes(q)) && (n === "todos" || li.dataset.nivel === n)
+          && (f === "todas" || (f === "publicadas" && li.classList.contains("publicada")) || (f === "pendientes" && li.classList.contains("pendiente")) || (f === "estudiadas" && li.classList.contains("estudiada")));
+        li.classList.toggle("oculto", !ok);
+      });
+      document.querySelectorAll("#rutas details.ruta").forEach((d) => {
+        const vis = d.querySelectorAll("li[data-txt]:not(.oculto)").length;
+        d.classList.toggle("oculto", (q || n !== "todos" || f !== "todas") && !vis);
+        if (q || n !== "todos" || f !== "todas") d.open = vis > 0;
+      });
+      document.querySelectorAll(".nivel-card").forEach((b) => b.classList.toggle("activo", b.dataset.nivel === n));
+    };
+    buscar.addEventListener("input", aplicar);
+    fNivel.addEventListener("change", aplicar);
+    fEst.addEventListener("change", aplicar);
+    app.querySelectorAll(".nivel-card").forEach((b) => b.addEventListener("click", () => {
+      fNivel.value = fNivel.value === b.dataset.nivel ? "todos" : b.dataset.nivel; aplicar();
+      document.getElementById("buscar-p").scrollIntoView({ behavior: "smooth", block: "start" });
+    }));
+    app.querySelector(".voz-practica")?.addEventListener("click", () => escucharLecciones(indice, null, "practica"));
+    if (abrir) setTimeout(() => document.getElementById("ruta-" + abrir)?.scrollIntoView({ block: "start" }), 0);
+  }
+
   async function vistaLeccion(id) {
-    const { temario, indice } = await datos();
+    const { temario, indice, practica } = await datos();
     const pub = leccionesPublicadas(indice);
     const meta = pub.find((l) => l.id === id);
+    const infoP = infoPractica(practica, id);
+    if (infoP) setMenu("practica");
     if (!meta) {
       const info = infoTemario(temario, id);
-      app.innerHTML = `<h1>${esc(info ? info.leccion.titulo : id)}</h1><p class="aviso">Esta lección todavía no se publicó. Se agrega en alguna de las próximas actualizaciones (6, 12 o 17 hs).</p><p><a href="#/temario">← Volver al temario</a></p>`;
+      app.innerHTML = infoP
+        ? `<h1>${esc(infoP.leccion.titulo)}</h1><p class="aviso">Esta lección práctica ya está en el programa de <b>${esc(infoP.ruta.titulo)}</b> pero todavía no se escribió.</p><p><a href="#/practica">← Volver a Aprendé a usar</a></p>`
+        : `<h1>${esc(info ? info.leccion.titulo : id)}</h1><p class="aviso">Esta lección todavía no se publicó. Se agrega en alguna de las próximas actualizaciones (6, 12 o 17 hs).</p><p><a href="#/temario">← Volver al temario</a></p>`;
       return;
     }
     const L = await cargar(`data/lecciones/${meta.archivo || id + ".json"}`);
     const info = infoTemario(temario, id);
     const est = leer(LS_ESTUDIADAS);
-    const orden = pub.slice().sort((a, b) => a.orden - b.orden);
+    const orden = ordenLecciones(indice, familia(meta));
     const i = orden.findIndex((l) => l.id === id);
     const prev = orden[i - 1], next = orden[i + 1];
 
     app.innerHTML = `
       <article class="leccion">
         <div class="leccion-head">
-          <p class="small muted no-voz"><a href="#/temario">Temario</a> › ${esc(info ? info.modulo.titulo : (L.modulo || "Novedades"))}</p>
+          <p class="small muted no-voz">${infoP ? `<a href="#/practica">Aprendé a usar</a> › <a href="#/practica/${esc(infoP.ruta.id)}">${esc(infoP.ruta.titulo)}</a>` : `<a href="#/temario">Temario</a> › ${esc(info ? info.modulo.titulo : (L.modulo || "Novedades"))}`}</p>
           <h1>${esc(L.titulo)}</h1>
           ${L.subtitulo ? `<p class="lead">${esc(L.subtitulo)}</p>` : ""}
           <div>
             <span class="chip">${esc(id)}</span>
             <span class="chip">⏱ ${esc(L.minutos || 5)} min</span>
-            ${L.nivel ? `<span class="chip">Nivel: ${esc(L.nivel)}</span>` : ""}
+            ${L.nivel ? `<span class="chip nivel-${esc(L.nivel)}">${infoP ? esc(nombreNivel(practica, L.nivel)) : "Nivel: " + esc(L.nivel)}</span>` : ""}
             ${meta.tipo === "novedad" ? '<span class="chip accent">Tema nuevo salido de las noticias</span>' : ""}
+            ${L.verificado ? `<span class="chip ok" title="Las herramientas cambian rápido: si algo no coincide, mandá a la fuente oficial">✓ Comparado con fuentes oficiales el ${esc(fechaLarga(L.verificado))}</span>` : ""}
             ${est[id] ? '<span class="chip ok">✓ estudiada</span>' : ""}
           </div>
           ${hayVoz() ? `<div class="btn-row voz-acciones no-voz">${botonVoz("voz-leccion", "🔊 Escuchar la lección")}${botonVoz("voz-seguidas", "🎧 Escuchar desde acá, lección tras lección")}</div>` : ""}
@@ -536,6 +653,21 @@
       case "tabla":
         d.innerHTML = `<div class="figura">${titulo}<div class="tabla-wrap"><table class="tabla"><thead><tr>${b.columnas.map((c) => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>${b.filas.map((f) => `<tr>${f.map((c) => `<td>${mdInline(c)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>${pie}</div>`;
         break;
+      case "pasos":
+        d.innerHTML = `${b.titulo ? `<h3>${esc(b.titulo)}</h3>` : ""}${b.md ? md(b.md) : ""}<ol class="pasos">${(b.pasos || []).map((x) => `<li>${mdInline(x)}</li>`).join("")}</ol>${pie}`;
+        break;
+      case "ejercicio":
+        d.innerHTML = `<div class="ejercicio"><div class="ej-t" data-voz="${esc("Manos a la obra: " + (b.titulo || "ejercicio"))}">🛠 Manos a la obra${b.titulo ? ": " + esc(b.titulo) : ""}</div>${b.md ? md(b.md) : ""}${b.pasos?.length ? `<ol class="pasos">${b.pasos.map((x) => `<li>${mdInline(x)}</li>`).join("")}</ol>` : ""}${b.listo ? `<p class="ej-listo"><b>Listo cuando:</b> ${mdInline(b.listo)}</p>` : ""}</div>`;
+        break;
+      case "prompt": {
+        const lineas = String(b.texto || "").split("\n");
+        d.innerHTML = `<div class="prompt-box"><div class="pr-t" data-voz="${esc("Pedido de ejemplo para copiar" + (b.titulo ? ": " + b.titulo : ""))}">✍️ ${esc(b.titulo || "Pedido de ejemplo")}${b.herramienta ? ` <span class="chip">${esc(b.herramienta)}</span>` : ""}</div><div class="prompt-txt no-terminos">${lineas.map((x) => (x.trim() ? `<p>${esc(x)}</p>` : '<p class="vacia"></p>')).join("")}</div><div class="btn-row no-voz"><button type="button" class="btn secondary copiar">📋 Copiar pedido</button></div>${pie}</div>`;
+        d.querySelector(".copiar").addEventListener("click", (ev) => {
+          const ok = () => { ev.target.textContent = "✓ Copiado"; setTimeout(() => { ev.target.textContent = "📋 Copiar pedido"; }, 1800); };
+          if (navigator.clipboard) navigator.clipboard.writeText(b.texto || "").then(ok).catch(() => {});
+        });
+        break;
+      }
       case "interactivo": {
         d.innerHTML = `<div class="widget"><div class="w-t">🕹 ${esc(b.titulo || "Probalo vos")}</div>${b.ayuda ? `<div class="w-help">${mdInline(b.ayuda)}</div>` : ""}<div class="w-body"></div>${pie}</div>`;
         const fn = window.WIDGETS && window.WIDGETS[b.widget];
@@ -623,8 +755,10 @@
   }
 
   async function vistaProgreso() {
-    const { temario, indice, noticias, progreso } = await datos();
-    const pub = leccionesPublicadas(indice);
+    const { temario, indice, noticias, progreso, practica } = await datos();
+    const pub = leccionesTeoria(indice);
+    const pubP = leccionesPublicadas(indice).filter(esPractica);
+    const totalP = (practica.rutas || []).reduce((a, r) => a + r.lecciones.length, 0);
     const est = leer(LS_ESTUDIADAS);
     const qz = leer(LS_QUIZ);
     const total = totalTemario(temario);
@@ -646,6 +780,9 @@
         <div class="card"><h3 style="margin-top:0">La web crece</h3><div style="position:relative;height:260px"><canvas id="ch-crec"></canvas></div></div>
         <div class="card"><h3 style="margin-top:0">Tu avance</h3><div style="position:relative;height:260px"><canvas id="ch-yo"></canvas></div></div>
       </div>
+      ${totalP ? `<div class="card" style="margin-top:16px"><h3 style="margin-top:0"><a href="#/practica">Aprendé a usar</a> (sección práctica)</h3>
+        <p style="margin:0">${pubP.length} lecciones escritas de ${totalP} en el programa · ${pubP.filter((l) => est[l.id]).length} estudiadas por vos.</p>
+        <div class="barra" style="margin-top:8px"><span style="width:${Math.round((100 * pubP.length) / totalP)}%"></span></div></div>` : ""}
       <div class="card" style="margin-top:16px"><h3 style="margin-top:0">Cobertura por módulo del Bloque A</h3><div style="position:relative;height:300px"><canvas id="ch-mod"></canvas></div></div>
       <h2>Próximo en la web</h2>
       <div class="card">
@@ -757,6 +894,8 @@
         <h3>De dónde sale el temario</h3>
         <p>La base son los programas públicos de universidades que llevan la delantera en IA, porque la información llega primero ahí. La Licenciatura en Inteligencia Artificial de la UTN (Plan 2026) se usa como referencia local para ordenar los contenidos.</p>
         <ul>${Object.entries(temario.fuentes || {}).map(([k, v]) => `<li><b>${esc(k)}</b>: ${esc(v)}</li>`).join("")}</ul>
+        <h3>Aprendé a usar</h3>
+        <p>La sección <a href="#/practica">Aprendé a usar</a> es para quien quiere hacer cosas con IA sin estudiar toda la teoría. Tiene una ruta por herramienta (Claude, ChatGPT, Gemini y AI Studio, Codex, Antigravity, Meta AI y otras), más n8n y WhatsApp, APIs de IA y una ruta para desarrollar bien con agentes. Se basa en los cursos gratis y la documentación oficial de cada empresa, explicados con nuestras palabras, y cada lección dice qué día se comparó con esas fuentes.</p>
         <h3>Cómo avanza</h3>
         <ul>
           <li>Se alternan lecciones: una del temario, en orden, y otra con un tema nuevo que salió de las noticias.</li>
@@ -789,11 +928,12 @@
     const [ruta, param] = h.split("/");
     const r = ruta || "inicio";
     if (hayVoz()) Voz.alNavegar(r, param ? decodeURIComponent(param) : null);
-    setMenu(r === "leccion" ? "temario" : r === "glosario" ? "diccionario" : r);
+    setMenu(r === "leccion" ? (/^P-/.test(param || "") ? "practica" : "temario") : r === "glosario" ? "diccionario" : r);
     window.scrollTo(0, 0);
     try {
       if (r === "inicio") await vistaInicio();
       else if (r === "temario") await vistaTemario();
+      else if (r === "practica") await vistaPractica(param ? decodeURIComponent(param) : null);
       else if (r === "leccion" && param) await vistaLeccion(decodeURIComponent(param));
       else if (r === "noticias") await vistaNoticias();
       else if (r === "progreso") await vistaProgreso();
