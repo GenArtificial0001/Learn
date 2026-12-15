@@ -780,12 +780,15 @@
   let mermaidListo = false;
   function renderMermaid(root) {
     if (!window.mermaid) { root.querySelectorAll(".mermaid").forEach((m) => m.classList.add("aviso")); return; }
+    const D = window.Diagramas;
     if (!mermaidListo) {
-      const oscuro = true; // la web es siempre oscura
-      mermaid.initialize({ startOnLoad: false, theme: oscuro ? "dark" : "default", securityLevel: "strict", fontFamily: "system-ui, sans-serif" });
+      // la web es siempre oscura; los colores y el estilo de tarjetas están en diagramas.js
+      mermaid.initialize(D ? D.CONFIG : { startOnLoad: false, theme: "dark", securityLevel: "strict", fontFamily: "system-ui, sans-serif" });
       mermaidListo = true;
     }
-    mermaid.run({ nodes: root.querySelectorAll(".mermaid") }).catch(() => {});
+    const nodos = [...root.querySelectorAll(".mermaid:not([data-processed])")];
+    if (D) nodos.forEach((n) => { n.textContent = D.preparar(n.textContent); });
+    mermaid.run({ nodes: nodos, suppressErrors: true }).catch(() => {}).finally(() => { if (D) nodos.forEach((n) => D.pulir(n)); });
   }
 
   function renderQuiz(cont, id, preguntas) {

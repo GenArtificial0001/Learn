@@ -10,6 +10,15 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.16.0] - 2026-12-15
+
+### Cambiado
+- **Diagramas de flujo con estilo de tarjetas**: cada paso es una tarjeta oscura con esquinas redondeadas, sombra suave, una franja roja arriba y un título con ícono. Si el texto es una lista (por ejemplo "Datos: relevar, juntar, etiquetar"), cada parte va en su propio renglón debajo del título.
+- **Las decisiones se distinguen sin rombos**: son tarjetas con borde y franja ámbar y un ícono de rombo.
+- **Flechas curvas** en rojo neón, con las etiquetas en píldoras: "sí" en verde y "no" en rojo.
+- **Lienzo con grilla de puntos** detrás de cada diagrama. En el celular, los diagramas muy anchos ya no se achican hasta no poder leerse: se deslizan de costado.
+- Los otros tipos de diagrama (secuencias, estados, clases) usan los mismos colores. El audio grabado no cambia.
+
 ## [1.15.1] - 2026-12-15
 
 ### Agregado

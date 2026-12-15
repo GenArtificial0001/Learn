@@ -8,7 +8,7 @@ Web didáctica y **auto actualizable** para aprender Inteligencia Artificial en 
 - **Novedades** de IA de los últimos 6 meses, explicadas, de la más nueva a la más vieja y siempre con enlace a la fuente original. Las más viejas pasan a un archivo.
 - **Diccionario de IA**: cada concepto técnico que aparece en lecciones y novedades se puede tocar y abre una ventana con su explicación y un gráfico, diagrama o interactivo, sin salir de la página.
 - **Escuchar con voz**: botón 🔊 Escuchar en cada lección, novedad y concepto del diccionario. Las lecciones y novedades tienen **audio grabado** con una voz libre en español (Piper, voz Daniela de Argentina) que sigue sonando con la pantalla bloqueada y se maneja desde la pantalla bloqueada. Tiene pausa, velocidad, salto de párrafo, un modo que lee las lecciones seguidas y pantalla completa al escuchar. Se puede elegir la voz grabada o una voz del dispositivo, y la elección queda guardada. Lo que todavía no tiene audio se lee con la voz del dispositivo.
-- **Estilo oscuro**, negro con rojo neón, con íconos lineales en rojo brillante (`assets/js/iconos.js`).
+- **Estilo oscuro**, negro con rojo neón, con íconos lineales en rojo brillante (`assets/js/iconos.js`) y diagramas de flujo con tarjetas, flechas curvas y etiquetas en píldoras (`assets/js/diagramas.js`).
 - **Menú lateral** con botón ☰ (en pantallas anchas queda fijo al costado) y **barra de avance del curso** abajo de todo, con el porcentaje de lecciones estudiadas.
 - **Fuentes**: canales de YouTube, podcasts, newsletters, repositorios y comunidades para estar al día con IA, con filtros por formato, idioma y nivel.
 - **Versión y cambios**: el pie muestra la versión y la página Cambios lee `CHANGELOG.md`.

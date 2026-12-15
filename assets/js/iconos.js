@@ -47,6 +47,8 @@
     ciclo: '<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>',
     enchufe: '<path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/>',
     codigo: '<path d="m16 18 6-6-6-6"/><path d="m8 6-6 6 6 6"/>',
+    rombo: '<path d="M2.7 10.3a2.41 2.41 0 0 0 0 3.41l7.59 7.59a2.41 2.41 0 0 0 3.41 0l7.59-7.59a2.41 2.41 0 0 0 0-3.41L13.7 2.71a2.41 2.41 0 0 0-3.41 0z"/><path d="M12 8.5v4"/><path d="M12 15.5h.01"/>',
+    nodo: '<rect x="3" y="3" width="18" height="18" rx="4"/><path d="M7.5 9h9"/><path d="M7.5 13h6"/><path d="M7.5 17h3"/>',
     capas: '<path d="m12 2 10 5-10 5L2 7z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/>'
   };
   // ícono de cada ruta de "Aprendé a usar" (las rutas nuevas sin ícono propio usan "capas")

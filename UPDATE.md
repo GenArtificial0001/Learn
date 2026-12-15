@@ -96,6 +96,8 @@ Tipos de bloque que entiende la web (en `bloques`, en el orden en que se muestra
 | `idea` | `titulo`, `md` | recuadro amarillo con la idea clave |
 | `analogia` | `titulo`, `md` | comparación con algo cotidiano |
 | `diagrama` | `titulo`, `mermaid`, `pie` | diagrama [Mermaid](https://mermaid.js.org) (flowchart, graph, sequenceDiagram, etc.) |
+
+En los diagramas de flujo (`flowchart`), escribí cada caja con su texto entre comillas: `A["Título"]`. La web los dibuja como tarjetas: si el texto es `"Título: parte 1, parte 2"`, el título va arriba con un ícono y cada parte en su renglón; las decisiones se escriben como siempre, `D{"¿Pregunta?"}`, y se ven como tarjetas ámbar. Poné `sí` y `no` en las flechas que salen de una decisión (`D -- sí --> E`) para que salgan en verde y rojo. No hace falta escribir colores ni estilos.
 | `grafico` | `titulo`, `chart`, `pie` | configuración de [Chart.js 4](https://www.chartjs.org) (`type`, `data`, `options`); los colores se ponen solos |
 | `formula` | `titulo`, `tex`, `pie` | fórmula en LaTeX (KaTeX) |
 | `tabla` | `titulo`, `columnas`, `filas`, `pie` | tabla; las celdas aceptan Markdown simple |
@@ -183,7 +185,7 @@ El avance personal (lecciones estudiadas y cuestionarios) lo guarda la web en el
 
 La web muestra su versión en el pie y en la página **Cambios**, que salen de `CHANGELOG.md`. **Cada corrida sube la versión**, aunque no haya agregado nada más que el registro.
 
-1. Mirá la primera versión de `CHANGELOG.md` (la de arriba de todo, por ejemplo `## [1.15.0] - …`).
+1. Mirá la primera versión de `CHANGELOG.md` (la de arriba de todo, por ejemplo `## [1.16.0] - …`).
 2. Una actualización de contenido (novedades, una lección, términos) sube el **último** número: `1.10.0` → `1.10.1` → `1.10.2`. Una sección o función nueva sube el del **medio** y vuelve el último a 0 (`1.10.2` → `1.11.0`). El **primero** solo cambia con un rediseño grande.
 3. Agregá la entrada nueva **arriba de todas las versiones** (debajo de la explicación), con la fecha de hoy en Argentina y lo que cambió, por ejemplo:
 
