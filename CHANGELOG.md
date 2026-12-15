@@ -14,7 +14,7 @@ Las fechas y horas son de Argentina (UTC-3).
 
 ### Arreglado
 - En las tarjetas de los diagramas con varios renglones (por ejemplo "Bucle: pensar, usar herramienta, observar"), los renglones se mostraban pegados y fuera de la caja. Ahora van uno debajo del otro, dentro de la tarjeta.
-- Los títulos en negrita ya no se salen del borde de la tarjeta, y las píldoras "sí" y "no" quedan siempre por encima de las cajas.
+- El texto ya no se sale de las tarjetas: los títulos y renglones largos pasan a la línea siguiente dentro de la caja, y las píldoras "sí" y "no" quedan siempre por encima de las cajas.
 
 ## [1.16.0] - 2026-12-15
 
