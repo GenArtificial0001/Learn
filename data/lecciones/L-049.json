@@ -1,0 +1,362 @@
+{
+ "id": "L-049",
+ "titulo": "Ajuste fino (fine-tuning) de un LLM en la práctica",
+ "subtitulo": "Datos, plantilla de chat, pérdida solo en la respuesta, LoRA y un juez: la receta completa para que un modelo hable como vos querés, sin romper lo que ya sabía.",
+ "modulo": "Modelos de lenguaje grandes",
+ "minutos": 13,
+ "nivel": "intermedio",
+ "objetivos": [
+  "Decidir **cuándo** conviene un **ajuste fino** y cuándo alcanza con prompting o RAG.",
+  "Preparar datos con la **plantilla de chat** correcta y calcular la **pérdida solo sobre la respuesta**.",
+  "Configurar un ajuste con **LoRA** y elegir **hiperparámetros** razonables.",
+  "Detectar **sobreajuste** y **olvido catastrófico** mirando curvas de validación, y usar **parada temprana**.",
+  "Evaluar el resultado con pérdida en datos nuevos y con un **LLM como juez**."
+ ],
+ "bloques": [
+  {
+   "tipo": "texto",
+   "titulo": "El laboratorio del MIT: que el modelo hable como Yoda",
+   "md": "El tercer laboratorio de MIT 6.S191 se llama *«Fine-Tune an LLM, You Must!»*. Toma **Gemma 2B** (un modelo de 2.000 millones de parámetros ya ajustado para chat) y lo ajusta para que responda **con un estilo**: primero como un duende irlandés y después como Yoda. Para medir si funcionó, usa **otro LLM como juez** (LFM-40B de Liquid AI) con la plataforma Opik de Comet. El README lo describe como un pipeline completo: **tokenización, plantillas de prompt, ajuste fino y evaluación con LLM**.\n\nEn esta lección seguimos esos pasos y los conectamos con la teoría: el **post-entrenamiento** de L-047 (esto es un SFT chiquito) y **LoRA** de L-048 (es lo que usa el laboratorio). Los ejemplos de código están en castellano, pero la receta es la misma."
+  },
+  {
+   "tipo": "diagrama",
+   "titulo": "¿Hace falta ajustar? Antes, probá lo barato",
+   "mermaid": "flowchart TD\n  P[\"Problema\"] --> Q1{\"¿Lo resuelve un buen prompt con ejemplos?\"}\n  Q1 -->|\"sí\"| F1[\"Prompting (L-044)\"]\n  Q1 -->|\"no\"| Q2{\"¿Le falta información que cambia o es privada?\"}\n  Q2 -->|\"sí\"| F2[\"RAG (próxima lección)\"]\n  Q2 -->|\"no\"| Q3{\"¿Hay que cambiar estilo, formato o comportamiento?\"}\n  Q3 -->|\"sí\"| F3[\"Ajuste fino con LoRA\"]\n  Q3 -->|\"no\"| F4[\"Revisar el problema o cambiar de modelo\"]\n  F3 --> E[\"Evaluar con datos que el modelo no vio\"]",
+   "pie": "Regla práctica (no una ley): el ajuste fino sirve para **cómo** responde el modelo; para **qué datos** conoce, suele ser mejor recuperarlos con RAG."
+  },
+  {
+   "tipo": "tabla",
+   "titulo": "La receta del laboratorio, paso a paso",
+   "columnas": [
+    "Paso",
+    "Qué hace el Lab 3 de MIT 6.S191",
+    "Referencia: TRL SFTTrainer"
+   ],
+   "filas": [
+    [
+     "Modelo",
+     "Gemma 2B para chat (gemma-2-2b-it)",
+     "en el ejemplo, Qwen3-0.6B"
+    ],
+    [
+     "Datos",
+     "pares pregunta-respuesta; la versión «con estilo» la escribió otro LLM",
+     "formatos: texto, prompt-completion o conversacional"
+    ],
+    [
+     "Plantilla",
+     "turnos de usuario y de modelo con las marcas de Gemma",
+     "usa la plantilla de chat del tokenizador"
+    ],
+    [
+     "Pérdida",
+     "entropía cruzada solo sobre los tokens de la respuesta",
+     "en prompt-completion, solo sobre la respuesta"
+    ],
+    [
+     "Adaptación",
+     "LoRA con r = 8 en q, k, v, o, gate, up y down",
+     "LoraConfig(); para adaptadores sugiere tasa ~1e-4"
+    ],
+    [
+     "Optimización",
+     "Lion, tasa 1e-4, 200 pasos de un ejemplo, contexto 512",
+     "por defecto AdamW, tasa 2e-5, lote 8, 3 épocas, largo 1024"
+    ],
+    [
+     "Evaluación",
+     "LLM juez con puntaje 0 a 10 y controles; log-verosimilitud en texto de prueba",
+     "(fuera del entrenador)"
+    ]
+   ],
+   "pie": "Datos del cuaderno LLM_Finetuning.ipynb del laboratorio y de la documentación de TRL. Los valores por defecto son puntos de partida, no recetas mágicas."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "Los datos y la plantilla de chat",
+   "md": "Un modelo de chat aprendió en su post-entrenamiento a leer conversaciones con **marcas especiales**. En Gemma, una pregunta se ve así:\n\n`<start_of_turn>user` + salto de línea + la pregunta + `<end_of_turn>` + salto + `<start_of_turn>model` + salto\n\ny la respuesta termina con `<end_of_turn>`. Esa es su **plantilla de chat** (*chat template*). Si entrenás o preguntás con otro formato, el modelo se confunde: es como cambiarle el idioma de los formularios a un empleado. Por eso las bibliotecas aplican la plantilla del **tokenizador** automáticamente.\n\nSobre los datos: **calidad antes que cantidad**. Como vimos con LIMA en L-047, para enseñar formato y estilo pueden alcanzar pocos ejemplos bien elegidos. Separá desde el principio un **conjunto de validación** que el modelo nunca vea al entrenar, y cuidate de la **fuga de datos**: si el mismo ejemplo aparece en entrenamiento y en validación, la métrica te miente."
+  },
+  {
+   "tipo": "analogia",
+   "titulo": "El ingeniero nuevo en la planta",
+   "md": "Entra a la fábrica un ingeniero recién recibido. Ya sabe ingeniería (está **preentrenado**). En una semana le enseñás cómo se escriben los informes de la planta: el formato, el tono, las siglas. No le enseñás física de nuevo: solo **ajustás cómo responde**.\n\nPero si le hacés copiar **los mismos nueve informes** cien veces, termina recitándolos de memoria y hasta empieza a escribir todo así, incluso el mail para pedir vacaciones. Eso son el **sobreajuste** y el **olvido catastrófico**: por eso se corta a tiempo."
+  },
+  {
+   "tipo": "formula",
+   "titulo": "Pérdida solo sobre la respuesta",
+   "tex": "\\mathcal{L}(\\theta) = -\\frac{1}{|R|} \\sum_{t \\in R} \\log p_\\theta\\!\\left(x_t \\mid x_{<t}\\right), \\qquad R = \\{\\text{posiciones de la respuesta}\\}",
+   "pie": "Es la entropía cruzada de L-046, pero promediada solo sobre los tokens de la respuesta. La pregunta está en el contexto (el modelo la lee) pero no se le pide aprender a escribirla. El Lab 3 arma esta máscara con las posiciones de los caracteres."
+  },
+  {
+   "tipo": "codigo",
+   "titulo": "La máscara de la pérdida en NumPy",
+   "codigo": "import numpy as np\n\nIGNORAR = -100   # convención de PyTorch y Hugging Face: esas posiciones no suman a la pérdida\n\ndef perdida_enmascarada(logp, etiquetas):\n    \"\"\"logp: (T, V) log-probabilidades del modelo; etiquetas: (T,) token correcto o IGNORAR.\"\"\"\n    usar = etiquetas != IGNORAR\n    elegidas = logp[np.arange(len(etiquetas))[usar], etiquetas[usar]]\n    return -elegidas.mean()\n\nrng = np.random.default_rng(0)\nT, V = 10, 50\nz = rng.normal(size=(T, V))\nlogp = z - np.log(np.exp(z).sum(1, keepdims=True))      # log-softmax\ntokens = rng.integers(0, V, size=T)\nn_prompt = 6                                             # los primeros 6 tokens son la pregunta\netiquetas = tokens.copy()\netiquetas[:n_prompt] = IGNORAR                           # no se aprende a escribir la pregunta\nprint(round(perdida_enmascarada(logp, tokens), 3))      # pérdida sobre todo\nprint(round(perdida_enmascarada(logp, etiquetas), 3))   # pérdida solo sobre la respuesta\n",
+   "pie": "Corrido tal cual (los números son de un modelo al azar). En PyTorch y Hugging Face, la etiqueta −100 marca las posiciones que la entropía cruzada ignora; TRL hace esto solo cuando los datos vienen como prompt-completion."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "Entrenar mirando la validación",
+   "md": "Con LoRA las decisiones principales son pocas: el **rango** r (el Lab 3 usa 8), a qué matrices se aplica, la **tasa de aprendizaje** (con adaptadores se usa más alta que en un ajuste completo, del orden de 1e-4) y **cuántos pasos**. Este último es el más traicionero.\n\nMientras entrenás, la pérdida de entrenamiento **siempre** baja. Lo que importa es la pérdida en validación. Además conviene medir una segunda cosa: cómo le va al modelo en **texto general**, para detectar el **olvido catastrófico** (*catastrophic forgetting*): el modelo mejora en lo nuevo y empeora en lo que sabía.\n\nPara verlo sin GPU armamos un experimento de juguete: un modelo de **bigramas de caracteres** «preentrenado» con frases comunes y ajustado con solo 9 frases en estilo Yoda."
+  },
+  {
+   "tipo": "grafico",
+   "titulo": "Ajuste fino de juguete: cuándo cortar",
+   "chart": {
+    "type": "line",
+    "data": {
+     "labels": [
+      0,
+      25,
+      50,
+      75,
+      100,
+      125,
+      150,
+      175,
+      200,
+      225,
+      250,
+      275,
+      300,
+      325,
+      350,
+      375,
+      400
+     ],
+     "datasets": [
+      {
+       "label": "estilo: entrenamiento",
+       "data": [
+        2.586,
+        2.443,
+        2.346,
+        2.271,
+        2.212,
+        2.164,
+        2.126,
+        2.093,
+        2.067,
+        2.043,
+        2.024,
+        2.006,
+        1.991,
+        1.977,
+        1.965,
+        1.955,
+        1.945
+       ]
+      },
+      {
+       "label": "estilo: validación",
+       "data": [
+        2.665,
+        2.615,
+        2.588,
+        2.573,
+        2.567,
+        2.568,
+        2.571,
+        2.576,
+        2.583,
+        2.59,
+        2.597,
+        2.604,
+        2.611,
+        2.618,
+        2.626,
+        2.633,
+        2.64
+       ]
+      },
+      {
+       "label": "texto general: validación",
+       "data": [
+        2.48,
+        2.461,
+        2.457,
+        2.459,
+        2.464,
+        2.473,
+        2.482,
+        2.493,
+        2.503,
+        2.514,
+        2.525,
+        2.535,
+        2.545,
+        2.555,
+        2.565,
+        2.575,
+        2.584
+       ]
+      }
+     ]
+    },
+    "options": {
+     "plugins": {
+      "legend": {
+       "position": "bottom"
+      }
+     },
+     "scales": {
+      "x": {
+       "title": {
+        "display": true,
+        "text": "pasos de ajuste fino"
+       }
+      },
+      "y": {
+       "title": {
+        "display": true,
+        "text": "entropía cruzada (nats por carácter)"
+       }
+      }
+     }
+    }
+   },
+   "pie": "Calculado con NumPy: matriz de bigramas de 33 caracteres preentrenada con descenso por gradiente sobre 12 frases generales (con parada temprana) y ajustada con descenso por gradiente completo sobre 9 frases en estilo Yoda; se validó con otras 5 frases de estilo y 4 generales (estas últimas son las mismas que se usaron para cortar el preentrenamiento). La validación de estilo toca su mínimo en el paso 100 (2,567) y después sube; la general empeora de 2,480 a 2,584. Es un modelo minúsculo: ilustra la forma de las curvas, no los números de un LLM."
+  },
+  {
+   "tipo": "idea",
+   "titulo": "La validación manda",
+   "md": "En el gráfico, la pérdida de entrenamiento baja sin parar (2,586 → 1,945), pero el modelo **solo mejora de verdad hasta el paso 100**. Después memoriza las 9 frases (sobreajuste) y, de yapa, se olvida de cómo es el texto común. La solución práctica es la **parada temprana** (*early stopping*): guardar el modelo del mejor punto de validación. También ayudan más datos, una tasa más baja, un rango chico y **mezclar algunos ejemplos generales** con los de la tarea."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "Evaluar: números y un juez",
+   "md": "El Lab 3 evalúa de dos formas:\n\n1. **Pérdida en un texto de prueba** con el estilo buscado (la log-verosimilitud del modelo ajustado sobre texto de Yoda que no vio): es objetiva y barata.\n2. **LLM como juez**: otro modelo recibe una descripción del estilo, un ejemplo y la respuesta a evaluar, y devuelve un JSON con un puntaje de 0 a 10. Se califican 20 respuestas generadas, 20 textos sin estilo (**control negativo**) y 20 textos con estilo de los datos de entrenamiento (**control positivo**), y se comparan media y desvío.\n\nLos controles son la clave: si el juez le pone 8 al texto sin estilo, el juez no sirve. Los jueces automáticos tienen sesgos propios; la evaluación y los benchmarks tienen su propia lección más adelante en este módulo."
+  },
+  {
+   "tipo": "codigo",
+   "titulo": "El mismo ajuste con Hugging Face TRL y LoRA",
+   "codigo": "from datasets import Dataset\nfrom peft import LoraConfig\nfrom trl import SFTConfig, SFTTrainer\n\nejemplos = [\n    {\"prompt\": [{\"role\": \"user\", \"content\": \"¿Cómo se ceba un buen mate?\"}],\n     \"completion\": [{\"role\": \"assistant\", \"content\": \"Agua sin hervir usar debés, joven cebador.\"}]},\n    # ... cientos de pares más, revisados a mano\n]\ndatos = Dataset.from_list(ejemplos)\n\nlora = LoraConfig(r=8, lora_alpha=16, task_type=\"CAUSAL_LM\",\n                  target_modules=[\"q_proj\", \"k_proj\", \"v_proj\", \"o_proj\"])\nargs = SFTConfig(output_dir=\"modelo-estilo\", learning_rate=1e-4,\n                 num_train_epochs=3, max_length=512)\n\ntrainer = SFTTrainer(model=\"Qwen/Qwen3-0.6B\", train_dataset=datos,\n                     args=args, peft_config=lora)\ntrainer.train()      # con formato prompt-completion, la pérdida va solo sobre la respuesta\n",
+   "pie": "Armado según la documentación de SFTTrainer y de PEFT; no se corrió acá porque necesita GPU y descargar el modelo. Con datos en formato prompt-completion, TRL calcula la pérdida solo sobre la respuesta y aplica la plantilla de chat del modelo."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "Errores que se pagan caro",
+   "md": "- **Plantilla equivocada**: el modelo responde raro o no corta. Usá la del tokenizador.\n- **Entrenar sobre la pregunta**: el modelo aprende a inventar preguntas. Enmascará.\n- **Tasa de aprendizaje alta o demasiados pasos**: sobreajuste y olvido. Mirá la validación.\n- **Validar con ejemplos que estaban en el entrenamiento**: métricas infladas.\n- **No revisar los datos**: si los generó otro LLM (como en el Lab 3), leé una muestra; los errores se copian.\n- **Olvidarse de la licencia y la privacidad**: revisá qué permite la licencia del modelo de **pesos abiertos** y no metas datos personales en el entrenamiento; un modelo puede memorizarlos (L-046)."
+  }
+ ],
+ "resumen": [
+  "Antes de ajustar, probá prompting; si falta información cambiante, RAG. El **ajuste fino** cambia estilo, formato y comportamiento.",
+  "Usá la **plantilla de chat** del modelo y calculá la **pérdida solo sobre la respuesta** (etiqueta −100 en el resto).",
+  "Con **LoRA**: r = 8–16, tasa del orden de 1e-4, pocas épocas. El Lab 3 del MIT usa r = 8, Lion y 200 pasos.",
+  "La pérdida de entrenamiento siempre baja: decidí con la validación y medí también texto general para detectar **olvido catastrófico**; usá **parada temprana**.",
+  "Evaluá con pérdida en datos nuevos y con un **LLM como juez** calibrado con controles positivos y negativos."
+ ],
+ "glosario": [
+  {
+   "es": "Ajuste fino",
+   "en": "fine-tuning",
+   "def": "Seguir entrenando un modelo preentrenado con datos de una tarea o estilo específicos."
+  },
+  {
+   "es": "Plantilla de chat",
+   "en": "chat template",
+   "def": "Formato con marcas especiales con que un modelo de chat espera ver los turnos de usuario y de asistente."
+  },
+  {
+   "es": "Pérdida solo en la respuesta",
+   "en": "completion-only loss",
+   "def": "Calcular la entropía cruzada únicamente sobre los tokens de la respuesta, enmascarando la pregunta."
+  },
+  {
+   "es": "Olvido catastrófico",
+   "en": "catastrophic forgetting",
+   "def": "Cuando un modelo, al aprender algo nuevo, empeora en lo que ya sabía hacer."
+  },
+  {
+   "es": "Parada temprana",
+   "en": "early stopping",
+   "def": "Cortar el entrenamiento, o quedarse con el punto, donde la pérdida de validación es mínima."
+  },
+  {
+   "es": "LLM como juez",
+   "en": "LLM-as-a-judge",
+   "def": "Usar otro modelo de lenguaje, con una consigna y una escala, para puntuar respuestas."
+  },
+  {
+   "es": "LoRA",
+   "en": "low-rank adaptation",
+   "def": "Ajuste que congela los pesos y entrena un cambio de rango bajo; es lo que usa el Lab 3."
+  },
+  {
+   "es": "Sobreajuste",
+   "en": "overfitting",
+   "def": "Aprender de memoria los datos de entrenamiento y empeorar con datos nuevos."
+  }
+ ],
+ "quiz": [
+  {
+   "pregunta": "Querés que un LLM responda preguntas sobre los precios de tu empresa, que cambian todas las semanas. ¿Qué conviene primero?",
+   "opciones": [
+    "Ajuste fino completo cada semana",
+    "Preentrenar un modelo propio",
+    "RAG: recuperar los precios vigentes y pasárselos en el contexto",
+    "Subir la temperatura"
+   ],
+   "correcta": 2,
+   "explicacion": "Es información que cambia: mejor buscarla al momento. El ajuste fino sirve más para estilo y comportamiento."
+  },
+  {
+   "pregunta": "¿Para qué se ponen etiquetas −100 en los tokens de la pregunta?",
+   "opciones": [
+    "Para que no sumen a la pérdida: se aprende solo a escribir la respuesta",
+    "Para borrarlos del contexto",
+    "Para que el modelo los ignore al leer",
+    "Para acelerar la tokenización"
+   ],
+   "correcta": 0,
+   "explicacion": "La pregunta sigue en el contexto, pero no se entrena al modelo a generarla."
+  },
+  {
+   "pregunta": "En el experimento de juguete, la pérdida de entrenamiento sigue bajando hasta el paso 400. ¿Qué modelo te quedás?",
+   "opciones": [
+    "El del paso 400, porque tiene menor pérdida de entrenamiento",
+    "El del paso 0, para no arriesgar",
+    "Cualquiera, da lo mismo",
+    "El del paso 100, donde la validación es mínima"
+   ],
+   "correcta": 3,
+   "explicacion": "Parada temprana: la validación es la que estima cómo le irá con datos nuevos."
+  },
+  {
+   "pregunta": "¿Para qué sirve el control negativo al usar un LLM como juez?",
+   "opciones": [
+    "Para entrenar al juez",
+    "Para verificar que el juez le pone nota baja a lo que no tiene el estilo",
+    "Para ahorrar llamadas a la API",
+    "Para que la nota final sea más alta"
+   ],
+   "correcta": 1,
+   "explicacion": "Si el juez puntúa alto un texto sin estilo, su nota no mide lo que querés."
+  }
+ ],
+ "fuentes": [
+  {
+   "nombre": "MIT 6.S191, Introduction to Deep Learning (sitio del curso; Software Lab 3: Fine-Tune an LLM)",
+   "url": "https://introtodeeplearning.com/"
+  },
+  {
+   "nombre": "MIT 6.S191, edición 2025: clases (incluye Large Language Models I y II) y laboratorios",
+   "url": "https://introtodeeplearning.com/2025/index.html"
+  },
+  {
+   "nombre": "MIT 6.S191, Lab 3: README (espejo en CoCalc del repositorio oficial)",
+   "url": "https://cocalc.com/github/aamini/introtodeeplearning/blob/master/lab3/README.md"
+  },
+  {
+   "nombre": "MIT 6.S191, Lab 3: cuaderno LLM_Finetuning.ipynb (espejo en CoCalc)",
+   "url": "https://cocalc.com/github/aamini/introtodeeplearning/blob/master/lab3/LLM_Finetuning.ipynb"
+  },
+  {
+   "nombre": "Hugging Face TRL, documentación de SFTTrainer",
+   "url": "https://huggingface.co/docs/trl/main/en/sft_trainer"
+  },
+  {
+   "nombre": "Hugging Face PEFT, guía conceptual de LoRA",
+   "url": "https://huggingface.co/docs/peft/main/conceptual_guides/lora"
+  }
+ ]
+}

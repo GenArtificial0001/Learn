@@ -1,0 +1,391 @@
+{
+ "id": "L-052",
+ "titulo": "Razonamiento en LLM",
+ "subtitulo": "Pensar paso a paso, muestrear varias veces, verificar y premiar lo que se puede comprobar: así aprendieron a razonar los modelos de lenguaje.",
+ "modulo": "Modelos de lenguaje grandes",
+ "minutos": 14,
+ "nivel": "avanzado",
+ "objetivos": [
+  "Entender qué es una **cadena de pensamiento** y por qué mejora problemas de varios pasos.",
+  "Comparar estrategias de **decodificación**: voraz, por haz, top-k, **top-p** y temperatura.",
+  "Simular la **autoconsistencia** (voto mayoritario) y ver cuándo ayuda y cuándo empeora.",
+  "Explicar el entrenamiento con **recompensas verificables** (RLVR) de DeepSeek-R1 y la ventaja de grupo de **GRPO**.",
+  "Conocer el **cómputo en tiempo de inferencia**, los verificadores (ORM y PRM) y los límites de la cadena de pensamiento."
+ ],
+ "bloques": [
+  {
+   "tipo": "texto",
+   "titulo": "De una vez o paso a paso",
+   "md": "Probá este problema: *el 60 pasa por la parada cada 12 minutos y el 152 cada 18. Si pasaron juntos a las 8:00, ¿a qué hora vuelven a coincidir?*\n\nSi contestás de una, es fácil equivocarse. Si lo escribís en pasos (12 = 2²·3, 18 = 2·3², el mínimo común múltiplo es 36, entonces 8:36), cada paso es simple y el resultado sale solo. Un LLM genera de a un token (L-037): si tiene que escupir «8:36» de entrada, toda la cuenta tiene que pasar en un solo paso de la red. Si antes escribe los pasos, **cada token nuevo puede apoyarse en los anteriores**.\n\nEso es una **cadena de pensamiento** (*chain of thought*, CoT): «una serie de pasos intermedios de razonamiento». Wei et al. (2022) mostraron que con solo poner en el prompt **ocho ejemplos resueltos paso a paso**, un modelo de 540.000 millones de parámetros alcanzaba el mejor resultado de entonces en GSM8K, un benchmark de problemas de matemática con enunciado. En L-044 lo viste como técnica de prompting; acá vamos a ver cómo se convirtió en algo que los modelos **aprenden** a hacer."
+  },
+  {
+   "tipo": "analogia",
+   "titulo": "La cuenta en el borde de la hoja",
+   "md": "En la escuela te pedían que **mostraras el desarrollo**: no solo para que la maestra corrigiera, sino porque escribir los pasos intermedios te deja usar la hoja como **memoria de trabajo**. La cadena de pensamiento es el borde de la hoja del modelo: tokens que no son la respuesta, pero que le dan lugar para hacer la cuenta. Y como en la escuela, un desarrollo prolijo no garantiza que la respuesta esté bien… ni que el desarrollo cuente lo que realmente pasó en tu cabeza."
+  },
+  {
+   "tipo": "tabla",
+   "titulo": "Cómo elegir el próximo token: estrategias de decodificación",
+   "columnas": [
+    "Estrategia",
+    "Qué hace",
+    "Cuándo conviene (según CS224N)"
+   ],
+   "filas": [
+    [
+     "Decodificación voraz (greedy)",
+     "elige siempre el token más probable",
+     "respuestas definidas (matemática, código, datos) y reproducibilidad"
+    ],
+    [
+     "Búsqueda por haz (beam search)",
+     "mantiene las k secuencias parciales más probables",
+     "clásica en traducción; menos usada en LLM modernos"
+    ],
+    [
+     "Muestreo top-k",
+     "sortea entre los k tokens más probables",
+     "texto abierto; corta mal si la distribución es muy plana o muy picuda"
+    ],
+    [
+     "Muestreo top-p (núcleo)",
+     "sortea entre el menor grupo de tokens que suma probabilidad p",
+     "texto abierto y cadenas de pensamiento largas"
+    ],
+    [
+     "Temperatura",
+     "aplana o afila la distribución antes de elegir",
+     "no es un algoritmo: se combina con los anteriores"
+    ]
+   ],
+   "pie": "Fuente: clase 12 de CS224N 2026 (Reasoning 1). Las secuencias más probables pueden ser repetitivas: la repetición se refuerza a sí misma."
+  },
+  {
+   "tipo": "grafico",
+   "titulo": "El riesgo de la cola: cada token es una tirada de dados",
+   "chart": {
+    "type": "line",
+    "data": {
+     "labels": [
+      0,
+      10,
+      20,
+      30,
+      40,
+      50,
+      60,
+      70,
+      80,
+      90,
+      100
+     ],
+     "datasets": [
+      {
+       "label": "Probabilidad de no salir nunca de la zona del 95 %",
+       "data": [
+        1.0,
+        0.599,
+        0.358,
+        0.215,
+        0.129,
+        0.077,
+        0.046,
+        0.028,
+        0.017,
+        0.01,
+        0.006
+       ]
+      }
+     ]
+    },
+    "options": {
+     "plugins": {
+      "legend": {
+       "position": "bottom"
+      }
+     },
+     "scales": {
+      "x": {
+       "title": {
+        "display": true,
+        "text": "tokens generados"
+       }
+      },
+      "y": {
+       "beginAtZero": true,
+       "max": 1
+      }
+     }
+    }
+   },
+   "pie": "Calculado como 0,95ⁿ: si en cada token hay 5 % de chance de muestrear algo fuera de la zona de alta probabilidad, en 30 tokens solo queda un 21 % de chance de no haber salido nunca (la cifra coincide con la de la clase de CS224N). Por eso, en cadenas de miles de tokens, el modelo tiene que saber **recuperarse** de un paso raro."
+  },
+  {
+   "tipo": "formula",
+   "titulo": "Muestrear varias veces y elegir",
+   "tex": "\\hat{a}_{\\text{voto}} = \\arg\\max_{a} \\sum_{i=1}^{N} \\mathbb{1}[a_i = a] \\qquad\\qquad P(\\text{alguna correcta}) = 1 - (1-p)^{N}",
+   "pie": "Izquierda: **autoconsistencia** (self-consistency), el voto mayoritario entre las respuestas finales a_i de N cadenas muestreadas. Derecha: si cada muestra acierta con probabilidad p y tenés un verificador perfecto que reconoce la correcta (mejor de N), alcanza con que una acierte."
+  },
+  {
+   "tipo": "grafico",
+   "titulo": "Autoconsistencia: votar ayuda… si la correcta es la favorita",
+   "chart": {
+    "type": "line",
+    "data": {
+     "labels": [
+      1,
+      3,
+      5,
+      7,
+      10,
+      15,
+      20,
+      30,
+      40
+     ],
+     "datasets": [
+      {
+       "label": "Voto mayoritario, p = 0,6",
+       "data": [
+        0.604,
+        0.709,
+        0.812,
+        0.871,
+        0.925,
+        0.964,
+        0.982,
+        0.996,
+        0.999
+       ]
+      },
+      {
+       "label": "Voto mayoritario, p = 0,45",
+       "data": [
+        0.45,
+        0.514,
+        0.593,
+        0.644,
+        0.702,
+        0.769,
+        0.809,
+        0.873,
+        0.903
+       ]
+      },
+      {
+       "label": "Voto mayoritario, p = 0,3",
+       "data": [
+        0.3,
+        0.312,
+        0.339,
+        0.349,
+        0.35,
+        0.364,
+        0.359,
+        0.353,
+        0.338
+       ]
+      },
+      {
+       "label": "Mejor de N con verificador perfecto, p = 0,45",
+       "data": [
+        0.45,
+        0.834,
+        0.95,
+        0.985,
+        0.997,
+        1.0,
+        1.0,
+        1.0,
+        1.0
+       ]
+      }
+     ]
+    },
+    "options": {
+     "plugins": {
+      "legend": {
+       "position": "bottom"
+      }
+     },
+     "scales": {
+      "x": {
+       "title": {
+        "display": true,
+        "text": "cantidad de cadenas muestreadas N"
+       }
+      },
+      "y": {
+       "beginAtZero": true,
+       "max": 1,
+       "title": {
+        "display": true,
+        "text": "probabilidad de terminar con la respuesta correcta"
+       }
+      }
+     }
+    }
+   },
+   "pie": "Simulación con NumPy (20.000 repeticiones por punto): cada cadena acierta con probabilidad p y, si falla, cae en una de cuatro respuestas erróneas con pesos 50/25/15/10 %. Con p = 0,45, votar 40 cadenas sube de 45 % a 90 %. Con p = 0,3 la respuesta errónea favorita (35 %) es más probable que la correcta y votar **empeora** (34 % con N = 40). El verificador perfecto es una cota optimista."
+  },
+  {
+   "tipo": "codigo",
+   "titulo": "Autoconsistencia en pocas líneas",
+   "codigo": "from collections import Counter\nimport numpy as np\n\nrng = np.random.default_rng(0)\nrespuestas = [\"8:36\", \"8:30\", \"9:12\", \"8:54\", \"8:06\"]\nprobs = [0.45, 0.275, 0.1375, 0.0825, 0.055]   # la correcta es 8:36\n\ndef cadena():\n    \"\"\"Simula una cadena de pensamiento muestreada (temperatura > 0).\"\"\"\n    return rng.choice(respuestas, p=probs)\n\ndef autoconsistencia(N):\n    votos = Counter(cadena() for _ in range(N))\n    return votos.most_common(1)[0][0]\n\nfor N in (1, 5, 25):\n    aciertos = sum(autoconsistencia(N) == \"8:36\" for _ in range(2000))\n    print(N, aciertos / 2000)   # sube de ~0.45 a ~0.6 y ~0.85",
+   "pie": "En un sistema real, cadena() llama al LLM con temperatura mayor que cero y extrae la respuesta final (por ejemplo, el último número o lo que sigue a «La respuesta es»). Cuesta N veces más tokens."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "De pedirlo en el prompt a entrenarlo: recompensas verificables",
+   "md": "La autoconsistencia muestra que **los caminos de razonamiento ya están** en el modelo preentrenado: la decodificación voraz a veces los esconde. ¿Y si lo entrenamos para que los use solo? Ahí entra el aprendizaje por refuerzo (L-027, L-041) con **recompensas verificables** (*RL with verifiable rewards*, RLVR), la receta de DeepSeek-R1:\n\n- **Recompensa de exactitud**: 1 o 0. En matemática se compara la respuesta con la solución; en código se corren tests.\n- **Recompensa de formato**: un premio chico por razonar dentro de etiquetas `<think>…</think>` antes de responder.\n- **Sin modelo de recompensa de proceso**: DeepSeek argumenta que puntuar cada paso es caro, fácil de engañar (*reward hacking*) y limita la exploración.\n\nCon solo eso (la versión R1-Zero) emergieron conductas que nadie programó: **autoverificación**, **volver atrás** y deliberar más, con respuestas que pasaron de cientos a miles de tokens. También salieron defectos: texto poco legible y mezcla de idiomas. El R1 final agrega datos de arranque y combina SFT y RL (como en L-047); según la clase, **el RL descubre capacidades y el SFT les da confiabilidad**. Y el razonamiento se puede **destilar** a modelos de apenas 1.500 millones de parámetros."
+  },
+  {
+   "tipo": "diagrama",
+   "titulo": "Un paso de entrenamiento con recompensas verificables (estilo GRPO)",
+   "mermaid": "flowchart LR\n  P[\"Problema con solución conocida\"] --> M[\"Política: el LLM\"]\n  M --> G[\"Grupo de G respuestas con think\"]\n  G --> V[\"Verificador: compara resultado o corre tests\"]\n  V --> R[\"Recompensas 0 o 1\"]\n  R --> A[\"Ventaja = recompensa menos media del grupo, dividido desvío\"]\n  A --> U[\"Actualizar la política con penalización KL\"]\n  U --> M",
+   "pie": "GRPO (de DeepSeekMath) evita la red de valor de PPO: compara cada respuesta con las otras del mismo grupo."
+  },
+  {
+   "tipo": "formula",
+   "titulo": "La ventaja relativa de grupo en GRPO",
+   "tex": "A_i = \\frac{r_i - \\operatorname{media}(r_1,\\dots,r_G)}{\\operatorname{desvío}(r_1,\\dots,r_G)}",
+   "pie": "Si de 8 respuestas aciertan 2, esas dos reciben ventaja positiva y las otras seis negativa. Si aciertan todas (o ninguna), el desvío es cero y no hay señal: por eso DAPO se queda solo con grupos que tienen al menos una correcta y una incorrecta."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "Pensar más al responder: cómputo en tiempo de inferencia",
+   "md": "Hay dos formas de gastar más cómputo: entrenar un modelo más grande o dejar que el modelo **piense más al responder** (*test-time compute*), idea que popularizó o1 en 2024. Las estrategias:\n\n- **Mejor de N**: muestrear N soluciones y que un **verificador** elija.\n- **Revisiones secuenciales**: que el modelo critique y corrija su propia respuesta.\n- **Búsqueda por haz con PRM**: podar candidatos paso a paso según un puntaje por paso.\n\nLos verificadores pueden ser **ORM** (*outcome reward model*: puntúa la respuesta final), **PRM** (*process reward model*: puntúa cada paso) o específicos del dominio, como ejecutar el código. En «Let's Verify Step by Step», la supervisión por proceso superó a la de resultado y resolvió el 78 % de un subconjunto del benchmark MATH, con 800.000 etiquetas humanas por paso. Snell et al. (2024) encontraron que repartir el cómputo según la dificultad de cada problema es más de **4 veces más eficiente** que el mejor de N, y que, en problemas donde el modelo chico ya acierta a veces, ese modelo chico con más cómputo de inferencia le gana a uno **14 veces más grande**. Consejo de la clase: no uses por defecto el modelo más grande; **invertí en verificación**."
+  },
+  {
+   "tipo": "idea",
+   "titulo": "Razonar es buscar y verificar",
+   "md": "Fijate el parecido con lo que viste en L-003: A* explora caminos guiado por una **estimación de valor** y se queda con el mejor. Un LLM que razona genera **candidatos** (cadenas de pensamiento), los **evalúa** (voto, verificador, PRM) y, entrenado con RL, aprende a **gastar más pasos en los problemas difíciles**. La calidad del verificador manda: por eso el RLVR brilla en matemática y código, donde la respuesta se puede comprobar, y le cuesta en tareas abiertas."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "Límites: lo que la cadena de pensamiento no garantiza",
+   "md": "- **Fidelidad** (*faithfulness*): un estudio de Anthropic citado en CS224N les dio pistas a los modelos y encontró que, cuando usaban la pista, la cadena lo **admitía** a menudo menos del 20 % de las veces. El RL basado en resultados la mejoró al principio, pero se estancó (28 % en MMLU, 20 % en GPQA). Leer la cadena no alcanza para detectar atajos (lo vas a retomar en L-054).\n- **Bucles**: los modelos de razonamiento a veces repiten el mismo fragmento una y otra vez, más con temperatura baja, en modelos chicos y en problemas difíciles.\n- **Alcance**: el RLVR necesita una respuesta verificable y no produce por sí solo conductas de seguridad.\n- **No siempre conviene pensar**: hay tareas donde razonar paso a paso empeora el resultado, igual que en las personas.\n\nRegla práctica para tus sistemas: decodificación voraz para respuestas cerradas y reproducibles; muestreo y cadenas largas para problemas difíciles, siempre con algo que **verifique** el resultado."
+  }
+ ],
+ "resumen": [
+  "Una **cadena de pensamiento** son pasos intermedios que le dan al modelo lugar para calcular antes de responder.",
+  "Voraz para respuestas definidas; top-p y temperatura para texto abierto y cadenas largas.",
+  "La **autoconsistencia** vota entre N cadenas: ayuda si la respuesta correcta es la más probable, y si no, empeora.",
+  "DeepSeek-R1 mostró que el RL con **recompensas verificables** hace emerger verificación y vuelta atrás; GRPO compara respuestas dentro de un grupo.",
+  "El **cómputo en tiempo de inferencia** (mejor de N, revisiones, PRM) puede rendir más que agrandar el modelo.",
+  "La cadena no siempre es fiel a lo que el modelo hizo: hay que verificar resultados, no solo leer el razonamiento."
+ ],
+ "glosario": [
+  {
+   "es": "Cadena de pensamiento",
+   "en": "chain of thought (CoT)",
+   "def": "Pasos intermedios de razonamiento que el modelo escribe antes de la respuesta final."
+  },
+  {
+   "es": "Autoconsistencia",
+   "en": "self-consistency",
+   "def": "Muestrear varias cadenas de pensamiento y quedarse con la respuesta más votada."
+  },
+  {
+   "es": "Muestreo top-p",
+   "en": "top-p (nucleus) sampling",
+   "def": "Sortear el próximo token entre el menor grupo de tokens cuya probabilidad suma p."
+  },
+  {
+   "es": "Recompensas verificables",
+   "en": "RL with verifiable rewards (RLVR)",
+   "def": "Aprendizaje por refuerzo donde la recompensa sale de comprobar la respuesta (solución conocida o tests)."
+  },
+  {
+   "es": "Modelo de recompensa de proceso",
+   "en": "process reward model (PRM)",
+   "def": "Verificador que puntúa cada paso del razonamiento, no solo la respuesta final."
+  },
+  {
+   "es": "Cómputo en tiempo de inferencia",
+   "en": "test-time compute",
+   "def": "Gastar más cálculo al responder (muestrear, revisar, verificar) para mejorar la respuesta."
+  },
+  {
+   "es": "Razonamiento",
+   "en": "reasoning",
+   "def": "Capacidad de resolver problemas encadenando pasos intermedios."
+  }
+ ],
+ "quiz": [
+  {
+   "pregunta": "¿Por qué una cadena de pensamiento ayuda a un modelo que genera de a un token?",
+   "opciones": [
+    "Porque cada token nuevo puede apoyarse en los pasos ya escritos",
+    "Porque reduce la cantidad de tokens",
+    "Porque desactiva la atención",
+    "Porque cambia los pesos del modelo"
+   ],
+   "correcta": 0,
+   "explicacion": "Los pasos intermedios funcionan como **memoria de trabajo**: el modelo no tiene que hacer toda la cuenta en un único token."
+  },
+  {
+   "pregunta": "En la simulación, con p = 0,3 y una respuesta errónea con probabilidad 0,35, ¿qué pasa al votar entre más cadenas?",
+   "opciones": [
+    "Mejora hasta casi 100 %",
+    "Queda igual",
+    "Empeora: el voto amplifica la respuesta más probable, que es la errónea",
+    "Depende de la temperatura únicamente"
+   ],
+   "correcta": 2,
+   "explicacion": "El voto mayoritario converge a la respuesta **más probable**. Si esa no es la correcta, más votos empeoran."
+  },
+  {
+   "pregunta": "En GRPO, ¿qué pasa si las 8 respuestas de un grupo son correctas?",
+   "opciones": [
+    "Todas reciben ventaja máxima",
+    "No hay señal de aprendizaje: el desvío es cero",
+    "Se activa el modelo de recompensa de proceso",
+    "El grupo se duplica"
+   ],
+   "correcta": 1,
+   "explicacion": "La ventaja es la recompensa **relativa** al grupo; sin diferencias no hay gradiente (por eso DAPO filtra esos grupos)."
+  },
+  {
+   "pregunta": "¿Qué distingue a un PRM de un ORM?",
+   "opciones": [
+    "El PRM solo sirve para código",
+    "El ORM puntúa cada paso",
+    "No hay diferencia",
+    "El PRM puntúa cada paso del razonamiento; el ORM, solo el resultado final"
+   ],
+   "correcta": 3,
+   "explicacion": "**Proceso** contra **resultado**: el PRM da señal paso a paso y sirve para podar búsquedas."
+  }
+ ],
+ "fuentes": [
+  {
+   "nombre": "CS224N 2026, clase 12: Reasoning 1 (slides)",
+   "url": "https://web.stanford.edu/class/cs224n/slides_w26/cs224n-2026-lecture12-reasoning-part1.pdf"
+  },
+  {
+   "nombre": "CS224N 2026, clase 13: Reasoning 2 (slides)",
+   "url": "https://web.stanford.edu/class/cs224n/slides_w26/cs224n-2026-lecture13-reasoning-part2.pdf"
+  },
+  {
+   "nombre": "Wei et al. (2022), Chain-of-Thought Prompting Elicits Reasoning in Large Language Models, arXiv",
+   "url": "https://arxiv.org/abs/2201.11903"
+  },
+  {
+   "nombre": "Wang et al. (2022), Self-Consistency Improves Chain of Thought Reasoning in Language Models, arXiv",
+   "url": "https://arxiv.org/abs/2203.11171"
+  },
+  {
+   "nombre": "DeepSeek-AI (2025), DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via Reinforcement Learning, arXiv",
+   "url": "https://arxiv.org/abs/2501.12948"
+  },
+  {
+   "nombre": "Snell et al. (2024), Scaling LLM Test-Time Compute Optimally can be More Effective than Scaling Model Parameters, arXiv",
+   "url": "https://arxiv.org/abs/2408.03314"
+  },
+  {
+   "nombre": "Lightman et al. (2023), Let's Verify Step by Step, arXiv",
+   "url": "https://arxiv.org/abs/2305.20050"
+  }
+ ]
+}

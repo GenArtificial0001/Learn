@@ -1,0 +1,848 @@
+{
+ "id": "L-046",
+ "titulo": "Preentrenamiento: escalado, datos y sistemas",
+ "subtitulo": "Antes de charlar, un LLM lee billones de tokens prediciendo la palabra siguiente: cuánto modelo, cuántos datos y cuántas GPU se deciden con números, no a ojo.",
+ "modulo": "Modelos de lenguaje grandes",
+ "minutos": 14,
+ "nivel": "intermedio",
+ "objetivos": [
+  "Entender el **preentrenamiento** como aprendizaje auto-supervisado: predecir el próximo **token** con **entropía cruzada**.",
+  "Conocer de dónde salen los **datos** (la web) y por qué se filtran y se **deduplican**.",
+  "Leer una **ley de escalado** y usar C ≈ 6·N·D para repartir un presupuesto de **FLOPs** entre parámetros y tokens.",
+  "Entender la corrección de **Chinchilla**: modelo y datos tienen que crecer juntos.",
+  "Estimar la memoria de un entrenamiento y saber para qué sirven el **paralelismo de datos**, el **paralelismo de modelo** y ZeRO."
+ ],
+ "bloques": [
+  {
+   "tipo": "texto",
+   "titulo": "Leer todo internet adivinando la palabra que sigue",
+   "md": "En L-038 vimos el **aprendizaje auto-supervisado**: inventar una tarea cuya respuesta ya está en los datos. El **preentrenamiento** (*pretraining*) de un LLM es esa idea llevada al extremo: un **transformer** decodificador (L-037) lee texto y, en cada posición, tiene que adivinar el **token** siguiente. No hace falta que nadie etiquete nada: la respuesta correcta es, literalmente, la palabra que viene después en el texto.\n\nPara acertar «el colectivo venía tan lleno que no ___» el modelo tiene que saber gramática, un poco del mundo y hasta de colectivos. CS224N lista lo que parece aprender así: datos sueltos, sintaxis, a quién se refieren los pronombres, sentimiento, algo de razonamiento y aritmética básica. También absorbe **sesgos** del texto y puede **memorizar** material con derechos de autor o datos semiprivados que andan por la web.\n\nEl resultado es un **modelo base**: no es todavía un asistente (eso es el **post-entrenamiento**, el tema de la próxima lección), pero ya tiene casi todo su conocimiento. Como dice una de las frases que cita CS224N (Devlin et al.): *«Pretrain once, finetune many times»*."
+  },
+  {
+   "tipo": "formula",
+   "titulo": "La pérdida del preentrenamiento",
+   "tex": "\\mathcal{L}(\\theta) = -\\frac{1}{T}\\sum_{t=1}^{T} \\log p_\\theta\\!\\left(x_t \\mid x_1, \\dots, x_{t-1}\\right)",
+   "pie": "Es la **entropía cruzada** promedio entre el token real x_t y la distribución que predice el modelo. Si el modelo le da probabilidad 1 al token correcto, ese término vale 0. Su exponencial es la **perplejidad** que vimos en L-036."
+  },
+  {
+   "tipo": "tabla",
+   "titulo": "Tres formas de preentrenar, según la arquitectura (CS224N)",
+   "columnas": [
+    "Arquitectura",
+    "Tarea de preentrenamiento",
+    "Ejemplo",
+    "Bueno para"
+   ],
+   "filas": [
+    [
+     "Decodificador",
+     "predecir el próximo token (modelado de lenguaje)",
+     "GPT-1, GPT-3, casi todos los LLM de chat",
+     "generar texto"
+    ],
+    [
+     "Codificador",
+     "lenguaje enmascarado: se predice ~15 % de los tokens (80 % se cambia por [MASK], 10 % por uno al azar, 10 % queda igual)",
+     "BERT, RoBERTa",
+     "clasificar, extraer, embeddings"
+    ],
+    [
+     "Codificador-decodificador",
+     "corrupción de tramos: se tapan pedazos y el decodificador los reconstruye",
+     "T5",
+     "traducir, resumir"
+    ]
+   ],
+   "pie": "Hoy los LLM generativos son casi todos decodificadores; por eso el resto de la lección habla de ellos."
+  },
+  {
+   "tipo": "analogia",
+   "titulo": "Un aprendiz que lee la Biblioteca Nacional entera",
+   "md": "Imaginá un aprendiz encerrado en la Biblioteca Nacional con un único ejercicio: tapar la palabra que sigue en cada renglón y adivinarla. Después de leer millones de libros, diarios y foros, adivina muy bien. Para lograrlo tuvo que aprender castellano, historia, recetas de empanadas y cómo se arma un motor. Nadie le enseñó nada directamente: **el ejercicio lo obligó a aprender**.\n\nAhora pensá en el presupuesto: tenés una cantidad fija de horas de lectura. ¿Conviene un aprendiz con una cabeza enorme que lee pocos libros, o uno con una cabeza más chica que lee muchos más? Esa es exactamente la pregunta de las **leyes de escalado**."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "Los datos: la web, filtrada y sin repetidos",
+   "md": "Los textos salen sobre todo de la web. CS224N muestra la evolución: BERT usó BookCorpus (800 millones de palabras) y la Wikipedia en inglés (2.500 millones); GPT-3 mezcló CommonCrawl, WebText, Wikipedia y dos colecciones de libros. La clase marca además que BookCorpus es polémico porque se armó con ebooks, con dudas de *fair use*.\n\nLa web cruda es ruidosa: menús, spam, páginas duplicadas mil veces. Por eso el armado de un corpus es casi un proyecto de **ingeniería de datos** en sí mismo: extraer el texto del HTML, detectar el idioma, **filtrar por calidad**, **deduplicar** y sacar datos personales. El paper de **FineWeb** (Penedo et al., 2024) documenta un caso abierto: 15 billones de tokens sacados de 96 capturas de Common Crawl, con estudios de cómo afectan la deduplicación y los filtros. Su subconjunto **FineWeb-Edu** (1,3 billones de tokens de texto educativo) da modelos bastante mejores en pruebas de conocimiento y razonamiento como MMLU y ARC.\n\nMoraleja: **no todos los tokens valen lo mismo**. Un token repetido o basura gasta cómputo sin enseñar nada nuevo; recordá el **sobreajuste** de L-024."
+  },
+  {
+   "tipo": "diagrama",
+   "titulo": "Del Common Crawl al modelo base",
+   "mermaid": "flowchart LR\n  W[\"Capturas de la web (Common Crawl)\"] --> X[\"Extraer texto del HTML\"]\n  X --> I[\"Detectar idioma\"]\n  I --> Q[\"Filtros de calidad\"]\n  Q --> DD[\"Deduplicar\"]\n  DD --> P[\"Quitar datos personales\"]\n  P --> T[\"Tokenizar (BPE)\"]\n  T --> E[\"Entrenar: predecir el próximo token\"]\n  E --> M[\"Modelo base\"]",
+   "pie": "Pasos típicos de un corpus de preentrenamiento (FineWeb documenta y mide varios de ellos). El orden exacto cambia según el equipo."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "Leyes de escalado: la pérdida baja como una potencia",
+   "md": "Kaplan et al. (2020) entrenaron muchos modelos y encontraron que la pérdida de prueba baja como una **ley de potencia** (*power law*) con tres cosas: el número de parámetros **N**, el número de tokens de entrenamiento **D** y el cómputo **C**, con tendencias que cubren más de siete órdenes de magnitud. Los exponentes que ajustaron son chicos: por ejemplo, L(N) ∝ N^−0,076 y L(D) ∝ D^−0,095. Detalles como el ancho o la profundidad de la red importan poco dentro de un rango amplio.\n\nLa cuenta del cómputo es sencilla: entrenar cuesta alrededor de **6 operaciones de punto flotante por parámetro y por token**, o sea **C ≈ 6·N·D** **FLOPs** (2 para el pase hacia adelante y 4 para la **retropropagación**). Con un presupuesto C fijo, si agrandás el modelo te alcanzan menos tokens, y al revés.\n\nKaplan concluyó que convenía agrandar mucho el modelo y no tanto los datos (N óptimo ∝ C^0,73). Dos años después, **Chinchilla** (Hoffmann et al., 2022) repitió el estudio con más de 400 modelos, de 70 millones a más de 16.000 millones de parámetros y de 5.000 a 500.000 millones de tokens, y llegó a otra respuesta: **N y D tienen que crecer más o menos al mismo ritmo**. Si duplicás el modelo, duplicá los tokens."
+  },
+  {
+   "tipo": "formula",
+   "titulo": "La ley paramétrica de Chinchilla",
+   "tex": "L(N, D) = \\underbrace{1{,}69}_{E} + \\frac{406{,}4}{N^{0{,}34}} + \\frac{410{,}7}{D^{0{,}28}}, \\qquad C \\approx 6\\,N\\,D",
+   "pie": "Ecuación 10 de Hoffmann et al. (2022). E es la pérdida «irreducible» del texto; los otros dos términos bajan al agrandar el modelo (N) o los datos (D). Los valores dependen de su corpus y su tokenizador: sirven para razonar, no para predecir otro modelo."
+  },
+  {
+   "tipo": "grafico",
+   "titulo": "Curvas isoFLOP: con el mismo cómputo, ¿modelo grande o muchos datos?",
+   "chart": {
+    "type": "scatter",
+    "data": {
+     "datasets": [
+      {
+       "label": "C = 10²¹ FLOPs",
+       "data": [
+        {
+         "x": 0.1,
+         "y": 2.62
+        },
+        {
+         "x": 0.126,
+         "y": 2.572
+        },
+        {
+         "x": 0.158,
+         "y": 2.529
+        },
+        {
+         "x": 0.2,
+         "y": 2.491
+        },
+        {
+         "x": 0.251,
+         "y": 2.457
+        },
+        {
+         "x": 0.316,
+         "y": 2.428
+        },
+        {
+         "x": 0.398,
+         "y": 2.403
+        },
+        {
+         "x": 0.501,
+         "y": 2.382
+        },
+        {
+         "x": 0.631,
+         "y": 2.364
+        },
+        {
+         "x": 0.794,
+         "y": 2.35
+        },
+        {
+         "x": 1.0,
+         "y": 2.34
+        },
+        {
+         "x": 1.26,
+         "y": 2.333
+        },
+        {
+         "x": 1.58,
+         "y": 2.329
+        },
+        {
+         "x": 2.0,
+         "y": 2.329
+        },
+        {
+         "x": 2.51,
+         "y": 2.332
+        },
+        {
+         "x": 3.16,
+         "y": 2.338
+        },
+        {
+         "x": 3.98,
+         "y": 2.347
+        },
+        {
+         "x": 5.01,
+         "y": 2.36
+        },
+        {
+         "x": 6.31,
+         "y": 2.375
+        },
+        {
+         "x": 7.94,
+         "y": 2.394
+        },
+        {
+         "x": 10.0,
+         "y": 2.416
+        },
+        {
+         "x": 12.6,
+         "y": 2.441
+        },
+        {
+         "x": 15.8,
+         "y": 2.47
+        },
+        {
+         "x": 20.0,
+         "y": 2.502
+        },
+        {
+         "x": 25.1,
+         "y": 2.538
+        },
+        {
+         "x": 31.6,
+         "y": 2.578
+        },
+        {
+         "x": 39.8,
+         "y": 2.622
+        },
+        {
+         "x": 50.1,
+         "y": 2.669
+        },
+        {
+         "x": 63.1,
+         "y": 2.721
+        },
+        {
+         "x": 79.4,
+         "y": 2.778
+        },
+        {
+         "x": 100.0,
+         "y": 2.839
+        },
+        {
+         "x": 126.0,
+         "y": 2.905
+        },
+        {
+         "x": 158.0,
+         "y": 2.976
+        }
+       ],
+       "showLine": true,
+       "pointRadius": 0
+      },
+      {
+       "label": "C = 10²³ FLOPs",
+       "data": [
+        {
+         "x": 0.1,
+         "y": 2.507
+        },
+        {
+         "x": 0.126,
+         "y": 2.452
+        },
+        {
+         "x": 0.158,
+         "y": 2.401
+        },
+        {
+         "x": 0.2,
+         "y": 2.354
+        },
+        {
+         "x": 0.251,
+         "y": 2.312
+        },
+        {
+         "x": 0.316,
+         "y": 2.273
+        },
+        {
+         "x": 0.398,
+         "y": 2.237
+        },
+        {
+         "x": 0.501,
+         "y": 2.205
+        },
+        {
+         "x": 0.631,
+         "y": 2.176
+        },
+        {
+         "x": 0.794,
+         "y": 2.149
+        },
+        {
+         "x": 1.0,
+         "y": 2.126
+        },
+        {
+         "x": 1.26,
+         "y": 2.104
+        },
+        {
+         "x": 1.58,
+         "y": 2.085
+        },
+        {
+         "x": 2.0,
+         "y": 2.069
+        },
+        {
+         "x": 2.51,
+         "y": 2.054
+        },
+        {
+         "x": 3.16,
+         "y": 2.042
+        },
+        {
+         "x": 3.98,
+         "y": 2.031
+        },
+        {
+         "x": 5.01,
+         "y": 2.023
+        },
+        {
+         "x": 6.31,
+         "y": 2.016
+        },
+        {
+         "x": 7.94,
+         "y": 2.011
+        },
+        {
+         "x": 10.0,
+         "y": 2.007
+        },
+        {
+         "x": 12.6,
+         "y": 2.005
+        },
+        {
+         "x": 15.8,
+         "y": 2.005
+        },
+        {
+         "x": 20.0,
+         "y": 2.006
+        },
+        {
+         "x": 25.1,
+         "y": 2.009
+        },
+        {
+         "x": 31.6,
+         "y": 2.014
+        },
+        {
+         "x": 39.8,
+         "y": 2.02
+        },
+        {
+         "x": 50.1,
+         "y": 2.028
+        },
+        {
+         "x": 63.1,
+         "y": 2.037
+        },
+        {
+         "x": 79.4,
+         "y": 2.048
+        },
+        {
+         "x": 100.0,
+         "y": 2.06
+        },
+        {
+         "x": 126.0,
+         "y": 2.074
+        },
+        {
+         "x": 158.0,
+         "y": 2.09
+        },
+        {
+         "x": 200.0,
+         "y": 2.108
+        },
+        {
+         "x": 251.0,
+         "y": 2.127
+        },
+        {
+         "x": 316.0,
+         "y": 2.149
+        },
+        {
+         "x": 398.0,
+         "y": 2.172
+        },
+        {
+         "x": 501.0,
+         "y": 2.198
+        },
+        {
+         "x": 631.0,
+         "y": 2.225
+        },
+        {
+         "x": 794.0,
+         "y": 2.255
+        },
+        {
+         "x": 1000.0,
+         "y": 2.288
+        }
+       ],
+       "showLine": true,
+       "pointRadius": 0
+      },
+      {
+       "label": "C = 10²⁵ FLOPs",
+       "data": [
+        {
+         "x": 0.1,
+         "y": 2.476
+        },
+        {
+         "x": 0.126,
+         "y": 2.419
+        },
+        {
+         "x": 0.158,
+         "y": 2.366
+        },
+        {
+         "x": 0.2,
+         "y": 2.317
+        },
+        {
+         "x": 0.251,
+         "y": 2.271
+        },
+        {
+         "x": 0.316,
+         "y": 2.23
+        },
+        {
+         "x": 0.398,
+         "y": 2.191
+        },
+        {
+         "x": 0.501,
+         "y": 2.156
+        },
+        {
+         "x": 0.631,
+         "y": 2.124
+        },
+        {
+         "x": 0.794,
+         "y": 2.094
+        },
+        {
+         "x": 1.0,
+         "y": 2.066
+        },
+        {
+         "x": 1.26,
+         "y": 2.041
+        },
+        {
+         "x": 1.58,
+         "y": 2.018
+        },
+        {
+         "x": 2.0,
+         "y": 1.997
+        },
+        {
+         "x": 2.51,
+         "y": 1.978
+        },
+        {
+         "x": 3.16,
+         "y": 1.96
+        },
+        {
+         "x": 3.98,
+         "y": 1.944
+        },
+        {
+         "x": 5.01,
+         "y": 1.93
+        },
+        {
+         "x": 6.31,
+         "y": 1.917
+        },
+        {
+         "x": 7.94,
+         "y": 1.905
+        },
+        {
+         "x": 10.0,
+         "y": 1.895
+        },
+        {
+         "x": 12.6,
+         "y": 1.885
+        },
+        {
+         "x": 15.8,
+         "y": 1.877
+        },
+        {
+         "x": 20.0,
+         "y": 1.87
+        },
+        {
+         "x": 25.1,
+         "y": 1.864
+        },
+        {
+         "x": 31.6,
+         "y": 1.858
+        },
+        {
+         "x": 39.8,
+         "y": 1.854
+        },
+        {
+         "x": 50.1,
+         "y": 1.851
+        },
+        {
+         "x": 63.1,
+         "y": 1.848
+        },
+        {
+         "x": 79.4,
+         "y": 1.846
+        },
+        {
+         "x": 100.0,
+         "y": 1.845
+        },
+        {
+         "x": 126.0,
+         "y": 1.845
+        },
+        {
+         "x": 158.0,
+         "y": 1.846
+        },
+        {
+         "x": 200.0,
+         "y": 1.847
+        },
+        {
+         "x": 251.0,
+         "y": 1.85
+        },
+        {
+         "x": 316.0,
+         "y": 1.853
+        },
+        {
+         "x": 398.0,
+         "y": 1.856
+        },
+        {
+         "x": 501.0,
+         "y": 1.861
+        },
+        {
+         "x": 631.0,
+         "y": 1.866
+        },
+        {
+         "x": 794.0,
+         "y": 1.872
+        },
+        {
+         "x": 1000.0,
+         "y": 1.879
+        }
+       ],
+       "showLine": true,
+       "pointRadius": 0
+      }
+     ]
+    },
+    "options": {
+     "plugins": {
+      "legend": {
+       "position": "bottom"
+      }
+     },
+     "scales": {
+      "x": {
+       "type": "logarithmic",
+       "title": {
+        "display": true,
+        "text": "parámetros N (miles de millones, escala log)"
+       }
+      },
+      "y": {
+       "title": {
+        "display": true,
+        "text": "pérdida predicha L(N, D)"
+       }
+      }
+     }
+    }
+   },
+   "pie": "Calculado con la fórmula de arriba: para cada presupuesto C fijo se recorre N y se usa D = C/(6N). Cada curva tiene forma de U: el mínimo está en ≈ 1,6, 12,6 y 100 mil millones de parámetros. Modelos más chicos ven muchos tokens pero no tienen capacidad; modelos más grandes no llegan a ver suficientes datos."
+  },
+  {
+   "tipo": "tabla",
+   "titulo": "Lo que Chinchilla estima como reparto óptimo (tabla 3 del paper)",
+   "columnas": [
+    "Parámetros",
+    "FLOPs",
+    "Tokens",
+    "Tokens por parámetro"
+   ],
+   "filas": [
+    [
+     "1.000 millones",
+     "1,21 × 10²⁰",
+     "20.200 millones",
+     "≈ 20"
+    ],
+    [
+     "10.000 millones",
+     "1,23 × 10²²",
+     "205.100 millones",
+     "≈ 21"
+    ],
+    [
+     "67.000 millones",
+     "5,76 × 10²³",
+     "1,5 billones",
+     "≈ 22"
+    ],
+    [
+     "175.000 millones",
+     "3,85 × 10²⁴",
+     "3,7 billones",
+     "≈ 21"
+    ],
+    [
+     "1 billón",
+     "1,27 × 10²⁶",
+     "21,2 billones",
+     "≈ 21"
+    ]
+   ],
+   "pie": "Valores del enfoque 1 de Hoffmann et al. (2022); la última columna es la división. De ahí sale la famosa regla práctica de **unos 20 tokens por parámetro**. La fórmula paramétrica (enfoque 3) da exponentes algo distintos (0,46 y 0,54) y, extrapolada, pide más tokens por parámetro: los tres enfoques coinciden en que N y D crecen juntos, no en el número exacto."
+  },
+  {
+   "tipo": "idea",
+   "titulo": "Agrandar no alcanza: hay que repartir bien",
+   "md": "Gopher tenía 280.000 millones de parámetros y vio 300.000 millones de tokens. **Chinchilla**, con 70.000 millones de parámetros (cuatro veces menos) y 1,4 billones de tokens (más de cuatro veces más), usó un cómputo parecido y le ganó en casi todo: según el paper, 67,5 % en MMLU, más de 7 puntos arriba de Gopher. La fórmula de arriba lo refleja: con C ≈ 6ND, Gopher da L ≈ 1,993 y Chinchilla L ≈ 1,937.\n\nCS224N lo dice así: GPT-3 (175.000 millones de parámetros, 300.000 millones de tokens) **no tenía el balance óptimo**. Y hay un detalle práctico: un modelo más chico también es más barato **de usar** cada vez que alguien le pregunta algo, así que puede convenir entrenarlo con más tokens todavía de los que pide el óptimo de entrenamiento."
+  },
+  {
+   "tipo": "codigo",
+   "titulo": "Repartir un presupuesto de cómputo con NumPy",
+   "codigo": "import numpy as np\n\n# Ley paramétrica ajustada en Chinchilla (Hoffmann et al. 2022, ec. 10)\nE, A, B, alfa, beta = 1.69, 406.4, 410.7, 0.34, 0.28\n\ndef perdida(N, D):\n    return E + A / N**alfa + B / D**beta\n\ndef mejor_reparto(C):\n    \"\"\"Para un presupuesto de C FLOPs (C ≈ 6·N·D), busca el N que minimiza la pérdida.\"\"\"\n    N = np.logspace(7, 14, 20001)      # tamaños candidatos\n    D = C / (6 * N)                    # tokens que alcanzan con ese presupuesto\n    i = np.argmin(perdida(N, D))\n    return N[i], D[i]\n\nfor C in [1e21, 1e23, 1e25]:\n    N, D = mejor_reparto(C)\n    print(f\"C={C:.0e}: N≈{N:.1e} parámetros, D≈{D:.1e} tokens, \"\n          f\"{D/N:.0f} tokens por parámetro, pérdida {perdida(N, D):.3f}\")\n",
+   "pie": "Corrido tal cual: imprime ~50, ~78 y ~122 tokens por parámetro para 10²¹, 10²³ y 10²⁵ FLOPs. Ojo: con la fórmula paramétrica el cociente sube con el presupuesto; con el enfoque 1 del paper se queda cerca de 20."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "Sistemas: el modelo no entra en una GPU",
+   "md": "Con **Adam en precisión mixta**, el paper de **ZeRO** (Rajbhandari et al., 2019) cuenta **16 bytes por parámetro** solo en estados del modelo: 2 de pesos en 16 bits, 2 de gradientes y 12 del optimizador (copia de los pesos en 32 bits, momento y varianza). Un GPT-2 de 1.500 millones de parámetros ya pide 24 GB, sin contar las **activaciones** (para ese mismo modelo, con secuencias de 1.000 tokens y lotes de 32, unos 60 GB; con *activation checkpointing* bajan a ~8 GB recalculando un 33 % más).\n\nPor eso se reparte el trabajo entre muchas **GPU**:\n- **Paralelismo de datos** (*data parallelism*): cada GPU tiene una copia del modelo y procesa otra parte del lote; después se promedian los gradientes.\n- **Paralelismo de modelo**: cada capa se parte entre GPU (paralelismo de tensores, como Megatron-LM, que entrenó un modelo de 8.300 millones en 512 GPU a 15,1 petaFLOP/s con 76 % de eficiencia de escalado) o las capas se reparten en etapas (paralelismo de pipeline).\n- **ZeRO** elimina las copias repetidas del paralelismo de datos: parte entre las GPU los estados del optimizador (≈4× menos memoria), los gradientes (≈8×) y hasta los pesos (la reducción crece con la cantidad de GPU).\n\n¿Y el tiempo? Chinchilla gastó C ≈ 6 · 70.000 millones · 1,4 billones ≈ 5,9 × 10²³ FLOPs. **Suponiendo** 1.000 GPU que sostengan 400 billones de FLOPs por segundo cada una (un número redondo para la cuenta, no el de ningún equipo real), serían unos 17 días. La **mezcla de expertos** de N-001 es otra forma de ahorrar: muchos parámetros, pero pocos activos por token. El curso Stanford CS336 dedica clases enteras a GPU, kernels, paralelismo, leyes de escalado y datos."
+  },
+  {
+   "tipo": "grafico",
+   "titulo": "Memoria solo para pesos, gradientes y Adam",
+   "chart": {
+    "type": "bar",
+    "data": {
+     "labels": [
+      "1.500 millones",
+      "7.000 millones",
+      "70.000 millones",
+      "175.000 millones"
+     ],
+     "datasets": [
+      {
+       "label": "Solo pesos en 16 bits (GB)",
+       "data": [
+        3.0,
+        14.0,
+        140.0,
+        350.0
+       ]
+      },
+      {
+       "label": "Pesos + gradientes + Adam, 16 bytes/parámetro (GB)",
+       "data": [
+        24.0,
+        112.0,
+        1120.0,
+        2800.0
+       ]
+      }
+     ]
+    },
+    "options": {
+     "plugins": {
+      "legend": {
+       "position": "bottom"
+      }
+     },
+     "scales": {
+      "y": {
+       "type": "logarithmic",
+       "title": {
+        "display": true,
+        "text": "GB (escala log)"
+       }
+      }
+     }
+    }
+   },
+   "pie": "Calculado: 2 bytes por parámetro para los pesos y 16 bytes por parámetro para los estados completos, según la cuenta de ZeRO (el primer caso reproduce sus 3 GB y 24 GB para 1.500 millones). Sin activaciones. Un modelo de 70.000 millones ya pide 1.120 GB: unas 14 GPU de 80 GB llenas solo con los estados."
+  }
+ ],
+ "resumen": [
+  "El **preentrenamiento** es auto-supervisado: predecir el próximo token minimizando la **entropía cruzada** sobre billones de tokens.",
+  "Los datos salen de la web y se limpian: extraer, filtrar por calidad, **deduplicar**, sacar datos personales. La calidad importa tanto como la cantidad (FineWeb-Edu).",
+  "Las **leyes de escalado** dicen que la pérdida baja como una potencia de N, D y C; entrenar cuesta C ≈ 6·N·D **FLOPs**.",
+  "**Chinchilla** corrigió a Kaplan: con cómputo fijo, modelo y datos crecen juntos (≈20 tokens por parámetro en su enfoque 1). Chinchilla 70B le ganó a Gopher 280B.",
+  "Con Adam en precisión mixta se necesitan ~16 bytes por parámetro: hace falta **paralelismo de datos**, **paralelismo de modelo** y ZeRO para repartir el trabajo entre muchas GPU."
+ ],
+ "glosario": [
+  {
+   "es": "Preentrenamiento",
+   "en": "pretraining",
+   "def": "Entrenar un modelo con muchísimo texto sin etiquetar, prediciendo el próximo token, antes de adaptarlo."
+  },
+  {
+   "es": "Entropía cruzada",
+   "en": "cross-entropy",
+   "def": "Pérdida −log p(correcta): castiga darle poca probabilidad a la respuesta verdadera."
+  },
+  {
+   "es": "Ley de escalado",
+   "en": "scaling law",
+   "def": "Relación empírica de potencia entre la pérdida y el tamaño del modelo, los datos o el cómputo."
+  },
+  {
+   "es": "FLOPs",
+   "en": "floating point operations",
+   "def": "Cantidad de operaciones de punto flotante; entrenar un LLM cuesta unas 6 por parámetro y por token."
+  },
+  {
+   "es": "Chinchilla",
+   "en": "compute-optimal training",
+   "def": "Resultado de Hoffmann et al. (2022): con cómputo fijo, parámetros y tokens deben crecer juntos."
+  },
+  {
+   "es": "Deduplicación",
+   "en": "deduplication",
+   "def": "Quitar textos repetidos o casi repetidos de un corpus para no gastar cómputo ni fomentar la memorización."
+  },
+  {
+   "es": "Paralelismo de datos",
+   "en": "data parallelism",
+   "def": "Cada GPU tiene el modelo completo y procesa otra parte del lote; se promedian los gradientes."
+  },
+  {
+   "es": "Paralelismo de modelo",
+   "en": "model parallelism",
+   "def": "Repartir las capas o las matrices de un modelo entre varias GPU porque no entra en una."
+  }
+ ],
+ "quiz": [
+  {
+   "pregunta": "¿Qué tarea resuelve un LLM decodificador durante el preentrenamiento?",
+   "opciones": [
+    "Clasificar textos en categorías etiquetadas a mano",
+    "Predecir el próximo token del texto",
+    "Responder preguntas de un examen",
+    "Elegir la mejor de dos respuestas"
+   ],
+   "correcta": 1,
+   "explicacion": "Es auto-supervisado: la etiqueta es el token que sigue en el propio texto."
+  },
+  {
+   "pregunta": "Si entrenar cuesta C ≈ 6·N·D y mantenés C fijo, duplicar N obliga a…",
+   "opciones": [
+    "duplicar D",
+    "dejar D igual",
+    "reducir D a la mitad",
+    "cuadruplicar D"
+   ],
+   "correcta": 2,
+   "explicacion": "Con el producto N·D fijo, si N se duplica D se divide por dos. Por eso el reparto es una decisión."
+  },
+  {
+   "pregunta": "¿Cuál fue la corrección principal de Chinchilla respecto de Kaplan?",
+   "opciones": [
+    "Que el ancho de la red importa más que la profundidad",
+    "Que los datos no influyen en la pérdida",
+    "Que conviene entrenar modelos enormes con pocos datos",
+    "Que parámetros y tokens deben crecer más o menos al mismo ritmo"
+   ],
+   "correcta": 3,
+   "explicacion": "Kaplan proponía N ∝ C^0,73; Chinchilla encontró exponentes cercanos a 0,5 para N y para D."
+  },
+  {
+   "pregunta": "Según la cuenta de ZeRO, ¿cuánta memoria piden pesos, gradientes y Adam en precisión mixta para 7.000 millones de parámetros?",
+   "opciones": [
+    "Unos 112 GB",
+    "Unos 14 GB",
+    "Unos 7 GB",
+    "Unos 28 GB"
+   ],
+   "correcta": 0,
+   "explicacion": "16 bytes × 7 × 10⁹ = 112 GB, sin contar activaciones. Los 14 GB son solo los pesos en 16 bits."
+  },
+  {
+   "pregunta": "¿Para qué sirve deduplicar el corpus?",
+   "opciones": [
+    "Para que el tokenizador sea más chico",
+    "Para no gastar cómputo en textos repetidos y reducir la memorización",
+    "Para traducir todo al inglés",
+    "Para aumentar la cantidad de tokens"
+   ],
+   "correcta": 1,
+   "explicacion": "Un texto repetido mil veces no enseña nada nuevo y favorece que el modelo lo memorice."
+  }
+ ],
+ "fuentes": [
+  {
+   "nombre": "CS224N 2026, clase: Pretraining (slides, Diyi Yang)",
+   "url": "https://web.stanford.edu/class/cs224n/slides_w26/cs224n-2026-lecture07-pretraining.pdf"
+  },
+  {
+   "nombre": "Kaplan et al. (2020), Scaling Laws for Neural Language Models, arXiv",
+   "url": "https://arxiv.org/abs/2001.08361"
+  },
+  {
+   "nombre": "Hoffmann et al. (2022), Training Compute-Optimal Large Language Models (Chinchilla), arXiv",
+   "url": "https://arxiv.org/abs/2203.15556"
+  },
+  {
+   "nombre": "Penedo et al. (2024), The FineWeb Datasets, arXiv",
+   "url": "https://arxiv.org/abs/2406.17557"
+  },
+  {
+   "nombre": "Rajbhandari et al. (2019), ZeRO: Memory Optimizations Toward Training Trillion Parameter Models, arXiv",
+   "url": "https://arxiv.org/abs/1910.02054"
+  },
+  {
+   "nombre": "Shoeybi et al. (2019), Megatron-LM, arXiv",
+   "url": "https://arxiv.org/abs/1909.08053"
+  },
+  {
+   "nombre": "Stanford CS336, Language Modeling from Scratch (primavera 2026): programa",
+   "url": "https://cs336.stanford.edu"
+  }
+ ]
+}
