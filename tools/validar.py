@@ -225,7 +225,55 @@ def validar_audio(lecciones, noticias):
         avisos.append(f"{len(sin)} lecciones o novedades todavía sin audio grabado (se graban solas al subir a main): {', '.join(map(str, sin[:8]))}")
 
 
+def validar_fuentes():
+    doc = cargar("fuentes.json")
+    if doc is None:
+        return
+    formatos = {f.get("id") for f in doc.get("formatos", [])}
+    vistos = set()
+    for f in doc.get("fuentes", []):
+        fid = f.get("id")
+        for k in ("id", "nombre", "formato", "plataforma", "idioma", "nivel", "trata", "para_quien", "url", "dato"):
+            if not f.get(k):
+                errores.append(f"fuentes: {fid} no tiene '{k}'")
+        if fid in vistos:
+            errores.append(f"fuentes: id repetido {fid}")
+        vistos.add(fid)
+        if f.get("formato") not in formatos:
+            errores.append(f"fuentes: {fid} tiene formato desconocido {f.get('formato')}")
+        if f.get("idioma") not in ("es", "en"):
+            errores.append(f"fuentes: {fid} tiene idioma inválido")
+        if f.get("nivel") not in ("inicial", "intermedio", "avanzado"):
+            errores.append(f"fuentes: {fid} tiene nivel inválido")
+        if not str(f.get("url", "")).startswith("https://"):
+            errores.append(f"fuentes: {fid} necesita una URL https")
+
+
+def validar_cambios():
+    ruta = os.path.join(RAIZ, "CHANGELOG.md")
+    if not os.path.isfile(ruta):
+        errores.append("falta CHANGELOG.md")
+        return
+    with open(ruta, encoding="utf-8") as f:
+        texto = f.read()
+    vers = re.findall(r"^## \[(\d+)\.(\d+)\.(\d+)\] - (\d{4}-\d{2}-\d{2})\s*$", texto, re.M)
+    if not vers:
+        errores.append("CHANGELOG.md: no hay ninguna versión con el formato '## [1.2.3] - AAAA-MM-DD'")
+        return
+    nums = [tuple(map(int, v[:3])) for v in vers]
+    for a, b in zip(nums, nums[1:]):
+        if not a > b:
+            errores.append(f"CHANGELOG.md: las versiones tienen que ir de la más nueva a la más vieja y sin repetirse ({'.'.join(map(str, b))} después de {'.'.join(map(str, a))})")
+    fechas = [v[3] for v in vers]
+    if any(x < y for x, y in zip(fechas, fechas[1:])):
+        errores.append("CHANGELOG.md: las fechas tienen que ir de la más nueva a la más vieja")
+    if len(re.findall(r"^## \[", texto, re.M)) != len(vers):
+        errores.append("CHANGELOG.md: hay un título de versión mal escrito")
+
+
 main()
+validar_fuentes()
+validar_cambios()
 for a in avisos:
     print("AVISO:", a)
 for e in errores:

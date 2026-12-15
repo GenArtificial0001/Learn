@@ -1,6 +1,6 @@
 # Cómo actualizar la web (guía para la rutina de las 6, 12 y 17 hs)
 
-Esta guía la sigue la actualización automática que corre **todos los días a las 6, 12 y 17 hs (hora de Argentina, UTC-3)**. Cada corrida agrega novedades y **una** lección, suma al diccionario los conceptos nuevos, marca el progreso, valida y sube los cambios. La web lee todo de `data/`, así que **una actualización solo agrega o edita archivos JSON**: no hace falta tocar HTML, CSS ni JS.
+Esta guía la sigue la actualización automática que corre **todos los días a las 6, 12 y 17 hs (hora de Argentina, UTC-3)**. Cada corrida agrega novedades y **una** lección, suma al diccionario los conceptos nuevos, marca el progreso, valida y sube los cambios. La web lee todo de `data/` y de `CHANGELOG.md`, así que **una actualización solo edita archivos JSON y agrega una entrada a `CHANGELOG.md`**: no hace falta tocar HTML, CSS ni JS.
 
 Todo el contenido va en **español rioplatense** (voseo), con los términos técnicos también en inglés.
 
@@ -169,6 +169,25 @@ En `data/progreso.json`:
 
 El avance personal (lecciones estudiadas y cuestionarios) lo guarda la web en el navegador de quien la usa: la rutina no lo toca.
 
+## 4.1. Subir la versión y anotar el cambio (todas las corridas)
+
+La web muestra su versión en el pie y en la página **Cambios**, que salen de `CHANGELOG.md`. **Cada corrida sube la versión**, aunque no haya agregado nada más que el registro.
+
+1. Mirá la primera versión de `CHANGELOG.md` (la de arriba de todo, `## [1.10.0] - …`).
+2. Una actualización de contenido (novedades, una lección, términos) sube el **último** número: `1.10.0` → `1.10.1` → `1.10.2`. Una sección o función nueva sube el del **medio** y vuelve el último a 0 (`1.10.2` → `1.11.0`). El **primero** solo cambia con un rediseño grande.
+3. Agregá la entrada nueva **arriba de todas las versiones** (debajo de la explicación), con la fecha de hoy en Argentina y lo que cambió, por ejemplo:
+
+```markdown
+## [1.10.1] - 2026-12-15
+
+### Agregado
+- 3 novedades: … (una línea con los temas).
+- Lección N-002: título.
+- 2 términos en el diccionario: …
+```
+
+Usá `### Agregado`, `### Cambiado` o `### Arreglado` según corresponda. Si no hubo novedades, escribí `- Sin novedades importantes.` El validador revisa que las versiones vayan de la más nueva a la más vieja y sin repetirse.
+
 ## 5. Validar
 
 ```bash
@@ -180,7 +199,7 @@ Tiene que terminar en `OK: datos válidos`. Revisa que los JSON sean válidos, q
 ## 6. Subir
 
 ```bash
-git add data/
+git add data/ CHANGELOG.md
 git commit -m "Actualización AAAA-MM-DD HH hs: L-004, 3 novedades y 2 conceptos nuevos"
 git pull --rebase origin main   # puede haber audio nuevo que subió la acción "Grabar audio"
 git push origin main
@@ -210,6 +229,10 @@ python3 tools/audio/grabar.py /tmp/segmentos.json --modelo voces/es_AR-daniela-h
 ```
 
 También se puede correr la acción a mano: pestaña **Actions** del repo → "Grabar audio" → **Run workflow**.
+
+## Sección Fuentes (la rutina no la toca)
+
+La página `#/fuentes` lista canales, podcasts, newsletters, repositorios y comunidades para estar al día. Sus datos están en `data/fuentes.json`. **La rutina no la cambia**: se revisa en una tarea aparte, abriendo cada fuente. Cada fuente lleva `id`, `nombre`, `formato` (uno de `formatos`), `plataforma`, `idioma` (`es` o `en`), `nivel` (`inicial`, `intermedio` o `avanzado`), `trata`, `para_quien`, `url` (https, sin parámetros de seguimiento como `si=` o `utm_`), `dato` (de dónde sale su popularidad y de qué fecha) y, si se puede, `seguidores` (número para el gráfico). `tuya: true` marca las que pasó Jorge.
 
 ## Sección práctica "Aprendé a usar" (la rutina no la toca)
 

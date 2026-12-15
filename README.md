@@ -8,6 +8,8 @@ Web didáctica y **auto actualizable** para aprender Inteligencia Artificial en 
 - **Novedades** de IA explicadas, siempre con enlace a la fuente original.
 - **Diccionario de IA**: cada concepto técnico que aparece en lecciones y novedades se puede tocar y abre una ventana con su explicación y un gráfico, diagrama o interactivo, sin salir de la página.
 - **Escuchar con voz**: botón 🔊 Escuchar en cada lección, novedad y concepto del diccionario. Las lecciones y novedades tienen **audio grabado** con una voz libre en español (Piper, voz Daniela de Argentina) que sigue sonando con la pantalla bloqueada y se maneja desde la pantalla bloqueada. Tiene pausa, velocidad, salto de párrafo y un modo que lee las lecciones seguidas. Lo que todavía no tiene audio se lee con la voz del navegador.
+- **Fuentes**: canales de YouTube, podcasts, newsletters, repositorios y comunidades para estar al día con IA, con filtros por formato, idioma y nivel.
+- **Versión y cambios**: el pie muestra la versión y la página Cambios lee `CHANGELOG.md`.
 - **Progreso**: cómo crece la web y cuánto estudiaste vos (guardado en tu navegador).
 - Se actualiza **todos los días a las 6, 12 y 17 hs** (hora de Argentina).
 

@@ -901,6 +901,103 @@
     if (abrir && dicc.porId.has(abrir) && !(history.state && history.state.modal)) abrirTermino(abrir);
   }
 
+  // ---------- versión y registro de cambios (CHANGELOG.md) ----------
+  let cambiosCache = null;
+  async function cambios() {
+    if (cambiosCache) return cambiosCache;
+    const r = await fetch("CHANGELOG.md", { cache: "no-cache" });
+    if (!r.ok) throw new Error(`No se pudo cargar CHANGELOG.md (${r.status})`);
+    const texto = await r.text();
+    const versiones = [];
+    let actual = null;
+    texto.split("\n").forEach((linea) => {
+      const m = linea.match(/^## \[(\d+\.\d+\.\d+)\] - (\d{4}-\d{2}-\d{2})/);
+      if (m) { actual = { version: m[1], fecha: m[2], md: "" }; versiones.push(actual); }
+      else if (actual) actual.md += linea + "\n";
+    });
+    const intro = texto.split(/\n## \[/)[0].replace(/^# .*\n/, "");
+    cambiosCache = { versiones, intro };
+    return cambiosCache;
+  }
+  function pieVersion() {
+    cambios().then(({ versiones }) => {
+      const el = document.getElementById("version-web");
+      const v = versiones[0];
+      if (el && v) el.innerHTML = `Versión <a href="#/cambios">${esc(v.version)}</a> (${esc(fechaLarga(v.fecha))}).`;
+    }).catch(() => {});
+  }
+
+  async function vistaCambios() {
+    const { versiones, intro } = await cambios();
+    const v = versiones[0];
+    app.innerHTML = `
+      <h1>Cambios de la web</h1>
+      <p class="lead">Estás en la versión <b>${esc(v ? v.version : "?")}</b>${v ? `, del ${esc(fechaLarga(v.fecha))}` : ""}. Acá está todo lo que se fue sumando, de lo más nuevo a lo más viejo.</p>
+      <details class="card no-voz" style="margin-bottom:16px"><summary>Cómo se numeran las versiones</summary>${md(intro)}</details>
+      ${versiones.map((x, i) => `<section class="card cambio${i === 0 ? " cambio-actual" : ""}">
+        <h2><span class="chip accent">v${esc(x.version)}</span> ${esc(fechaLarga(x.fecha))}${i === 0 ? ' <span class="chip ok">actual</span>' : ""}</h2>
+        ${md(x.md.replace(/^### /gm, "#### "))}
+      </section>`).join("")}`;
+  }
+
+  // ---------- fuentes para estar al día ----------
+  async function vistaFuentes() {
+    const doc = await cargar("data/fuentes.json");
+    const lista = doc.fuentes || [];
+    const formatos = doc.formatos || [];
+    const IDIOMA = { es: "Español", en: "Inglés" };
+    const NIVEL = { inicial: "Inicial", intermedio: "Intermedio", avanzado: "Avanzado" };
+    const filtro = { formato: "todos", idioma: "todos", nivel: "todos", tuyas: false };
+    const fila = (clave, opciones) => `<div class="filtros" data-filtro="${clave}">${opciones.map(([v, t], i) => `<button type="button" class="${i === 0 ? "on" : ""}" data-v="${esc(v)}">${esc(t)}</button>`).join("")}</div>`;
+    app.innerHTML = `
+      <h1>Fuentes para estar al día</h1>
+      <p class="lead">Canales, podcasts, newsletters, repositorios y comunidades de IA, en español y en inglés. Cada tarjeta dice de qué trata, para quién sirve y de dónde sale su dato de popularidad.</p>
+      <div class="no-voz">
+        ${fila("formato", [["todos", "Todos"], ...formatos.map((f) => [f.id, f.titulo])])}
+        ${fila("idioma", [["todos", "Todos los idiomas"], ["es", "Español"], ["en", "Inglés"]])}
+        ${fila("nivel", [["todos", "Todos los niveles"], ["inicial", "Inicial"], ["intermedio", "Intermedio"], ["avanzado", "Avanzado"]])}
+        <div class="filtros" data-filtro="tuyas"><button type="button" data-v="tuyas">⭐ Solo las que pasaste vos</button></div>
+      </div>
+      <div class="card no-voz" style="margin-bottom:16px"><div class="chart-box" style="position:relative;height:300px"><canvas id="ch-fuentes"></canvas></div>
+        <p class="small muted" style="margin:6px 0 0">Suscriptores o lectores según la fuente y la fecha que dice cada tarjeta. No es un ranking exacto: cada sitio mide distinto.</p></div>
+      <div id="lista-fuentes"></div>
+      ${(doc.descartadas || []).length ? `<div class="card" style="margin-top:20px"><h3 style="margin-top:0">Lo que quedó afuera</h3><ul>${doc.descartadas.map((d) => `<li><b>${esc(d.nombre)}:</b> ${esc(d.motivo)}</li>`).join("")}</ul></div>` : ""}
+      <p class="small muted">Revisado el ${esc(fechaLarga(doc.actualizado))}.</p>`;
+    const tarjeta = (f) => `<article class="card fuente" data-id="${esc(f.id)}">
+        <div class="meta"><span class="chip">${esc(f.plataforma)}</span><span class="chip">${esc(IDIOMA[f.idioma] || f.idioma)}</span><span class="chip nivel-${esc(f.nivel)}">${esc(NIVEL[f.nivel] || f.nivel)}</span>${f.tuya ? '<span class="chip accent">⭐ La pasaste vos</span>' : ""}</div>
+        <h3>${esc(f.nombre)}</h3>
+        <p class="f-trata">${esc(f.trata)}</p>
+        <p class="f-para"><b>Para quién:</b> ${esc(f.para_quien)}</p>
+        <p class="small muted f-dato">📊 ${esc(f.dato)}</p>
+        ${f.aviso ? `<p class="small aviso-chico">${esc(f.aviso)}</p>` : ""}
+        <p class="no-voz" style="margin:0"><a class="btn secondary" href="${esc(safeUrl(f.url))}" target="_blank" rel="noopener noreferrer">Abrir ↗</a></p>
+      </article>`;
+    const pintar = () => {
+      const pasa = (f) => (filtro.formato === "todos" || f.formato === filtro.formato) && (filtro.idioma === "todos" || f.idioma === filtro.idioma)
+        && (filtro.nivel === "todos" || f.nivel === filtro.nivel) && (!filtro.tuyas || f.tuya);
+      const html = formatos.map((fm) => {
+        const items = lista.filter((f) => f.formato === fm.id && pasa(f));
+        return items.length ? `<h2>${esc(fm.titulo)} <span class="small muted">(${items.length})</span></h2><div class="grid cols-2">${items.map(tarjeta).join("")}</div>` : "";
+      }).join("");
+      document.getElementById("lista-fuentes").innerHTML = html || '<p class="aviso">No hay fuentes con esos filtros.</p>';
+    };
+    app.querySelectorAll(".filtros[data-filtro]").forEach((fila) => fila.addEventListener("click", (e) => {
+      const b = e.target.closest("button");
+      if (!b) return;
+      const clave = fila.dataset.filtro;
+      if (clave === "tuyas") { filtro.tuyas = !filtro.tuyas; b.classList.toggle("on", filtro.tuyas); }
+      else { filtro[clave] = b.dataset.v; fila.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b)); }
+      pintar();
+    }));
+    pintar();
+    const conNumero = lista.filter((f) => f.seguidores).sort((a, b) => b.seguidores - a.seguidores);
+    nuevoChart(document.getElementById("ch-fuentes"), {
+      type: "bar",
+      data: { labels: conNumero.map((f) => f.nombre.replace(/ \(.*\)$/, "").replace(/:.*$/, "")), datasets: [{ label: "Suscriptores o lectores (millones)", data: conNumero.map((f) => +(f.seguidores / 1e6).toFixed(2)) }] },
+      options: { indexAxis: "y", maintainAspectRatio: false, plugins: { legend: { display: false }, title: { display: true, text: "Suscriptores o lectores (millones)" } } },
+    });
+  }
+
   async function vistaAcerca() {
     const { temario } = await datos();
     app.innerHTML = `
@@ -1018,9 +1115,12 @@
       else if (r === "noticias") await vistaNoticias();
       else if (r === "progreso") await vistaProgreso();
       else if (r === "diccionario" || r === "glosario") await vistaDiccionario(param ? decodeURIComponent(param) : null);
+      else if (r === "fuentes") await vistaFuentes();
+      else if (r === "cambios") await vistaCambios();
       else if (r === "acerca") await vistaAcerca();
       else app.innerHTML = '<h1>No encontrado</h1><p><a href="#/">Volver al inicio</a></p>';
       if (r !== "inicio") datos().then((d) => pieActualizacion(d.progreso)).catch(() => {});
+      pieVersion();
       document.title = (document.querySelector("#app h1")?.textContent || "Learn") + " · Learn";
       if (hayVoz()) avisarNoticiaQueSuena();
     } catch (e) {

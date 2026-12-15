@@ -1,0 +1,77 @@
+# Registro de cambios
+
+Todas las versiones de Learn, de la más nueva a la más vieja. La web muestra la primera de esta lista en el pie de página y en la página **Cambios**.
+
+Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico):
+
+- **MAYOR**: un cambio grande que reorganiza la web.
+- **MENOR**: una sección o función nueva, o una tanda grande de lecciones.
+- **ARREGLO**: cada actualización diaria de contenido (novedades, una lección, términos) o un arreglo chico.
+
+Las fechas y horas son de Argentina (UTC-3).
+
+## [1.10.0] - 2026-12-15
+
+### Agregado
+- Sección **Fuentes**: canales de YouTube, podcasts, newsletters, repositorios y comunidades para estar al día con IA, en tarjetas con filtros por formato, idioma y nivel, y un gráfico de suscriptores.
+- Número de versión en el pie de la web y página **Cambios** con este registro.
+
+### Arreglado
+- Las tres entradas del registro de actualizaciones de la noche del 14 de diciembre tenían fecha del 15.
+
+## [1.9.0] - 2026-12-15
+
+### Agregado
+- Botón **📍 Ir al punto de audio** en el reproductor: lleva al párrafo o a la novedad que suena y la resalta.
+- 6 novedades del 10 al 14 de diciembre y los términos "uso de la computadora" y "gusano informático".
+
+### Arreglado
+- Botón **← Volver** en cada lección. El volver del celular cierra el diccionario sin salir de la lección, y al volver se recupera la posición y los grupos abiertos.
+
+## [1.8.0] - 2026-12-14
+
+### Agregado
+- Temario completo: tercera tanda con 46 lecciones (L-064 a L-109) y 277 términos.
+
+## [1.7.0] - 2026-12-14
+
+### Agregado
+- Temario: 29 lecciones más (L-029 a L-033 y L-040 a L-063) y 177 conceptos nuevos.
+
+## [1.6.0] - 2026-12-14
+
+### Agregado
+- Temario: 31 lecciones (L-004 a L-028 y L-034 a L-039) y 205 conceptos nuevos.
+
+## [1.5.0] - 2026-12-14
+
+### Agregado
+- Las 52 lecciones prácticas que faltaban en "Aprendé a usar".
+
+## [1.4.0] - 2026-12-14
+
+### Agregado
+- Sección práctica **Aprendé a usar**, con 66 lecciones en 11 rutas.
+
+## [1.3.0] - 2026-12-14
+
+### Agregado
+- Audio grabado que sigue sonando con la pantalla bloqueada.
+
+### Arreglado
+- La misma voz aparecía varias veces en la lista.
+
+## [1.2.0] - 2026-12-14
+
+### Agregado
+- Escuchar con voz en español las lecciones, las novedades y el diccionario.
+
+## [1.1.0] - 2026-12-14
+
+### Agregado
+- Diccionario de conceptos de IA: tocás una palabra y se abre una ventana con la explicación y un gráfico.
+
+## [1.0.0] - 2026-12-14
+
+### Agregado
+- Primera versión de la web: temario, lecciones, novedades y progreso.
