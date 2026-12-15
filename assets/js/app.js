@@ -787,7 +787,7 @@
       mermaidListo = true;
     }
     const nodos = [...root.querySelectorAll(".mermaid:not([data-processed])")];
-    if (D) nodos.forEach((n) => { n.textContent = D.preparar(n.textContent); });
+    if (D) nodos.forEach((n) => { if (/^\s*(flowchart|graph)\s+(TD|TB|BT)\b/.test(n.textContent)) n.dataset.vertical = "1"; n.textContent = D.preparar(n.textContent); });
     mermaid.run({ nodes: nodos, suppressErrors: true }).catch(() => {}).finally(() => { if (D) nodos.forEach((n) => D.pulir(n)); });
   }
 

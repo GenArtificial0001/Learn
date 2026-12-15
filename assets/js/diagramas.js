@@ -116,6 +116,8 @@
     if (natural > ancho * 1.5 && min > ancho) {
       svg.style.width = min + "px"; svg.style.maxWidth = "none";
       cont.classList.add("desliza");
+      // en un árbol de arriba hacia abajo, se arranca mostrando el centro, donde está la primera caja
+      if (cont.dataset.vertical) requestAnimationFrame(() => { cont.scrollLeft = (cont.scrollWidth - cont.clientWidth) / 2; });
     }
   }
 
