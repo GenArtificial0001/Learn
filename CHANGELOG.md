@@ -10,6 +10,13 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.17.1] - 2026-12-15
+
+### Agregado
+- 3 novedades: OpenAI y la supervisión humana de la IA, medidas provisorias del Reino Unido a Meta por los agentes en WhatsApp, y Kling 4.5 Preview con videos de 45 segundos.
+- Lección N-003: Supervisar a una IA más capaz que vos: de débil a fuerte.
+- 5 términos en el diccionario: supervisión escalable, generalización de débil a fuerte, brecha de desempeño recuperada, automejora recursiva y caso de seguridad.
+
 ## [1.17.0] - 2026-12-15
 
 ### Agregado
