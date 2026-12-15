@@ -19,6 +19,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import wave
 from pathlib import Path
 
@@ -92,6 +93,7 @@ def main():
     ap.add_argument("--modelo", help="archivo .onnx de la voz Piper")
     ap.add_argument("--prueba", action="store_true")
     ap.add_argument("--maximo", type=int, default=0, help="grabar como mucho N ítems en esta corrida (0 = todos)")
+    ap.add_argument("--minutos", type=float, default=0, help="dejar de empezar ítems nuevos pasados N minutos (0 = sin límite); lo que falta queda para la próxima corrida")
     a = ap.parse_args()
 
     datos = leer_json(a.segmentos, None)
@@ -130,7 +132,12 @@ def main():
 
     if a.maximo:
         pendientes = pendientes[: a.maximo]
+    inicio, grabados = time.monotonic(), []
     for n, it in enumerate(pendientes, 1):
+        if a.minutos and time.monotonic() - inicio > a.minutos * 60:
+            print(f"se terminó el tiempo de esta corrida: quedan {len(pendientes) - len(grabados)} para la próxima", flush=True)
+            break
+        grabados.append(it["clave"])
         print(f"[{n}/{len(pendientes)}] grabando {it['clave']} ({len(it['segmentos'])} partes)", flush=True)
         dur, marcas = grabar_item(voz, it, RAIZ / it["archivo"])
         items_idx[it["clave"]] = {
@@ -146,7 +153,11 @@ def main():
     INDICE.parent.mkdir(parents=True, exist_ok=True)
     INDICE.write_text(json.dumps(idx, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     total = sum(os.path.getsize(RAIZ / v["archivo"]) for v in idx["items"].values() if (RAIZ / v["archivo"]).exists())
-    print(f"listo: {len(pendientes)} grabados, {len(idx['items'])} con audio, {total / 1e6:.1f} MB en total")
+    quedan = len(pendientes) - len(grabados)
+    if os.environ.get("GITHUB_ENV"):
+        with open(os.environ["GITHUB_ENV"], "a") as f:
+            f.write(f"QUEDAN={quedan}\n")
+    print(f"listo: {len(grabados)} grabados, quedan {quedan}, {len(idx['items'])} con audio, {total / 1e6:.1f} MB en total")
 
 
 if __name__ == "__main__":

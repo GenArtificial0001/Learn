@@ -190,6 +190,7 @@ GitHub Pages publica la rama `main` sola en un minuto o dos.
 
 Cada lección y cada novedad tiene un audio `.mp3` con voz en español, para escucharlo con la pantalla bloqueada. **Lo graba solo GitHub**: la acción `.github/workflows/audio.yml` ("Grabar audio") corre cada vez que llegan cambios a `main` en `data/lecciones/` o `data/noticias.json`, graba lo nuevo o lo que cambió y lo sube a `main` en una commit propia ("Audio: grabar…"). Tarda unos minutos.
 
+- Cada corrida graba hasta 70 minutos. Si queda audio pendiente (por ejemplo, después de sumar muchas lecciones juntas), sube lo que grabó y se vuelve a lanzar sola hasta terminar.
 - **No edites a mano** `audio/` ni `audio/indice.json`.
 - Por eso, antes de cada `git push`, hacé `git pull --rebase origin main` (paso 6).
 - Las lecciones y novedades salen leídas tal cual se ven en la web: el texto lo saca `tools/audio/segmentos.js` con el mismo código de la página, así que no hay que escribir nada aparte. Los diagramas, gráficos e interactivos no se leen, solo se nombran.
