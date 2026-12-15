@@ -54,6 +54,8 @@ Todo el contenido va en **español rioplatense** (voseo), con los términos téc
 
 **Qué tipo toca.** Mirá `proximo.tipo` en `data/progreso.json`. Se alterna: `temario` → `novedad` → `temario` → …
 
+**Con el temario completo** (`proximo.temario` vacío, desde el 15/12/2026 están publicadas L-001 a L-109), cada corrida hace solo `novedad`: dejá `proximo.temario` en `""` y `proximo.tipo` en `novedad`. Si no hay ningún tema nuevo que valga una lección, no publiques lección y actualizá solo las noticias.
+
 - **`temario`**: publicá la lección `proximo.temario`. Su título y sus fuentes (Berkeley, Stanford229, Stanford224N, MIT, Tokio, Tsinghua, UTN) están en `data/temario.json`. El orden del temario es **el orden en que aparecen en `temario.json`** (bloque A, después B, después C; dentro de cada bloque, módulo por módulo), no el número del id. Ojo: en el Bloque A, después de `L-028` sigue `L-034`, y `L-029` a `L-033` (Ciencia de datos) vienen después de `L-055`.
 - **`novedad`**: elegí el tema nuevo más importante de las noticias recientes o de `bloque_n_pendientes`, que **no** esté ya cubierto por una lección publicada. Creá la lección `N-xxx` con el número siguiente al último `N-` publicado y agregala a la lista `lecciones` del módulo `MN` (Bloque N) de `data/temario.json`: `{"id": "N-002", "titulo": "…", "fuentes": ["Noticias"]}`. Si no hay ningún tema nuevo que valga una lección, publicá la del temario en su lugar.
 
@@ -162,7 +164,7 @@ En `data/progreso.json`:
 1. Agregá al final de `actualizaciones`: `{"fecha": "AAAA-MM-DD", "hora": "06:00", "lecciones": ["L-004"], "noticias": 3, "nota": "…"}` (`hora` en Argentina; `noticias` = cuántas agregaste; `nota` corta, por ejemplo "sin novedades importantes"). Registrá la corrida aunque no hayas agregado nada.
 2. Actualizá `proximo`:
    - si publicaste una del temario, `proximo.temario` pasa a la siguiente del temario (según el orden de `temario.json`);
-   - `proximo.tipo` pasa al otro tipo (`temario` ↔ `novedad`).
+   - `proximo.tipo` pasa al otro tipo (`temario` ↔ `novedad`). Con el temario completo, `proximo.tipo` queda siempre en `novedad`.
 3. En `bloque_n_pendientes`, sacá el tema que convertiste en lección y sumá temas nuevos que merezcan lección más adelante (`{"titulo": "…", "noticia": "fecha"}`).
 
 El avance personal (lecciones estudiadas y cuestionarios) lo guarda la web en el navegador de quien la usa: la rutina no lo toca.

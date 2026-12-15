@@ -786,7 +786,7 @@
       <div class="card" style="margin-top:16px"><h3 style="margin-top:0">Cobertura por módulo del Bloque A</h3><div style="position:relative;height:300px"><canvas id="ch-mod"></canvas></div></div>
       <h2>Próximo en la web</h2>
       <div class="card">
-        <p style="margin-top:0">Próxima lección del temario: <b>${esc(progreso.proximo?.temario || "")}</b> ${(() => { const i = infoTemario(temario, progreso.proximo?.temario); return i ? "· " + esc(i.leccion.titulo) : ""; })()}</p>
+        <p style="margin-top:0">${progreso.proximo?.temario ? `Próxima lección del temario: <b>${esc(progreso.proximo.temario)}</b> ${(() => { const i = infoTemario(temario, progreso.proximo.temario); return i ? "· " + esc(i.leccion.titulo) : ""; })()}` : "Temario completo: <b>todas las lecciones están publicadas</b>"}</p>
         <p>Próximo tipo de lección: <b>${progreso.proximo?.tipo === "novedad" ? "tema nuevo salido de las noticias" : "lección del temario"}</b></p>
         ${(progreso.bloque_n_pendientes || []).length ? `<p style="margin-bottom:0">Temas nuevos en espera: ${(progreso.bloque_n_pendientes || []).map((t) => `<span class="chip">${esc(t.titulo || t)}</span>`).join("")}</p>` : ""}
       </div>
