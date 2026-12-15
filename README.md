@@ -5,7 +5,7 @@ Web didáctica y **auto actualizable** para aprender Inteligencia Artificial en 
 - **Temario** de 109 lecciones basado en los programas de UC Berkeley (CS188), Stanford (CS229 y CS224N), MIT (6.S191), la Universidad de Tokio y Tsinghua, con la Licenciatura en IA de la UTN (Plan 2026) como referencia local.
 - **Lecciones** cortas con diagramas, gráficos, fórmulas, interactivos, glosario español-inglés y cuestionario.
 - **Aprendé a usar**: sección práctica para usar y construir con IA sin tanta teoría. 66 lecciones en 11 rutas (Claude, ChatGPT, Gemini y AI Studio, Codex, Antigravity, Meta AI, otras herramientas, n8n y WhatsApp, APIs de IA y de vibe coding a desarrollar bien con equipos de agentes), por niveles inicial, intermedio y avanzado, con ejercicios, pedidos para copiar y fuentes oficiales.
-- **Novedades** de IA explicadas, siempre con enlace a la fuente original.
+- **Novedades** de IA de los últimos 6 meses, explicadas, de la más nueva a la más vieja y siempre con enlace a la fuente original. Las más viejas pasan a un archivo.
 - **Diccionario de IA**: cada concepto técnico que aparece en lecciones y novedades se puede tocar y abre una ventana con su explicación y un gráfico, diagrama o interactivo, sin salir de la página.
 - **Escuchar con voz**: botón 🔊 Escuchar en cada lección, novedad y concepto del diccionario. Las lecciones y novedades tienen **audio grabado** con una voz libre en español (Piper, voz Daniela de Argentina) que sigue sonando con la pantalla bloqueada y se maneja desde la pantalla bloqueada. Tiene pausa, velocidad, salto de párrafo y un modo que lee las lecciones seguidas. Lo que todavía no tiene audio se lee con la voz del navegador.
 - **Fuentes**: canales de YouTube, podcasts, newsletters, repositorios y comunidades para estar al día con IA, con filtros por formato, idioma y nivel.
@@ -29,7 +29,8 @@ assets/js/widgets.js     interactivos de las lecciones
 data/temario.json        temario completo por bloques y módulos
 data/practica.json       programa de la sección práctica "Aprendé a usar" (rutas y niveles)
 data/lecciones/*.json    una lección por archivo + indice.json
-data/noticias.json       novedades
+data/noticias.json       novedades de los últimos 6 meses
+data/noticias-archivo.json  novedades con más de 6 meses
 data/diccionario.json    diccionario de conceptos (se marcan solos en el texto)
 data/progreso.json       próximo paso y registro de actualizaciones
 tools/validar.py         valida los datos antes de subir

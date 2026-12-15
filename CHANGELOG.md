@@ -10,6 +10,16 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.12.0] - 2026-12-15
+
+### Agregado
+- 22 novedades de mediados de junio a noviembre de 2026, las más importantes de cada mes (GPT-5.6 y GPT-6, Claude Opus 5.5 y Fable 5.2, Gemini 3.6 a 4 Carbon, Kimi K3, Mistral Large 4, Qwen4-Max, A2A, WeatherNext 2, FLUX 3 Action y más), cada una con su fuente.
+- **Archivo** plegado al final de Novedades para las que tienen más de 6 meses (`data/noticias-archivo.json`).
+
+### Cambiado
+- Novedades muestra solo los últimos 6 meses, agrupados por mes, siempre de la más nueva a la más vieja.
+- La guía de actualización (UPDATE.md) explica cómo pasar al archivo lo que cumple 6 meses y el orden de las listas; el validador lo controla.
+
 ## [1.11.0] - 2026-12-15
 
 ### Agregado

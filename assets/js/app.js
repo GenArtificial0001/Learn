@@ -331,7 +331,7 @@
     const pubTemario = pub.filter((l) => l.tipo === "temario").length;
     const estudiadas = Object.keys(leer(LS_ESTUDIADAS)).filter((id) => pub.some((l) => l.id === id)).length;
     const ultima = [...pub].sort((a, b) => (b.fecha || "").localeCompare(a.fecha || ""))[0];
-    const ult = (noticias.noticias || []).slice().sort((a, b) => b.fecha.localeCompare(a.fecha)).slice(0, 5);
+    const ult = (noticias.noticias || []).slice().sort(masNuevaPrimero).slice(0, 5);
     const pct = total ? Math.round((pubTemario / total) * 100) : 0;
 
     app.innerHTML = `
@@ -736,22 +736,44 @@
     });
   }
 
+  // Novedades: se muestran las de los últimos 6 meses. Las más viejas van al archivo (data/noticias-archivo.json),
+  // que se carga solo si lo abrís. Si alguna vieja sigue en noticias.json, también aparece en el archivo.
+  const MESES_NOVEDADES = 6;
+  function corteNovedades(hoy = new Date()) {
+    const d = new Date(hoy.getFullYear(), hoy.getMonth() - MESES_NOVEDADES, hoy.getDate());
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  }
+  const NOMBRES_MES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+  const mesLargo = (ym) => { const [a, m] = ym.split("-"); const t = NOMBRES_MES[+m - 1] || m; return `${t[0].toUpperCase()}${t.slice(1)} de ${a}`; };
+  // de la más nueva a la más vieja (por fecha y, el mismo día, por id)
+  const masNuevaPrimero = (a, b) => b.fecha.localeCompare(a.fecha) || String(b.id).localeCompare(String(a.id));
+  const porMes = (ns) => {
+    const g = {};
+    ns.forEach((n) => (g[n.fecha.slice(0, 7)] = g[n.fecha.slice(0, 7)] || []).push(n));
+    return Object.entries(g).map(([ym, xs]) => `<h2>${esc(mesLargo(ym))} <span class="cuenta-mes">${xs.length}</span></h2><div class="grid">${xs.map(tarjetaNoticia).join("")}</div>`).join("");
+  };
+
   async function vistaNoticias() {
     const { noticias } = await datos();
-    const lista = (noticias.noticias || []).slice().sort((a, b) => b.fecha.localeCompare(a.fecha));
+    const corte = corteNovedades();
+    const todas = (noticias.noticias || []).slice().sort(masNuevaPrimero);
+    const lista = todas.filter((n) => n.fecha >= corte);
+    const viejas = todas.filter((n) => n.fecha < corte);
     const cats = ["Todas", ...new Set(lista.map((n) => n.categoria))];
     app.innerHTML = `
       <h1>Novedades de IA</h1>
-      <p class="lead">Lo más importante que pasa en IA, explicado en español. Primero las fuentes que publican primero: laboratorios, papers y universidades.</p>
+      <p class="lead">Lo más importante que pasó en IA en los últimos ${MESES_NOVEDADES} meses, explicado en español. Primero las fuentes que publican primero: laboratorios, papers y universidades.</p>
       ${hayVoz() ? `<div class="btn-row" style="margin-bottom:8px">${botonVoz("voz-todas-n", "🎧 Escuchar todas las que se ven")}</div>` : ""}
       <div class="filtros" id="filtros">${cats.map((c, i) => `<button class="${i === 0 ? "on" : ""}" data-c="${esc(c)}">${esc(c)}</button>`).join("")}</div>
       <div class="card" style="margin-bottom:16px"><div class="chart-box" style="position:relative;height:220px"><canvas id="ch-cat"></canvas></div></div>
-      <div id="lista-noticias"></div>`;
+      <div id="lista-noticias"></div>
+      <details class="card archivo-noticias" id="archivo-noticias">
+        <summary><b>Archivo:</b> novedades de antes del ${esc(fechaLarga(corte))}</summary>
+        <div class="archivo-cuerpo"><p class="muted">Se abre cuando lo tocás.</p></div>
+      </details>`;
     const pintar = (c) => {
       const filtradas = lista.filter((n) => c === "Todas" || n.categoria === c);
-      const porFecha = {};
-      filtradas.forEach((n) => (porFecha[n.fecha] = porFecha[n.fecha] || []).push(n));
-      document.getElementById("lista-noticias").innerHTML = Object.entries(porFecha).map(([f, ns]) => `<h2>${esc(fechaLarga(f))}</h2><div class="grid">${ns.map(tarjetaNoticia).join("")}</div>`).join("") || '<p class="aviso">No hay novedades en esta categoría.</p>';
+      document.getElementById("lista-noticias").innerHTML = porMes(filtradas) || '<p class="aviso">No hay novedades en esta categoría.</p>';
       marcarTerminos(document.querySelectorAll("#lista-noticias .noticia"), "noticias");
     };
     document.querySelectorAll("#filtros button").forEach((b) => b.addEventListener("click", () => {
@@ -760,6 +782,20 @@
     }));
     await diccionario();
     pintar("Todas");
+    const arch = document.getElementById("archivo-noticias");
+    arch.addEventListener("toggle", async () => {
+      if (!arch.open || arch.dataset.listo) return;
+      arch.dataset.listo = "1";
+      const cuerpo = arch.querySelector(".archivo-cuerpo");
+      let guardadas = [];
+      try { guardadas = (await cargar("data/noticias-archivo.json")).noticias || []; } catch (e) { /* sin archivo todavía */ }
+      const ids = new Set(viejas.map((n) => n.id));
+      const enArchivo = viejas.concat(guardadas.filter((n) => !ids.has(n.id))).sort(masNuevaPrimero);
+      cuerpo.innerHTML = enArchivo.length
+        ? `<p class="muted">${enArchivo.length} novedades con más de ${MESES_NOVEDADES} meses. Se pueden escuchar con la voz del navegador.</p>${porMes(enArchivo)}`
+        : `<p class="muted">Todavía no hay novedades con más de ${MESES_NOVEDADES} meses. Cuando una pase ese tiempo, se mueve acá.</p>`;
+      marcarTerminos(cuerpo.querySelectorAll(".noticia"), "noticias");
+    });
     app.querySelector(".voz-todas-n")?.addEventListener("click", () => leerNoticias(document.getElementById("lista-noticias"), "Novedades de IA"));
     const cuenta = {};
     lista.forEach((n) => (cuenta[n.categoria] = (cuenta[n.categoria] || 0) + 1));

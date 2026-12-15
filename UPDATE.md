@@ -10,7 +10,7 @@ Todo el contenido va en **español rioplatense** (voseo), con los términos téc
 2. Leé estos tres archivos para saber dónde quedó la web:
    - `data/progreso.json`: `proximo.temario` (próxima lección del temario), `proximo.tipo` (`temario` o `novedad`), `bloque_n_pendientes` (temas nuevos en espera) y `actualizaciones` (registro; la última entrada dice cuándo fue la corrida anterior).
    - `data/lecciones/indice.json`: lecciones ya publicadas. **Nunca publiques una que ya esté ahí.**
-   - `data/noticias.json`: novedades ya publicadas. **Nunca repitas una URL ni el mismo hecho con otra fuente.**
+   - `data/noticias.json`: novedades de los últimos 6 meses, y `data/noticias-archivo.json`: las más viejas. **Nunca repitas una URL ni el mismo hecho con otra fuente** (mirá los dos archivos).
 
 ## 1. Novedades (todas las corridas)
 
@@ -26,7 +26,7 @@ Todo el contenido va en **español rioplatense** (voseo), con los términos téc
 
 **Cuántas.** Entre 2 y 6 por corrida, las más importantes. Si no hay nada nuevo que valga la pena, no agregues ninguna (igual registrás la corrida en el paso 3).
 
-**Formato.** Agregá objetos a la lista `noticias` de `data/noticias.json` y poné la fecha de hoy en `actualizado`:
+**Formato.** Agregá objetos **al principio** de la lista `noticias` de `data/noticias.json` y poné la fecha de hoy en `actualizado`:
 
 ```json
 {
@@ -46,9 +46,19 @@ Todo el contenido va en **español rioplatense** (voseo), con los términos téc
 - `id`: fecha de la noticia + número de dos cifras que no exista todavía para esa fecha.
 - `fecha`: la fecha de publicación de la fuente (no la de hoy).
 - `categoria`, una de: `Modelos`, `Investigación`, `Seguridad`, `Ciencia`, `Imagen`, `Voz`, `Visión`, `Robótica`, `Matemática`, `Educación`, `Industria`, `Políticas`.
-- `origen`, uno de: `Laboratorio`, `Paper`, `Universidad`, `Gobierno`, `Medio`.
+- `origen`, uno de: `Laboratorio`, `Paper`, `Universidad`, `Gobierno`, `Organización` (fundaciones y consorcios, como la Linux Foundation), `Medio`.
 - `leccion` es opcional: solo si existe una lección **publicada** relacionada.
 - Resumí con tus palabras: no copies párrafos de la fuente.
+
+**Siempre de la más nueva a la más vieja.** Las dos listas (`noticias.json` y `noticias-archivo.json`) se guardan ordenadas por `fecha`, de la más reciente a la más antigua, y el mismo día por `id` de mayor a menor. La web también las muestra así. El validador da error si el orden no es ese.
+
+**Solo los últimos 6 meses.** La sección Novedades muestra lo que pasó en los últimos 6 meses, agrupado por mes. En cada corrida:
+
+1. Calculá la fecha de corte: hoy menos 6 meses (por ejemplo, el 15/12/2026 el corte es el 15/06/2026).
+2. Pasá cada novedad de `noticias.json` con `fecha` anterior al corte a `noticias-archivo.json`, **sin cambiarla**, y dejá esa lista también de la más nueva a la más vieja. No borres ninguna: la web las muestra en el **Archivo** plegado al final de Novedades.
+3. Si una novedad movida tenía audio grabado, no hagas nada: la acción "Grabar audio" borra solo el que ya no se usa, y en el archivo se escuchan con la voz del navegador.
+
+El validador da error si en `noticias.json` queda alguna novedad anterior al corte (calculado con la fecha de `actualizado`).
 
 ## 2. Una lección por corrida
 
@@ -173,7 +183,7 @@ El avance personal (lecciones estudiadas y cuestionarios) lo guarda la web en el
 
 La web muestra su versión en el pie y en la página **Cambios**, que salen de `CHANGELOG.md`. **Cada corrida sube la versión**, aunque no haya agregado nada más que el registro.
 
-1. Mirá la primera versión de `CHANGELOG.md` (la de arriba de todo, `## [1.10.0] - …`).
+1. Mirá la primera versión de `CHANGELOG.md` (la de arriba de todo, por ejemplo `## [1.12.0] - …`).
 2. Una actualización de contenido (novedades, una lección, términos) sube el **último** número: `1.10.0` → `1.10.1` → `1.10.2`. Una sección o función nueva sube el del **medio** y vuelve el último a 0 (`1.10.2` → `1.11.0`). El **primero** solo cambia con un rediseño grande.
 3. Agregá la entrada nueva **arriba de todas las versiones** (debajo de la explicación), con la fecha de hoy en Argentina y lo que cambió, por ejemplo:
 

@@ -187,6 +187,7 @@ def main():
             errores.append(f"noticia {n.get('id')}: la URL debe ser https")
         if n.get("leccion") and n["leccion"] not in vistos:
             errores.append(f"noticia {n.get('id')}: la lección relacionada {n['leccion']} no está publicada")
+    validar_archivo_noticias(noticias, urls, nids)
     validar_diccionario(vistos, lecciones)
     prox = progreso.get("proximo", {})
     if prox.get("temario") and prox["temario"] in vistos:
@@ -199,6 +200,54 @@ def main():
                 errores.append(f"progreso: actualización {a.get('fecha')} menciona {x}, que no está publicada")
     validar_audio(vistos, noticias.get("noticias", []))
 
+
+
+def corte_seis_meses(fecha):
+    """Fecha (AAAA-MM-DD) de hace 6 meses, igual que corteNovedades() de app.js."""
+    import datetime as dt
+    a, m, d = (int(x) for x in fecha.split("-"))
+    m -= 6
+    while m < 1:
+        m += 12
+        a -= 1
+    # JavaScript corre el día al mes siguiente si no existe (31 de junio = 1 de julio): acá se hace igual
+    base = dt.date(a, m, 1)
+    return (base + dt.timedelta(days=d - 1)).isoformat()
+
+
+def validar_orden(nombre, lista):
+    """Las novedades se guardan de la más nueva a la más vieja (fecha y, el mismo día, id)."""
+    claves = [(str(n.get("fecha", "")), str(n.get("id", ""))) for n in lista]
+    for i in range(1, len(claves)):
+        if claves[i] > claves[i - 1]:
+            errores.append(f"{nombre}: el orden tiene que ser de la más nueva a la más vieja; {claves[i][1]} va antes que {claves[i - 1][1]}")
+            return
+
+
+def validar_archivo_noticias(noticias, urls, nids):
+    """noticias.json tiene solo los últimos 6 meses; lo más viejo va a noticias-archivo.json, sin repetir."""
+    hoy = str(noticias.get("actualizado", ""))[:10]
+    if hoy:
+        corte = corte_seis_meses(hoy)
+        viejas = [n.get("id") for n in noticias.get("noticias", []) if str(n.get("fecha", "")) < corte]
+        if viejas:
+            errores.append(f"noticias.json: {len(viejas)} novedades son de antes del {corte}; movelas a noticias-archivo.json ({', '.join(map(str, viejas[:5]))}…)")
+    validar_orden("noticias.json", noticias.get("noticias", []))
+    archivo = cargar("noticias-archivo.json")
+    if archivo is None:
+        return
+    validar_orden("noticias-archivo.json", archivo.get("noticias", []))
+    for n in archivo.get("noticias", []):
+        for k in ("id", "fecha", "categoria", "titulo", "resumen", "fuente", "url"):
+            if not n.get(k):
+                errores.append(f"archivo, noticia {n.get('id')}: falta '{k}'")
+        if n.get("id") in nids:
+            errores.append(f"archivo: noticia repetida (id): {n.get('id')}")
+        nids.add(n.get("id"))
+        u = str(n.get("url", "")).split("#")[0].rstrip("/")
+        if u in urls:
+            errores.append(f"archivo: noticia repetida (url): {n.get('url')}")
+        urls.add(u)
 
 def validar_audio(lecciones, noticias):
     """El audio grabado lo genera GitHub Actions (tools/audio). Acá solo se revisa que el índice no apunte a archivos que faltan."""
