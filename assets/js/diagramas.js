@@ -45,7 +45,7 @@
         const adentro = sinComillas(forma.slice(decision && forma[1] === "{" ? 2 : 1, decision && forma[1] === "{" ? -2 : -1));
         if (!adentro || adentro.includes("\u200D")) return todo;
         const r = decision ? { titulo: adentro, filas: [] } : renglones(adentro);
-        const texto = [MARCA + r.titulo + "\u2003\u200D"].concat(r.filas).join("<br>").replace(/"/g, "#quot;");
+        const texto = [MARCA + r.titulo + "\u2003\u200D"].concat(r.filas.map((x) => "\u2002" + x)).join("<br>").replace(/"/g, "#quot;");
         return `${id}["${texto}"]` + (decision ? ":::decision" : ":::tarjeta");
       });
     }).join("\n");
@@ -87,7 +87,7 @@
       const partes = span.innerHTML.split(/<br\s*\/?>/i);
       const titulo = partes[0].replace(/^\s*\u200D[\u2002\u2003\s]*/, "").replace(/(&ensp;|&emsp;)/g, "").replace(/[\u2002\u2003\s]*\u200D?\s*$/, "");
       span.innerHTML = `<span class="n-cab">${ico(decision ? "rombo" : "nodo")}<span class="n-tit">${titulo}</span></span>` +
-        partes.slice(1).map((p) => `<span class="n-fila">${p}</span>`).join("");
+        partes.slice(1).map((p) => `<span class="n-fila">${p.replace(/^\s*(\u2002|&ensp;)/, "")}</span>`).join("");
       g.setAttribute("aria-label", texto.replace(/[\u200D\u2002\u2003]/g, " ").replace(/\s+/g, " ").trim());
     });
 
