@@ -20,7 +20,11 @@ Web didáctica y **auto actualizable** para aprender Inteligencia Artificial en 
 Es una web estática (HTML, CSS y JavaScript sin servidor), pensada para GitHub Pages.
 
 ```
-index.html               la página (una sola, con rutas #/…)
+index.html               la página de Inicio; las demás secciones se arman desde ella
+temario/, practica/, carreras/, leccion/, novedades/, progreso/,
+diccionario/, fuentes/, cambios/, acerca/   una página por sección (index.html de cada carpeta)
+assets/js/rutas.js       la dirección de cada sección y los enlaces viejos con #/
+tools/paginas.py         vuelve a armar las páginas de sección cuando cambia index.html
 assets/css/style.css     estilos (modo claro y oscuro)
 assets/js/voz.js         escuchar con la voz del navegador
 tools/audio/             saca el texto de cada página como se lee (se usa en las pruebas)

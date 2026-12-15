@@ -226,17 +226,17 @@
     if (info.tipo === "leccion" && cfg.seguir) {
       const anterior = info.clave;
       const sig = siguienteLeccion(anterior);
-      const enSuPagina = location.hash === "#/leccion/" + anterior;
+      const enSuPagina = Rutas.actual() === "#/leccion/" + anterior;
       const visible = document.visibilityState !== "hidden";
       if (sig && tieneAudio(sig.id)) {
         cola.push({ clave: sig.id, titulo: sig.titulo });
         cargarItem(cola.length - 1, true);
-        if (enSuPagina && visible) location.hash = "#/leccion/" + sig.id;
+        if (enSuPagina && visible) Rutas.ir("#/leccion/" + sig.id);
         return;
       }
       if (sig && visible && hayHabla) { // la próxima todavía no tiene audio: sigue con la voz del navegador
         Voz.pendiente = sig.id;
-        location.hash = "#/leccion/" + sig.id;
+        Rutas.ir("#/leccion/" + sig.id);
         return;
       }
       terminarAudio(sig ? "La próxima lección todavía no tiene audio grabado. Abrí la web para seguir con la voz del navegador." : "Terminaste todas las lecciones publicadas. ¡Muy bien!");
@@ -274,7 +274,7 @@
         title: it.titulo || "Learn",
         artist: "Learn · Inteligencia artificial",
         album: info.tipo === "leccion" ? "Lecciones" : "Novedades de IA",
-        artwork: [{ src: new URL("assets/img/learn-512.png", location.href).href, sizes: "512x512", type: "image/png" }],
+        artwork: [{ src: new URL("assets/img/learn-512.png", document.baseURI).href, sizes: "512x512", type: "image/png" }],
       });
     } catch (e) { /* navegador sin MediaMetadata */ }
     const h = (n, f) => { try { ms.setActionHandler(n, f); } catch (e) { /* acción no soportada */ } };
@@ -414,7 +414,7 @@
     const sig = info.siguiente || (siguienteLeccion(info.id) || {}).id;
     if (info.tipo === "leccion" && cfg.seguir && sig) {
       Voz.pendiente = sig;
-      location.hash = "#/leccion/" + sig;
+      Rutas.ir("#/leccion/" + sig);
       return;
     }
     pantallaPrendida(false);
@@ -636,11 +636,11 @@
   function irAlPunto() {
     const dest = destinoAudio();
     const el = elementoActual();
-    if (el && (!dest || location.hash === dest)) { mostrarElemento(el); return; }
+    if (el && (!dest || Rutas.actual() === dest)) { mostrarElemento(el); return; }
     if (!dest) return;
     irPedido = Date.now();
-    if (location.hash === dest) setTimeout(() => mostrarElemento(elementoActual()), 300);
-    else location.hash = dest; // app.js dibuja la página y avisa con alMostrar
+    if (Rutas.actual() === dest) setTimeout(() => mostrarElemento(elementoActual()), 300);
+    else Rutas.ir(dest); // app.js dibuja la página y avisa con alMostrar
   }
   function cumplirIrPedido() {
     if (!irPedido || Date.now() - irPedido > 8000) { irPedido = 0; return; }

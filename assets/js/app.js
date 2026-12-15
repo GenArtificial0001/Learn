@@ -1,4 +1,4 @@
-/* Learn: aplicación de una sola página. Todo el contenido sale de /data. */
+/* Learn: cada sección tiene su página (ver rutas.js) y todo el contenido sale de /data. */
 (function () {
   "use strict";
 
@@ -319,9 +319,9 @@
     fondo.hidden = true;
     fondo.querySelector(".modal-cuerpo").innerHTML = "";
     document.body.classList.remove("modal-abierto");
-    if (location.hash.startsWith("#/diccionario/") && !profModal()) {
-      history.replaceState(history.state, "", "#/diccionario");
-      rutaMostrada = location.hash;
+    if (Rutas.actual().startsWith("#/diccionario/") && !profModal()) {
+      history.replaceState(history.state, "", Rutas.url("#/diccionario"));
+      rutaMostrada = Rutas.actual();
     }
     if (modalFoco && document.body.contains(modalFoco)) modalFoco.focus({ preventScroll: true });
     modalFoco = null;
@@ -359,7 +359,7 @@
     renderMermaid(vis);
     marcarTerminos(cuerpo.querySelector(".modal-texto"), null, t.id);
     cuerpo.querySelectorAll(".modal-pie a").forEach((a) => a.addEventListener("click", (e) => {
-      if (a.getAttribute("href") === location.hash) { e.preventDefault(); pedirCerrarTermino(); } // ya estás en esa página: solo se cierra
+      if ((a.dataset.ruta || a.getAttribute("href")) === Rutas.actual()) { e.preventDefault(); pedirCerrarTermino(); } // ya estás en esa página: solo se cierra
     }));
     cuerpo.querySelector(".voz-termino")?.addEventListener("click", () => Voz.reproducir(Voz.segmentosDe(cuerpo), { titulo: t.termino, tipo: "termino" }));
     if (hayVoz() && Voz.info.tipo === "termino") Voz.detener(true);
@@ -402,12 +402,12 @@
     if (Voz.tieneAudio(id)) {
       // con audio grabado arranca ya, dentro del toque (así el iPhone lo deja sonar), y después se muestra la lección
       Voz.reproducir([], { titulo: meta.titulo, tipo: "leccion", id, clave: id, orden: ordenParaVoz(indice, fam) });
-      if (location.hash !== "#/leccion/" + id) location.hash = "#/leccion/" + id;
+      if (Rutas.actual() !== "#/leccion/" + id) Rutas.ir("#/leccion/" + id);
       return;
     }
     Voz.desbloquear();
     Voz.pendiente = id;
-    if (location.hash === "#/leccion/" + id) router(); else location.hash = "#/leccion/" + id;
+    if (Rutas.actual() === "#/leccion/" + id) router(); else Rutas.ir("#/leccion/" + id);
   }
   function leerLeccion(L, id, indice) {
     const raiz = app.querySelector("article.leccion");
@@ -1333,7 +1333,7 @@
   }
 
   // ---------- historial: botón Volver y lugar de cada página ----------
-  // La web es una sola página que cambia con el #. Para que Volver (el botón de la lección, el del
+  // Las secciones cambian sin recargar (rutas.js). Para que Volver (el botón de la lección, el del
   // navegador o el gesto del celular) deje todo como estaba, cada paso del historial guarda:
   // k = clave para recordar hasta dónde bajaste y qué grupos abriste, y d = cuántas páginas de Learn hay antes.
   try { history.scrollRestoration = "manual"; } catch (e) { /* navegador viejo */ }
@@ -1343,7 +1343,7 @@
   const nuevaClave = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   function guardarPos() {
     const s = history.state;
-    if (dibujando || !s || !s.k || location.hash !== rutaMostrada) return;
+    if (dibujando || !s || !s.k || Rutas.actual() !== rutaMostrada) return;
     const det = [...app.querySelectorAll("details")];
     posiciones[s.k] = { y: Math.round(window.scrollY), det: det.length ? det.map((d) => (d.open ? 1 : 0)).join("") : "" };
     const claves = Object.keys(posiciones);
@@ -1375,7 +1375,7 @@
   // botón "← Volver" de las páginas: vuelve a la página anterior de Learn, o a "padre" si entraste directo
   function volver(padre) {
     if (history.state && history.state.d > 0) history.back();
-    else location.hash = padre;
+    else Rutas.ir(padre);
   }
   app.addEventListener("click", (e) => {
     const b = e.target.closest && e.target.closest(".btn-volver");
@@ -1383,7 +1383,7 @@
   });
   // atrás o adelante dentro de la misma página: solo cambia la ventana del diccionario
   window.addEventListener("popstate", () => {
-    if (location.hash !== rutaMostrada) return; // cambió la página: la dibuja el router (hashchange)
+    if (Rutas.actual() !== rutaMostrada) { router(); return; } // cambió la página: la dibuja el router
     const s = history.state || {};
     if (s.modal) abrirTermino(s.modal, { sinHistoria: true }); else cerrarTermino();
   });
@@ -1399,8 +1399,8 @@
     const marca = Object.assign({}, est0, { k: est0.k || nuevaClave(), d: est0.d != null ? est0.d : profAnterior == null ? 0 : profAnterior + 1 });
     history.replaceState(marca, "");
     profAnterior = marca.d;
-    rutaMostrada = location.hash;
-    const h = location.hash.replace(/^#\/?/, "");
+    rutaMostrada = Rutas.actual();
+    const h = rutaMostrada.replace(/^#\/?/, "");
     const [ruta, param] = h.split("/");
     const r = ruta || "inicio";
     if (hayVoz()) Voz.alNavegar(r, param ? decodeURIComponent(param) : null);
@@ -1429,14 +1429,14 @@
       app.innerHTML = `<h1>Algo falló</h1><p class="aviso">${esc(e.message)}</p>`;
     }
     dibujando = false;
-    if (location.hash !== rutaMostrada) return; // mientras se dibujaba ya fuiste a otra página
+    if (Rutas.actual() !== rutaMostrada) return; // mientras se dibujaba ya fuiste a otra página
     restaurarPos(volviendo ? posiciones[marca.k] : null);
     const s = history.state || {};
     if (s.modal && document.getElementById("modal-termino")?.hidden !== false) abrirTermino(s.modal, { sinHistoria: true }); // volviste a un término que estaba abierto
   }
-  // cuenta cada página que se ve en GoatCounter (learnai.goatcounter.com). Como las páginas son #/…, se manda el # completo.
+  // cuenta cada página que se ve en GoatCounter (learnai.goatcounter.com): la dirección de la sección y, si hay, la lección o la ruta.
   function contarVista() {
-    const vista = { path: location.pathname + (location.hash || "#/"), title: document.title };
+    const vista = { path: location.pathname + location.search, title: document.title };
     const enviar = () => { try { window.goatcounter.count(vista); } catch (e) { /* sin contador */ } };
     if (window.goatcounter && typeof window.goatcounter.count === "function") enviar();
     else document.getElementById("gc-script")?.addEventListener("load", enviar, { once: true });
@@ -1448,6 +1448,6 @@
     const card = [...app.querySelectorAll(".noticia[data-id]")].find((x) => x.dataset.id === c.slice(8));
     if (card) Voz.alMostrar(c, card);
   }
-  window.addEventListener("hashchange", router);
+  window.addEventListener("learn:ruta", router);
   router();
 })();

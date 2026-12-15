@@ -10,6 +10,15 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.20.0] - 2026-12-15
+
+### Agregado
+- **Cada sección tiene su propia página y dirección:** Inicio, Temario (`/temario/`), Aprendé a usar (`/practica/`), Carreras de AI Engineer (`/carreras/`), cada lección (`/leccion/?id=L-001`), Novedades (`/novedades/`), Progreso (`/progreso/`), Diccionario (`/diccionario/`), Fuentes (`/fuentes/`), Cambios (`/cambios/`) y Acerca (`/acerca/`). Se pueden guardar y compartir.
+- El menú ☰, la barra del curso, tu progreso guardado y la voz siguen igual al pasar de una sección a otra, sin volver a cargar la página.
+
+### Cambiado
+- Los enlaces viejos con `#/` (por ejemplo `…/Learn/#/leccion/L-001`) siguen andando: llevan solos a la página nueva.
+
 ## [1.19.2] - 2026-12-15
 
 ### Cambiado

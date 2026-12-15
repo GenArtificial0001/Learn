@@ -403,9 +403,31 @@ def validar_cambios():
         errores.append("CHANGELOG.md: hay un título de versión mal escrito")
 
 
+def validar_paginas():
+    """Cada sección tiene su página (temario/index.html, …) armada desde index.html por tools/paginas.py."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("paginas", os.path.join(RAIZ, "tools", "paginas.py"))
+    pag = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pag)
+    with open(os.path.join(RAIZ, "index.html"), encoding="utf-8") as f:
+        base = f.read()
+    if '<base href="./">' not in base:
+        errores.append('index.html: falta <base href="./">')
+        return
+    for carpeta in pag.PAGINAS:
+        ruta = os.path.join(RAIZ, carpeta, "index.html")
+        if not os.path.isfile(ruta):
+            errores.append(f"falta {carpeta}/index.html (corré python3 tools/paginas.py)")
+            continue
+        with open(ruta, encoding="utf-8") as f:
+            if f.read() != pag.armar(base, carpeta):
+                errores.append(f"{carpeta}/index.html no está al día con index.html (corré python3 tools/paginas.py)")
+
+
 main()
 validar_fuentes()
 validar_cambios()
+validar_paginas()
 for a in avisos:
     print("AVISO:", a)
 for e in errores:

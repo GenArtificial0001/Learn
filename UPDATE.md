@@ -204,6 +204,8 @@ Usá `### Agregado`, `### Cambiado` o `### Arreglado` según corresponda. Si no 
 
 ## 5. Validar
 
+Cada sección tiene su propia dirección (`…/Learn/temario/`, `…/Learn/leccion/?id=L-001`, `…/Learn/diccionario/?termino=parametros`). Esas páginas son copias de `index.html` que arma `tools/paginas.py`. **Si cambiás `index.html`, corré `python3 tools/paginas.py`** antes de validar; si no, `validar.py` avisa qué página quedó vieja. Una sección nueva se suma en `SECCIONES` de `assets/js/rutas.js` y en `PAGINAS` de `tools/paginas.py`. En las plantillas los enlaces internos se siguen escribiendo como `#/temario` o `#/leccion/L-001`: la web los cambia sola por la dirección nueva.
+
 ```bash
 python3 tools/validar.py
 ```
