@@ -1023,7 +1023,7 @@
           <li>Los diagramas, gráficos e interactivos no se leen: se nombran para que sepas que están en pantalla.</li>
         </ul>
         <h3>Tu progreso</h3>
-        <p style="margin-bottom:0">Las lecciones que marcás como estudiadas y tus resultados en los cuestionarios quedan guardados solo en tu navegador. No hay cuentas ni se envía nada.</p>
+        <p style="margin-bottom:0">Las lecciones que marcás como estudiadas y tus resultados en los cuestionarios quedan guardados solo en tu navegador. No hay cuentas y tu progreso no se envía a ningún lado. Para saber cuánto se usa la web, se cuentan las páginas visitadas con GoatCounter, sin datos de tu progreso.</p>
       </div>`;
   }
 
@@ -1123,6 +1123,7 @@
       pieVersion();
       document.title = (document.querySelector("#app h1")?.textContent || "Learn") + " · Learn";
       if (hayVoz()) avisarNoticiaQueSuena();
+      contarVista();
     } catch (e) {
       app.innerHTML = `<h1>Algo falló</h1><p class="aviso">${esc(e.message)}</p>`;
     }
@@ -1131,6 +1132,13 @@
     restaurarPos(volviendo ? posiciones[marca.k] : null);
     const s = history.state || {};
     if (s.modal && document.getElementById("modal-termino")?.hidden !== false) abrirTermino(s.modal, { sinHistoria: true }); // volviste a un término que estaba abierto
+  }
+  // cuenta cada página que se ve en GoatCounter (learnai.goatcounter.com). Como las páginas son #/…, se manda el # completo.
+  function contarVista() {
+    const vista = { path: location.pathname + (location.hash || "#/"), title: document.title };
+    const enviar = () => { try { window.goatcounter.count(vista); } catch (e) { /* sin contador */ } };
+    if (window.goatcounter && typeof window.goatcounter.count === "function") enviar();
+    else document.getElementById("gc-script")?.addEventListener("load", enviar, { once: true });
   }
   // si suena el audio de una novedad y su tarjeta está en pantalla, se resalta el párrafo que se escucha
   function avisarNoticiaQueSuena() {

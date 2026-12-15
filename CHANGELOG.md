@@ -10,6 +10,14 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.11.0] - 2026-12-15
+
+### Agregado
+- Contador de visitas con GoatCounter: cuenta cada página que se ve (también las rutas `#/…`), en el panel learnai.goatcounter.com.
+
+### Cambiado
+- La página Acerca explica que se cuentan las visitas.
+
 ## [1.10.1] - 2026-12-15
 
 ### Arreglado
