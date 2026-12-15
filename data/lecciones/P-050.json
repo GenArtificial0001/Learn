@@ -1,0 +1,219 @@
+{
+  "id": "P-050",
+  "titulo": "Bot de WhatsApp con código: Cloud API y webhook",
+  "subtitulo": "El mismo asistente de P-043, pero programado por vos: control total, sin límite de ejecuciones y entendiendo cada pieza.",
+  "modulo": "APIs de IA",
+  "minutos": 14,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Entender el recorrido completo de un mensaje: **webhook** de Meta, tu servidor, la IA y la respuesta por la **Cloud API**.",
+    "Programar un servidor que **verifica** el webhook, **valida la firma** de cada aviso y responde con Claude.",
+    "Conocer las reglas que no podés saltear: ventana de 24 horas, plantillas, reintentos y seguridad."
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "n8n o código",
+      "md": "En P-043 armaste el asistente con n8n: rápido y visual. Con código tenés control total (lógica propia, base de datos, varios modelos) y no pagás por ejecución, pero vos mantenés el servidor. La parte de Meta es la misma: una app con el caso de uso de WhatsApp, un portfolio comercial y un número. Si no hiciste la Parte 1 de P-043, hacela primero."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "El recorrido de un mensaje",
+      "mermaid": "sequenceDiagram\n  participant C as Cliente\n  participant M as Meta Cloud API\n  participant S as Tu servidor\n  participant IA as Claude\n  C->>M: escribe al número del negocio\n  M->>S: POST /webhook con firma X-Hub-Signature-256\n  S->>S: valida la firma y descarta repetidos\n  S->>IA: texto del cliente + instrucciones\n  IA-->>S: respuesta\n  S->>M: POST /PHONE_NUMBER_ID/messages\n  S-->>M: 200 OK al webhook\n  M-->>C: le llega la respuesta",
+      "pie": "Meta espera un **200** para dar por entregado el aviso. Si no lo recibe, reintenta durante varios días."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Lo que vas a necesitar",
+      "columnas": [
+        "Dato",
+        "Dónde está",
+        "Variable de entorno"
+      ],
+      "filas": [
+        [
+          "**Token de acceso**",
+          "Para probar, el temporal del panel API Setup (vence rápido); para producción, el de un **usuario del sistema**",
+          "WA_ACCESS_TOKEN"
+        ],
+        [
+          "**Phone number ID**",
+          "Panel API Setup; también llega en cada webhook en metadata.phone_number_id",
+          "No hace falta: lo leemos del aviso"
+        ],
+        [
+          "**App secret**",
+          "Configuración básica de tu app en Meta",
+          "WA_APP_SECRET"
+        ],
+        [
+          "**Verify token**",
+          "Lo inventás vos y lo escribís también en la configuración del webhook",
+          "WA_VERIFY_TOKEN"
+        ],
+        [
+          "**URL pública con HTTPS**",
+          "Tu hosting; Meta no acepta certificados autofirmados",
+          "—"
+        ]
+      ]
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "El servidor completo (Python + Flask)",
+      "codigo": "# pip install flask requests anthropic\nimport hashlib, hmac, os\nimport anthropic, requests\nfrom flask import Flask, request\n\napp = Flask(__name__)\nclaude = anthropic.Anthropic()                       # ANTHROPIC_API_KEY\nVERIFY_TOKEN = os.environ[\"WA_VERIFY_TOKEN\"]          # una frase que inventás vos\nAPP_SECRET = os.environ[\"WA_APP_SECRET\"]              # secreto de tu app de Meta\nWA_TOKEN = os.environ[\"WA_ACCESS_TOKEN\"]              # token del usuario del sistema\nGRAPH = os.environ.get(\"WA_GRAPH_VERSION\", \"v26.0\")   # versión que muestre tu panel\nvistos = set()   # en producción: una base de datos\n\n@app.get(\"/webhook\")\ndef verificar():  # Meta lo llama al configurar la URL\n    if (request.args.get(\"hub.mode\") == \"subscribe\"\n            and request.args.get(\"hub.verify_token\") == VERIFY_TOKEN):\n        return request.args.get(\"hub.challenge\", \"\"), 200\n    return \"token incorrecto\", 403\n\n@app.post(\"/webhook\")\ndef recibir():\n    cuerpo = request.get_data()\n    firma = \"sha256=\" + hmac.new(APP_SECRET.encode(), cuerpo, hashlib.sha256).hexdigest()\n    if not hmac.compare_digest(firma, request.headers.get(\"X-Hub-Signature-256\", \"\")):\n        return \"firma inválida\", 401\n    for entrada in request.get_json().get(\"entry\", []):\n        for cambio in entrada.get(\"changes\", []):\n            valor = cambio.get(\"value\", {})\n            for msg in valor.get(\"messages\", []):\n                if msg.get(\"type\") != \"text\" or msg[\"id\"] in vistos or not msg.get(\"from\"):\n                    continue\n                vistos.add(msg[\"id\"])                 # Meta puede reenviar el mismo aviso\n                texto = responder(msg[\"text\"][\"body\"])\n                enviar(valor[\"metadata\"][\"phone_number_id\"], msg[\"from\"], texto)\n    return \"ok\", 200\n\ndef responder(pregunta):\n    r = claude.messages.create(\n        model=\"claude-haiku-5-5\", max_tokens=400,     # modelo chico y barato para chat\n        system=\"Sos el asistente de WhatsApp de una panadería. Respondé corto y no inventes precios.\",\n        messages=[{\"role\": \"user\", \"content\": pregunta}])\n    return \"\".join(b.text for b in r.content if b.type == \"text\")\n\ndef enviar(phone_number_id, para, texto):\n    url = f\"https://graph.facebook.com/{GRAPH}/{phone_number_id}/messages\"\n    datos = {\"messaging_product\": \"whatsapp\", \"recipient_type\": \"individual\", \"to\": para,\n             \"type\": \"text\", \"text\": {\"body\": texto, \"preview_url\": False}}\n    requests.post(url, json=datos, headers={\"Authorization\": f\"Bearer {WA_TOKEN}\"},\n                  timeout=15).raise_for_status()",
+      "pie": "Estructura del aviso y del envío según la documentación de Meta. Sus ejemplos de envío usan hoy la versión **v26.0** de la Graph API y la guía de inicio muestra **v23.0**: usá la que te indique tu panel."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ponerlo en marcha",
+      "pasos": [
+        "Cargá las variables de entorno y corré el servidor en tu compu o en un hosting.",
+        "Exponelo con una URL pública **HTTPS** con certificado válido (un hosting o un túnel HTTPS para pruebas).",
+        "En tu app de Meta, configurá el webhook con **Callback URL** = tu URL + /webhook y el **Verify token** que inventaste. Meta hace el GET de verificación y tu servidor devuelve el **hub.challenge**.",
+        "Suscribite al campo **messages** del webhook.",
+        "Escribí desde tu celular al número de prueba y mirá los registros del servidor."
+      ]
+    },
+    {
+      "tipo": "idea",
+      "titulo": "Tres trampas comunes",
+      "md": "**1) Avisos repetidos:** Meta reintenta durante hasta 7 días si no recibe un 200, y puede mandar el mismo mensaje dos veces: guardá el id (wamid) y no respondas dos veces. **2) Respuestas lentas:** si la IA tarda, en producción conviene contestar el 200 enseguida y procesar el mensaje en segundo plano (una cola). **3) Usuarios sin número:** si alguien te escribe con nombre de usuario, el aviso puede no traer **from**; la documentación indica usar **from_user_id** en ese caso."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Reglas de WhatsApp que el código no cambia",
+      "columnas": [
+        "Regla",
+        "Qué implica"
+      ],
+      "filas": [
+        [
+          "**Ventana de 24 horas**",
+          "Se abre cuando el cliente te escribe y se renueva con cada mensaje suyo; dentro de ella podés responder con texto libre"
+        ],
+        [
+          "**Plantillas**",
+          "Fuera de la ventana solo podés escribir con plantillas aprobadas por Meta"
+        ],
+        [
+          "**Consentimiento**",
+          "Solo podés escribirle a quien aceptó recibir mensajes de tu negocio"
+        ],
+        [
+          "**Entregado no es aceptado**",
+          "El id que devuelve el envío confirma que Meta aceptó el pedido; si se entregó o se leyó llega después, en otro webhook"
+        ]
+      ],
+      "pie": "Los precios de los mensajes no se cubren acá: revisalos en la página oficial de Meta antes de lanzar."
+    },
+    {
+      "tipo": "analogia",
+      "titulo": "El portero de un edificio",
+      "md": "El webhook es el portero: Meta toca el timbre con un paquete (el mensaje). Antes de abrir, el portero mira el sello (la **firma**) para saber que viene de Meta y no de cualquiera. Firma \"recibido\" enseguida (el 200) y después lleva el paquete al departamento que corresponde (la IA). Si no firma, el cartero vuelve a pasar."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Tu bot en código",
+      "md": "Con el número de prueba de Meta, sin clientes reales.",
+      "pasos": [
+        "Corré el servidor, configurá el webhook y verificá que Meta lo acepte.",
+        "Mandá 3 mensajes y confirmá que cada uno recibe una sola respuesta.",
+        "Cambiá una letra del WA_APP_SECRET y comprobá que los avisos se rechacen por firma inválida; después volvé al valor correcto.",
+        "Agregá memoria simple: guardá los últimos 6 mensajes de cada número y mandalos como historial a Claude (como en P-046)."
+      ],
+      "listo": "el bot responde una sola vez a cada mensaje, rechaza avisos con firma inválida y recuerda lo que le dijiste antes."
+    }
+  ],
+  "resumen": [
+    "Meta te avisa cada mensaje con un **webhook**; tu servidor responde por la **Cloud API** con un POST a /PHONE_NUMBER_ID/messages.",
+    "El GET de verificación devuelve **hub.challenge**; cada POST se valida con **X-Hub-Signature-256** y tu app secret.",
+    "Respondé **200** rápido y descartá avisos repetidos por su id.",
+    "La ventana de **24 horas** y las **plantillas** valen igual que con n8n."
+  ],
+  "glosario": [
+    {
+      "es": "webhook",
+      "en": "webhook",
+      "def": "La URL de tu servidor que Meta llama cada vez que llega un mensaje."
+    },
+    {
+      "es": "token de acceso",
+      "en": "access token",
+      "def": "La credencial que autoriza a tu servidor a mandar mensajes por la Cloud API."
+    },
+    {
+      "es": "plantilla de mensaje",
+      "en": "message template",
+      "def": "Un mensaje aprobado por Meta, obligatorio para escribirle a un cliente fuera de la ventana de 24 horas."
+    },
+    {
+      "es": "API",
+      "en": "API",
+      "def": "La Cloud API de WhatsApp es la API con la que tu servidor manda mensajes."
+    },
+    {
+      "es": "variable de entorno",
+      "en": "environment variable",
+      "def": "Donde guardás tokens y secretos para que no queden en el código."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "¿Qué tiene que devolver tu servidor en el GET de verificación si el token coincide?",
+      "opciones": [
+        "Un 404",
+        "Un 200 con el valor de hub.challenge",
+        "El token de acceso",
+        "Un mensaje de bienvenida"
+      ],
+      "correcta": 1,
+      "explicacion": "Así Meta confirma que el endpoint es tuyo."
+    },
+    {
+      "pregunta": "¿Para qué sirve el encabezado X-Hub-Signature-256?",
+      "opciones": [
+        "Para elegir el idioma",
+        "Para comprobar que el aviso viene de Meta y no fue alterado",
+        "Para cobrar el mensaje",
+        "Para la ventana de 24 horas"
+      ],
+      "correcta": 1,
+      "explicacion": "Es un HMAC-SHA256 del cuerpo calculado con tu app secret."
+    },
+    {
+      "pregunta": "Un cliente te escribió hace 3 días. ¿Cómo le escribís hoy?",
+      "opciones": [
+        "Con un mensaje de texto libre",
+        "Con una plantilla aprobada",
+        "No se puede nunca más",
+        "Con un webhook"
+      ],
+      "correcta": 1,
+      "explicacion": "Fuera de la ventana de 24 horas, solo plantillas."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "WhatsApp Cloud API: primeros pasos (Meta)",
+      "url": "https://developers.facebook.com/documentation/business-messaging/whatsapp/get-started"
+    },
+    {
+      "nombre": "WhatsApp Cloud API: crear el endpoint del webhook (Meta)",
+      "url": "https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/create-webhook-endpoint"
+    },
+    {
+      "nombre": "WhatsApp Cloud API: enviar mensajes (Meta)",
+      "url": "https://developers.facebook.com/documentation/business-messaging/whatsapp/messages/send-messages"
+    },
+    {
+      "nombre": "WhatsApp Cloud API: webhook de mensaje de texto (Meta)",
+      "url": "https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/reference/messages/text/"
+    },
+    {
+      "nombre": "Claude Platform: primeros pasos con la API",
+      "url": "https://platform.claude.com/docs/en/get-started"
+    }
+  ],
+  "verificado": "2026-12-14"
+}

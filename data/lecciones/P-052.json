@@ -1,0 +1,296 @@
+{
+  "id": "P-052",
+  "titulo": "Costos, límites y caché en producción",
+  "subtitulo": "Las tres palancas que deciden si tu sistema de IA es sostenible: no chocar con los límites, cachear lo repetido y mandar en lote lo que puede esperar.",
+  "modulo": "APIs de IA",
+  "minutos": 14,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Entender los **límites de uso** (pedidos y tokens por minuto, tope de gasto) y qué hacer ante un **error 429**.",
+    "Usar la **caché de prompts** para pagar mucho menos por el texto que se repite.",
+    "Elegir entre tiempo real y **Batch** (50% menos) y medir el gasto de cada pedido."
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "De la calculadora a producción",
+      "md": "En P-045 calculaste cuánto cuesta un pedido. En producción aparecen tres cosas más: la API te **limita** cuántos pedidos y tokens podés mandar por minuto, muchos pedidos **repiten** el mismo texto largo (instrucciones, manuales, herramientas) y hay trabajos que **pueden esperar**. Cada una tiene su solución, y juntas pueden bajar la factura varias veces."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Límites de la API de Claude",
+      "columnas": [
+        "Límite",
+        "Qué mide",
+        "Qué pasa si lo pasás"
+      ],
+      "filas": [
+        [
+          "**RPM**",
+          "Pedidos por minuto",
+          "Error **429** (rate_limit_error) con encabezado **retry-after**: esperá esos segundos y reintentá"
+        ],
+        [
+          "**ITPM**",
+          "Tokens de entrada por minuto",
+          "Igual; los tokens **leídos de caché no cuentan**"
+        ],
+        [
+          "**OTPM**",
+          "Tokens de salida por minuto",
+          "Igual; cuenta lo generado, no el max_tokens"
+        ],
+        [
+          "**Tope de gasto mensual**",
+          "Lo máximo que podés gastar en el mes según tu nivel",
+          "Se pausa hasta el día 1 del mes siguiente (429 sin retry-after)"
+        ],
+        [
+          "**Subidas bruscas**",
+          "Saltos de tráfico muy rápidos",
+          "Puede dar 429 aunque no pases los límites: subí el tráfico de a poco"
+        ]
+      ],
+      "pie": "Según la página oficial de límites de Claude (consultada el 14/12/2026). Los niveles se asignan solos según tu historial; las organizaciones nuevas pueden arrancar con límites más bajos. Los encabezados anthropic-ratelimit-… de cada respuesta te dicen cuánto te queda."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Qué hacer ante un 429",
+      "mermaid": "flowchart TD\n  P[Pedido] --> R{Respuesta}\n  R -- ok --> FIN[Listo]\n  R -- 429 con retry-after --> W[Esperar esos segundos]\n  W --> P\n  R -- 429 sin retry-after --> G[Revisar tope de gasto en la consola]\n  R -- otros errores --> L[Registrar y avisar]",
+      "pie": "Nunca reintentes en un bucle sin espera: empeora el problema."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Caché de prompts: pagar menos por lo repetido",
+      "md": "Si cada pedido empieza con el mismo texto largo (instrucciones, un manual, la lista de herramientas), la API puede guardarlo en **caché**. La primera vez se escribe (un poco más caro) y las siguientes se **lee** muy barato. En Claude: escribir cuesta 1,25 veces el precio de entrada (caché de 5 minutos) o 2 veces (caché de 1 hora), y leer cuesta 0,05 veces en Opus 5.5 y Sonnet 5.5 (0,1 veces en Haiku 5.5). Cada lectura renueva los 5 minutos sin costo extra. Hace falta un mínimo de **512 tokens** en estos modelos; con menos, no cachea y no avisa."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Caché en Claude y cómo comprobar que anda",
+      "codigo": "# pip install anthropic   (clave en ANTHROPIC_API_KEY)\nimport anthropic\n\nclient = anthropic.Anthropic()\nMANUAL = open(\"manual_del_negocio.txt\", encoding=\"utf-8\").read()   # texto largo que no cambia\n\ndef preguntar(pregunta):\n    r = client.messages.create(\n        model=\"claude-sonnet-5-5\",\n        max_tokens=500,\n        cache_control={\"type\": \"ephemeral\"},   # caché automática (dura 5 minutos)\n        system=MANUAL,                         # lo fijo va primero\n        messages=[{\"role\": \"user\", \"content\": pregunta}],   # lo que cambia, al final\n    )\n    u = r.usage\n    print(\"escritos en caché:\", u.cache_creation_input_tokens,\n          \"| leídos de caché:\", u.cache_read_input_tokens,\n          \"| sin caché:\", u.input_tokens, \"| salida:\", u.output_tokens)\n    return \"\".join(b.text for b in r.content if b.type == \"text\")\n\npreguntar(\"¿Hacen envíos?\")      # primera vez: escribe la caché\npreguntar(\"¿Aceptan débito?\")    # dentro de 5 minutos: lee la caché",
+      "pie": "El orden importa: la caché se arma en el orden **herramientas, sistema, mensajes** y cualquier cambio en el principio (una fecha, un dato del usuario) la invalida. Si cache_read_input_tokens queda siempre en 0, algo está cambiando o el texto es muy corto."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Un bot de 3.000 consultas por día, por mes",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "Opus 5.5 sin caché",
+            "Opus 5.5 con caché",
+            "Sonnet 5.5 con caché",
+            "Haiku 5.5 con caché"
+          ],
+          "datasets": [
+            {
+              "label": "US$ por mes",
+              "data": [
+                2772,
+                742,
+                371,
+                21
+              ]
+            }
+          ]
+        },
+        "options": {
+          "plugins": {
+            "legend": {
+              "position": "bottom"
+            }
+          }
+        }
+      },
+      "pie": "Cuenta ilustrativa con los precios oficiales del 14/12/2026: cada consulta manda 6.000 tokens fijos (manual e instrucciones) + 200 de pregunta y recibe 300 de respuesta; 90.000 consultas por mes; con caché se suponen unas 720 escrituras al mes. Ejemplo Opus 5.5 sin caché: 6.200 × 4 + 300 × 20 = US$ 0,0308 por consulta. La caché baja el costo de entrada; el de salida sigue igual."
+    },
+    {
+      "tipo": "interactivo",
+      "titulo": "Compará precios normales, Batch y caché",
+      "widget": "calculadora-tokens",
+      "params": {
+        "modelos": [
+          {
+            "nombre": "Opus 5.5 normal",
+            "entrada": 4,
+            "salida": 20
+          },
+          {
+            "nombre": "Opus 5.5 Batch",
+            "entrada": 2,
+            "salida": 10
+          },
+          {
+            "nombre": "Opus 5.5 con caché (entrada leída de caché)",
+            "entrada": 0.2,
+            "salida": 20
+          },
+          {
+            "nombre": "Sonnet 5.5 Batch",
+            "entrada": 1,
+            "salida": 5
+          },
+          {
+            "nombre": "Haiku 5.5 Batch",
+            "entrada": 0.05,
+            "salida": 0.25
+          }
+        ],
+        "entrada": 6000,
+        "salida": 300,
+        "pedidos": 3000,
+        "fuente": "Precios oficiales de Claude consultados el 14/12/2026 (US$ por millón de tokens). La fila con caché supone que toda la entrada se lee de caché: en la realidad solo la parte fija se cachea."
+      },
+      "ayuda": "Cambiá los tokens y la cantidad de pedidos. Mirá cuánto pesa la entrada cuando es larga y repetida: ahí la caché y el Batch hacen la diferencia."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Batch y caché en los tres proveedores",
+      "columnas": [
+        "",
+        "Claude",
+        "OpenAI",
+        "Gemini"
+      ],
+      "filas": [
+        [
+          "**Caché**",
+          "La activás con cache_control (automática o por bloques); 5 minutos o 1 hora",
+          "Automática en modelos compatibles; desde GPT-5.6, mínimo 1.024 tokens",
+          "Implícita y automática desde Gemini 2.5; mínimo 4.096 tokens en Gemini 3 y 4"
+        ],
+        [
+          "**Cómo verificás**",
+          "usage.cache_read_input_tokens",
+          "usage.input_tokens_details.cached_tokens",
+          "Ver la guía de caché de Gemini"
+        ],
+        [
+          "**Batch**",
+          "50% menos; la mayoría termina en menos de 1 hora, vence a las 24 horas; hasta 100.000 pedidos o 256 MB",
+          "50% menos; ventana de 24 horas; archivo JSONL",
+          "Usa la caché implícita sin cobrar escritura (según su guía de caché)"
+        ]
+      ],
+      "pie": "Según las páginas oficiales de cada empresa consultadas el 14/12/2026. En Claude, la caché y el Batch se pueden combinar. Los resultados de un Batch de Claude quedan disponibles 29 días."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Lista para producción",
+      "pasos": [
+        "Elegí el **modelo más chico** que pase tu eval (P-051) y poné un **max_tokens** razonable.",
+        "Ordená cada pedido con lo fijo primero y lo variable al final, y activá la **caché**.",
+        "Mandá por **Batch** todo lo que pueda esperar: resúmenes nocturnos, clasificar el histórico, generar descripciones.",
+        "Manejá el **429**: respetá retry-after y subí el tráfico de a poco.",
+        "Guardá el **usage** de cada pedido (tokens de entrada, de caché y de salida) y revisá el gasto por día; configurá un tope de gasto acorde."
+      ]
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Medí tu ahorro",
+      "md": "Con tu clave de Claude y un texto propio de más de 512 tokens (un reglamento, un manual o tus apuntes).",
+      "pasos": [
+        "Guardá el texto como manual_del_negocio.txt y corré el ejemplo de caché con 3 preguntas seguidas.",
+        "Anotá cache_creation_input_tokens y cache_read_input_tokens en cada una.",
+        "Esperá más de 5 minutos, preguntá de nuevo y mirá qué cambió.",
+        "Cargá tus números en la calculadora y estimá cuánto ahorrarías por mes con tu volumen real."
+      ],
+      "listo": "la primera pregunta escribe la caché, las siguientes la leen, después de 5 minutos se vuelve a escribir y tenés un ahorro mensual estimado con tus números."
+    }
+  ],
+  "resumen": [
+    "Los límites se miden en **pedidos y tokens por minuto** y en **gasto mensual**; ante un **429**, respetá **retry-after**.",
+    "La **caché de prompts** abarata mucho el texto fijo que se repite: lo fijo primero, lo variable al final, y verificá con **usage**.",
+    "El **Batch** cuesta 50% menos para lo que puede esperar hasta 24 horas.",
+    "Medí el uso de cada pedido y cambiá de modelo solo si tu eval lo aprueba."
+  ],
+  "glosario": [
+    {
+      "es": "límite de tasa",
+      "en": "rate limit",
+      "def": "El máximo de pedidos o tokens por minuto que acepta una API antes de responder con error 429."
+    },
+    {
+      "es": "caché de prompts",
+      "en": "prompt caching",
+      "def": "Guardar la parte fija de un pedido para que las siguientes veces se cobre mucho más barata."
+    },
+    {
+      "es": "token / tokens",
+      "en": "token",
+      "def": "La unidad en la que se miden los límites y se cobra el uso de la API."
+    },
+    {
+      "es": "ventana de contexto",
+      "en": "context window",
+      "def": "Cuánto texto entra en un pedido; mandar de más cuesta más aunque entre."
+    },
+    {
+      "es": "API",
+      "en": "API",
+      "def": "La puerta por la que tu sistema usa el modelo; sus límites y precios se definen por cuenta y por modelo."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Recibís un error 429 con el encabezado retry-after: 20. ¿Qué hacés?",
+      "opciones": [
+        "Reintento enseguida en bucle",
+        "Espero 20 segundos y reintento",
+        "Cambio la clave",
+        "Borro el historial"
+      ],
+      "correcta": 1,
+      "explicacion": "retry-after te dice cuánto esperar."
+    },
+    {
+      "pregunta": "¿Dónde conviene poner el texto fijo y largo para aprovechar la caché?",
+      "opciones": [
+        "Al final del mensaje",
+        "Al principio (herramientas y sistema)",
+        "En otro pedido",
+        "No importa"
+      ],
+      "correcta": 1,
+      "explicacion": "La caché funciona por prefijo: cualquier cambio en el principio la invalida."
+    },
+    {
+      "pregunta": "Tenés que resumir 10.000 documentos para mañana. ¿Qué usás?",
+      "opciones": [
+        "Pedidos en tiempo real con el modelo más caro",
+        "Batch: 50% menos y termina dentro de las 24 horas",
+        "Un chat manual",
+        "Nada, no se puede"
+      ],
+      "correcta": 1,
+      "explicacion": "Lo que puede esperar va por Batch."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Claude: precios (caché y Batch)",
+      "url": "https://platform.claude.com/docs/en/about-claude/pricing"
+    },
+    {
+      "nombre": "Claude: prompt caching",
+      "url": "https://platform.claude.com/docs/en/build-with-claude/prompt-caching"
+    },
+    {
+      "nombre": "Claude: límites de uso (rate limits)",
+      "url": "https://platform.claude.com/docs/en/api/rate-limits"
+    },
+    {
+      "nombre": "Claude: Message Batches",
+      "url": "https://platform.claude.com/docs/en/build-with-claude/batch-processing"
+    },
+    {
+      "nombre": "OpenAI: prompt caching",
+      "url": "https://developers.openai.com/api/docs/guides/prompt-caching"
+    },
+    {
+      "nombre": "Gemini API: context caching",
+      "url": "https://aistudio.google.com/docs/caching"
+    }
+  ],
+  "verificado": "2026-12-14"
+}
