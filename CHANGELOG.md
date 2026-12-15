@@ -10,6 +10,17 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.17.0] - 2026-12-15
+
+### Agregado
+- **El código se ve como en un editor**: ventana oscura con los tres puntos de colores, una pestaña con el nombre del archivo, números de línea y colores vivos para cada parte (palabras clave, textos, números, comentarios y funciones). Reconoce Python, terminal, JSON, YAML, Markdown, CSV y cambios de código. Tiene un botón para copiarlo.
+- **La salida del código, debajo**: 113 ejemplos de Python ahora muestran lo que imprimen al correrlos, en una terminal verde debajo del código.
+- **El código se escribe solo** línea por línea cuando aparece en pantalla, y después aparece su salida. Tocándolo se completa de una.
+- **Modo claro y modo oscuro**: el botón del sol y la luna, arriba a la derecha, cambia el modo y lo recuerda. El código y los diagramas quedan oscuros en los dos modos.
+- **Flujo animado en los diagramas**: las flechas muestran el recorrido con un trazo que avanza, y los diagramas de estados brillan suave.
+- **Hélice 3D en el inicio**: dos hebras de puntos que giran, una con letras y otra con bits.
+- Si tu teléfono tiene activado "reducir movimiento", nada se anima. El audio grabado no cambia.
+
 ## [1.16.1] - 2026-12-15
 
 ### Arreglado

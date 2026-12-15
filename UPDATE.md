@@ -101,8 +101,10 @@ En los diagramas de flujo (`flowchart`), escribí cada caja con su texto entre c
 | `grafico` | `titulo`, `chart`, `pie` | configuración de [Chart.js 4](https://www.chartjs.org) (`type`, `data`, `options`); los colores se ponen solos |
 | `formula` | `titulo`, `tex`, `pie` | fórmula en LaTeX (KaTeX) |
 | `tabla` | `titulo`, `columnas`, `filas`, `pie` | tabla; las celdas aceptan Markdown simple |
-| `codigo` | `titulo`, `codigo`, `pie` | código (Python por defecto) |
+| `codigo` | `titulo`, `codigo`, `pie`, `salida` (opcional) | código en una ventana tipo editor con colores; `salida` es lo que imprime y se ve debajo, como en una terminal |
 | `interactivo` | `titulo`, `widget`, `params`, `ayuda` | un interactivo de `assets/js/widgets.js` |
+
+El lenguaje del código (Python, terminal, JSON, YAML, Markdown, CSV) se reconoce solo; si hace falta forzarlo, agregá `"lenguaje": "python"` (o `bash`, `json`, `yaml`, `markdown`, `csv`, `diff`, `sql`, `texto`). Si el título nombra un archivo (`servidor.py`), ese nombre va en la pestaña. Para la `salida` de un ejemplo de Python nuevo no la escribas a mano: corré `python3 tools/salidas.py L-0XX` y se completa sola si el código corre sin internet ni claves.
 
 Interactivos disponibles (`widget` y sus `params`):
 

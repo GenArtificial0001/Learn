@@ -40,6 +40,12 @@ def validar_bloque(donde, b):
         errores.append(f"{donde}: bloque 'pasos' sin la lista 'pasos'")
     if b.get("tipo") == "ejercicio" and not (b.get("md") or b.get("pasos")):
         errores.append(f"{donde}: ejercicio sin 'md' ni 'pasos'")
+    if b.get("tipo") == "codigo" and not b.get("codigo"):
+        errores.append(f"{donde}: bloque de código sin código")
+    if b.get("tipo") == "codigo" and "salida" in b and not isinstance(b["salida"], str):
+        errores.append(f"{donde}: la salida del código tiene que ser texto")
+    if b.get("tipo") == "codigo" and b.get("lenguaje") not in (None, "python", "bash", "json", "yaml", "markdown", "csv", "diff", "sql", "texto"):
+        errores.append(f"{donde}: lenguaje de código desconocido {b.get('lenguaje')}")
     if b.get("tipo") == "prompt" and not b.get("texto"):
         errores.append(f"{donde}: prompt sin 'texto'")
     texto = json.dumps(b, ensure_ascii=False)

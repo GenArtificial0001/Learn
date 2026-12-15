@@ -53,7 +53,9 @@
       surface2: cs.getPropertyValue("--surface-2").trim(),
     };
   }
-  const PALETA = ["#ff2d55", "#00d4ff", "#ffb020", "#b388ff", "#3ddc97", "#ff7ab6", "#5c9dff", "#c6ff00"]; // se ven bien sobre fondo negro
+  const PALETA_OSCURO = ["#ff2d55", "#00d4ff", "#ffb020", "#b388ff", "#3ddc97", "#ff7ab6", "#5c9dff", "#c6ff00"]; // se ven bien sobre fondo negro
+  const PALETA_CLARO = ["#e8113f", "#0089b8", "#c26f00", "#7c4dff", "#0f9a62", "#d6337f", "#2f6fdf", "#5b8f00"]; // y estos sobre blanco
+  const paleta = () => (document.documentElement.dataset.tema === "claro" ? PALETA_CLARO : PALETA_OSCURO);
 
   function nuevoChart(canvas, config, destino = charts) {
     if (!window.Chart) { canvas.parentElement.innerHTML = '<p class="aviso">No se pudo cargar la librería de gráficos.</p>'; return; }
@@ -64,13 +66,28 @@
     const cfg = JSON.parse(JSON.stringify(config));
     cfg.options = Object.assign({ responsive: true, maintainAspectRatio: false }, cfg.options || {});
     (cfg.data?.datasets || []).forEach((ds, i) => {
-      const col = ds.color || PALETA[i % PALETA.length];
-      if (!ds.backgroundColor) ds.backgroundColor = (cfg.type === "line" ? col + "33" : (cfg.type === "doughnut" || cfg.type === "pie" || cfg.type === "polarArea") ? PALETA : col);
+      const P = paleta();
+      const col = ds.color || P[i % P.length];
+      if (!ds.backgroundColor) ds.backgroundColor = (cfg.type === "line" ? col + "33" : (cfg.type === "doughnut" || cfg.type === "pie" || cfg.type === "polarArea") ? P : col);
       if (!ds.borderColor) ds.borderColor = (cfg.type === "doughnut" || cfg.type === "pie") ? "transparent" : col;
       delete ds.color;
     });
-    destino.push(new Chart(canvas, cfg));
+    const ch = new Chart(canvas, cfg);
+    canvas._learn = { config, destino };
+    destino.push(ch);
   }
+  // al cambiar entre modo oscuro y claro, los gráficos se vuelven a dibujar con los colores nuevos
+  window.addEventListener("learn:tema", () => {
+    if (!window.Chart) return;
+    Object.values(Chart.instances || {}).forEach((ch) => {
+      const cv = ch.canvas, info = cv && cv._learn;
+      if (!info) return;
+      const i = info.destino.indexOf(ch);
+      if (i >= 0) info.destino.splice(i, 1);
+      ch.destroy();
+      nuevoChart(cv, info.config, info.destino);
+    });
+  });
 
   function setMenu(r) {
     document.querySelectorAll("#menu a").forEach((a) => {
@@ -414,6 +431,7 @@
 
     app.innerHTML = `
       <section class="hero">
+        <canvas class="helice" aria-hidden="true"></canvas>
         <span class="chip accent">Se actualiza a las 6, 12 y 17 hs · próxima ${esc(proximaActualizacion())}</span>
         <h1>Aprendé Inteligencia Artificial, un paso por día</h1>
         <p class="lead">Lecciones cortas y visuales en español, armadas con los programas de <b>Berkeley, Stanford, MIT, Tokio y Tsinghua</b>, con la Licenciatura en IA de la <b>UTN</b> como referencia local. Y lo último que pasa en IA, explicado y con su fuente.</p>
@@ -471,6 +489,7 @@
     pieActualizacion(progreso);
     await diccionario();
     marcarTerminos(app.querySelectorAll(".noticia"), "noticias");
+    if (window.LearnHelice) LearnHelice.iniciar(app.querySelector(".hero .helice"));
     app.querySelector(".voz-todas")?.addEventListener("click", () => escucharLecciones(indice));
     app.querySelector(".voz-ultimas")?.addEventListener("click", () => leerNoticias(document.getElementById("ultimas"), "Últimas novedades"));
   }
@@ -743,7 +762,8 @@
         break;
       }
       case "codigo":
-        d.innerHTML = `${b.titulo ? `<h3>${esc(b.titulo)}</h3>` : ""}<pre class="codigo"><code>${esc(b.codigo)}</code></pre>${pie}`;
+        // ventana tipo editor con colores y salida (codigo.js); el título y el pie se leen igual que antes
+        d.innerHTML = `${b.titulo ? `<h3>${esc(b.titulo)}</h3>` : ""}${window.LearnCodigo ? LearnCodigo.html(b) : `<pre class="codigo"><code>${esc(b.codigo)}</code></pre>`}${pie}`;
         break;
       case "tabla":
         d.innerHTML = `<div class="figura">${titulo}<div class="tabla-wrap"><table class="tabla"><thead><tr>${b.columnas.map((c) => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>${b.filas.map((f) => `<tr>${f.map((c) => `<td>${mdInline(c)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>${pie}</div>`;
@@ -779,6 +799,7 @@
 
   let mermaidListo = false;
   function renderMermaid(root) {
+    if (window.LearnCodigo) LearnCodigo.activar(root); // los editores de código arrancan a escribirse al verlos
     if (!window.mermaid) { root.querySelectorAll(".mermaid").forEach((m) => m.classList.add("aviso")); return; }
     const D = window.Diagramas;
     if (!mermaidListo) {
@@ -884,7 +905,7 @@
     lista.forEach((n) => (cuenta[n.categoria] = (cuenta[n.categoria] || 0) + 1));
     nuevoChart(document.getElementById("ch-cat"), {
       type: "bar",
-      data: { labels: Object.keys(cuenta), datasets: [{ label: "Novedades por tema", data: Object.values(cuenta), backgroundColor: PALETA }] },
+      data: { labels: Object.keys(cuenta), datasets: [{ label: "Novedades por tema", data: Object.values(cuenta), backgroundColor: paleta() }] },
       options: { plugins: { legend: { display: false }, title: { display: true, text: "Novedades por tema" } } },
     });
   }
@@ -1014,7 +1035,7 @@
     const orden = Object.entries(cuenta).sort((a, b) => b[1] - a[1]);
     nuevoChart(document.getElementById("ch-dic"), {
       type: "bar",
-      data: { labels: orden.map((x) => x[0]), datasets: [{ label: "Conceptos", data: orden.map((x) => x[1]), backgroundColor: PALETA }] },
+      data: { labels: orden.map((x) => x[0]), datasets: [{ label: "Conceptos", data: orden.map((x) => x[1]), backgroundColor: paleta() }] },
       options: { indexAxis: "y", plugins: { legend: { display: false } }, scales: { x: { ticks: { precision: 0 } } } },
     });
     if (abrir && dicc.porId.has(abrir) && !(history.state && history.state.modal)) abrirTermino(abrir);
