@@ -10,6 +10,18 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.13.0] - 2026-12-15
+
+### Agregado
+- **Pantalla completa al escuchar**: al tocar Escuchar se esconden la cabecera, el menú, el pie y la barra del curso, y el texto se agranda un poco para seguir lo que se lee. El botón ⛶ del reproductor entra y sale, y se puede apagar en ⚙. En computadora y Android usa también la pantalla completa del navegador; en iPhone, que no la permite para páginas, lo hace la web.
+- **Menú lateral** con botón ☰: en el celular se abre encima de la página y se cierra al elegir, al tocar afuera o con Esc; en pantallas anchas queda fijo al costado y ☰ lo oculta o lo muestra (se recuerda).
+- **Barra de avance del curso** abajo de todo: porcentaje y cantidad de lecciones estudiadas del temario y de Aprendé a usar (175 en total). Tocándola se abre Progreso.
+- **Elegir la voz**: en ⚙ se elige entre la voz grabada (Daniela) y las voces del dispositivo, también en lecciones con audio grabado. Al cambiar sigue desde el párrafo donde ibas, y la elección queda guardada.
+
+### Cambiado
+- El reproductor es más compacto: velocidad, voz y opciones quedan plegadas detrás de ⚙, y deja lugar abajo según su altura para no tapar el final del texto.
+- La cabecera ocupa una sola línea en el celular y respeta la muesca y la barra de inicio del iPhone.
+
 ## [1.12.0] - 2026-12-15
 
 ### Agregado

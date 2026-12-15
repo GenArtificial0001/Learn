@@ -73,7 +73,85 @@
   }
 
   function setMenu(r) {
-    document.querySelectorAll("#menu a").forEach((a) => a.classList.toggle("active", a.dataset.r === r));
+    document.querySelectorAll("#menu a").forEach((a) => {
+      const si = a.dataset.r === r;
+      a.classList.toggle("active", si);
+      if (si) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+    });
+  }
+
+  // ---------- menú lateral (sidecar) ----------
+  // En el celular se abre encima de la página con ☰ y se cierra al elegir, al tocar afuera o con Esc.
+  // En pantallas anchas queda fijo al costado; ☰ lo oculta o lo muestra y se recuerda.
+  const LS_MENU = "learn.menu";
+  const btnMenu = document.getElementById("btn-menu");
+  const velo = document.getElementById("velo");
+  const sidecar = document.getElementById("sidecar");
+  const pantallaAncha = () => !!(window.matchMedia && window.matchMedia("(min-width: 1100px)").matches);
+  const menuOculto = () => { try { return localStorage.getItem(LS_MENU) === "oculto"; } catch (e) { return false; } };
+  function pintarMenu() {
+    if (!btnMenu) return;
+    const b = document.body;
+    const fijo = pantallaAncha() && !menuOculto();
+    b.classList.toggle("menu-fijo", fijo);
+    if (pantallaAncha()) b.classList.remove("menu-abierto");
+    const visible = fijo || b.classList.contains("menu-abierto");
+    btnMenu.setAttribute("aria-expanded", String(visible));
+    btnMenu.setAttribute("aria-label", visible ? "Ocultar el menú" : "Mostrar el menú");
+    if (velo) velo.hidden = !b.classList.contains("menu-abierto");
+  }
+  function abrirMenu(si) {
+    document.body.classList.toggle("menu-abierto", si);
+    pintarMenu();
+    if (si) { const a = sidecar && (sidecar.querySelector("a.active") || sidecar.querySelector("a")); if (a) a.focus({ preventScroll: true }); }
+  }
+  if (btnMenu) {
+    btnMenu.addEventListener("click", () => {
+      if (pantallaAncha()) { try { localStorage.setItem(LS_MENU, menuOculto() ? "fijo" : "oculto"); } catch (e) { /* sin almacenamiento */ } pintarMenu(); return; }
+      abrirMenu(!document.body.classList.contains("menu-abierto"));
+    });
+    if (velo) velo.addEventListener("click", () => abrirMenu(false));
+    if (sidecar) sidecar.addEventListener("click", (e) => { if (e.target.closest("a") && !pantallaAncha()) abrirMenu(false); });
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape" && document.body.classList.contains("menu-abierto")) { abrirMenu(false); btnMenu.focus(); } });
+    window.addEventListener("resize", pintarMenu);
+    pintarMenu();
+  }
+
+  // ---------- barra de avance del curso (abajo de todo) ----------
+  // Cuenta las lecciones del temario y de "Aprendé a usar" que marcaste como estudiadas, sobre el total del programa.
+  const barraCurso = document.getElementById("barra-curso");
+  function medirBarraCurso() {
+    if (!barraCurso) return;
+    document.documentElement.style.setProperty("--alto-curso", (barraCurso.hidden ? 0 : barraCurso.offsetHeight) + "px");
+  }
+  function avanceCurso(temario, practica) {
+    const ids = new Set();
+    temario.bloques.filter((b) => b.id !== "N").forEach((b) => b.modulos.forEach((m) => m.lecciones.forEach((l) => ids.add(l.id))));
+    (practica.rutas || []).forEach((r) => r.lecciones.forEach((l) => ids.add(l.id)));
+    const est = leer(LS_ESTUDIADAS);
+    const hechas = [...ids].filter((id) => est[id]).length;
+    return { hechas, total: ids.size, pct: ids.size ? (100 * hechas) / ids.size : 0 };
+  }
+  async function pintarBarraCurso() {
+    if (!barraCurso) return;
+    try {
+      const { temario, practica } = await datos();
+      const { hechas, total, pct } = avanceCurso(temario, practica);
+      if (!total) return;
+      const txt = (hechas && pct < 10 ? pct.toFixed(1).replace(".", ",") : String(Math.round(pct))) + "%"; // con poco avance, un decimal: 0,6%
+      barraCurso.querySelector(".bc-pct").textContent = txt;
+      barraCurso.querySelector(".bc-det").innerHTML = `del curso · ${hechas} de ${total}<span class="bc-largo"> lecciones estudiadas</span>`;
+      barraCurso.querySelector(".bc-relleno").style.width = Math.min(100, pct) + "%";
+      barraCurso.setAttribute("aria-label", `Tu avance en el curso: ${txt}, ${hechas} de ${total} lecciones estudiadas. Abrir Progreso`);
+      barraCurso.title = "Ver tu progreso";
+      barraCurso.hidden = false;
+      medirBarraCurso();
+    } catch (e) { /* sin datos: la barra queda oculta */ }
+  }
+  if (barraCurso) {
+    if (window.ResizeObserver) new ResizeObserver(medirBarraCurso).observe(barraCurso);
+    window.addEventListener("resize", medirBarraCurso);
+    window.addEventListener("storage", (e) => { if (e.key === LS_ESTUDIADAS) pintarBarraCurso(); });
   }
 
   function proximaActualizacion() {
@@ -630,6 +708,7 @@
       if (e[id]) delete e[id]; else e[id] = hoyISO();
       guardar(LS_ESTUDIADAS, e);
       vistaLeccion(id);
+      pintarBarraCurso();
     });
   }
 
@@ -873,7 +952,7 @@
     });
     document.getElementById("reset").addEventListener("click", () => {
       if (confirm("¿Borrar las lecciones estudiadas y los resultados de cuestionarios guardados en este navegador?")) {
-        localStorage.removeItem(LS_ESTUDIADAS); localStorage.removeItem(LS_QUIZ); vistaProgreso();
+        localStorage.removeItem(LS_ESTUDIADAS); localStorage.removeItem(LS_QUIZ); vistaProgreso(); pintarBarraCurso();
       }
     });
     void noticias;
@@ -1053,9 +1132,10 @@
         </ul>
         <h3>Escuchar en vez de leer</h3>
         <p>Cada lección, novedad y concepto del diccionario tiene un botón <b>Escuchar</b>, gratis y sin instalar nada. Podés pausar, saltar de párrafo y cambiar la velocidad. Con <b>Escuchar las lecciones seguidas</b> pasa sola de una lección a la siguiente, ideal con auriculares.</p>
+        <p>Al escuchar, la página se pone en <b>pantalla completa</b> (sin menú ni cabecera) para seguir el texto resaltado. El botón ⛶ entra y sale, y en ⚙ podés apagarlo, cambiar la velocidad y elegir la voz. Lo que elegís queda guardado en tu navegador.</p>
         <ul>
           <li><b>Las lecciones y novedades tienen audio grabado</b> con una voz libre en español (Piper). Ese audio <b>sigue sonando con la pantalla bloqueada</b>, con el celular en el bolsillo o con otra app abierta, y se maneja desde la pantalla bloqueada o los auriculares. El audio de lo nuevo se graba solo unos minutos después de cada actualización.</li>
-          <li>Lo que todavía no tiene audio grabado, y los conceptos del diccionario, se leen con la voz de tu navegador, y ahí podés elegir la voz. <b>En iPhone y iPad esa voz se corta si se bloquea la pantalla o cambiás de app</b>; si se corta, tocá ▶ para seguir donde quedó.</li>
+          <li>También podés elegir una <b>voz de tu dispositivo</b> en lugar de la grabada; lo que todavía no tiene audio grabado y los conceptos del diccionario se leen siempre con esa voz. <b>En iPhone y iPad esa voz se corta si se bloquea la pantalla o cambiás de app</b>; si se corta, tocá ▶ para seguir donde quedó. En iPhone se suman voces en Ajustes › Accesibilidad › Contenido leído › Voces › Español.</li>
           <li>Los diagramas, gráficos e interactivos no se leen: se nombran para que sepas que están en pantalla.</li>
         </ul>
         <h3>Tu progreso</h3>
@@ -1157,6 +1237,7 @@
       else app.innerHTML = '<h1>No encontrado</h1><p><a href="#/">Volver al inicio</a></p>';
       if (r !== "inicio") datos().then((d) => pieActualizacion(d.progreso)).catch(() => {});
       pieVersion();
+      pintarBarraCurso();
       document.title = (document.querySelector("#app h1")?.textContent || "Learn") + " · Learn";
       if (hayVoz()) avisarNoticiaQueSuena();
       contarVista();

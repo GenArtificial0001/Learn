@@ -15,7 +15,10 @@
   const hayAudio = typeof window.Audio === "function";
   const soportado = hayHabla || hayAudio;
   const esIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-  const leerCfg = () => { try { return Object.assign({ vel: 1, voz: "", seguir: false }, JSON.parse(localStorage.getItem(LS)) || {}); } catch (e) { return { vel: 1, voz: "", seguir: false }; } };
+  // vel: velocidad · voz: voz del dispositivo elegida · fuente: "grabada" (audio grabado cuando lo hay) o "dispositivo" (siempre la voz del dispositivo)
+  // lectura: pantalla completa al escuchar · seguir: seguir con la próxima lección
+  const CFG0 = { vel: 1, voz: "", fuente: "grabada", lectura: true, seguir: false };
+  const leerCfg = () => { try { return Object.assign({}, CFG0, JSON.parse(localStorage.getItem(LS)) || {}); } catch (e) { return Object.assign({}, CFG0); } };
   const cfg = leerCfg();
   const guardarCfg = () => { try { localStorage.setItem(LS, JSON.stringify(cfg)); } catch (e) { /* sin almacenamiento */ } };
 
@@ -107,6 +110,7 @@
   // ---------- estado de la lectura ----------
   // modo "voz": voz del navegador, frase por frase. modo "audio": audio grabado en un <audio>.
   let modo = "voz";
+  let segsVoz = [];
   let lista = [], i = 0, sonando = false, token = 0, info = {}, resaltado = null, wakeLock = null;
 
   function resaltar(el) {
@@ -117,7 +121,9 @@
     if (document.visibilityState === "hidden") return;
     const r = resaltado.getBoundingClientRect ? resaltado.getBoundingClientRect() : null;
     const alto = window.innerHeight || 800;
-    if (r && (r.top < 70 || r.bottom > alto - 110) && resaltado.scrollIntoView) resaltado.scrollIntoView({ block: "center", behavior: "smooth" });
+    const arriba = document.body.classList.contains("modo-lectura") ? 10 : 70;
+    const abajo = (barra && !barra.hidden && barra.offsetHeight) || 110;
+    if (r && (r.top < arriba || r.bottom > alto - abajo - 10) && resaltado.scrollIntoView) resaltado.scrollIntoView({ block: "center", behavior: "smooth" });
   }
 
   async function pantallaPrendida(si) {
@@ -198,9 +204,16 @@
     detener(false);
     modo = "audio";
     info = Object.assign({}, opciones);
+    delete info.pausado; delete info.desde;
     cola = items;
     mostrarBarra(true);
-    cargarItem(0, true);
+    cargarItem(0, !opciones.pausado);
+    const m = (datosAudio(items[0].clave) || {}).marcas || [];
+    const t = opciones.desde > 0 ? m[Math.min(opciones.desde, m.length - 1)] : 0;
+    if (t > 0) { // seguir desde el párrafo donde ibas (al cambiar de voz)
+      const ir = () => { try { aud.currentTime = t; } catch (e) { /* nada */ } };
+      if (aud.readyState >= 1) ir(); else aud.addEventListener("loadedmetadata", ir, { once: true });
+    }
   }
   function siguienteLeccion(id) {
     const orden = info.orden || [];
@@ -311,7 +324,9 @@
   // Si todo lo pedido tiene audio grabado, se usa el audio; si no, la voz del navegador.
   function reproducir(segmentos, opciones = {}) {
     const items = opciones.cola && opciones.cola.length ? opciones.cola : opciones.clave ? [{ clave: opciones.clave, titulo: opciones.titulo, raiz: opciones.raiz, segmentos }] : [];
-    if (!opciones.sinAudio && hayAudio && items.length && items.every((it) => tieneAudio(it.clave))) { reproducirAudio(items, opciones); return; }
+    // el audio grabado se usa si todo lo pedido lo tiene, salvo que elijas la voz del dispositivo (y haya texto para leer)
+    const quiereGrabada = cfg.fuente !== "dispositivo" || !hayHabla || !segmentos.length;
+    if (!opciones.sinAudio && quiereGrabada && hayAudio && items.length && items.every((it) => tieneAudio(it.clave))) { reproducirAudio(items, opciones); return; }
     if (!hayHabla) { avisoSinVoz(); return; }
     detener(false);
     desbloquear();
@@ -320,8 +335,12 @@
     segmentos.forEach((s, si) => trozos(s.texto).forEach((t) => lista.push({ texto: t, el: s.el, seg: si })));
     if (!lista.length) return;
     info = Object.assign({}, opciones);
+    delete info.pausado; delete info.desde;
+    segsVoz = segmentos;
     i = 0; sonando = true;
+    if (opciones.desde > 0) { const k = lista.findIndex((t) => t.seg >= opciones.desde); if (k > 0) i = k; }
     mostrarBarra(true);
+    if (opciones.pausado) { sonando = false; resaltar(lista[i].el); pintarEstado(); return; }
     pantallaPrendida(true);
     setTimeout(hablar, 60); // Chrome a veces ignora un speak() justo después de cancel()
   }
@@ -385,7 +404,7 @@
     pantallaPrendida(false);
     lista = []; i = 0;
     modo = "voz";
-    if (ocultar) mostrarBarra(false);
+    if (ocultar) { salioLectura = false; modoLectura(false); mostrarBarra(false); }
   }
   function terminar() {
     sonando = false;
@@ -418,6 +437,8 @@
           <button type="button" class="rp-btn rp-prev" aria-label="Párrafo anterior" title="Párrafo anterior">⏮</button>
           <button type="button" class="rp-btn rp-play" aria-label="Pausar" title="Pausar / seguir">⏸</button>
           <button type="button" class="rp-btn rp-next" aria-label="Párrafo siguiente" title="Párrafo siguiente">⏭</button>
+          <button type="button" class="rp-btn rp-chico rp-lectura" aria-label="Pantalla completa" aria-pressed="false" title="Pantalla completa para seguir el texto">⛶</button>
+          <button type="button" class="rp-btn rp-chico rp-cfg" aria-label="Velocidad, voz y opciones" aria-expanded="false" title="Velocidad, voz y opciones">⚙</button>
           <button type="button" class="rp-btn rp-stop" aria-label="Detener y cerrar" title="Detener">✕</button>
         </div>
       </div>
@@ -426,6 +447,7 @@
         <label>Velocidad <select class="rp-vel">${[0.75, 0.9, 1, 1.15, 1.3, 1.5, 1.75, 2].map((v) => `<option value="${v}">${String(v).replace(".", ",")}×</option>`).join("")}</select></label>
         <label class="rp-voz-l">Voz <select class="rp-voz"></select></label>
         <span class="rp-grabada" hidden></span>
+        <label class="rp-lectura-l"><input type="checkbox" class="rp-lectura-auto"> Pantalla completa al escuchar</label>
         <label class="rp-seguir-l"><input type="checkbox" class="rp-seguir"> Seguir con la próxima lección</label>
       </div>
       <div class="rp-aviso small" hidden>En iPhone y iPad la voz del navegador se corta si se bloquea la pantalla o cambiás de app. Las lecciones y novedades con audio grabado siguen sonando; esta parte todavía no tiene audio grabado.</div>`;
@@ -435,6 +457,20 @@
     barra.querySelector(".rp-next").onclick = () => saltar(1);
     barra.querySelector(".rp-stop").onclick = () => detener(true);
     barra.querySelector(".rp-ir").onclick = irAlPunto;
+    barra.querySelector(".rp-lectura").onclick = () => {
+      const si = !document.body.classList.contains("modo-lectura");
+      salioLectura = !si;
+      modoLectura(si);
+    };
+    const bCfg = barra.querySelector(".rp-cfg");
+    bCfg.onclick = () => { const si = barra.classList.toggle("ajustes-abiertos"); bCfg.setAttribute("aria-expanded", String(si)); };
+    const la = barra.querySelector(".rp-lectura-auto");
+    la.checked = cfg.lectura !== false;
+    la.onchange = () => { cfg.lectura = la.checked; guardarCfg(); };
+    // la altura del reproductor deja lugar abajo para que no tape el final del texto
+    const medir = () => document.documentElement.style.setProperty("--alto-rp", (barra.hidden ? 0 : barra.offsetHeight) + "px");
+    if (window.ResizeObserver) new ResizeObserver(medir).observe(barra);
+    window.addEventListener("resize", medir);
     const vel = barra.querySelector(".rp-vel");
     vel.value = String(cfg.vel);
     if (vel.value !== String(cfg.vel)) vel.value = "1";
@@ -444,11 +480,15 @@
       if (sonando) { token++; sintesis.cancel(); setTimeout(hablar, 60); }
     };
     barra.querySelector(".rp-voz").onchange = (e) => {
-      cfg.voz = e.target.value;
-      const v = voces.find((x) => x.voiceURI === cfg.voz);
-      cfg.vozNombre = v ? v.name : "";
+      if (e.target.value === GRABADA) cfg.fuente = "grabada";
+      else {
+        cfg.fuente = "dispositivo";
+        cfg.voz = e.target.value;
+        const v = voces.find((x) => x.voiceURI === cfg.voz);
+        cfg.vozNombre = v ? v.name : "";
+      }
       guardarCfg();
-      if (sonando && modo === "voz") { token++; sintesis.cancel(); setTimeout(hablar, 60); }
+      cambiarVozEnVivo();
     };
     const sg = barra.querySelector(".rp-seguir");
     sg.checked = !!cfg.seguir;
@@ -456,27 +496,79 @@
     pintarVoces();
     return barra;
   }
+  const GRABADA = "__grabada";
+  const escH = (t) => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
   function pintarVoces() {
     if (!barra) return;
     const sel = barra.querySelector(".rp-voz");
-    if (!voces.length) sel.innerHTML = '<option value="">La del sistema</option>';
-    else {
-      const v = vozElegida();
-      sel.innerHTML = voces.map((x) => `<option value="${x.voiceURI.replace(/"/g, "&quot;")}">${x.name.replace(/</g, "&lt;")} (${x.lang})</option>`).join("");
-      if (v) sel.value = v.voiceURI;
-    }
-    const enAudio = modo === "audio";
-    barra.querySelector(".rp-voz-l").hidden = enAudio || !hayHabla;
-    const g = barra.querySelector(".rp-grabada");
-    g.hidden = !enAudio;
     const vz = (audioIdx && audioIdx.voz) || {};
-    g.textContent = enAudio ? `Voz grabada: ${vz.nombre || "Piper"}${vz.pais ? " (" + vz.pais + ")" : ""} · sigue sonando con la pantalla bloqueada` : "";
+    const enAudio = modo === "audio";
+    let html = "";
+    if (audioIdx) html += `<option value="${GRABADA}">${escH(vz.nombre || "Grabada")}${vz.pais ? " (" + escH(vz.pais) + ")" : ""} · grabada</option>`;
+    if (voces.length) html += `<optgroup label="Voces de este dispositivo">${voces.map((x) => `<option value="${escH(x.voiceURI)}">${escH(x.name)} (${escH(x.lang)})</option>`).join("")}</optgroup>`;
+    if (!html) html = '<option value="">La del sistema</option>';
+    sel.innerHTML = html;
+    const v = vozElegida();
+    const sinGrabar = !enAudio && lista.length > 0; // lo que suena no tiene audio grabado: se lee con la voz del dispositivo
+    if (audioIdx && (enAudio || (cfg.fuente !== "dispositivo" && !sinGrabar) || !v)) sel.value = GRABADA;
+    else if (v) sel.value = v.voiceURI;
+    barra.querySelector(".rp-voz-l").hidden = !audioIdx && !hayHabla;
+    const g = barra.querySelector(".rp-grabada");
+    g.textContent = enAudio ? "Sigue sonando con la pantalla bloqueada" : sinGrabar && audioIdx && cfg.fuente !== "dispositivo" ? "Esto todavía no tiene audio grabado: se lee con la voz del dispositivo" : "";
+    g.hidden = !g.textContent;
     barra.querySelector(".rp-aviso").hidden = enAudio || !esIOS;
   }
+  // al cambiar de voz mientras escuchás, sigue desde el párrafo donde ibas
+  function cambiarVozEnVivo() {
+    if (!lista.length && !cola.length) { pintarVoces(); return; }
+    if (modo === "audio" && cfg.fuente === "dispositivo" && hayHabla) {
+      const it = cola[ci] || {};
+      const segs = it.segmentos && it.segmentos.length ? it.segmentos : it.raiz && document.body.contains(it.raiz) ? segmentosDe(it.raiz) : [];
+      if (!segs.length) { pintarVoces(); estadoTexto("La voz que elegiste se usa la próxima vez que toques Escuchar."); return; }
+      let k = Math.max(0, segIdx);
+      if (!elems.length && aud && isFinite(aud.duration) && aud.duration) k = Math.floor((aud.currentTime / aud.duration) * segs.length);
+      reproducir(segs, Object.assign({}, info, { titulo: it.titulo || info.titulo, clave: it.clave, raiz: it.raiz, cola: null, sinAudio: true, desde: Math.min(k, segs.length - 1), pausado: !sonando }));
+      return;
+    }
+    if (modo === "voz" && cfg.fuente === "grabada" && info.clave && !(info.cola && info.cola.length > 1) && tieneAudio(info.clave) && segsVoz.length) {
+      const segAct = lista[Math.min(i, lista.length - 1)].seg;
+      reproducirAudio([{ clave: info.clave, titulo: info.titulo, raiz: info.raiz, segmentos: segsVoz }], Object.assign({}, info, { cola: null, desde: segAct, pausado: !sonando }));
+      return;
+    }
+    pintarVoces();
+    if (modo === "voz" && sonando) { token++; sintesis.cancel(); setTimeout(hablar, 60); }
+  }
+
+  // ---------- pantalla completa al escuchar ----------
+  // Esconde la cabecera, el menú, el pie y la barra del curso para que nada tape el texto.
+  // En iPhone Safari no deja poner la página en pantalla completa: ahí se hace solo con este modo.
+  let salioLectura = false, pidioPantalla = false;
+  function modoLectura(si) {
+    const b = document.body;
+    if (b.classList.contains("modo-lectura") !== si) {
+      b.classList.toggle("modo-lectura", si);
+      b.classList.remove("menu-abierto");
+      const velo = document.getElementById("velo");
+      if (velo) velo.hidden = true;
+    }
+    if (barra) barra.querySelector(".rp-lectura").setAttribute("aria-pressed", String(si));
+    const de = document.documentElement;
+    try {
+      if (si && !esIOS && de.requestFullscreen && !document.fullscreenElement) { pidioPantalla = true; const p = de.requestFullscreen({ navigationUI: "hide" }); if (p && p.catch) p.catch(() => { pidioPantalla = false; }); }
+      if (!si && document.fullscreenElement && pidioPantalla && document.exitFullscreen) { pidioPantalla = false; document.exitFullscreen().catch(() => {}); }
+    } catch (e) { pidioPantalla = false; }
+    setTimeout(() => { const el = resaltado || elementoActual(); if (el && el.scrollIntoView) el.scrollIntoView({ block: "center" }); }, 80);
+  }
+  document.addEventListener("fullscreenchange", () => {
+    // si saliste de la pantalla completa del navegador (tecla Esc o gesto), también se sale del modo
+    if (!document.fullscreenElement && pidioPantalla) { pidioPantalla = false; salioLectura = true; modoLectura(false); }
+  });
   function mostrarBarra(si) {
     crearBarra();
     barra.hidden = !si;
     document.body.classList.toggle("con-reproductor", si);
+    document.documentElement.style.setProperty("--alto-rp", (si ? barra.offsetHeight : 0) + "px");
+    if (si && info.tipo !== "termino" && cfg.lectura !== false && !salioLectura) modoLectura(true);
     barra.querySelector(".rp-seguir-l").hidden = info.tipo !== "leccion";
     pintarVoces();
     pintarEstado();
