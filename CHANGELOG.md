@@ -10,6 +10,12 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.19.2] - 2026-12-15
+
+### Cambiado
+- **Temario más completo, tanda 2:** las lecciones L-055 a L-109 (visión, lenguaje natural, matemática, probabilidad y estadística, programación, bases de datos, ingeniería de software, arquitectura, sistemas operativos, redes y seguridad) ahora tienen el doble de contenido, con ejemplos resueltos a mano, código que corre con su salida, errores comunes, historia verificada, casos reales publicados y un ejercicio con solución. Con esto, las 109 lecciones del Temario quedan al mismo nivel que las de la carrera.
+- 31 conceptos nuevos en el diccionario (1.040 en total).
+
 ## [1.19.1] - 2026-12-15
 
 ### Cambiado

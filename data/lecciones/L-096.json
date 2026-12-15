@@ -1,327 +1,419 @@
 {
- "id": "L-096",
- "titulo": "Arquitecturas multicapa y servicios",
- "subtitulo": "Separar una aplicación en capas y servicios es lo que permite cambiar la base, la pantalla o el modelo de IA sin romper todo lo demás.",
- "modulo": "Desarrollo de Software",
- "minutos": 13,
- "nivel": "intermedio",
- "objetivos": [
-  "Distinguir **capas** (división lógica) de **niveles** (*tiers*, división física) en una **arquitectura multicapa**.",
-  "Describir la arquitectura de tres capas: presentación, negocio y datos.",
-  "Entender el patrón **cliente-servidor**, las **API** web sobre HTTP y el estilo **REST**.",
-  "Comparar monolito en capas, **microservicios** y arquitecturas orientadas a eventos.",
-  "Ubicar un modelo de IA como un servicio más dentro de un sistema."
- ],
- "bloques": [
-  {
-   "tipo": "texto",
-   "titulo": "La app de turnos del taller",
-   "md": "Volvamos al taller de la concesionaria de L-093. Ahora quieren que los clientes saquen turno para el service desde el celular, que el recepcionista los vea en una pantalla y que un chatbot responda \"¿qué incluye el service de los 20.000 km?\". Si todo eso se escribe en un solo archivo donde la pantalla arma SQL y el SQL decide reglas de negocio, el primer cambio (pasar de SQLite a PostgreSQL, sumar la app de iPhone) obliga a tocar todo.\n\nPor eso el primer contenido mínimo de Desarrollo de Software en la UTN es la **arquitectura de aplicaciones multicapa**, y otro es el de **aplicaciones orientadas a servicios**. La idea de fondo es la **separación de responsabilidades**: cada parte hace una cosa y conoce lo menos posible de las demás."
-  },
-  {
-   "tipo": "texto",
-   "titulo": "Capas y niveles no son lo mismo",
-   "md": "La guía de estilos de arquitectura de Microsoft (Azure Architecture Center) hace una distinción útil:\n\n- Las **capas** (*layers*) son **lógicas**: separan responsabilidades y ordenan las dependencias. Una capa de arriba puede usar servicios de la de abajo, pero **no al revés**.\n- Los **niveles** (*tiers*) son **físicos**: corren en máquinas o procesos distintos. Separar físicamente mejora la escalabilidad y la tolerancia a fallas, pero **agrega latencia** por la comunicación de red.\n\nEn una **arquitectura cerrada**, cada capa solo llama a la inmediata inferior (limita dependencias, pero puede agregar pasos inútiles). En una **abierta**, una capa puede llamar a cualquiera de abajo (menos pasos, más acoplamiento)."
-  },
-  {
-   "tipo": "diagrama",
-   "titulo": "La arquitectura clásica de tres capas",
-   "mermaid": "flowchart TD\n  U[\"Usuario: app móvil o navegador\"] --> P[\"Capa de presentación: pantallas, API web\"]\n  P --> N[\"Capa de negocio: reglas del taller, cupos, validaciones\"]\n  N --> D[\"Capa de datos: repositorios, acceso a la base\"]\n  D --> B[(\"Base de datos\")]\n  N --> M[\"Servicio de IA: chatbot o predicción\"]",
-   "pie": "Las flechas indican quién depende de quién: la presentación nunca habla directo con la base. El servicio de IA se integra como otra dependencia de la capa de negocio."
-  },
-  {
-   "tipo": "analogia",
-   "titulo": "El restaurante",
-   "md": "Un restaurante es una arquitectura de tres capas: el **salón** (presentación) atiende y toma pedidos, la **cocina** (negocio) decide cómo preparar cada plato y el **depósito** (datos) guarda la mercadería. El mozo no entra al depósito a buscar papas: le pide a la cocina. Si cambian de proveedor o reorganizan el depósito, el salón ni se entera. Y si el día del Día del Padre se llena, se puede sumar otro cocinero (escalar la capa de negocio) sin agrandar el salón."
-  },
-  {
-   "tipo": "codigo",
-   "titulo": "Tres capas en Python puro",
-   "codigo": "import sqlite3, json\n\n# --- Capa de datos: solo sabe hablar con la base ---\nclass RepositorioTurnos:\n    def __init__(self):\n        self.con = sqlite3.connect(\":memory:\")\n        self.con.execute(\"CREATE TABLE turno(id INTEGER PRIMARY KEY, patente TEXT, dia TEXT)\")\n    def contar_en_dia(self, dia):\n        return self.con.execute(\"SELECT COUNT(*) FROM turno WHERE dia = ?\", (dia,)).fetchone()[0]\n    def guardar(self, patente, dia):\n        cur = self.con.execute(\"INSERT INTO turno(patente, dia) VALUES (?, ?)\", (patente, dia))\n        self.con.commit()\n        return cur.lastrowid\n\n# --- Capa de negocio: reglas del taller, sin SQL ni HTTP ---\nclass ServicioTurnos:\n    CUPO_DIARIO = 2\n    def __init__(self, repo):\n        self.repo = repo\n    def reservar(self, patente, dia):\n        if len(patente) not in (6, 7):\n            raise ValueError(\"patente inválida\")\n        if self.repo.contar_en_dia(dia) >= self.CUPO_DIARIO:\n            raise ValueError(\"no hay cupo ese día\")\n        return self.repo.guardar(patente.upper(), dia)\n\n# --- Capa de presentación: traduce pedidos y respuestas (aquí, JSON) ---\ndef manejar_post_turno(servicio, cuerpo_json):\n    pedido = json.loads(cuerpo_json)\n    try:\n        nuevo_id = servicio.reservar(pedido[\"patente\"], pedido[\"dia\"])\n        return 201, json.dumps({\"id\": nuevo_id}, ensure_ascii=False)\n    except ValueError as e:\n        return 422, json.dumps({\"error\": str(e)}, ensure_ascii=False)\n\nservicio = ServicioTurnos(RepositorioTurnos())\nfor p in [\"ab123cd\", \"AC456EF\", \"AD789GH\"]:\n    print(manejar_post_turno(servicio, json.dumps({\"patente\": p, \"dia\": \"2026-12-20\"})))\n",
-   "pie": "Salida verificada al generar la lección: (201, '{\"id\": 1}'), (201, '{\"id\": 2}') y (422, '{\"error\": \"no hay cupo ese día\"}'). Cambiar SQLite por otra base solo toca RepositorioTurnos; cambiar JSON por una pantalla solo toca la presentación.",
-   "salida": "(201, '{\"id\": 1}')\n(201, '{\"id\": 2}')\n(422, '{\"error\": \"no hay cupo ese día\"}')"
-  },
-  {
-   "tipo": "texto",
-   "titulo": "Cliente-servidor y API web",
-   "md": "Cuando las capas corren en máquinas distintas, se comunican con el patrón **cliente-servidor**. La lectura de MIT 6.102 sobre *message passing* y redes lo define así: hay dos clases de procesos; el **cliente** inicia la comunicación conectándose al **servidor**, le manda pedidos y recibe respuestas. Un servidor atiende muchos clientes a la vez.\n\nPor la red no viajan objetos sino **bytes**, así que hay que especificar una **API web** (*web API*): qué pedidos acepta, con qué parámetros y qué devuelve. Sobre HTTP, MIT 6.102 remarca: `GET` para consultar (y debería ser idempotente), `POST` para crear o modificar; parámetros en la ruta, en la *query string* o en el cuerpo; respuestas con un código de estado (200 OK, 404 Not Found) y, para datos complejos, cuerpo en **JSON**.\n\nUn estilo muy usado para diseñar estas API es **REST** (*Representational State Transfer*): cada **recurso** tiene una URL (`/turnos/42`), se manipula con los verbos de HTTP y el servidor no guarda estado de sesión entre pedidos."
-  },
-  {
-   "tipo": "diagrama",
-   "titulo": "Un pedido que atraviesa las capas",
-   "mermaid": "sequenceDiagram\n  participant C as App del cliente\n  participant A as API REST\n  participant S as Servicio de turnos\n  participant R as Repositorio\n  C->>A: POST /turnos con patente y día\n  A->>S: reservar(patente, día)\n  S->>R: contar_en_dia(día)\n  R-->>S: 1\n  S->>R: guardar(patente, día)\n  R-->>S: id 42\n  S-->>A: 42\n  A-->>C: 201 Created con id 42",
-   "pie": "Cada capa traduce: HTTP y JSON en la presentación, reglas en el negocio, SQL en los datos."
-  },
-  {
-   "tipo": "texto",
-   "titulo": "De las capas a los servicios",
-   "md": "Cuando el sistema crece, en vez de cortar por capas horizontales se corta **verticalmente** por capacidades de negocio. Así aparecen las **aplicaciones orientadas a servicios** y su versión moderna, los **microservicios**: servicios chicos y autónomos, cada uno con una capacidad de negocio y **sus propios datos**, que se llaman entre sí por API. El libro de Kästner (CMU) cuenta el caso de Twitter, que entre 2011 y 2012 pasó de un monolito a microservicios para mejorar latencia, confiabilidad y facilidad de cambio, aceptando más complejidad. La guía de Azure resume los estilos más comunes:"
-  },
-  {
-   "tipo": "tabla",
-   "titulo": "Estilos de arquitectura y cuándo encajan",
-   "columnas": [
-    "Estilo",
-    "Cómo se divide",
-    "Encaja con"
-   ],
-   "filas": [
-    [
-     "N capas (N-tier)",
-     "capas horizontales, cada una llama a la de abajo",
-     "dominios de negocio tradicionales, pocos cambios"
-    ],
-    [
-     "Web-cola-trabajador",
-     "front web + trabajadores que procesan tareas pesadas por una cola asíncrona",
-     "dominio simple con algunas tareas costosas"
-    ],
-    [
-     "Microservicios",
-     "servicios verticales por capacidad de negocio, cada uno con sus datos",
-     "dominio complejo con cambios frecuentes"
-    ],
-    [
-     "Orientada a eventos",
-     "productores publican eventos; consumidores reaccionan",
-     "IoT y sistemas en tiempo real"
-    ],
-    [
-     "Big data / big compute",
-     "datos o cómputo repartidos en muchos nodos",
-     "análisis masivo, entrenamiento, simulación"
-    ]
-   ],
-   "pie": "Resumen de la tabla de estilos del Azure Architecture Center."
-  },
-  {
-   "tipo": "formula",
-   "titulo": "Disponibilidad de servicios encadenados",
-   "tex": "A_{\\text{total}} \\;=\\; \\prod_{i=1}^{n} a_i \\;=\\; a^{n} \\quad\\text{(si todos valen } a\\text{)}",
-   "pie": "Si un pedido necesita que respondan n servicios en serie y cada uno está disponible una fracción a del tiempo (fallando de forma independiente), la disponibilidad total es el producto."
-  },
-  {
-   "tipo": "grafico",
-   "titulo": "Cada servicio extra en la cadena resta disponibilidad",
-   "chart": {
-    "type": "line",
-    "data": {
-     "labels": [
-      "1",
-      "2",
-      "3",
-      "4",
-      "5",
-      "6",
-      "7",
-      "8",
-      "9",
-      "10",
-      "11",
-      "12",
-      "13",
-      "14",
-      "15",
-      "16",
-      "17",
-      "18",
-      "19",
-      "20"
-     ],
-     "datasets": [
-      {
-       "label": "Cada servicio al 99,9 %",
-       "data": [
-        99.9,
-        99.8,
-        99.7,
-        99.601,
-        99.501,
-        99.401,
-        99.302,
-        99.203,
-        99.104,
-        99.004,
-        98.905,
-        98.807,
-        98.708,
-        98.609,
-        98.51,
-        98.412,
-        98.314,
-        98.215,
-        98.117,
-        98.019
-       ]
-      },
-      {
-       "label": "Cada servicio al 99,99 %",
-       "data": [
-        99.99,
-        99.98,
-        99.97,
-        99.96,
-        99.95,
-        99.94,
-        99.93,
-        99.92,
-        99.91,
-        99.9,
-        99.89,
-        99.88,
-        99.87,
-        99.86,
-        99.85,
-        99.84,
-        99.83,
-        99.82,
-        99.81,
-        99.8
-       ]
-      }
-     ]
+  "id": "L-096",
+  "titulo": "Arquitecturas multicapa y servicios",
+  "subtitulo": "Separar una aplicación en capas y servicios es lo que permite cambiar la base, la pantalla o el modelo de IA sin romper todo lo demás.",
+  "modulo": "Desarrollo de Software",
+  "minutos": 20,
+  "nivel": "intermedio",
+  "objetivos": [
+    "Distinguir **capas** (división lógica) de **niveles** (*tiers*, división física) en una **arquitectura multicapa**.",
+    "Describir la arquitectura de tres capas: presentación, negocio y datos.",
+    "Entender el patrón **cliente-servidor**, las **API** web sobre HTTP y el estilo **REST**.",
+    "Explicar por qué depender de **interfaces** e inyectar dependencias permite cambiar la base o el modelo sin tocar el negocio.",
+    "Comparar monolito en capas, **microservicios** y arquitecturas orientadas a eventos.",
+    "Calcular la **disponibilidad** y la latencia de una cadena de servicios, con y sin réplicas, y decidir qué sacar del camino crítico.",
+    "Ubicar un modelo de IA como un servicio más dentro de un sistema."
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "La app de turnos del taller",
+      "md": "Volvamos al taller de la concesionaria de L-093. Ahora quieren que los clientes saquen turno para el service desde el celular, que el recepcionista los vea en una pantalla y que un chatbot responda \"¿qué incluye el service de los 20.000 km?\". Si todo eso se escribe en un solo archivo donde la pantalla arma SQL y el SQL decide reglas de negocio, el primer cambio (pasar de SQLite a PostgreSQL, sumar la app de iPhone) obliga a tocar todo.\n\nPor eso el primer contenido mínimo de Desarrollo de Software en la UTN es la **arquitectura de aplicaciones multicapa**, y otro es el de **aplicaciones orientadas a servicios**. La idea de fondo es la **separación de responsabilidades**: cada parte hace una cosa y conoce lo menos posible de las demás."
     },
-    "options": {
-     "plugins": {
-      "legend": {
-       "position": "bottom"
-      }
-     },
-     "scales": {
-      "x": {
-       "title": {
-        "display": true,
-        "text": "Servicios en serie"
-       }
+    {
+      "tipo": "texto",
+      "titulo": "Capas y niveles no son lo mismo",
+      "md": "La guía de estilos de arquitectura de Microsoft (Azure Architecture Center) hace una distinción útil:\n\n- Las **capas** (*layers*) son **lógicas**: separan responsabilidades y ordenan las dependencias. Una capa de arriba puede usar servicios de la de abajo, pero **no al revés**.\n- Los **niveles** (*tiers*) son **físicos**: corren en máquinas o procesos distintos. Separar físicamente mejora la escalabilidad y la tolerancia a fallas, pero **agrega latencia** por la comunicación de red.\n\nEn una **arquitectura cerrada**, cada capa solo llama a la inmediata inferior (limita dependencias, pero puede agregar pasos inútiles). En una **abierta**, una capa puede llamar a cualquiera de abajo (menos pasos, más acoplamiento)."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "La arquitectura clásica de tres capas",
+      "mermaid": "flowchart TD\n  U[\"Usuario: app móvil o navegador\"] --> P[\"Capa de presentación: pantallas, API web\"]\n  P --> N[\"Capa de negocio: reglas del taller, cupos, validaciones\"]\n  N --> D[\"Capa de datos: repositorios, acceso a la base\"]\n  D --> B[\"Base de datos\"]\n  N --> M[\"Servicio de IA: chatbot o predicción\"]",
+      "pie": "Las flechas indican quién depende de quién: la presentación nunca habla directo con la base. El servicio de IA se integra como otra dependencia de la capa de negocio."
+    },
+    {
+      "tipo": "analogia",
+      "titulo": "El restaurante",
+      "md": "Un restaurante es una arquitectura de tres capas: el **salón** (presentación) atiende y toma pedidos, la **cocina** (negocio) decide cómo preparar cada plato y el **depósito** (datos) guarda la mercadería. El mozo no entra al depósito a buscar papas: le pide a la cocina. Si cambian de proveedor o reorganizan el depósito, el salón ni se entera. Y si el día del Día del Padre se llena, se puede sumar otro cocinero (escalar la capa de negocio) sin agrandar el salón."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Tres capas en Python puro",
+      "codigo": "import sqlite3, json\n\n# --- Capa de datos: solo sabe hablar con la base ---\nclass RepositorioTurnos:\n    def __init__(self):\n        self.con = sqlite3.connect(\":memory:\")\n        self.con.execute(\"CREATE TABLE turno(id INTEGER PRIMARY KEY, patente TEXT, dia TEXT)\")\n    def contar_en_dia(self, dia):\n        return self.con.execute(\"SELECT COUNT(*) FROM turno WHERE dia = ?\", (dia,)).fetchone()[0]\n    def guardar(self, patente, dia):\n        cur = self.con.execute(\"INSERT INTO turno(patente, dia) VALUES (?, ?)\", (patente, dia))\n        self.con.commit()\n        return cur.lastrowid\n\n# --- Capa de negocio: reglas del taller, sin SQL ni HTTP ---\nclass ServicioTurnos:\n    CUPO_DIARIO = 2\n    def __init__(self, repo):\n        self.repo = repo\n    def reservar(self, patente, dia):\n        if len(patente) not in (6, 7):\n            raise ValueError(\"patente inválida\")\n        if self.repo.contar_en_dia(dia) >= self.CUPO_DIARIO:\n            raise ValueError(\"no hay cupo ese día\")\n        return self.repo.guardar(patente.upper(), dia)\n\n# --- Capa de presentación: traduce pedidos y respuestas (aquí, JSON) ---\ndef manejar_post_turno(servicio, cuerpo_json):\n    pedido = json.loads(cuerpo_json)\n    try:\n        nuevo_id = servicio.reservar(pedido[\"patente\"], pedido[\"dia\"])\n        return 201, json.dumps({\"id\": nuevo_id}, ensure_ascii=False)\n    except ValueError as e:\n        return 422, json.dumps({\"error\": str(e)}, ensure_ascii=False)\n\nservicio = ServicioTurnos(RepositorioTurnos())\nfor p in [\"ab123cd\", \"AC456EF\", \"AD789GH\"]:\n    print(manejar_post_turno(servicio, json.dumps({\"patente\": p, \"dia\": \"2026-12-20\"})))\n",
+      "pie": "Salida verificada al generar la lección: (201, '{\"id\": 1}'), (201, '{\"id\": 2}') y (422, '{\"error\": \"no hay cupo ese día\"}'). Cambiar SQLite por otra base solo toca RepositorioTurnos; cambiar JSON por una pantalla solo toca la presentación.",
+      "salida": "(201, '{\"id\": 1}')\n(201, '{\"id\": 2}')\n(422, '{\"error\": \"no hay cupo ese día\"}')"
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Por qué funciona: depender de interfaces, no de detalles",
+      "md": "Mirá qué sabe cada clase del código de arriba. `ServicioTurnos` recibe un objeto `repo` y solo le pide dos cosas: `contar_en_dia` y `guardar`. No sabe si atrás hay SQLite, PostgreSQL, un archivo o un diccionario en memoria. Esa lista de métodos es la **interfaz** de la capa de datos, y es lo único de lo que depende la capa de negocio. Por eso cambiar la base no rompe las reglas: escribís otra clase con los mismos dos métodos y se la pasás al construir el servicio. Esa técnica de entregarle a un objeto sus dependencias desde afuera, en vez de que las cree adentro, se llama **inyección de dependencias**.\n\nLo mismo vale para la IA: si la capa de negocio llama a un objeto con un método `responder(pregunta)`, podés empezar con un modelo chico, pasar a la API de un LLM y después a otro proveedor sin tocar las reglas del taller. Y para las **pruebas** es oro: le pasás un repositorio falso en memoria y probás las reglas de cupo en milisegundos, sin levantar ninguna base.\n\nDos reglas prácticas que salen de acá: las dependencias apuntan **hacia abajo** (el negocio no importa nada de la presentación), y cada capa traduce en su borde: la presentación convierte JSON en llamadas, la de datos convierte llamadas en SQL, y en el medio solo hay conceptos del negocio (patentes, días, cupos)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Cliente-servidor y API web",
+      "md": "Cuando las capas corren en máquinas distintas, se comunican con el patrón **cliente-servidor**. La lectura de MIT 6.102 sobre *message passing* y redes lo define así: hay dos clases de procesos; el **cliente** inicia la comunicación conectándose al **servidor**, le manda pedidos y recibe respuestas. Un servidor atiende muchos clientes a la vez.\n\nPor la red no viajan objetos sino **bytes**, así que hay que especificar una **API web** (*web API*): qué pedidos acepta, con qué parámetros y qué devuelve. Sobre HTTP, MIT 6.102 remarca: `GET` para consultar (y debería ser idempotente), `POST` para crear o modificar; parámetros en la ruta, en la *query string* o en el cuerpo; respuestas con un código de estado (200 OK, 404 Not Found) y, para datos complejos, cuerpo en **JSON**.\n\nUn estilo muy usado para diseñar estas API es **REST** (*Representational State Transfer*): cada **recurso** tiene una URL (`/turnos/42`), se manipula con los verbos de HTTP y el servidor no guarda estado de sesión entre pedidos."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Un pedido que atraviesa las capas",
+      "mermaid": "sequenceDiagram\n  participant C as App del cliente\n  participant A as API REST\n  participant S as Servicio de turnos\n  participant R as Repositorio\n  C->>A: POST /turnos con patente y día\n  A->>S: reservar(patente, día)\n  S->>R: contar_en_dia(día)\n  R-->>S: 1\n  S->>R: guardar(patente, día)\n  R-->>S: id 42\n  S-->>A: 42\n  A-->>C: 201 Created con id 42",
+      "pie": "Cada capa traduce: HTTP y JSON en la presentación, reglas en el negocio, SQL en los datos."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "De las capas a los servicios",
+      "md": "Cuando el sistema crece, en vez de cortar por capas horizontales se corta **verticalmente** por capacidades de negocio. Así aparecen las **aplicaciones orientadas a servicios** y su versión moderna, los **microservicios**: servicios chicos y autónomos, cada uno con una capacidad de negocio y **sus propios datos**, que se llaman entre sí por API. El libro de Kästner (CMU) cuenta el caso de Twitter, que entre 2011 y 2012 pasó de un monolito a microservicios para mejorar latencia, confiabilidad y facilidad de cambio, aceptando más complejidad. \n\n**Historia breve.** El término se popularizó con el artículo *Microservices* de **James Lewis** y **Martin Fowler** (marzo de 2014), que lo describe como desarrollar una aplicación como un conjunto de servicios chicos, cada uno en su propio proceso, construidos alrededor de capacidades de negocio y desplegables por separado, con «extremos inteligentes y tuberías tontas»: la lógica vive en los servicios y la comunicación es simple. El mismo artículo cita la **ley de Conway** (Melvin Conway, 1968): una organización produce diseños cuya estructura copia su estructura de comunicación. Si los equipos están separados por capa técnica (pantallas, lógica, base), cada cambio cruza tres equipos; si están organizados por capacidad de negocio, cada uno puede avanzar solo. También señala que cada servicio maneja **su propia base** y que, en vez de transacciones distribuidas, se acepta la **consistencia eventual** y se corrigen los errores con acciones compensatorias (lo opuesto a las transacciones ACID de L-095).\n\nLa guía de Azure resume los estilos más comunes:"
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Estilos de arquitectura y cuándo encajan",
+      "columnas": [
+        "Estilo",
+        "Cómo se divide",
+        "Encaja con"
+      ],
+      "filas": [
+        [
+          "N capas (N-tier)",
+          "capas horizontales, cada una llama a la de abajo",
+          "dominios de negocio tradicionales, pocos cambios"
+        ],
+        [
+          "Web-cola-trabajador",
+          "front web + trabajadores que procesan tareas pesadas por una cola asíncrona",
+          "dominio simple con algunas tareas costosas"
+        ],
+        [
+          "Microservicios",
+          "servicios verticales por capacidad de negocio, cada uno con sus datos",
+          "dominio complejo con cambios frecuentes"
+        ],
+        [
+          "Orientada a eventos",
+          "productores publican eventos; consumidores reaccionan",
+          "IoT y sistemas en tiempo real"
+        ],
+        [
+          "Big data / big compute",
+          "datos o cómputo repartidos en muchos nodos",
+          "análisis masivo, entrenamiento, simulación"
+        ]
+      ],
+      "pie": "Resumen de la tabla de estilos del Azure Architecture Center."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "Disponibilidad de servicios encadenados",
+      "tex": "A_{\\text{total}} \\;=\\; \\prod_{i=1}^{n} a_i \\;=\\; a^{n} \\quad\\text{(si todos valen } a\\text{)} \\qquad\\qquad A_{\\text{réplicas}} \\;=\\; 1 - (1 - a)^{k}",
+      "pie": "Si un pedido necesita que respondan n servicios en serie y cada uno está disponible una fracción a del tiempo (fallando de forma independiente), la disponibilidad total es el producto. La segunda fórmula es la de k réplicas en paralelo: el pedido falla solo si fallan todas a la vez, y eso pasa con probabilidad (1 − a)^k. Las dos suponen que las fallas son independientes; si las réplicas comparten la misma red o el mismo proveedor, la cuenta real es peor."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto: ¿cuánto se cae la app de turnos con chatbot?",
+      "md": "Un pedido pasa por la API (disponible 99,95 %), el servicio de turnos (99,9 %), la base (99,99 %) y la API de un LLM (99,5 %). Latencias típicas: 20, 30, 10 y 800 ms. Un mes de 30 días tiene 43.200 minutos.",
+      "pasos": [
+        "**Serie**: 0,9995 · 0,999 = 0,9985005; por 0,9999 da 0,99840065; por 0,995 da **0,99340865**, o sea 99,34 %.",
+        "**En minutos**: falla el 0,659 % del tiempo; 0,006591 · 43.200 ≈ **285 minutos por mes**, casi cinco horas. El eslabón más débil (el LLM al 99,5 %) se lleva la mayor parte: solo él aporta 216 minutos.",
+        "**Latencia**: en serie las latencias se suman: 20 + 30 + 10 + 800 = **860 ms**; el LLM es el 93 % del tiempo de respuesta.",
+        "**Opción 1, sacar el LLM del camino crítico**: si sacar un turno no depende del chatbot (el chat es otra pantalla, con su propia API), la cadena queda en 0,99840065, unos **69 minutos** por mes, y la latencia en 60 ms.",
+        "**Opción 2, redundancia**: con dos proveedores de LLM y cambio automático, la disponibilidad de ese eslabón es 1 − 0,005² = 0,999975 y la cadena sube a **99,84 %**, unos 70 minutos. Cuesta más y hay que mantener dos integraciones.",
+        "**Conclusión de diseño**: lo que no es imprescindible para el pedido no va en la cadena síncrona; lo que sí lo es, se replica o se le pone un respaldo (una respuesta por defecto, una caché)."
+      ]
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Cada servicio extra en la cadena resta disponibilidad",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6",
+            "7",
+            "8",
+            "9",
+            "10",
+            "11",
+            "12",
+            "13",
+            "14",
+            "15",
+            "16",
+            "17",
+            "18",
+            "19",
+            "20"
+          ],
+          "datasets": [
+            {
+              "label": "Cada servicio al 99,9 %",
+              "data": [
+                99.9,
+                99.8,
+                99.7,
+                99.601,
+                99.501,
+                99.401,
+                99.302,
+                99.203,
+                99.104,
+                99.004,
+                98.905,
+                98.807,
+                98.708,
+                98.609,
+                98.51,
+                98.412,
+                98.314,
+                98.215,
+                98.117,
+                98.019
+              ]
+            },
+            {
+              "label": "Cada servicio al 99,99 %",
+              "data": [
+                99.99,
+                99.98,
+                99.97,
+                99.96,
+                99.95,
+                99.94,
+                99.93,
+                99.92,
+                99.91,
+                99.9,
+                99.89,
+                99.88,
+                99.87,
+                99.86,
+                99.85,
+                99.84,
+                99.83,
+                99.82,
+                99.81,
+                99.8
+              ]
+            }
+          ]
+        },
+        "options": {
+          "plugins": {
+            "legend": {
+              "position": "bottom"
+            }
+          },
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Servicios en serie"
+              }
+            },
+            "y": {
+              "title": {
+                "display": true,
+                "text": "Disponibilidad total (%)"
+              }
+            }
+          }
+        }
       },
-      "y": {
-       "title": {
-        "display": true,
-        "text": "Disponibilidad total (%)"
-       }
-      }
-     }
+      "pie": "Calculado con la fórmula a^n en Python, suponiendo fallas independientes. Con un servicio al 99,9 % se pierden unos 43 minutos por mes de 30 días; con 10 encadenados, unos 430 minutos. Con servicios al 99,99 %, 10 encadenados pierden unos 43 minutos."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Disponibilidad y latencia de la cadena, con verificación por simulación",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\nMIN_MES = 30 * 24 * 60                       # minutos en un mes de 30 días\ncadena = {\"API\": 0.9995, \"turnos\": 0.999, \"base\": 0.9999, \"LLM\": 0.995}\nlatencia_ms = {\"API\": 20, \"turnos\": 30, \"base\": 10, \"LLM\": 800}\n\ndef serie(ds):\n    return float(np.prod(list(ds)))\n\ndef paralelo(a, k):\n    \"\"\"k réplicas independientes: falla solo si fallan todas.\"\"\"\n    return 1 - (1 - a) ** k\n\ndef informe(nombre, a):\n    print(f\"{nombre:34} {100 * a:8.4f} %   caída ~ {(1 - a) * MIN_MES:6.1f} min/mes\")\n\ninforme(\"Cadena completa\", serie(cadena.values()))\ninforme(\"Sin el LLM en el camino crítico\", serie(v for k, v in cadena.items() if k != \"LLM\"))\ncad2 = dict(cadena, LLM=paralelo(cadena[\"LLM\"], 2))\ninforme(\"LLM con 2 proveedores (respaldo)\", serie(cad2.values()))\nprint(\"latencia en serie:\", sum(latencia_ms.values()), \"ms\")\n\n# Verificación por simulación de Monte Carlo: un millón de pedidos\nrng = np.random.default_rng(0)\nn = 1_000_000\nok = np.ones(n, dtype=bool)\nfor a in cadena.values():\n    ok &= rng.random(n) < a                   # cada servicio responde con probabilidad a\nprint(f\"simulado: {100 * ok.mean():.4f} % de pedidos exitosos\")\n",
+      "pie": "Reproduce el ejemplo resuelto con las fórmulas de serie y de réplicas en paralelo, y lo verifica simulando un millón de pedidos con numpy (semilla fija): el 99,35 % simulado coincide con el 99,34 % calculado salvo por el ruido del muestreo. Cambiá los valores del diccionario para probar tus propios diseños.",
+      "salida": "Cadena completa                     99.3409 %   caída ~  284.7 min/mes\nSin el LLM en el camino crítico     99.8401 %   caída ~   69.1 min/mes\nLLM con 2 proveedores (respaldo)    99.8376 %   caída ~   70.2 min/mes\nlatencia en serie: 860 ms\nsimulado: 99.3502 % de pedidos exitosos"
+    },
+    {
+      "tipo": "texto",
+      "titulo": "El costo de repartir",
+      "md": "Separar trae beneficios (escalar cada parte por separado, desplegar sin frenar a los demás, equipos independientes) pero también costos que la guía de Azure enumera: más latencia por cada salto de red, pruebas y monitoreo más difíciles porque un pedido atraviesa varios niveles, y una seguridad de red más compleja. Un nivel intermedio que solo hace altas, bajas y modificaciones sin lógica propia agrega latencia sin aportar valor. Las prácticas recomendadas: mensajería asíncrona para desacoplar, **caché** para datos que cambian poco, capas web y de negocio **sin estado** para poder replicarlas detrás de un balanceador, y que la base solo acepte pedidos de la capa de negocio."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Un caso real: Prime Video volvió a un solo proceso",
+      "md": "En 2023 el equipo de análisis de calidad de video de **Amazon Prime Video** contó, y lo recogió InfoQ, cómo rediseñó su servicio que inspecciona las transmisiones en busca de problemas de audio y video. La primera versión estaba armada con componentes distribuidos sobre infraestructura *serverless*: AWS Step Functions orquestaba varias funciones Lambda, los cuadros de video y fragmentos de audio intermedios se guardaban en S3 y los resultados viajaban por un servicio de notificaciones. Según el equipo, esa arquitectura soportaba apenas alrededor del **5 % de la carga esperada**: cada paso era un salto de red y una escritura o lectura en S3, la gran cantidad de transiciones de estado encarecía todo y llegó a chocar con un límite de la cuenta.\n\nLa solución fue juntar la lógica en **un solo proceso** que corre en contenedores, con los datos pasando **en memoria** entre etapas en vez de ir y venir por la red. Los costos operativos bajaron **90 %**.\n\nLa lección no es «los microservicios son malos». Es la de esta lección con números: cada nivel físico agrega latencia, costo y puntos de falla, y conviene separar solo cuando lo que ganás (escalar por separado, equipos independientes) supera eso. En el mismo sentido, el libro de Kästner cuenta el caso inverso de Twitter, que sí ganó al separar."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes y cuándo no repartir",
+      "md": "- **Microservicios desde el día uno**. Con un equipo chico y un dominio que todavía no entendés, un monolito bien dividido en capas es más rápido de construir, probar y desplegar. Se puede separar después, si duele.\n- **Monolito distribuido**: servicios que comparten la misma base de datos o que tienen que desplegarse juntos. Pagás la complejidad de la red sin ganar independencia.\n- **Interfaces conversadoras**: una pantalla que hace 30 llamadas chicas a un servicio en vez de una. Cada llamada es un viaje de red; con 30 ms cada una son casi un segundo.\n- **Saltear capas «por esta vez»**: la pantalla que ejecuta un SQL directo para ganar tiempo. Al primer cambio de esquema, se rompe algo que nadie sabía que dependía de la base.\n- **Llamar a un LLM sin límite de tiempo ni respaldo**: si el proveedor tarda o se cae, se cuelga toda tu aplicación. Todo salto de red necesita tiempo máximo, reintentos acotados y qué hacer si falla.\n- **Olvidar que las fórmulas suponen independencia**: diez servicios en la misma zona de la nube pueden caerse juntos.\n- **Cuándo no hace falta ni siquiera tres capas**: un script de análisis que corre una vez, un prototipo de una tarde o una herramienta interna de una sola persona. La arquitectura es una inversión: tiene sentido cuando el sistema va a vivir, crecer y cambiar."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "Por qué te sirve para IA",
+      "md": "- Un modelo es casi siempre **un componente más**: el libro de Kästner señala que suele ser sencillo integrarlo como un **servicio de inferencia aislado con una interfaz clara**. Así podés reentrenarlo, cambiarlo o probar dos versiones sin tocar el resto.\n- Un sistema **RAG** (L-050) es una arquitectura de servicios: ingesta (ETL, L-031), **base vectorial**, recuperador, la API del LLM y la capa que arma el prompt.\n- La inferencia pesada (transcribir audio, procesar imágenes) encaja con **web-cola-trabajador**: la API responde rápido y los trabajadores con GPU procesan la cola.\n- Cada llamada a la **API** de un LLM es un salto de red más: suma latencia y es un punto de falla. Por eso se usan reintentos, límites de tiempo, caché y respuestas de respaldo.\n- **En la carrera de AI Engineer** este es el punto de partida del diseño de cualquier agente en producción: el LLM, la base vectorial, las herramientas y la memoria son servicios con su propia disponibilidad y latencia, y la cuenta del ejemplo resuelto te dice dónde poner respaldos, cachés y límites de tiempo."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: diseñar con números",
+      "md": "Un asistente de RAG responde así: API (99,9 %, 15 ms) → recuperador sobre la base vectorial (99,95 %, 40 ms) → LLM (99,5 %, 1.200 ms). a) ¿Cuál es la disponibilidad de la cadena y cuántos minutos por mes de 30 días se cae? b) ¿Cuál es la latencia? c) Si ponés dos réplicas del recuperador, ¿cuánto mejora? d) ¿Qué eslabón conviene atacar primero y con qué?",
+      "pasos": [
+        "a) 0,999 · 0,9995 · 0,995 ≈ 0,99351, o sea 99,35 %; 0,00649 · 43.200 ≈ **280 minutos** por mes.",
+        "b) 15 + 40 + 1.200 = **1.255 ms**.",
+        "c) El recuperador pasa a 1 − 0,0005² = 0,99999975; la cadena queda en 0,999 · 0,99999975 · 0,995 ≈ 0,99400, unos **259 minutos**: mejora poco.",
+        "d) El **LLM**: aporta 0,5 % de falla y el 96 % de la latencia. Un segundo proveedor como respaldo lo lleva a 0,999975 y la cadena a 0,999 · 0,9995 · 0,999975 ≈ 0,99848, unos 66 minutos por mes; una caché de respuestas frecuentes baja la latencia."
+      ],
+      "listo": "Si concluiste que replicar el recuperador casi no cambia nada y que el LLM es el eslabón a atacar, estás pensando como arquitecto: con números y empezando por el más débil."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Las **capas** separan responsabilidades y las dependencias van en un solo sentido; los **niveles** y los **servicios** reparten físicamente el sistema para escalar, a cambio de latencia y complejidad. Elegí el estilo según las cualidades que necesitás, no por moda."
     }
-   },
-   "pie": "Calculado con la fórmula a^n en Python, suponiendo fallas independientes. Con un servicio al 99,9 % se pierden unos 43 minutos por mes de 30 días; con 10 encadenados, unos 430 minutos. Con servicios al 99,99 %, 10 encadenados pierden unos 43 minutos."
-  },
-  {
-   "tipo": "texto",
-   "titulo": "El costo de repartir",
-   "md": "Separar trae beneficios (escalar cada parte por separado, desplegar sin frenar a los demás, equipos independientes) pero también costos que la guía de Azure enumera: más latencia por cada salto de red, pruebas y monitoreo más difíciles porque un pedido atraviesa varios niveles, y una seguridad de red más compleja. Un nivel intermedio que solo hace altas, bajas y modificaciones sin lógica propia agrega latencia sin aportar valor. Las prácticas recomendadas: mensajería asíncrona para desacoplar, **caché** para datos que cambian poco, capas web y de negocio **sin estado** para poder replicarlas detrás de un balanceador, y que la base solo acepte pedidos de la capa de negocio."
-  },
-  {
-   "tipo": "idea",
-   "titulo": "Por qué te sirve para IA",
-   "md": "- Un modelo es casi siempre **un componente más**: el libro de Kästner señala que suele ser sencillo integrarlo como un **servicio de inferencia aislado con una interfaz clara**. Así podés reentrenarlo, cambiarlo o probar dos versiones sin tocar el resto.\n- Un sistema **RAG** (L-050) es una arquitectura de servicios: ingesta (ETL, L-031), **base vectorial**, recuperador, la API del LLM y la capa que arma el prompt.\n- La inferencia pesada (transcribir audio, procesar imágenes) encaja con **web-cola-trabajador**: la API responde rápido y los trabajadores con GPU procesan la cola.\n- Cada llamada a la **API** de un LLM es un salto de red más: suma latencia y es un punto de falla. Por eso se usan reintentos, límites de tiempo, caché y respuestas de respaldo."
-  },
-  {
-   "tipo": "idea",
-   "titulo": "La idea clave",
-   "md": "Las **capas** separan responsabilidades y las dependencias van en un solo sentido; los **niveles** y los **servicios** reparten físicamente el sistema para escalar, a cambio de latencia y complejidad. Elegí el estilo según las cualidades que necesitás, no por moda."
-  }
- ],
- "resumen": [
-  "Las **capas** son lógicas y los **niveles** físicos; una capa superior usa a la inferior y nunca al revés.",
-  "La arquitectura de tres capas separa presentación, negocio y datos.",
-  "En **cliente-servidor**, el cliente inicia y el servidor responde; por la red se define una **API** (en la web, sobre HTTP, a menudo con estilo **REST** y JSON).",
-  "Los **microservicios** cortan por capacidad de negocio, cada uno con sus datos; ganan independencia y pierden simplicidad.",
-  "La disponibilidad de servicios en serie es el producto de las disponibilidades: cada salto cuesta.",
-  "Un modelo de IA se integra mejor como un servicio con interfaz clara."
- ],
- "glosario": [
-  {
-   "es": "Arquitectura multicapa",
-   "en": "multitier architecture",
-   "def": "Organización de una aplicación en capas lógicas (presentación, negocio, datos) que pueden repartirse en niveles físicos."
-  },
-  {
-   "es": "Cliente-servidor",
-   "en": "client-server",
-   "def": "Patrón en el que un cliente inicia la comunicación y un servidor atiende sus pedidos."
-  },
-  {
-   "es": "API",
-   "en": "application programming interface",
-   "def": "Interfaz que define cómo un programa pide servicios a otro."
-  },
-  {
-   "es": "API REST",
-   "en": "REST API",
-   "def": "API web en la que cada recurso tiene una URL y se manipula con los verbos de HTTP, sin estado de sesión en el servidor."
-  },
-  {
-   "es": "Microservicios",
-   "en": "microservices",
-   "def": "Estilo que divide una aplicación en servicios chicos y autónomos, cada uno con su capacidad de negocio y sus datos."
-  }
- ],
- "quiz": [
-  {
-   "pregunta": "¿Cuál es la diferencia entre una capa y un nivel (tier)?",
-   "opciones": [
-    "Son sinónimos",
-    "La capa es una división lógica; el nivel, una división física en máquinas o procesos",
-    "La capa es física y el nivel lógico",
-    "El nivel solo existe en microservicios"
-   ],
-   "correcta": 1,
-   "explicacion": "Según la guía de Azure, las **capas** son lógicas y los **niveles** corren físicamente separados."
-  },
-  {
-   "pregunta": "En una arquitectura de tres capas, ¿quién debería ejecutar las consultas SQL?",
-   "opciones": [
-    "La capa de presentación",
-    "El navegador del usuario",
-    "La capa de datos",
-    "Cualquiera, da lo mismo"
-   ],
-   "correcta": 2,
-   "explicacion": "El acceso a la base es responsabilidad de la **capa de datos**; la presentación nunca habla directo con la base."
-  },
-  {
-   "pregunta": "Un pedido atraviesa 5 servicios en serie, cada uno disponible el 99 % del tiempo. ¿Cuál es la disponibilidad aproximada del pedido?",
-   "opciones": [
-    "95 %",
-    "99 %",
-    "99,5 %",
-    "50 %"
-   ],
-   "correcta": 0,
-   "explicacion": "0,99⁵ ≈ 0,951: alrededor de **95 %**. Cada servicio encadenado multiplica la probabilidad de falla."
-  },
-  {
-   "pregunta": "¿Qué caracteriza a los microservicios?",
-   "opciones": [
-    "Una sola base compartida por todos",
-    "Servicios autónomos por capacidad de negocio, cada uno con sus datos",
-    "Que no usan red",
-    "Que solo sirven para IA"
-   ],
-   "correcta": 1,
-   "explicacion": "Son servicios **verticales**, chicos y autónomos, que **poseen sus datos** y se comunican por API."
-  }
- ],
- "fuentes": [
-  {
-   "nombre": "Microsoft Azure Architecture Center: N-tier architecture style",
-   "url": "https://learn.microsoft.com/en-us/azure/architecture/guide/architecture-styles/n-tier"
-  },
-  {
-   "nombre": "Microsoft Azure Architecture Center: Architecture styles",
-   "url": "https://learn.microsoft.com/en-us/azure/architecture/guide/architecture-styles/"
-  },
-  {
-   "nombre": "MIT 6.102 Software Construction (primavera 2026), Reading 18: Message-Passing & Networking",
-   "url": "https://web.mit.edu/6.102/www/sp26/classes/18-message-passing-networking/"
-  },
-  {
-   "nombre": "C. Kästner (CMU), Machine Learning in Production, cap. 8: Thinking like a Software Architect",
-   "url": "https://mlip-cmu.github.io/book/08-thinking-like-a-software-architect.html"
-  },
-  {
-   "nombre": "UTN, Ingeniería en Sistemas de Información, Ordenanza 1877 (Plan 2023), contenidos mínimos",
-   "url": "https://www.frba.utn.edu.ar/wp-content/uploads/2023/09/1877.pdf"
-  }
- ]
+  ],
+  "resumen": [
+    "Las **capas** son lógicas y los **niveles** físicos; una capa superior usa a la inferior y nunca al revés.",
+    "La arquitectura de tres capas separa presentación, negocio y datos.",
+    "En **cliente-servidor**, el cliente inicia y el servidor responde; por la red se define una **API** (en la web, sobre HTTP, a menudo con estilo **REST** y JSON).",
+    "La capa de negocio depende de **interfaces**, no de detalles: con **inyección de dependencias** cambiás la base, el modelo o los datos de prueba sin tocar las reglas.",
+    "Los **microservicios** (Lewis y Fowler, 2014) cortan por capacidad de negocio, cada uno con sus datos; la ley de Conway explica por qué la organización de los equipos importa, y Prime Video mostró que juntar en un proceso puede bajar 90 % los costos.",
+    "En serie la disponibilidad es el producto y la latencia la suma: con un LLM al 99,5 %, la app de turnos se cae unos 285 minutos por mes; sacarlo del camino crítico la lleva a unos 69.",
+    "Un modelo de IA se integra mejor como un servicio con interfaz clara."
+  ],
+  "glosario": [
+    {
+      "es": "Arquitectura multicapa",
+      "en": "multitier architecture",
+      "def": "Organización de una aplicación en capas lógicas (presentación, negocio, datos) que pueden repartirse en niveles físicos."
+    },
+    {
+      "es": "Cliente-servidor",
+      "en": "client-server",
+      "def": "Patrón en el que un cliente inicia la comunicación y un servidor atiende sus pedidos."
+    },
+    {
+      "es": "API",
+      "en": "application programming interface",
+      "def": "Interfaz que define cómo un programa pide servicios a otro."
+    },
+    {
+      "es": "API REST",
+      "en": "REST API",
+      "def": "API web en la que cada recurso tiene una URL y se manipula con los verbos de HTTP, sin estado de sesión en el servidor."
+    },
+    {
+      "es": "Microservicios",
+      "en": "microservices",
+      "def": "Estilo que divide una aplicación en servicios chicos y autónomos, cada uno con su capacidad de negocio y sus datos."
+    },
+    {
+      "es": "Inyección de dependencias",
+      "en": "dependency injection",
+      "def": "Técnica en la que un objeto recibe desde afuera los componentes que usa, en vez de crearlos adentro, para poder reemplazarlos."
+    },
+    {
+      "es": "Ley de Conway",
+      "en": "Conway's law",
+      "def": "Observación de que una organización diseña sistemas cuya estructura copia su estructura de comunicación."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "¿Cuál es la diferencia entre una capa y un nivel (tier)?",
+      "opciones": [
+        "Son sinónimos",
+        "La capa es una división lógica; el nivel, una división física en máquinas o procesos",
+        "La capa es física y el nivel lógico",
+        "El nivel solo existe en microservicios"
+      ],
+      "correcta": 1,
+      "explicacion": "Según la guía de Azure, las **capas** son lógicas y los **niveles** corren físicamente separados."
+    },
+    {
+      "pregunta": "En una arquitectura de tres capas, ¿quién debería ejecutar las consultas SQL?",
+      "opciones": [
+        "La capa de presentación",
+        "El navegador del usuario",
+        "La capa de datos",
+        "Cualquiera, da lo mismo"
+      ],
+      "correcta": 2,
+      "explicacion": "El acceso a la base es responsabilidad de la **capa de datos**; la presentación nunca habla directo con la base."
+    },
+    {
+      "pregunta": "Un pedido atraviesa 5 servicios en serie, cada uno disponible el 99 % del tiempo. ¿Cuál es la disponibilidad aproximada del pedido?",
+      "opciones": [
+        "95 %",
+        "99 %",
+        "99,5 %",
+        "50 %"
+      ],
+      "correcta": 0,
+      "explicacion": "0,99⁵ ≈ 0,951: alrededor de **95 %**. Cada servicio encadenado multiplica la probabilidad de falla."
+    },
+    {
+      "pregunta": "¿Qué caracteriza a los microservicios?",
+      "opciones": [
+        "Una sola base compartida por todos",
+        "Servicios autónomos por capacidad de negocio, cada uno con sus datos",
+        "Que no usan red",
+        "Que solo sirven para IA"
+      ],
+      "correcta": 1,
+      "explicacion": "Son servicios **verticales**, chicos y autónomos, que **poseen sus datos** y se comunican por API."
+    },
+    {
+      "pregunta": "Con API al 99,95 %, servicio al 99,9 %, base al 99,99 % y LLM al 99,5 % en serie, ¿cuántos minutos por mes de 30 días se cae aproximadamente?",
+      "opciones": [
+        "unos 22",
+        "unos 69",
+        "unos 285",
+        "unos 2.160"
+      ],
+      "correcta": 2,
+      "explicacion": "El producto da 0,99341; el 0,659 % de 43.200 minutos son unos **285**."
+    },
+    {
+      "pregunta": "¿Qué le pasó al servicio de inspección de calidad de Prime Video al juntar su lógica en un solo proceso?",
+      "opciones": [
+        "Dejó de funcionar",
+        "Sus costos operativos bajaron 90 %",
+        "Tuvo que pasar a microservicios",
+        "Aumentó la latencia diez veces"
+      ],
+      "correcta": 1,
+      "explicacion": "La versión distribuida soportaba cerca del 5 % de la carga esperada; con un solo proceso y datos en memoria, los costos bajaron **90 %**."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Microsoft Azure Architecture Center: N-tier architecture style",
+      "url": "https://learn.microsoft.com/en-us/azure/architecture/guide/architecture-styles/n-tier"
+    },
+    {
+      "nombre": "Microsoft Azure Architecture Center: Architecture styles",
+      "url": "https://learn.microsoft.com/en-us/azure/architecture/guide/architecture-styles/"
+    },
+    {
+      "nombre": "MIT 6.102 Software Construction (primavera 2026), Reading 18: Message-Passing & Networking",
+      "url": "https://web.mit.edu/6.102/www/sp26/classes/18-message-passing-networking/"
+    },
+    {
+      "nombre": "C. Kästner (CMU), Machine Learning in Production, cap. 8: Thinking like a Software Architect",
+      "url": "https://mlip-cmu.github.io/book/08-thinking-like-a-software-architect.html"
+    },
+    {
+      "nombre": "UTN, Ingeniería en Sistemas de Información, Ordenanza 1877 (Plan 2023), contenidos mínimos",
+      "url": "https://www.frba.utn.edu.ar/wp-content/uploads/2023/09/1877.pdf"
+    },
+    {
+      "nombre": "Lewis y Fowler, Microservices (martinfowler.com, 25 de marzo de 2014)",
+      "url": "https://martinfowler.com/articles/microservices.html"
+    },
+    {
+      "nombre": "InfoQ, Prime Video Switched from Serverless to EC2 and ECS to Save Costs (mayo de 2023)",
+      "url": "https://infoq.com/news/2023/05/prime-ec2-ecs-saves-costs"
+    }
+  ],
+  "verificado": "2026-12-15"
 }
