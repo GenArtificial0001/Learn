@@ -958,7 +958,7 @@
         ${fila("nivel", [["todos", "Todos los niveles"], ["inicial", "Inicial"], ["intermedio", "Intermedio"], ["avanzado", "Avanzado"]])}
         <div class="filtros" data-filtro="tuyas"><button type="button" data-v="tuyas">⭐ Solo las que pasaste vos</button></div>
       </div>
-      <div class="card no-voz" style="margin-bottom:16px"><div class="chart-box" style="position:relative;height:300px"><canvas id="ch-fuentes"></canvas></div>
+      <div class="card no-voz" style="margin-bottom:16px"><div class="chart-box" style="position:relative;height:${60 + 24 * lista.filter((f) => f.seguidores).length}px"><canvas id="ch-fuentes"></canvas></div>
         <p class="small muted" style="margin:6px 0 0">Suscriptores o lectores según la fuente y la fecha que dice cada tarjeta. No es un ranking exacto: cada sitio mide distinto.</p></div>
       <div id="lista-fuentes"></div>
       ${(doc.descartadas || []).length ? `<div class="card" style="margin-top:20px"><h3 style="margin-top:0">Lo que quedó afuera</h3><ul>${doc.descartadas.map((d) => `<li><b>${esc(d.nombre)}:</b> ${esc(d.motivo)}</li>`).join("")}</ul></div>` : ""}
@@ -994,7 +994,7 @@
     nuevoChart(document.getElementById("ch-fuentes"), {
       type: "bar",
       data: { labels: conNumero.map((f) => f.nombre.replace(/ \(.*\)$/, "").replace(/:.*$/, "")), datasets: [{ label: "Suscriptores o lectores (millones)", data: conNumero.map((f) => +(f.seguidores / 1e6).toFixed(2)) }] },
-      options: { indexAxis: "y", maintainAspectRatio: false, plugins: { legend: { display: false }, title: { display: true, text: "Suscriptores o lectores (millones)" } } },
+      options: { indexAxis: "y", maintainAspectRatio: false, scales: { y: { ticks: { autoSkip: false, font: { size: 11 } } } }, plugins: { legend: { display: false }, title: { display: true, text: "Suscriptores o lectores (millones)" } } },
     });
   }
 

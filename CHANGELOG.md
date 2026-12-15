@@ -10,6 +10,11 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.10.1] - 2026-12-15
+
+### Arreglado
+- El gráfico de la página Fuentes muestra el nombre de cada fuente también en el celular.
+
 ## [1.10.0] - 2026-12-15
 
 ### Agregado
