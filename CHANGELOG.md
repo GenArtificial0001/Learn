@@ -10,6 +10,13 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.15.1] - 2026-12-15
+
+### Agregado
+- **4 novedades**: matemáticos verificaron en Lean la prueba de la hipótesis de Riemann hecha con Claude (todavía falta entenderla); el regulador de competencia del Reino Unido investiga a Meta por frenar a los agentes de IA rivales en WhatsApp; Thinking Machines abrió Tinker Serving para usar en producción los modelos ajustados; y Pampa Energía y Kaszek preparan un centro de datos de IA en la Patagonia.
+- **Lección N-002 · Agentes de larga duración**: cómo un agente trabaja horas hacia un objetivo sin perder el hilo (razonamiento persistente, compactación, archivo de progreso y arnés), a partir del modo persistente de GPT-6.3 Astra.
+- **7 términos nuevos en el diccionario**: agente de larga duración, compactación, archivo de progreso, arnés del agente, Lean, hipótesis de Riemann y centro de datos.
+
 ## [1.15.0] - 2026-12-15
 
 ### Cambiado
