@@ -45,7 +45,7 @@
         const adentro = sinComillas(forma.slice(decision && forma[1] === "{" ? 2 : 1, decision && forma[1] === "{" ? -2 : -1));
         if (!adentro || adentro.includes("\u200D")) return todo;
         const r = decision ? { titulo: adentro, filas: [] } : renglones(adentro);
-        const texto = [MARCA + r.titulo + "\u2002\u200D"].concat(r.filas).join("<br>").replace(/"/g, "#quot;");
+        const texto = [MARCA + r.titulo + "\u2003\u200D"].concat(r.filas).join("<br>").replace(/"/g, "#quot;");
         return `${id}["${texto}"]` + (decision ? ":::decision" : ":::tarjeta");
       });
     }).join("\n");
@@ -74,7 +74,7 @@
     svg.querySelectorAll("g.node").forEach((g) => {
       const forma = g.querySelector(":scope > rect, :scope > polygon, :scope > circle, :scope > path, :scope > g > rect");
       if (forma) forma.setAttribute("filter", `url(#${id})`);
-      const span = g.querySelector("foreignObject span, foreignObject div");
+      const span = g.querySelector("foreignObject .nodeLabel") || g.querySelector("foreignObject span, foreignObject div");
       const texto = span ? span.textContent : "";
       if (!g.classList.contains("tarjeta") && !g.classList.contains("decision")) return;
       const decision = g.classList.contains("decision");
@@ -85,7 +85,7 @@
       }
       if (!span || !/^\s*\u200D/.test(texto)) return;
       const partes = span.innerHTML.split(/<br\s*\/?>/i);
-      const titulo = partes[0].replace(/^\s*\u200D[\u2002\u2003\s]*/, "").replace(/(&ensp;|&emsp;)/g, "").replace(/[\u2002\s]*\u200D?\s*$/, "");
+      const titulo = partes[0].replace(/^\s*\u200D[\u2002\u2003\s]*/, "").replace(/(&ensp;|&emsp;)/g, "").replace(/[\u2002\u2003\s]*\u200D?\s*$/, "");
       span.innerHTML = `<span class="n-cab">${ico(decision ? "rombo" : "nodo")}<span class="n-tit">${titulo}</span></span>` +
         partes.slice(1).map((p) => `<span class="n-fila">${p}</span>`).join("");
       g.setAttribute("aria-label", texto.replace(/[\u200D\u2002\u2003]/g, " ").replace(/\s+/g, " ").trim());
@@ -103,6 +103,8 @@
       lab.insertBefore(nuevo("rect", { class: clase, x: -px, y: -py, width: w + 2 * px, height: h + 2 * py, rx: (h + 2 * py) / 2 }), lab.firstChild);
       g.classList.add(SI.test(t) ? "e-si" : NO.test(t) ? "e-no" : "e-txt");
     });
+    // las píldoras van por encima de las cajas, para que ninguna quede tapada
+    svg.querySelectorAll("g.edgeLabels").forEach((g) => g.parentNode.appendChild(g));
   }
 
   // En pantallas angostas, un diagrama muy ancho no se achica hasta ser ilegible: se desliza de costado.
