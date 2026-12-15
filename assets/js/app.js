@@ -267,7 +267,7 @@
       <div class="modal-barra">
         <button type="button" class="btn secondary modal-atras" hidden>← Volver</button>
         <span class="small muted">Diccionario de IA</span>
-        <button type="button" class="modal-cerrar" aria-label="Cerrar">✕</button>
+        <button type="button" class="modal-cerrar" aria-label="Cerrar">${Ico("cerrar")}</button>
       </div>
       <div class="modal-cuerpo"></div>
     </div>`;
@@ -316,11 +316,11 @@
     cuerpo.innerHTML = `
       <h2 id="modal-titulo" style="margin-top:0">${esc(t.termino)}</h2>
       <div style="margin-bottom:8px"><span class="chip">en inglés: ${esc(t.en)}</span> <span class="chip accent">${esc(t.categoria)}</span>
-        ${hayVoz() ? '<button type="button" class="chip-btn voz-termino no-voz">🔊 Escuchar</button>' : ""}</div>
+        ${hayVoz() ? `<button type="button" class="chip-btn voz-termino no-voz">${Ico("parlante")} Escuchar</button>` : ""}</div>
       <p class="lead modal-corto">${esc(t.corto)}</p>
       <div class="modal-visual"></div>
       <div class="modal-texto">${md(t.explicacion)}</div>
-      ${t.analogia ? `<div class="analogia"><b>🔎 Para imaginarlo</b>${md(t.analogia)}</div>` : ""}
+      ${t.analogia ? `<div class="analogia"><b>${Ico("lupa")} Para imaginarlo</b>${md(t.analogia)}</div>` : ""}
       ${rel.length ? `<div class="modal-rel"><b>Conceptos relacionados:</b> ${rel.map((r) => `<button type="button" class="chip-btn" data-t="${esc(r.id)}">${esc(r.termino)}</button>`).join(" ")}</div>` : ""}
       <div class="modal-pie small">
         ${t.leccion ? `<a href="#/leccion/${esc(t.leccion)}">Ver la lección ${esc(t.leccion)} →</a>` : ""}
@@ -420,7 +420,7 @@
         <div class="btn-row">
           ${ultima ? `<a class="btn" href="#/leccion/${esc(ultima.id)}">Ir a la lección más nueva</a>` : ""}
           <a class="btn secondary" href="#/temario">Ver el temario completo</a>
-          ${botonVoz("voz-todas", "🎧 Escuchar las lecciones seguidas")}
+          ${botonVoz("voz-todas", `${Ico("auriculares")} Escuchar las lecciones seguidas`)}
         </div>
       </section>
 
@@ -444,7 +444,7 @@
           <ul class="lista-lecciones">
             ${pub.slice().sort((a, b) => (b.fecha || "").localeCompare(a.fecha || "") || b.id.localeCompare(a.id)).slice(0, 6).map((l) => `
               <li><span class="lid">${esc(l.id)}</span><a href="#/leccion/${esc(l.id)}">${esc(l.titulo)}</a>
-              <span class="estado">${l.tipo === "novedad" ? '<span class="chip accent">novedad</span>' : ""}${leer(LS_ESTUDIADAS)[l.id] ? '<span class="chip ok">✓</span>' : ""}</span></li>`).join("")}
+              <span class="estado">${l.tipo === "novedad" ? '<span class="chip accent">novedad</span>' : ""}${leer(LS_ESTUDIADAS)[l.id] ? `<span class="chip ok">${Ico("check")}</span>` : ""}</span></li>`).join("")}
           </ul>
         </div>
         <div class="card">
@@ -453,7 +453,7 @@
         </div>
       </div>
 
-      <h2>Últimas novedades ${botonVoz("voz-ultimas", "🔊 Escuchar")}</h2>
+      <h2>Últimas novedades ${botonVoz("voz-ultimas", `${Ico("parlante")} Escuchar`)}</h2>
       <div class="grid" id="ultimas">${ult.map(tarjetaNoticia).join("")}</div>
       <p><a href="#/noticias">Ver todas las novedades →</a></p>
     `;
@@ -483,7 +483,7 @@
       ${n.por_que_importa ? `<div class="importa n-importa"><b>Por qué importa:</b> ${esc(n.por_que_importa)}</div>` : ""}
       <div class="meta">Fuente: <a href="${esc(safeUrl(n.url))}" target="_blank" rel="noopener noreferrer">${esc(n.fuente)}</a>
         ${n.leccion ? ` · <a href="#/leccion/${esc(n.leccion)}">Lección relacionada</a>` : ""}
-        ${hayVoz() ? ' · <button type="button" class="enlace-btn voz-noticia no-voz">🔊 Escuchar</button>' : ""}</div>
+        ${hayVoz() ? ` · <button type="button" class="enlace-btn voz-noticia no-voz">${Ico("parlante")} Escuchar</button>` : ""}</div>
     </article>`;
   }
 
@@ -495,7 +495,7 @@
     app.innerHTML = `
       <h1>${esc(temario.titulo)}</h1>
       <p class="lead">${esc(temario.descripcion)}</p>
-      ${hayVoz() ? `<div class="btn-row">${botonVoz("voz-todas", "🎧 Escuchar las lecciones seguidas")}<span class="small muted">Empieza por la primera que no marcaste como estudiada.</span></div>` : ""}
+      ${hayVoz() ? `<div class="btn-row">${botonVoz("voz-todas", `${Ico("auriculares")} Escuchar las lecciones seguidas`)}<span class="small muted">Empieza por la primera que no marcaste como estudiada.</span></div>` : ""}
       <div class="btn-row" style="margin:12px 0 20px">
         <input type="search" id="buscar" placeholder="Buscar un tema…" aria-label="Buscar en el temario" style="flex:1;min-width:220px">
         <select id="filtro" aria-label="Filtrar lecciones">
@@ -524,7 +524,7 @@
                     <span class="lid">${esc(l.id)}</span>
                     <span class="ltit">${p ? `<a href="#/leccion/${esc(l.id)}">${esc(l.titulo)}</a>` : esc(l.titulo)}
                       ${(l.fuentes || []).map((f) => `<span class="chip">${esc(f)}</span>`).join("")}</span>
-                    <span class="estado">${est[l.id] ? '<span class="chip ok">✓ estudiada</span>' : p ? '<span class="chip accent">publicada</span>' : '<span class="small muted">próximamente</span>'}</span>
+                    <span class="estado">${est[l.id] ? `<span class="chip ok">${Ico("check")} estudiada</span>` : p ? '<span class="chip accent">publicada</span>' : '<span class="small muted">próximamente</span>'}</span>
                   </li>`;
                 }).join("") || '<li class="pendiente"><span class="small muted">Todavía no hay lecciones acá.</span></li>'}
               </ul>
@@ -562,7 +562,7 @@
       <p class="lead">${esc(practica.descripcion || "")}</p>
       <div class="btn-row">
         ${pub.size ? `<a class="btn" href="#/leccion/${esc([...pub.values()].sort((a, b) => a.orden - b.orden)[0].id)}">Empezar por la primera</a>` : ""}
-        ${pub.size ? botonVoz("voz-practica", "🎧 Escuchar las lecciones prácticas seguidas") : ""}
+        ${pub.size ? botonVoz("voz-practica", `${Ico("auriculares")} Escuchar las lecciones prácticas seguidas`) : ""}
       </div>
       <h2>¿Por dónde empiezo? Elegí tu nivel</h2>
       <div class="grid cols-3 niveles">
@@ -590,7 +590,7 @@
       ${rutas.map((r) => {
         const np = r.lecciones.filter((l) => pub.has(l.id)).length;
         return `<details class="card modulo ruta" id="ruta-${esc(r.id)}" ${abrir === r.id || (!abrir && np) ? "open" : ""}>
-          <summary><span><span class="ruta-ico" aria-hidden="true">${esc(r.icono || "")}</span> ${esc(r.titulo)}</span><span class="muted small">${np}/${r.lecciones.length}</span></summary>
+          <summary><span><span class="ruta-ico" aria-hidden="true">${Ico.ruta(r.id)}</span> ${esc(r.titulo)}</span><span class="muted small">${np}/${r.lecciones.length}</span></summary>
           <p class="small">${esc(r.descripcion)}</p>
           <p class="small muted no-voz">Fuentes oficiales: ${(r.fuentes || []).map((f) => `<a class="chip" href="${esc(safeUrl(f.url))}" target="_blank" rel="noopener noreferrer">${esc(f.nombre)}</a>`).join("")}</p>
           <ul class="lista-lecciones">
@@ -601,7 +601,7 @@
                 <span class="ltit">${p ? `<a href="#/leccion/${esc(l.id)}">${esc(l.titulo)}</a>` : esc(l.titulo)}
                   <span class="chip nivel-${esc(l.nivel)}">${esc(l.nivel)}</span>
                   ${l.sumado ? `<span class="chip" title="Tema sumado de otro curso">+ ${esc(l.sumado)}</span>` : ""}</span>
-                <span class="estado">${est[l.id] ? '<span class="chip ok">✓ estudiada</span>' : p ? '<span class="chip accent">lista</span>' : '<span class="small muted">próximamente</span>'}</span>
+                <span class="estado">${est[l.id] ? `<span class="chip ok">${Ico("check")} estudiada</span>` : p ? '<span class="chip accent">lista</span>' : '<span class="small muted">próximamente</span>'}</span>
               </li>`;
             }).join("")}
           </ul>
@@ -668,13 +668,13 @@
           ${L.subtitulo ? `<p class="lead">${esc(L.subtitulo)}</p>` : ""}
           <div>
             <span class="chip">${esc(id)}</span>
-            <span class="chip">⏱ ${esc(L.minutos || 5)} min</span>
+            <span class="chip">${Ico("reloj")} ${esc(L.minutos || 5)} min</span>
             ${L.nivel ? `<span class="chip nivel-${esc(L.nivel)}">${infoP ? esc(nombreNivel(practica, L.nivel)) : "Nivel: " + esc(L.nivel)}</span>` : ""}
             ${meta.tipo === "novedad" ? '<span class="chip accent">Tema nuevo salido de las noticias</span>' : ""}
-            ${L.verificado ? `<span class="chip ok" title="Las herramientas cambian rápido: si algo no coincide, mandá a la fuente oficial">✓ Comparado con fuentes oficiales el ${esc(fechaLarga(L.verificado))}</span>` : ""}
-            ${est[id] ? '<span class="chip ok">✓ estudiada</span>' : ""}
+            ${L.verificado ? `<span class="chip ok" title="Las herramientas cambian rápido: si algo no coincide, mandá a la fuente oficial">${Ico("check")} Comparado con fuentes oficiales el ${esc(fechaLarga(L.verificado))}</span>` : ""}
+            ${est[id] ? `<span class="chip ok">${Ico("check")} estudiada</span>` : ""}
           </div>
-          ${hayVoz() ? `<div class="btn-row voz-acciones no-voz">${botonVoz("voz-leccion", "🔊 Escuchar la lección")}${botonVoz("voz-seguidas", "🎧 Escuchar desde acá, lección tras lección")}</div>` : ""}
+          ${hayVoz() ? `<div class="btn-row voz-acciones no-voz">${botonVoz("voz-leccion", `${Ico("parlante")} Escuchar la lección`)}${botonVoz("voz-seguidas", `${Ico("auriculares")} Escuchar desde acá, lección tras lección`)}</div>` : ""}
         </div>
         ${L.objetivos?.length ? `<div class="card"><b>Al terminar vas a poder:</b><ul class="objetivos" data-voz-antes="Al terminar vas a poder:">${L.objetivos.map((o) => `<li>${mdInline(o)}</li>`).join("")}</ul></div>` : ""}
         <div id="bloques-l"></div>
@@ -683,7 +683,7 @@
         ${L.quiz?.length ? `<div class="bloque-l card quiz" id="quiz" data-voz="Al final hay un cuestionario para responder en pantalla."><h3 style="margin-top:0">Ponete a prueba</h3></div>` : ""}
         ${L.fuentes?.length ? `<div class="bloque-l" data-voz="La lección termina con las fuentes para profundizar, que están en pantalla."><h3>Para profundizar (fuentes)</h3><ul>${L.fuentes.map((f) => `<li><a href="${esc(safeUrl(f.url))}" target="_blank" rel="noopener noreferrer">${esc(f.nombre)}</a>${f.nota ? ` · <span class="muted">${esc(f.nota)}</span>` : ""}</li>`).join("")}</ul></div>` : ""}
         <div class="btn-row" style="margin-top:20px">
-          <button class="btn ${est[id] ? "secondary" : "ok"}" id="marcar">${est[id] ? "Desmarcar como estudiada" : "✓ Marcar como estudiada"}</button>
+          <button class="btn ${est[id] ? "secondary" : "ok"}" id="marcar">${est[id] ? "Desmarcar como estudiada" : `${Ico("check")} Marcar como estudiada`}</button>
         </div>
         <div class="nav-lecciones">
           ${prev ? `<a class="btn secondary" href="#/leccion/${esc(prev.id)}">← ${esc(prev.titulo)}</a>` : "<span></span>"}
@@ -722,10 +722,10 @@
         d.innerHTML = (b.titulo ? `<h2>${esc(b.titulo)}</h2>` : "") + md(b.md);
         break;
       case "idea":
-        d.innerHTML = `<div class="idea"><div class="idea-t">💡 ${esc(b.titulo || "Idea clave")}</div>${md(b.md)}</div>`;
+        d.innerHTML = `<div class="idea"><div class="idea-t">${Ico("idea")} ${esc(b.titulo || "Idea clave")}</div>${md(b.md)}</div>`;
         break;
       case "analogia":
-        d.innerHTML = `<div class="analogia"><b>🔎 ${esc(b.titulo || "Una analogía")}</b>${md(b.md)}</div>`;
+        d.innerHTML = `<div class="analogia"><b>${Ico("lupa")} ${esc(b.titulo || "Una analogía")}</b>${md(b.md)}</div>`;
         break;
       case "diagrama":
         d.innerHTML = `<div class="figura">${titulo}<div class="mermaid">${esc(b.mermaid)}</div>${pie}</div>`;
@@ -752,19 +752,20 @@
         d.innerHTML = `${b.titulo ? `<h3>${esc(b.titulo)}</h3>` : ""}${b.md ? md(b.md) : ""}<ol class="pasos">${(b.pasos || []).map((x) => `<li>${mdInline(x)}</li>`).join("")}</ol>${pie}`;
         break;
       case "ejercicio":
-        d.innerHTML = `<div class="ejercicio"><div class="ej-t" data-voz="${esc("Manos a la obra: " + (b.titulo || "ejercicio"))}">🛠 Manos a la obra${b.titulo ? ": " + esc(b.titulo) : ""}</div>${b.md ? md(b.md) : ""}${b.pasos?.length ? `<ol class="pasos">${b.pasos.map((x) => `<li>${mdInline(x)}</li>`).join("")}</ol>` : ""}${b.listo ? `<p class="ej-listo"><b>Listo cuando:</b> ${mdInline(b.listo)}</p>` : ""}</div>`;
+        d.innerHTML = `<div class="ejercicio"><div class="ej-t" data-voz="${esc("Manos a la obra: " + (b.titulo || "ejercicio"))}">${Ico("llave")} Manos a la obra${b.titulo ? ": " + esc(b.titulo) : ""}</div>${b.md ? md(b.md) : ""}${b.pasos?.length ? `<ol class="pasos">${b.pasos.map((x) => `<li>${mdInline(x)}</li>`).join("")}</ol>` : ""}${b.listo ? `<p class="ej-listo"><b>Listo cuando:</b> ${mdInline(b.listo)}</p>` : ""}</div>`;
         break;
       case "prompt": {
         const lineas = String(b.texto || "").split("\n");
-        d.innerHTML = `<div class="prompt-box"><div class="pr-t" data-voz="${esc("Pedido de ejemplo para copiar" + (b.titulo ? ": " + b.titulo : ""))}">✍️ ${esc(b.titulo || "Pedido de ejemplo")}${b.herramienta ? ` <span class="chip">${esc(b.herramienta)}</span>` : ""}</div><div class="prompt-txt no-terminos">${lineas.map((x) => (x.trim() ? `<p>${esc(x)}</p>` : '<p class="vacia"></p>')).join("")}</div><div class="btn-row no-voz"><button type="button" class="btn secondary copiar">📋 Copiar pedido</button></div>${pie}</div>`;
+        d.innerHTML = `<div class="prompt-box"><div class="pr-t" data-voz="${esc("Pedido de ejemplo para copiar" + (b.titulo ? ": " + b.titulo : ""))}">${Ico("lapiz")} ${esc(b.titulo || "Pedido de ejemplo")}${b.herramienta ? ` <span class="chip">${esc(b.herramienta)}</span>` : ""}</div><div class="prompt-txt no-terminos">${lineas.map((x) => (x.trim() ? `<p>${esc(x)}</p>` : '<p class="vacia"></p>')).join("")}</div><div class="btn-row no-voz"><button type="button" class="btn secondary copiar">${Ico("copiar")} Copiar pedido</button></div>${pie}</div>`;
         d.querySelector(".copiar").addEventListener("click", (ev) => {
-          const ok = () => { ev.target.textContent = "✓ Copiado"; setTimeout(() => { ev.target.textContent = "📋 Copiar pedido"; }, 1800); };
+          const bt = ev.currentTarget;
+          const ok = () => { bt.innerHTML = Ico("check") + " Copiado"; setTimeout(() => { bt.innerHTML = Ico("copiar") + " Copiar pedido"; }, 1800); };
           if (navigator.clipboard) navigator.clipboard.writeText(b.texto || "").then(ok).catch(() => {});
         });
         break;
       }
       case "interactivo": {
-        d.innerHTML = `<div class="widget"><div class="w-t">🕹 ${esc(b.titulo || "Probalo vos")}</div>${b.ayuda ? `<div class="w-help">${mdInline(b.ayuda)}</div>` : ""}<div class="w-body"></div>${pie}</div>`;
+        d.innerHTML = `<div class="widget"><div class="w-t">${Ico("joystick")} ${esc(b.titulo || "Probalo vos")}</div>${b.ayuda ? `<div class="w-help">${mdInline(b.ayuda)}</div>` : ""}<div class="w-body"></div>${pie}</div>`;
         const fn = window.WIDGETS && window.WIDGETS[b.widget];
         if (fn) setTimeout(() => fn(d.querySelector(".w-body"), b.params || {}), 0);
         else d.querySelector(".w-body").innerHTML = '<p class="aviso">Este interactivo no está disponible.</p>';
@@ -801,7 +802,7 @@
         btn.classList.add(bien ? "bien" : "mal");
         p.querySelectorAll(".opcion")[q.correcta].classList.add("bien");
         const ex = p.querySelector(".explicacion");
-        ex.innerHTML = (bien ? "✅ ¡Bien! " : "❌ No exactamente. ") + mdInline(q.explicacion || "");
+        ex.innerHTML = (bien ? Ico("bien") + " ¡Bien! " : Ico("mal") + " No exactamente. ") + mdInline(q.explicacion || "");
         ex.classList.remove("oculto");
         respondidas++; if (bien) aciertos++;
         if (respondidas === preguntas.length) {
@@ -842,7 +843,7 @@
     app.innerHTML = `
       <h1>Novedades de IA</h1>
       <p class="lead">Lo más importante que pasó en IA en los últimos ${MESES_NOVEDADES} meses, explicado en español. Primero las fuentes que publican primero: laboratorios, papers y universidades.</p>
-      ${hayVoz() ? `<div class="btn-row" style="margin-bottom:8px">${botonVoz("voz-todas-n", "🎧 Escuchar todas las que se ven")}</div>` : ""}
+      ${hayVoz() ? `<div class="btn-row" style="margin-bottom:8px">${botonVoz("voz-todas-n", `${Ico("auriculares")} Escuchar todas las que se ven`)}</div>` : ""}
       <div class="filtros" id="filtros">${cats.map((c, i) => `<button class="${i === 0 ? "on" : ""}" data-c="${esc(c)}">${esc(c)}</button>`).join("")}</div>
       <div class="card" style="margin-bottom:16px"><div class="chart-box" style="position:relative;height:220px"><canvas id="ch-cat"></canvas></div></div>
       <div id="lista-noticias"></div>
@@ -1071,7 +1072,7 @@
         ${fila("formato", [["todos", "Todos"], ...formatos.map((f) => [f.id, f.titulo])])}
         ${fila("idioma", [["todos", "Todos los idiomas"], ["es", "Español"], ["en", "Inglés"]])}
         ${fila("nivel", [["todos", "Todos los niveles"], ["inicial", "Inicial"], ["intermedio", "Intermedio"], ["avanzado", "Avanzado"]])}
-        <div class="filtros" data-filtro="tuyas"><button type="button" data-v="tuyas">⭐ Solo las que pasaste vos</button></div>
+        <div class="filtros" data-filtro="tuyas"><button type="button" data-v="tuyas">${Ico("estrella")} Solo las que pasaste vos</button></div>
       </div>
       <div class="card no-voz" style="margin-bottom:16px"><div class="chart-box" style="position:relative;height:${60 + 24 * lista.filter((f) => f.seguidores).length}px"><canvas id="ch-fuentes"></canvas></div>
         <p class="small muted" style="margin:6px 0 0">Suscriptores o lectores según la fuente y la fecha que dice cada tarjeta. No es un ranking exacto: cada sitio mide distinto.</p></div>
@@ -1079,13 +1080,13 @@
       ${(doc.descartadas || []).length ? `<div class="card" style="margin-top:20px"><h3 style="margin-top:0">Lo que quedó afuera</h3><ul>${doc.descartadas.map((d) => `<li><b>${esc(d.nombre)}:</b> ${esc(d.motivo)}</li>`).join("")}</ul></div>` : ""}
       <p class="small muted">Revisado el ${esc(fechaLarga(doc.actualizado))}.</p>`;
     const tarjeta = (f) => `<article class="card fuente" data-id="${esc(f.id)}">
-        <div class="meta"><span class="chip">${esc(f.plataforma)}</span><span class="chip">${esc(IDIOMA[f.idioma] || f.idioma)}</span><span class="chip nivel-${esc(f.nivel)}">${esc(NIVEL[f.nivel] || f.nivel)}</span>${f.tuya ? '<span class="chip accent">⭐ La pasaste vos</span>' : ""}</div>
+        <div class="meta"><span class="chip">${esc(f.plataforma)}</span><span class="chip">${esc(IDIOMA[f.idioma] || f.idioma)}</span><span class="chip nivel-${esc(f.nivel)}">${esc(NIVEL[f.nivel] || f.nivel)}</span>${f.tuya ? `<span class="chip accent">${Ico("estrella")} La pasaste vos</span>` : ""}</div>
         <h3>${esc(f.nombre)}</h3>
         <p class="f-trata">${esc(f.trata)}</p>
         <p class="f-para"><b>Para quién:</b> ${esc(f.para_quien)}</p>
-        <p class="small muted f-dato">📊 ${esc(f.dato)}</p>
+        <p class="small muted f-dato">${Ico("barras")} ${esc(f.dato)}</p>
         ${f.aviso ? `<p class="small aviso-chico">${esc(f.aviso)}</p>` : ""}
-        <p class="no-voz" style="margin:0"><a class="btn secondary" href="${esc(safeUrl(f.url))}" target="_blank" rel="noopener noreferrer">Abrir ↗</a></p>
+        <p class="no-voz" style="margin:0"><a class="btn secondary" href="${esc(safeUrl(f.url))}" target="_blank" rel="noopener noreferrer">Abrir ${Ico("externo")}</a></p>
       </article>`;
     const pintar = () => {
       const pasa = (f) => (filtro.formato === "todos" || f.formato === filtro.formato) && (filtro.idioma === "todos" || f.idioma === filtro.idioma)
@@ -1132,10 +1133,10 @@
         </ul>
         <h3>Escuchar en vez de leer</h3>
         <p>Cada lección, novedad y concepto del diccionario tiene un botón <b>Escuchar</b>, gratis y sin instalar nada. Podés pausar, saltar de párrafo y cambiar la velocidad. Con <b>Escuchar las lecciones seguidas</b> pasa sola de una lección a la siguiente, ideal con auriculares.</p>
-        <p>Al escuchar, la página se pone en <b>pantalla completa</b> (sin menú ni cabecera) para seguir el texto resaltado. El botón ⛶ entra y sale, y en ⚙ podés apagarlo, cambiar la velocidad y elegir la voz. Lo que elegís queda guardado en tu navegador.</p>
+        <p>Al escuchar, la página se pone en <b>pantalla completa</b> (sin menú ni cabecera) para seguir el texto resaltado. El botón ${Ico("expandir")} entra y sale, y en ${Ico("ajustes")} podés apagarlo, cambiar la velocidad y elegir la voz. Lo que elegís queda guardado en tu navegador.</p>
         <ul>
           <li><b>Las lecciones y novedades tienen audio grabado</b> con una voz libre en español (Piper). Ese audio <b>sigue sonando con la pantalla bloqueada</b>, con el celular en el bolsillo o con otra app abierta, y se maneja desde la pantalla bloqueada o los auriculares. El audio de lo nuevo se graba solo unos minutos después de cada actualización.</li>
-          <li>También podés elegir una <b>voz de tu dispositivo</b> en lugar de la grabada; lo que todavía no tiene audio grabado y los conceptos del diccionario se leen siempre con esa voz. <b>En iPhone y iPad esa voz se corta si se bloquea la pantalla o cambiás de app</b>; si se corta, tocá ▶ para seguir donde quedó. En iPhone se suman voces en Ajustes › Accesibilidad › Contenido leído › Voces › Español.</li>
+          <li>También podés elegir una <b>voz de tu dispositivo</b> en lugar de la grabada; lo que todavía no tiene audio grabado y los conceptos del diccionario se leen siempre con esa voz. <b>En iPhone y iPad esa voz se corta si se bloquea la pantalla o cambiás de app</b>; si se corta, tocá ${Ico("play")} para seguir donde quedó. En iPhone se suman voces en Ajustes › Accesibilidad › Contenido leído › Voces › Español.</li>
           <li>Los diagramas, gráficos e interactivos no se leen: se nombran para que sepas que están en pantalla.</li>
         </ul>
         <h3>Tu progreso</h3>

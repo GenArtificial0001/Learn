@@ -434,15 +434,15 @@
       <div class="rp-fila">
         <div class="rp-info"><b class="rp-titulo">Escuchando</b><span class="rp-estado small muted"></span></div>
         <div class="rp-botones">
-          <button type="button" class="rp-btn rp-prev" aria-label="Párrafo anterior" title="Párrafo anterior">⏮</button>
-          <button type="button" class="rp-btn rp-play" aria-label="Pausar" title="Pausar / seguir">⏸</button>
-          <button type="button" class="rp-btn rp-next" aria-label="Párrafo siguiente" title="Párrafo siguiente">⏭</button>
-          <button type="button" class="rp-btn rp-chico rp-lectura" aria-label="Pantalla completa" aria-pressed="false" title="Pantalla completa para seguir el texto">⛶</button>
-          <button type="button" class="rp-btn rp-chico rp-cfg" aria-label="Velocidad, voz y opciones" aria-expanded="false" title="Velocidad, voz y opciones">⚙</button>
-          <button type="button" class="rp-btn rp-stop" aria-label="Detener y cerrar" title="Detener">✕</button>
+          <button type="button" class="rp-btn rp-prev" aria-label="Párrafo anterior" title="Párrafo anterior">${Ico("anterior")}</button>
+          <button type="button" class="rp-btn rp-play" aria-label="Pausar" title="Pausar / seguir">${Ico("pausa")}</button>
+          <button type="button" class="rp-btn rp-next" aria-label="Párrafo siguiente" title="Párrafo siguiente">${Ico("siguiente")}</button>
+          <button type="button" class="rp-btn rp-chico rp-lectura" aria-label="Pantalla completa" aria-pressed="false" title="Pantalla completa para seguir el texto">${Ico("expandir")}</button>
+          <button type="button" class="rp-btn rp-chico rp-cfg" aria-label="Velocidad, voz y opciones" aria-expanded="false" title="Velocidad, voz y opciones">${Ico("ajustes")}</button>
+          <button type="button" class="rp-btn rp-stop" aria-label="Detener y cerrar" title="Detener">${Ico("cerrar")}</button>
         </div>
       </div>
-      <div class="rp-fila rp-ir-fila"><button type="button" class="rp-ir" hidden>📍 Ir al punto de audio</button></div>
+      <div class="rp-fila rp-ir-fila"><button type="button" class="rp-ir" hidden>${Ico("pin")} Ir al punto de audio</button></div>
       <div class="rp-fila rp-ajustes small">
         <label>Velocidad <select class="rp-vel">${[0.75, 0.9, 1, 1.15, 1.3, 1.5, 1.75, 2].map((v) => `<option value="${v}">${String(v).replace(".", ",")}×</option>`).join("")}</select></label>
         <label class="rp-voz-l">Voz <select class="rp-voz"></select></label>
@@ -578,7 +578,7 @@
     if (!barra) return;
     barra.querySelector(".rp-titulo").textContent = info.titulo ? info.titulo : "Escuchando";
     const pl = barra.querySelector(".rp-play");
-    pl.textContent = sonando ? "⏸" : "▶";
+    pl.innerHTML = Ico(sonando ? "pausa" : "play");
     pl.setAttribute("aria-label", sonando ? "Pausar" : "Seguir");
     barra.querySelector(".rp-ir").hidden = !(destinoAudio() || elementoActual());
     if (modo === "audio") {

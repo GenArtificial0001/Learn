@@ -5,6 +5,7 @@
 (function () {
   "use strict";
   const W = (window.WIDGETS = window.WIDGETS || {});
+  const I = (n, c) => (window.Ico ? window.Ico(n, c) : ""); // íconos lineales (iconos.js)
   const h = (tag, attrs = {}, html = "") => { const e = document.createElement(tag); Object.entries(attrs).forEach(([k, v]) => e.setAttribute(k, v)); e.innerHTML = html; return e; };
 
   /* ---------------- 1. Mundo de la aspiradora: el ciclo percepción → decisión → acción ---------------- */
@@ -25,7 +26,7 @@
       </div>
       <div class="btn-row" style="margin-top:12px;justify-content:center">
         <button class="btn paso">Dar un paso</button>
-        <button class="btn secondary auto">▶ Automático</button>
+        <button class="btn secondary auto">${I("play")} Automático</button>
         <button class="btn secondary ensuciar">Ensuciar al azar</button>
         <button class="btn secondary reset">Reiniciar</button>
       </div>
@@ -37,7 +38,8 @@
     function pintar() {
       ["A", "B"].forEach((x) => {
         const c = el.querySelector(`.hab[data-h="${x}"] .cont`);
-        c.textContent = (estado.sucio[x] ? "🟫" : "✨") + (estado.pos === x ? "🤖" : "");
+        c.innerHTML = I(estado.sucio[x] ? "polvo" : "brillo", estado.sucio[x] ? "sucio" : "limpio") + (estado.pos === x ? I("robot", "robot") : "");
+        c.setAttribute("aria-label", (estado.sucio[x] ? "sucia" : "limpia") + (estado.pos === x ? ", con la aspiradora" : ""));
         el.querySelector(`.hab[data-h="${x}"]`).style.borderColor = estado.pos === x ? "var(--accent)" : "var(--border)";
       });
       el.querySelector(".i-pasos").textContent = estado.pasos;
@@ -62,9 +64,10 @@
     let timer = null;
     el.querySelector(".paso").onclick = paso;
     el.querySelector(".auto").onclick = (e) => {
-      if (timer) { clearInterval(timer); timer = null; e.target.textContent = "▶ Automático"; return; }
+      const bt = e.currentTarget;
+      if (timer) { clearInterval(timer); timer = null; bt.innerHTML = I("play") + " Automático"; return; }
       timer = setInterval(() => { if (!document.body.contains(el)) { clearInterval(timer); return; } paso(); }, 700);
-      e.target.textContent = "⏸ Pausar";
+      bt.innerHTML = I("pausa") + " Pausar";
     };
     el.querySelector(".ensuciar").onclick = () => { const x = Math.random() < .5 ? "A" : "B"; estado.sucio[x] = true; log.textContent = `(se ensució la habitación ${x})\n` + log.textContent; pintar(); };
     el.querySelector(".reset").onclick = () => { Object.assign(estado, { pos: "A", sucio: { A: true, B: true }, pasos: 0, puntos: 0 }); log.textContent = ""; pintar(); };
@@ -264,7 +267,7 @@
       <canvas class="lienzo" width="560" height="300" style="width:100%;max-width:560px;height:auto;display:block;margin:0 auto;border:1px solid var(--border);border-radius:10px;background:var(--surface)"></canvas>
       <label>Parámetro <i>w</i> (pendiente): <b class="vw"></b><input type="range" class="w" min="-1" max="4" step="0.05"></label>
       <label>Parámetro <i>b</i> (corte): <b class="vb"></b><input type="range" class="b" min="-5" max="10" step="0.05"></label>
-      <div class="btn-row" style="margin-top:8px"><button class="btn entrenar">▶ Entrenar</button><button class="btn secondary azar">Parámetros al azar</button></div>
+      <div class="btn-row" style="margin-top:8px"><button class="btn entrenar">${I("play")} Entrenar</button><button class="btn secondary azar">Parámetros al azar</button></div>
       <div class="w-info">Modelo: <b class="formula-w"></b> · Error promedio: <b class="err"></b> <span class="estado-err"></span></div>`;
     const cv = el.querySelector("canvas"), ctx = cv.getContext("2d");
     const sw = el.querySelector(".w"), sb = el.querySelector(".b");
@@ -298,13 +301,13 @@
       dibujar();
     }
     let timer = null;
-    const parar = () => { if (timer) { clearInterval(timer); timer = null; el.querySelector(".entrenar").textContent = "▶ Entrenar"; } };
+    const parar = () => { if (timer) { clearInterval(timer); timer = null; el.querySelector(".entrenar").innerHTML = I("play") + " Entrenar"; } };
     sw.oninput = () => { parar(); w = Number(sw.value); upd(); };
     sb.oninput = () => { parar(); b = Number(sb.value); upd(); };
     el.querySelector(".azar").onclick = () => { parar(); w = Math.round((Math.random() * 5 - 1) * 20) / 20; b = Math.round((Math.random() * 15 - 5) * 20) / 20; upd(); };
     el.querySelector(".entrenar").onclick = (ev) => {
       if (timer) { parar(); return; }
-      ev.target.textContent = "⏸ Pausar";
+      ev.currentTarget.innerHTML = I("pausa") + " Pausar";
       let pasos = 0;
       timer = setInterval(() => {
         if (!document.body.contains(el)) { parar(); return; }

@@ -10,6 +10,12 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.15.0] - 2026-12-15
+
+### Cambiado
+- **Íconos lineales en rojo brillante**: los dibujitos de colores (emojis) del menú, los botones de Escuchar, el reproductor, los recuadros de las lecciones, Aprendé a usar, Fuentes y los interactivos son ahora íconos de contorno en rojo neón, con un brillo suave. Sobre los botones rojos el ícono va en blanco para que se vea. El ícono de la pestaña del navegador también es lineal y rojo.
+- Los íconos no cambian lo que se lee en voz alta, así que el audio grabado sigue igual.
+
 ## [1.14.0] - 2026-12-15
 
 ### Cambiado

@@ -183,7 +183,7 @@ El avance personal (lecciones estudiadas y cuestionarios) lo guarda la web en el
 
 La web muestra su versión en el pie y en la página **Cambios**, que salen de `CHANGELOG.md`. **Cada corrida sube la versión**, aunque no haya agregado nada más que el registro.
 
-1. Mirá la primera versión de `CHANGELOG.md` (la de arriba de todo, por ejemplo `## [1.14.0] - …`).
+1. Mirá la primera versión de `CHANGELOG.md` (la de arriba de todo, por ejemplo `## [1.15.0] - …`).
 2. Una actualización de contenido (novedades, una lección, términos) sube el **último** número: `1.10.0` → `1.10.1` → `1.10.2`. Una sección o función nueva sube el del **medio** y vuelve el último a 0 (`1.10.2` → `1.11.0`). El **primero** solo cambia con un rediseño grande.
 3. Agregá la entrada nueva **arriba de todas las versiones** (debajo de la explicación), con la fecha de hoy en Argentina y lo que cambió, por ejemplo:
 
@@ -246,7 +246,7 @@ La página `#/fuentes` lista canales, podcasts, newsletters, repositorios y comu
 
 ## Sección práctica "Aprendé a usar" (la rutina no la toca)
 
-La sección `#/practica` enseña a usar herramientas (Claude, ChatGPT, Gemini, Codex, Antigravity, Meta AI, n8n, APIs y desarrollo con agentes). Su programa está en `data/practica.json` (`niveles` y `rutas`, cada ruta con sus `lecciones` `P-001`…`P-066`). **La rutina de las 6, 12 y 17 hs no escribe ni cambia lecciones prácticas**: se escriben en una tarea aparte, porque cada paso hay que compararlo con la documentación oficial del día.
+La sección `#/practica` enseña a usar herramientas (Claude, ChatGPT, Gemini, Codex, Antigravity, Meta AI, n8n, APIs y desarrollo con agentes). Su programa está en `data/practica.json` (`niveles` y `rutas`, cada ruta con sus `lecciones` `P-001`…`P-066`). El ícono de cada ruta se dibuja con el mapa `RUTA` de `assets/js/iconos.js` (íconos lineales en rojo); el campo `icono` del JSON ya no se muestra, y una ruta nueva sin ícono propio usa uno genérico. En la web no se usan emojis como íconos: para uno nuevo, sumarlo en `assets/js/iconos.js` y usarlo con `Ico("nombre")`. **La rutina de las 6, 12 y 17 hs no escribe ni cambia lecciones prácticas**: se escriben en una tarea aparte, porque cada paso hay que compararlo con la documentación oficial del día.
 
 Para quien escriba una lección práctica:
 

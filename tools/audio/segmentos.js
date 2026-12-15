@@ -33,7 +33,7 @@ w.HTMLElement.prototype.scrollIntoView = function () {};
 const nada = new Proxy(function () {}, { get: () => nada, apply: () => nada, set: () => true });
 w.HTMLCanvasElement.prototype.getContext = () => nada;
 w.Audio = undefined; // sin audio: solo interesa el texto
-for (const f of ["widgets.js", "voz.js", "app.js"]) w.eval(fs.readFileSync(path.join(RAIZ, "assets/js", f), "utf8"));
+for (const f of ["iconos.js", "widgets.js", "voz.js", "app.js"]) w.eval(fs.readFileSync(path.join(RAIZ, "assets/js", f), "utf8"));
 
 const espera = (ms) => new Promise((r) => setTimeout(r, ms));
 async function ir(hash, listo) {
