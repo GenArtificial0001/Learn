@@ -183,7 +183,7 @@ El avance personal (lecciones estudiadas y cuestionarios) lo guarda la web en el
 
 La web muestra su versión en el pie y en la página **Cambios**, que salen de `CHANGELOG.md`. **Cada corrida sube la versión**, aunque no haya agregado nada más que el registro.
 
-1. Mirá la primera versión de `CHANGELOG.md` (la de arriba de todo, por ejemplo `## [1.13.0] - …`).
+1. Mirá la primera versión de `CHANGELOG.md` (la de arriba de todo, por ejemplo `## [1.14.0] - …`).
 2. Una actualización de contenido (novedades, una lección, términos) sube el **último** número: `1.10.0` → `1.10.1` → `1.10.2`. Una sección o función nueva sube el del **medio** y vuelve el último a 0 (`1.10.2` → `1.11.0`). El **primero** solo cambia con un rediseño grande.
 3. Agregá la entrada nueva **arriba de todas las versiones** (debajo de la explicación), con la fecha de hoy en Argentina y lo que cambió, por ejemplo:
 

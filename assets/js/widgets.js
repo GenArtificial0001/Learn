@@ -280,12 +280,12 @@
       ctx.fillStyle = col("--muted", "#888"); ctx.font = "12px system-ui, sans-serif";
       ctx.fillText("x", W0 - m + 6, Y(0) + 4); ctx.fillText("y", X(0) - 4, m / 2 - 2);
       // errores: una línea desde cada punto hasta la recta
-      ctx.strokeStyle = col("--danger", "#e03131"); ctx.setLineDash([3, 3]);
+      ctx.strokeStyle = col("--danger", "#ff4d4d"); ctx.setLineDash([3, 3]);
       pts.forEach(([x, y]) => { ctx.beginPath(); ctx.moveTo(X(x), Y(y)); ctx.lineTo(X(x), Y(w * x + b)); ctx.stroke(); });
       ctx.setLineDash([]);
-      ctx.strokeStyle = col("--accent", "#3b5bdb"); ctx.lineWidth = 3;
+      ctx.strokeStyle = col("--accent", "#ff2d55"); ctx.lineWidth = 3;
       ctx.beginPath(); ctx.moveTo(X(0), Y(b)); ctx.lineTo(X(10), Y(w * 10 + b)); ctx.stroke();
-      ctx.fillStyle = col("--accent-2", "#0ca678");
+      ctx.fillStyle = col("--accent-2", "#ff7a45");
       pts.forEach(([x, y]) => { ctx.beginPath(); ctx.arc(X(x), Y(y), 5, 0, 2 * Math.PI); ctx.fill(); });
     }
     function upd() {
@@ -366,7 +366,7 @@
       const cs = getComputedStyle(document.documentElement);
       chart = new Chart(el.querySelector("canvas"), {
         type: "bar",
-        data: { labels: modelos.map((x) => x.nombre), datasets: [{ label: "Costo por mes (US$) con estos números", data: datos, backgroundColor: cs.getPropertyValue("--accent").trim() || "#3b5bdb" }] },
+        data: { labels: modelos.map((x) => x.nombre), datasets: [{ label: "Costo por mes (US$) con estos números", data: datos, backgroundColor: cs.getPropertyValue("--accent").trim() || "#ff2d55" }] },
         options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: "bottom" } }, scales: { y: { beginAtZero: true } } },
       });
     }

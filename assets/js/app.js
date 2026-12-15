@@ -53,7 +53,7 @@
       surface2: cs.getPropertyValue("--surface-2").trim(),
     };
   }
-  const PALETA = ["#3b5bdb", "#0ca678", "#f08c00", "#e03131", "#7048e8", "#1098ad", "#d6336c", "#5c940d"];
+  const PALETA = ["#ff2d55", "#00d4ff", "#ffb020", "#b388ff", "#3ddc97", "#ff7ab6", "#5c9dff", "#c6ff00"]; // se ven bien sobre fondo negro
 
   function nuevoChart(canvas, config, destino = charts) {
     if (!window.Chart) { canvas.parentElement.innerHTML = '<p class="aviso">No se pudo cargar la librería de gráficos.</p>'; return; }
@@ -464,8 +464,8 @@
     nuevoChart(document.getElementById("ch-inicio"), {
       type: "bar",
       data: { labels: porBloque.map((b) => b.t), datasets: [
-        { label: "Publicadas", data: porBloque.map((b) => b.pub), color: "#0ca678" },
-        { label: "Por publicar", data: porBloque.map((b) => b.total - b.pub), color: "#adb5bd" }] },
+        { label: "Publicadas", data: porBloque.map((b) => b.pub), color: "#ff2d55" },
+        { label: "Por publicar", data: porBloque.map((b) => b.total - b.pub), color: "#3a3f4d" }] },
       options: { indexAxis: "y", scales: { x: { stacked: true }, y: { stacked: true } }, plugins: { legend: { position: "bottom" } } },
     });
     pieActualizacion(progreso);
@@ -608,10 +608,10 @@
         </details>`;
       }).join("")}
       </div>`;
-    const colN = { inicial: "#0ca678", intermedio: "#3b5bdb", avanzado: "#e8590c" };
+    const colN = { inicial: "#3ddc97", intermedio: "#5c9dff", avanzado: "#ff8a3d" };
     nuevoChart(document.getElementById("ch-practica"), {
       type: "bar",
-      data: { labels: rutas.map((r) => r.titulo.split(":")[0]), datasets: niveles.map((n) => ({ label: n.nombre, data: rutas.map((r) => r.lecciones.filter((l) => l.nivel === n.id).length), color: colN[n.id] || "#adb5bd" })) },
+      data: { labels: rutas.map((r) => r.titulo.split(":")[0]), datasets: niveles.map((n) => ({ label: n.nombre, data: rutas.map((r) => r.lecciones.filter((l) => l.nivel === n.id).length), color: colN[n.id] || "#3a3f4d" })) },
       options: { indexAxis: "y", maintainAspectRatio: false, scales: { x: { stacked: true, ticks: { precision: 0 } }, y: { stacked: true } }, plugins: { legend: { position: "bottom" } } },
     });
     const buscar = document.getElementById("buscar-p"), fNivel = document.getElementById("filtro-nivel"), fEst = document.getElementById("filtro-estado");
@@ -780,7 +780,7 @@
   function renderMermaid(root) {
     if (!window.mermaid) { root.querySelectorAll(".mermaid").forEach((m) => m.classList.add("aviso")); return; }
     if (!mermaidListo) {
-      const oscuro = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+      const oscuro = true; // la web es siempre oscura
       mermaid.initialize({ startOnLoad: false, theme: oscuro ? "dark" : "default", securityLevel: "strict", fontFamily: "system-ui, sans-serif" });
       mermaidListo = true;
     }
@@ -938,16 +938,16 @@
     });
     nuevoChart(document.getElementById("ch-yo"), {
       type: "doughnut",
-      data: { labels: ["Estudiadas", "Publicadas sin estudiar", "Por publicar"], datasets: [{ data: [nEst, pub.length - nEst, Math.max(0, total - pub.filter((l) => l.tipo === "temario").length)], backgroundColor: ["#0ca678", "#3b5bdb", "#ced4da"] }] },
+      data: { labels: ["Estudiadas", "Publicadas sin estudiar", "Por publicar"], datasets: [{ data: [nEst, pub.length - nEst, Math.max(0, total - pub.filter((l) => l.tipo === "temario").length)], backgroundColor: ["#ff2d55", "#5c9dff", "#3a3f4d"] }] },
       options: { plugins: { legend: { position: "bottom" } }, cutout: "62%" },
     });
     const A = temario.bloques.find((b) => b.id === "A");
     nuevoChart(document.getElementById("ch-mod"), {
       type: "bar",
       data: { labels: A.modulos.map((m) => m.titulo), datasets: [
-        { label: "Estudiadas", data: A.modulos.map((m) => m.lecciones.filter((l) => est[l.id] && pub.some((p) => p.id === l.id)).length), color: "#0ca678" },
-        { label: "Publicadas", data: A.modulos.map((m) => m.lecciones.filter((l) => pub.some((p) => p.id === l.id)).length), color: "#3b5bdb" },
-        { label: "Total", data: A.modulos.map((m) => m.lecciones.length), color: "#ced4da" }] },
+        { label: "Estudiadas", data: A.modulos.map((m) => m.lecciones.filter((l) => est[l.id] && pub.some((p) => p.id === l.id)).length), color: "#ff2d55" },
+        { label: "Publicadas", data: A.modulos.map((m) => m.lecciones.filter((l) => pub.some((p) => p.id === l.id)).length), color: "#5c9dff" },
+        { label: "Total", data: A.modulos.map((m) => m.lecciones.length), color: "#3a3f4d" }] },
       options: { plugins: { legend: { position: "bottom" } }, scales: { y: { beginAtZero: true, ticks: { precision: 0 } } } },
     });
     document.getElementById("reset").addEventListener("click", () => {

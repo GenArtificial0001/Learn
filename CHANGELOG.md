@@ -10,6 +10,12 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.14.0] - 2026-12-15
+
+### Cambiado
+- **Estilo oscuro tecnológico, negro con rojo neón**: fondo casi negro, rojo neón brillante en el menú, los botones, la barra del curso, el reproductor y el párrafo que se está escuchando, con un brillo suave. El texto es gris muy claro y los botones usan un rojo más profundo para que las letras blancas se lean bien en el iPhone.
+- Los gráficos y diagramas usan colores que se ven bien sobre fondo negro.
+
 ## [1.13.0] - 2026-12-15
 
 ### Agregado
