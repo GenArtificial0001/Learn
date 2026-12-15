@@ -224,7 +224,7 @@
     return dicc;
   }
 
-  const NO_MARCAR = "a, button, code, pre, kbd, h1, input, select, textarea, label, script, style, svg, canvas, .mermaid, .katex, .formula, .widget, .termino, .chart-box, .no-terminos";
+  const NO_MARCAR = "a, button, code, pre, kbd, h1, input, select, textarea, label, script, style, svg, canvas, .mermaid, .katex, .formula, .widget, .termino, .chart-box, .no-terminos, .editor";
 
   // Convierte en botones los términos del diccionario dentro de cada contenedor.
   // Marca solo la primera aparición de cada término por contenedor, para no llenar el texto de subrayados.
