@@ -10,6 +10,12 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.19.1] - 2026-12-15
+
+### Cambiado
+- **Temario más completo, tanda 1:** las lecciones L-001 a L-054 (agentes, búsqueda, lógica, probabilidad, aprendizaje automático, redes neuronales y modelos de lenguaje) ahora tienen el doble de contenido. Cada una suma un ejemplo resuelto a mano, código que corre con su salida, errores comunes, costo y límites, historia verificada, casos reales publicados y un ejercicio con solución. Algunas suman sesiones animadas.
+- 11 conceptos nuevos en el diccionario.
+
 ## [1.19.0] - 2026-12-15
 
 ### Cambiado
