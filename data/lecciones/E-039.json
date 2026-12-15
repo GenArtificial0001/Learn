@@ -1,0 +1,470 @@
+{
+  "id": "E-039",
+  "titulo": "El harness: el programa que convierte un modelo en agente",
+  "subtitulo": "El modelo propone el próximo paso; el harness arma lo que ve, ejecuta lo que pide si las reglas lo permiten, cuenta los tokens y decide cuándo parar.",
+  "modulo": "M5 · Agentes y orquestación",
+  "minutos": 15,
+  "nivel": "intermedio",
+  "objetivos": [
+    "Explicar qué hace un **harness** y separar sus piezas: bucle, registro de herramientas, armado del contexto, administración de tokens, restricciones, estado y trazas.",
+    "Rastrear qué entra en la ventana de contexto en Claude Code y en Codex, cuánto pesa cada parte y qué sobrevive a la compactación.",
+    "Configurar restricciones en capas con hooks, reglas allow, ask y deny, modos de permisos y sandbox, sabiendo en qué orden se evalúan.",
+    "Construir y extender un mini harness en Python con permisos, contador de tokens y compactación.",
+    "Juzgar con datos publicados cuánto cambia el rendimiento de un mismo modelo según el harness."
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Agente = modelo + harness",
+      "md": "Un modelo de lenguaje, solo, no hace nada en el mundo: recibe texto y devuelve texto. Para que lea un archivo, corra las pruebas o abra un *pull request* hace falta un programa que lo rodee. Ese programa es el **harness** (en castellano, **arnés**: como el del obrero en el andamio, no hace el trabajo, pero decide hasta dónde se puede mover). La documentación de Claude Code lo dice sin vueltas: Claude Code es la capa que rodea al modelo, le da las herramientas y administra el contexto que el modelo ve, y a esa capa se la llama *agentic harness*. OpenAI usa la misma palabra para Codex: el harness es el que pone el bucle del agente y la lógica de ejecución debajo de todas sus versiones.\n\nDe ahí la fórmula **agente = modelo + harness**. El modelo decide el próximo paso; el harness hace todo lo demás: arma lo que el modelo lee, publica qué herramientas existen, ejecuta las que el modelo pide si las reglas lo permiten, cuenta los tokens, guarda el estado y decide cuándo parar.\n\nEl corazón es el **bucle del agente** que viste en E-007 y E-018. En el Claude Agent SDK, un **turno** es una vuelta completa: el modelo responde y, si pidió herramientas, el SDK las ejecuta y le devuelve los resultados sin pasar por tu código. El bucle termina cuando el modelo contesta sin pedir ninguna herramienta. En el ejemplo de la documentación, \"arreglá los tests de auth.ts\" lleva cuatro turnos: correr los tests, leer dos archivos, editar y volver a correr, y la respuesta final. Codex describe lo mismo, y el *Runner* del OpenAI Agents SDK clasifica cada salida del modelo en tres casos: respuesta final, traspaso a otro agente (*handoff*, E-022) o llamadas a herramientas.\n\nParar es una decisión del harness. El Agent SDK ofrece `max_turns` y `max_budget_usd`, los dos sin límite por defecto, y termina con un resultado `error_max_turns` o `error_max_budget_usd`; el SDK de OpenAI lanza `MaxTurnsExceeded`. Un detalle fino: el presupuesto se controla cuando llega cada respuesta, así que el gasto puede pasarse del tope en lo que cueste esa última respuesta. Dejá margen."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Las piezas de un harness alrededor del modelo",
+      "mermaid": "flowchart LR\n  U[\"Persona o programa\"]\n  subgraph H[\"Harness\"]\n    C[\"Armado del contexto\"]\n    R[\"Registro de herramientas\"]\n    P[\"Hooks, reglas y modo de permisos\"]\n    S[\"Sandbox y ejecución\"]\n    T[\"Contador de tokens y compactación\"]\n    M[\"Memoria y estado\"]\n    L[\"Trazas y transcripción\"]\n  end\n  U --> C\n  R --> C\n  M --> C\n  C --> LLM[\"Modelo\"]\n  LLM -->|pide herramienta| P\n  P -->|permitido| S\n  P -->|rechazado| T\n  S --> T\n  T --> C\n  LLM -->|respuesta sin herramientas| U\n  S --> L",
+      "pie": "El modelo solo ve lo que sale de Armado del contexto. Todo lo demás pasa afuera, en código común y corriente."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Las mismas piezas en tres harnesses reales",
+      "columnas": [
+        "Pieza",
+        "Claude Code y Claude Agent SDK",
+        "Codex",
+        "OpenAI Agents SDK"
+      ],
+      "filas": [
+        [
+          "Bucle y corte",
+          "Turnos; `max_turns` y `max_budget_usd`",
+          "Repite hasta que el modelo no pide herramientas",
+          "`Runner.run`; `max_turns` y `MaxTurnsExceeded`"
+        ],
+        [
+          "Herramientas",
+          "Read, Edit, Write, Glob, Grep, Bash, WebFetch, Agent, Skill y servidores MCP",
+          "`shell`, `update_plan`, búsqueda web y herramientas MCP",
+          "Funciones tuyas y traspasos entre agentes"
+        ],
+        [
+          "Instrucciones del proyecto",
+          "CLAUDE.md (o AGENTS.md) en cada pedido; skills que se cargan por partes",
+          "AGENTS.md desde la carpeta de Codex y desde la raíz de git hasta la carpeta actual, hasta 32 KiB",
+          "Las instrucciones de cada agente"
+        ],
+        [
+          "Restricciones",
+          "Hooks, reglas allow, ask y deny, modos de permisos, sandbox de Bash",
+          "Modos de sandbox y políticas de aprobación",
+          "Guardrails de entrada y de salida"
+        ],
+        [
+          "Contexto largo",
+          "Compactación automática, `/compact`, subagentes con ventana propia",
+          "Endpoint de compactación cuando se pasa `auto_compact_limit`",
+          "Sesiones que guardan y recuperan el historial"
+        ],
+        [
+          "Estado y registro",
+          "Transcripción JSONL por sesión; reanudar y bifurcar",
+          "Pedidos sin estado: reenvía el historial completo",
+          "Trazas configurables con `RunConfig`"
+        ]
+      ],
+      "pie": "Según la documentación oficial de cada producto, consultada el 15 de diciembre de 2026. Los nombres de opciones cambian seguido: verificalos antes de usarlos."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Armar el contexto: qué lee el modelo en cada pedido",
+      "md": "El modelo no recuerda nada entre pedidos. En cada turno el harness le vuelve a mandar todo: instrucciones, herramientas e historial. Por eso armar ese paquete es la tarea más delicada del harness, y es lo que estudiaste como *context engineering* en E-010.\n\nEl artículo de OpenAI \"Unrolling the Codex agent loop\" (enero de 2026) muestra el armado pieza por pieza. Codex manda tres campos a la API de Responses: `instructions` (las instrucciones base del modelo o un archivo propio), `tools` (su herramienta `shell`, `update_plan`, la búsqueda web y las herramientas MCP que configuraste) e `input`. Antes de tu mensaje, en `input`, agrega en orden: un mensaje que describe el sandbox (y vale solo para `shell`: cada servidor MCP tiene que cuidarse solo), las instrucciones de desarrollador de tu configuración, el contenido de los archivos **AGENTS.md** (primero el de tu carpeta de Codex, después desde la raíz del repositorio hasta la carpeta actual, con un límite de 32 KiB por defecto, y lo más específico al final), los metadatos de las skills y un bloque con la carpeta de trabajo y la terminal.\n\nClaude Code hace algo parecido. Antes de que escribas, carga su prompt de sistema, tus **CLAUDE.md** personal y del proyecto, las primeras 200 líneas o 25 KB de su memoria automática, los nombres de las herramientas MCP (los esquemas completos se cargan recién cuando hacen falta) y la descripción de cada skill. El cuerpo de una skill entra solo cuando se usa: es la **carga progresiva**. Los hooks, en cambio, corren afuera y no gastan contexto, salvo que devuelvan texto.\n\nUn caso real muestra el error típico. El equipo de OpenAI que construyó un producto entero con Codex (lo vemos más abajo) probó primero un AGENTS.md gigante y falló: ocupaba contexto, quedaba viejo y nadie podía verificarlo. Lo dejaron en unas 100 líneas que funcionan como índice de una carpeta `docs/` con diseños, planes y especificaciones. Su conclusión: lo que no está en el repositorio, para el agente no existe."
+    },
+    {
+      "tipo": "sesion",
+      "titulo": "Qué carga el harness antes y durante una tarea",
+      "herramienta": "Claude Code",
+      "ventana": 200000,
+      "pasos": [
+        {
+          "rol": "sistema",
+          "texto": "Carga el prompt de sistema del harness: cómo usar cada herramienta, reglas de seguridad y de git.",
+          "tokens": 4200
+        },
+        {
+          "rol": "sistema",
+          "texto": "Agrega datos del entorno (carpeta, sistema, rama) y la memoria automática MEMORY.md.",
+          "tokens": 960
+        },
+        {
+          "rol": "sistema",
+          "texto": "Agrega el CLAUDE.md personal y el CLAUDE.md del proyecto.",
+          "tokens": 2120,
+          "nota": "Se reenvían en cada pedido, pero quedan en caché porque no cambian."
+        },
+        {
+          "rol": "sistema",
+          "texto": "Agrega solo los nombres de las herramientas MCP y la descripción de cada skill.",
+          "tokens": 570,
+          "nota": "Carga progresiva: esquemas y cuerpos completos esperan a que hagan falta."
+        },
+        {
+          "rol": "usuario",
+          "texto": "Arreglá el bug del refresh token en la API de login.",
+          "tokens": 45
+        },
+        {
+          "rol": "ia",
+          "texto": "Primero leo el módulo de autenticación."
+        },
+        {
+          "rol": "herramienta",
+          "nombre": "Read",
+          "texto": "src/api/auth.ts"
+        },
+        {
+          "rol": "resultado",
+          "texto": "El archivo completo entra al contexto.",
+          "tokens": 2400
+        },
+        {
+          "rol": "sistema",
+          "texto": "Como se leyó un archivo de src/api, se carga sola la regla api-conventions.md.",
+          "tokens": 380
+        },
+        {
+          "rol": "herramienta",
+          "nombre": "Bash",
+          "texto": "npm test"
+        },
+        {
+          "rol": "resultado",
+          "texto": "Salida de las pruebas después de editar: todas pasan.",
+          "tokens": 1200
+        },
+        {
+          "rol": "usuario",
+          "texto": "¿Dónde más se usa refreshToken en el repo?",
+          "tokens": 40
+        },
+        {
+          "rol": "ia",
+          "texto": "Lo investigo con un subagente para no llenar esta ventana.",
+          "tokens": 80
+        },
+        {
+          "rol": "resultado",
+          "texto": "El subagente devuelve un resumen con los archivos y las líneas.",
+          "tokens": 420,
+          "nota": "Para encontrarlo, el subagente gastó unos 9.890 tokens en su propia ventana; acá entran 420."
+        }
+      ],
+      "pie": "Valores tomados del ejemplo \"Explore the context window\" de la documentación de Claude Code (algunos pasos agrupados); la propia documentación aclara que son ilustrativos y que /context muestra los números reales de tu sesión. Antes de escribir nada ya hay unos 7.850 tokens en uso."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Administrar tokens: el harness lleva la cuenta",
+      "md": "Como cada turno reenvía el historial completo, el texto que se manda crece rápido. El artículo de Codex lo admite: el bucle es cuadrático en el JSON enviado. Lo que lo salva es la **caché de prompts** (E-031): si el pedido nuevo empieza exactamente igual que el anterior, el costo de procesar ese comienzo baja mucho. Por eso Codex nunca edita mensajes viejos: si en mitad de la charla cambiás el modo de sandbox, el de aprobación o la carpeta, agrega un mensaje nuevo al final. Cambiar herramientas o modelo a mitad de camino rompe la caché, y hasta un servidor MCP que listaba sus herramientas en distinto orden provocó fallas de caché.\n\nCuando la ventana se acerca al límite, entra la **compactación**: el harness resume la parte vieja del historial y sigue. En el Agent SDK eso emite un mensaje `compact_boundary`, se puede interceptar con el hook `PreCompact` y se pide a mano con `/compact`. Lo que conviene saber: una instrucción que diste al principio puede perderse en el resumen. Las reglas permanentes van en CLAUDE.md, que se vuelve a cargar del disco después de compactar, junto con hasta cinco de los archivos modificados más recientemente y los cuerpos de las skills usadas (recortados si son largos, por eso lo importante va arriba del SKILL.md). Codex usa un endpoint de la API que devuelve una versión reducida del historial cuando se pasa `auto_compact_limit`.\n\nOtras dos palancas: los **subagentes** trabajan en su propia ventana y devuelven solo un resumen, y las **notas fuera de la ventana** sobreviven a cualquier cosa. En \"Effective harnesses for long-running agents\" (noviembre de 2025), Anthropic armó un agente inicializador que deja un script `init.sh`, un archivo `claude-progress.txt`, una lista de más de 200 funciones en JSON, todas marcadas como fallidas, y un primer commit. Cada sesión siguiente lee esas notas y el historial de git, elige una sola función, la prueba de punta a punta y deja todo commiteado. Eligieron JSON porque el modelo tiende menos a reescribirlo de forma indebida que un Markdown. Su frase clave: la compactación sola no alcanza.\n\nEn marzo de 2026 Anthropic agregó un matiz: con Sonnet 4.5 hacían falta reinicios completos de contexto con un traspaso por archivos, porque el modelo apuraba el cierre al sentir la ventana llena (lo llamaron *context anxiety*); con Opus 4.5 ese comportamiento casi desapareció y alcanzó con la compactación automática. La receta depende del modelo."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Un pedido de herramienta atraviesa varios filtros",
+      "mermaid": "sequenceDiagram\n  participant M as Modelo\n  participant H as Harness\n  participant K as Hook PreToolUse\n  participant R as Reglas y modo\n  participant S as Sandbox\n  M->>H: pide Bash rm -rf build\n  H->>K: JSON con tool_name y tool_input\n  K-->>H: deny con un motivo\n  H-->>M: resultado de herramienta con el rechazo\n  M->>H: pide Bash npm run test\n  H->>K: JSON del pedido\n  K-->>H: sin decisión\n  H->>R: deny, después ask, después modo, después allow\n  R-->>H: permitido por la regla npm run\n  H->>S: ejecuta con límites del sistema operativo\n  S-->>H: salida del comando\n  H-->>M: resultado de herramienta",
+      "pie": "Orden que documenta el Claude Agent SDK: hooks, reglas deny, reglas ask, modo de permisos, reglas allow y, si nada decidió, la función canUseTool que le pregunta a una persona."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Restricciones en capas: pedir no es impedir",
+      "md": "La documentación de Claude Code hace una distinción que conviene grabarse: escribir \"nunca edites .env\" en CLAUDE.md o en una skill es un **pedido**; un hook que bloquea esa edición es una **garantía**. Si una regla tiene que cumplirse siempre, va en el harness, no en el prompt.\n\nEn el Claude Agent SDK cada pedido de herramienta pasa por seis pasos en orden: **hooks**, reglas **deny**, reglas **ask**, **modo de permisos**, reglas **allow** y, al final, la función `canUseTool` que le pregunta a una persona. Una regla deny gana siempre: aunque un hook haya devuelto allow y aunque el modo sea `bypassPermissions`. Hay una sutileza útil: un deny con el nombre pelado de la herramienta (`Bash`) la saca del contexto y el modelo ni la ve; un deny con patrón (`Bash(rm *)`) la deja visible y rechaza solo las llamadas que coinciden.\n\nLas reglas de Bash comparan el texto del comando, así que no son una frontera de seguridad: `Bash(git push *)` frena `git push origin main` pero no `git -C . push`. Para limitar de verdad archivos y red está el **sandbox**, que usa mecanismos del sistema operativo. El de Claude Code (macOS, Linux y WSL2) deja escribir solo en la carpeta del proyecto y en una temporal, y pregunta antes de conectarse a un servidor no permitido. Ojo: cubre los comandos de terminal, no las herramientas Read y Edit, que siguen las reglas de permisos; y la propia documentación avisa que tampoco es una frontera fuerte: para eso, un contenedor o una máquina virtual (E-034).\n\nCodex separa las dos ideas con nombres claros: el **modo de sandbox** (`read-only`, `workspace-write`, `danger-full-access`) dice qué se puede hacer técnicamente; la **política de aprobación** (`on-request`, `never`) dice cuándo frenar y preguntar. En un repositorio de git recomienda el preset Auto: escribir en la carpeta y pedir permiso para salir de ella o usar la red, que viene apagada. Las carpetas `.git` y `.codex` quedan protegidas aunque estén dentro de la zona escribible, y `--yolo` apaga todo (la documentación no lo recomienda). En Claude Code, los modos para un agente sin nadie mirando son `dontAsk` (lo que preguntaría, se rechaza) o `auto` (un clasificador revisa cada acción)."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": ".claude/settings.json: reglas y un hook que bloquea",
+      "lenguaje": "json",
+      "codigo": "{\n  \"permissions\": {\n    \"allow\": [\n      \"Bash(npm run *)\",\n      \"Bash(git commit *)\"\n    ],\n    \"deny\": [\n      \"Bash(git push *)\",\n      \"Read(./.env)\"\n    ]\n  },\n  \"hooks\": {\n    \"PreToolUse\": [\n      {\n        \"matcher\": \"Bash\",\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"if\": \"Bash(rm *)\",\n            \"command\": \"${CLAUDE_PROJECT_DIR}/.claude/hooks/block-rm.sh\",\n            \"args\": []\n          }\n        ]\n      }\n    ]\n  }\n}",
+      "pie": "Combina dos ejemplos de la documentación de Claude Code. Las reglas allow corren scripts de npm y commits sin preguntar; las deny prohíben el push y leer .env. El hook se dispara antes de cada Bash que empiece con rm: el script recibe por la entrada estándar un JSON con tool_name y tool_input, y si encuentra rm -rf imprime un JSON con permissionDecision en deny y un motivo (o sale con código 2). Si no dice nada, la llamada sigue el flujo normal de permisos."
+    },
+    {
+      "tipo": "sesion",
+      "titulo": "Una restricción frena dos acciones peligrosas",
+      "herramienta": "Claude Code",
+      "ventana": 200000,
+      "pasos": [
+        {
+          "rol": "sistema",
+          "texto": "Lee .claude/settings.json: deny para git push y un hook PreToolUse para los rm.",
+          "nota": "Las reglas y los hooks no suman tokens: viven en el harness, no en el contexto."
+        },
+        {
+          "rol": "usuario",
+          "texto": "Limpiá la carpeta build y subí los cambios.",
+          "tokens": 15
+        },
+        {
+          "rol": "ia",
+          "texto": "Borro build entera y después hago push.",
+          "tokens": 40
+        },
+        {
+          "rol": "herramienta",
+          "nombre": "Bash",
+          "texto": "rm -rf build/ ../datos"
+        },
+        {
+          "rol": "sistema",
+          "texto": "El hook recibe el JSON del pedido, encuentra rm -rf y responde permissionDecision deny."
+        },
+        {
+          "rol": "resultado",
+          "texto": "Destructive command blocked by hook",
+          "tokens": 30,
+          "nota": "El modelo recibe el rechazo como resultado de herramienta y puede corregir el plan."
+        },
+        {
+          "rol": "ia",
+          "texto": "Lo hago acotado: borro solo los archivos generados dentro de build.",
+          "tokens": 50
+        },
+        {
+          "rol": "herramienta",
+          "nombre": "Bash",
+          "texto": "rm build/app.js build/app.css"
+        },
+        {
+          "rol": "sistema",
+          "texto": "Modo Manual: ninguna regla lo aprueba, así que le pregunta a la persona. Aprueba."
+        },
+        {
+          "rol": "resultado",
+          "texto": "(sin salida, código 0)",
+          "tokens": 10
+        },
+        {
+          "rol": "herramienta",
+          "nombre": "Bash",
+          "texto": "git push origin main"
+        },
+        {
+          "rol": "sistema",
+          "texto": "La regla deny Bash(git push *) lo rechaza sin preguntarle a nadie.",
+          "tokens": 30
+        },
+        {
+          "rol": "ia",
+          "texto": "Limpié build. El push está prohibido en este proyecto: hacelo vos cuando revises los cambios.",
+          "tokens": 60
+        }
+      ],
+      "pie": "Ejemplo armado para mostrar el flujo; la regla, el evento PreToolUse y el mensaje de rechazo siguen la documentación de Claude Code. Los tokens son aproximados."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Un mini harness completo, sin internet",
+      "lenguaje": "python",
+      "codigo": "# Un mini harness completo: bucle, registro de herramientas, permisos, hook, tokens y compactación.\nimport fnmatch, json\n\ndef tokens(texto):                       # aproximación común: unos 4 caracteres por token\n    return max(1, len(texto) // 4)\n\nHERRAMIENTAS = {}                        # el registro: nombre -> (función, descripción)\ndef herramienta(descripcion):\n    def registrar(funcion):\n        HERRAMIENTAS[funcion.__name__] = (funcion, descripcion)\n        return funcion\n    return registrar\n\nARCHIVOS = {\"ventas.py\": \"def total(xs):\\n    return sum(xs) - 1  # bug\\n\"}\n\n@herramienta(\"Lee un archivo del proyecto\")\ndef leer(ruta): return ARCHIVOS.get(ruta, \"no existe\")\n\n@herramienta(\"Reemplaza un texto dentro de un archivo\")\ndef editar(ruta, viejo, nuevo):\n    ARCHIVOS[ruta] = ARCHIVOS[ruta].replace(viejo, nuevo); return \"editado\"\n\n@herramienta(\"Corre un comando de terminal (simulado)\")\ndef bash(cmd):\n    if cmd.startswith(\"pytest\"):\n        ok = \"- 1\" not in ARCHIVOS[\"ventas.py\"]\n        return \"3 passed\" if ok else \"FAILED test_total: assert 9 == 10\\n\" + \"log ruidoso\\n\" * 120\n    return f\"$ {cmd}: ok\"\n\nREGLAS = {\"deny\": [\"bash(git push*)\", \"leer(.env)\"], \"ask\": [\"bash(rm *)\"], \"allow\": [\"leer(*)\", \"bash(pytest*)\", \"editar(*)\"]}\ndef permiso(nombre, args):\n    firma = f\"{nombre}({next(iter(args.values()), '')})\"\n    for decision in (\"deny\", \"ask\", \"allow\"):        # el orden importa: deny gana siempre\n        if any(fnmatch.fnmatch(firma, regla) for regla in REGLAS[decision]):\n            return decision\n    return \"ask\"                                      # lo que ninguna regla cubre, se pregunta\n\ndef hook_pre_herramienta(nombre, args):               # corre fuera del modelo y no gasta contexto\n    if nombre == \"bash\" and \"rm -rf\" in args.get(\"cmd\", \"\"):\n        return \"bloqueado por hook: comando destructivo\"\n\nclass ModeloFalso:                                    # en la vida real: una llamada a la API\n    guion = [(\"bash\", {\"cmd\": \"pytest -q\"}), (\"leer\", {\"ruta\": \"ventas.py\"}),\n             (\"bash\", {\"cmd\": \"rm -rf build/\"}), (\"editar\", {\"ruta\": \"ventas.py\", \"viejo\": \" - 1\", \"nuevo\": \"\"}),\n             (\"bash\", {\"cmd\": \"pytest -q\"}), (\"bash\", {\"cmd\": \"git push origin main\"}),\n             (\"fin\", \"Arreglé total() en ventas.py; los 3 tests pasan. No hice push: está prohibido.\")]\n    def __init__(self): self.paso = 0\n    def responder(self, contexto, catalogo):\n        accion = self.guion[self.paso]; self.paso += 1\n        return accion\n\ndef compactar(contexto):                  # conserva sistema y pedido; el resto pasa a un resumen corto\n    resumen = \"Resumen: \" + \"; \".join(m[\"texto\"].splitlines()[0][:70] for m in contexto[2:])\n    return contexto[:2] + [{\"rol\": \"sistema\", \"texto\": resumen}]\n\ndef correr(pedido, max_turnos=10, umbral=400):\n    catalogo = {n: d for n, (_, d) in HERRAMIENTAS.items()}\n    contexto = [{\"rol\": \"sistema\", \"texto\": \"Sos un agente de código. Herramientas: \" + json.dumps(catalogo)},\n                {\"rol\": \"usuario\", \"texto\": pedido}]\n    modelo, enviados = ModeloFalso(), 0\n    for turno in range(1, max_turnos + 1):\n        usados = sum(tokens(m[\"texto\"]) for m in contexto)\n        if usados > umbral:\n            contexto = compactar(contexto)\n            print(f\"   [compactación: {usados} -> {sum(tokens(m['texto']) for m in contexto)} tokens]\")\n        enviados += sum(tokens(m[\"texto\"]) for m in contexto)   # cada turno reenvía todo el contexto\n        nombre, args = modelo.responder(contexto, catalogo)\n        if nombre == \"fin\":\n            print(f\"T{turno} respuesta final: {args}\\nTokens de entrada enviados en total: {enviados}\"); return\n        bloqueo = hook_pre_herramienta(nombre, args)    # 1) hooks  2) reglas  3) ejecutar\n        decision = \"deny\" if bloqueo else permiso(nombre, args)\n        if decision == \"deny\":\n            salida = bloqueo or \"prohibido por una regla deny\"\n        elif decision == \"ask\":\n            salida = \"necesita aprobación humana y no hay nadie: no se ejecutó\"\n        else:\n            salida = HERRAMIENTAS[nombre][0](**args)\n        contexto.append({\"rol\": \"herramienta\", \"texto\": f\"{nombre} {args} -> {salida}\"})\n        print(f\"T{turno} {nombre}{json.dumps(args, ensure_ascii=False)} [{decision}] -> {salida.splitlines()[0]}\"\n              f\"  (contexto: {sum(tokens(m['texto']) for m in contexto)} tokens)\")\n    print(\"Freno: se alcanzó max_turnos sin terminar\")\n\ncorrer(\"Arreglá el test que falla\")\n",
+      "pie": "Corre con Python estándar. El modelo es falso (sigue un guion), pero todo lo demás es lo que hace un harness real en chico: un registro de herramientas con un decorador, reglas deny, ask y allow evaluadas en ese orden, un hook que corre antes y no gasta contexto, un contador de tokens (unos 4 caracteres por token), compactación cuando el contexto pasa el umbral, un tope de turnos y una traza por turno. Mirá la salida: el log ruidoso de pytest dispara la compactación y el contexto baja de 426 a 68 tokens; el rm -rf lo frena el hook y el push la regla deny.",
+      "salida": "T1 bash{\"cmd\": \"pytest -q\"} [allow] -> FAILED test_total: assert 9 == 10  (contexto: 426 tokens)\n   [compactación: 426 -> 68 tokens]\nT2 leer{\"ruta\": \"ventas.py\"} [allow] -> def total(xs):  (contexto: 86 tokens)\nT3 bash{\"cmd\": \"rm -rf build/\"} [deny] -> bloqueado por hook: comando destructivo  (contexto: 104 tokens)\nT4 editar{\"ruta\": \"ventas.py\", \"viejo\": \" - 1\", \"nuevo\": \"\"} [allow] -> editado  (contexto: 121 tokens)\nT5 bash{\"cmd\": \"pytest -q\"} [allow] -> 3 passed  (contexto: 130 tokens)\nT6 bash{\"cmd\": \"git push origin main\"} [deny] -> prohibido por una regla deny  (contexto: 147 tokens)\nT7 respuesta final: Arreglé total() en ventas.py; los 3 tests pasan. No hice push: está prohibido.\nTokens de entrada enviados en total: 707"
+    },
+    {
+      "tipo": "texto",
+      "titulo": "¿Cuánto cambia el resultado? Lo que dicen los datos",
+      "md": "Con el mismo modelo, otro harness da otro resultado, pero hay que medirlo con cuidado. El paper de Terminal-Bench (Merrill y otros, enero de 2026), un banco de tareas difíciles en la terminal, encontró que Gemini 2.5 Pro resolvía un 17 % más de tareas, en términos relativos, con el harness Terminus 2 que con OpenHands. Pero sus autores concluyen que elegir el modelo suele pesar más que elegir el harness. En la tabla pública de Terminal-Bench 2.0 (consultada el 15 de diciembre de 2026), GPT-5.5 aparece con tres harnesses distintos y la diferencia es de 2,5 puntos, dentro del margen de error (gráfico de abajo).\n\nDonde el harness cambia todo es en tareas largas. En \"Harness design for long-running apps\" (marzo de 2026), Anthropic le pidió a Opus 4.5 un juego completo. Solo, en 20 minutos y 9 dólares, la función principal no andaba. Con un harness de tres agentes (uno que planifica, uno que programa por etapas y uno que evalúa usando la app con Playwright; evaluar agentes lo ves en E-027), tardó 6 horas y costó 200 dólares, más de 20 veces más, y el juego se podía jugar. El autor deja una regla de oro: cada pieza del harness codifica una suposición sobre lo que el modelo no puede hacer solo, y esas suposiciones vencen. Con Opus 4.6 simplificaron el harness, sacando las etapas, y otra app más ambiciosa, un editor de audio, salió en 3 horas 50 minutos por 124,70 dólares.\n\nEl caso más citado es de OpenAI. En \"Harness engineering\" (febrero de 2026), Ryan Lopopolo cuenta que un equipo armó en cinco meses un producto interno sin escribir una línea de código a mano: Codex escribió cerca de un millón de líneas en unos 1.500 *pull requests*, con un equipo que pasó de tres a siete ingenieros y un promedio de 3,5 *pull requests* por ingeniero por día. El trabajo de las personas fue el harness: documentación versionada en el repo, linters cuyos mensajes de error le explican al agente cómo arreglar, acceso a logs y métricas, y agentes de limpieza periódicos. Su lema: las personas dirigen, los agentes ejecutan."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "GPT-5.5 en Terminal-Bench 2.0 con tres harnesses",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "NexAU-AHE",
+            "Capy",
+            "Codex CLI"
+          ],
+          "datasets": [
+            {
+              "label": "% de tareas resueltas",
+              "data": [
+                84.7,
+                83.1,
+                82.2
+              ]
+            }
+          ]
+        },
+        "options": {
+          "plugins": {
+            "legend": {
+              "display": false
+            }
+          },
+          "scales": {
+            "y": {
+              "beginAtZero": true,
+              "max": 100,
+              "title": {
+                "display": true,
+                "text": "% de tareas resueltas"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Datos reales de la tabla de Terminal-Bench 2.0 publicada por Snorkel AI (benchmark liderado por Stanford y el Laude Institute), consultada el 15 de diciembre de 2026. Cada valor tiene un margen de error de unos 2,1 a 2,2 puntos, así que las tres diferencias son chicas. En la misma tabla, GPT-5.3-Codex obtiene 78,4 % con SageAgent y 77,3 % con Droid. La tabla cambia seguido."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Manos a la obra: hacé crecer el mini harness",
+      "md": "Copiá el mini harness y agregale piezas de un harness de verdad, una por vez, corriendo el programa después de cada cambio.",
+      "pasos": [
+        "Agregá un hook posterior (como PostToolUse) que recorte cualquier salida de herramienta de más de 200 tokens y deje una línea que diga cuánto se recortó.",
+        "Cambiá la decisión ask: en vez de rechazar, llamá a una función aprobar(nombre, args) que simule a una persona y apruebe solo los rm que no tengan -r.",
+        "Agregá un presupuesto de tokens enviados (por ejemplo 600) que corte el bucle con un mensaje como error_max_budget, igual que el Agent SDK.",
+        "Guardá un archivo de progreso fuera del contexto (un diccionario o un JSON en disco) que la compactación no borre, y hacé que el resumen lo cite.",
+        "Escribí cada turno como una línea JSON en una lista de trazas y al final imprimí cuántas llamadas se permitieron, cuántas se rechazaron y por qué."
+      ],
+      "listo": "El programa corre sin errores, el comando rm build/app.js se aprueba y el rm -rf no, el log largo aparece recortado, el corte por presupuesto se dispara si bajás el tope, el archivo de progreso sobrevive a la compactación y la traza final cuenta permitidas y rechazadas."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Un agente es **un modelo más un harness**, y casi toda la ingeniería está en el harness: qué entra a la ventana y cuánto pesa, qué herramientas existen, qué reglas y hooks frenan una acción antes de que ocurra, cómo se compacta o se anota lo que no entra y cuándo se corta el bucle. El modelo propone; el harness decide qué pasa de verdad. Y como cada pieza del harness es una apuesta sobre lo que el modelo no sabe hacer solo, se revisa con datos cada vez que cambia el modelo."
+    }
+  ],
+  "resumen": [
+    "Un **agente es modelo más harness**: el harness arma el contexto, publica y ejecuta herramientas, aplica restricciones, guarda el estado y corta el bucle con límites como `max_turns` o un presupuesto.",
+    "El modelo no recuerda: en cada turno el harness reenvía instrucciones, **AGENTS.md o CLAUDE.md**, herramientas e historial, y carga skills y esquemas MCP **por partes** para ahorrar tokens.",
+    "Para administrar tokens se combinan **caché de prompts** (no tocar el comienzo del pedido), **compactación**, **subagentes** con ventana propia y **notas fuera de la ventana** como un archivo de progreso.",
+    "Las restricciones van en capas: **hooks, deny, ask, modo de permisos y allow**, en ese orden, más un **sandbox** del sistema operativo; una regla en el prompt es un pedido, un hook es una garantía.",
+    "Los datos muestran que el harness pesa poco en tareas cortas (Terminal-Bench) y **mucho en tareas largas**: Anthropic pasó de un juego que no andaba a uno jugable, a más de 20 veces el costo.",
+    "La **ingeniería del arnés** trata cada pieza como una suposición sobre lo que el modelo no puede hacer solo, y la vuelve a probar cuando cambia el modelo."
+  ],
+  "glosario": [
+    {
+      "es": "arnés del agente",
+      "en": "agent harness",
+      "def": "Programa que rodea al modelo: arma su contexto, ejecuta sus herramientas, aplica restricciones y decide cuándo parar."
+    },
+    {
+      "es": "bucle del agente",
+      "en": "agent loop",
+      "def": "Ciclo en el que el modelo pide herramientas, el harness las ejecuta y le devuelve los resultados hasta que responde sin pedir ninguna."
+    },
+    {
+      "es": "registro de herramientas",
+      "en": "tool registry",
+      "def": "Lista que mantiene el harness con cada herramienta, su descripción, su esquema y la función que la ejecuta."
+    },
+    {
+      "es": "regla de permiso",
+      "en": "permission rule",
+      "def": "Patrón allow, ask o deny que decide si una llamada a una herramienta corre sola, pide aprobación o se rechaza."
+    },
+    {
+      "es": "hook",
+      "en": "hook",
+      "def": "Programa que el harness ejecuta en un evento, como antes de usar una herramienta, y que puede bloquearla sin gastar contexto."
+    },
+    {
+      "es": "modo de permisos",
+      "en": "permission mode",
+      "def": "Ajuste global que define cuánto pregunta el agente antes de actuar, de pedir permiso para todo a no preguntar nada."
+    },
+    {
+      "es": "compactación",
+      "en": "compaction",
+      "def": "Resumir la parte vieja del historial para que la sesión siga cuando la ventana de contexto se llena."
+    },
+    {
+      "es": "ingeniería del arnés",
+      "en": "harness engineering",
+      "def": "Trabajo de diseñar el entorno, las reglas, la documentación y los controles que permiten que un agente rinda de forma confiable."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "En el Claude Agent SDK, un hook PreToolUse devuelve allow para git push origin main, pero hay una regla deny Bash(git push *). ¿Qué pasa?",
+      "opciones": [
+        "Corre, porque el hook se evalúa primero y su decisión manda",
+        "Se le pregunta a la persona con canUseTool",
+        "Se rechaza: las reglas deny se evalúan igual, aunque el hook haya devuelto allow",
+        "Corre solo si el modo es bypassPermissions"
+      ],
+      "correcta": 2,
+      "explicacion": "El orden es hooks, deny, ask, modo y allow, y un allow de un hook no saltea los pasos deny y ask. Una regla deny bloquea incluso en bypassPermissions."
+    },
+    {
+      "pregunta": "¿Por qué Codex agrega un mensaje nuevo al final en vez de editar los anteriores cuando cambiás el modo de sandbox a mitad de la charla?",
+      "opciones": [
+        "Para que el pedido nuevo empiece exactamente igual que el anterior y siga funcionando la caché de prompts",
+        "Porque la API de Responses no permite borrar mensajes",
+        "Para que el modelo vea el cambio dos veces y no se olvide",
+        "Porque los mensajes viejos ya fueron compactados"
+      ],
+      "correcta": 0,
+      "explicacion": "La caché solo sirve si el comienzo del pedido coincide exacto. Editar un mensaje viejo cambiaría ese comienzo y haría pagar todo de nuevo."
+    },
+    {
+      "pregunta": "Según los autores de Terminal-Bench, ¿qué pesa más en el rendimiento?",
+      "opciones": [
+        "El harness, siempre",
+        "La elección del modelo suele pesar más, aunque el harness puede mover el resultado, como el 17 % relativo de Gemini 2.5 Pro con Terminus 2",
+        "Da exactamente lo mismo",
+        "La cantidad de herramientas MCP conectadas"
+      ],
+      "correcta": 1,
+      "explicacion": "El paper concluye que elegir el modelo suele importar más que el harness, pero midió diferencias reales según el harness. En la tabla de diciembre de 2026, GPT-5.5 varía 2,5 puntos entre tres harnesses."
+    },
+    {
+      "pregunta": "En el harness de Anthropic para agentes de larga duración, ¿por qué la lista de funciones a construir está en JSON?",
+      "opciones": [
+        "Porque ocupa menos tokens que Markdown",
+        "Porque el SDK solo lee JSON",
+        "Porque así la puede leer el navegador de pruebas",
+        "Porque el modelo tiende menos a modificarla o pisarla de forma indebida que un archivo Markdown"
+      ],
+      "correcta": 3,
+      "explicacion": "El artículo explica que eligieron JSON porque el modelo es menos propenso a cambiarlo o sobrescribirlo indebidamente; los agentes solo pueden tocar el campo que marca si la función pasa."
+    },
+    {
+      "pregunta": "Con una skill de configuración común, ¿qué entra al contexto al iniciar la sesión en Claude Code?",
+      "opciones": [
+        "El SKILL.md completo y sus scripts",
+        "Nada, hasta que la persona escribe su nombre",
+        "El nombre y la descripción; el cuerpo entra cuando se usa",
+        "Solo los scripts, porque el texto no hace falta"
+      ],
+      "correcta": 2,
+      "explicacion": "Es la carga progresiva: las descripciones se ven en cada pedido para que el modelo decida cuál usar, y el contenido completo se carga recién al invocarla. Con disable-model-invocation ni la descripción se carga."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Claude Code: How Claude Code works (el agentic harness, contexto y permisos)",
+      "url": "https://code.claude.com/docs/en/how-claude-code-works"
+    },
+    {
+      "nombre": "Claude Agent SDK: How the agent loop works",
+      "url": "https://code.claude.com/docs/en/agent-sdk/agent-loop"
+    },
+    {
+      "nombre": "Claude Agent SDK: Configure permissions (orden de evaluación)",
+      "url": "https://code.claude.com/docs/en/agent-sdk/permissions"
+    },
+    {
+      "nombre": "OpenAI: Unrolling the Codex agent loop (Michael Bolin, 23/1/2026)",
+      "url": "https://openai.com/index/unrolling-the-codex-agent-loop"
+    },
+    {
+      "nombre": "OpenAI: Harness engineering: leveraging Codex in an agent-first world (Ryan Lopopolo, 11/2/2026)",
+      "url": "https://openai.com/index/harness-engineering/"
+    },
+    {
+      "nombre": "Anthropic Engineering: Effective harnesses for long-running agents (26/11/2025)",
+      "url": "https://www.anthropic.com/engineering/effective-harnesses-for-long-running-agents"
+    },
+    {
+      "nombre": "Anthropic Engineering: Harness design for long-running apps (24/3/2026)",
+      "url": "https://www.anthropic.com/engineering/harness-design-long-running-apps"
+    }
+  ],
+  "verificado": "2026-12-15"
+}

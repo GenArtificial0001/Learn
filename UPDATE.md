@@ -261,10 +261,19 @@ Para quien escriba una lección práctica:
 - Si algo no se pudo confirmar en la fuente oficial, se dice en la lección.
 - **Nunca claves de API reales ni datos personales**: en los ejemplos, variables de entorno (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`). El validador frena si encuentra algo que parece una clave.
 
+- Bloque `sesion` (conversación animada paso a paso, lo dibuja `assets/js/sesion.js`): `{"tipo": "sesion", "titulo", "herramienta", "ventana" (tokens de la ventana de contexto, entero, opcional), "pasos": [{"rol": "usuario" | "ia" | "herramienta" | "resultado" | "sistema", "texto", "nombre" (de la herramienta, opcional), "tokens" (entero, opcional), "nota" (opcional)}], "pie"}`. De 4 a 14 pasos. Los tokens son aproximados y el `pie` lo dice.
+
+## Sección "Carreras de AI Engineer" (la rutina no la toca)
+
+La página `#/carreras` muestra los 6 perfiles del AI Engineer, el stack actual, la diferencia con el ML Engineer, los temarios de programas de escuelas, universidades y certificaciones, y la carrera propia en módulos con las lecciones `E-001`…`E-039`. Sus datos están en `data/carreras.json` (`diferencia`, `roles`, `stack`, `grupos`, `programas`, `modulos`, `youtube` con ids de `data/fuentes.json`). **La rutina de las 6, 12 y 17 hs no la cambia ni escribe lecciones `E-`**: se revisa en una tarea aparte, abriendo cada página oficial, porque los temarios, precios y nombres de productos cambian seguido.
+
+- Las lecciones `E-` usan el formato de las prácticas (con `"verificado"`) y en `data/lecciones/indice.json` van con `"tipo": "carrera"`. El id tiene que existir en los `modulos` de `data/carreras.json`.
+
 ## Reglas que no se rompen
 
 - No tocar `audio/`: lo maneja la acción "Grabar audio".
 - No tocar las lecciones `P-` ni `data/practica.json` (ver la sección práctica).
+- No tocar las lecciones `E-` ni `data/carreras.json` (ver la sección Carreras).
 
 - No repetir: ni lecciones (mirá el índice) ni noticias (mirá URLs y hechos).
 - No borrar contenido publicado. Si algo estaba mal, corregilo en el mismo archivo y anotalo en la `nota` de la actualización.

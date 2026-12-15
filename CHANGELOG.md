@@ -10,6 +10,24 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.18.0] - 2026-12-15
+
+### Agregado
+- **Sección nueva: Carreras de AI Engineer**, en el menú. *Inteligencia Artesanal para Dominar la Era Artificial.* Tiene:
+  - En qué se diferencia el AI Engineer del ML Engineer clásico, con una tabla y sus fuentes.
+  - Los 6 perfiles del puesto: AI Agentic Engineer, Forward-Deployed AI Engineer, Applied AI / GenAI Engineer, AI Infrastructure & LLMOps Engineer, Context & Prompt Architect y AI Security & Validation Engineer, con los títulos que aparecen en avisos reales.
+  - El stack actual en 4 áreas (desarrollo y orquestación, datos y memoria, evaluación y observabilidad, despliegue y nube), con 19 tecnologías y para qué sirve cada una.
+  - Los temarios completos de 26 programas: Coderhouse, Digital House, ITBA, Henry y Platzi; Stanford, Carnegie Mellon, Berkeley, Johns Hopkins y Duke; y certificaciones y cursos de AWS, Microsoft, Google, IBM, DeepLearning.AI, Hugging Face y Anthropic.
+  - Una carrera propia de 39 lecciones en 9 módulos (E-001 a E-039), con texto, diagramas, código que corre, cuestionario, fuentes y audio.
+- **Lección nueva sobre el harness** (E-039): el programa que convierte un modelo en agente, con un mini harness que corre.
+- **Sesiones animadas**: un bloque nuevo que muestra paso a paso cómo conversa una persona con la IA (lo que escribís, lo que decide la IA, las herramientas que llama y lo que vuelve), con un contador de tokens que se va llenando contra la ventana de contexto. Hay 72 en las lecciones nuevas y en las prácticas.
+- 13 canales de YouTube en Fuentes, con AI Engineer (@aiDotEngineer) marcado como uno que pasaste vos: LangChain, DeepLearningAI, Hugging Face, Anthropic, Sebastian Raschka, Dave Ebbelaar, Cole Medin, Sam Witteveen, IndyDevDan, freeCodeCamp, midudev y Pelado Nerd.
+- 182 términos nuevos en el diccionario.
+
+### Cambiado
+- **Las 66 lecciones de "Aprendé a usar" son mucho más completas**: pasaron de unas 900 a entre 2.000 y 4.300 palabras cada una, con ejemplos reales, casos de éxito y sesiones animadas. La de skills (P-011) muestra una skill real de Anthropic y una propia completa con su script, y explica skills locales, globales y de proyecto. JSON se explica a fondo en P-048.
+- La barra de avance del curso y la página Progreso cuentan también las lecciones de la carrera.
+
 ## [1.17.1] - 2026-12-15
 
 ### Agregado

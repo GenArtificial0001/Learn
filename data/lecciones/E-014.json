@@ -1,0 +1,334 @@
+{
+  "id": "E-014",
+  "titulo": "Bases de datos vectoriales: Pinecone, Qdrant y pgvector",
+  "subtitulo": "Una base de datos vectorial guarda millones de embeddings y encuentra los más parecidos en milisegundos, a cambio de aceptar resultados aproximados.",
+  "modulo": "M4 · Datos, búsqueda y RAG",
+  "minutos": 14,
+  "nivel": "intermedio",
+  "objetivos": [
+    "Explicar por qué comparar la consulta contra todos los vectores no escala y qué resuelve un **índice aproximado**.",
+    "Describir cómo funcionan **HNSW** e **IVF** y qué parámetros cambian velocidad por recall.",
+    "Usar **filtros por metadatos** sin perder resultados y reconocer el problema del filtrado posterior.",
+    "Comparar **Pinecone**, **Qdrant** y **pgvector** por modelo de despliegue, licencia, índices y búsqueda híbrida.",
+    "Decidir entre una base **gestionada** y una **autoalojada** según tu equipo y tu volumen."
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Diez millones de fragmentos y una consulta",
+      "md": "En E-013 buscamos comparando la consulta contra cada vector, uno por uno. Eso se llama **búsqueda exacta** o por fuerza bruta: con mil fichas anda perfecto. Con diez millones de fragmentos de manuales, cada consulta hace diez millones de comparaciones de cientos de números. Si además tenés cientos de usuarios a la vez, no hay servidor que aguante.\n\nUna **base de datos vectorial** (*vector database*) resuelve eso. Guarda, para cada fragmento, un identificador, su vector, el texto y sus **metadatos** (fuente, fecha, área, permisos). Y ofrece las operaciones que necesitás: insertar o actualizar (*upsert*), borrar, filtrar y, sobre todo, traer los **k vecinos más cercanos** a una consulta muy rápido."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Memoria que ocupan un millón de vectores según su dimensión",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "384",
+            "768",
+            "1024",
+            "1536",
+            "3072"
+          ],
+          "datasets": [
+            {
+              "label": "Gigabytes (solo los vectores)",
+              "data": [
+                1.54,
+                3.07,
+                4.1,
+                6.14,
+                12.29
+              ]
+            }
+          ]
+        },
+        "options": {
+          "plugins": {
+            "legend": {
+              "display": false
+            }
+          },
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Dimensiones del embedding"
+              }
+            },
+            "y": {
+              "beginAtZero": true,
+              "title": {
+                "display": true,
+                "text": "GB"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Calculado: 1.000.000 de vectores por dimensiones por 4 bytes (cada número en precisión simple), dividido por mil millones. Es solo el espacio de los vectores crudos: el índice, el texto y los metadatos suman más. Por eso elegir el modelo de embeddings (E-013) también es una decisión de costo de infraestructura."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Índices aproximados: un poco menos de recall, mucha más velocidad",
+      "md": "La salida es no comparar contra todos. Un **índice de vecinos aproximados** (en inglés *approximate nearest neighbor*, ANN) arma una estructura que te lleva rápido a la zona correcta del espacio. El precio: a veces se le escapa alguno de los verdaderos más cercanos. Lo que se pierde se mide con el **recall**: de los k vecinos que daría la búsqueda exacta, cuántos devolvió el índice. La documentación de pgvector lo dice sin vueltas: un índice aproximado cambia algo de recall por velocidad.\n\nLos dos índices que vas a ver en casi todos lados son:\n\n- **HNSW** (*Hierarchical Navigable Small World*, Malkov y Yashunin, 2016): un grafo en varias capas. Arriba hay pocos nodos con enlaces largos; abajo están todos, con enlaces cortos. La búsqueda entra por arriba, avanza siempre hacia el vecino más cercano a la consulta y baja de capa hasta llegar al fondo.\n- **IVF** (*inverted file*, archivo invertido): agrupa los vectores en listas con un algoritmo de agrupamiento como k-means. Al buscar, solo revisa las listas más cercanas a la consulta."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "HNSW: de las capas ralas a la capa completa",
+      "mermaid": "flowchart TB\n  subgraph C2[\"Capa 2: pocos nodos, saltos largos\"]\n    A2[\"Entrada\"] --> B2[\"Nodo lejano\"]\n  end\n  subgraph C1[\"Capa 1: más nodos\"]\n    B1[\"Nodo lejano\"] --> D1[\"Nodo intermedio\"]\n  end\n  subgraph C0[\"Capa 0: todos los vectores, saltos cortos\"]\n    D0[\"Nodo intermedio\"] --> E0[\"Vecino cercano\"]\n    E0 --> F0[\"Más cercano encontrado\"]\n  end\n  B2 -->|baja de capa| B1\n  D1 -->|baja de capa| D0",
+      "pie": "En cada capa la búsqueda es voraz: salta al vecino más parecido a la consulta hasta que no mejora, y recién ahí baja. Según el artículo original, así el costo crece en forma logarítmica con la cantidad de datos."
+    },
+    {
+      "tipo": "analogia",
+      "titulo": "Llegar a una dirección sin mirar todas las casas",
+      "md": "Para llegar a una casa en otra provincia no recorrés todas las calles del país. Primero agarrás la ruta nacional, después la avenida principal del pueblo y al final las cuadras del barrio. Eso es HNSW: capas de rutas rápidas arriba y calles finas abajo. IVF se parece más a los barrios: dividís la ciudad en zonas, preguntás en qué zona cae la dirección y recorrés solo esa y alguna vecina. Si la casa justo quedó en el borde entre dos barrios y revisaste uno solo, no la encontrás: ese es el recall que perdés."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Perillas de los índices (valores de pgvector)",
+      "columnas": [
+        "Parámetro",
+        "Índice",
+        "Qué controla",
+        "Valor por defecto o sugerido"
+      ],
+      "filas": [
+        [
+          "m",
+          "HNSW",
+          "cuántas conexiones tiene cada nodo",
+          "16"
+        ],
+        [
+          "ef_construction",
+          "HNSW",
+          "cuántos candidatos mira al construir el grafo",
+          "64"
+        ],
+        [
+          "ef_search",
+          "HNSW",
+          "cuántos candidatos mira al buscar: más alto, más recall y más lento",
+          "40"
+        ],
+        [
+          "lists",
+          "IVFFlat",
+          "en cuántas listas divide los vectores",
+          "filas sobre 1000 hasta un millón de filas, raíz cuadrada de las filas por encima"
+        ],
+        [
+          "probes",
+          "IVFFlat",
+          "cuántas listas revisa al buscar",
+          "1 por defecto; sugiere empezar por la raíz cuadrada de lists"
+        ]
+      ],
+      "pie": "Valores tomados del README de pgvector (diciembre de 2026). Qdrant y otras bases usan nombres parecidos para HNSW. La regla general: subir los parámetros de búsqueda da más recall y más latencia."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Filtros por metadatos: el detalle que rompe resultados",
+      "md": "Casi nunca buscás en todo: querés «solo manuales del modelo Ranger» o «solo documentos que este usuario puede ver». Eso es un **filtro por metadatos**. Hay dos formas ingenuas de hacerlo y las dos tienen un problema:\n\n- **Filtrar después**: buscás los 5 más cercanos y tirás los que no cumplen. Si 3 no cumplían, te quedan 2. La documentación de Qdrant lo muestra con un ejemplo donde se pierde un lugar de cada tres.\n- **Filtrar antes**: te quedás con los que cumplen y comparás contra todos. Es exacto, pero caro si cumplen muchos.\n\nCada base lo resuelve a su manera. Qdrant filtra durante la búsqueda y agrega enlaces extra al grafo HNSW entre puntos que comparten un valor de un campo indexado. En pgvector, con índices aproximados el filtro se aplica después de recorrer el índice; desde la versión 0.8.0 podés activar búsquedas iterativas que siguen recorriendo el índice hasta juntar suficientes resultados. Pinecone describe que sus ejecutores descartan los registros que no cumplen el filtro antes de elegir los mejores."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Pinecone, Qdrant y pgvector lado a lado",
+      "columnas": [
+        "",
+        "Pinecone",
+        "Qdrant",
+        "pgvector"
+      ],
+      "filas": [
+        [
+          "Qué es",
+          "servicio gestionado de base vectorial",
+          "motor de búsqueda vectorial de código abierto, escrito en Rust",
+          "extensión de PostgreSQL"
+        ],
+        [
+          "Dónde corre",
+          "en la nube de Pinecone, sobre AWS, GCP o Azure",
+          "autoalojado o en Qdrant Cloud, gestionado",
+          "en cualquier PostgreSQL 13 o superior donde la instales"
+        ],
+        [
+          "Licencia",
+          "servicio comercial: se contrata, no se descarga ni se instala",
+          "Apache 2.0",
+          "licencia de PostgreSQL"
+        ],
+        [
+          "Índices",
+          "los gestiona el servicio (arquitectura serverless)",
+          "HNSW con filtrado durante la búsqueda",
+          "HNSW e IVFFlat, más búsqueda exacta"
+        ],
+        [
+          "Metadatos",
+          "filtros en la consulta",
+          "payload con índices por campo",
+          "columnas comunes de la tabla y WHERE"
+        ],
+        [
+          "Búsqueda híbrida",
+          "vectores densos y dispersos, en un índice o en dos, fusionando con RRF",
+          "vectores densos y dispersos con prefetch y fusión RRF o DBSF",
+          "junto con la búsqueda de texto completo de Postgres, combinando con RRF o un reranker"
+        ]
+      ],
+      "pie": "Verificado el 15 de diciembre de 2026 en la documentación oficial de cada una. Cambian rápido: Pinecone, por ejemplo, documenta una API de documentos nueva y marca como legadas sus API anteriores de vectores y de registros. Revisá antes de decidir."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "pgvector en cinco pasos",
+      "lenguaje": "sql",
+      "codigo": "-- 1. Activar la extensión (una vez por base)\nCREATE EXTENSION vector;\n\n-- 2. Tabla con texto, metadatos y el embedding (acá de 1536 dimensiones)\nCREATE TABLE fragmentos (\n  id bigserial PRIMARY KEY,\n  texto text,\n  categoria_id int,\n  embedding vector(1536)\n);\n\n-- 3. Índice aproximado HNSW para distancia coseno\nCREATE INDEX ON fragmentos USING hnsw (embedding vector_cosine_ops);\n\n-- 4. Los 5 más cercanos a la consulta ($1 es el vector de la consulta)\nSELECT id, texto, 1 - (embedding <=> $1) AS similitud_coseno\nFROM fragmentos\nORDER BY embedding <=> $1\nLIMIT 5;\n\n-- 5. Con filtro por metadatos: dejar que el índice siga buscando\nSET hnsw.iterative_scan = relaxed_order;\nSELECT id, texto\nFROM fragmentos\nWHERE categoria_id = 123\nORDER BY embedding <=> $1\nLIMIT 5;\n",
+      "pie": "Sintaxis según el README oficial de pgvector. El operador <=> es la distancia coseno, por eso la similitud es 1 menos la distancia. No se ejecuta en la web: necesitás un PostgreSQL con la extensión instalada."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Cómo elegir",
+      "mermaid": "flowchart TD\n  A{\"¿Ya usás PostgreSQL y tenés hasta unos pocos millones de vectores?\"} -->|sí| P[\"pgvector: una base menos que operar\"]\n  A -->|no| B{\"¿Tu equipo quiere operar servidores?\"}\n  B -->|no| C[\"Servicio gestionado: Pinecone o Qdrant Cloud\"]\n  B -->|sí| D{\"¿Necesitás código abierto o datos en tu red?\"}\n  D -->|sí| Q[\"Qdrant autoalojado\"]\n  D -->|no| C",
+      "pie": "Es una guía para arrancar, no una regla. El umbral de «unos pocos millones» es orientativo: medí latencia y recall con tus datos antes de cambiar de base."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Manos a la obra: medí el recall de tu índice",
+      "md": "Usá pgvector con Docker o Qdrant en modo local, con los embeddings del ejercicio de E-013 o con vectores al azar.",
+      "pasos": [
+        "Cargá al menos cien mil vectores con un campo de metadatos, por ejemplo una categoría.",
+        "Para veinte consultas, calculá los 10 vecinos exactos sin índice y guardalos como respuesta correcta.",
+        "Creá un índice HNSW y repetí las consultas. Calculá el recall: cuántos de los 10 exactos aparecieron.",
+        "Subí ef_search y anotá cómo cambian el recall y el tiempo por consulta.",
+        "Agregá un filtro por categoría y fijate si siguen llegando 10 resultados."
+      ],
+      "listo": "Tenés una tablita con ef_search, recall y milisegundos por consulta, con y sin filtro."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Una **base de datos vectorial** existe para no comparar contra todo: usa **índices aproximados** como **HNSW** o **IVF**, que cambian un poco de **recall** por mucha velocidad. Los **filtros por metadatos** son donde más se rompe en la práctica. **Pinecone** te da un servicio gestionado, **Qdrant** un motor abierto que podés alojar vos o contratar, y **pgvector** te deja quedarte en PostgreSQL. Elegí por tu equipo y tu volumen, y medí."
+    }
+  ],
+  "resumen": [
+    "La búsqueda exacta compara contra todos los vectores; una **base de datos vectorial** usa **índices aproximados** para responder en milisegundos.",
+    "**HNSW** navega un grafo por capas; **IVF** revisa solo las listas más cercanas. Sus parámetros cambian **recall** por velocidad.",
+    "Los **filtros por metadatos** pueden devolver menos resultados de los pedidos si se aplican después de buscar; cada base lo resuelve distinto.",
+    "**Pinecone** es gestionado, **Qdrant** es código abierto en Rust con versión en la nube, y **pgvector** es una extensión de PostgreSQL.",
+    "Un millón de vectores de 1536 dimensiones ocupan unos **6 GB** solo en números: la dimensión del modelo es también un costo."
+  ],
+  "glosario": [
+    {
+      "es": "base de datos vectorial",
+      "en": "vector database",
+      "def": "Base que guarda vectores con sus metadatos y busca los más parecidos a una consulta."
+    },
+    {
+      "es": "vecinos más cercanos",
+      "en": "nearest neighbors",
+      "def": "Los elementos cuya distancia a la consulta es la menor."
+    },
+    {
+      "es": "búsqueda aproximada de vecinos",
+      "en": "approximate nearest neighbor search",
+      "def": "Búsqueda que usa un índice para encontrar casi siempre los vecinos más cercanos, mucho más rápido que comparar contra todos."
+    },
+    {
+      "es": "HNSW",
+      "en": "Hierarchical Navigable Small World",
+      "def": "Índice aproximado en forma de grafo de varias capas que se recorre de arriba hacia abajo."
+    },
+    {
+      "es": "IVF",
+      "en": "inverted file index",
+      "def": "Índice aproximado que agrupa los vectores en listas y revisa solo las más cercanas a la consulta."
+    },
+    {
+      "es": "filtro por metadatos",
+      "en": "metadata filtering",
+      "def": "Restricción de la búsqueda a los elementos cuyos metadatos cumplen una condición."
+    },
+    {
+      "es": "recall",
+      "en": "recall",
+      "def": "Proporción de los resultados correctos que el sistema logró devolver."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "¿Qué cambia un índice aproximado como HNSW respecto de la búsqueda exacta?",
+      "opciones": [
+        "Da siempre los mismos resultados pero ocupa menos disco",
+        "Es mucho más rápido a cambio de que a veces se le escape alguno de los vecinos más cercanos",
+        "Solo funciona con distancia euclídea",
+        "Evita tener que calcular embeddings"
+      ],
+      "correcta": 1,
+      "explicacion": "Los índices aproximados cambian algo de recall por velocidad. Por eso conviene medir el recall con tus datos."
+    },
+    {
+      "pregunta": "Pedís los 5 más cercanos y después descartás los que no son de la categoría pedida. ¿Qué puede pasar?",
+      "opciones": [
+        "Que te lleguen más de 5",
+        "Que la búsqueda sea más lenta que la exacta",
+        "Que te lleguen menos de 5 resultados",
+        "Nada: es la forma recomendada"
+      ],
+      "correcta": 2,
+      "explicacion": "Es el problema del filtrado posterior: si varios de los cercanos no cumplen el filtro, quedan menos resultados. Qdrant filtra durante la búsqueda y pgvector ofrece búsquedas iterativas para evitarlo."
+    },
+    {
+      "pregunta": "En pgvector, ¿qué efecto tiene subir hnsw.ef_search?",
+      "opciones": [
+        "Más recall y más latencia",
+        "Menos memoria",
+        "Cambia la dimensión de los vectores",
+        "Menos recall y menos latencia"
+      ],
+      "correcta": 0,
+      "explicacion": "ef_search es cuántos candidatos mira la búsqueda. Mirar más encuentra más vecinos verdaderos pero tarda más."
+    },
+    {
+      "pregunta": "Tu empresa ya tiene todo en PostgreSQL y vas a guardar unos cientos de miles de fragmentos. ¿Qué opción es la más simple para empezar?",
+      "opciones": [
+        "Montar un clúster de Qdrant en Kubernetes",
+        "Entrenar un índice propio",
+        "Usar pgvector en la base que ya tenés",
+        "No usar índice"
+      ],
+      "correcta": 2,
+      "explicacion": "Con ese volumen, pgvector te evita sumar otra base para operar y te deja combinar vectores con tus tablas y filtros de siempre."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "pgvector: README oficial",
+      "url": "https://github.com/pgvector/pgvector"
+    },
+    {
+      "nombre": "Qdrant: Filtering in Vector Search",
+      "url": "https://qdrant.tech/documentation/search-design/vector-search-filtering/"
+    },
+    {
+      "nombre": "Qdrant: repositorio oficial (licencia Apache 2.0)",
+      "url": "https://github.com/qdrant/qdrant"
+    },
+    {
+      "nombre": "Pinecone: conceptos de la base de datos",
+      "url": "https://docs.pinecone.io/guides/get-started/concepts"
+    },
+    {
+      "nombre": "Pinecone: búsqueda híbrida",
+      "url": "https://docs.pinecone.io/guides/search/hybrid-search.md"
+    },
+    {
+      "nombre": "Malkov y Yashunin (2016): Efficient and robust approximate nearest neighbor search using HNSW graphs",
+      "url": "https://arxiv.org/abs/1603.09320v2"
+    }
+  ],
+  "verificado": "2026-12-15"
+}

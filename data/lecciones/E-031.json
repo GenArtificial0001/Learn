@@ -1,0 +1,318 @@
+{
+  "id": "E-031",
+  "titulo": "Optimizar APIs: caché, routing, gateways y límites",
+  "subtitulo": "Cuando la app crece, la factura y los errores 429 crecen con ella. Estas son las palancas para pagar menos, responder más rápido y no caerse cuando un proveedor falla.",
+  "modulo": "M7 · Despliegue, LLMOps y nube",
+  "minutos": 14,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Distinguir **caché de respuestas**, **caché semántica** y **caché de prompts** del proveedor, y los riesgos de cada una.",
+    "Calcular el ahorro de una caché según su **tasa de aciertos**.",
+    "Diseñar **routing** por dificultad o costo y **fallbacks** entre proveedores.",
+    "Ubicar un **gateway de IA** delante de los modelos y usarlo para límites, presupuestos y logs.",
+    "Elegir entre llamadas en línea, colas y **procesamiento por lotes** según la urgencia."
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "La factura de fin de mes",
+      "md": "Tu asistente del taller ya está en producción (E-028 y E-029). Al mes llegan tres sorpresas: la factura del proveedor triplica lo previsto, los lunes a la mañana aparecen errores **429** (\"demasiados pedidos\", el proveedor te frena por pasar tu **límite de tasa**) y un martes el proveedor tuvo una caída de una hora y tu app quedó muda.\n\nNada de eso se arregla con un prompt mejor. Se arregla con ingeniería alrededor de la API: **no repetir trabajo** (cachés), **no usar el modelo más caro para todo** (routing), **tener plan B** (fallbacks), **ordenar la fila** (límites y colas) y **dejar para después lo que no es urgente** (lotes). Casi todo eso vive en una pieza: el **gateway de IA**. En E-008 aprendiste a medir tokens, costo y latencia; acá los bajamos."
+    },
+    {
+      "tipo": "analogia",
+      "titulo": "La panadería del barrio a la mañana",
+      "md": "A las siete de la mañana la panadería tiene la cola hasta la vereda. Las medialunas ya están hechas en la vitrina: nadie las hornea de nuevo para cada cliente (**caché**). El chico nuevo despacha el pan y las facturas, y la maestra panadera solo atiende los pedidos de tortas (**routing**). Cuando se corta la luz, el dueño manda a buscar pan a la sucursal de la otra cuadra (**fallback**). El numerito de la entrada ordena la cola para que nadie se cuele ni desborde el mostrador (**límite de tasa y cola**). Y los pedidos de catering para el sábado se anotan y se hacen a la noche, más baratos (**lotes**)."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "El gateway de IA, delante de todos los modelos",
+      "mermaid": "flowchart LR\n  A[\"Apps y agentes\"] --> G[\"Gateway de IA\"]\n  G --> L{\"¿Dentro del límite y del presupuesto?\"}\n  L -->|no| Q[\"Cola o error 429 propio\"]\n  L -->|sí| C{\"¿Está en caché?\"}\n  C -->|sí| R[\"Respuesta guardada\"]\n  C -->|no| RT{\"¿Pregunta fácil?\"}\n  RT -->|sí| M1[\"Modelo chico\"]\n  RT -->|no| M2[\"Modelo grande\"]\n  M2 -->|error o caída| FB[\"Proveedor de respaldo\"]\n  M1 --> LOG[\"Logs, costo y trazas\"]\n  M2 --> LOG\n  FB --> LOG",
+      "pie": "Las apps hablan con una sola dirección. El gateway decide límites, caché, modelo y respaldo, y registra el costo de cada pedido."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Caché exacta y caché semántica",
+      "md": "La **caché de respuestas exacta** guarda la respuesta para un texto idéntico. Es segura pero acierta poco: \"¿Qué incluye el service?\" y \"que incluye el service\" son textos distintos.\n\nLa **caché semántica** compara por significado: convierte la pregunta en un **embedding** (E-013), busca en una base vectorial la pregunta guardada más parecida y, si la distancia está por debajo de un **umbral**, devuelve esa respuesta sin llamar al modelo. La documentación de Redis para su caché semántica advierte tres cosas que vale la pena grabarse:\n\n- **El umbral no es fijo**: depende del modelo de embeddings, de las consultas y del negocio. Si lo aflojás, acierta más pero también contesta preguntas que no son la misma.\n- **Separá por usuario**: sin un filtro, una pregunta parecida de otra persona puede devolver una respuesta con datos ajenos.\n- **Definí cuánto dura cada entrada** (TTL), o una respuesta vieja puede quedar viva para siempre.\n\nNo caches respuestas que dependen de datos que cambian (precios, stock, estado de un pedido) o que son personales."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Un gateway de juguete: caché semántica, routing y fallback",
+      "lenguaje": "python",
+      "codigo": "import math\nimport re\nfrom collections import Counter\n\n# --- Caché semántica de juguete (en la vida real: embeddings y una base vectorial) ---\ndef vector(texto):\n    return Counter(re.findall(r\"\\w+\", texto.lower()))\n\ndef coseno(a, b):\n    comun = sum(a[k] * b[k] for k in a)\n    na = math.sqrt(sum(v * v for v in a.values()))\n    nb = math.sqrt(sum(v * v for v in b.values()))\n    return comun / (na * nb) if na and nb else 0.0\n\nclass CacheSemantica:\n    def __init__(self, umbral):\n        self.umbral = umbral\n        self.entradas = []                      # (usuario, vector, respuesta)\n\n    def buscar(self, usuario, pregunta):\n        v = vector(pregunta)\n        candidatos = [(coseno(v, vec), resp) for (u, vec, resp) in self.entradas if u == usuario]\n        sim, resp = max(candidatos, default=(0.0, None))\n        return (resp, sim) if sim >= self.umbral else (None, sim)\n\n    def guardar(self, usuario, pregunta, respuesta):\n        self.entradas.append((usuario, vector(pregunta), respuesta))\n\n# --- Dos proveedores simulados, con costo por llamada en unidades ---\nllamadas = {\"principal\": 0}\ndef proveedor_principal(modelo, pregunta):\n    llamadas[\"principal\"] += 1\n    if llamadas[\"principal\"] == 2:              # simulamos un error 429 (límite de tasa)\n        raise RuntimeError(\"429 demasiados pedidos\")\n    return f\"[{modelo}] respuesta a: {pregunta[:30]}\"\n\ndef proveedor_respaldo(modelo, pregunta):\n    return f\"[respaldo {modelo}] respuesta a: {pregunta[:30]}\"\n\nCOSTO = {\"chico\": 1, \"grande\": 10}\n\ndef elegir_modelo(pregunta):                   # routing por dificultad, regla simple\n    return \"grande\" if len(pregunta.split()) > 12 else \"chico\"\n\ndef gateway(usuario, pregunta, cache, gasto):\n    resp, sim = cache.buscar(usuario, pregunta)\n    if resp:\n        return f\"CACHÉ (similitud {sim:.2f})\", resp\n    modelo = elegir_modelo(pregunta)\n    try:\n        resp = proveedor_principal(modelo, pregunta)\n        origen = f\"principal, modelo {modelo}\"\n    except RuntimeError as error:             # fallback a otro proveedor\n        resp = proveedor_respaldo(modelo, pregunta)\n        origen = f\"respaldo por '{error}', modelo {modelo}\"\n    gasto.append(COSTO[modelo])\n    cache.guardar(usuario, pregunta, resp)\n    return origen, resp\n\npreguntas = [\n    \"¿Qué incluye el service de 20.000 km?\",\n    \"Explicá paso a paso cómo diagnosticar un ruido en la suspensión delantera y qué piezas revisar primero\",\n    \"que incluye el service de los 20.000 km\",\n    \"¿Cuánto sale el service de 20.000 km?\",\n    \"¿Qué incluye el service de 20.000 km?\",\n]\ncache, gasto = CacheSemantica(umbral=0.8), []\nfor p in preguntas:\n    origen, _ = gateway(\"ana\", p, cache, gasto)\n    print(f\"{p[:42]:42} -> {origen}\")\nprint(\"unidades gastadas:\", sum(gasto), \"| sin caché ni routing serían:\", 10 * len(preguntas))\n\n# ¿Y si bajamos el umbral?\nlaxa = CacheSemantica(umbral=0.7)\nlaxa.guardar(\"ana\", preguntas[0], \"Incluye filtros y aceite\")\nresp, sim = laxa.buscar(\"ana\", preguntas[3])\nprint(f\"Umbral 0.7: a '¿Cuánto sale...?' le contesta {resp!r} (similitud {sim:.2f})\")\n",
+      "pie": "Solo biblioteca estándar. La similitud usa conteo de palabras en vez de embeddings para correr sin internet; la idea es la misma. Mirá la última línea: con un umbral más flojo, a la pregunta por el precio le contesta qué incluye el service.",
+      "salida": "¿Qué incluye el service de 20.000 km?      -> principal, modelo chico\nExplicá paso a paso cómo diagnosticar un r -> respaldo por '429 demasiados pedidos', modelo grande\nque incluye el service de los 20.000 km    -> CACHÉ (similitud 0.82)\n¿Cuánto sale el service de 20.000 km?      -> principal, modelo chico\n¿Qué incluye el service de 20.000 km?      -> CACHÉ (similitud 1.00)\nunidades gastadas: 12 | sin caché ni routing serían: 50\nUmbral 0.7: a '¿Cuánto sale...?' le contesta 'Incluye filtros y aceite' (similitud 0.75)"
+    },
+    {
+      "tipo": "texto",
+      "titulo": "La caché de prompts del proveedor",
+      "md": "La **caché de prompts** (*prompt caching*) es otra cosa: no guarda la respuesta, guarda el **procesamiento del comienzo del prompt** en el servidor del proveedor. Sirve cuando muchos pedidos empiezan igual: un prompt de sistema largo, un manual entero, la definición de las herramientas. Cada respuesta se genera de nuevo, así que no hay riesgo de devolver algo viejo.\n\nSegún la documentación de Anthropic, escribir en la caché con duración de 5 minutos cuesta 1,25 veces el precio normal de entrada, y leer de la caché cuesta 0,1 veces (algunos modelos tienen un precio de lectura todavía menor). La duración por defecto es de 5 minutos y hay un largo mínimo de prompt para que se pueda cachear. AWS, en su página de optimización de costos de Bedrock, habla de hasta 90 por ciento menos de costo y hasta 85 por ciento menos de latencia en los modelos que la soportan. La regla práctica: poné **lo fijo al principio y lo variable al final**, para que el prefijo se repita igual en cada llamada."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "Costo relativo de entrada con caché de prompts",
+      "tex": "\\text{costo relativo} = (1 - f) + f \\cdot \\big[\\, h \\cdot 0{,}1 + (1 - h) \\cdot 1{,}25 \\,\\big]",
+      "pie": "f es la fracción del prompt que es prefijo fijo y h la tasa de aciertos de la caché. Los factores 0,1 y 1,25 son los de lectura y escritura a 5 minutos de la documentación de Anthropic. Si h es muy baja, la caché sale más cara que no usarla."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Costo, en porcentaje de no usar caché, según la tasa de aciertos",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "0 %",
+            "20 %",
+            "40 %",
+            "60 %",
+            "80 %",
+            "90 %",
+            "100 %"
+          ],
+          "datasets": [
+            {
+              "label": "Caché de prompts, prefijo fijo del 80 % del prompt (costo de entrada)",
+              "data": [
+                120.0,
+                101.6,
+                83.2,
+                64.8,
+                46.4,
+                37.2,
+                28.0
+              ]
+            },
+            {
+              "label": "Caché de respuestas, exacta o semántica (costo total)",
+              "data": [
+                100,
+                80,
+                60,
+                40,
+                20,
+                10,
+                0
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "tasa de aciertos"
+              }
+            },
+            "y": {
+              "title": {
+                "display": true,
+                "text": "% del costo sin caché"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Calculado. Caché de prompts: con la fórmula de arriba, f igual a 0,8. Caché de respuestas: 1 menos h, sin contar el costo de calcular embeddings ni de la base vectorial. Con menos de un 20 por ciento de aciertos, la caché de prompts cuesta más que no usarla."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Routing y fallbacks",
+      "md": "**Routing de modelos** es mandar cada pedido al modelo más barato que lo resuelve bien. Puede ser una regla simple (largo de la pregunta, tipo de tarea, cliente), un clasificador o un modelo entrenado para decidir. El paper de RouteLLM (2024) entrena enrutadores con datos de preferencias humanas y reporta bajar costos más de 2 veces en algunos casos sin perder calidad. AWS ofrece en Bedrock un enrutamiento inteligente que, en su página de costos, figura en vista previa con 40 a 50 por ciento menos de costo en resultados iniciales. Sea cual sea el método, **medilo con tus evals** (E-024): un router que manda mal las preguntas difíciles ahorra plata y pierde clientes.\n\nUn **fallback** es el plan B: si el proveedor principal devuelve error, se cae o tarda demasiado, el gateway reintenta con espera exponencial (E-004) y después pasa a otro modelo u otro proveedor. Probá el respaldo con tus evals antes de necesitarlo: el prompt que anda bien en un modelo puede andar distinto en otro."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Gateways, límites, colas y lotes",
+      "md": "Un **gateway de IA** es un servicio propio que se pone entre tus apps y los proveedores. Por ejemplo, LiteLLM ofrece un gateway que se aloja uno mismo, con una sola dirección compatible con la API de OpenAI para más de 100 proveedores, balanceo, fallbacks, reintentos, claves virtuales con presupuesto y límite por equipo, y registro del costo de cada pedido. Las nubes tienen los suyos (E-030).\n\nPara los **límites de tasa**, el gateway aplica su propio límite por usuario o equipo, por ejemplo con una **cubeta de tokens**, y lo que pasa del límite va a una **cola** en vez de rebotar con un error.\n\nLo que no necesita respuesta inmediata (resumir los reclamos del día, clasificar mil órdenes de trabajo, correr una eval) va por **procesamiento por lotes**. En la API de lotes de Anthropic todo se cobra al 50 por ciento del precio estándar; la mayoría de los lotes termina en menos de una hora y vencen si no terminan en 24 horas."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Las palancas, lado a lado",
+      "columnas": [
+        "Técnica",
+        "Cuándo conviene",
+        "Qué ahorra",
+        "Riesgo principal"
+      ],
+      "filas": [
+        [
+          "Caché exacta",
+          "Preguntas idénticas repetidas",
+          "Costo y latencia de esas llamadas",
+          "Datos que cambian y quedan viejos"
+        ],
+        [
+          "Caché semántica",
+          "Muchas preguntas parecidas, como preguntas frecuentes",
+          "Costo y latencia de esas llamadas",
+          "Contestar otra pregunta o filtrar datos entre usuarios"
+        ],
+        [
+          "Caché de prompts",
+          "Prefijo largo y fijo en muchas llamadas",
+          "Costo y latencia de la parte fija",
+          "Pagar la escritura si casi no hay aciertos"
+        ],
+        [
+          "Routing de modelos",
+          "Mezcla de pedidos fáciles y difíciles",
+          "Costo por pedido",
+          "Bajar la calidad en los difíciles"
+        ],
+        [
+          "Fallback",
+          "Siempre que haya un servicio crítico",
+          "Caídas y errores 429",
+          "Respuestas distintas con otro modelo"
+        ],
+        [
+          "Límite propio y cola",
+          "Muchos usuarios o equipos compartiendo cuota",
+          "Errores en cascada",
+          "Más espera en horas pico"
+        ],
+        [
+          "Procesamiento por lotes",
+          "Tareas que pueden esperar horas",
+          "Precio por token",
+          "No sirve para usuarios esperando"
+        ]
+      ],
+      "pie": "Resumen de esta lección. Los porcentajes de ahorro dependen del proveedor y del tráfico: medilos con tus propios logs."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Manos a la obra: bajá la factura un 30 por ciento",
+      "md": "Usá los logs de tu asistente (E-026) o generá 200 preguntas de prueba con repeticiones realistas.",
+      "pasos": [
+        "Medí la línea de base: costo, latencia y errores por día, sin ninguna optimización.",
+        "Reordená el prompt para que lo fijo quede al principio y activá la caché de prompts; medí la tasa de aciertos.",
+        "Agregá una caché semántica filtrada por usuario y probá tres umbrales; para cada uno contá aciertos y respuestas equivocadas con tus evals.",
+        "Sumá una regla de routing al modelo chico y verificá con tus evals que la calidad no baja más de lo que aceptaste.",
+        "Configurá un fallback a otro proveedor y forzá un error para ver que funciona; pasá a lotes las tareas que pueden esperar."
+      ],
+      "listo": "Listo cuando tenés una tabla antes y después con costo, latencia, errores y calidad, y cada cambio justificado con números."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Optimizar una app con LLM es **no repetir trabajo** (caché de respuestas o de prompts), **usar el modelo justo** (routing), **tener plan B** (fallbacks), **ordenar la demanda** (límites, colas y lotes) y centralizar todo en un **gateway de IA**. Cada palanca tiene un riesgo para la calidad o la privacidad, por eso ninguna se activa sin medir con evals y logs."
+    }
+  ],
+  "resumen": [
+    "La **caché semántica** compara por significado con un umbral: acierta más que la exacta, pero puede contestar otra pregunta o mezclar usuarios.",
+    "La **caché de prompts** del proveedor reusa el procesamiento de un prefijo fijo; con pocos aciertos sale más cara que no usarla.",
+    "El **routing de modelos** manda cada pedido al modelo más barato que lo resuelve bien, y se valida con evals.",
+    "Los **fallbacks** pasan a otro modelo o proveedor ante errores o caídas, después de reintentar con espera exponencial.",
+    "Un **gateway de IA** centraliza límites, presupuestos, caché, routing y logs; lo que puede esperar va por **procesamiento por lotes**."
+  ],
+  "glosario": [
+    {
+      "es": "caché semántica",
+      "en": "semantic cache",
+      "def": "Caché que devuelve una respuesta guardada si la pregunta nueva es parecida en significado."
+    },
+    {
+      "es": "caché de prompts",
+      "en": "prompt caching",
+      "def": "El proveedor reusa el procesamiento de un comienzo de prompt que se repite."
+    },
+    {
+      "es": "routing de modelos",
+      "en": "model routing",
+      "def": "Elegir para cada pedido el modelo más barato que lo resuelve bien."
+    },
+    {
+      "es": "fallback",
+      "en": "fallback",
+      "def": "Pasar a otro modelo o proveedor cuando el principal falla."
+    },
+    {
+      "es": "gateway de IA",
+      "en": "AI gateway",
+      "def": "Servicio entre las apps y los proveedores que centraliza límites, caché, routing y costos."
+    },
+    {
+      "es": "límite de tasa",
+      "en": "rate limit",
+      "def": "Máximo de pedidos o tokens permitidos por unidad de tiempo."
+    },
+    {
+      "es": "procesamiento por lotes",
+      "en": "batch processing",
+      "def": "Mandar muchos pedidos juntos para resolverlos más tarde y más barato."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Tu caché semántica le contestó a \"¿Cuánto sale el service?\" con la respuesta de \"¿Qué incluye el service?\". ¿Qué ajustás primero?",
+      "opciones": [
+        "Subís la temperatura del modelo",
+        "Hacés más estricto el umbral de similitud y lo validás con evals",
+        "Cambiás a caché de prompts del proveedor",
+        "Desactivás el filtro por usuario"
+      ],
+      "correcta": 1,
+      "explicacion": "Un **umbral** demasiado flojo hace que preguntas distintas se consideren iguales. Se ajusta midiendo aciertos y errores con tus casos de prueba."
+    },
+    {
+      "pregunta": "Con caché de prompts, prefijo fijo del 80 por ciento y una tasa de aciertos del 0 por ciento, ¿cuánto pagás de entrada respecto de no usarla?",
+      "opciones": [
+        "El 28 por ciento",
+        "El 80 por ciento",
+        "El 100 por ciento",
+        "El 120 por ciento"
+      ],
+      "correcta": 3,
+      "explicacion": "0,2 + 0,8 × 1,25 = 1,2: pagás la **escritura** en la caché y nunca la aprovechás. Por eso la caché de prompts necesita un prefijo que de verdad se repita."
+    },
+    {
+      "pregunta": "Tenés que clasificar 50.000 órdenes de trabajo históricas y no hay apuro. ¿Qué técnica baja más el precio por token?",
+      "opciones": [
+        "Procesamiento por lotes",
+        "Caché semántica",
+        "Fallback a otro proveedor",
+        "Streaming con SSE"
+      ],
+      "correcta": 0,
+      "explicacion": "El **procesamiento por lotes** cambia urgencia por precio: en la API de lotes de Anthropic se cobra la mitad del precio estándar."
+    },
+    {
+      "pregunta": "¿Qué ventaja da poner un gateway de IA entre tus apps y los proveedores?",
+      "opciones": [
+        "Hace que los modelos alucinen menos",
+        "Elimina la necesidad de evals",
+        "Garantiza que ningún proveedor se caiga",
+        "Centraliza límites, presupuestos, caché, routing, fallbacks y el registro de costos"
+      ],
+      "correcta": 3,
+      "explicacion": "El **gateway** es un único punto de control: las apps hablan con una dirección y las políticas se cambian en un solo lugar."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Anthropic: Prompt caching (documentación)",
+      "url": "https://platform.claude.com/docs/en/build-with-claude/prompt-caching"
+    },
+    {
+      "nombre": "Anthropic: Batch processing (documentación)",
+      "url": "https://platform.claude.com/docs/en/build-with-claude/batch-processing"
+    },
+    {
+      "nombre": "Redis: Cache LLM Responses con RedisVL (caché semántica)",
+      "url": "https://redis.io/docs/latest/develop/ai/redisvl/user_guide/how_to_guides/llmcache/"
+    },
+    {
+      "nombre": "Ong y otros, RouteLLM: Learning to Route LLMs with Preference Data (2024)",
+      "url": "https://arxiv.org/abs/2406.18665"
+    },
+    {
+      "nombre": "LiteLLM: AI Gateway (documentación)",
+      "url": "https://docs.litellm.ai/docs/simple_proxy/"
+    },
+    {
+      "nombre": "AWS: Amazon Bedrock cost optimization",
+      "url": "https://aws.amazon.com/bedrock/cost-optimization"
+    }
+  ],
+  "verificado": "2026-12-15"
+}

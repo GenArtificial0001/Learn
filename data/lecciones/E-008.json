@@ -1,0 +1,345 @@
+{
+  "id": "E-008",
+  "titulo": "Tokens, costo y latencia: medir y bajar",
+  "subtitulo": "Una app con LLM se paga por token y se sufre en segundos. Aprendé a hacer la cuenta antes de lanzar y a bajarla con caché, batch, modelos chicos y menos contexto.",
+  "modulo": "M2 · El modelo como componente",
+  "minutos": 13,
+  "nivel": "intermedio",
+  "objetivos": [
+    "Calcular el **costo por pedido y por mes** a partir de tokens de entrada, salida y caché.",
+    "Explicar cómo funciona la **caché de prompts** y cómo ordenar el prompt para aprovecharla.",
+    "Decidir cuándo conviene la **API de lotes** (batch) y cuándo un **modelo más chico**.",
+    "Distinguir las partes de la **latencia** y medirlas en tu aplicación.",
+    "Recortar contexto y salida sin perder calidad, probándolo con evals."
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Cómo te cobran",
+      "md": "Las APIs de modelos cobran por **token** (los pedacitos de texto en que se corta todo, E-005) y en **dólares por millón de tokens**. Hay precios distintos para cada cosa:\n\n- **Entrada**: todo lo que mandás. Instrucciones, historial, documentos y también las definiciones de herramientas (E-007).\n- **Salida**: lo que genera el modelo. Suele costar bastante más por token que la entrada.\n- **Caché**: escribir un prefijo en la caché cuesta un poco más que la entrada normal, y leerlo después cuesta mucho menos.\n\nDos detalles que cambian la cuenta. Anthropic avisa que sus modelos desde la versión 4.7 usan un tokenizador que produce alrededor de un 30 % más de tokens para el mismo texto, así que no compares precios por token entre generaciones sin contar de nuevo. Y el contador de tokens de su API es gratis, aunque da una **estimación**."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Precios de referencia (Anthropic, dólares por millón de tokens)",
+      "columnas": [
+        "Modelo",
+        "Entrada",
+        "Salida",
+        "Escritura de caché 5 min",
+        "Lectura de caché",
+        "Batch entrada y salida"
+      ],
+      "filas": [
+        [
+          "Claude Opus 5.5",
+          "4",
+          "20",
+          "5",
+          "0,20",
+          "2 y 10"
+        ],
+        [
+          "Claude Sonnet 5.5",
+          "2",
+          "10",
+          "2,50",
+          "0,10",
+          "1 y 5"
+        ],
+        [
+          "Claude Haiku 5.5, prompts hasta 100 mil tokens",
+          "0,10",
+          "0,50",
+          "0,125",
+          "0,01",
+          "0,05 y 0,25"
+        ],
+        [
+          "Claude Haiku 5.5, prompts de más de 100 mil tokens",
+          "0,50",
+          "2,50",
+          "0,625",
+          "0,05",
+          "0,25 y 1,25"
+        ]
+      ],
+      "pie": "Página oficial de precios de Anthropic, consultada el 15/12/2026. Los precios cambian seguido: revisalos antes de presupuestar. OpenAI y Google publican sus propias tablas con la misma lógica."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "El costo de un pedido y el del mes",
+      "tex": "C_{\\text{pedido}} = \\frac{T_{e}\\,p_{e} + T_{s}\\,p_{s} + T_{ce}\\,p_{ce} + T_{cl}\\,p_{cl}}{10^{6}} \\qquad C_{\\text{mes}} = C_{\\text{pedido}} \\times \\text{pedidos por mes}",
+      "pie": "T son tokens y p precios por millón: e entrada sin caché, s salida, ce escritura en caché, cl lectura de caché. Con caché, la entrada se reparte entre las tres primeras clases de token."
+    },
+    {
+      "tipo": "interactivo",
+      "titulo": "Calculadora: el mismo pedido con distintos modelos",
+      "widget": "calculadora-tokens",
+      "params": {
+        "modelos": [
+          {
+            "nombre": "Opus 5.5",
+            "entrada": 4,
+            "salida": 20
+          },
+          {
+            "nombre": "Sonnet 5.5",
+            "entrada": 2,
+            "salida": 10
+          },
+          {
+            "nombre": "Sonnet 5.5 Batch",
+            "entrada": 1,
+            "salida": 5
+          },
+          {
+            "nombre": "Haiku 5.5",
+            "entrada": 0.1,
+            "salida": 0.5
+          }
+        ],
+        "entrada": 3000,
+        "salida": 300,
+        "pedidos": 3300,
+        "fuente": "Precios oficiales de Anthropic consultados el 15/12/2026 (US$ por millón de tokens). Haiku 5.5 con prompts de hasta 100 mil tokens."
+      },
+      "ayuda": "Arranca con 3.300 pedidos por día, unos 100 mil por mes. Subí los tokens de salida de 300 a 1.500 y mirá cuánto más pesa la salida que la entrada. Después compará Sonnet con Haiku: si la tarea es simple, la diferencia por mes es enorme."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "La cuenta en Python, con caché y batch",
+      "lenguaje": "python",
+      "codigo": "# Precios en dólares por millón de tokens (Anthropic, consultados el 15/12/2026)\nPRECIOS = {\n    \"sonnet-5.5\": {\"entrada\": 2.00, \"salida\": 10.00, \"escritura_cache\": 2.50, \"lectura_cache\": 0.10},\n    \"haiku-5.5\":  {\"entrada\": 0.10, \"salida\": 0.50,  \"escritura_cache\": 0.125, \"lectura_cache\": 0.01},\n}\n\ndef costo_pedido(modelo, entrada, salida, lectura_cache=0, escritura_cache=0):\n    p = PRECIOS[modelo]\n    dolares = (entrada * p[\"entrada\"] + salida * p[\"salida\"]\n               + lectura_cache * p[\"lectura_cache\"] + escritura_cache * p[\"escritura_cache\"])\n    return dolares / 1_000_000\n\n# Un asistente de soporte: 2.500 tokens fijos (instrucciones y herramientas),\n# 500 tokens que cambian (la pregunta y datos del cliente) y 300 de respuesta.\nFIJO, VARIABLE, RESPUESTA = 2_500, 500, 300\n\nescenarios = {\n    \"Sonnet sin caché\": costo_pedido(\"sonnet-5.5\", FIJO + VARIABLE, RESPUESTA),\n    \"Sonnet con caché\": costo_pedido(\"sonnet-5.5\", VARIABLE, RESPUESTA, lectura_cache=FIJO),\n    \"Haiku sin caché\":  costo_pedido(\"haiku-5.5\", FIJO + VARIABLE, RESPUESTA),\n}\n# Batch: 50 % menos en entrada y salida\nescenarios[\"Sonnet en batch\"] = escenarios[\"Sonnet sin caché\"] * 0.5\n\nfor nombre, c in escenarios.items():\n    print(f\"{nombre:17} por pedido: US$ {c:.5f}  |  100.000 pedidos/mes: US$ {c * 100_000:,.2f}\")\n\n# Cuándo conviene la caché: la primera vez se escribe (cuesta 1,25 veces la entrada)\nprimera = costo_pedido(\"sonnet-5.5\", VARIABLE, RESPUESTA, escritura_cache=FIJO)\nprint(f\"Primer pedido con escritura de caché: US$ {primera:.5f}\")\n",
+      "pie": "Corre sin internet. Usa los precios publicados el 15/12/2026. En un pedido real, el mínimo para cachear en estos modelos es de 512 tokens: un prefijo más corto no se cachea y la API no da error.",
+      "salida": "Sonnet sin caché  por pedido: US$ 0.00900  |  100.000 pedidos/mes: US$ 900.00\nSonnet con caché  por pedido: US$ 0.00425  |  100.000 pedidos/mes: US$ 425.00\nHaiku sin caché   por pedido: US$ 0.00045  |  100.000 pedidos/mes: US$ 45.00\nSonnet en batch   por pedido: US$ 0.00450  |  100.000 pedidos/mes: US$ 450.00\nPrimer pedido con escritura de caché: US$ 0.01025"
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Costo mensual según el volumen de pedidos",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "1.000",
+            "10.000",
+            "100.000",
+            "1.000.000"
+          ],
+          "datasets": [
+            {
+              "label": "Sonnet 5.5 sin caché",
+              "data": [
+                9,
+                90,
+                900,
+                9000
+              ]
+            },
+            {
+              "label": "Sonnet 5.5 con caché del prefijo",
+              "data": [
+                4.25,
+                42.5,
+                425,
+                4250
+              ]
+            },
+            {
+              "label": "Haiku 5.5 sin caché",
+              "data": [
+                0.45,
+                4.5,
+                45,
+                450
+              ]
+            }
+          ]
+        },
+        "options": {
+          "plugins": {
+            "legend": {
+              "position": "bottom"
+            }
+          },
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Pedidos por mes"
+              }
+            },
+            "y": {
+              "type": "logarithmic",
+              "title": {
+                "display": true,
+                "text": "Dólares por mes, escala logarítmica"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Datos calculados con el código de arriba: 2.500 tokens fijos, 500 variables y 300 de salida por pedido, con los precios de Anthropic del 15/12/2026. La versión con caché supone que el prefijo fijo siempre se lee de caché y no cuenta las escrituras."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Caché de prompts: no pagues dos veces lo mismo",
+      "md": "En casi todas las apps, el principio del prompt se repite en cada pedido: las instrucciones, las herramientas, los ejemplos. La **caché de prompts** (*prompt caching*) guarda ese prefijo ya procesado y lo reutiliza.\n\nCómo funciona en Anthropic, según su documentación:\n\n- La caché cubre el prefijo en este orden: **herramientas, sistema y mensajes**, hasta el bloque que marcás con `cache_control`. Hay además un modo automático que mueve la marca a medida que crece la conversación.\n- Solo hay acierto si el prefijo es **idéntico al cien por ciento**. Una fecha u hora metida en las instrucciones rompe la caché en cada pedido.\n- Dura **5 minutos** y se renueva gratis cada vez que se usa. Hay una opción de una hora que cuesta más al escribir.\n- La respuesta trae los campos `cache_creation_input_tokens` y `cache_read_input_tokens`: si los dos dan cero, no se cacheó nada.\n\nEn OpenAI la caché está activada por defecto en los modelos que la soportan, con un mínimo de 1.024 tokens en los más nuevos, y la guía pide lo mismo: lo estable primero, lo que cambia al final. Ojo: la caché baja el precio, **no libera lugar** en la ventana de contexto."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Cómo ordenar el prompt para la caché",
+      "mermaid": "flowchart LR\n  T[\"Herramientas\"] --> S[\"Instrucciones del sistema\"]\n  S --> E[\"Ejemplos fijos\"]\n  E --> B[\"Marca de caché\"]\n  B --> H[\"Historial y documentos del pedido\"]\n  H --> P[\"Pregunta actual\"]",
+      "pie": "Todo lo que está antes de la marca tiene que ser idéntico entre pedidos. Lo que cambia, al final."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Batch, modelos chicos y menos contexto",
+      "md": "**API de lotes** (*batch*). Si la respuesta no hace falta ya, mandá los pedidos juntos. En Anthropic cuesta **la mitad** en entrada y salida, la mayoría de los lotes termina en menos de una hora y el máximo es 24 horas. Entran hasta 100 mil pedidos o 256 megabytes por lote, y el descuento se suma al de la caché. Sirve para evals (E-024), clasificar un archivo histórico o generar descripciones de productos.\n\n**Modelo chico para tareas simples**. La propia guía de Anthropic dice que a veces bajás costo y latencia más fácil **cambiando de modelo** que retocando el prompt. Un clasificador de intención no necesita el modelo más grande. Enviar cada pedido al modelo justo se llama **enrutamiento de modelos** (*routing*), y lo profundizamos en E-031.\n\n**Menos contexto y menos salida**. Recortá historial (E-012), mandá solo los fragmentos relevantes (E-015), sacá herramientas que no se usan y poné un límite razonable de tokens de salida. Cada recorte se prueba contra tus evals: barato y malo no sirve."
+    },
+    {
+      "tipo": "analogia",
+      "titulo": "El lavadero de autos",
+      "md": "En el lavadero del barrio tenés el **lavado express** (esperás ahí, pagás precio lleno) y el **dejalo y pasá a la tarde** (más barato, te lo devuelven cuando pueden). Eso es la API normal contra la de lotes.\n\nLa **caché** es como el cliente de todos los días al que ya le conocen el auto: no le vuelven a preguntar modelo, color y patente, arrancan directo. Y el **modelo chico** es no pedir el lavado completo con encerado cuando solo querías sacarle el barro."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Un enrutador de costo simple",
+      "mermaid": "flowchart TD\n  P[\"Pedido nuevo\"] --> U{\"¿Hace falta la respuesta ya?\"}\n  U -->|no| L[\"API de lotes, mitad de precio\"]\n  U -->|sí| C{\"¿Es una tarea simple?\"}\n  C -->|sí| H[\"Modelo chico\"]\n  C -->|no| G[\"Modelo grande\"]\n  H --> V{\"¿Pasa la validación?\"}\n  V -->|no| G\n  V -->|sí| R[\"Respuesta\"]\n  G --> R",
+      "pie": "Si la respuesta del modelo chico no pasa tus chequeos, se escala al grande. Medí cuántas veces pasa: si escala siempre, el ahorro desaparece."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Latencia: dónde se van los segundos",
+      "md": "La **latencia** de un pedido tiene dos partes grandes:\n\n- **Tiempo hasta el primer token** (*time to first token*): lo que tarda en empezar a responder. Crece con la entrada; la caché lo baja porque, según Anthropic, reduce mucho el tiempo de procesamiento del prefijo.\n- **Generación**: los tokens de salida salen de a uno, así que una respuesta el doble de larga tarda más o menos el doble.\n\nPor eso el **streaming** (E-006) no baja el tiempo total pero sí el que *siente* el usuario. Medí siempre con números de tu app: guardá el tiempo hasta el primer token y el total de cada pedido, y mirá la mediana y el percentil 95 (el pedido lento típico), no solo el promedio. Y acordate de los **límites de tasa**: si te pasás, la API responde con error 429 y la latencia real incluye la espera."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Manos a la obra: presupuesto de tu asistente",
+      "pasos": [
+        "Estimá para tu app los tokens fijos, los variables y los de salida de un pedido típico.",
+        "Cambiá los números en el código y calculá el costo mensual para 10 mil y 100 mil pedidos.",
+        "Agregá un escenario que combine caché y batch (el descuento de batch se aplica también a la lectura de caché).",
+        "Escribí qué tareas de tu app podrían ir a un modelo chico y cómo comprobarías que la calidad no baja."
+      ],
+      "listo": "Tenés una tabla con al menos cuatro escenarios de costo mensual y una lista de tareas candidatas a modelo chico o a batch."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "El costo es **tokens por precio**, y la latencia es sobre todo **entrada larga más salida larga**. Antes de optimizar, medí. Después atacá en este orden: **caché** para lo que se repite, **batch** para lo que puede esperar, **modelo chico** para lo simple y **menos contexto** para todo, siempre con evals que confirmen que la calidad se mantiene."
+    }
+  ],
+  "resumen": [
+    "Se paga por **token**: entrada, salida, escritura y lectura de caché tienen precios distintos.",
+    "La **caché de prompts** necesita un prefijo idéntico: lo estable primero y lo que cambia al final.",
+    "La **API de lotes** de Anthropic cuesta la mitad y devuelve en hasta 24 horas.",
+    "El **enrutamiento de modelos** manda lo simple a un modelo chico y lo difícil al grande.",
+    "La latencia se divide en **tiempo hasta el primer token** y generación, y se mide con mediana y percentil 95.",
+    "Todo recorte de costo se valida con **evals** para no perder calidad."
+  ],
+  "glosario": [
+    {
+      "es": "token",
+      "en": "token",
+      "def": "Pedacito de texto que el modelo procesa; es la unidad con la que se cobra."
+    },
+    {
+      "es": "tokenizador",
+      "en": "tokenizer",
+      "def": "Componente que corta el texto en tokens; distintos modelos cortan distinto el mismo texto."
+    },
+    {
+      "es": "caché de prompts",
+      "en": "prompt caching",
+      "def": "Reutilizar un prefijo de prompt ya procesado para pagar menos y responder más rápido."
+    },
+    {
+      "es": "streaming",
+      "en": "streaming",
+      "def": "Recibir la respuesta a medida que se genera, en lugar de esperarla completa."
+    },
+    {
+      "es": "límite de tasa",
+      "en": "rate limit",
+      "def": "Máximo de pedidos o tokens por minuto que permite la API; pasarlo da error 429."
+    },
+    {
+      "es": "eval",
+      "en": "eval",
+      "def": "Prueba sistemática de un sistema de IA contra un conjunto de casos, para medir si un cambio lo mejora o lo empeora."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Un pedido usa 3.000 tokens de entrada y 300 de salida en un modelo que cobra 2 y 10 dólares por millón. ¿Cuánto cuesta?",
+      "opciones": [
+        "0,006 dólares",
+        "0,003 dólares",
+        "0,009 dólares",
+        "0,09 dólares"
+      ],
+      "correcta": 2,
+      "explicacion": "3.000 por 2 más 300 por 10 da 9.000; dividido un millón son **0,009 dólares**."
+    },
+    {
+      "pregunta": "Tu prompt empieza con la fecha y hora actual y después vienen las instrucciones fijas. ¿Qué pasa con la caché?",
+      "opciones": [
+        "El prefijo cambia en cada pedido y la caché casi nunca acierta",
+        "Funciona igual, la caché ignora las fechas",
+        "La caché se vuelve gratis",
+        "Se cachea solo la fecha"
+      ],
+      "correcta": 0,
+      "explicacion": "La caché exige un prefijo **idéntico**. Lo que cambia va al final, después de la parte fija."
+    },
+    {
+      "pregunta": "Tenés que clasificar 50 mil reclamos viejos para un informe del mes que viene. ¿Qué conviene?",
+      "opciones": [
+        "Streaming para que salga más rápido",
+        "El modelo más grande sin caché",
+        "Mandarlos de a uno en tiempo real",
+        "La API de lotes, que cuesta la mitad y no necesita respuesta inmediata"
+      ],
+      "correcta": 3,
+      "explicacion": "No hay apuro, así que el **batch** es ideal: en Anthropic cuesta el 50 % y devuelve en hasta 24 horas."
+    },
+    {
+      "pregunta": "¿Qué mejora el streaming?",
+      "opciones": [
+        "El costo total de tokens",
+        "La latencia que percibe el usuario, porque ve la respuesta mientras se genera",
+        "La cantidad de tokens de salida",
+        "El límite de tasa"
+      ],
+      "correcta": 1,
+      "explicacion": "El tiempo total es casi el mismo, pero el usuario empieza a leer enseguida: baja la **latencia percibida**."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Anthropic: Pricing (documentación de la plataforma)",
+      "url": "https://platform.claude.com/docs/en/about-claude/pricing"
+    },
+    {
+      "nombre": "Anthropic: Prompt caching",
+      "url": "https://platform.claude.com/docs/en/build-with-claude/prompt-caching"
+    },
+    {
+      "nombre": "Anthropic: Batch processing",
+      "url": "https://platform.claude.com/docs/en/build-with-claude/batch-processing"
+    },
+    {
+      "nombre": "Anthropic: Token counting",
+      "url": "https://platform.claude.com/docs/en/build-with-claude/token-counting"
+    },
+    {
+      "nombre": "OpenAI: Prompt caching (guía)",
+      "url": "https://developers.openai.com/api/docs/guides/prompt-caching"
+    },
+    {
+      "nombre": "Anthropic: Prompt engineering overview (cuándo cambiar de modelo)",
+      "url": "https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/overview"
+    }
+  ],
+  "verificado": "2026-12-15"
+}

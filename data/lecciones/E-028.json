@@ -1,0 +1,299 @@
+{
+  "id": "E-028",
+  "titulo": "De notebook a servicio: FastAPI y Docker",
+  "subtitulo": "Tu prototipo funciona en el notebook; ahora tiene que responder a otros programas, todo el día, igual en tu máquina que en la nube.",
+  "modulo": "M7 · Despliegue, LLMOps y nube",
+  "minutos": 13,
+  "nivel": "intermedio",
+  "objetivos": [
+    "Exponer una aplicación con LLM como una **API** con FastAPI, con entrada validada y un endpoint de salud.",
+    "Transmitir la respuesta del modelo token a token con **Server-Sent Events** (SSE).",
+    "Separar la configuración del código usando **variables de entorno**.",
+    "Escribir un **Dockerfile** mínimo y distinguir imagen, contenedor y registro.",
+    "Revisar salud y logs de un servicio que corre en un contenedor."
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "El notebook no atiende el teléfono",
+      "md": "Armaste un asistente que responde consultas sobre el manual del taller. En tu notebook de Jupyter anda bárbaro. Pero el equipo de la web, la app del celular y el bot de WhatsApp no pueden \"abrir tu notebook\": necesitan una dirección a la que mandarle la pregunta y de la que recibir la respuesta.\n\nEse paso tiene dos partes. Primero convertís tu código en un **servicio**: un programa que queda escuchando pedidos por HTTP y contesta con un formato fijo. Eso es una **API**. Después lo empaquetás en un **contenedor**, para que corra igual en tu máquina, en la de un compañero y en un servidor de la nube. En esta lección usamos **FastAPI** para lo primero y **Docker** para lo segundo, que son las herramientas que nombran los programas de ITBA, Henry y Coderhouse en sus módulos de despliegue."
+    },
+    {
+      "tipo": "analogia",
+      "titulo": "De la cocina de casa al food truck",
+      "md": "Cocinar en tu casa es el notebook: probás, ajustás la sal, nadie más come. Abrir un local es armar la **API**: hay una carta fija (los endpoints), un mostrador donde se hacen los pedidos y un cartel de \"abierto\" en la puerta (el endpoint de salud).\n\nEl **contenedor** es el food truck: la cocina entera, con sus hornallas y sus ingredientes, viaja adentro del camión. Lo estacionás en Palermo o en Quilmes y funciona igual, porque no depende de la cocina del lugar. Y la **imagen** es el plano del camión: con el mismo plano armás todos los camiones que quieras, idénticos."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Del código al servicio en producción",
+      "mermaid": "flowchart LR\n  A[\"Código: main.py\"] --> B[\"Dockerfile\"]\n  R[\"requirements.txt\"] --> B\n  B -->|docker build| C[\"Imagen asistente:0.1\"]\n  C -->|docker push| D[\"Registro de imágenes\"]\n  D -->|docker run| E[\"Contenedor en un servidor\"]\n  V[\"Variables de entorno\"] --> E\n  E --> F[\"API en el puerto 80\"]\n  U[\"Web, app o bot\"] -->|POST /chat| F\n  M[\"Monitoreo\"] -->|GET /healthz| F\n  E -->|salida estándar| G[\"Logs\"]",
+      "pie": "La imagen se construye una vez y se guarda en un registro. Cada servidor descarga esa misma imagen y la corre con su propia configuración."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "La API con FastAPI",
+      "md": "**FastAPI** es un framework de Python para construir APIs web. Definís cada *endpoint* (una ruta, como `/chat`, con un método HTTP, como POST) con una función. Los datos de entrada se describen con modelos de **Pydantic**, que ya usaste en E-004 y E-011: si llega un JSON sin el campo `texto`, FastAPI responde con un error claro antes de que tu código lo toque.\n\nUn servicio serio tiene, como mínimo, dos endpoints:\n\n- **`/chat`**: el que hace el trabajo de verdad.\n- **`/healthz`**: un *health check* o chequeo de salud. Responde \"ok\" en milisegundos y **no llama al modelo**. Lo usan el balanceador de carga, Docker o Kubernetes (E-029) para saber si el proceso está vivo y si le pueden mandar tráfico."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Un servicio mínimo con salud y streaming",
+      "lenguaje": "python",
+      "codigo": "import asyncio\nimport logging\nimport os\nfrom collections.abc import AsyncIterable\n\nfrom fastapi import FastAPI\nfrom fastapi.sse import EventSourceResponse, ServerSentEvent\nfrom pydantic import BaseModel\nfrom pydantic_settings import BaseSettings\n\n\nclass Config(BaseSettings):\n    # Se lee de variables de entorno: MODELO, NIVEL_LOG (sin importar mayúsculas)\n    modelo: str = \"modelo-de-prueba\"\n    nivel_log: str = \"INFO\"\n\n\nconfig = Config()\nlogging.basicConfig(level=config.nivel_log)\nlog = logging.getLogger(\"asistente\")\n\napp = FastAPI(title=\"Asistente del taller\")\n\n\nclass Pregunta(BaseModel):\n    texto: str\n\n\n@app.get(\"/healthz\")\nasync def salud() -> dict:\n    # Responde rápido y sin llamar al modelo: solo dice \"estoy vivo\"\n    return {\"estado\": \"ok\", \"modelo\": config.modelo}\n\n\nasync def generar(texto: str) -> AsyncIterable[str]:\n    # Acá iría la llamada al LLM con streaming (lo vimos en E-006).\n    # La simulamos para que el servicio se pueda probar sin clave de API.\n    for palabra in f\"Recibí tu consulta sobre: {texto}\".split():\n        await asyncio.sleep(0.05)\n        yield palabra + \" \"\n\n\n@app.post(\"/chat\", response_class=EventSourceResponse)\nasync def chat(p: Pregunta) -> AsyncIterable[ServerSentEvent]:\n    log.info(\"consulta recibida: %d caracteres\", len(p.texto))\n    async for trozo in generar(p.texto):\n        yield ServerSentEvent(data=trozo, event=\"token\")\n    yield ServerSentEvent(raw_data=\"[FIN]\", event=\"fin\")\n",
+      "pie": "Necesita las bibliotecas fastapi y pydantic-settings. Sigue la documentación oficial de FastAPI: la respuesta EventSourceResponse se agregó en la versión 0.135.0. La llamada real al modelo está simulada para no necesitar clave de API."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Streaming con Server-Sent Events",
+      "md": "Un LLM tarda varios segundos en escribir una respuesta larga. Si esperás a tenerla completa, el usuario mira una pantalla vacía. Con **streaming** mandás cada pedacito apenas sale del modelo.\n\nLa forma más común en la web es **Server-Sent Events** (SSE, \"eventos enviados por el servidor\"): una conexión HTTP que queda abierta y por la que el servidor manda texto con un formato simple. Cada evento tiene líneas como `event:` y `data:`, y termina con una línea en blanco. El tipo de contenido es `text/event-stream`.\n\nSegún la documentación de FastAPI, SSE funciona con cualquier método HTTP, no solo GET, y por eso sirve para un chat que recibe la pregunta por POST. FastAPI además pone solo los encabezados que evitan que un proxy guarde o retenga el flujo, y manda un comentario de \"sigo vivo\" cada 15 segundos si no hubo mensajes."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Qué viaja por el cable en SSE",
+      "lenguaje": "python",
+      "codigo": "import json\n\ndef evento_sse(data=None, event=None, id=None, raw=None):\n    \"\"\"Arma un evento con el formato de texto de Server-Sent Events.\"\"\"\n    lineas = []\n    if event:\n        lineas.append(f\"event: {event}\")\n    if id is not None:\n        lineas.append(f\"id: {id}\")\n    valor = raw if raw is not None else json.dumps(data, ensure_ascii=False)\n    lineas.append(f\"data: {valor}\")\n    return \"\\n\".join(lineas) + \"\\n\\n\"   # una línea en blanco cierra el evento\n\nrespuesta = \"El service de 20.000 km incluye filtros y aceite\"\nflujo = \"\"\nfor i, palabra in enumerate(respuesta.split()):\n    flujo += evento_sse(palabra + \" \", event=\"token\", id=i)\nflujo += evento_sse(raw=\"[FIN]\", event=\"fin\")\n\nprint(flujo[:120])\nprint(\"...\")\nprint(\"eventos enviados:\", flujo.count(\"\\n\\n\"))\nprint(\"bytes totales:\", len(flujo.encode(\"utf-8\")))\n",
+      "pie": "Solo biblioteca estándar. Arma a mano el texto que FastAPI genera por vos, para que veas que SSE es texto plano con un formato fijo.",
+      "salida": "event: token\nid: 0\ndata: \"El \"\n\nevent: token\nid: 1\ndata: \"service \"\n\nevent: token\nid: 2\ndata: \"de \"\n\nevent: token\nid: 3\n\n...\neventos enviados: 10\nbytes totales: 334"
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Segundos hasta ver texto en pantalla, con y sin streaming",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "50 tokens",
+            "100 tokens",
+            "200 tokens",
+            "400 tokens",
+            "800 tokens"
+          ],
+          "datasets": [
+            {
+              "label": "Sin streaming: esperás la respuesta completa",
+              "data": [
+                1.85,
+                3.1,
+                5.6,
+                10.6,
+                20.6
+              ]
+            },
+            {
+              "label": "Con streaming: ves el primer token",
+              "data": [
+                0.6,
+                0.6,
+                0.6,
+                0.6,
+                0.6
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "title": {
+                "display": true,
+                "text": "segundos"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Calculado con supuestos, no medido: 0,6 segundos hasta el primer token y 40 tokens por segundo de generación. Sin streaming la espera es 0,6 + tokens / 40. El tiempo total es el mismo en los dos casos; lo que cambia es cuándo empieza a leer el usuario."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Configuración por variables de entorno",
+      "md": "El mismo servicio corre en tu máquina con un modelo barato, en pruebas con otro y en producción con otro más. Si el nombre del modelo, el nivel de logs o la clave de API están escritos en el código, cada cambio es un cambio de código.\n\nLa regla es: **el código es igual en todos lados; la configuración llega por variables de entorno**. En el ejemplo, la clase `Config` hereda de `BaseSettings` (de la biblioteca pydantic-settings) y lee `MODELO` y `NIVEL_LOG` del entorno, con su tipo validado. La clave del proveedor se lee igual, por ejemplo `os.environ[\"ANTHROPIC_API_KEY\"]`, y **nunca** se copia a la imagen ni se sube al repositorio.\n\nLos **logs** van a la salida estándar. No hace falta escribir archivos: Docker los junta y los podés ver con `docker logs`. En E-026 vimos cómo sumarles trazas."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Dockerfile mínimo",
+      "lenguaje": "texto",
+      "codigo": "FROM python:3.14\n\nWORKDIR /code\n\n# 1. Primero solo las dependencias: Docker reusa esta capa si no cambian\nCOPY ./requirements.txt /code/requirements.txt\nRUN pip install --no-cache-dir --upgrade -r /code/requirements.txt\n\n# 2. Después el código de la app\nCOPY ./app /code/app\n\n# 3. Nada de claves ni archivos .env adentro de la imagen:\n#    la configuración llega como variables de entorno al correr el contenedor.\n\n# 4. Forma \"exec\" (lista JSON) para que el proceso se apague prolijo\nCMD [\"fastapi\", \"run\", \"app/main.py\", \"--port\", \"80\"]\n",
+      "pie": "Basado en el ejemplo de la documentación de FastAPI para Docker. El orden importa: copiar primero requirements.txt hace que Docker no reinstale las dependencias cada vez que cambiás una línea de código. Sumá un archivo .dockerignore para que .env y la carpeta del entorno virtual no entren a la imagen."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Las piezas de Docker",
+      "columnas": [
+        "Pieza",
+        "Qué es",
+        "Comando típico"
+      ],
+      "filas": [
+        [
+          "Dockerfile",
+          "La receta: de qué imagen base partir, qué copiar, qué instalar y qué comando correr",
+          "se escribe a mano"
+        ],
+        [
+          "Imagen",
+          "El paquete con todo lo que el contenedor necesita para arrancar; una vez construida no cambia",
+          "docker build -t asistente:0.1 ."
+        ],
+        [
+          "Capa",
+          "Cada instrucción del Dockerfile agrega un conjunto de cambios de archivos; las capas se reusan",
+          "se ve con docker history"
+        ],
+        [
+          "Contenedor",
+          "Una imagen corriendo, con una capa fina de escritura encima",
+          "docker run -d -p 8000:80 asistente:0.1"
+        ],
+        [
+          "Registro",
+          "Un servidor donde se guardan y comparten imágenes",
+          "docker push"
+        ],
+        [
+          "Logs",
+          "Lo que el proceso escribe en la salida estándar y de error",
+          "docker logs -f asistente"
+        ]
+      ],
+      "pie": "Definiciones de imagen y capas según la guía de conceptos de Docker."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Construir, correr y mirar",
+      "lenguaje": "bash",
+      "codigo": "# requirements.txt tiene: fastapi[standard] y pydantic-settings\ndocker build -t asistente:0.1 .\n\n# Correr el contenedor: puerto 8000 de tu máquina al 80 del contenedor,\n# configuración desde un archivo .env que NO está en la imagen\ndocker run -d --name asistente -p 8000:80 --env-file .env asistente:0.1\n\n# Probar salud y streaming\ncurl http://localhost:8000/healthz\ncurl -N -X POST http://localhost:8000/chat -H \"Content-Type: application/json\" -d '{\"texto\": \"frenos\"}'\n\n# Ver los logs (todo lo que la app escribe en la salida estándar)\ndocker logs -f asistente\n",
+      "pie": "El archivo .env vive solo en la máquina donde corrés el contenedor. La opción -N de curl muestra los eventos a medida que llegan."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Manos a la obra: tu asistente en un contenedor",
+      "md": "Tomá el asistente de RAG que armaste en E-015 (o el ejemplo de esta lección) y convertilo en servicio.",
+      "pasos": [
+        "Mové la lógica del notebook a un módulo app/main.py con un endpoint POST /chat que use SSE y un GET /healthz.",
+        "Sacá del código todo lo que cambia entre entornos (modelo, nivel de logs, clave) y leelo con BaseSettings u os.environ.",
+        "Escribí el Dockerfile y un .dockerignore que deje afuera .env y el entorno virtual.",
+        "Construí la imagen, corré el contenedor con --env-file y probá los dos endpoints con curl.",
+        "Mirá los logs con docker logs y verificá que no aparezca ninguna clave ni texto completo de los usuarios."
+      ],
+      "listo": "Listo cuando un compañero puede correr tu servicio con docker run y su propio .env, sin instalar Python ni tocar el código."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Pasar de notebook a servicio es separar tres cosas: **el código** (igual en todos lados), **la configuración** (variables de entorno) y **el empaquetado** (una imagen de Docker que corre igual en cualquier máquina). Con un endpoint de salud, streaming por SSE y logs en la salida estándar, tu asistente ya está listo para que lo orqueste Kubernetes, que es el tema de E-029."
+    }
+  ],
+  "resumen": [
+    "Un **servicio** expone tu app como una **API** HTTP; FastAPI define cada endpoint con una función y valida la entrada con Pydantic.",
+    "El **endpoint de salud** responde rápido y sin llamar al modelo, para que la plataforma sepa si el proceso está vivo.",
+    "Con **Server-Sent Events** el usuario ve el primer token enseguida en vez de esperar la respuesta completa.",
+    "La **configuración** y las claves llegan por **variables de entorno**, nunca dentro del código ni de la imagen.",
+    "El **Dockerfile** es la receta, la **imagen** es el paquete inmutable y el **contenedor** es la imagen corriendo."
+  ],
+  "glosario": [
+    {
+      "es": "FastAPI",
+      "en": "FastAPI",
+      "def": "Framework de Python para construir APIs web con validación automática de datos."
+    },
+    {
+      "es": "eventos enviados por el servidor",
+      "en": "Server-Sent Events (SSE)",
+      "def": "Conexión HTTP abierta por la que el servidor manda eventos de texto a medida que los tiene."
+    },
+    {
+      "es": "imagen de contenedor",
+      "en": "container image",
+      "def": "Paquete inmutable con todo lo que un contenedor necesita para arrancar."
+    },
+    {
+      "es": "contenedor Docker",
+      "en": "Docker container",
+      "def": "Una imagen en ejecución, aislada del resto del sistema."
+    },
+    {
+      "es": "chequeo de salud",
+      "en": "health check",
+      "def": "Endpoint o prueba periódica que indica si un servicio está vivo y listo para recibir tráfico."
+    },
+    {
+      "es": "variable de entorno",
+      "en": "environment variable",
+      "def": "Valor que el sistema le pasa al programa al arrancar, usado para configuración y claves."
+    },
+    {
+      "es": "API REST",
+      "en": "REST API",
+      "def": "Interfaz web donde cada recurso tiene una URL y se opera con métodos HTTP."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "¿Qué debería hacer el endpoint /healthz de un asistente con LLM?",
+      "opciones": [
+        "Mandarle una pregunta de prueba al modelo y devolver la respuesta",
+        "Responder rápido que el proceso está vivo, sin llamar al modelo",
+        "Devolver la clave de API para que el monitor la verifique",
+        "Reiniciar el contenedor si tarda más de un segundo"
+      ],
+      "correcta": 1,
+      "explicacion": "El chequeo de salud tiene que ser **rápido y barato**: lo consultan seguido el balanceador, Docker o Kubernetes. Llamar al modelo lo haría lento, caro y dependiente del proveedor."
+    },
+    {
+      "pregunta": "Con streaming por SSE, ¿qué mejora para el usuario?",
+      "opciones": [
+        "El modelo genera más tokens por segundo",
+        "La respuesta cuesta menos tokens",
+        "Empieza a leer apenas sale el primer token, aunque el tiempo total sea el mismo",
+        "La conexión deja de usar HTTP"
+      ],
+      "correcta": 2,
+      "explicacion": "SSE no acelera al modelo: cambia **cuándo** llega el texto. La espera percibida baja del tiempo total al tiempo hasta el primer token."
+    },
+    {
+      "pregunta": "¿Dónde tiene que estar la clave de API del proveedor cuando corrés el contenedor en producción?",
+      "opciones": [
+        "En una variable de entorno que se pasa al correr el contenedor",
+        "Escrita en main.py como constante",
+        "Copiada a la imagen con una instrucción COPY",
+        "En un comentario del Dockerfile"
+      ],
+      "correcta": 0,
+      "explicacion": "La imagen se comparte y queda guardada en un registro: cualquier secreto adentro queda expuesto. La configuración y las claves llegan como **variables de entorno** al arrancar."
+    },
+    {
+      "pregunta": "¿Por qué el Dockerfile copia requirements.txt e instala dependencias antes de copiar el código?",
+      "opciones": [
+        "Porque Docker no permite copiar dos archivos en la misma instrucción",
+        "Para que la imagen pese menos",
+        "Porque pip necesita que la carpeta app esté vacía",
+        "Para reusar la capa de dependencias cuando solo cambia el código y construir más rápido"
+      ],
+      "correcta": 3,
+      "explicacion": "Cada instrucción genera una **capa**. Si requirements.txt no cambió, Docker reusa la capa ya instalada y solo rehace las capas siguientes."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "FastAPI: Server-Sent Events (tutorial oficial)",
+      "url": "https://fastapi.tiangolo.com/tutorial/server-sent-events/"
+    },
+    {
+      "nombre": "FastAPI: FastAPI in Containers - Docker",
+      "url": "https://fastapi.tiangolo.com/deployment/docker/"
+    },
+    {
+      "nombre": "FastAPI: Settings and Environment Variables",
+      "url": "https://fastapi.tiangolo.com/advanced/settings/"
+    },
+    {
+      "nombre": "Docker Docs: What is an image?",
+      "url": "https://docs.docker.com/get-started/docker-concepts/the-basics/what-is-an-image/"
+    },
+    {
+      "nombre": "Docker Docs: Dockerfile reference",
+      "url": "https://docs.docker.com/reference/dockerfile/"
+    }
+  ],
+  "verificado": "2026-12-15"
+}

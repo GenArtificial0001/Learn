@@ -1,0 +1,307 @@
+{
+  "id": "E-016",
+  "titulo": "RAG avanzado: híbrido, reranking y RAG agéntico",
+  "subtitulo": "Cuando el RAG básico se queda corto, hay técnicas con nombre propio para cada falla: combinar palabras y significado, reordenar con un modelo más fino, reescribir la pregunta, darle contexto a cada fragmento, usar un grafo o dejar que un agente decida cuándo buscar.",
+  "modulo": "M4 · Datos, búsqueda y RAG",
+  "minutos": 14,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Combinar **BM25** y búsqueda vectorial en una **búsqueda híbrida** y fusionar los rankings con **RRF**.",
+    "Explicar por qué un **reranker** con cross-encoder mejora la precisión y dónde va en el pipeline.",
+    "Aplicar **reescritura de consulta** y **HyDE** cuando la pregunta del usuario no se parece a los documentos.",
+    "Describir **contextual retrieval**, **GraphRAG** y **RAG agéntico**, con sus costos y el problema que resuelve cada uno.",
+    "Leer resultados publicados de una mejora de recuperación y decidir qué probar primero en tu sistema."
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Dónde falla el RAG básico y por qué ayuda lo híbrido",
+      "md": "El pipeline de E-015 falla de maneras que se repiten. Un técnico busca «error E-0451» y la búsqueda vectorial le trae fichas de errores parecidos, no esa. Un usuario pregunta «¿y eso cuánto sale?» sin decir qué es «eso». Alguien pide «¿cuáles son los temas que más se repiten en los reclamos del año?» y ningún fragmento suelto lo contesta.\n\nLa primera mejora es la **búsqueda híbrida** (*hybrid search*): correr en paralelo una búsqueda por palabras, típicamente **BM25**, y una por vectores, y juntar los resultados. Anthropic describe a BM25 como una función de ranking por coincidencia léxica, especialmente útil con identificadores y términos técnicos. El problema es cómo juntar: los puntajes de BM25 no tienen tope y los de coseno van de menos 1 a 1, así que sumarlos no tiene sentido. La salida más usada es fusionar por **posición** en cada lista, no por puntaje."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "Fusión por rango recíproco (RRF)",
+      "tex": "\\text{RRF}(d) = \\sum_{r \\in R} \\frac{1}{k + r(d)} \\qquad k = 60",
+      "pie": "Para cada documento d se suma, en cada ranking r, uno sobre k más la posición del documento en ese ranking. Cormack, Clarke y Büttcher (2009) fijaron k en 60 en un estudio piloto: evita que un solo sistema que pone un documento primero lo dispare arriba, y no hace desaparecer a los de más abajo. Qdrant, Pinecone y pgvector proponen RRF para combinar resultados."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "RRF en diez líneas",
+      "lenguaje": "python",
+      "codigo": "# Fusión por rango recíproco (RRF) de dos rankings de juguete\nK = 60  # constante del artículo original de Cormack, Clarke y Büttcher (2009)\n\n# Consulta: \"error E-0451 en la caja automática\"\nbm25 = [\"ficha_E0451\", \"manual_caja\", \"ficha_E0415\", \"garantia\"]           # por palabras\nvectorial = [\"manual_caja\", \"foro_cambios\", \"ficha_E0451\", \"service_caja\"]  # por significado\n\ndef rrf(*rankings, k=K):\n    puntaje = {}\n    for ranking in rankings:\n        for posicion, doc in enumerate(ranking, start=1):\n            puntaje[doc] = puntaje.get(doc, 0.0) + 1.0 / (k + posicion)\n    return sorted(puntaje.items(), key=lambda par: par[1], reverse=True)\n\nfor doc, p in rrf(bm25, vectorial):\n    print(f\"{p:.5f}  {doc}\")\n",
+      "pie": "Corre sin bibliotecas. Los dos documentos que aparecen en ambas listas quedan arriba. Ojo: la fusión solo reordena lo que trajo alguno de los dos buscadores; si ninguno trajo un documento, no aparece, como advierte la documentación de Qdrant.",
+      "salida": "0.03252  manual_caja\n0.03227  ficha_E0451\n0.01613  foro_cambios\n0.01587  ficha_E0415\n0.01562  garantia\n0.01562  service_caja"
+    },
+    {
+      "tipo": "analogia",
+      "titulo": "Reranking: el filtro de currículums y la entrevista",
+      "md": "Una empresa recibe dos mil currículums. Primero un filtro rápido por palabras y puntaje deja cien. Después, alguien entrevista de verdad a esos cien, uno por uno, y arma el orden final. Nadie entrevista a los dos mil: es carísimo. El **reranking** es eso. El primer buscador (BM25, vectores o los dos) trae muchos candidatos rápido. Después un modelo más caro, el **cross-encoder**, lee la pregunta y cada candidato **juntos** y les pone un puntaje de relevancia. Es más preciso que comparar dos embeddings calculados por separado, pero hace una pasada por cada par, así que solo se aplica a la lista corta. Sentence Transformers describe exactamente este esquema de recuperar unos cien y reordenar."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Un pipeline de recuperación avanzado",
+      "mermaid": "flowchart LR\n  Q[\"Pregunta del usuario\"] --> RW[\"Reescritura de consulta\"]\n  RW --> B[\"BM25: candidatos por palabras\"]\n  RW --> V[\"Vectores: candidatos por significado\"]\n  B --> F[\"Fusión RRF\"]\n  V --> F\n  F --> RR[\"Reranker cross-encoder: de 150 a 20\"]\n  RR --> P[\"Prompt con los 20 mejores\"]\n  P --> G[\"Modelo genera con citas\"]",
+      "pie": "Los números 150 y 20 son los que usó Anthropic en su experimento de 2024; en tu sistema se ajustan midiendo latencia y calidad."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Arreglar la pregunta: reescritura y HyDE",
+      "md": "A veces el problema no son los documentos sino la pregunta. Tres técnicas:\n\n- **Reescritura de consulta** (*query rewriting*): un LLM convierte «¿y eso cuánto sale?» en «precio del service de 20.000 km», usando la conversación anterior.\n- **Consultas múltiples** (*multi-query*): genera varias versiones de la pregunta, busca con cada una y fusiona los resultados, por ejemplo con RRF.\n- **HyDE** (*Hypothetical Document Embeddings*, Gao y otros, 2022): un LLM escribe un documento hipotético que respondería la pregunta, se calcula el embedding de ese texto y se buscan los documentos reales más parecidos. El documento inventado puede tener datos falsos; lo que importa es que «suena» como los documentos que buscás. Nunca se le muestra al usuario.\n\nLas tres agregan una llamada al LLM antes de buscar: más latencia y más costo por consulta."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Contextual retrieval: que cada fragmento sepa de dónde viene",
+      "md": "Un chunk que dice «los ingresos crecieron 3 % respecto del trimestre anterior» no dice de qué empresa ni de qué trimestre. Recuperarlo bien es casi imposible. La propuesta de Anthropic, publicada en septiembre de 2024 con el nombre de **contextual retrieval**, es pedirle a un LLM que escriba, para cada chunk, una breve explicación de su lugar en el documento (en general de 50 a 100 tokens) y pegarla adelante del chunk **antes** de calcular su embedding y su índice BM25.\n\nEs un costo que se paga una sola vez, al indexar. Anthropic lo estimó en alrededor de 1,02 dólares por millón de tokens de documentos, gracias al caché de prompts, con supuestos explícitos sobre el tamaño de chunks y documentos. Probó con un reranker de Cohere y destacó los embeddings de Gemini y de Voyage."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Fallas de recuperación en el top 20 según la técnica",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "RAG básico",
+            "Embeddings contextuales",
+            "Embeddings contextuales y BM25 contextual",
+            "Lo anterior más reranking"
+          ],
+          "datasets": [
+            {
+              "label": "Tasa de fallas de recuperación en el top 20 (%)",
+              "data": [
+                5.7,
+                3.7,
+                2.9,
+                1.9
+              ]
+            }
+          ]
+        },
+        "options": {
+          "plugins": {
+            "legend": {
+              "display": false
+            }
+          },
+          "scales": {
+            "y": {
+              "beginAtZero": true,
+              "title": {
+                "display": true,
+                "text": "% de fallas (menos es mejor)"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Datos reales de Anthropic, «Introducing Contextual Retrieval» (19 de septiembre de 2024), promedio de varios dominios con embeddings Gemini Text 004. La falla se define como 1 menos el recall en el top 20. Las reducciones que informan son 35 %, 49 % y 67 % respecto del RAG básico. Son sus conjuntos de datos: en el tuyo la mejora puede ser otra."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "GraphRAG y RAG agéntico",
+      "md": "**GraphRAG**, de Microsoft Research, ataca las preguntas globales («¿cuáles son los temas principales?»), donde traer los k fragmentos más parecidos no sirve. Al indexar, un LLM extrae **entidades, relaciones y afirmaciones** de cada unidad de texto, arma un grafo de conocimiento, lo agrupa en **comunidades** con el algoritmo de Leiden y escribe un resumen de cada comunidad. Al consultar ofrece búsqueda global (sobre los resúmenes), local (desde una entidad hacia sus vecinos), DRIFT y una básica por vectores. El costo está en el indexado: su propio README advierte que puede ser caro y recomienda empezar con poco. A fines de 2026 el repositorio figura en modo mantenimiento.\n\nEn el **RAG agéntico** la búsqueda deja de ser un paso fijo. Un agente (E-018) recibe la búsqueda como una herramienta más y **decide** si buscar, con qué consulta, en qué fuente, y si lo que trajo alcanza o tiene que buscar de nuevo. Gana en preguntas de varios pasos; pierde en latencia, costo y previsibilidad."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "RAG agéntico: buscar es una decisión",
+      "mermaid": "flowchart TD\n  P[\"Pregunta\"] --> D{\"¿Necesito buscar?\"}\n  D -->|no| R[\"Responder\"]\n  D -->|sí| E[\"Elegir fuente y escribir la consulta\"]\n  E --> H[\"Herramienta de búsqueda\"]\n  H --> S{\"¿Alcanza lo que encontré?\"}\n  S -->|sí| R\n  S -->|no| L{\"¿Quedan pasos en el presupuesto?\"}\n  L -->|sí| E\n  L -->|no| N[\"Responder con lo que hay y avisar qué falta\"]",
+      "pie": "El límite de pasos evita que el agente busque para siempre. Lo retomamos en E-023."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Qué técnica para qué falla",
+      "columnas": [
+        "Técnica",
+        "Arregla",
+        "Cuesta"
+      ],
+      "filas": [
+        [
+          "Búsqueda híbrida con RRF",
+          "códigos, nombres propios y términos raros",
+          "un índice más y una fusión"
+        ],
+        [
+          "Reranking",
+          "candidatos correctos pero mal ordenados",
+          "latencia por cada consulta"
+        ],
+        [
+          "Reescritura y HyDE",
+          "preguntas vagas o muy distintas de los documentos",
+          "una llamada al LLM antes de buscar"
+        ],
+        [
+          "Contextual retrieval",
+          "chunks que pierden sentido fuera del documento",
+          "una llamada al LLM por chunk al indexar"
+        ],
+        [
+          "GraphRAG",
+          "preguntas globales sobre todo el corpus",
+          "indexado caro y más piezas que mantener"
+        ],
+        [
+          "RAG agéntico",
+          "preguntas de varios pasos o varias fuentes",
+          "más latencia, más tokens, menos previsible"
+        ]
+      ],
+      "pie": "Antes de sumar una técnica, medí dónde falla tu sistema con un conjunto de evaluación (E-017)."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Manos a la obra: sumá híbrido a tu RAG",
+      "pasos": [
+        "Tomá el RAG de E-015 y agregá un segundo recuperador por palabras (BM25 con alguna biblioteca de Python o la búsqueda de texto completo de tu base, como la de PostgreSQL).",
+        "Fusioná los dos rankings con la función rrf de arriba.",
+        "Armá diez preguntas: cinco con códigos o nombres exactos y cinco con paráfrasis.",
+        "Compará en cuántas aparece el fragmento correcto entre los tres primeros: solo vectores, solo BM25 e híbrido.",
+        "Si tenés acceso a un reranker, aplicalo a los 20 primeros y repetí la medición."
+      ],
+      "listo": "Tenés una tabla con las tres variantes (más el reranker si pudiste) y sabés en qué tipo de pregunta gana cada una."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Cada técnica avanzada arregla una falla concreta: la **búsqueda híbrida** con **RRF** rescata códigos y términos exactos, el **reranking** ordena mejor una lista corta, la **reescritura** y **HyDE** arreglan la pregunta, **contextual retrieval** le devuelve el contexto a cada chunk, **GraphRAG** responde preguntas globales y el **RAG agéntico** decide cuándo y dónde buscar. Todas cuestan latencia o dinero: sumalas solo donde tu evaluación muestra la falla."
+    }
+  ],
+  "resumen": [
+    "La **búsqueda híbrida** combina BM25 y vectores; **RRF** fusiona por posición con 1 sobre (60 más la posición) para evitar mezclar escalas.",
+    "Un **reranker** con cross-encoder lee pregunta y fragmento juntos: es más preciso pero caro, por eso se aplica a una lista corta.",
+    "**Reescritura de consulta** y **HyDE** mejoran la búsqueda cuando la pregunta no se parece a los documentos.",
+    "En las pruebas de Anthropic, **contextual retrieval** con BM25 y reranking bajó las fallas en el top 20 de 5,7 % a 1,9 %.",
+    "**GraphRAG** sirve para preguntas globales con un indexado caro, y el **RAG agéntico** convierte la búsqueda en una decisión del agente."
+  ],
+  "glosario": [
+    {
+      "es": "BM25",
+      "en": "BM25",
+      "def": "Función de ranking por coincidencia de palabras que pondera términos raros y largo del documento."
+    },
+    {
+      "es": "búsqueda híbrida",
+      "en": "hybrid search",
+      "def": "Combinación de búsqueda por palabras y búsqueda por vectores en una sola consulta."
+    },
+    {
+      "es": "fusión por rango recíproco",
+      "en": "reciprocal rank fusion",
+      "def": "Método que combina rankings sumando 1 sobre (k más la posición) de cada documento."
+    },
+    {
+      "es": "reranking",
+      "en": "reranking",
+      "def": "Reordenar una lista corta de candidatos con un modelo más preciso, como un cross-encoder."
+    },
+    {
+      "es": "HyDE",
+      "en": "Hypothetical Document Embeddings",
+      "def": "Buscar con el embedding de un documento hipotético que un LLM escribe para la pregunta."
+    },
+    {
+      "es": "recuperación contextual",
+      "en": "contextual retrieval",
+      "def": "Agregar a cada chunk una explicación breve de su contexto antes de indexarlo."
+    },
+    {
+      "es": "GraphRAG",
+      "en": "GraphRAG",
+      "def": "RAG que arma un grafo de entidades y resúmenes por comunidad para responder preguntas globales."
+    },
+    {
+      "es": "RAG agéntico",
+      "en": "agentic RAG",
+      "def": "RAG en el que un agente decide si buscar, qué buscar y cuándo parar."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "¿Por qué RRF combina posiciones y no puntajes?",
+      "opciones": [
+        "Porque es más rápido de calcular",
+        "Porque los puntajes de BM25 y de coseno están en escalas distintas",
+        "Porque los puntajes no existen en BM25",
+        "Porque así el reranker no hace falta"
+      ],
+      "correcta": 1,
+      "explicacion": "BM25 no tiene tope y el coseno va de menos 1 a 1. Usar solo la posición evita tener que normalizar escalas distintas."
+    },
+    {
+      "pregunta": "¿Dónde conviene poner un reranker con cross-encoder?",
+      "opciones": [
+        "Sobre todo el corpus, en lugar del índice",
+        "Antes de calcular los embeddings",
+        "Sobre la lista corta de candidatos que trajo el primer buscador",
+        "Después de que el modelo genera la respuesta"
+      ],
+      "correcta": 2,
+      "explicacion": "El cross-encoder hace una pasada por cada par pregunta y fragmento. Es preciso pero caro, así que se aplica a decenas o cientos de candidatos, no a millones."
+    },
+    {
+      "pregunta": "En HyDE, ¿qué se hace con el documento hipotético que escribe el LLM?",
+      "opciones": [
+        "Se calcula su embedding y se buscan documentos reales parecidos",
+        "Se le muestra al usuario como respuesta",
+        "Se agrega al índice como un documento más",
+        "Se usa para entrenar el modelo de embeddings"
+      ],
+      "correcta": 0,
+      "explicacion": "El documento hipotético solo sirve como consulta: su embedding se parece más a los documentos reales que la pregunta corta. Puede tener datos falsos, por eso no se muestra."
+    },
+    {
+      "pregunta": "Necesitás responder «¿cuáles son los temas más repetidos en diez mil reclamos?». ¿Qué técnica apunta a ese tipo de pregunta?",
+      "opciones": [
+        "HyDE",
+        "BM25",
+        "Aumentar el top-k a 5",
+        "GraphRAG, con su búsqueda global sobre resúmenes de comunidades"
+      ],
+      "correcta": 3,
+      "explicacion": "Las preguntas globales no se responden con unos pocos fragmentos parecidos. GraphRAG resume comunidades del grafo y responde sobre esos resúmenes."
+    },
+    {
+      "pregunta": "Según Anthropic, ¿cuánto redujo las fallas de recuperación en el top 20 la combinación de embeddings contextuales, BM25 contextual y reranking?",
+      "opciones": [
+        "35 %",
+        "49 %",
+        "67 %",
+        "90 %"
+      ],
+      "correcta": 2,
+      "explicacion": "Pasó de 5,7 % a 1,9 % de fallas, una reducción del 67 %. Los embeddings contextuales solos dieron 35 % y con BM25 contextual, 49 %."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Anthropic: Introducing Contextual Retrieval (2024)",
+      "url": "https://www.anthropic.com/engineering/contextual-retrieval"
+    },
+    {
+      "nombre": "Cormack, Clarke y Büttcher (2009): Reciprocal Rank Fusion outperforms Condorcet and individual Rank Learning Methods",
+      "url": "https://cormack.uwaterloo.ca/cormacksigir09-rrf.pdf"
+    },
+    {
+      "nombre": "Sentence Transformers: Retrieve & Re-Rank",
+      "url": "https://sbert.net/examples/applications/retrieve_rerank/README.html"
+    },
+    {
+      "nombre": "Gao y otros (2022): Precise Zero-Shot Dense Retrieval without Relevance Labels (HyDE)",
+      "url": "https://arxiv.org/abs/2212.10496v1"
+    },
+    {
+      "nombre": "Microsoft GraphRAG: documentación oficial",
+      "url": "https://microsoft.github.io/graphrag/"
+    },
+    {
+      "nombre": "Microsoft Research: GraphRAG, new tool for complex data discovery now on GitHub",
+      "url": "https://microsoft.com/en-us/research/blog/graphrag-new-tool-for-complex-data-discovery-now-on-github"
+    },
+    {
+      "nombre": "Qdrant: Hybrid Search",
+      "url": "https://qdrant.tech/documentation/search-tuning/hybrid-search/"
+    }
+  ],
+  "verificado": "2026-12-15"
+}

@@ -1,134 +1,334 @@
 {
   "id": "P-047",
   "titulo": "Herramientas (tool use): que la IA haga cosas",
-  "subtitulo": "Darle al modelo funciones propias para que consulte datos reales y actúe, en vez de solo escribir texto.",
+  "subtitulo": "Darle al modelo funciones propias para que consulte datos reales y actúe: el JSON exacto de la herramienta, del pedido que hace la IA y del resultado que vuelve, con el bucle completo en Python.",
   "modulo": "APIs de IA",
-  "minutos": 14,
+  "minutos": 18,
   "nivel": "avanzado",
   "objetivos": [
     "Entender el ciclo del **uso de herramientas**: el modelo pide, tu programa ejecuta y devuelve el resultado.",
-    "Definir una herramienta con nombre, descripción y **esquema** de entrada, y armar el bucle en Python.",
-    "Reconocer cómo se hace lo mismo en OpenAI y Gemini y qué cuidados de seguridad tomar."
+    "Leer y escribir, campo por campo, el JSON de una **definición de herramienta**, de un bloque **tool_use** y de un **tool_result**, incluidos los errores con **is_error**.",
+    "Armar el bucle completo en Python con varias herramientas, llamadas en paralelo, reintentos y **confirmación humana**.",
+    "Reconocer cómo se hace lo mismo en OpenAI y Gemini, cuánto cuesta en tokens y qué cuidados de seguridad tomar."
   ],
   "bloques": [
     {
       "tipo": "texto",
       "titulo": "La idea",
-      "md": "Un modelo solo sabe lo que aprendió y lo que le pasás en el mensaje. No sabe tu stock de hoy ni puede reservar un turno. Con **herramientas** (*tool use* o *function calling*) le describís funciones que **tu programa** sabe ejecutar. El modelo decide cuándo usarlas y con qué datos, pero **no las ejecuta él**: te devuelve un pedido, vos corrés la función y le pasás el resultado."
+      "md": "Un modelo solo sabe lo que aprendió y lo que le pasás en el mensaje. No sabe tu stock de hoy ni puede reservar un turno. Con **herramientas** (*tool use* o *function calling*) le describís, en JSON, funciones que **tu programa** sabe ejecutar. El modelo decide cuándo usarlas y con qué datos, pero **no las ejecuta él**: te devuelve un pedido con el nombre de la herramienta y sus datos, vos corrés la función y le pasás el resultado. Esas son las herramientas *de cliente*. Hay otras, *de servidor*, como la búsqueda web, que corren en la infraestructura del proveedor y devuelven el resultado sin que vos hagas nada; esta lección trata las tuyas. Si querés conectar herramientas ya hechas, como GitHub o una base de datos, sin programar cada una, mirá **MCP**, el protocolo estándar para eso."
     },
     {
       "tipo": "diagrama",
       "titulo": "El ciclo de una herramienta",
-      "mermaid": "sequenceDiagram\n  participant U as Usuario\n  participant P as Tu programa\n  participant M as Modelo\n  U->>P: hay medialunas?\n  P->>M: mensaje + lista de herramientas\n  M-->>P: pedido tool_use ver_stock producto=medialunas\n  P->>P: ejecuta ver_stock\n  P->>M: tool_result unidades=24\n  M-->>P: Sí, quedan 24 medialunas\n  P-->>U: respuesta final",
-      "pie": "Cuando la respuesta trae **stop_reason = tool_use**, el modelo está esperando el resultado de una herramienta."
+      "mermaid": "sequenceDiagram\n  participant U as Usuario\n  participant P as Tu programa\n  participant M as Modelo\n  U->>P: hay medialunas?\n  P->>M: mensajes + definiciones de herramientas\n  M-->>P: stop_reason tool_use, bloque tool_use ver_stock producto=medialunas\n  P->>P: valida y ejecuta ver_stock\n  P->>M: historial + tool_result unidades=24\n  M-->>P: stop_reason end_turn, texto final\n  P-->>U: Sí, quedan 24 medialunas",
+      "pie": "Cuando la respuesta trae **stop_reason = tool_use**, el modelo está esperando el resultado de una o más herramientas."
     },
     {
       "tipo": "tabla",
-      "titulo": "Cómo se define una herramienta",
+      "titulo": "Cómo se define una herramienta en Claude",
       "columnas": [
-        "Parte",
+        "Campo",
         "Para qué sirve",
-        "Consejo"
+        "Regla o consejo oficial"
       ],
       "filas": [
         [
           "**name**",
           "Cómo se llama la función",
-          "Corto y claro: ver_stock, crear_turno"
+          "Tiene que cumplir el patrón `^[a-zA-Z0-9_-]{1,128}$`: letras, números, guion y guion bajo"
         ],
         [
           "**description**",
           "Lo que el modelo lee para decidir si usarla",
-          "La parte más importante: qué hace, cuándo usarla y cuándo no"
+          "Según la documentación, es *por lejos* lo que más pesa: al menos 3 o 4 oraciones con qué hace, cuándo usarla y cuándo no, qué significa cada dato y sus límites"
         ],
         [
           "**input_schema**",
           "Qué datos necesita, en formato JSON Schema",
-          "Marcá los obligatorios en required y describí cada campo"
+          "Marcá los obligatorios en `required` y describí cada campo"
         ],
         [
-          "**strict: true**",
-          "Garantiza que los datos que manda el modelo respeten el esquema",
-          "Pide additionalProperties: false y la lista required"
+          "**strict**",
+          "Garantiza que lo que mande el modelo respete el esquema",
+          "Pide `additionalProperties: false` y la lista `required`"
+        ],
+        [
+          "**input_examples**",
+          "Ejemplos de entradas válidas (opcional)",
+          "Cada ejemplo suma unos 100 tokens, o unos 200 si tiene objetos anidados"
+        ]
+      ],
+      "pie": "Según la guía oficial \"Define tools\" de Claude, consultada el 15/12/2026. Mal ejemplo de descripción que da la guía: \"Gets the stock price for a ticker\" (trae el precio de una acción): demasiado corta, deja al modelo con dudas."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "herramientas.json: dos herramientas completas",
+      "lenguaje": "json",
+      "codigo": "[\n  {\n    \"name\": \"ver_stock\",\n    \"description\": \"Devuelve cuántas unidades hay hoy de un producto de la panadería, según el inventario del local. Usala cada vez que el cliente pregunte si hay algo o si puede llevar cierta cantidad. No sirve para precios ni para días futuros. Si el producto no existe en el inventario, devuelve existe en false.\",\n    \"strict\": true,\n    \"input_schema\": {\n      \"type\": \"object\",\n      \"properties\": {\n        \"producto\": {\n          \"type\": \"string\",\n          \"description\": \"Nombre del producto en minúscula, por ejemplo medialunas o pan de campo\"\n        }\n      },\n      \"required\": [\"producto\"],\n      \"additionalProperties\": false\n    }\n  },\n  {\n    \"name\": \"anotar_pedido\",\n    \"description\": \"Anota un pedido para retirar en el local. Usala solo cuando el cliente confirmó producto, cantidad y hora, y después de verificar el stock con ver_stock. No la uses para consultas. Una persona del local aprueba cada pedido antes de que se guarde.\",\n    \"strict\": true,\n    \"input_schema\": {\n      \"type\": \"object\",\n      \"properties\": {\n        \"producto\": {\"type\": \"string\", \"description\": \"Producto confirmado por el cliente\"},\n        \"cantidad\": {\"type\": \"integer\", \"description\": \"Unidades, entre 1 y 200\"},\n        \"hora_retiro\": {\"type\": \"string\", \"description\": \"Hora de retiro en formato HH:MM, por ejemplo 18:00\"}\n      },\n      \"required\": [\"producto\", \"cantidad\", \"hora_retiro\"],\n      \"additionalProperties\": false\n    }\n  }\n]",
+      "pie": "Una lee y la otra escribe. Fijate que cada descripción dice **cuándo no** usarla y que **anotar_pedido** avisa que hay aprobación humana: el modelo lo tiene en cuenta al planificar. `\"type\": \"integer\"` hace que la cantidad llegue como número, no como texto."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Lo que devuelve el modelo: dos pedidos de herramienta en paralelo",
+      "lenguaje": "json",
+      "codigo": "{\n  \"id\": \"msg_01Aq9w938a90dw8q\",\n  \"type\": \"message\",\n  \"role\": \"assistant\",\n  \"model\": \"claude-opus-5-5\",\n  \"content\": [\n    {\"type\": \"text\", \"text\": \"Me fijo el stock de los dos productos.\"},\n    {\n      \"type\": \"tool_use\",\n      \"id\": \"toolu_01A09q90qw90lq917835lq9\",\n      \"name\": \"ver_stock\",\n      \"input\": {\"producto\": \"medialunas\"}\n    },\n    {\n      \"type\": \"tool_use\",\n      \"id\": \"toolu_01B71k22pp83mz519024xr4\",\n      \"name\": \"ver_stock\",\n      \"input\": {\"producto\": \"pan de campo\"}\n    }\n  ],\n  \"stop_reason\": \"tool_use\",\n  \"stop_sequence\": null,\n  \"usage\": {\"input_tokens\": 1085, \"output_tokens\": 96}\n}",
+      "pie": "Estructura según la guía oficial \"Handle tool calls\"; ids y tokens de ejemplo. Un mismo turno puede traer texto y **varios** bloques tool_use. Si el modelo razonó, puede venir también un bloque de pensamiento: devolvé el **content** completo tal cual."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Lo que devolvés vos: un resultado bien y uno con error",
+      "lenguaje": "json",
+      "codigo": "{\n  \"role\": \"user\",\n  \"content\": [\n    {\n      \"type\": \"tool_result\",\n      \"tool_use_id\": \"toolu_01A09q90qw90lq917835lq9\",\n      \"content\": \"{\\\"producto\\\": \\\"medialunas\\\", \\\"existe\\\": true, \\\"unidades\\\": 24}\"\n    },\n    {\n      \"type\": \"tool_result\",\n      \"tool_use_id\": \"toolu_01B71k22pp83mz519024xr4\",\n      \"content\": \"Error: el inventario no respondió en 5 segundos. Probá de nuevo una vez; si vuelve a fallar, decile al cliente que lo confirmás por teléfono.\",\n      \"is_error\": true\n    }\n  ]\n}",
+      "pie": "Va como un mensaje **user** inmediatamente después del mensaje del asistente que pidió las herramientas, con **un tool_result por cada tool_use**, todos juntos y **antes** de cualquier texto. El error lleva **is_error: true** y un mensaje que explica qué pasó y qué probar: la guía oficial pide errores instructivos en vez de un simple \"falló\"."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "El ida y vuelta, campo por campo",
+      "columnas": [
+        "Campo",
+        "Dónde aparece",
+        "Qué significa"
+      ],
+      "filas": [
+        [
+          "**stop_reason: tool_use**",
+          "Respuesta del modelo",
+          "Frenó porque necesita resultados de herramientas"
+        ],
+        [
+          "**tool_use.id**",
+          "Cada pedido de herramienta",
+          "Identificador único; lo usás para emparejar el resultado"
+        ],
+        [
+          "**tool_use.name**",
+          "Cada pedido",
+          "Cuál de tus herramientas quiere usar"
+        ],
+        [
+          "**tool_use.input**",
+          "Cada pedido",
+          "Los datos, ya como objeto JSON que respeta tu input_schema"
+        ],
+        [
+          "**tool_result.tool_use_id**",
+          "Tu respuesta",
+          "El id del pedido al que contestás; si a un tool_use le falta su resultado, la API da error"
+        ],
+        [
+          "**tool_result.content**",
+          "Tu respuesta",
+          "El resultado: un texto (muchas veces un JSON convertido a texto) o una lista de bloques de texto, imagen o documento"
+        ],
+        [
+          "**tool_result.is_error**",
+          "Tu respuesta (opcional)",
+          "true si la herramienta falló o el pedido era inválido; el modelo puede reintentar o explicarle al usuario"
         ]
       ]
     },
     {
+      "tipo": "sesion",
+      "titulo": "El bucle en acción: paralelo, error, reintento y aprobación",
+      "herramienta": "API de Claude (Opus 5.5)",
+      "ventana": 1000000,
+      "pasos": [
+        {
+          "rol": "sistema",
+          "texto": "Tu programa manda las dos definiciones de herramientas con el mensaje.",
+          "tokens": 690,
+          "nota": "286 de esos tokens son el texto de sistema que la API agrega por usar herramientas."
+        },
+        {
+          "rol": "usuario",
+          "texto": "¿Tienen medialunas y pan de campo? Si hay, anotame 12 medialunas para las 18.",
+          "tokens": 35
+        },
+        {
+          "rol": "ia",
+          "texto": "Decide consultar el stock de los dos productos a la vez.",
+          "tokens": 96
+        },
+        {
+          "rol": "herramienta",
+          "nombre": "ver_stock",
+          "texto": "producto = medialunas | producto = pan de campo"
+        },
+        {
+          "rol": "resultado",
+          "texto": "medialunas: 24 unidades",
+          "tokens": 25
+        },
+        {
+          "rol": "resultado",
+          "texto": "pan de campo: error, el inventario no respondió (is_error).",
+          "tokens": 45,
+          "nota": "El error vuelve al modelo en vez de cortar el programa."
+        },
+        {
+          "rol": "ia",
+          "texto": "Reintenta una vez ver_stock para pan de campo.",
+          "tokens": 50
+        },
+        {
+          "rol": "resultado",
+          "texto": "pan de campo: 0 unidades",
+          "tokens": 25
+        },
+        {
+          "rol": "ia",
+          "texto": "Pide anotar_pedido con 12 medialunas a las 18:00.",
+          "tokens": 70
+        },
+        {
+          "rol": "sistema",
+          "texto": "Tu programa frena: anotar_pedido cambia datos y espera la aprobación de una persona del local.",
+          "nota": "Restricción en tu código: el modelo propone, una persona decide."
+        },
+        {
+          "rol": "usuario",
+          "texto": "La encargada aprueba el pedido.",
+          "tokens": 5
+        },
+        {
+          "rol": "resultado",
+          "texto": "pedido 1043 anotado",
+          "tokens": 20
+        },
+        {
+          "rol": "ia",
+          "texto": "Listo: 12 medialunas para las 18, pedido 1043. Pan de campo hoy no queda.",
+          "tokens": 60
+        }
+      ],
+      "pie": "Ejemplo armado para mostrar el flujo; los tokens son aproximados. Cada vuelta del bucle es un pedido nuevo que reenvía todo lo anterior."
+    },
+    {
       "tipo": "codigo",
-      "titulo": "Un bucle completo con Claude",
-      "codigo": "# pip install anthropic   (clave en ANTHROPIC_API_KEY)\nimport json\nimport anthropic\n\nclient = anthropic.Anthropic()\n\ndef ver_stock(producto: str) -> dict:\n    inventario = {\"medialunas\": 24, \"pan de campo\": 0, \"facturas\": 36}  # en la vida real: tu base de datos\n    return {\"producto\": producto, \"unidades\": inventario.get(producto.lower(), 0)}\n\nherramientas = [{\n    \"name\": \"ver_stock\",\n    \"description\": \"Devuelve cuántas unidades hay de un producto de la panadería. \"\n                   \"Usala cada vez que el cliente pregunte si hay algo.\",\n    \"strict\": True,\n    \"input_schema\": {\n        \"type\": \"object\",\n        \"properties\": {\"producto\": {\"type\": \"string\", \"description\": \"Nombre del producto, por ejemplo medialunas\"}},\n        \"required\": [\"producto\"],\n        \"additionalProperties\": False,\n    },\n}]\n\nmensajes = [{\"role\": \"user\", \"content\": \"¿Tienen medialunas y pan de campo?\"}]\nfor vuelta in range(5):  # tope de vueltas por seguridad\n    r = client.messages.create(model=\"claude-opus-5-5\", max_tokens=2000,\n                               tools=herramientas, messages=mensajes)\n    if r.stop_reason != \"tool_use\":\n        break\n    mensajes.append({\"role\": \"assistant\", \"content\": r.content})\n    resultados = []\n    for bloque in r.content:\n        if bloque.type == \"tool_use\":            # el modelo pide ejecutar la herramienta\n            salida = ver_stock(**bloque.input)   # la ejecuta TU programa\n            resultados.append({\"type\": \"tool_result\", \"tool_use_id\": bloque.id,\n                               \"content\": json.dumps(salida)})\n    mensajes.append({\"role\": \"user\", \"content\": resultados})  # todos los resultados juntos\n\nprint(\"\".join(b.text for b in r.content if b.type == \"text\"))",
-      "pie": "Si el modelo pide varias herramientas a la vez, devolvé **todos** los tool_result en un solo mensaje. Un tope de vueltas evita bucles infinitos y gastos inesperados."
+      "titulo": "El bucle completo con Claude",
+      "lenguaje": "python",
+      "codigo": "# pip install anthropic   (credencial: \"ant auth login\" o ANTHROPIC_API_KEY)\nimport json\nimport anthropic\n\nclient = anthropic.Anthropic()\nHERRAMIENTAS = json.load(open(\"herramientas.json\", encoding=\"utf-8\"))  # el JSON de arriba\n\nINVENTARIO = {\"medialunas\": 24, \"pan de campo\": 0, \"facturas\": 36}   # en la vida real: tu base de datos\n\ndef ver_stock(producto):\n    p = producto.lower()\n    return {\"producto\": p, \"existe\": p in INVENTARIO, \"unidades\": INVENTARIO.get(p, 0)}\n\ndef anotar_pedido(producto, cantidad, hora_retiro):\n    ok = input(f\"¿Aprobás {cantidad} {producto} para las {hora_retiro}? (s/n) \")  # control humano\n    if ok.strip().lower() != \"s\":\n        raise PermissionError(\"El local no aprobó el pedido.\")\n    return {\"pedido\": 1043, \"estado\": \"anotado\"}\n\nFUNCIONES = {\"ver_stock\": ver_stock, \"anotar_pedido\": anotar_pedido}\n\nmensajes = [{\"role\": \"user\", \"content\": \"¿Tienen medialunas y pan de campo? Si hay, anotame 12 medialunas para las 18.\"}]\nfor vuelta in range(6):                      # tope de vueltas: evita bucles y gastos inesperados\n    r = client.messages.create(model=\"claude-opus-5-5\", max_tokens=2000,\n                               tools=HERRAMIENTAS, messages=mensajes)\n    if r.stop_reason != \"tool_use\":\n        break\n    mensajes.append({\"role\": \"assistant\", \"content\": r.content})   # la respuesta, sin tocar\n    resultados = []\n    for b in r.content:\n        if b.type != \"tool_use\":\n            continue\n        try:\n            salida = FUNCIONES[b.name](**b.input)                 # la ejecuta TU programa\n            resultados.append({\"type\": \"tool_result\", \"tool_use_id\": b.id,\n                               \"content\": json.dumps(salida, ensure_ascii=False)})\n        except Exception as e:                                  # el error vuelve al modelo\n            resultados.append({\"type\": \"tool_result\", \"tool_use_id\": b.id,\n                               \"content\": f\"Error: {e}\", \"is_error\": True})\n    mensajes.append({\"role\": \"user\", \"content\": resultados})     # todos los resultados juntos\n\nprint(\"\".join(b.text for b in r.content if b.type == \"text\"))",
+      "pie": "Si una función falla, el error vuelve como **tool_result** con **is_error** y el modelo decide si reintenta o avisa; por eso el tope de vueltas limita también los reintentos. El SDK de Python ofrece además un *tool runner* que arma este bucle solo, pero escribirlo a mano te deja poner aprobaciones y registros donde quieras."
     },
     {
       "tipo": "tabla",
-      "titulo": "Lo mismo en OpenAI y Gemini",
+      "titulo": "Quién decide si se usa una herramienta: tool_choice",
       "columnas": [
-        "",
-        "Claude",
-        "OpenAI (Responses API)",
-        "Gemini (Interactions)"
+        "Opción",
+        "Qué hace",
+        "Ojo"
       ],
       "filas": [
         [
-          "Definís la herramienta en",
-          "tools con input_schema",
-          "tools con type function y parameters",
-          "tools con type function y parameters"
+          "**auto**",
+          "El modelo decide si usa alguna herramienta. Es el valor por defecto cuando mandás herramientas",
+          "Con `disable_parallel_tool_use: true` pide como máximo una por turno"
         ],
         [
-          "El pedido llega como",
-          "bloque **tool_use** con id e input",
-          "ítem **function_call** con call_id y arguments (texto JSON)",
-          "paso **function_call** con id y arguments"
+          "**none**",
+          "Prohíbe usar herramientas. Es el valor por defecto si no mandás ninguna",
+          "Útil para una respuesta final sin acciones"
         ],
         [
-          "Devolvés el resultado como",
-          "**tool_result** con tool_use_id",
-          "**function_call_output** con call_id",
-          "**function_result** con call_id"
+          "**any**",
+          "Obliga a usar alguna herramienta",
+          "Da **error 400** en Opus 5.5, Sonnet 5.5 y Fable 5.2: ahí usá auto con strict y pedilo en las instrucciones"
         ],
         [
-          "Modo estricto",
-          "strict: true en la herramienta",
-          "strict: true en la herramienta",
-          "modo **validated** en tool_choice"
+          "**tool**",
+          "Obliga a usar una herramienta en particular",
+          "Mismo error 400 en esos modelos"
         ]
       ],
-      "pie": "Según las guías oficiales de function calling de OpenAI y Gemini consultadas el 14/12/2026."
+      "pie": "Según la guía oficial \"Define tools\" de Claude (15/12/2026). Cambiar tool_choice entre pedidos invalida la caché de los mensajes, aunque herramientas y sistema siguen cacheados."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "El mismo ida y vuelta en OpenAI y Gemini",
+      "lenguaje": "texto",
+      "codigo": "// OpenAI (Responses API): el pedido llega como un ítem de output...\n{\"type\": \"function_call\", \"id\": \"fc_12345xyz\", \"call_id\": \"call_12345xyz\",\n \"name\": \"ver_stock\", \"arguments\": \"{\\\"producto\\\": \\\"medialunas\\\"}\"}\n// ...y vos lo devolvés en el input del pedido siguiente\n{\"type\": \"function_call_output\", \"call_id\": \"call_12345xyz\",\n \"output\": \"{\\\"unidades\\\": 24}\"}\n\n// Gemini (Interactions API): el pedido llega como un paso...\n{\"type\": \"function_call\", \"id\": \"<id del paso>\", \"name\": \"ver_stock\",\n \"arguments\": {\"producto\": \"medialunas\"}}\n// ...y vos devolvés un paso de resultado\n{\"type\": \"function_result\", \"name\": \"ver_stock\", \"call_id\": \"<id del paso>\",\n \"result\": [{\"type\": \"text\", \"text\": \"{\\\"unidades\\\": 24}\"}]}",
+      "pie": "Campos según las guías oficiales de function calling de OpenAI y Gemini (diciembre de 2026). En OpenAI, **arguments** llega como texto JSON que tenés que convertir con json.loads, y la definición usa **parameters** en vez de input_schema. En Gemini el modo que valida el esquema se llama **validated** y se elige en **tool_choice** dentro de **generation_config**, junto con auto, any y none."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Lo que pesan las definiciones en cada pedido",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "2 herramientas",
+            "5 herramientas",
+            "10 herramientas",
+            "20 herramientas"
+          ],
+          "datasets": [
+            {
+              "label": "Tokens de entrada fijos por pedido",
+              "data": [
+                686,
+                1286,
+                2286,
+                4286
+              ]
+            },
+            {
+              "label": "Lo mismo en un bucle de 3 vueltas",
+              "data": [
+                2058,
+                3858,
+                6858,
+                12858
+              ]
+            }
+          ]
+        },
+        "options": {
+          "plugins": {
+            "legend": {
+              "position": "bottom"
+            }
+          }
+        }
+      },
+      "pie": "Cálculo ilustrativo: 286 tokens del texto de sistema por usar herramientas (dato oficial para Opus 5.5, Sonnet 5.5 y Haiku 5.5 con tool_choice auto) más unos 200 tokens por definición bien descrita (supuesto). Las definiciones viajan en **cada** vuelta: por eso conviene tener pocas herramientas claras y cachearlas, porque van primero en el orden de la caché."
     },
     {
       "tipo": "analogia",
       "titulo": "El chef y el ayudante de cocina",
-      "md": "El modelo es un chef que no puede salir de la cocina. Cuando necesita algo, escribe un papelito: \"traeme 2 kilos de harina de la despensa\". Tu programa es el ayudante: lee el papelito, decide si corresponde, trae la harina y avisa. El chef nunca abre la despensa solo."
-    },
-    {
-      "tipo": "idea",
-      "titulo": "Cuidado con lo que la herramienta puede hacer",
-      "md": "Leer stock no rompe nada; **cobrar, borrar o mandar mensajes** sí. Para esas herramientas: validá los datos antes de ejecutar, pedí **confirmación de una persona** y nunca le des al modelo acceso más amplio del que necesita. Si una herramienta falla, devolvé el error en el tool_result (Claude acepta **is_error: true**) en vez de cortar el programa: el modelo puede corregirse."
+      "md": "El modelo es un chef que no puede salir de la cocina. Cuando necesita algo, escribe un papelito: \"traeme 2 kilos de harina de la despensa\". Tu programa es el ayudante: lee el papelito, decide si corresponde, trae la harina y avisa. Si la despensa está cerrada, vuelve con un papelito que lo dice (is_error) y el chef cambia de plan. El chef nunca abre la despensa solo, y para gastar plata el ayudante le pregunta al dueño."
     },
     {
       "tipo": "texto",
-      "titulo": "Cuánto cuesta",
-      "md": "Las definiciones de herramientas viajan como tokens de entrada en cada pedido, y además la API agrega un texto de sistema propio: en Claude Opus 5.5, Sonnet 5.5 y Haiku 5.5 son unos 286 tokens extra con tool_choice automático, según la documentación. Cada vuelta del bucle es un pedido más: por eso conviene tener pocas herramientas bien descritas. Si querés conectar herramientas ya hechas (GitHub, una base de datos), mirá **MCP**, el protocolo estándar para eso."
+      "titulo": "Seguridad y un caso real: Capitec",
+      "md": "Leer stock no rompe nada; **cobrar, borrar o mandar mensajes** sí. Para esas herramientas: validá los datos antes de ejecutar, pedí **confirmación de una persona**, dale al modelo el **acceso mínimo** que necesita y no confíes en texto que venga de afuera dentro de un resultado (un mail o una página pueden traer instrucciones disfrazadas). Cuándo **no** usar herramientas: si el dato entra en el mensaje y no cambia, pasalo directo; si solo querés una respuesta con forma fija, usá salidas estructuradas.\n\nEl banco Capitec, que según la página atiende a 26 millones de clientes, lo hace a escala. Según la página de clientes de Claude, sus agentes (sobre todo con Haiku y Sonnet, a través de Amazon Bedrock) consultan **réplicas de solo lectura**, nunca los sistemas que escriben datos, y cada consulta pasa por un intermediario que estima su costo y **rechaza las demasiado caras**, sobre 600 bases de datos de producción. Informan que el tiempo de atención en el centro de llamadas bajó cerca de **30 %**, la satisfacción subió alrededor de **35 %** y que no tuvieron incidentes causados por IA. Son cifras de la empresa, sin metodología publicada."
     },
     {
       "tipo": "ejercicio",
-      "titulo": "Tu primera herramienta",
-      "md": "Con Python y tu clave de Claude.",
+      "titulo": "Un asistente de pedidos con dos herramientas",
+      "md": "Con Python y tu credencial de Claude. Guardá las definiciones en `herramientas.json` y el bucle en `asistente.py`.",
       "pasos": [
-        "Corré el ejemplo tal cual y mirá qué herramientas pidió el modelo (imprimí bloque.input).",
-        "Agregá una segunda herramienta, **precio(producto)**, con su descripción y su esquema.",
-        "Preguntá: \"¿Cuánto me salen 12 facturas y hay stock?\" y verificá que use las dos.",
-        "Preguntá algo que no necesite herramientas (\"¿qué es una medialuna?\") y comprobá que no las use."
+        "Corré el ejemplo tal cual e imprimí cada `tool_use` (nombre e input) y cada `tool_result` que mandás.",
+        "Agregá una tercera herramienta, **precio(producto)**, con una descripción de 3 o 4 oraciones y `strict: true`.",
+        "Preguntá \"¿Cuánto me salen 12 facturas y hay stock?\" y verificá que pida ver_stock y precio, en paralelo o en dos vueltas.",
+        "Hacé que ver_stock falle a propósito una vez y comprobá que el modelo reintente o avise, sin que el programa se corte.",
+        "Preguntá \"¿qué es una medialuna?\" y comprobá que no use herramientas.",
+        "Rechazá un pedido en la aprobación humana y mirá cómo lo explica el modelo."
       ],
-      "listo": "el modelo usa las dos herramientas cuando hacen falta, no las usa cuando no hacen falta y la respuesta final tiene los datos reales de tus funciones."
+      "listo": "el asistente usa las herramientas cuando hacen falta y no cuando no, ningún pedido se anota sin tu aprobación, un error de herramienta no corta el programa y la respuesta final tiene los datos reales de tus funciones."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Con herramientas, la IA **pide** y tu programa **hace**. Todo el diálogo es JSON: una definición con buena **description**, un **tool_use** con id e input, y un **tool_result** con el mismo id, o con **is_error** si algo falló. El control queda de tu lado: vos decidís qué herramientas existen, qué valida tu código y qué acciones necesitan una persona."
     }
   ],
   "resumen": [
-    "Con **herramientas**, el modelo pide ejecutar funciones y **tu programa** las ejecuta.",
-    "Cada herramienta tiene **name**, **description** y **esquema**; la descripción es lo que más pesa.",
-    "En Claude el ciclo es **tool_use** y **tool_result**; OpenAI y Gemini usan **function_call** y su resultado.",
-    "Para acciones con consecuencias: validación, confirmación humana y permisos mínimos."
+    "Con **herramientas**, el modelo pide ejecutar funciones y **tu programa** las ejecuta y devuelve el resultado.",
+    "Cada herramienta tiene **name**, **description** y **input_schema**; la descripción es lo que más pesa y conviene que tenga 3 o 4 oraciones con cuándo usarla y cuándo no.",
+    "En Claude el ciclo es **tool_use** (id, name, input) y **tool_result** (tool_use_id, content, is_error), todos los resultados juntos en un mensaje user.",
+    "OpenAI usa **function_call** y **function_call_output** con call_id; Gemini usa pasos **function_call** y **function_result**.",
+    "En Opus 5.5 y Sonnet 5.5, **tool_choice any o tool da error 400**: se usa auto con strict.",
+    "Para acciones con consecuencias: validación, **confirmación humana**, permisos mínimos y un tope de vueltas."
   ],
   "glosario": [
     {
@@ -137,65 +337,105 @@
       "def": "Cuando el modelo pide ejecutar una función que vos definiste para conseguir datos o hacer algo."
     },
     {
-      "es": "agente",
-      "en": "agent",
-      "def": "Un sistema donde el modelo decide en un bucle qué herramientas usar hasta cumplir un objetivo."
+      "es": "resultado de herramienta",
+      "en": "tool result",
+      "def": "El bloque que tu programa le devuelve al modelo con lo que dio la herramienta, o con el error."
     },
     {
       "es": "esquema JSON",
       "en": "JSON Schema",
-      "def": "La descripción de qué campos y tipos tiene que tener un dato; sirve para definir las entradas de una herramienta."
+      "def": "La descripción de qué campos y tipos tiene que tener un dato; define las entradas de una herramienta."
+    },
+    {
+      "es": "modo estricto",
+      "en": "strict mode",
+      "def": "Opción que garantiza que los datos que manda el modelo respeten exactamente el esquema."
+    },
+    {
+      "es": "motivo de parada",
+      "en": "stop reason",
+      "def": "El campo que dice por qué terminó la respuesta; tool_use significa que espera resultados de herramientas."
+    },
+    {
+      "es": "humano en el bucle",
+      "en": "human in the loop",
+      "def": "Una persona aprueba las acciones importantes antes de que se ejecuten."
     },
     {
       "es": "MCP",
       "en": "Model Context Protocol",
       "def": "Un estándar abierto para conectar herramientas y datos a distintas IAs sin programar cada integración."
-    },
-    {
-      "es": "API",
-      "en": "API",
-      "def": "La puerta por la que tu programa habla con el modelo."
     }
   ],
   "quiz": [
     {
-      "pregunta": "Cuando el modelo pide usar una herramienta, ¿quién la ejecuta?",
+      "pregunta": "El modelo pidió dos herramientas en el mismo turno. ¿Cómo devolvés los resultados?",
       "opciones": [
-        "El modelo, en los servidores de la empresa",
-        "Tu programa",
-        "Nadie",
-        "El usuario a mano"
+        "Un mensaje user por cada resultado",
+        "Los dos tool_result juntos en un solo mensaje user, antes de cualquier texto",
+        "Solo el primero",
+        "Dentro del mensaje del asistente"
       ],
       "correcta": 1,
-      "explicacion": "En las herramientas que definís vos, el modelo solo pide; tu código ejecuta y devuelve el resultado."
+      "explicacion": "La guía oficial pide un tool_result por cada tool_use, todos en el mensaje user que sigue, con el texto después."
     },
     {
-      "pregunta": "¿Qué parte de la herramienta influye más en cuándo la usa el modelo?",
+      "pregunta": "Tu herramienta falló por un timeout. ¿Qué conviene devolver?",
       "opciones": [
-        "El nombre del archivo",
-        "La descripción",
-        "El color",
-        "El orden alfabético"
+        "Nada, y cortar el programa",
+        "Un tool_result con is_error: true y un mensaje que diga qué pasó y qué probar",
+        "Un texto inventado",
+        "Un tool_use nuevo"
       ],
       "correcta": 1,
-      "explicacion": "El modelo lee la descripción para decidir."
+      "explicacion": "Con is_error el modelo puede reintentar o explicarle al usuario; un error instructivo ayuda más que \"falló\"."
     },
     {
-      "pregunta": "Una herramienta va a mandar un mail a un cliente. ¿Qué conviene?",
+      "pregunta": "En Claude Opus 5.5 mandás tool_choice con type any. ¿Qué pasa?",
       "opciones": [
-        "Ejecutarla siempre sin mirar",
-        "Validar los datos y pedir confirmación a una persona antes",
-        "Darle al modelo tu contraseña",
-        "Ocultarle la herramienta al usuario"
+        "Usa siempre una herramienta",
+        "La API responde error 400",
+        "Ignora las herramientas",
+        "Usa la primera de la lista"
       ],
       "correcta": 1,
-      "explicacion": "Las acciones que no se pueden deshacer necesitan un control humano."
+      "explicacion": "En Opus 5.5, Sonnet 5.5 y Fable 5.2, any y tool dan 400; se usa auto con strict y se pide en las instrucciones."
+    },
+    {
+      "pregunta": "¿Cómo llega arguments en un function_call de la Responses API de OpenAI?",
+      "opciones": [
+        "Como objeto ya listo",
+        "Como texto JSON que tenés que convertir",
+        "Como número",
+        "No llega"
+      ],
+      "correcta": 1,
+      "explicacion": "En OpenAI arguments es un texto JSON; en Claude, input ya llega como objeto."
+    },
+    {
+      "pregunta": "¿Qué campo une un tool_result con el pedido que contesta?",
+      "opciones": [
+        "name",
+        "tool_use_id, igual al id del tool_use",
+        "stop_reason",
+        "role"
+      ],
+      "correcta": 1,
+      "explicacion": "tool_use_id tiene que coincidir con el id del bloque tool_use."
     }
   ],
   "fuentes": [
     {
       "nombre": "Claude: uso de herramientas (tool use)",
       "url": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview"
+    },
+    {
+      "nombre": "Claude: definir herramientas",
+      "url": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools"
+    },
+    {
+      "nombre": "Claude: manejar las llamadas a herramientas",
+      "url": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls"
     },
     {
       "nombre": "OpenAI: function calling",
@@ -206,14 +446,17 @@
       "url": "https://ai.google.dev/gemini-api/docs/function-calling"
     },
     {
-      "nombre": "Anthropic Academy: Building with the Claude API",
-      "url": "https://anthropic.skilljar.com/claude-with-the-anthropic-api",
-      "nota": "curso de Anthropic, sumado"
+      "nombre": "Claude: precios (tokens del uso de herramientas)",
+      "url": "https://platform.claude.com/docs/about-claude/pricing"
+    },
+    {
+      "nombre": "Caso de cliente: Capitec",
+      "url": "https://claude.com/customers/capitec"
     },
     {
       "nombre": "Model Context Protocol: introducción",
       "url": "https://modelcontextprotocol.io/docs/getting-started/intro"
     }
   ],
-  "verificado": "2026-12-14"
+  "verificado": "2026-12-15"
 }

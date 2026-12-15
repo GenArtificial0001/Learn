@@ -1,0 +1,293 @@
+{
+  "id": "E-026",
+  "titulo": "Observabilidad: trazas con LangSmith y Arize Phoenix",
+  "subtitulo": "Cuando un usuario se queja de una respuesta, la traza te muestra paso a paso qué recuperó el sistema, qué le mandó al modelo, qué herramienta llamó, cuánto tardó y cuánto costó.",
+  "modulo": "M6 · Evaluación y observabilidad",
+  "minutos": 13,
+  "nivel": "intermedio",
+  "objetivos": [
+    "Explicar qué es la **observabilidad** de un sistema con LLM y en qué se diferencia de guardar logs.",
+    "Leer una **traza** como un árbol de **spans**: llamadas al modelo, herramientas y recuperación.",
+    "Reconocer las convenciones semánticas de GenAI de OpenTelemetry y los atributos que conviene registrar.",
+    "Instrumentar una aplicación con LangSmith y con Arize Phoenix.",
+    "Decidir qué mirar en producción: costo, latencia, errores, feedback y calidad."
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "¿Dónde se rompió?",
+      "md": "Un cliente escribe: \"el asistente me dijo que el service incluía lavado\". Las evals de E-024 te avisan que algo puede fallar, pero no te dicen qué pasó en *ese* pedido. ¿El buscador trajo el documento equivocado? ¿El modelo ignoró el contexto? ¿Una herramienta devolvió basura?\n\nLa **observabilidad** es poder contestar esas preguntas mirando lo que el sistema registró mientras funcionaba. En una aplicación con LLM, la pieza central es la **traza**: el registro de todo el recorrido de un pedido, con cada paso, sus entradas y salidas, su duración, sus tokens y sus errores. Un log suelto te dice que algo pasó; la traza te dice en qué orden, dentro de qué y cuánto tardó cada parte."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Trazas y spans",
+      "md": "OpenTelemetry, el estándar abierto de observabilidad, define la traza como \"el camino de un pedido a través de tu aplicación\". Cada unidad de trabajo dentro de ese camino es un **span**: tiene un nombre, un inicio, un fin, atributos y un identificador del span padre. El primero, que abarca toda la operación, es el **span raíz**.\n\nLangSmith usa otras palabras para lo mismo. Su documentación dice que un *run* es una unidad de trabajo, y que si conocés OpenTelemetry podés pensar en un run como un span. Una traza es el conjunto de runs de una operación. Y un **hilo** (*thread*) agrupa las trazas de una conversación de varios turnos."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Una traza de un pedido al asistente",
+      "mermaid": "flowchart TD\n  R[\"invoke_agent asistente-taller: 4030 ms\"] --> S1[\"retrieval manuales: 180 ms\"]\n  R --> S2[\"chat modelo-x: 900 ms, 2400 tokens de entrada\"]\n  R --> S3[\"execute_tool consultar_turnos: 1350 ms\"]\n  R --> S4[\"chat modelo-x: 1600 ms, 220 tokens de salida\"]\n  S1 -.->|fragmentos recuperados| S2\n  S2 -.->|pide la herramienta| S3\n  S3 -.->|resultado| S4",
+      "pie": "El span raíz abarca todo el pedido. Sus hijos son la recuperación, dos llamadas al modelo y una herramienta. Las flechas punteadas muestran cómo pasa la información de un paso al siguiente."
+    },
+    {
+      "tipo": "analogia",
+      "titulo": "El seguimiento de un envío",
+      "md": "Cuando mandás un paquete por correo te dan un **número de seguimiento**. Cada vez que el paquete pasa por una sucursal o un centro de distribución, queda un registro: dónde, cuándo y en qué estado. Si el paquete llega tarde, no adivinás: mirás el historial y ves que estuvo tres días parado en un depósito.\n\nEl número de seguimiento es el identificador de la traza. Cada escaneo es un span. Y el depósito donde se quedó tres días es el span lento que tenés que optimizar."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "OpenTelemetry y las convenciones semánticas de GenAI",
+      "md": "Para que cualquier herramienta entienda tus trazas, OpenTelemetry define **convenciones semánticas**: nombres acordados para operaciones y atributos. Las de IA generativa nombran operaciones como `chat`, `embeddings`, `retrieval`, `execute_tool` e `invoke_agent`, y atributos como estos:\n\n- `gen_ai.operation.name`: qué operación es.\n- `gen_ai.provider.name` y `gen_ai.request.model`: a quién y a qué modelo se le pidió.\n- `gen_ai.usage.input_tokens` y `gen_ai.usage.output_tokens`: los tokens, de donde sale el costo (E-008).\n- `gen_ai.tool.name`: qué herramienta se ejecutó.\n- `gen_ai.conversation.id`: para agrupar los mensajes de una sesión.\n- `error.type`: si la operación terminó en error.\n\nEl contenido de los mensajes (`gen_ai.input.messages`) es opcional y por defecto no se guarda: puede tener datos personales, así que se activa a conciencia.\n\nOjo con la fecha: a diciembre de 2026 estas convenciones están en estado de desarrollo (*Development*) y se mudaron a un repositorio propio, semantic-conventions-genai. Los nombres pueden cambiar."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Un mini trazador para entender qué guarda una traza",
+      "lenguaje": "python",
+      "codigo": "import itertools\nimport uuid\nfrom contextlib import contextmanager\n\n# Reloj simulado en milisegundos, para que el ejemplo sea reproducible\nreloj = {\"ms\": 0}\ndef esperar(ms):\n    reloj[\"ms\"] += ms\n\nspans = []\npila = []                      # el span abierto en cada momento\nids = itertools.count(1)\nTRACE_ID = uuid.UUID(int=2026).hex   # en la vida real es aleatorio\n\n@contextmanager\ndef span(nombre, **atributos):\n    s = {\"id\": next(ids), \"padre\": pila[-1][\"id\"] if pila else None,\n         \"nombre\": nombre, \"inicio\": reloj[\"ms\"], \"atributos\": atributos}\n    pila.append(s)\n    try:\n        yield s\n    except Exception as e:\n        s[\"atributos\"][\"error.type\"] = type(e).__name__\n        raise\n    finally:\n        s[\"fin\"] = reloj[\"ms\"]\n        pila.pop()\n        spans.append(s)\n\nPRECIO = {\"entrada\": 3.0, \"salida\": 15.0}   # USD por millón de tokens (ilustrativo)\n\ndef costo(atr):\n    return (atr.get(\"gen_ai.usage.input_tokens\", 0) * PRECIO[\"entrada\"]\n            + atr.get(\"gen_ai.usage.output_tokens\", 0) * PRECIO[\"salida\"]) / 1e6\n\n# Un pedido al asistente del taller: recupera, llama al modelo, usa una herramienta y responde\nwith span(\"invoke_agent asistente-taller\", **{\"gen_ai.operation.name\": \"invoke_agent\"}):\n    with span(\"retrieval manuales\", **{\"gen_ai.operation.name\": \"retrieval\"}):\n        esperar(180)\n    with span(\"chat modelo-x\", **{\"gen_ai.operation.name\": \"chat\", \"gen_ai.request.model\": \"modelo-x\",\n                                   \"gen_ai.usage.input_tokens\": 2400, \"gen_ai.usage.output_tokens\": 60}):\n        esperar(900)\n    with span(\"execute_tool consultar_turnos\", **{\"gen_ai.operation.name\": \"execute_tool\",\n                                                   \"gen_ai.tool.name\": \"consultar_turnos\"}):\n        esperar(1350)\n    with span(\"chat modelo-x\", **{\"gen_ai.operation.name\": \"chat\", \"gen_ai.request.model\": \"modelo-x\",\n                                   \"gen_ai.usage.input_tokens\": 2700, \"gen_ai.usage.output_tokens\": 220}):\n        esperar(1600)\n\n# Mostrar la traza como árbol, con duración, tokens y costo\ndef hijos(padre):\n    return sorted((s for s in spans if s[\"padre\"] == padre), key=lambda s: s[\"inicio\"])\n\ndef imprimir(padre=None, nivel=0):\n    for s in hijos(padre):\n        dur = s[\"fin\"] - s[\"inicio\"]\n        extra = f\"  ${costo(s['atributos']):.4f}\" if costo(s[\"atributos\"]) else \"\"\n        print(f\"{'  ' * nivel}{s['nombre']:<34} {s['inicio']:>5} ms +{dur:>5} ms{extra}\")\n        imprimir(s[\"id\"], nivel + 1)\n\nprint(\"trace_id:\", TRACE_ID)\nimprimir()\ntotal = sum(costo(s[\"atributos\"]) for s in spans)\nraiz = hijos(None)[0]\nprint(f\"latencia total {raiz['fin'] - raiz['inicio']} ms | costo del pedido ${total:.4f}\")\nlento = max((s for s in spans if s[\"padre\"] is not None), key=lambda s: s[\"fin\"] - s[\"inicio\"])\nprint(\"span más lento:\", lento[\"nombre\"])\n",
+      "pie": "Corre con la biblioteca estándar y con un reloj simulado, así que las duraciones y los precios son ilustrativos. Los nombres de operación y los atributos gen_ai.* siguen las convenciones de OpenTelemetry; el formato exacto del nombre de cada span conviene chequearlo en la especificación. En un sistema real no escribís esto: lo hace la biblioteca de trazas.",
+      "salida": "trace_id: 000000000000000000000000000007ea\ninvoke_agent asistente-taller          0 ms + 4030 ms\n  retrieval manuales                     0 ms +  180 ms\n  chat modelo-x                        180 ms +  900 ms  $0.0081\n  execute_tool consultar_turnos       1080 ms + 1350 ms\n  chat modelo-x                       2430 ms + 1600 ms  $0.0114\nlatencia total 4030 ms | costo del pedido $0.0195\nspan más lento: chat modelo-x"
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Duración de cada span hijo",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "retrieval manuales",
+            "chat modelo-x (1)",
+            "execute_tool consultar_turnos",
+            "chat modelo-x (2)"
+          ],
+          "datasets": [
+            {
+              "label": "Duración en ms",
+              "data": [
+                180,
+                900,
+                1350,
+                1600
+              ]
+            }
+          ]
+        },
+        "options": {
+          "indexAxis": "y",
+          "plugins": {
+            "legend": {
+              "display": false
+            }
+          },
+          "scales": {
+            "x": {
+              "beginAtZero": true,
+              "title": {
+                "display": true,
+                "text": "Milisegundos"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Datos ilustrativos, no medidos: salen del reloj simulado del código de arriba. La herramienta de turnos se lleva un tercio del pedido: si querés bajar la latencia, la traza te dice que empieces por ahí y no por el modelo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "LangSmith",
+      "md": "LangSmith es la plataforma de LangChain para \"trazas, evaluación, prompts y despliegue\", y funciona con o sin LangChain. Lo básico: activás las trazas con variables de entorno, envolvés el cliente del modelo y marcás tus funciones con el decorador `@traceable`. Cada función marcada queda como un run, anidado dentro de la función que la llamó.\n\nSobre las trazas se apoya el resto. Podés agregar trazas a un **dataset** (así además no se borran cuando vence el período de retención), correr **experimentos** que comparan versiones sobre ese dataset, cargar **feedback** (una nota asociada a un run, por ejemplo el pulgar del usuario) y correr evaluaciones **en línea** sobre el tráfico real, sin respuesta de referencia.\n\nPrecios a diciembre de 2026, según su página: un plan Developer gratis para una persona con hasta 5.000 trazas base por mes, Plus a 39 dólares por usuario por mes, y Enterprise a medida, el único que se puede instalar en tu propia infraestructura."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Trazar con LangSmith",
+      "lenguaje": "python",
+      "codigo": "import os\nfrom langsmith import traceable\nfrom langsmith.wrappers import wrap_openai\nfrom openai import OpenAI\n\n# Antes de correr, en la terminal:\n#   export LANGSMITH_TRACING=true\n#   export LANGSMITH_API_KEY=...        (la clave sale del entorno, nunca del código)\n#   export LANGSMITH_PROJECT=asistente-taller\n#   export OPENAI_API_KEY=...\n#   export OPENAI_MODEL=...             (el modelo que uses)\n\nclient = wrap_openai(OpenAI(api_key=os.environ[\"OPENAI_API_KEY\"]))  # cada llamada queda como un run de tipo llm\n\n@traceable(run_type=\"tool\", name=\"Buscar en manuales\")\ndef buscar(pregunta: str) -> str:\n    return \"El service de 10.000 km incluye cambio de aceite y filtro.\"\n\n@traceable  # el run raíz: toda la función queda como una sola traza\ndef asistente(pregunta: str) -> str:\n    contexto = buscar(pregunta)\n    r = client.chat.completions.create(\n        model=os.environ[\"OPENAI_MODEL\"],\n        messages=[\n            {\"role\": \"system\", \"content\": f\"Respondé solo con este contexto: {contexto}\"},\n            {\"role\": \"user\", \"content\": pregunta},\n        ],\n    )\n    return r.choices[0].message.content\n\nprint(asistente(\"¿El service de 10.000 km incluye el filtro?\"))\n",
+      "pie": "Necesita los paquetes langsmith y openai, conexión y claves en variables de entorno. Escrito según la guía de inicio y la de anotar código de LangSmith (diciembre de 2026). Si no definís LANGSMITH_PROJECT, las trazas van al proyecto default."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Arize Phoenix y OpenInference",
+      "md": "Arize Phoenix es una plataforma de observabilidad de IA de **código abierto** (licencia Elastic 2.0), que podés correr en tu máquina o en tu servidor. Está \"construida sobre OpenTelemetry\": recibe trazas por el protocolo estándar, así que no te ata a un framework. Tiene trazas, evaluaciones con LLM, datasets versionados, experimentos, un *playground* para reproducir llamadas y manejo de prompts. Arize vende además una versión administrada, Arize AX.\n\nLa instrumentación automática viene del proyecto **OpenInference**, que agrega a OpenTelemetry tipos de span pensados para IA: LLM, CHAIN, AGENT, TOOL, RETRIEVER, EMBEDDING, RERANKER, GUARDRAIL, EVALUATOR, PROMPT y DECISION. Así la interfaz sabe mostrar los documentos recuperados con su puntaje, o los tokens de una llamada al modelo."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Trazar con Phoenix",
+      "lenguaje": "python",
+      "codigo": "# pip install arize-phoenix arize-phoenix-otel openinference-instrumentation-openai openai\n# En otra terminal levantás el servidor local:  phoenix serve\n# Si Phoenix no está en tu máquina, apuntá PHOENIX_COLLECTOR_ENDPOINT a tu instancia.\nimport os\nfrom phoenix.otel import register\nfrom openai import OpenAI\n\n# Configura OpenTelemetry y activa los instrumentadores de OpenInference que estén instalados\ntracer_provider = register(project_name=\"asistente-taller\", auto_instrument=True)\n\nclient = OpenAI(api_key=os.environ[\"OPENAI_API_KEY\"])\nr = client.chat.completions.create(\n    model=os.environ[\"OPENAI_MODEL\"],\n    messages=[{\"role\": \"user\", \"content\": \"¿Atienden los sábados?\"}],\n)\nprint(r.choices[0].message.content)\n# La traza aparece en la interfaz de Phoenix, con un span de tipo LLM, tokens y latencia\n",
+      "pie": "Necesita los paquetes indicados, conexión y la clave en una variable de entorno. Escrito según la documentación de Phoenix (diciembre de 2026). En el ejemplo local de la documentación, Phoenix escucha en http://localhost:6006."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Qué mirar en producción",
+      "columnas": [
+        "Señal",
+        "Qué medís",
+        "Ejemplo de alerta"
+      ],
+      "filas": [
+        [
+          "Costo",
+          "tokens de entrada y salida por pedido, por usuario y por función",
+          "el costo por pedido se duplica después de un cambio de prompt"
+        ],
+        [
+          "Latencia",
+          "TTFT y latencia total en p50, p95 y p99, por span",
+          "el p95 del TTFT pasa de un segundo"
+        ],
+        [
+          "Errores",
+          "spans con error, reintentos, límites de pedidos del proveedor",
+          "más de 2 % de pedidos con error en una hora"
+        ],
+        [
+          "Feedback",
+          "pulgares, correcciones, abandonos de la conversación",
+          "suben los pulgares abajo en una categoría"
+        ],
+        [
+          "Calidad en línea",
+          "evaluaciones automáticas sobre una muestra del tráfico real",
+          "baja la fidelidad al contexto"
+        ]
+      ],
+      "pie": "Las señales de latencia y errores vienen del libro de SRE de Google. Los umbrales son ejemplos: cada equipo define los suyos. Las trazas que fallan se convierten en casos nuevos del golden set (E-024)."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Manos a la obra: tu primera traza",
+      "pasos": [
+        "Corré el mini trazador y agregá un span de tipo reranker entre la recuperación y la primera llamada al modelo.",
+        "Hacé que la herramienta tire una excepción y fijate cómo queda el atributo error.type en su span.",
+        "Instalá Phoenix en tu máquina, levantalo con phoenix serve y trazá una llamada real a un modelo con el ejemplo de arriba.",
+        "Buscá en la traza el span más lento y anotá cuántos tokens de entrada tuvo la llamada al modelo."
+      ],
+      "listo": "Sabés leer una traza como un árbol, encontrar el span más lento y el más caro, y tenés Phoenix o LangSmith mostrando trazas de tu aplicación."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Las evals te dicen *si* el sistema anda; las **trazas** te dicen *por qué* un pedido concreto anduvo mal. Instrumentá con **OpenTelemetry** y sus convenciones de GenAI (directo, o a través de **LangSmith** o **Arize Phoenix**), mirá costo, latencia, errores y feedback por span, y convertí cada traza fallida en un caso nuevo de tus evals."
+    }
+  ],
+  "resumen": [
+    "La **observabilidad** permite entender qué pasó en un pedido concreto mirando lo que el sistema registró mientras funcionaba.",
+    "Una **traza** es el recorrido completo de un pedido y está hecha de **spans** anidados: recuperación, llamadas al modelo y herramientas.",
+    "**OpenTelemetry** define convenciones semánticas de GenAI (atributos gen_ai.*) que a diciembre de 2026 siguen en desarrollo.",
+    "**LangSmith** suma a las trazas datasets, experimentos, feedback y evaluaciones en línea; **Arize Phoenix** es de código abierto y usa OpenInference.",
+    "En producción se miran **costo, latencia, errores, feedback** y calidad en línea, y las trazas que fallan alimentan las evals."
+  ],
+  "glosario": [
+    {
+      "es": "observabilidad",
+      "en": "observability",
+      "def": "Capacidad de entender qué pasó dentro de un sistema a partir de lo que registra mientras funciona."
+    },
+    {
+      "es": "traza",
+      "en": "trace",
+      "def": "Registro del recorrido completo de un pedido, formado por spans anidados."
+    },
+    {
+      "es": "span",
+      "en": "span",
+      "def": "Unidad de trabajo dentro de una traza, con nombre, inicio, fin, atributos y span padre."
+    },
+    {
+      "es": "OpenTelemetry",
+      "en": "OpenTelemetry",
+      "def": "Estándar abierto para generar y enviar trazas, métricas y logs."
+    },
+    {
+      "es": "LangSmith",
+      "en": "LangSmith",
+      "def": "Plataforma de LangChain para trazas, evaluación, prompts y despliegue de aplicaciones con LLM."
+    },
+    {
+      "es": "Arize Phoenix",
+      "en": "Arize Phoenix",
+      "def": "Plataforma de observabilidad de IA de código abierto, construida sobre OpenTelemetry."
+    },
+    {
+      "es": "uso de herramientas",
+      "en": "tool use",
+      "def": "Capacidad del modelo de pedir que se ejecute una función; en la traza aparece como un span propio."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "¿Qué te da una traza que no te da un log suelto?",
+      "opciones": [
+        "El recorrido completo de un pedido, con cada paso anidado, su orden y su duración",
+        "La respuesta correcta que debió dar el modelo",
+        "Una copia de seguridad de la base de datos",
+        "El precio del modelo"
+      ],
+      "correcta": 0,
+      "explicacion": "La traza agrupa todos los spans de un pedido en un árbol, con tiempos y atributos, y permite ver en qué paso se rompió o se demoró."
+    },
+    {
+      "pregunta": "En LangSmith, ¿a qué concepto de OpenTelemetry equivale un run?",
+      "opciones": [
+        "A una métrica",
+        "A una traza completa",
+        "A un span",
+        "A un dataset"
+      ],
+      "correcta": 2,
+      "explicacion": "La documentación de LangSmith dice que, si conocés OpenTelemetry, podés pensar en un run como un span. La traza es el conjunto de runs."
+    },
+    {
+      "pregunta": "¿Por qué las convenciones de GenAI no guardan por defecto el contenido de los mensajes?",
+      "opciones": [
+        "Porque no entra en un span",
+        "Porque OpenTelemetry no acepta texto",
+        "Porque lo prohíbe la licencia",
+        "Porque puede tener datos personales y conviene activarlo a conciencia"
+      ],
+      "correcta": 3,
+      "explicacion": "Capturar el contenido es opcional: los prompts y respuestas pueden traer datos sensibles de los usuarios."
+    },
+    {
+      "pregunta": "En el ejemplo del mini trazador, ¿qué span convendría optimizar primero para bajar la latencia?",
+      "opciones": [
+        "La recuperación, porque es la primera",
+        "La herramienta de turnos y la segunda llamada al modelo, que son los spans más largos",
+        "Ninguno: la latencia la decide el proveedor",
+        "El span raíz, borrándolo"
+      ],
+      "correcta": 1,
+      "explicacion": "La herramienta tarda 1350 ms y la segunda llamada 1600 ms, sobre un total de 4030 ms. La recuperación tarda solo 180 ms."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "OpenTelemetry: Traces",
+      "url": "https://opentelemetry.io/docs/concepts/signals/traces/"
+    },
+    {
+      "nombre": "OpenTelemetry: GenAI semantic conventions (repositorio)",
+      "url": "https://github.com/open-telemetry/semantic-conventions-genai"
+    },
+    {
+      "nombre": "LangSmith: Observability concepts",
+      "url": "https://docs.langchain.com/langsmith/observability-concepts"
+    },
+    {
+      "nombre": "LangSmith: Annotate code for tracing",
+      "url": "https://docs.langchain.com/langsmith/annotate-code"
+    },
+    {
+      "nombre": "LangChain: precios de LangSmith",
+      "url": "https://www.langchain.com/pricing"
+    },
+    {
+      "nombre": "Arize Phoenix: README del repositorio",
+      "url": "https://raw.githubusercontent.com/arize-ai/phoenix/HEAD/README.md"
+    },
+    {
+      "nombre": "Arize Phoenix: tipos de span de OpenInference",
+      "url": "https://www.arize.com/docs/phoenix/tracing/concepts-tracing/otel-openinference/span-kinds"
+    }
+  ],
+  "verificado": "2026-12-15"
+}

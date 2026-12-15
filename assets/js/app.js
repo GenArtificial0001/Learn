@@ -37,7 +37,8 @@
     cargar("data/noticias.json"),
     cargar("data/progreso.json"),
     cargar("data/practica.json").catch(() => ({ niveles: [], rutas: [] })),
-  ]).then(([temario, indice, noticias, progreso, practica]) => ({ temario, indice, noticias, progreso, practica }));
+    cargar("data/carreras.json").catch(() => ({ modulos: [], programas: [], roles: [], stack: [] })),
+  ]).then(([temario, indice, noticias, progreso, practica, carreras]) => ({ temario, indice, noticias, progreso, practica, carreras }));
 
   function limpiarCharts() { while (charts.length) { try { charts.pop().destroy(); } catch (e) { /* nada */ } } }
 
@@ -141,8 +142,9 @@
     if (!barraCurso) return;
     document.documentElement.style.setProperty("--alto-curso", (barraCurso.hidden ? 0 : barraCurso.offsetHeight) + "px");
   }
-  function avanceCurso(temario, practica) {
+  function avanceCurso(temario, practica, carreras) {
     const ids = new Set();
+    ((carreras && carreras.modulos) || []).forEach((m) => m.lecciones.forEach((l) => ids.add(l.id)));
     temario.bloques.filter((b) => b.id !== "N").forEach((b) => b.modulos.forEach((m) => m.lecciones.forEach((l) => ids.add(l.id))));
     (practica.rutas || []).forEach((r) => r.lecciones.forEach((l) => ids.add(l.id)));
     const est = leer(LS_ESTUDIADAS);
@@ -152,8 +154,8 @@
   async function pintarBarraCurso() {
     if (!barraCurso) return;
     try {
-      const { temario, practica } = await datos();
-      const { hechas, total, pct } = avanceCurso(temario, practica);
+      const { temario, practica, carreras } = await datos();
+      const { hechas, total, pct } = avanceCurso(temario, practica, carreras);
       if (!total) return;
       const txt = (hechas && pct < 10 ? pct.toFixed(1).replace(".", ",") : String(Math.round(pct))) + "%"; // con poco avance, un decimal: 0,6%
       barraCurso.querySelector(".bc-pct").textContent = txt;
@@ -182,9 +184,15 @@
   function leccionesPublicadas(indice) { return indice.lecciones || []; }
   // Las lecciones de "Aprendé a usar" (tipo "practica") son otra familia: no cuentan para el temario
   // y la lectura seguida o los botones anterior/siguiente no se mezclan con las del temario.
+  // Las de la carrera de AI Engineer (tipo "carrera", ids E-) son una tercera familia con su propia sección.
   const esPractica = (l) => !!l && l.tipo === "practica";
-  const familia = (l) => (esPractica(l) ? "practica" : "teoria");
-  const leccionesTeoria = (indice) => leccionesPublicadas(indice).filter((l) => !esPractica(l));
+  const esCarrera = (l) => !!l && l.tipo === "carrera";
+  const familia = (l) => (esPractica(l) ? "practica" : esCarrera(l) ? "carrera" : "teoria");
+  const leccionesTeoria = (indice) => leccionesPublicadas(indice).filter((l) => !esPractica(l) && !esCarrera(l));
+  function infoCarrera(carreras, id) {
+    for (const m of (carreras && carreras.modulos) || []) for (const l of m.lecciones) if (l.id === id) return { modulo: m, leccion: l };
+    return null;
+  }
   function infoPractica(practica, id) {
     for (const r of practica.rutas || []) for (const l of r.lecciones) if (l.id === id) return { ruta: r, leccion: l };
     return null;
@@ -418,7 +426,9 @@
 
   // ---------- vistas ----------
   async function vistaInicio() {
-    const { temario, indice, noticias, progreso, practica } = await datos();
+    const { temario, indice, noticias, progreso, practica, carreras } = await datos();
+    const pubC = leccionesPublicadas(indice).filter(esCarrera);
+    const totalC = ((carreras && carreras.modulos) || []).reduce((a, m) => a + m.lecciones.length, 0);
     const pub = leccionesTeoria(indice);
     const pubP = leccionesPublicadas(indice).filter(esPractica);
     const totalP = (practica.rutas || []).reduce((a, r) => a + r.lecciones.length, 0);
@@ -454,6 +464,13 @@
         <h2>Aprendé a usar la IA, sin tanta teoría</h2>
         <p>Rutas prácticas por herramienta: Claude, ChatGPT, Gemini y AI Studio, Codex, Antigravity, Meta AI, n8n y WhatsApp, APIs de IA, y cómo pasar del vibe coding a desarrollar bien con un equipo de agentes. Por niveles: inicial, intermedio y avanzado.</p>
         <span class="small muted">${pubP.length} lecciones listas de ${totalP} en el programa · Ir a la sección →</span>
+      </a>` : ""}
+
+      ${totalC ? `<a class="card card-practica" href="#/carreras" style="margin-top:16px">
+        <span class="chip accent">Nuevo</span>
+        <h2>Carreras de AI Engineer</h2>
+        <p>${esc(carreras.frase || "")}. Los 6 perfiles del puesto, el stack que se usa hoy, en qué se diferencia del ML Engineer, los temarios de ${(carreras.programas || []).length} programas del mundo y una carrera propia de ${totalC} lecciones.</p>
+        <span class="small muted">${pubC.length} lecciones listas · Ir a la sección →</span>
       </a>` : ""}
 
       <div class="grid cols-2" style="margin-top:16px">
@@ -659,15 +676,146 @@
     if (abrir) setTimeout(() => document.getElementById("ruta-" + abrir)?.scrollIntoView({ block: "start" }), 0);
   }
 
+  // ---------- Carreras de AI Engineer ----------
+  // data/carreras.json: los roles, el stack, la diferencia con el ML Engineer, los programas del mundo
+  // (con sus temarios) y la carrera propia en módulos con lecciones E-. Los canales de YouTube salen de fuentes.json.
+  async function vistaCarreras(abrir) {
+    const { indice, carreras: C } = await datos();
+    const fuentes = await cargar("data/fuentes.json").catch(() => ({ fuentes: [] }));
+    const pub = new Map(leccionesPublicadas(indice).filter(esCarrera).map((l) => [l.id, l]));
+    const est = leer(LS_ESTUDIADAS);
+    const mods = C.modulos || [];
+    const titulos = new Map();
+    mods.forEach((m) => m.lecciones.forEach((l) => titulos.set(l.id, l.titulo)));
+    const totalL = titulos.size;
+    const hechas = [...titulos.keys()].filter((id) => est[id]).length;
+    const primera = mods[0] && mods[0].lecciones[0];
+    const enlaceL = (ids) => (ids || []).filter((id) => titulos.has(id)).map((id) => `<a href="#/leccion/${esc(id)}" title="${esc(titulos.get(id))}">${esc(id)}</a>`).join("");
+    const fuentesDe = (fs) => (fs || []).length ? `<p class="small muted no-voz" style="margin-bottom:0">Fuentes: ${fs.map((f) => `<a href="${esc(safeUrl(f.url))}" target="_blank" rel="noopener noreferrer">${esc(f.nombre)}</a>`).join(" · ")}</p>` : "";
+    const yt = (C.youtube || []).map((id) => (fuentes.fuentes || []).find((f) => f.id === id)).filter(Boolean);
+    const D = C.diferencia || {};
+    const grupos = C.grupos || [];
+    const progs = C.programas || [];
+    const numero = (n) => Number(n).toLocaleString("es-AR");
+    const secciones = [["car-dif", "La diferencia"], ["car-roles", "Los 6 perfiles"], ["car-stack", "El stack"], ["car-carrera", "La carrera, lección por lección"], ["car-programas", `${progs.length} programas del mundo`], ["car-yt", "Canales de YouTube"]];
+
+    app.innerHTML = `
+      <h1>${esc(C.titulo || "Carreras de AI Engineer")}</h1>
+      ${C.frase ? `<p class="car-frase">${esc(C.frase)}</p>` : ""}
+      <p class="lead">${esc(C.descripcion || "")}</p>
+      <div class="btn-row">
+        ${primera ? `<a class="btn" href="#/leccion/${esc(primera.id)}">Empezar la carrera</a>` : ""}
+        ${pub.size ? botonVoz("voz-carrera", `${Ico("auriculares")} Escuchar la carrera lección tras lección`) : ""}
+      </div>
+      <div class="grid cols-4" style="margin-top:14px">
+        <div class="card stat"><div class="num">${(C.roles || []).length}</div><div class="label">perfiles del AI Engineer</div></div>
+        <div class="card stat"><div class="num">${totalL}</div><div class="label">lecciones en ${mods.length} módulos</div></div>
+        <div class="card stat"><div class="num">${progs.length}</div><div class="label">programas comparados</div></div>
+        <div class="card stat"><div class="num">${hechas}/${totalL}</div><div class="label">estudiadas por vos</div></div>
+      </div>
+      <nav class="car-indice no-voz" aria-label="Partes de esta página">${secciones.map(([id, t]) => `<a href="#/carreras" data-ir="${id}">${esc(t)}</a>`).join("")}</nav>
+
+      <section class="car-sec" id="car-dif">
+        <h2>${esc(D.titulo || "AI Engineer y ML Engineer")}</h2>
+        <div class="card">${md(D.md || "")}
+          ${D.tabla ? `<div class="tabla-wrap"><table class="tabla"><thead><tr>${D.tabla.columnas.map((c) => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>${D.tabla.filas.map((f) => `<tr>${f.map((c, i) => (i === 0 ? `<th scope="row">${mdInline(c)}</th>` : `<td>${mdInline(c)}</td>`)).join("")}</tr>`).join("")}</tbody></table></div>` : ""}
+          ${fuentesDe(D.fuentes)}
+        </div>
+      </section>
+
+      <section class="car-sec" id="car-roles">
+        <h2>Los ${(C.roles || []).length} perfiles del AI Engineer</h2>
+        <p>Son los nombres que se usan hoy para las variantes del puesto. En los avisos reales aparecen con títulos parecidos; abajo de cada uno están los que encontramos.</p>
+        <div class="car-roles">
+          ${(C.roles || []).map((r) => `<div class="card car-rol">
+            <h3>${esc(r.nombre)}</h3>
+            ${(r.titulos_reales || []).length ? `<p class="titulos">En los avisos: ${r.titulos_reales.map(esc).join(" · ")}</p>` : ""}
+            ${r.estandar ? '<span class="chip ok">Título ya establecido en la industria</span>' : ""}
+            <p>${mdInline(r.que_hace || "")}</p>
+            ${(r.habilidades || []).length ? `<b>Qué tenés que saber</b><ul>${r.habilidades.map((h) => `<li>${mdInline(h)}</li>`).join("")}</ul>` : ""}
+            ${(r.lecciones || []).length ? `<div class="car-chips no-voz">${enlaceL(r.lecciones)}</div>` : ""}
+            ${fuentesDe(r.fuentes)}
+          </div>`).join("")}
+        </div>
+      </section>
+
+      <section class="car-sec" id="car-stack">
+        <h2>Habilidades técnicas clave: el stack actual</h2>
+        ${(C.stack || []).map((a) => `<div class="card" style="margin-bottom:14px">
+          <h3 style="margin-top:0">${esc(a.area)}</h3>
+          ${a.descripcion ? `<p>${mdInline(a.descripcion)}</p>` : ""}
+          <div class="tabla-wrap"><table class="tabla car-stack"><thead><tr><th>Tecnología</th><th>Para qué sirve</th></tr></thead><tbody>
+            ${(a.tecnologias || []).map((t) => `<tr><td><a href="${esc(safeUrl(t.url))}" target="_blank" rel="noopener noreferrer">${esc(t.nombre)}</a></td><td>${mdInline(t.para_que || "")}${t.nota ? `<br><span class="small muted">${mdInline(t.nota)}</span>` : ""}</td></tr>`).join("")}
+          </tbody></table></div>
+          ${(a.lecciones || []).length ? `<div class="car-chips no-voz"><span class="small muted">Lo ves en:</span> ${enlaceL(a.lecciones)}</div>` : ""}
+        </div>`).join("")}
+      </section>
+
+      <section class="car-sec" id="car-carrera">
+        <h2>La carrera, lección por lección</h2>
+        <p>Armada a partir de los temarios de abajo: lo que se repite en las mejores escuelas, universidades y certificaciones, ordenado de lo básico a lo avanzado.</p>
+        ${mods.map((m) => {
+          const n = m.lecciones.filter((l) => est[l.id]).length;
+          return `<details class="card car-mod" id="mod-${esc(m.id)}" ${!abrir || abrir === m.id ? "open" : ""}>
+            <summary><span>${esc(m.titulo)}</span> <span class="muted small">${n}/${m.lecciones.length}</span></summary>
+            <ol>${m.lecciones.map((l) => `<li class="${est[l.id] ? "hecha" : ""}">${pub.has(l.id) ? `<a href="#/leccion/${esc(l.id)}">${esc(l.titulo)}</a>` : esc(l.titulo)} <span class="chip nivel-${esc(l.nivel)}">${esc(l.nivel)}</span>${est[l.id] ? ` <span class="chip ok">${Ico("check")} estudiada</span>` : ""}</li>`).join("")}</ol>
+          </details>`;
+        }).join("")}
+      </section>
+
+      <section class="car-sec" id="car-programas">
+        <h2>Los temarios de los mejores programas</h2>
+        <p>Tocá cada programa para ver su temario completo, tal como lo publica la institución. Los precios y las fechas cambian: el enlace lleva siempre a la página oficial.</p>
+        ${grupos.map((g) => {
+          const lista = progs.filter((p) => p.grupo === g.id);
+          if (!lista.length) return "";
+          return `<h3>${esc(g.titulo)} <span class="muted small">(${lista.length})</span></h3>${g.descripcion ? `<p class="small">${esc(g.descripcion)}</p>` : ""}
+            ${lista.map((p) => `<details class="card car-prog" id="prog-${esc(p.id)}">
+              <summary><span class="p-nombre">${esc(p.nombre)}</span><span class="p-inst">${esc(p.institucion)}</span></summary>
+              <div class="car-datos">${[p.pais, p.modalidad, p.duracion, p.horas ? numero(p.horas) + " horas" : "", p.nivel ? "Nivel " + p.nivel : "", p.precio].filter(Boolean).map((x) => `<span>${esc(x)}</span>`).join("")}</div>
+              ${p.nota ? `<p class="car-nota">${mdInline(p.nota)}</p>` : ""}
+              ${(p.modulos || []).length ? `<b>Temario</b><ol class="car-mods">${p.modulos.map((m) => `<li><b>${esc(m.titulo)}</b>${(m.temas || []).length ? `<div class="temas">${m.temas.map(esc).join(" · ")}</div>` : ""}</li>`).join("")}</ol>` : ""}
+              ${(p.lecciones || []).length ? `<div class="car-chips no-voz"><span class="small muted">En esta web:</span> ${enlaceL(p.lecciones)}</div>` : ""}
+              <p class="small no-voz" style="margin-bottom:0"><a href="${esc(safeUrl(p.url))}" target="_blank" rel="noopener noreferrer">${Ico("externo")} Ver el programa oficial</a>${p.verificado ? ` <span class="muted">· revisado el ${esc(fechaLarga(p.verificado))}</span>` : ""}</p>
+            </details>`).join("")}`;
+        }).join("")}
+      </section>
+
+      <section class="car-sec" id="car-yt">
+        <h2>Para seguir aprendiendo: canales de YouTube</h2>
+        <p>Canales que hablan de AI Engineering. Cada tarjeta abre el canal completo. Hay más fuentes en <a href="#/fuentes">Fuentes</a>.</p>
+        <div class="car-yt">
+          ${yt.map((f) => `<div class="card">
+            <h3>${esc(f.nombre)} <span class="chip">${f.idioma === "es" ? "en español" : "en inglés"}</span></h3>
+            <p class="small" style="margin:4px 0">${mdInline(f.trata || "")}</p>
+            ${f.para_quien ? `<p class="small muted" style="margin:4px 0">${mdInline(f.para_quien)}</p>` : ""}
+            <p class="small no-voz" style="margin-bottom:0"><a href="${esc(safeUrl(f.url))}" target="_blank" rel="noopener noreferrer">${Ico("externo")} Ver el canal</a>${f.seguidores ? ` <span class="muted">· ${numero(f.seguidores)} suscriptores</span>` : ""}</p>
+          </div>`).join("")}
+        </div>
+      </section>
+      ${C.actualizado ? `<p class="small muted" style="margin-top:24px">Datos revisados el ${esc(fechaLarga(C.actualizado))}.</p>` : ""}`;
+
+    app.querySelectorAll(".car-indice a").forEach((a) => a.addEventListener("click", (e) => {
+      e.preventDefault();
+      document.getElementById(a.dataset.ir)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }));
+    app.querySelector(".voz-carrera")?.addEventListener("click", () => escucharLecciones(indice, null, "carrera"));
+    if (abrir) setTimeout(() => document.getElementById("mod-" + abrir)?.scrollIntoView({ block: "start" }), 0);
+  }
+
   async function vistaLeccion(id) {
-    const { temario, indice, practica } = await datos();
+    const { temario, indice, practica, carreras } = await datos();
     const pub = leccionesPublicadas(indice);
     const meta = pub.find((l) => l.id === id);
     const infoP = infoPractica(practica, id);
+    const infoC = infoCarrera(carreras, id);
     if (infoP) setMenu("practica");
+    if (infoC) setMenu("carreras");
     if (!meta) {
       const info = infoTemario(temario, id);
-      app.innerHTML = infoP
+      app.innerHTML = infoC
+        ? `<h1>${esc(infoC.leccion.titulo)}</h1><p class="aviso">Esta lección de la carrera todavía no se publicó.</p><p><a href="#/carreras">← Volver a Carreras de AI Engineer</a></p>`
+        : infoP
         ? `<h1>${esc(infoP.leccion.titulo)}</h1><p class="aviso">Esta lección práctica ya está en el programa de <b>${esc(infoP.ruta.titulo)}</b> pero todavía no se escribió.</p><p><a href="#/practica">← Volver a Aprendé a usar</a></p>`
         : `<h1>${esc(info ? info.leccion.titulo : id)}</h1><p class="aviso">Esta lección todavía no se publicó. Se agrega en alguna de las próximas actualizaciones (6, 12 o 17 hs).</p><p><a href="#/temario">← Volver al temario</a></p>`;
       return;
@@ -682,7 +830,7 @@
     app.innerHTML = `
       <article class="leccion">
         <div class="leccion-head">
-          <p class="small muted no-voz migas"><button type="button" class="btn-volver" data-padre="${infoP ? "#/practica/" + esc(infoP.ruta.id) : "#/temario"}" aria-label="Volver a la página anterior">← Volver</button> ${infoP ? `<a href="#/practica">Aprendé a usar</a> › <a href="#/practica/${esc(infoP.ruta.id)}">${esc(infoP.ruta.titulo)}</a>` : `<a href="#/temario">Temario</a> › ${esc(info ? info.modulo.titulo : (L.modulo || "Novedades"))}`}</p>
+          <p class="small muted no-voz migas"><button type="button" class="btn-volver" data-padre="${infoC ? "#/carreras" : infoP ? "#/practica/" + esc(infoP.ruta.id) : "#/temario"}" aria-label="Volver a la página anterior">← Volver</button> ${infoC ? `<a href="#/carreras">Carreras de AI Engineer</a> › <a href="#/carreras/${esc(infoC.modulo.id)}">${esc(infoC.modulo.titulo)}</a>` : infoP ? `<a href="#/practica">Aprendé a usar</a> › <a href="#/practica/${esc(infoP.ruta.id)}">${esc(infoP.ruta.titulo)}</a>` : `<a href="#/temario">Temario</a> › ${esc(info ? info.modulo.titulo : (L.modulo || "Novedades"))}`}</p>
           <h1>${esc(L.titulo)}</h1>
           ${L.subtitulo ? `<p class="lead">${esc(L.subtitulo)}</p>` : ""}
           <div>
@@ -784,6 +932,10 @@
         });
         break;
       }
+      case "sesion":
+        // conversación animada paso a paso con contador de tokens (sesion.js)
+        d.innerHTML = `${b.titulo ? `<h3>${esc(b.titulo)}</h3>` : ""}${window.LearnSesion ? LearnSesion.html(b, mdInline) : `<ol class="pasos">${(b.pasos || []).map((p) => `<li><b>${esc(p.rol)}:</b> ${mdInline(p.texto)}</li>`).join("")}</ol>`}${pie}`;
+        break;
       case "interactivo": {
         d.innerHTML = `<div class="widget"><div class="w-t">${Ico("joystick")} ${esc(b.titulo || "Probalo vos")}</div>${b.ayuda ? `<div class="w-help">${mdInline(b.ayuda)}</div>` : ""}<div class="w-body"></div>${pie}</div>`;
         const fn = window.WIDGETS && window.WIDGETS[b.widget];
@@ -800,6 +952,7 @@
   let mermaidListo = false;
   function renderMermaid(root) {
     if (window.LearnCodigo) LearnCodigo.activar(root); // los editores de código arrancan a escribirse al verlos
+    if (window.LearnSesion) LearnSesion.activar(root); // y las sesiones animadas, a conversar
     if (!window.mermaid) { root.querySelectorAll(".mermaid").forEach((m) => m.classList.add("aviso")); return; }
     const D = window.Diagramas;
     if (!mermaidListo) {
@@ -911,7 +1064,9 @@
   }
 
   async function vistaProgreso() {
-    const { temario, indice, noticias, progreso, practica } = await datos();
+    const { temario, indice, noticias, progreso, practica, carreras } = await datos();
+    const pubC = leccionesPublicadas(indice).filter(esCarrera);
+    const totalC = ((carreras && carreras.modulos) || []).reduce((a, m) => a + m.lecciones.length, 0);
     const pub = leccionesTeoria(indice);
     const pubP = leccionesPublicadas(indice).filter(esPractica);
     const totalP = (practica.rutas || []).reduce((a, r) => a + r.lecciones.length, 0);
@@ -939,6 +1094,9 @@
       ${totalP ? `<div class="card" style="margin-top:16px"><h3 style="margin-top:0"><a href="#/practica">Aprendé a usar</a> (sección práctica)</h3>
         <p style="margin:0">${pubP.length} lecciones escritas de ${totalP} en el programa · ${pubP.filter((l) => est[l.id]).length} estudiadas por vos.</p>
         <div class="barra" style="margin-top:8px"><span style="width:${Math.round((100 * pubP.length) / totalP)}%"></span></div></div>` : ""}
+      ${totalC ? `<div class="card" style="margin-top:16px"><h3 style="margin-top:0"><a href="#/carreras">Carreras de AI Engineer</a></h3>
+        <p style="margin:0">${pubC.length} lecciones escritas de ${totalC} en la carrera · ${pubC.filter((l) => est[l.id]).length} estudiadas por vos.</p>
+        <div class="barra" style="margin-top:8px"><span style="width:${Math.round((100 * pubC.filter((l) => est[l.id]).length) / totalC)}%"></span></div></div>` : ""}
       <div class="card" style="margin-top:16px"><h3 style="margin-top:0">Cobertura por módulo del Bloque A</h3><div style="position:relative;height:300px"><canvas id="ch-mod"></canvas></div></div>
       <h2>Próximo en la web</h2>
       <div class="card">
@@ -1246,12 +1404,13 @@
     const [ruta, param] = h.split("/");
     const r = ruta || "inicio";
     if (hayVoz()) Voz.alNavegar(r, param ? decodeURIComponent(param) : null);
-    setMenu(r === "leccion" ? (/^P-/.test(param || "") ? "practica" : "temario") : r === "glosario" ? "diccionario" : r);
+    setMenu(r === "leccion" ? (/^P-/.test(param || "") ? "practica" : /^E-/.test(param || "") ? "carreras" : "temario") : r === "glosario" ? "diccionario" : r);
     if (!volviendo) window.scrollTo(0, 0);
     try {
       if (r === "inicio") await vistaInicio();
       else if (r === "temario") await vistaTemario();
       else if (r === "practica") await vistaPractica(param ? decodeURIComponent(param) : null);
+      else if (r === "carreras") await vistaCarreras(param ? decodeURIComponent(param) : null);
       else if (r === "leccion" && param) await vistaLeccion(decodeURIComponent(param));
       else if (r === "noticias") await vistaNoticias();
       else if (r === "progreso") await vistaProgreso();

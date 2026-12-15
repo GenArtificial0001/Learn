@@ -1,0 +1,325 @@
+{
+  "id": "E-023",
+  "titulo": "Agentes confiables en producción",
+  "subtitulo": "Un agente que anda en la demo no es un agente listo para producción: hacen falta límites, reintentos seguros, pausas para una persona, permisos mínimos y un registro de cada paso.",
+  "modulo": "M5 · Agentes y orquestación",
+  "minutos": 14,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Explicar por qué los errores de un agente **se acumulan** y cómo eso cambia el diseño.",
+    "Poner **límites** de pasos, tokens y tiempo, y reintentar con **retroceso exponencial** solo operaciones **idempotentes**.",
+    "Usar **ejecución durable** para retomar un agente donde se cayó, en lugar de empezar de cero.",
+    "Pedir **aprobación humana** antes de acciones irreversibles y dar a cada herramienta los **permisos mínimos**.",
+    "Diseñar el registro de pasos que necesitás para auditar y depurar."
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Los errores se acumulan",
+      "md": "Anthropic lo resume así en su artículo sobre el sistema multiagente: los agentes **tienen estado y los errores se acumulan**. Un fallo chico en el paso tres (una herramienta que no respondió, un dato mal leído) puede mandar al agente por un camino completamente distinto en el paso diez. En un chat, un error es una mala respuesta; en un agente que actúa, puede ser un pago duplicado o un mail enviado a quien no correspondía.\n\nEsta lección junta las salvaguardas de ingeniería que convierten un prototipo en algo que podés dejar corriendo. Muchas no son nuevas: vienen de los sistemas distribuidos. Lo nuevo es que el que decide qué hacer es un modelo probabilístico."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Probabilidad de terminar sin errores según la cantidad de pasos",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "1",
+            "5",
+            "10",
+            "20",
+            "30",
+            "40",
+            "50"
+          ],
+          "datasets": [
+            {
+              "label": "99 % de acierto por paso",
+              "data": [
+                99.0,
+                95.1,
+                90.4,
+                81.8,
+                74.0,
+                66.9,
+                60.5
+              ]
+            },
+            {
+              "label": "95 % de acierto por paso",
+              "data": [
+                95.0,
+                77.4,
+                59.9,
+                35.8,
+                21.5,
+                12.9,
+                7.7
+              ]
+            },
+            {
+              "label": "90 % de acierto por paso",
+              "data": [
+                90.0,
+                59.0,
+                34.9,
+                12.2,
+                4.2,
+                1.5,
+                0.5
+              ]
+            }
+          ]
+        },
+        "options": {
+          "plugins": {
+            "legend": {
+              "position": "bottom"
+            }
+          },
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Pasos del agente"
+              }
+            },
+            "y": {
+              "min": 0,
+              "max": 100,
+              "title": {
+                "display": true,
+                "text": "% de corridas sin ningún error"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Datos calculados con p elevado a n, suponiendo pasos independientes con la misma probabilidad de acierto p. Es un modelo simplificado: en la realidad un agente puede recuperarse de un error, pero el mensaje se mantiene, con 95 % por paso solo 36 de cada 100 corridas de 20 pasos salen limpias."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Ocho salvaguardas y qué evitan",
+      "columnas": [
+        "Salvaguarda",
+        "Qué evita",
+        "Cómo se implementa"
+      ],
+      "filas": [
+        [
+          "Límite de pasos",
+          "Que el agente gire sin fin",
+          "Máximo de iteraciones; recursion_limit en LangGraph (E-020)"
+        ],
+        [
+          "Presupuesto de tokens y costo",
+          "Una corrida que cuesta cien veces lo previsto",
+          "Contador por corrida que frena y avisa"
+        ],
+        [
+          "Tiempo máximo (timeout)",
+          "Quedarse esperando una herramienta colgada",
+          "Tiempo límite en cada llamada a modelo y herramienta"
+        ],
+        [
+          "Reintentos con retroceso",
+          "Caerse por un error pasajero o saturar al servicio",
+          "Espera que crece en forma exponencial, con azar, y pocos intentos"
+        ],
+        [
+          "Idempotencia",
+          "Que un reintento haga dos veces una acción",
+          "Clave única por operación; el servidor recuerda lo ya hecho"
+        ],
+        [
+          "Ejecución durable",
+          "Perder todo el trabajo si se cae el proceso",
+          "Checkpoints y reanudación desde el último paso"
+        ],
+        [
+          "Aprobación humana",
+          "Acciones irreversibles por un error del modelo",
+          "Pausa antes de pagar, borrar o enviar"
+        ],
+        [
+          "Permisos mínimos y registro",
+          "Daños grandes y fallas que nadie puede reconstruir",
+          "Herramientas acotadas; registro de cada paso y cada llamada"
+        ]
+      ],
+      "pie": "Síntesis de esta lección a partir de Anthropic (Building effective agents y el artículo del sistema multiagente), OWASP LLM06:2025, la especificación de MCP y el artículo de AWS sobre timeouts y reintentos."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Límites: pasos, tokens y tiempo",
+      "md": "Anthropic recomienda que los agentes tengan **condiciones de corte**, como un máximo de iteraciones, y que se prueben en entornos aislados con barandas. En la práctica conviene poner tres límites a la vez: **pasos** (cuántas vueltas del bucle), **tokens o plata** (cuánto puede gastar una corrida) y **tiempo** (cuánto puede tardar cada llamada y la corrida entera). La especificación de MCP, por ejemplo, les pide a los clientes poner tiempos máximos a las llamadas a herramientas.\n\nCuando se alcanza un límite, el agente no debería fallar en silencio: tiene que frenar, guardar dónde quedó y avisarle a una persona con un resumen de lo que hizo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Reintentos e idempotencia",
+      "md": "Las herramientas fallan: una API saturada, un corte de red. Reintentar está bien, pero con cuidado. El artículo de AWS sobre el tema dice que los reintentos son **egoístas**: el cliente gasta más tiempo del servidor para tener más chances. Por eso se espera cada vez más entre intentos (**retroceso exponencial**), se le suma **azar** (*jitter*) para que no reintenten todos a la vez, y se reintenta en **un solo nivel** del sistema, porque si cada capa reintenta, los intentos se multiplican.\n\nLa regla más importante: las operaciones con efectos no son seguras de reintentar salvo que sean **idempotentes**, es decir, que hacerlas dos veces deje todo igual que hacerlas una. Si el pago se procesó pero la respuesta se perdió por un timeout, un reintento ingenuo paga dos veces. La solución típica es una **clave de idempotencia**: el mismo identificador en todos los intentos, y el servidor que lo recuerda. LangGraph pide lo mismo por otro motivo: al retomar después de un interrupt, el nodo se ejecuta de nuevo desde el principio."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "Espera antes del reintento número n",
+      "tex": "t_n \\sim \\mathrm{Uniforme}\\left(0,\\ \\min\\left(t_{\\max},\\ b \\cdot 2^{n}\\right)\\right)",
+      "pie": "Una forma común de retroceso exponencial con azar: b es la espera base, t_max el tope y n el número de intento empezando en 0. Con b = 0,5 s y tope de 8 s, los techos son 0,5, 1, 2, 4 y 8 segundos."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Un arnés mínimo para acciones peligrosas",
+      "lenguaje": "python",
+      "codigo": "# Un \"arnés\" mínimo para un agente: límites, reintentos, idempotencia, aprobación y registro\nimport json\nimport random\n\nrandom.seed(7)                       # para que la salida sea siempre la misma\nREGISTRO = []                        # en producción: logs estructurados o trazas\n\ndef registrar(evento, **datos):\n    REGISTRO.append({\"paso\": len(REGISTRO) + 1, \"evento\": evento, **datos})\n\nclass Presupuesto:\n    def __init__(self, max_pasos, max_tokens):\n        self.max_pasos, self.max_tokens = max_pasos, max_tokens\n        self.pasos = self.tokens = 0\n    def gastar(self, tokens):\n        self.pasos += 1\n        self.tokens += tokens\n        if self.pasos > self.max_pasos or self.tokens > self.max_tokens:\n            raise RuntimeError(\"presupuesto agotado: freno y aviso a una persona\")\n\ndef espera_con_jitter(intento, base=0.5, tope=8.0):\n    return round(random.uniform(0, min(tope, base * 2 ** intento)), 2)\n\nYA_HECHO = {}                        # clave de idempotencia -> resultado\nfallas_simuladas = iter([True, True, False])   # la API falla dos veces y después anda\n\ndef reembolsar(pedido, monto, clave):\n    if clave in YA_HECHO:            # el reintento no paga dos veces\n        return YA_HECHO[clave]\n    if next(fallas_simuladas, False):\n        raise TimeoutError(\"la API de pagos no respondió a tiempo\")\n    YA_HECHO[clave] = f\"reembolso de ${monto} al pedido {pedido}\"\n    return YA_HECHO[clave]\n\ndef con_reintentos(funcion, *args, max_intentos=4):\n    for intento in range(max_intentos):\n        try:\n            return funcion(*args)\n        except TimeoutError as error:\n            espera = espera_con_jitter(intento)\n            registrar(\"reintento\", intento=intento + 1, error=str(error), espera_s=espera)\n    raise RuntimeError(\"se agotaron los reintentos\")\n\ndef aprobacion_humana(accion):       # en producción: una pausa real (interrupt en LangGraph)\n    registrar(\"pide_aprobacion\", accion=accion)\n    return True                      # simulamos que el supervisor aprueba\n\npresupuesto = Presupuesto(max_pasos=6, max_tokens=20000)\npresupuesto.gastar(3500); registrar(\"planificar\", tokens=3500)\npresupuesto.gastar(2200); registrar(\"leer_pedido\", pedido=\"A-1043\")\naccion = {\"herramienta\": \"reembolsar\", \"pedido\": \"A-1043\", \"monto\": 18500}\nif aprobacion_humana(accion):        # acción irreversible: primero una persona\n    clave = \"reembolso-A-1043\"       # misma clave en todos los intentos\n    resultado = con_reintentos(reembolsar, \"A-1043\", 18500, clave)\n    registrar(\"accion\", resultado=resultado)\n    print(con_reintentos(reembolsar, \"A-1043\", 18500, clave), \"(repetido, no paga de nuevo)\")\n\nfor linea in REGISTRO:\n    print(json.dumps(linea, ensure_ascii=False))\n",
+      "pie": "Python puro: la API de pagos está simulada y falla dos veces a propósito; no se espera de verdad, solo se calcula la espera. Fijate que la aprobación va antes de la acción, que todos los intentos usan la misma clave y que el segundo llamado no paga de nuevo. Cada evento queda registrado en una línea JSON.",
+      "salida": "reembolso de $18500 al pedido A-1043 (repetido, no paga de nuevo)\n{\"paso\": 1, \"evento\": \"planificar\", \"tokens\": 3500}\n{\"paso\": 2, \"evento\": \"leer_pedido\", \"pedido\": \"A-1043\"}\n{\"paso\": 3, \"evento\": \"pide_aprobacion\", \"accion\": {\"herramienta\": \"reembolsar\", \"pedido\": \"A-1043\", \"monto\": 18500}}\n{\"paso\": 4, \"evento\": \"reintento\", \"intento\": 1, \"error\": \"la API de pagos no respondió a tiempo\", \"espera_s\": 0.16}\n{\"paso\": 5, \"evento\": \"reintento\", \"intento\": 2, \"error\": \"la API de pagos no respondió a tiempo\", \"espera_s\": 0.15}\n{\"paso\": 6, \"evento\": \"accion\", \"resultado\": \"reembolso de $18500 al pedido A-1043\"}"
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Estados de un paso con aprobación humana",
+      "mermaid": "stateDiagram-v2\n  [*] --> Planificando\n  Planificando --> Ejecutando: acción reversible\n  Planificando --> EsperandoAprobacion: acción irreversible\n  EsperandoAprobacion --> Ejecutando: aprobada\n  EsperandoAprobacion --> Planificando: rechazada con motivo\n  Ejecutando --> Reintentando: error pasajero\n  Reintentando --> Ejecutando: espera con retroceso\n  Reintentando --> DerivadoAPersona: sin reintentos\n  Ejecutando --> Planificando: resultado registrado\n  Planificando --> Terminado: tarea cumplida\n  Planificando --> DerivadoAPersona: límite de pasos o presupuesto\n  Terminado --> [*]\n  DerivadoAPersona --> [*]",
+      "pie": "Cada flecha que sale de Ejecutando deja una línea en el registro. Los dos finales posibles son terminar la tarea o derivar a una persona con un resumen; nunca quedarse girando."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Ejecución durable",
+      "md": "Un agente de larga duración no puede empezar de cero cada vez que se cae el proceso o se hace un despliegue. Anthropic cuenta que, en lugar de reiniciar, construyó sistemas capaces de **retomar desde donde estaba el agente** cuando ocurrió el error, y que hace despliegues graduales para no cortar a los agentes que están corriendo. A eso se le llama **ejecución durable**: guardar el estado después de cada paso para poder continuar. En E-020 viste cómo lo resuelve LangGraph con checkpointers; en producción, el almacenamiento tiene que ser persistente, no en memoria."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Permisos mínimos, aprobación humana y registro",
+      "md": "OWASP incluye en su Top 10 para aplicaciones con LLM de 2025 el riesgo de **agencia excesiva** (LLM06:2025), con tres causas: **demasiadas funciones**, **demasiados permisos** y **demasiada autonomía**. Sus recomendaciones: darle al agente solo las herramientas necesarias, limitar los permisos de cada una sobre los sistemas de abajo (**mínimo privilegio**), pedir **aprobación humana** para acciones de alto impacto y ejecutar en el contexto del usuario que pidió la tarea, con sus permisos y no con los de un administrador.\n\nEl **registro** y los límites de frecuencia no evitan el daño, aclara OWASP, pero lo achican y permiten ver qué pasó. Registrá cada paso: qué decidió el modelo, qué herramienta llamó, con qué argumentos, qué devolvió, cuánto tardó y cuántos tokens usó. Eso alimenta la observabilidad de E-026 y la evaluación de trayectorias de E-027. La seguridad específica de agentes y MCP sigue en E-034."
+    },
+    {
+      "tipo": "analogia",
+      "titulo": "El empleado nuevo de la verdulería",
+      "md": "Al empleado nuevo le das la **caja chica** con un monto fijo (presupuesto), no la clave del banco (permisos mínimos). Puede cobrar y dar el vuelto solo, pero para una devolución grande llama al encargado (aprobación humana). Si el posnet se traba, no pasa la tarjeta tres veces: primero se fija si el cobro salió (idempotencia). Y anota todo en el cuaderno, así a la noche se puede reconstruir el día (registro)."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio de diseño: un agente de reembolsos",
+      "md": "Un concesionario quiere un agente que lea reclamos, revise el pedido en el sistema y, si corresponde, haga un reembolso. Diseñá sus salvaguardas antes de escribir código.",
+      "pasos": [
+        "Listá las herramientas que necesita y marcá cuáles son de solo lectura y cuáles cambian algo.",
+        "Definí los límites: pasos máximos, tokens por corrida y tiempo por llamada. Justificá los números.",
+        "Elegí qué acciones piden aprobación humana (por ejemplo, todo reembolso, o solo los de más de cierto monto) y qué ve el supervisor antes de aprobar.",
+        "Definí la clave de idempotencia del reembolso y qué hace el agente si la API de pagos no responde.",
+        "Escribí los campos de cada línea del registro y quién puede leerlo.",
+        "En el código de la lección, bajá max_pasos a 2 y mirá qué pasa."
+      ],
+      "listo": "Tenés una tabla de herramientas con sus permisos, tres límites con números, una regla de aprobación, una clave de idempotencia y el formato del registro."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Como los errores de un agente **se acumulan**, la confiabilidad no sale del modelo sino del **arnés**: límites de pasos, tokens y tiempo; reintentos con retroceso solo sobre operaciones **idempotentes**; **ejecución durable** para retomar; **aprobación humana** antes de lo irreversible; **permisos mínimos**; y un registro de cada paso."
+    }
+  ],
+  "resumen": [
+    "En un agente los **errores se acumulan**: con 95 % de acierto por paso, pocas corridas largas salen limpias.",
+    "Poné **límites** de pasos, tokens y tiempo, y derivá a una persona cuando se alcanzan.",
+    "Reintentá con **retroceso exponencial** y azar, en un solo nivel, y solo operaciones **idempotentes**.",
+    "La **ejecución durable** guarda el estado después de cada paso para retomar sin empezar de cero.",
+    "Contra la **agencia excesiva**: mínimas herramientas, **mínimo privilegio**, aprobación humana para lo irreversible y registro de todo."
+  ],
+  "glosario": [
+    {
+      "es": "idempotencia",
+      "en": "idempotency",
+      "def": "Propiedad de una operación que, repetida, deja todo igual que hecha una sola vez."
+    },
+    {
+      "es": "ejecución durable",
+      "en": "durable execution",
+      "def": "Guardar el estado después de cada paso para retomar una ejecución donde se cortó."
+    },
+    {
+      "es": "límite de tasa",
+      "en": "rate limit",
+      "def": "Tope de pedidos permitidos por unidad de tiempo."
+    },
+    {
+      "es": "agente de larga duración",
+      "en": "long-running agent",
+      "def": "Agente que trabaja durante horas o a lo largo de muchas sesiones hacia un objetivo."
+    },
+    {
+      "es": "arnés del agente",
+      "en": "agent harness",
+      "def": "El código alrededor del modelo que maneja el bucle, las herramientas, los límites y el registro."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Una llamada para cobrar da timeout. ¿Qué es lo más seguro?",
+      "opciones": [
+        "Reintentar de inmediato varias veces",
+        "Reintentar con la misma clave de idempotencia y con espera creciente",
+        "Reintentar con una clave nueva cada vez",
+        "Dar el cobro por hecho"
+      ],
+      "correcta": 1,
+      "explicacion": "El cobro pudo haberse hecho aunque la respuesta se perdió. Con la misma **clave de idempotencia** el servidor no cobra dos veces, y el **retroceso** evita saturarlo."
+    },
+    {
+      "pregunta": "Si cada paso de un agente acierta el 95 % de las veces, ¿qué porcentaje de corridas de 20 pasos sale sin ningún error, en el modelo simple de la lección?",
+      "opciones": [
+        "95 %",
+        "Cerca de 80 %",
+        "Cerca de 36 %",
+        "Cerca de 5 %"
+      ],
+      "correcta": 2,
+      "explicacion": "0,95 elevado a 20 da cerca de 0,36: los **errores se acumulan**."
+    },
+    {
+      "pregunta": "¿Cuáles son las tres causas de la agencia excesiva según OWASP (LLM06:2025)?",
+      "opciones": [
+        "Demasiadas funciones, demasiados permisos y demasiada autonomía",
+        "Modelo chico, prompt largo y poca memoria",
+        "Falta de GPU, de datos y de presupuesto",
+        "Alucinaciones, sesgos y latencia"
+      ],
+      "correcta": 0,
+      "explicacion": "OWASP nombra funciones, permisos y **autonomía** excesivos; se mitigan con mínimas herramientas, **mínimo privilegio** y aprobación humana."
+    },
+    {
+      "pregunta": "¿Para qué sirve la ejecución durable en un agente de larga duración?",
+      "opciones": [
+        "Para que el modelo responda más rápido",
+        "Para no necesitar registro",
+        "Para gastar menos tokens en cada llamada",
+        "Para retomar desde el último paso guardado después de una falla o un despliegue"
+      ],
+      "correcta": 3,
+      "explicacion": "Guarda el estado paso a paso: así se **retoma** en lugar de empezar de cero, como describe Anthropic."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Anthropic, Building effective agents (19 de diciembre de 2024)",
+      "url": "https://www.anthropic.com/engineering/building-effective-agents"
+    },
+    {
+      "nombre": "Anthropic, How we built our multi-agent research system (13 de junio de 2025)",
+      "url": "https://www.anthropic.com/engineering/multi-agent-research-system"
+    },
+    {
+      "nombre": "OWASP Top 10 para aplicaciones con LLM 2025: LLM06:2025 Excessive Agency",
+      "url": "https://genai.owasp.org/llmrisk/llm062025-excessive-agency/"
+    },
+    {
+      "nombre": "AWS Builders' Library, Timeouts, retries and backoff with jitter",
+      "url": "https://builder.aws.com/content/3EumjoZascWd1oZiEgL8ORlv3qE/timeouts-retries-and-backoff-with-jitter"
+    },
+    {
+      "nombre": "LangGraph, documentación: Interrupts",
+      "url": "https://docs.langchain.com/oss/python/langgraph/interrupts"
+    },
+    {
+      "nombre": "MCP, especificación 2026-07-28: Tools (consideraciones de seguridad)",
+      "url": "https://modelcontextprotocol.io/specification/2026-07-28/server/tools.md"
+    }
+  ],
+  "verificado": "2026-12-15"
+}

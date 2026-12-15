@@ -1,0 +1,366 @@
+{
+  "id": "E-006",
+  "titulo": "Hablar con un LLM por API: mensajes, parámetros y streaming",
+  "subtitulo": "Una conversación es una lista de mensajes que mandás entera en cada pedido; los parámetros acotan la respuesta, el streaming la muestra mientras se genera y los reintentos te cubren cuando la API falla.",
+  "modulo": "M2 · El modelo como componente",
+  "minutos": 14,
+  "nivel": "intermedio",
+  "objetivos": [
+    "Armar un pedido con prompt de sistema y mensajes de usuario y asistente, en la API de Anthropic y en la de OpenAI.",
+    "Usar **max_tokens**, las secuencias de parada y el **motivo de parada** para controlar y leer la respuesta.",
+    "Explicar el estado actual de la **temperatura**: qué API la acepta y cuál la retiró en 2026.",
+    "Consumir una respuesta en **streaming** y manejar los errores 429 y 529 con reintentos."
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "La API no se acuerda de nada",
+      "md": "Cuando chateás con un asistente parece que el modelo \"recuerda\" la conversación. Por API no es así: la documentación de Anthropic describe su Messages API como **sin estado** (*stateless*). En cada pedido mandás **la lista completa de mensajes**, y el modelo genera el siguiente.\n\nCada mensaje tiene un **rol** y un **contenido**. Los roles básicos son tres:\n\n- **Sistema**: las instrucciones de fondo (quién es el asistente, el tono, las reglas). En Anthropic va en un parámetro aparte, `system`. En la Responses API de OpenAI va en `instructions` o como mensaje con rol `developer`, que según su guía tiene prioridad sobre los mensajes del usuario.\n- **Usuario** (`user`): lo que pregunta la persona.\n- **Asistente** (`assistant`): lo que respondió el modelo antes. Lo agregás vos al historial para seguir la charla."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "El cuerpo de un pedido a la Messages API",
+      "lenguaje": "json",
+      "codigo": "{\n  \"model\": \"claude-sonnet-5-5\",\n  \"max_tokens\": 600,\n  \"system\": \"Sos el asistente de un taller mecánico. Respondé en pasos cortos.\",\n  \"stop_sequences\": [\"FIN\"],\n  \"messages\": [\n    {\"role\": \"user\", \"content\": \"Mi auto tironea cuando arranca en frío.\"},\n    {\"role\": \"assistant\", \"content\": \"¿Pasa solo en frío o también en caliente?\"},\n    {\"role\": \"user\", \"content\": \"Solo en frío, los primeros minutos.\"}\n  ]\n}",
+      "pie": "Se envía por POST a /v1/messages con los encabezados de la clave y de la versión de la API (anthropic-version; la más reciente es 2026-10-21). Los SDK oficiales ponen esos encabezados por vos."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Los parámetros que vas a tocar",
+      "md": "**max_tokens** es obligatorio en Anthropic: el máximo de tokens a generar antes de cortar. La documentación aclara que el modelo puede terminar antes y que cada modelo tiene su propio máximo. En OpenAI el equivalente es `max_output_tokens`. Es un tope duro: si se alcanza, la respuesta queda cortada a la mitad.\n\nPara saber cómo terminó la respuesta, leés el **motivo de parada** (`stop_reason`): `end_turn` si terminó sola, `max_tokens` si chocó con el tope, `stop_sequence` si apareció una de tus secuencias de parada, `tool_use` si el modelo pidió usar una herramienta (E-007), y algunos más.\n\nLa **temperatura** controla cuánto azar hay al elegir cada token. Acá hay una novedad importante: en la versión 2026-10-21 de su API, Anthropic **retiró** `temperature`, `top_p` y `top_k`; mandarlos da un error 400 en todos los modelos. Para equilibrar velocidad, costo y profundidad, su guía de latencia usa el nivel de esfuerzo (`effort`). La Responses API de OpenAI sí documenta `temperature` (de 0 a 2) y recomienda tocar ella o `top_p`, pero no las dos."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Parámetros principales en las dos APIs (diciembre de 2026)",
+      "columnas": [
+        "Para qué",
+        "Anthropic Messages API",
+        "OpenAI Responses API"
+      ],
+      "filas": [
+        [
+          "Instrucciones de sistema",
+          "system",
+          "instructions o mensaje developer"
+        ],
+        [
+          "Conversación",
+          "messages con roles user y assistant",
+          "input con roles user, assistant y developer"
+        ],
+        [
+          "Tope de salida",
+          "max_tokens (obligatorio)",
+          "max_output_tokens"
+        ],
+        [
+          "Cortar en un texto",
+          "stop_sequences",
+          "No figura en lo que leímos"
+        ],
+        [
+          "Azar al muestrear",
+          "Retirado en la versión 2026-10-21",
+          "temperature de 0 a 2, o top_p"
+        ],
+        [
+          "Profundidad y velocidad",
+          "output_config con effort",
+          "reasoning con effort"
+        ],
+        [
+          "Streaming",
+          "stream o el helper messages.stream",
+          "stream=True"
+        ]
+      ],
+      "pie": "Según las referencias oficiales leídas el 15 de diciembre de 2026. Estos nombres cambian entre versiones: revisá la referencia de la versión que uses."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Un pedido con streaming, de punta a punta",
+      "mermaid": "sequenceDiagram\n  participant A as Tu app\n  participant P as API del proveedor\n  participant M as Modelo\n  A->>P: POST con system, messages y max_tokens\n  P->>M: Prompt armado\n  P-->>A: message_start\n  M-->>P: tokens\n  P-->>A: content_block_delta con texto\n  P-->>A: content_block_delta con texto\n  P-->>A: message_delta con stop_reason y uso\n  P-->>A: message_stop\n  A->>A: Agregar la respuesta al historial",
+      "pie": "Sin streaming, la app recibe todo junto al final. Con streaming, recibe eventos a medida que el modelo genera."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Streaming: mostrar mientras se genera",
+      "md": "Con **streaming**, la API manda la respuesta en pedazos usando eventos enviados por el servidor. En Anthropic la secuencia es: `message_start`, después por cada bloque un `content_block_start`, varios `content_block_delta` con el texto y un `content_block_stop`, luego uno o más `message_delta` con el motivo de parada y el uso de tokens, y al final `message_stop`. En el medio pueden aparecer eventos `ping`, que se ignoran.\n\nMejora mucho el **tiempo al primer token** que percibe el usuario (E-005). Dos cuidados: un error puede llegar **en medio del stream**, cuando la respuesta HTTP ya fue 200, y el SDK de Anthropic **no reintenta** errores dentro de un stream; por eso conviene verificar que llegó `message_stop`. Y OpenAI advierte que con streaming es más difícil moderar el contenido, porque se muestra antes de estar completo."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Leer eventos de un stream (simulado, sin internet)",
+      "lenguaje": "python",
+      "codigo": "# Eventos como los que manda la API en modo streaming (simplificados, sin red)\neventos = [\n    {\"type\": \"message_start\"},\n    {\"type\": \"content_block_start\", \"index\": 0},\n    {\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"text_delta\", \"text\": \"Revisá primero \"}},\n    {\"type\": \"ping\"},\n    {\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"text_delta\", \"text\": \"la batería \"}},\n    {\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"text_delta\", \"text\": \"y las bujías.\"}},\n    {\"type\": \"content_block_stop\", \"index\": 0},\n    {\"type\": \"message_delta\", \"delta\": {\"stop_reason\": \"end_turn\"}, \"usage\": {\"output_tokens\": 12}},\n    {\"type\": \"message_stop\"},\n]\n\ntexto, motivo, terminado = \"\", None, False\nfor ev in eventos:\n    if ev[\"type\"] == \"content_block_delta\" and ev[\"delta\"][\"type\"] == \"text_delta\":\n        texto += ev[\"delta\"][\"text\"]\n        print(\"llega:\", repr(ev[\"delta\"][\"text\"]))     # acá la app ya lo muestra\n    elif ev[\"type\"] == \"message_delta\":\n        motivo = ev[\"delta\"][\"stop_reason\"]\n    elif ev[\"type\"] == \"message_stop\":\n        terminado = True\n    # 'ping' y los demás eventos se ignoran\n\nprint(\"Texto completo:\", texto)\nprint(\"Motivo de parada:\", motivo, \"| ¿llegó message_stop?\", terminado)\n",
+      "pie": "Los eventos están simplificados pero siguen el orden que documenta Anthropic. En la práctica, el SDK los procesa por vos.",
+      "salida": "llega: 'Revisá primero '\nllega: 'la batería '\nllega: 'y las bujías.'\nTexto completo: Revisá primero la batería y las bujías.\nMotivo de parada: end_turn | ¿llegó message_stop? True"
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Streaming y errores con el SDK de Anthropic",
+      "lenguaje": "python",
+      "codigo": "import os\nimport anthropic\n\nclient = anthropic.Anthropic(\n    api_key=os.environ[\"ANTHROPIC_API_KEY\"],\n    max_retries=3,                      # por defecto son 2\n)\n\nhistorial = [\n    {\"role\": \"user\", \"content\": \"Mi auto tironea cuando arranca en frío. ¿Qué reviso primero?\"},\n]\n\ntry:\n    with client.messages.stream(\n        model=\"claude-sonnet-5-5\",\n        max_tokens=600,\n        system=(\n            \"Sos el asistente de un taller mecánico. Respondé en español rioplatense, \"\n            \"en pasos cortos, y recomendá ir al taller si hay algún riesgo.\"\n        ),\n        messages=historial,\n    ) as stream:\n        for texto in stream.text_stream:       # el texto llega de a pedazos\n            print(texto, end=\"\", flush=True)\n        final = stream.get_final_message()\n\n    print()\n    print(\"motivo de parada:\", final.stop_reason)\n    print(\"tokens:\", final.usage.input_tokens, \"de entrada y\", final.usage.output_tokens, \"de salida\")\n\n    # La API no guarda la charla: para seguir, agregás la respuesta y mandás todo otra vez\n    respuesta = \"\".join(b.text for b in final.content if b.type == \"text\")\n    historial.append({\"role\": \"assistant\", \"content\": respuesta})\n\nexcept anthropic.RateLimitError:\n    print(\"429: límite de tasa. El SDK ya reintentó; bajá el ritmo o probá más tarde.\")\nexcept anthropic.OverloadedError:\n    print(\"529: la API está sobrecargada. Reintentá en un rato o usá otro modelo.\")\nexcept anthropic.APIStatusError as e:\n    print(\"Error\", e.status_code, \"- revisá el pedido:\", e.message)\nexcept anthropic.APIConnectionError:\n    print(\"No se pudo conectar con la API.\")\n",
+      "pie": "Necesita el paquete anthropic y la clave en la variable de entorno; no se ejecuta en la web. Escrito según la documentación oficial del SDK de Python (diciembre de 2026). Un corte de conexión en medio del stream llega como un error de transporte de la biblioteca HTTP, no como APIStatusError."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Lo mismo con la Responses API de OpenAI",
+      "lenguaje": "python",
+      "codigo": "import os\nfrom openai import OpenAI\n\nclient = OpenAI(api_key=os.environ[\"OPENAI_API_KEY\"])\n\nstream = client.responses.create(\n    model=\"gpt-6.1-terra\",\n    instructions=\"Sos el asistente de un taller mecánico. Respondé en pasos cortos.\",\n    input=[{\"role\": \"user\", \"content\": \"Mi auto tironea cuando arranca en frío. ¿Qué reviso primero?\"}],\n    max_output_tokens=600,\n    stream=True,\n)\n\nfor event in stream:\n    if event.type == \"response.output_text.delta\":\n        print(event.delta, end=\"\", flush=True)\n    elif event.type == \"response.completed\":\n        print(\"\\n[respuesta completa]\")\n",
+      "pie": "Necesita el paquete openai y la clave en la variable de entorno; no se ejecuta en la web. Los nombres de eventos (response.output_text.delta y response.completed) son los de la guía oficial de streaming de OpenAI."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Errores comunes y qué hacer",
+      "columnas": [
+        "Código",
+        "Qué significa (Anthropic)",
+        "¿Reintentar?"
+      ],
+      "filas": [
+        [
+          "400",
+          "Problema con el formato o el contenido del pedido",
+          "No: corregí el pedido"
+        ],
+        [
+          "401",
+          "Problema con la credencial: clave mal escrita, revocada o vencida",
+          "No"
+        ],
+        [
+          "429",
+          "Tu organización llegó a un límite de tasa o de gasto",
+          "Sí, con espera; si es un tope de gasto, no sirve"
+        ],
+        [
+          "500",
+          "Error inesperado interno del proveedor",
+          "Sí, salvo que el encabezado x-should-retry diga false"
+        ],
+        [
+          "529",
+          "La API está temporalmente sobrecargada",
+          "Sí, con espera exponencial"
+        ]
+      ],
+      "pie": "El SDK de Anthropic reintenta por defecto hasta dos veces los errores de conexión, los vencimientos de tiempo y los códigos 408, 409, 429 y de 500 en adelante, respetando retry-after cuando viene."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Probabilidad de éxito según la cantidad de reintentos",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "0",
+            "1",
+            "2",
+            "3",
+            "4"
+          ],
+          "datasets": [
+            {
+              "label": "Cada intento falla el 10 %",
+              "data": [
+                90.0,
+                99.0,
+                99.9,
+                99.99,
+                100.0
+              ]
+            },
+            {
+              "label": "Cada intento falla el 30 %",
+              "data": [
+                70.0,
+                91.0,
+                97.3,
+                99.19,
+                99.76
+              ]
+            }
+          ]
+        },
+        "options": {
+          "plugins": {
+            "legend": {
+              "position": "bottom"
+            }
+          },
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Reintentos (además del primer intento)"
+              }
+            },
+            "y": {
+              "min": 60,
+              "max": 100,
+              "title": {
+                "display": true,
+                "text": "Probabilidad de éxito (%)"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Datos calculados: 1 menos la probabilidad de falla elevada a la cantidad de intentos, suponiendo fallas independientes. En la realidad, una sobrecarga suele durar un rato, así que las fallas seguidas están correlacionadas: por eso se espera cada vez más entre intentos."
+    },
+    {
+      "tipo": "analogia",
+      "titulo": "La charla que se reenvía entera",
+      "md": "Imaginá que cada vez que le escribís a un amigo por WhatsApp tuvieras que reenviarle **toda la conversación desde el principio**, porque él no guarda nada. Eso es una API sin estado: el historial lo guardás vos y lo mandás entero.\n\nEl **prompt de sistema** es la nota que le dejás arriba de todo: \"respondeme corto y sin vueltas\". El **max_tokens** es decirle \"tenés un minuto\". Y el **streaming** es la diferencia entre esperar el audio completo o ir leyendo la transcripción mientras habla."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Manos a la obra: tu primer cliente robusto",
+      "pasos": [
+        "Instalá el SDK (uv add anthropic u openai) y cargá la clave en una variable de entorno, como en E-004.",
+        "Corré el ejemplo de streaming con una pregunta tuya y anotá el motivo de parada y los tokens.",
+        "Bajá max_tokens a 50 y volvé a correrlo: fijate que el motivo de parada cambie a max_tokens y que el texto quede cortado.",
+        "Agregá la respuesta al historial, hacé una segunda pregunta que dependa de la primera y comprobá que el modelo la entiende.",
+        "Buscá en la referencia de tu proveedor qué versión de la API manda tu SDK y si acepta temperature: en Anthropic, con la versión 2026-10-21, mandarla da un error 400."
+      ],
+      "listo": "Tenés un cliente que mantiene el historial, muestra la respuesta en vivo, lee el motivo de parada y distingue los errores que se reintentan de los que no."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Hablar con un LLM por API es mandar **la conversación entera** (sistema, usuario, asistente) en cada pedido, con un **tope de tokens**, leer **cómo terminó** la respuesta, mostrarla en **streaming** y reintentar solo lo transitorio. Y revisar la referencia de la versión que usás: en 2026 Anthropic retiró la temperatura."
+    }
+  ],
+  "resumen": [
+    "La API es **sin estado**: el historial de mensajes lo guardás vos y lo mandás completo en cada pedido.",
+    "Hay tres roles: **sistema** (system, instructions o developer), **usuario** y **asistente**.",
+    "**max_tokens** es un tope duro; el **motivo de parada** te dice si la respuesta terminó sola o quedó cortada.",
+    "La **temperatura** existe en la Responses API de OpenAI (0 a 2) pero Anthropic la retiró en su versión 2026-10-21.",
+    "El **streaming** mejora el tiempo al primer token; los errores 429 y 529 se reintentan con espera, y un error en medio del stream no lo reintenta el SDK."
+  ],
+  "glosario": [
+    {
+      "es": "prompt de sistema",
+      "en": "system prompt",
+      "def": "Instrucciones de fondo que fijan el rol, el tono y las reglas del asistente."
+    },
+    {
+      "es": "máximo de tokens",
+      "en": "max tokens",
+      "def": "Tope de tokens que el modelo puede generar en una respuesta."
+    },
+    {
+      "es": "motivo de parada",
+      "en": "stop reason",
+      "def": "Campo de la respuesta que dice por qué el modelo dejó de generar."
+    },
+    {
+      "es": "temperatura del modelo",
+      "en": "sampling temperature",
+      "def": "Parámetro que regula cuánto azar hay al elegir cada token."
+    },
+    {
+      "es": "streaming",
+      "en": "streaming",
+      "def": "Recibir la respuesta en pedazos mientras se genera, en lugar de todo junto al final."
+    },
+    {
+      "es": "límite de tasa",
+      "en": "rate limit",
+      "def": "Tope de pedidos o tokens por minuto; superarlo devuelve un error 429."
+    },
+    {
+      "es": "SDK",
+      "en": "software development kit",
+      "def": "Biblioteca oficial que simplifica llamar a una API desde un lenguaje."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Tu app manda solo la última pregunta del usuario y el modelo \"se olvida\" de lo anterior. ¿Por qué?",
+      "opciones": [
+        "Porque falta la temperatura",
+        "Porque la API es sin estado y hay que mandar todo el historial en cada pedido",
+        "Porque max_tokens es muy bajo",
+        "Porque no usás streaming"
+      ],
+      "correcta": 1,
+      "explicacion": "La Messages API es **sin estado**: el modelo solo ve los mensajes que mandás en ese pedido."
+    },
+    {
+      "pregunta": "La respuesta vino con stop_reason igual a max_tokens. ¿Qué significa?",
+      "opciones": [
+        "Que el modelo terminó su respuesta naturalmente",
+        "Que el modelo pidió una herramienta",
+        "Que la respuesta se cortó al alcanzar el tope de tokens",
+        "Que hubo un error 429"
+      ],
+      "correcta": 2,
+      "explicacion": "**max_tokens** indica que se alcanzó el tope pedido o el máximo del modelo: el texto probablemente quedó incompleto."
+    },
+    {
+      "pregunta": "¿Qué pasa si mandás temperature a la API de Anthropic con la versión 2026-10-21?",
+      "opciones": [
+        "Devuelve un error 400",
+        "La ignora sin avisar",
+        "Funciona igual que en OpenAI",
+        "Solo funciona con Haiku"
+      ],
+      "correcta": 0,
+      "explicacion": "En esa versión **se retiraron** temperature, top_p y top_k: mandar cualquiera da un 400 en todos los modelos."
+    },
+    {
+      "pregunta": "¿Cuál de estos errores NO conviene reintentar?",
+      "opciones": [
+        "529, API sobrecargada",
+        "429, límite de tasa",
+        "500, error interno",
+        "401, clave revocada"
+      ],
+      "correcta": 3,
+      "explicacion": "Un **401** es un problema de credencial: va a fallar igual en cada intento."
+    },
+    {
+      "pregunta": "En la Responses API de OpenAI, ¿qué tiene prioridad sobre los mensajes del usuario?",
+      "opciones": [
+        "Los mensajes del asistente",
+        "Las instrucciones o los mensajes con rol developer",
+        "El último mensaje del usuario",
+        "Ninguno: todos pesan igual"
+      ],
+      "correcta": 1,
+      "explicacion": "La guía de OpenAI dice que los mensajes **developer** (y el parámetro instructions) se priorizan por delante de los del usuario."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Anthropic, Claude Platform: Create a Message (referencia de parámetros)",
+      "url": "https://platform.claude.com/docs/en/api/messages"
+    },
+    {
+      "nombre": "Anthropic, Claude Platform: API versioning (versión 2026-10-21)",
+      "url": "https://platform.claude.com/docs/en/api/versioning"
+    },
+    {
+      "nombre": "Anthropic, Claude Platform: Streaming",
+      "url": "https://platform.claude.com/docs/en/build-with-claude/streaming"
+    },
+    {
+      "nombre": "Anthropic, Claude Platform: Errors",
+      "url": "https://platform.claude.com/docs/en/api/errors"
+    },
+    {
+      "nombre": "OpenAI API, Text generation (roles e instrucciones)",
+      "url": "https://developers.openai.com/api/docs/guides/text"
+    },
+    {
+      "nombre": "OpenAI API, Streaming API responses",
+      "url": "https://developers.openai.com/api/docs/guides/streaming-responses"
+    },
+    {
+      "nombre": "OpenAI API Reference, Create a model response (Responses)",
+      "url": "https://developers.openai.com/api/reference/cli/resources/responses/methods/create/index.md"
+    }
+  ],
+  "verificado": "2026-12-15"
+}

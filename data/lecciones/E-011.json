@@ -1,0 +1,261 @@
+{
+  "id": "E-011",
+  "titulo": "Salidas estructuradas y validación",
+  "subtitulo": "Si la respuesta del modelo la va a leer un programa, pedila con esquema y validala siempre: que el JSON esté bien formado no quiere decir que los datos sean correctos.",
+  "modulo": "M3 · Prompt y context engineering",
+  "minutos": 13,
+  "nivel": "intermedio",
+  "objetivos": [
+    "Pedir respuestas en **JSON con un esquema** usando las salidas estructuradas de las APIs.",
+    "Definir el esquema con **Pydantic** y validar la respuesta antes de usarla.",
+    "Usar **enums** para tareas de clasificación con categorías cerradas.",
+    "Diseñar un **reintento** que le devuelva al modelo el error concreto, con un límite.",
+    "Distinguir un JSON **sintácticamente válido** de uno con datos correctos."
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Cuando el que lee es un programa",
+      "md": "Si la respuesta del modelo la lee una persona, un párrafo alcanza. Pero muchas veces la lee **tu código**: una categoría para derivar un reclamo, los campos de una factura para cargarlos en una base, los argumentos de una herramienta (E-007). Ahí un \"Claro, acá va tu JSON:\" antes de la llave rompe todo.\n\nHay tres escalones:\n\n- **Pedirlo en el prompt** (E-009): ayuda, pero no garantiza nada.\n- **Modo JSON**: la respuesta es JSON válido, pero puede no tener los campos que esperás. OpenAI lo describe como el antecesor de las salidas estructuradas.\n- **Salidas estructuradas** (*structured outputs*): le pasás un **JSON Schema** y la API hace que la respuesta lo respete.\n\nY arriba de los tres, siempre, **tu validación**."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Del pedido al dato confiable",
+      "mermaid": "flowchart LR\n  E[\"Esquema en Pydantic\"] --> P[\"Pedido con salida estructurada\"]\n  P --> M[\"Modelo\"]\n  M --> J{\"¿Terminó bien?\"}\n  J -->|rechazo o corte| F[\"Manejar el caso\"]\n  J -->|sí| V{\"¿Pasa la validación?\"}\n  V -->|no| R[\"Reintentar con el error\"]\n  V -->|sí| N{\"¿Cumple las reglas del negocio?\"}\n  N -->|no| R\n  N -->|sí| U[\"Usar el dato\"]",
+      "pie": "La API asegura la forma. El sentido de los datos y las reglas del negocio los revisa tu código."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Salidas estructuradas en tres APIs",
+      "columnas": [
+        "Proveedor",
+        "Cómo se pide",
+        "Con Pydantic en Python",
+        "Detalles a saber"
+      ],
+      "filas": [
+        [
+          "OpenAI",
+          "Formato de texto con un JSON Schema",
+          "responses.parse con text_format, el resultado en output_parsed",
+          "En los ejemplos todos los campos van en required y los opcionales se escriben como unión con null"
+        ],
+        [
+          "Anthropic",
+          "output_config con format de tipo json_schema",
+          "messages.parse con output_format, el resultado en parsed_output",
+          "additionalProperties en false. Mínimos y máximos no los aplica la API: el SDK los valida del lado tuyo"
+        ],
+        [
+          "Google (Gemini API)",
+          "response_format en la configuración de generación",
+          "Se pasa el esquema del modelo y se valida con model_validate_json",
+          "Soporta un subconjunto de JSON Schema y puede rechazar esquemas muy anidados"
+        ]
+      ],
+      "pie": "Según la documentación oficial de cada proveedor, consultada el 15/12/2026. Los nombres cambian: en la API de Anthropic el parámetro output_format quedó obsoleto y se usa output_config, aunque el helper parse del SDK de Python sigue recibiendo la clase en output_format y la convierte. Revisá la guía vigente."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Válido no quiere decir correcto",
+      "md": "La guía de Google lo dice sin vueltas: la salida estructurada garantiza un JSON **sintácticamente** correcto, pero no que los valores sean **semánticamente** correctos. Un monto puede estar bien tipado y ser una **alucinación**: un número inventado.\n\nOtros casos que la documentación pide manejar:\n\n- **Rechazos**: en Anthropic, si el modelo se niega, `stop_reason` vale `refusal` y la salida puede no respetar el esquema. OpenAI también pide manejar rechazos y respuestas incompletas.\n- **Respuesta cortada**: si se acaba `max_tokens`, el JSON puede quedar incompleto. Reintentá con más margen.\n- **Mayúsculas en enums**: Anthropic avisa que no está garantizado cómo vienen escritos los valores de un enum, así que compará sin distinguir mayúsculas.\n- **Reglas del negocio**: que la fecha no sea futura, que el total coincida con la suma de los ítems. Eso es tuyo."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Esquema con Pydantic y pedido a la API",
+      "lenguaje": "python",
+      "codigo": "import os\nfrom typing import Literal\n\nimport anthropic\nfrom pydantic import BaseModel, Field, ValidationError\n\n\nclass Reclamo(BaseModel):\n    categoria: Literal[\"garantia\", \"turno\", \"facturacion\", \"otro\"]\n    urgencia: int = Field(ge=1, le=5, description=\"1 es baja y 5 es crítica\")\n    patente: str | None = None\n    resumen: str = Field(description=\"Una oración con el problema\")\n\n\nclient = anthropic.Anthropic(api_key=os.environ[\"ANTHROPIC_API_KEY\"])\n\nresp = client.messages.parse(\n    model=\"claude-opus-5-5\",\n    max_tokens=1024,\n    messages=[{\n        \"role\": \"user\",\n        \"content\": \"Clasificá este reclamo: <reclamo>La caja hace ruido y el auto tiene 8 meses</reclamo>\",\n    }],\n    output_format=Reclamo,\n)\nif resp.stop_reason in (\"refusal\", \"max_tokens\"):\n    raise RuntimeError(f\"No hay salida confiable: {resp.stop_reason}\")\nreclamo = resp.parsed_output          # ya es un objeto Reclamo validado\nprint(reclamo.categoria, reclamo.urgencia)\n\n# La misma clase valida JSON que llega de cualquier lado: otra API, un archivo, un log\ntry:\n    Reclamo.model_validate_json('{\"categoria\": \"Garantía\", \"urgencia\": 9, \"resumen\": \"Ruido\"}')\nexcept ValidationError as e:\n    print(len(e.errors()), \"errores\")   # categoria fuera de la lista y urgencia fuera de rango\n",
+      "pie": "Escrito según la documentación de salidas estructuradas de Anthropic y de modelos de Pydantic, consultadas el 15/12/2026. Necesita los paquetes anthropic y pydantic y la variable ANTHROPIC_API_KEY. La parte final (model_validate_json) la probamos con Pydantic 2.13: da 2 errores."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Enums para clasificar",
+      "md": "Para clasificar, no le pidas al modelo \"la categoría\": dale la **lista cerrada**. En JSON Schema es un `enum`; en Pydantic, un `Literal` o un `Enum`. La guía de Google lo recomienda para cualquier parámetro con pocos valores válidos.\n\nTres consejos:\n\n- Incluí una categoría **otro** (o \"no sé\") para que el modelo no fuerce una opción equivocada.\n- Poné una **descripción** en cada campo: Google aconseja usarlas porque guían la salida.\n- Preferí **tipos fuertes**: entero para la urgencia, booleano para sí o no, fecha con formato fijo. Menos libertad, menos sorpresas."
+    },
+    {
+      "tipo": "analogia",
+      "titulo": "La planilla del club contra la carta",
+      "md": "Si para anotarte en el club de barrio escribís una carta, el secretario tiene que leerla y adivinar tu fecha de nacimiento, tu categoría y si ya pagaste. Con la **planilla** que tiene casilleros (nombre, fecha, categoría: infantil, juvenil o mayor) todo sale ordenado.\n\nPero la planilla no impide que alguien ponga una fecha del año 2090. Por eso el secretario igual **revisa** antes de darte el carnet. La planilla es el esquema; la revisión es la validación."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Validar respuestas buenas y malas, y reintentar",
+      "lenguaje": "python",
+      "codigo": "import json\n\n# El contrato: qué campos esperamos, de qué tipo y qué valores valen\nESQUEMA = {\n    \"categoria\": {\"tipo\": str, \"enum\": [\"garantia\", \"turno\", \"facturacion\", \"otro\"]},\n    \"urgencia\": {\"tipo\": int, \"min\": 1, \"max\": 5},\n    \"patente\": {\"tipo\": str, \"opcional\": True},\n}\n\ndef validar(texto):\n    \"\"\"Devuelve (datos, errores). Primero parsea, después revisa tipos y valores.\"\"\"\n    try:\n        datos = json.loads(texto)\n    except json.JSONDecodeError as e:\n        return None, [f\"no es JSON válido ({e.msg})\"]\n    if not isinstance(datos, dict):\n        return None, [\"se esperaba un objeto\"]\n    errores = []\n    for campo, regla in ESQUEMA.items():\n        if campo not in datos:\n            if not regla.get(\"opcional\"):\n                errores.append(f\"falta '{campo}'\")\n            continue\n        valor = datos[campo]\n        if type(valor) is not regla[\"tipo\"]:\n            errores.append(f\"'{campo}' debería ser {regla['tipo'].__name__}\")\n        elif \"enum\" in regla and valor not in regla[\"enum\"]:\n            errores.append(f\"'{campo}' = {valor!r} no es una opción válida\")\n        elif \"min\" in regla and not regla[\"min\"] <= valor <= regla[\"max\"]:\n            errores.append(f\"'{campo}' tiene que estar entre {regla['min']} y {regla['max']}\")\n    for campo in datos:\n        if campo not in ESQUEMA:\n            errores.append(f\"campo de más: '{campo}'\")\n    return (datos if not errores else None), errores\n\nRESPUESTAS = [\n    '{\"categoria\": \"garantia\", \"urgencia\": 4}',\n    'Claro, acá va: {\"categoria\": \"turno\", \"urgencia\": 2}',\n    '{\"categoria\": \"Garantía\", \"urgencia\": 4}',\n    '{\"categoria\": \"turno\", \"urgencia\": \"alta\"}',\n    '{\"categoria\": \"otro\", \"urgencia\": 9, \"comentario\": \"ok\"}',\n]\nfor r in RESPUESTAS:\n    datos, errores = validar(r)\n    print(\"OK \" if datos else \"MAL\", r[:45].ljust(45), \"|\", datos or \"; \".join(errores))\n\n# Reintento: le devolvemos al modelo el error concreto, con un límite de intentos\ndef modelo_falso(intento, error_previo):\n    return RESPUESTAS[2] if intento == 1 else '{\"categoria\": \"garantia\", \"urgencia\": 4}'\n\nerror = None\nfor intento in range(1, 4):\n    datos, errores = validar(modelo_falso(intento, error))\n    if datos:\n        print(f\"Intento {intento}: válido -> {datos}\")\n        break\n    error = \"; \".join(errores)\n    print(f\"Intento {intento}: inválido -> se reintenta avisando: {error}\")\nelse:\n    print(\"Tres intentos fallidos: se deriva a una persona.\")\n",
+      "pie": "Corre sin internet y sin bibliotecas externas: es una validación hecha a mano para ver qué revisa Pydantic por dentro. El modelo está simulado: en el primer intento escribe la categoría con mayúscula y tilde.",
+      "salida": "OK  {\"categoria\": \"garantia\", \"urgencia\": 4}      | {'categoria': 'garantia', 'urgencia': 4}\nMAL Claro, acá va: {\"categoria\": \"turno\", \"urgenc | no es JSON válido (Expecting value)\nMAL {\"categoria\": \"Garantía\", \"urgencia\": 4}      | 'categoria' = 'Garantía' no es una opción válida\nMAL {\"categoria\": \"turno\", \"urgencia\": \"alta\"}    | 'urgencia' debería ser int\nMAL {\"categoria\": \"otro\", \"urgencia\": 9, \"comenta | 'urgencia' tiene que estar entre 1 y 5; campo de más: 'comentario'\nIntento 1: inválido -> se reintenta avisando: 'categoria' = 'Garantía' no es una opción válida\nIntento 2: válido -> {'categoria': 'garantia', 'urgencia': 4}"
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Fallas que quedan según la cantidad de reintentos",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "0 reintentos",
+            "1",
+            "2",
+            "3"
+          ],
+          "datasets": [
+            {
+              "label": "Si cada intento falla el 10 %",
+              "data": [
+                10,
+                1,
+                0.1,
+                0.01
+              ]
+            },
+            {
+              "label": "Si cada intento falla el 2 %",
+              "data": [
+                2,
+                0.04,
+                0.0008,
+                1.6e-05
+              ]
+            }
+          ]
+        },
+        "options": {
+          "plugins": {
+            "legend": {
+              "position": "bottom"
+            }
+          },
+          "scales": {
+            "y": {
+              "type": "logarithmic",
+              "title": {
+                "display": true,
+                "text": "Porcentaje de pedidos que fallan al final"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Datos calculados con la tasa de falla supuesta elevada a la cantidad de intentos. Supone fallas independientes entre intentos, cosa que en la realidad no pasa: si falla por un problema de fondo (un esquema confuso, un dato que no está), reintentar no lo arregla. Medí tu tasa real en los logs."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Reintentar bien",
+      "md": "- **Devolvé el error concreto**: \"urgencia tiene que estar entre 1 y 5\" sirve; \"respuesta inválida\" no.\n- **Poné un límite**: dos o tres intentos y después un plan B (derivar a una persona, un valor por defecto marcado como dudoso, pedir más datos al usuario).\n- **No reintentes a ciegas un rechazo**: si el modelo se negó, repetir el mismo pedido no suele cambiar nada.\n- **Guardá cada falla**: son casos de prueba gratis para tus evals (E-024) y te dicen si el problema está en el esquema, en el prompt o en los datos.\n- **Medí el costo**: cada reintento es otro pedido pagado (E-008)."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Manos a la obra: extraer una factura",
+      "pasos": [
+        "Agregá al validador del código un campo `fecha` con formato año-mes-día y una regla de negocio: no puede ser futura.",
+        "Sumá tres respuestas de ejemplo que rompan reglas distintas y fijate que cada error sea claro.",
+        "Si tenés Pydantic instalado, escribí la misma estructura como clase con `Literal` y `Field` y compará los errores.",
+        "Decidí qué hace tu sistema después del tercer intento fallido y escribilo como comentario."
+      ],
+      "listo": "Tu validador rechaza respuestas mal formadas, fuera de la lista o fuera de rango con mensajes claros, y el reintento tiene límite y plan B."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Para que un programa use la respuesta del modelo: **esquema** para pedirla, **salida estructurada** para que la API respete la forma y **validación** para confirmar tipos, rangos y reglas del negocio. Si falla, reintentá con el error concreto y con límite. **Nunca uses una salida sin validarla.**"
+    }
+  ],
+  "resumen": [
+    "Las **salidas estructuradas** hacen que la respuesta respete un JSON Schema; el modo JSON solo garantiza JSON válido.",
+    "Con **Pydantic** definís el esquema una vez y lo usás para pedir y para validar.",
+    "Un JSON **sintácticamente válido** puede tener datos incorrectos: las reglas del negocio las validás vos.",
+    "Para clasificar, usá **enums** con una opción para lo que no encaja.",
+    "Los **reintentos** devuelven el error concreto, tienen límite y terminan en un plan B."
+  ],
+  "glosario": [
+    {
+      "es": "salida estructurada",
+      "en": "structured output",
+      "def": "Respuesta del modelo que respeta un esquema JSON definido por vos."
+    },
+    {
+      "es": "modo JSON",
+      "en": "JSON mode",
+      "def": "Opción que asegura JSON válido pero no que tenga los campos del esquema."
+    },
+    {
+      "es": "alucinación",
+      "en": "hallucination",
+      "def": "Dato que el modelo presenta con seguridad pero es falso o inventado."
+    },
+    {
+      "es": "validación de esquema",
+      "en": "schema validation",
+      "def": "Comprobar que un dato tenga los campos, tipos y valores que pide el esquema."
+    },
+    {
+      "es": "enum",
+      "en": "enum",
+      "def": "Lista cerrada de valores permitidos para un campo."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "¿Qué diferencia hay entre el modo JSON y las salidas estructuradas?",
+      "opciones": [
+        "Ninguna, son lo mismo",
+        "El modo JSON es más nuevo y estricto",
+        "Las salidas estructuradas solo sirven para texto libre",
+        "El modo JSON asegura JSON válido y las salidas estructuradas además respetan tu esquema"
+      ],
+      "correcta": 3,
+      "explicacion": "OpenAI presenta las **salidas estructuradas** como la evolución del modo JSON: solo ellas aseguran que se respete el esquema."
+    },
+    {
+      "pregunta": "La API devolvió un JSON que respeta el esquema. ¿Ya podés usarlo sin revisar?",
+      "opciones": [
+        "No: la forma está bien, pero los valores pueden ser incorrectos o romper reglas del negocio",
+        "Sí, está garantizado que es verdadero",
+        "Sí, siempre que la temperatura sea cero",
+        "Solo si tiene menos de diez campos"
+      ],
+      "correcta": 0,
+      "explicacion": "Google lo aclara: la salida estructurada garantiza JSON **sintácticamente** correcto, no que los valores sean correctos."
+    },
+    {
+      "pregunta": "El modelo devolvió categoría \"Garantía\" y tu enum espera \"garantia\". ¿Qué conviene?",
+      "opciones": [
+        "Aceptarlo y guardar lo que vino",
+        "Cambiar el enum para que acepte cualquier texto",
+        "Normalizar o validar sin distinguir mayúsculas, y si no coincide, reintentar con el error",
+        "Borrar el reclamo"
+      ],
+      "correcta": 2,
+      "explicacion": "Anthropic avisa que las mayúsculas en enums no están garantizadas. **Normalizá y validá**; si igual no coincide, reintentá avisando el error."
+    },
+    {
+      "pregunta": "¿Qué es un buen mensaje para reintentar?",
+      "opciones": [
+        "\"Respuesta inválida\"",
+        "\"urgencia tiene que estar entre 1 y 5\"",
+        "\"Intentá de nuevo\"",
+        "Ninguno: reintentar nunca sirve"
+      ],
+      "correcta": 1,
+      "explicacion": "Un error **concreto** le dice al modelo qué corregir. Y el reintento siempre con límite."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "OpenAI: Structured Outputs (guía)",
+      "url": "https://developers.openai.com/api/docs/guides/structured-outputs"
+    },
+    {
+      "nombre": "Anthropic: Structured outputs",
+      "url": "https://platform.claude.com/docs/en/build-with-claude/structured-outputs"
+    },
+    {
+      "nombre": "Google: Structured outputs (Gemini API)",
+      "url": "https://ai.google.dev/gemini-api/docs/structured-output"
+    },
+    {
+      "nombre": "Pydantic: Models (documentación)",
+      "url": "https://pydantic.dev/docs/validation/latest/concepts/models/"
+    }
+  ],
+  "verificado": "2026-12-15"
+}

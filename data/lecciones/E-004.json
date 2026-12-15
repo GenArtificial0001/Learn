@@ -1,0 +1,299 @@
+{
+  "id": "E-004",
+  "titulo": "Python y TypeScript para aplicaciones con LLM",
+  "subtitulo": "Lo que más vas a usar en el día a día: tipos y validación, llamadas en paralelo, entornos aislados, claves fuera del código y reintentos con espera exponencial.",
+  "modulo": "M1 · El rol y sus herramientas",
+  "minutos": 14,
+  "nivel": "inicial",
+  "objetivos": [
+    "Validar la salida de un modelo con **Pydantic** en Python y con **Zod** en TypeScript.",
+    "Usar **async/await** para hacer muchas llamadas a un modelo en paralelo.",
+    "Armar un entorno aislado con **uv** o venv y guardar las claves en variables de entorno.",
+    "Implementar reintentos con **espera exponencial** para errores transitorios como el 429 y el 529."
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Dos lenguajes, los mismos problemas",
+      "md": "**Python** es el lenguaje más pedido en los avisos de AI Engineer y el que tiene más bibliotecas de IA. **TypeScript** (JavaScript con tipos) domina la parte web: el chat que ve el usuario, el servidor que lo atiende, las funciones en la nube. Los SDK oficiales de los proveedores de modelos existen para los dos.\n\nNo hace falta saber todo de cada lenguaje. En aplicaciones con LLM se repiten cuatro problemas: **validar lo que devuelve el modelo**, **hacer muchas llamadas sin esperar una por una**, **aislar las dependencias y cuidar las claves**, y **reintentar cuando la API falla un rato**. Esta lección cubre esos cuatro."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "El mismo problema en cada lenguaje",
+      "columnas": [
+        "Problema",
+        "Python",
+        "TypeScript"
+      ],
+      "filas": [
+        [
+          "Validar datos",
+          "Pydantic (clases con tipos)",
+          "Zod (esquemas con inferencia de tipos)"
+        ],
+        [
+          "Llamadas en paralelo",
+          "asyncio: async, await, gather",
+          "Promesas: async, await, Promise.all"
+        ],
+        [
+          "Aislar dependencias",
+          "uv o venv con pip",
+          "npm, pnpm o similar con package.json"
+        ],
+        [
+          "Leer la clave",
+          "os.environ[\"ANTHROPIC_API_KEY\"]",
+          "process.env.ANTHROPIC_API_KEY"
+        ],
+        [
+          "Reintentos",
+          "El SDK reintenta solo; o un bucle con espera exponencial",
+          "Igual: el SDK reintenta; o un bucle propio"
+        ]
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tipos y validación: no le creas al modelo",
+      "md": "Cuando le pedís a un modelo un JSON, casi siempre lo devuelve bien. Casi. A veces falta un campo, viene \"sí\" donde esperabas `true`, o aparece una categoría que no existe. Si ese dato entra directo a tu base o a otra API, el error aparece lejos y tarde.\n\nLa regla es **validar en el borde**: apenas llega la respuesta, la pasás por un esquema que dice qué campos hay y de qué tipo. **Pydantic**, que su documentación presenta como la biblioteca de validación de datos más usada en Python (versión 2.14 al momento de escribir esto), hace eso con clases. **Zod**, \"validación de esquemas con TypeScript primero\" y hoy en su versión 4, hace lo mismo en TypeScript. Las salidas estructuradas que ofrecen las APIs ayudan, pero no reemplazan esta validación (lo vemos en E-011)."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Validar una clasificación con Pydantic",
+      "lenguaje": "python",
+      "codigo": "from typing import Literal\nfrom pydantic import BaseModel, Field, ValidationError\n\nclass Clasificacion(BaseModel):\n    categoria: Literal[\"reclamo\", \"consulta\", \"turno\"]\n    urgente: bool\n    resumen: str = Field(max_length=200)\n\nbien = '{\"categoria\": \"turno\", \"urgente\": false, \"resumen\": \"Pide turno para el service\"}'\nmal = '{\"categoria\": \"queja\", \"urgente\": \"sí\", \"resumen\": \"Ruido en la caja\"}'\n\nc = Clasificacion.model_validate_json(bien)\nprint(c.categoria, c.urgente)\n\ntry:\n    Clasificacion.model_validate_json(mal)\nexcept ValidationError as e:\n    print(e.error_count(), \"errores\")\n    for err in e.errors():\n        print(err[\"loc\"], \"->\", err[\"msg\"])\n",
+      "pie": "Necesita Pydantic 2 (uv add pydantic). Probado con Pydantic 2.13: imprime «turno False» y después «2 errores», uno por la categoría que no está en la lista y otro porque \"sí\" no es un booleano válido.",
+      "salida": "turno False\n2 errores\n('categoria',) -> Input should be 'reclamo', 'consulta' or 'turno'\n('urgente',) -> Input should be a valid boolean, unable to interpret input"
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Lo mismo en TypeScript con Zod",
+      "lenguaje": "texto",
+      "codigo": "import * as z from \"zod\";\n\nconst Clasificacion = z.object({\n  categoria: z.enum([\"reclamo\", \"consulta\", \"turno\"]),\n  urgente: z.boolean(),\n  resumen: z.string().max(200),\n});\n\n// El tipo de TypeScript sale del esquema: no lo escribís dos veces\ntype Clasificacion = z.infer<typeof Clasificacion>;\n\nconst texto = '{\"categoria\": \"queja\", \"urgente\": \"sí\", \"resumen\": \"Ruido en la caja\"}';\nconst r = Clasificacion.safeParse(JSON.parse(texto));\nif (!r.success) {\n  console.log(r.error.issues.map((i) => i.path.join(\".\") + \": \" + i.message));\n} else {\n  guardar(r.data); // acá r.data ya tiene el tipo Clasificacion\n}",
+      "pie": "Código TypeScript con Zod 4 (npm install zod). parse lanza un error si los datos no cumplen; safeParse devuelve un objeto con success para que decidas qué hacer. La función guardar es un ejemplo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "async/await: esperar sin quedarse parado",
+      "md": "Una llamada a un modelo tarda entre medio segundo y varios segundos, y casi todo ese tiempo tu programa está **esperando la red**. Si tenés que clasificar 500 reclamos y los hacés uno detrás de otro, sumás todas esas esperas.\n\nLa **programación asíncrona** permite lanzar muchas llamadas y esperarlas juntas. En Python, la documentación oficial define a asyncio como una biblioteca para escribir código concurrente con la sintaxis async/await. Una función `async def` se puede pausar en cada `await` mientras otras avanzan, y `asyncio.gather` espera a un grupo entero. En TypeScript, lo mismo se hace con `Promise.all`. Ojo: más paralelismo significa más pedidos por minuto, y ahí aparece el **límite de tasa** del proveedor (E-006 y E-031)."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Cinco llamadas en paralelo, con reintentos y validación (sin internet)",
+      "lenguaje": "python",
+      "codigo": "import asyncio, json, random, time\n\nclass ErrorTransitorio(Exception):\n    \"\"\"Simula un 429 (límite de tasa) o un 529 (sobrecarga): vale la pena reintentar.\"\"\"\n\nasync def llamar_modelo(i, rng):\n    await asyncio.sleep(0.2)                    # simula la espera de la red\n    if rng.random() < 0.3:                      # 30 % de las veces falla\n        raise ErrorTransitorio(f\"pedido {i}: 429\")\n    return json.dumps({\"id\": i, \"categoria\": \"reclamo\", \"urgente\": i % 2 == 0})\n\nasync def con_reintentos(i, intentos=4, base=0.05, tope=0.4):\n    rng = random.Random(i)                      # semilla fija: siempre da lo mismo\n    for n in range(intentos):\n        try:\n            return await llamar_modelo(i, rng), n + 1\n        except ErrorTransitorio:\n            if n == intentos - 1:\n                raise\n            espera = min(tope, base * 2 ** n) * rng.uniform(0.5, 1.0)  # exponencial + azar\n            await asyncio.sleep(espera)\n\ndef validar(texto):\n    datos = json.loads(texto)\n    if datos.get(\"categoria\") not in {\"reclamo\", \"consulta\", \"turno\"}:\n        raise ValueError(\"categoría desconocida\")\n    if not isinstance(datos.get(\"urgente\"), bool):\n        raise ValueError(\"'urgente' tiene que ser true o false\")\n    return datos\n\nasync def main():\n    t0 = time.perf_counter()\n    for i in range(5):                          # uno detrás de otro\n        await con_reintentos(i)\n    t_seq = time.perf_counter() - t0\n\n    t0 = time.perf_counter()                    # todos a la vez\n    resultados = await asyncio.gather(*(con_reintentos(i) for i in range(5)))\n    t_par = time.perf_counter() - t0\n\n    for texto, intentos in resultados:\n        d = validar(texto)\n        print(f\"pedido {d['id']}: {d['categoria']}, urgente={d['urgente']}, intentos={intentos}\")\n    print(f\"En serie: {t_seq:.1f} s | En paralelo: {t_par:.1f} s\")\n\nasyncio.run(main())\n",
+      "pie": "La llamada al modelo está simulada con asyncio.sleep y falla a propósito el 30 % de las veces. Los tiempos pueden variar unas décimas según la máquina.",
+      "salida": "pedido 0: reclamo, urgente=True, intentos=1\npedido 1: reclamo, urgente=False, intentos=2\npedido 2: reclamo, urgente=True, intentos=1\npedido 3: reclamo, urgente=False, intentos=2\npedido 4: reclamo, urgente=True, intentos=2\nEn serie: 1.7 s | En paralelo: 0.4 s"
+    },
+    {
+      "tipo": "analogia",
+      "titulo": "La verdulería un sábado",
+      "md": "Vas a hacer las compras del sábado: verdulería, carnicería y panadería. Si hacés la fila en una, esperás, pagás y recién ahí vas a la siguiente, perdés la mañana. Si mandás a tu hermano a la carnicería y a tu prima a la panadería mientras vos hacés la verdulería, todo termina casi al mismo tiempo: eso es **gather**.\n\nY si la panadería está llena, no te quedás en la puerta insistiendo cada diez segundos: das una vuelta, volvés en un rato, y si sigue llena, esperás un poco más la próxima vez. Eso es la **espera exponencial**."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Reintentos con espera exponencial",
+      "md": "Algunos errores son **transitorios**: el 429 (superaste el límite de tasa) y el 529 (la API está sobrecargada) suelen resolverse solos en unos segundos. Otros no: un 400 (pedido mal armado) o un 401 (clave inválida) van a fallar igual cada vez, y reintentarlos solo gasta tiempo.\n\nPara los transitorios se usa **espera exponencial** (*exponential backoff*): cada reintento espera el doble que el anterior, hasta un tope, y se le suma un poco de azar (*jitter*) para que miles de clientes no reintenten todos en el mismo instante. El SDK de Anthropic ya lo hace: por defecto reintenta hasta dos veces, respeta el encabezado `retry-after` si viene, y si no, espera con backoff exponencial de 0,5 a 8 segundos."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Espera antes de cada reintento (base 0,5 s, tope 8 s)",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "1.º",
+            "2.º",
+            "3.º",
+            "4.º",
+            "5.º",
+            "6.º"
+          ],
+          "datasets": [
+            {
+              "label": "Segundos de espera",
+              "data": [
+                0.5,
+                1,
+                2,
+                4,
+                8,
+                8
+              ]
+            }
+          ]
+        },
+        "options": {
+          "plugins": {
+            "legend": {
+              "display": false
+            }
+          },
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Reintento"
+              }
+            },
+            "y": {
+              "beginAtZero": true,
+              "title": {
+                "display": true,
+                "text": "Segundos"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Datos calculados: espera = mínimo entre 8 y 0,5 × 2 elevado al número de reintento menos uno, sin el azar del jitter. Usa el rango de 0,5 a 8 segundos que documenta Anthropic para su SDK."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Qué hacer con cada error",
+      "mermaid": "flowchart TD\n  L[\"Llamada al modelo\"] --> OK{\"¿Respondió bien?\"}\n  OK -->|sí| V[\"Validar con el esquema\"]\n  OK -->|no| T{\"¿Es 429, 529 o un corte de red?\"}\n  T -->|no| F[\"Fallar y registrar: 400, 401, 403\"]\n  T -->|sí| N{\"¿Quedan intentos?\"}\n  N -->|sí| E[\"Esperar el doble y reintentar\"]\n  E --> L\n  N -->|no| F\n  V --> D{\"¿Cumple el esquema?\"}\n  D -->|sí| U[\"Usar el dato\"]\n  D -->|no| F",
+      "pie": "Reintentar solo lo transitorio. Lo que no cumple el esquema se registra; en E-011 vemos cómo pedirle al modelo que lo corrija."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Entorno aislado y clave fuera del código",
+      "lenguaje": "bash",
+      "codigo": "# Opción 1: uv (crea el proyecto y el entorno .venv al agregar paquetes)\nuv init asistente-taller\ncd asistente-taller\nuv add anthropic pydantic\n\n# Opción 2: solo con lo que trae Python\npython3 -m venv .venv\nsource .venv/bin/activate\npip install anthropic pydantic\n\n# La clave va en una variable de entorno, nunca en el código ni en git\nexport ANTHROPIC_API_KEY=\"...\"      # pegala en tu terminal, no en un archivo del repo\necho \".env\" >> .gitignore           # si usás un archivo .env, que git lo ignore\n\n# En el código: os.environ[\"ANTHROPIC_API_KEY\"] (falla rápido si no está)\nuv run python app.py",
+      "pie": "uv es un gestor de paquetes y proyectos de Python escrito en Rust, de la empresa Astral; su documentación dice que es entre 10 y 100 veces más rápido que pip. venv viene con Python."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Manos a la obra: tu primera capa de robustez",
+      "pasos": [
+        "Copiá el código de las cinco llamadas en paralelo y corrilo. Cambiá la probabilidad de falla de 0.3 a 0.7: ¿qué pasa cuando se acaban los intentos?",
+        "Agregale un campo \"prioridad\" (1 a 3) a la validación y hacé que un pedido devuelva prioridad 5. Fijate que falle donde corresponde.",
+        "Si tenés Pydantic instalado, reescribí la función validar como una clase BaseModel con Literal y un campo entero con ge=1 y le=3.",
+        "Revisá un proyecto tuyo: ¿hay alguna clave escrita en el código o en un archivo que subiste a git? Si la hay, revocala y generá una nueva."
+      ],
+      "listo": "Tenés un patrón que vas a reusar en toda la carrera: llamar en paralelo, reintentar lo transitorio con espera exponencial y validar antes de usar."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "En una aplicación con LLM, el código alrededor del modelo hace cuatro cosas siempre: **valida** lo que vuelve (Pydantic o Zod), **paraleliza** las esperas (async/await), **aísla** dependencias y claves (uv, venv, variables de entorno) y **reintenta** solo lo transitorio con **espera exponencial**."
+    }
+  ],
+  "resumen": [
+    "Python domina la IA y **TypeScript** la parte web; los dos tienen SDK oficiales de los proveedores.",
+    "**Pydantic** y **Zod** validan la salida del modelo en el borde, antes de usarla.",
+    "La **programación asíncrona** (async/await, gather, Promise.all) reduce el tiempo total cuando hay muchas llamadas.",
+    "Las claves van en **variables de entorno**, nunca en el código ni en git; uv o venv aíslan las dependencias.",
+    "Los errores 429 y 529 se reintentan con **espera exponencial** y jitter; los 400 y 401 no."
+  ],
+  "glosario": [
+    {
+      "es": "Pydantic",
+      "en": "Pydantic",
+      "def": "Biblioteca de Python que valida datos con clases y tipos."
+    },
+    {
+      "es": "programación asíncrona",
+      "en": "asynchronous programming",
+      "def": "Estilo que permite seguir trabajando mientras se espera una operación lenta, como una llamada de red."
+    },
+    {
+      "es": "entorno virtual",
+      "en": "virtual environment",
+      "def": "Carpeta aislada con su propio Python y sus paquetes, separada del resto del sistema."
+    },
+    {
+      "es": "variable de entorno",
+      "en": "environment variable",
+      "def": "Valor que el sistema le pasa al programa al ejecutarlo, ideal para claves."
+    },
+    {
+      "es": "clave de API",
+      "en": "API key",
+      "def": "Credencial secreta que identifica a tu cuenta ante un servicio."
+    },
+    {
+      "es": "espera exponencial",
+      "en": "exponential backoff",
+      "def": "Reintentar esperando cada vez el doble, hasta un tope, con un poco de azar."
+    },
+    {
+      "es": "tipo de dato",
+      "en": "data type",
+      "def": "Clase de valor que puede tomar una variable: texto, número, booleano, lista."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "El modelo devolvió {\"urgente\": \"sí\"} y tu esquema dice que urgente es booleano. ¿Qué hace Pydantic?",
+      "opciones": [
+        "Lo convierte en true sin avisar",
+        "Lanza un ValidationError que indica el campo urgente",
+        "Lo guarda como texto",
+        "Reintenta la llamada al modelo"
+      ],
+      "correcta": 1,
+      "explicacion": "\"sí\" no es un valor booleano que Pydantic sepa interpretar, así que **falla la validación** y te dice qué campo y por qué."
+    },
+    {
+      "pregunta": "¿Cuál de estos errores tiene sentido reintentar con espera exponencial?",
+      "opciones": [
+        "401: la clave es inválida",
+        "400: el pedido está mal armado",
+        "429: superaste el límite de tasa",
+        "403: la clave no tiene permiso"
+      ],
+      "correcta": 2,
+      "explicacion": "El **429** es transitorio: si esperás, el límite se libera. Los otros van a fallar igual en cada intento."
+    },
+    {
+      "pregunta": "¿Dónde tiene que estar la clave de API de tu aplicación?",
+      "opciones": [
+        "En una variable de entorno que el código lee al arrancar",
+        "En una constante al principio del archivo",
+        "En el README para que el equipo la encuentre",
+        "En un comentario del código"
+      ],
+      "correcta": 0,
+      "explicacion": "Se lee con os.environ o process.env. Así **no queda en el código ni en el historial de git**."
+    },
+    {
+      "pregunta": "Tenés que hacer 5 llamadas que tardan 0,2 segundos cada una. ¿Qué te da asyncio.gather?",
+      "opciones": [
+        "Que cada llamada tarde menos de 0,2 s",
+        "Que no haga falta validar",
+        "Que el proveedor no cobre",
+        "Que el total se acerque a 0,2 s en lugar de 1 s, porque las esperas se superponen"
+      ],
+      "correcta": 3,
+      "explicacion": "Las llamadas siguen tardando lo mismo, pero se **esperan juntas**: el total se acerca a la más lenta, no a la suma."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Pydantic, documentación (Get started)",
+      "url": "https://pydantic.dev/docs/validation/latest/get-started/"
+    },
+    {
+      "nombre": "Zod, documentación oficial",
+      "url": "https://zod.dev/"
+    },
+    {
+      "nombre": "Astral, documentación de uv",
+      "url": "https://docs.astral.sh/uv/"
+    },
+    {
+      "nombre": "Python, documentación de asyncio",
+      "url": "https://docs.python.org/3/library/asyncio.html"
+    },
+    {
+      "nombre": "Anthropic, Claude Platform: errores de la API y reintentos",
+      "url": "https://platform.claude.com/docs/en/api/errors"
+    },
+    {
+      "nombre": "Anthropic, SDK de Python (reintentos, tiempos de espera y uso asíncrono)",
+      "url": "https://platform.claude.com/docs/en/api/sdks/python"
+    }
+  ],
+  "verificado": "2026-12-15"
+}

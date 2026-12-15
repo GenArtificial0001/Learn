@@ -1,0 +1,349 @@
+{
+  "id": "E-029",
+  "titulo": "Kubernetes y servir modelos propios",
+  "subtitulo": "Cuando un contenedor no alcanza: cómo mantener muchos vivos, repartirles el tráfico, sumarles GPU y servir un modelo abierto con vLLM.",
+  "modulo": "M7 · Despliegue, LLMOps y nube",
+  "minutos": 14,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Distinguir **pod**, **deployment** y **service**, y qué problema resuelve cada uno.",
+    "Calcular cuántas réplicas pide el **autoescalado horizontal** con su fórmula.",
+    "Pedir **GPU** para un pod y configurar sondas de salud para un servidor de modelos.",
+    "Explicar cómo **vLLM** aprovecha la GPU con PagedAttention y batching continuo.",
+    "Decidir con criterios cuándo conviene **autoalojar** un modelo abierto y cuándo usar una API."
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "De un contenedor a cien",
+      "md": "En E-028 dejaste tu asistente en un contenedor. Con un contenedor y diez usuarios, alcanza. Con miles de usuarios aparecen problemas nuevos: ¿quién vuelve a levantar el contenedor si se cae a las tres de la mañana? ¿Cómo repartís el tráfico entre diez copias? ¿Quién agrega copias a las seis de la tarde y las saca a la noche?\n\n**Kubernetes** resuelve eso. Su documentación lo define como una plataforma portable, extensible y de código abierto para administrar cargas de trabajo y servicios en contenedores. Vos le describís en un archivo YAML **cómo querés que esté el sistema** (\"dos copias de esta imagen, con una GPU cada una\") y Kubernetes trabaja sin parar para que la realidad coincida con esa descripción.\n\nEn la segunda mitad vemos el caso que más le importa a un AI Engineer: servir un **modelo abierto** propio, con **vLLM**, adentro de ese clúster."
+    },
+    {
+      "tipo": "analogia",
+      "titulo": "La línea de colectivos",
+      "md": "Pensá en una línea de colectivos. El **pod** es un colectivo: la unidad mínima que sale a la calle. El **deployment** es la empresa que dice \"en esta línea siempre tiene que haber 12 unidades andando\": si una se rompe, manda otra del galpón sin que nadie lo pida. El **service** es la parada: el pasajero espera siempre en la misma esquina y se sube al colectivo que venga, sin importarle qué interno es. Y el **autoescalado horizontal** es el inspector que en hora pico ve las paradas llenas y pide más unidades, y a la noche las devuelve al galpón."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Un clúster que sirve un modelo propio",
+      "mermaid": "flowchart TB\n  U[\"Tu API de E-028\"] -->|HTTP| S[\"Service llm-qwen\"]\n  subgraph C[\"Clúster de Kubernetes\"]\n    S --> P1[\"Pod 1: vLLM\"]\n    S --> P2[\"Pod 2: vLLM\"]\n    S -.-> P3[\"Pod 3: lo crea el autoescalado\"]\n    D[\"Deployment: réplicas deseadas\"] --> P1\n    D --> P2\n    H[\"Autoescalado horizontal\"] -->|cambia réplicas| D\n    subgraph N1[\"Nodo con GPU A\"]\n      P1\n    end\n    subgraph N2[\"Nodo con GPU B\"]\n      P2\n    end\n  end\n  M[\"Pesos del modelo\"] -->|se descargan al arrancar| P1\n  M --> P2",
+      "pie": "El service es la dirección fija. El deployment mantiene la cantidad de pods. El autoescalado ajusta esa cantidad según una métrica. Cada pod con vLLM pide una GPU entera de un nodo."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Los objetos de Kubernetes que más vas a usar",
+      "columnas": [
+        "Objeto",
+        "Qué hace",
+        "En una app con LLM"
+      ],
+      "filas": [
+        [
+          "Pod",
+          "La unidad mínima que Kubernetes crea y administra: uno o más contenedores juntos",
+          "Un contenedor con vLLM y el modelo cargado en la GPU"
+        ],
+        [
+          "Deployment",
+          "Mantiene una cantidad de pods iguales y hace actualizaciones graduales",
+          "Pasar de la versión 1 a la 2 del servidor sin cortar el servicio"
+        ],
+        [
+          "Service",
+          "Da una dirección estable y reparte el tráfico entre los pods",
+          "Tu API llama siempre a llm-qwen aunque los pods cambien"
+        ],
+        [
+          "HorizontalPodAutoscaler",
+          "Cambia la cantidad de réplicas según una métrica",
+          "Más pods cuando hay muchos pedidos esperando"
+        ],
+        [
+          "Sondas de salud",
+          "Kubernetes reinicia un contenedor que no responde o deja de mandarle tráfico si no está listo",
+          "No mandar pedidos mientras el modelo todavía se carga"
+        ],
+        [
+          "Secret",
+          "Guarda datos sensibles aparte de la imagen",
+          "La clave de un proveedor o el token para descargar pesos"
+        ]
+      ],
+      "pie": "Definiciones resumidas de la documentación oficial de Kubernetes."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Deployment y service para vLLM con GPU",
+      "lenguaje": "yaml",
+      "codigo": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: llm-qwen\nspec:\n  replicas: 2                      # cuántos pods querés siempre vivos\n  selector:\n    matchLabels:\n      app: llm-qwen\n  template:\n    metadata:\n      labels:\n        app: llm-qwen\n    spec:\n      containers:\n        - name: vllm\n          image: vllm/vllm-openai:latest   # en producción, fijá una versión\n          command: [\"/bin/sh\", \"-c\"]\n          args: [\"vllm serve Qwen/Qwen2.5-1.5B-Instruct\"]\n          ports:\n            - containerPort: 8000\n          resources:\n            limits:\n              nvidia.com/gpu: \"1\"  # una GPU entera por pod\n          readinessProbe:          # ¿ya cargó el modelo? recién ahí recibe tráfico\n            httpGet:\n              path: /health\n              port: 8000\n            initialDelaySeconds: 60\n            periodSeconds: 5\n          livenessProbe:           # ¿sigue vivo? si no, Kubernetes lo reinicia\n            httpGet:\n              path: /health\n              port: 8000\n            initialDelaySeconds: 60\n            periodSeconds: 10\n---\napiVersion: v1\nkind: Service\nmetadata:\n  name: llm-qwen\nspec:\n  selector:\n    app: llm-qwen                  # manda tráfico a los pods con esta etiqueta\n  ports:\n    - port: 80\n      targetPort: 8000\n  type: ClusterIP                  # dirección interna del clúster\n",
+      "pie": "Simplificado a partir del ejemplo de la documentación de vLLM para Kubernetes. Las GPU se piden solo en limits: Kubernetes usa ese valor también como pedido. Para que nvidia.com/gpu exista, el clúster necesita el complemento de dispositivos del fabricante. La espera de 60 segundos da tiempo a descargar y cargar el modelo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Autoescalado horizontal",
+      "md": "Escalar **horizontalmente** es agregar más pods; escalar **verticalmente** sería darle más memoria o CPU a los pods que ya están. El **HorizontalPodAutoscaler** (HPA) revisa una métrica cada 15 segundos por defecto y calcula cuántas réplicas hacen falta.\n\nLa métrica clásica es el uso de CPU, pero en un servidor de modelos la CPU casi no se mueve: el trabajo está en la GPU. Por eso conviene escalar con una **métrica personalizada**, como la cantidad de pedidos en curso o en espera por pod, que el HPA puede leer a través de la API de métricas personalizadas. Ojo con dos cosas: un pod nuevo con GPU tarda en estar listo (hay que descargar y cargar el modelo) y siempre hay un máximo, porque las GPU del clúster son finitas."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "La regla del autoescalado",
+      "tex": "\\text{réplicas deseadas} = \\left\\lceil \\text{réplicas actuales} \\times \\frac{\\text{valor actual de la métrica}}{\\text{valor objetivo}} \\right\\rceil",
+      "pie": "Fórmula de la documentación de Kubernetes. Ejemplo: 2 réplicas con 12 pedidos en curso cada una y un objetivo de 8 dan techo de 2 × 12 / 8 = 3 réplicas."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Réplicas que pide el autoescalado según la carga",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "8",
+            "16",
+            "24",
+            "32",
+            "48",
+            "64",
+            "80"
+          ],
+          "datasets": [
+            {
+              "label": "Fórmula sin tope",
+              "data": [
+                1,
+                2,
+                3,
+                4,
+                6,
+                8,
+                10
+              ]
+            },
+            {
+              "label": "Con máximo de 8 réplicas",
+              "data": [
+                1,
+                2,
+                3,
+                4,
+                6,
+                8,
+                8
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "pedidos en curso en total"
+              }
+            },
+            "y": {
+              "title": {
+                "display": true,
+                "text": "réplicas"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Calculado con la fórmula del HPA: 2 réplicas actuales y objetivo de 8 pedidos en curso por pod. Arriba de 64 pedidos el tope de 8 réplicas manda: si las GPU se terminan, los pedidos esperan en cola."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Servir un modelo abierto con vLLM",
+      "md": "Un modelo de **pesos abiertos** se puede descargar y correr en tus GPU. Pero correrlo con un script simple desperdicia la GPU: atiende un pedido por vez y reserva memoria de más.\n\n**vLLM** es una biblioteca de código abierto para inferencia y servicio de LLM. Sus dos ideas principales:\n\n- **PagedAttention**: maneja la **caché KV** (las claves y valores de atención que el modelo guarda de los tokens ya procesados) en bloques chicos, como la memoria paginada de un sistema operativo. Así no reserva de antemano el espacio de la respuesta más larga posible y entran más pedidos a la vez en la GPU.\n- **Batching continuo**: en vez de esperar a que termine todo un lote, mete pedidos nuevos en cuanto uno termina, en cada paso de generación.\n\nEl paper de PagedAttention (Kwon y otros, SOSP 2023) reporta entre 2 y 4 veces más rendimiento que los sistemas de referencia de ese momento, con la misma latencia. vLLM además levanta un servidor con una **API compatible con la de OpenAI**, así que tu código cambia poco: apuntás el cliente a la dirección de tu clúster. Hay alternativas parecidas, como SGLang, que se estudia junto a vLLM en el curso de sistemas de LLM de CMU."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Batching continuo: nadie espera al más lento",
+      "mermaid": "flowchart LR\n  Q[\"Cola de pedidos\"] --> B[\"Lote activo en la GPU\"]\n  B --> P[\"Un paso: un token más para cada pedido\"]\n  P --> T{\"¿Algún pedido terminó?\"}\n  T -->|sí| L[\"Libera sus bloques de caché KV\"]\n  L --> E[\"Entra el siguiente de la cola\"]\n  E --> B\n  T -->|no| B",
+      "pie": "Con un lote estático, un pedido corto espera a que termine el más largo del lote. Con batching continuo el lugar se libera y se ocupa paso a paso."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Probar vLLM antes de llevarlo al clúster",
+      "lenguaje": "bash",
+      "codigo": "# En una máquina con GPU y vLLM instalado:\nvllm serve Qwen/Qwen2.5-1.5B-Instruct\n# Queda escuchando en http://localhost:8000 con una API compatible con la de OpenAI\n\n# Desde otra terminal:\ncurl http://localhost:8000/v1/chat/completions \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\n        \"model\": \"Qwen/Qwen2.5-1.5B-Instruct\",\n        \"messages\": [{\"role\": \"user\", \"content\": \"¿Qué es un pod?\"}]\n      }'\n",
+      "pie": "Comandos de la guía rápida de vLLM. Con el cliente oficial de OpenAI en Python alcanza con cambiar base_url a la dirección de tu servidor más /v1."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "¿Autoalojar o usar una API?",
+      "columnas": [
+        "Criterio",
+        "Conviene API de un proveedor",
+        "Conviene autoalojar"
+      ],
+      "filas": [
+        [
+          "Volumen",
+          "Bajo o muy variable: pagás solo lo que usás",
+          "Alto y parejo: las GPU no quedan ociosas"
+        ],
+        [
+          "Calidad necesaria",
+          "Necesitás el mejor modelo disponible, que suele ser cerrado",
+          "Un modelo abierto, quizás ajustado (E-032), alcanza para tu tarea"
+        ],
+        [
+          "Datos",
+          "El contrato y la región del proveedor cumplen tus reglas",
+          "Los datos no pueden salir de tu red o de tu país"
+        ],
+        [
+          "Equipo",
+          "No hay quien opere GPU, drivers y Kubernetes",
+          "Hay un equipo de plataforma con guardias"
+        ],
+        [
+          "Control",
+          "Te sirve que el proveedor actualice el modelo",
+          "Necesitás fijar versión, cuantizar o modificar el servidor"
+        ]
+      ],
+      "pie": "Criterios cualitativos. Antes de decidir, hacé la cuenta con tus precios reales: costo por hora de las GPU dividido por los tokens que de verdad procesan, contra el precio por millón de tokens de la API (E-008)."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Manos a la obra: tu primer clúster con un modelo",
+      "md": "Podés hacerlo con un clúster local (por ejemplo kind o minikube) para los pasos de Kubernetes. Para vLLM con GPU necesitás un nodo con GPU en la nube.",
+      "pasos": [
+        "Desplegá tu API de E-028 con un deployment de 2 réplicas y un service; borrá un pod a mano y mirá cómo Kubernetes crea otro.",
+        "Agregá readinessProbe y livenessProbe apuntando a /healthz y comprobá qué pasa si el endpoint devuelve error.",
+        "Con la fórmula del HPA, calculá cuántas réplicas pediría si cada pod tuviera 20 pedidos en curso con objetivo 8.",
+        "Si tenés acceso a una GPU, levantá vLLM con un modelo chico y hacé que tu API lo llame por el service en vez de llamar a un proveedor externo.",
+        "Escribí en tu README la cuenta de autoalojar contra API con tus números."
+      ],
+      "listo": "Listo cuando podés borrar cualquier pod sin que el servicio se corte y tenés escrita, con números, la decisión de autoalojar o no."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Kubernetes trabaja con **estado deseado**: describís cuántos pods, con qué imagen y cuántas GPU, y él mantiene esa realidad. Para servir un modelo propio, **vLLM** saca el máximo de cada GPU con PagedAttention y batching continuo. Autoalojar da control y privacidad, pero solo conviene cuando el volumen mantiene ocupadas las GPU y tenés equipo para operarlas."
+    }
+  ],
+  "resumen": [
+    "Un **pod** es la unidad mínima; el **deployment** mantiene la cantidad de pods y el **service** da una dirección estable.",
+    "El **autoescalado horizontal** calcula réplicas con techo de réplicas actuales por valor actual sobre valor objetivo.",
+    "En servidores de modelos conviene escalar con una **métrica personalizada** como pedidos en curso, no con CPU.",
+    "**vLLM** usa **PagedAttention** y **batching continuo** para atender más pedidos por GPU y ofrece una API compatible con la de OpenAI.",
+    "**Autoalojar** conviene con volumen alto y parejo, datos que no pueden salir y un equipo que opere las GPU."
+  ],
+  "glosario": [
+    {
+      "es": "Kubernetes",
+      "en": "Kubernetes",
+      "def": "Plataforma de código abierto que administra contenedores según un estado deseado."
+    },
+    {
+      "es": "pod",
+      "en": "pod",
+      "def": "La unidad mínima que Kubernetes crea y administra: uno o más contenedores juntos."
+    },
+    {
+      "es": "autoescalado horizontal",
+      "en": "horizontal pod autoscaling",
+      "def": "Ajuste automático de la cantidad de réplicas según una métrica."
+    },
+    {
+      "es": "vLLM",
+      "en": "vLLM",
+      "def": "Biblioteca de código abierto para servir LLM con alto rendimiento."
+    },
+    {
+      "es": "batching continuo",
+      "en": "continuous batching",
+      "def": "Meter pedidos nuevos en el lote en cuanto otros terminan, paso a paso."
+    },
+    {
+      "es": "caché KV",
+      "en": "KV cache",
+      "def": "Memoria con las claves y valores de atención de los tokens ya procesados."
+    },
+    {
+      "es": "GPU",
+      "en": "GPU",
+      "def": "Procesador para cálculos en paralelo, donde corre la inferencia de los LLM."
+    },
+    {
+      "es": "pesos abiertos",
+      "en": "open weights",
+      "def": "Modelo cuyos parámetros se pueden descargar y correr en tu infraestructura."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Tu API llama al modelo por una dirección fija aunque los pods se reinicien y cambien. ¿Qué objeto de Kubernetes da esa dirección?",
+      "opciones": [
+        "El deployment",
+        "El pod",
+        "El service",
+        "El autoescalado"
+      ],
+      "correcta": 2,
+      "explicacion": "El **service** es la dirección estable que reparte el tráfico entre los pods que tienen cierta etiqueta, aunque esos pods cambien."
+    },
+    {
+      "pregunta": "Hay 4 réplicas, cada una con 6 pedidos en curso, y el objetivo es 8. ¿Cuántas réplicas pide el autoescalado?",
+      "opciones": [
+        "3",
+        "4",
+        "6",
+        "8"
+      ],
+      "correcta": 0,
+      "explicacion": "Techo de 4 × 6 / 8 = techo de 3 = **3**. Hay menos carga que el objetivo, así que baja una réplica."
+    },
+    {
+      "pregunta": "¿Qué problema resuelve PagedAttention en vLLM?",
+      "opciones": [
+        "Que el modelo invente menos datos",
+        "El desperdicio de memoria de la caché KV, para que entren más pedidos a la vez en la GPU",
+        "La traducción de la API de OpenAI a la de Kubernetes",
+        "La descarga de los pesos desde Hugging Face"
+      ],
+      "correcta": 1,
+      "explicacion": "PagedAttention guarda la **caché KV** en bloques chicos, como la memoria paginada, y evita reservar espacio que no se usa."
+    },
+    {
+      "pregunta": "¿En qué caso tiene más sentido autoalojar un modelo abierto?",
+      "opciones": [
+        "Un prototipo con veinte consultas por día",
+        "Una tarea que solo resuelve bien el modelo cerrado más nuevo",
+        "Un equipo sin nadie que sepa operar Kubernetes",
+        "Mucho volumen parejo, datos que no pueden salir de tu red y un modelo abierto que alcanza"
+      ],
+      "correcta": 3,
+      "explicacion": "Autoalojar paga las GPU todo el tiempo: conviene con **volumen alto y parejo**, requisitos de datos fuertes y un equipo que lo opere."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Kubernetes: Pods (documentación oficial)",
+      "url": "https://kubernetes.io/docs/concepts/workloads/pods/"
+    },
+    {
+      "nombre": "Kubernetes: Horizontal Pod Autoscaling",
+      "url": "https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/"
+    },
+    {
+      "nombre": "Kubernetes: Schedule GPUs",
+      "url": "https://kubernetes.io/docs/tasks/manage-gpus/scheduling-gpus/"
+    },
+    {
+      "nombre": "vLLM: documentación oficial",
+      "url": "https://docs.vllm.ai/en/latest/"
+    },
+    {
+      "nombre": "vLLM: despliegue en Kubernetes",
+      "url": "https://docs.vllm.ai/en/latest/deployment/k8s.html"
+    },
+    {
+      "nombre": "Kwon y otros, Efficient Memory Management for Large Language Model Serving with PagedAttention (SOSP 2023)",
+      "url": "https://arxiv.org/abs/2309.06180"
+    }
+  ],
+  "verificado": "2026-12-15"
+}

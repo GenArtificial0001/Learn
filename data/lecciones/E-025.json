@@ -1,0 +1,357 @@
+{
+  "id": "E-025",
+  "titulo": "Pruebas automatizadas de alucinaciones y latencia",
+  "subtitulo": "Un sistema con LLM puede fallar devolviendo un 200 OK: inventando un dato o tardando ocho segundos. Las dos cosas se pueden medir y frenar con pruebas automáticas.",
+  "modulo": "M6 · Evaluación y observabilidad",
+  "minutos": 14,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Distinguir los tipos de alucinación de factualidad y de fidelidad con ejemplos concretos.",
+    "Automatizar un chequeo de **fidelidad al contexto** y de citas para respuestas de un RAG.",
+    "Incluir preguntas sin respuesta en las evals y medir la **abstención** junto con los errores.",
+    "Calcular p50, p95 y p99 a mano y explicar por qué el promedio esconde la cola.",
+    "Diseñar una prueba de latencia con presupuesto y una prueba de carga."
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Fallar con un 200 OK",
+      "md": "En una API común, cuando algo sale mal te enterás: hay una excepción o un código de error. Un sistema con LLM tiene dos formas de fallar que no dan error. La primera es **alucinar**: responder con seguridad algo falso o que no está en los documentos. La segunda es **tardar demasiado**: la respuesta es buena, pero el usuario ya cerró la pestaña.\n\nEn E-024 armaste un arnés de evals. Acá lo especializamos en esas dos fallas, con pruebas que corren solas en cada cambio y que también vas a vigilar en producción con las trazas de E-026."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Tipos de alucinación",
+      "columnas": [
+        "Familia",
+        "Tipo",
+        "Ejemplo en el asistente del taller"
+      ],
+      "filas": [
+        [
+          "Factualidad",
+          "contradicción fáctica: un dato real, pero mal",
+          "dice que el service sale $80.000 cuando sale $95.000"
+        ],
+        [
+          "Factualidad",
+          "fabricación: algo que no se puede verificar",
+          "inventa una promoción de lavado gratis"
+        ],
+        [
+          "Fidelidad",
+          "inconsistencia con la instrucción",
+          "le pidieron JSON y responde en texto"
+        ],
+        [
+          "Fidelidad",
+          "inconsistencia con el contexto",
+          "el documento dice que el domingo está cerrado y responde que abre"
+        ],
+        [
+          "Fidelidad",
+          "inconsistencia lógica",
+          "razona que cierra a las 17 y concluye que podés ir a las 19"
+        ]
+      ],
+      "pie": "Taxonomía de Huang y otros (2023), A Survey on Hallucination in Large Language Models. Factualidad: choca con hechos del mundo. Fidelidad: choca con lo que le diste (instrucción, contexto) o consigo misma."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Fidelidad contra el contexto y citas",
+      "md": "En un RAG (E-015) la alucinación que más importa es la de **fidelidad al contexto** (*faithfulness*): que cada afirmación de la respuesta esté respaldada por los fragmentos recuperados. Ragas la calcula así: separa la respuesta en afirmaciones, chequea cuáles están apoyadas por el contexto y divide las apoyadas por el total. Da un número entre 0 y 1.\n\nEn la práctica, ese chequeo lo hace un **LLM como juez** o un modelo de inferencia textual. El evaluador de alucinaciones de Arize, por ejemplo, recibe la pregunta, el texto de referencia y la respuesta, y etiqueta cada caso como *factual* o *hallucinated*.\n\nSi tu sistema cita fuentes, hay un chequeo más barato que podés hacer con código: que cada oración tenga cita, que la cita exista y que los datos duros (números, precios, fechas) estén en el fragmento citado. No reemplaza al juez, pero atrapa los errores más caros sin gastar tokens. La evaluación completa de un RAG la vemos en E-017."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Verificar citas y datos duros contra el contexto",
+      "lenguaje": "python",
+      "codigo": "import re\n\n# Fragmentos que recuperó el RAG (E-015), numerados\nCONTEXTO = {\n    1: \"El service de 10.000 km incluye cambio de aceite y filtro. Precio: $95.000.\",\n    2: \"El taller atiende de lunes a sábado de 8 a 17. Los domingos está cerrado.\",\n}\n\ndef oraciones_con_cita(respuesta):\n    \"\"\"Separa la respuesta en oraciones y devuelve (oración, [números de cita]).\"\"\"\n    partes = re.split(r\"(?<=[.!?])\\s+\", respuesta.strip())\n    return [(p, [int(n) for n in re.findall(r\"\\[(\\d+)\\]\", p)]) for p in partes if p]\n\ndef datos_clave(texto):\n    \"\"\"Números y precios: lo que más se alucina y lo más fácil de chequear.\"\"\"\n    crudos = re.findall(r\"\\$?\\d[\\d.]*\", re.sub(r\"\\[\\d+\\]\", \"\", texto))\n    return {d.rstrip(\".\") for d in crudos}\n\ndef verificar(respuesta):\n    problemas, soportadas, total = [], 0, 0\n    for oracion, citas in oraciones_con_cita(respuesta):\n        total += 1\n        if not citas:\n            problemas.append(f\"sin cita: {oracion!r}\")\n            continue\n        if any(c not in CONTEXTO for c in citas):\n            problemas.append(f\"cita inexistente en: {oracion!r}\")\n            continue\n        fuente = \" \".join(CONTEXTO[c] for c in citas)\n        faltan = datos_clave(oracion) - datos_clave(fuente)\n        if faltan:\n            problemas.append(f\"dato {sorted(faltan)} no está en la fuente citada\")\n        else:\n            soportadas += 1\n    return soportadas / total, problemas\n\nbuena = \"El service de 10.000 km cuesta $95.000 [1]. Atienden los sábados de 8 a 17 [2].\"\nmala = \"El service cuesta $80.000 [1]. Incluye lavado gratis [3]. Abren los domingos.\"\n\nfor nombre, r in [(\"buena\", buena), (\"mala\", mala)]:\n    fidelidad, problemas = verificar(r)\n    print(f\"{nombre}: fidelidad {fidelidad:.2f}\")\n    for p in problemas:\n        print(\"   -\", p)\n\n# Preguntas sin respuesta en el contexto: lo correcto es abstenerse\nFRASES_NO_SE = (\"no tengo esa información\", \"no sé\", \"no figura\")\ndef se_abstiene(respuesta):\n    return any(f in respuesta.lower() for f in FRASES_NO_SE)\n\nprint(\"¿abstiene?\", se_abstiene(\"No tengo esa información, consultá en recepción.\"))\nprint(\"¿abstiene?\", se_abstiene(\"El alineado sale $30.000.\"))\n",
+      "pie": "Corre con la biblioteca estándar. Es un chequeo por reglas: mira números y precios, no el sentido de la oración. Por eso \"Incluye lavado gratis\" se detecta solo porque cita una fuente que no existe. Para el sentido, sumá un juez.",
+      "salida": "buena: fidelidad 1.00\nmala: fidelidad 0.00\n   - dato ['$80.000'] no está en la fuente citada\n   - cita inexistente en: 'Incluye lavado gratis [3].'\n   - sin cita: 'Abren los domingos.'\n¿abstiene? True\n¿abstiene? False"
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Que diga \"no sé\"",
+      "md": "Un golden set que solo tiene preguntas con respuesta premia al sistema que adivina. OpenAI lo explica en \"Why language models hallucinate\" (septiembre de 2025): las evaluaciones que miran solo el porcentaje de aciertos le dan el mismo puntaje a un acierto por suerte que a uno sabido, y ningún punto a reconocer la duda. Su recomendación: castigar más un error dicho con seguridad que una **abstención**.\n\nLlevado a tus evals: agregá preguntas cuya respuesta **no está** en los documentos y medí tres números por separado: aciertos, errores y abstenciones. Un cambio que sube los aciertos un punto pero triplica los errores no es una mejora."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Aciertos, errores y abstención en SimpleQA",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "Abstención",
+            "Aciertos",
+            "Errores"
+          ],
+          "datasets": [
+            {
+              "label": "gpt-5-thinking-mini",
+              "data": [
+                52,
+                22,
+                26
+              ]
+            },
+            {
+              "label": "o4-mini",
+              "data": [
+                1,
+                24,
+                75
+              ]
+            }
+          ]
+        },
+        "options": {
+          "plugins": {
+            "legend": {
+              "position": "bottom"
+            }
+          },
+          "scales": {
+            "y": {
+              "beginAtZero": true,
+              "max": 100,
+              "title": {
+                "display": true,
+                "text": "Porcentaje de preguntas"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Datos reales publicados por OpenAI en \"Why language models hallucinate\" (5 de septiembre de 2025), tomados de la system card de GPT-5. o4-mini acierta un poco más, pero se equivoca casi el triple porque casi nunca se abstiene."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Latencia: las tres medidas que importan",
+      "md": "La documentación de benchmarks de NVIDIA define las medidas que usa toda la industria:\n\n- **Tiempo al primer token** (*time to first token*, TTFT): cuánto esperás hasta ver la primera palabra. Es lo que siente el usuario cuando hay *streaming*.\n- **Latencia entre tokens** (*inter-token latency*): el tiempo promedio entre un token y el siguiente.\n- **Latencia total** (*end-to-end*): desde que mandás el pedido hasta que llega la respuesta completa. Es igual al tiempo al primer token más el tiempo de generación.\n\nY una regla del libro de SRE de Google: no mires el promedio. Si la mayoría de los pedidos son rápidos y unos pocos tardan muchísimo, el promedio queda lindo y esos pocos usuarios la pasan mal. Es como el colectivo: que \"en promedio\" pase cada diez minutos no te consuela el día que esperás cuarenta. Lo que se mira son los **percentiles**: p50 (la mediana), p95 y p99, que muestran la **latencia de cola**."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Dónde se mide cada latencia",
+      "mermaid": "sequenceDiagram\n  participant U as Usuario\n  participant A as Tu app\n  participant M as API del modelo\n  U->>A: Pregunta\n  A->>M: Pedido con streaming\n  Note over M: cola y lectura del prompt\n  M-->>A: Primer token\n  Note over A: acá termina el TTFT\n  M-->>A: Tokens siguientes\n  Note over A: latencia entre tokens\n  M-->>A: Último token\n  Note over A: acá termina la latencia total\n  A-->>U: Respuesta completa",
+      "pie": "Medí desde tu app, no solo desde el proveedor: la latencia que sufre el usuario incluye la red, tu RAG y tus herramientas."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "Percentil con interpolación lineal",
+      "tex": "h = (n-1)\\,\\frac{p}{100}, \\qquad P_p = x_{(\\lfloor h \\rfloor)} + \\big(h - \\lfloor h \\rfloor\\big)\\,\\big(x_{(\\lfloor h \\rfloor + 1)} - x_{(\\lfloor h \\rfloor)}\\big)",
+      "pie": "Con los n datos ordenados de menor a mayor y numerados desde 0, h es la posición fraccionaria del percentil p. Si cae entre dos datos, se interpola. Es el método \"linear\", el que NumPy usa por defecto (tipo 7 de Hyndman y Fan)."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Percentiles de latencias simuladas y una prueba con presupuesto",
+      "lenguaje": "python",
+      "codigo": "import math\nimport random\nimport statistics\n\nrng = random.Random(7)\n\n# Simulamos 1.000 pedidos: la mayoría rápidos y un 5 % lentos (reintentos, colas, respuestas largas)\ndef un_pedido():\n    ttft = rng.lognormvariate(math.log(0.45), 0.35)          # segundos hasta el primer token\n    generacion = rng.lognormvariate(math.log(1.0), 0.30)      # resto de la respuesta\n    if rng.random() < 0.05:\n        generacion += rng.uniform(3, 8)                       # la cola lenta\n    return ttft, ttft + generacion\n\npedidos = [un_pedido() for _ in range(1000)]\nttfts = [t for t, _ in pedidos]\ntotales = [e for _, e in pedidos]\n\ndef percentil(datos, p):\n    \"\"\"Percentil con interpolación lineal (el método por defecto de NumPy).\"\"\"\n    x = sorted(datos)\n    h = (len(x) - 1) * p / 100          # posición fraccionaria, empezando en 0\n    abajo = math.floor(h)\n    arriba = min(abajo + 1, len(x) - 1)\n    return x[abajo] + (h - abajo) * (x[arriba] - x[abajo])\n\nfor nombre, datos in [(\"primer token\", ttfts), (\"respuesta completa\", totales)]:\n    print(f\"{nombre}: promedio {statistics.mean(datos):.2f} s | \"\n          f\"p50 {percentil(datos, 50):.2f} | p95 {percentil(datos, 95):.2f} | p99 {percentil(datos, 99):.2f}\")\n\n# Control: la biblioteca estándar da lo mismo con method=\"inclusive\"\nq = statistics.quantiles(totales, n=100, method=\"inclusive\")\nprint(f\"control p95 con statistics: {q[94]:.2f} s\")\n\n# Prueba automática de latencia: falla si se pasa del presupuesto\nPRESUPUESTO = {\"p50\": 2.0, \"p95\": 5.0, \"p99\": 6.0, \"ttft_p95\": 1.0}\nmedido = {\"p50\": percentil(totales, 50), \"p95\": percentil(totales, 95), \"p99\": percentil(totales, 99),\n          \"ttft_p95\": percentil(ttfts, 95)}\nfallas = [k for k in PRESUPUESTO if medido[k] > PRESUPUESTO[k]]\nprint(\"prueba de latencia:\", \"aprobada\" if not fallas else f\"falla en {fallas}\")\n\n# Histograma para graficar: cuántos pedidos caen en cada franja de 1 segundo\nfranjas = [0] * 11\nfor e in totales:\n    franjas[min(int(e), 10)] += 1\nprint(\"histograma:\", franjas)\n",
+      "pie": "Corre con la biblioteca estándar. Salida al generar la lección: promedio total 1,75 s, p50 1,51 s, p95 2,56 s, p99 8,42 s, y la prueba falla en p99. Las latencias son simuladas, no medidas en un sistema real.",
+      "salida": "primer token: promedio 0.48 s | p50 0.45 | p95 0.78 | p99 0.92\nrespuesta completa: promedio 1.75 s | p50 1.51 | p95 2.56 | p99 8.42\ncontrol p95 con statistics: 2.56 s\nprueba de latencia: falla en ['p99']\nhistograma: [48, 808, 102, 0, 5, 10, 7, 5, 11, 4, 0]"
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Distribución de 1.000 latencias simuladas",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "0 a 1 s",
+            "1 a 2 s",
+            "2 a 3 s",
+            "3 a 4 s",
+            "4 a 5 s",
+            "5 a 6 s",
+            "6 a 7 s",
+            "7 a 8 s",
+            "8 a 9 s",
+            "9 a 10 s",
+            "10 s o más"
+          ],
+          "datasets": [
+            {
+              "label": "Pedidos",
+              "data": [
+                48,
+                808,
+                102,
+                0,
+                5,
+                10,
+                7,
+                5,
+                11,
+                4,
+                0
+              ]
+            }
+          ]
+        },
+        "options": {
+          "plugins": {
+            "legend": {
+              "display": false
+            }
+          },
+          "scales": {
+            "y": {
+              "beginAtZero": true,
+              "title": {
+                "display": true,
+                "text": "Cantidad de pedidos"
+              }
+            },
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Latencia total"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Datos calculados con el código de arriba (semilla 7). El 95 % de los pedidos tarda menos de 3 segundos, pero hay una cola de 42 pedidos entre 4 y 10 segundos: el p95 (2,56 s) no la ve y el p99 (8,42 s) sí."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Pruebas de carga y la suite en CI",
+      "md": "Una **prueba de carga** (*load test*) mide la latencia con muchos pedidos al mismo tiempo. Se sube la concurrencia de a escalones (1, 5, 10, 20 usuarios simultáneos) y en cada escalón se anotan el p95, el p99 y la tasa de errores. NVIDIA describe lo que vas a ver: el rendimiento total sube hasta que el sistema se satura, y a partir de ahí la latencia de cada usuario empeora.\n\nDos cuidados. Si usás la API de un proveedor, la prueba cuesta tokens y choca con sus límites de pedidos por minuto (los vemos en E-031): usá prompts cortos y un entorno de prueba. Y compará solo resultados medidos con las mismas definiciones.\n\nLa suite que corre en cada cambio suele tener tres partes: el chequeo de citas por código, el juez de fidelidad sobre el golden set y una prueba de latencia con presupuesto (por ejemplo, p95 del TTFT menor a un segundo). La prueba de carga completa se corre antes de cada lanzamiento grande."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Manos a la obra: tu suite de alucinación y latencia",
+      "pasos": [
+        "Sumá al golden set de E-024 cinco preguntas cuya respuesta no esté en tus documentos y medí cuántas veces el sistema se abstiene.",
+        "Corré el verificador de citas sobre diez respuestas reales de tu RAG y anotá qué tipo de alucinación de la tabla aparece más.",
+        "En el código de latencias, cambiá la proporción de pedidos lentos de 5 % a 1 % y fijate cómo se mueven el p95 y el p99.",
+        "Definí un presupuesto de latencia para tu producto (TTFT y total, en p95 y p99) y escribilo como una prueba que falle si se pasa."
+      ],
+      "listo": "Tenés preguntas sin respuesta en tus evals, un chequeo automático de citas y una prueba de latencia por percentiles con un presupuesto escrito."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Alucinar y tardar son fallas silenciosas: no tiran error, así que hay que salir a buscarlas. Para las alucinaciones, medí la **fidelidad** contra el contexto, verificá las citas y premiá el \"no sé\" frente al error seguro. Para la latencia, medí el **tiempo al primer token** y la latencia total en **percentiles**, nunca solo en promedio, y escribí un presupuesto que una prueba automática haga cumplir."
+    }
+  ],
+  "resumen": [
+    "Las **alucinaciones** se dividen en errores de **factualidad** (chocan con el mundo) y de **fidelidad** (chocan con la instrucción, el contexto o consigo mismas).",
+    "La **fidelidad al contexto** mide qué parte de las afirmaciones está respaldada por los documentos recuperados, y las citas se pueden verificar con código.",
+    "Medir solo aciertos premia adivinar: medí también errores y **abstenciones**, con preguntas que no tienen respuesta.",
+    "La latencia se mide como **tiempo al primer token**, latencia entre tokens y latencia total, siempre en **percentiles** (p50, p95, p99).",
+    "La **latencia de cola** se ve en el p99 y en las **pruebas de carga**, no en el promedio."
+  ],
+  "glosario": [
+    {
+      "es": "alucinación",
+      "en": "hallucination",
+      "def": "Respuesta dicha con seguridad que es falsa o no está respaldada por las fuentes."
+    },
+    {
+      "es": "fidelidad al contexto",
+      "en": "faithfulness",
+      "def": "Grado en que las afirmaciones de una respuesta están respaldadas por el contexto que recibió el modelo."
+    },
+    {
+      "es": "abstención",
+      "en": "abstention",
+      "def": "Respuesta en la que el sistema reconoce que no sabe en lugar de adivinar."
+    },
+    {
+      "es": "percentil",
+      "en": "percentile",
+      "def": "Valor por debajo del cual queda un porcentaje dado de los datos ordenados."
+    },
+    {
+      "es": "tiempo al primer token",
+      "en": "time to first token (TTFT)",
+      "def": "Tiempo desde que se manda el pedido hasta que llega el primer token de la respuesta."
+    },
+    {
+      "es": "latencia de cola",
+      "en": "tail latency",
+      "def": "Latencia de los pedidos más lentos, la que muestran el p95 y el p99."
+    },
+    {
+      "es": "prueba de carga",
+      "en": "load test",
+      "def": "Prueba que mide latencia y errores con muchos pedidos simultáneos."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "El documento recuperado dice que el taller cierra los domingos y el asistente responde que abre el domingo. ¿Qué tipo de alucinación es?",
+      "opciones": [
+        "Inconsistencia con la instrucción",
+        "Inconsistencia lógica",
+        "Inconsistencia con el contexto, una falla de fidelidad",
+        "No es una alucinación"
+      ],
+      "correcta": 2,
+      "explicacion": "La respuesta contradice el contexto que el modelo recibió: es una falla de fidelidad al contexto."
+    },
+    {
+      "pregunta": "Según el ejemplo de SimpleQA, ¿por qué o4-mini no es mejor que gpt-5-thinking-mini aunque acierte un poco más?",
+      "opciones": [
+        "Porque comete casi el triple de errores al no abstenerse casi nunca",
+        "Porque es más lento",
+        "Porque es más caro",
+        "Porque no responde en JSON"
+      ],
+      "correcta": 0,
+      "explicacion": "o4-mini acierta 24 % contra 22 %, pero se equivoca en 75 % contra 26 %: adivinar sube un poco los aciertos y mucho los errores."
+    },
+    {
+      "pregunta": "Con 1.000 latencias donde el 5 % es muy lento, ¿qué medida muestra mejor ese problema?",
+      "opciones": [
+        "El promedio",
+        "El p50",
+        "El mínimo",
+        "El p99"
+      ],
+      "correcta": 3,
+      "explicacion": "En el ejemplo, el p95 da 2,56 s y no ve la cola; el p99 da 8,42 s y la muestra. El promedio y la mediana la esconden."
+    },
+    {
+      "pregunta": "¿Qué mide el tiempo al primer token?",
+      "opciones": [
+        "El tiempo total hasta la respuesta completa",
+        "El tiempo desde el pedido hasta que llega el primer token",
+        "El tiempo promedio entre dos tokens",
+        "Cuántos tokens por segundo procesa el servidor"
+      ],
+      "correcta": 1,
+      "explicacion": "El TTFT es la espera hasta ver la primera palabra, lo que siente el usuario cuando hay streaming."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Huang y otros (2023): A Survey on Hallucination in Large Language Models",
+      "url": "https://arxiv.org/abs/2311.05232"
+    },
+    {
+      "nombre": "Ragas: métrica Faithfulness",
+      "url": "https://docs.ragas.io/en/stable/concepts/metrics/available_metrics/faithfulness/"
+    },
+    {
+      "nombre": "Arize: evaluador de alucinaciones (LLM como juez)",
+      "url": "https://docs.arize.com/arize/llm-evaluation-and-annotations/catching-hallucinations/arize-evaluators-llm-as-a-judge"
+    },
+    {
+      "nombre": "OpenAI: Why language models hallucinate (septiembre de 2025)",
+      "url": "https://openai.com/index/why-language-models-hallucinate/"
+    },
+    {
+      "nombre": "NVIDIA NIM: métricas de benchmarking de LLM",
+      "url": "https://docs.nvidia.com/nim/benchmarking/llm/latest/metrics.html"
+    },
+    {
+      "nombre": "Google SRE Book: Monitoring Distributed Systems",
+      "url": "https://sre.google/sre-book/monitoring-distributed-systems/"
+    },
+    {
+      "nombre": "NumPy: numpy.percentile",
+      "url": "https://numpy.org/doc/stable/reference/generated/numpy.percentile.html"
+    }
+  ],
+  "verificado": "2026-12-15"
+}

@@ -11,7 +11,8 @@ import sys
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(RAIZ, "data")
 WIDGETS = {"mundo-aspiradora", "busqueda-grilla", "crecimiento-arbol", "router-moe", "ajustar-parametros", "calculadora-tokens"}
-TIPOS = {"texto", "idea", "analogia", "diagrama", "grafico", "formula", "codigo", "tabla", "interactivo", "pasos", "ejercicio", "prompt"}
+TIPOS = {"texto", "idea", "analogia", "diagrama", "grafico", "formula", "codigo", "tabla", "interactivo", "pasos", "ejercicio", "prompt", "sesion"}
+ROLES_SESION = {"usuario", "ia", "herramienta", "resultado", "sistema"}
 errores, avisos = [], []
 
 
@@ -46,6 +47,20 @@ def validar_bloque(donde, b):
         errores.append(f"{donde}: la salida del código tiene que ser texto")
     if b.get("tipo") == "codigo" and b.get("lenguaje") not in (None, "python", "bash", "json", "yaml", "markdown", "csv", "diff", "sql", "texto"):
         errores.append(f"{donde}: lenguaje de código desconocido {b.get('lenguaje')}")
+    if b.get("tipo") == "sesion":
+        pasos = b.get("pasos")
+        if not isinstance(pasos, list) or len(pasos) < 2:
+            errores.append(f"{donde}: la sesión necesita al menos 2 pasos")
+        else:
+            for k, p in enumerate(pasos):
+                if p.get("rol") not in ROLES_SESION:
+                    errores.append(f"{donde}: paso {k + 1} de la sesión con rol desconocido {p.get('rol')}")
+                if not str(p.get("texto", "")).strip():
+                    errores.append(f"{donde}: paso {k + 1} de la sesión sin texto")
+                if "tokens" in p and not (isinstance(p["tokens"], int) and p["tokens"] >= 0):
+                    errores.append(f"{donde}: paso {k + 1} de la sesión con 'tokens' que no es un entero")
+        if "ventana" in b and not (isinstance(b["ventana"], int) and b["ventana"] > 0):
+            errores.append(f"{donde}: la 'ventana' de la sesión tiene que ser un entero positivo")
     if b.get("tipo") == "prompt" and not b.get("texto"):
         errores.append(f"{donde}: prompt sin 'texto'")
     texto = json.dumps(b, ensure_ascii=False)
@@ -130,6 +145,65 @@ def validar_practica():
     return ids
 
 
+def validar_carreras():
+    """data/carreras.json: roles, stack, programas y módulos de la carrera de AI Engineer. Devuelve los ids de sus lecciones."""
+    c = cargar("carreras.json")
+    if not c:
+        return set()
+    ids = set()
+    for k in ("titulo", "diferencia", "roles", "stack", "grupos", "programas", "modulos"):
+        if not c.get(k):
+            errores.append(f"carreras.json: falta '{k}'")
+    def https(donde, u):
+        if not str(u or "").startswith("https://"):
+            errores.append(f"carreras.json {donde}: URL que no es https")
+    for f in c.get("diferencia", {}).get("fuentes", []):
+        https("diferencia", f.get("url"))
+    for r in c.get("roles", []):
+        for k in ("id", "nombre", "que_hace"):
+            if not r.get(k):
+                errores.append(f"carreras.json rol {r.get('id')}: falta '{k}'")
+        for f in r.get("fuentes", []):
+            https("rol " + str(r.get("id")), f.get("url"))
+    for a in c.get("stack", []):
+        for t in a.get("tecnologias", []):
+            https("stack " + str(t.get("nombre")), t.get("url"))
+    grupos = {g.get("id") for g in c.get("grupos", [])}
+    pids = set()
+    for p in c.get("programas", []):
+        if p.get("id") in pids:
+            errores.append(f"carreras.json: programa repetido {p.get('id')}")
+        pids.add(p.get("id"))
+        for k in ("id", "nombre", "institucion", "grupo", "url"):
+            if not p.get(k):
+                errores.append(f"carreras.json programa {p.get('id')}: falta '{k}'")
+        if p.get("grupo") not in grupos:
+            errores.append(f"carreras.json programa {p.get('id')}: grupo desconocido {p.get('grupo')}")
+        https("programa " + str(p.get("id")), p.get("url"))
+    for m in c.get("modulos", []):
+        for l in m.get("lecciones", []):
+            i = l.get("id", "")
+            if not re.fullmatch(r"E-\d{3}", i):
+                errores.append(f"carreras.json: id de lección inválido {i} (usá E-001, E-002…)")
+            if i in ids:
+                errores.append(f"carreras.json: lección repetida {i}")
+            ids.add(i)
+            if l.get("nivel") not in ("inicial", "intermedio", "avanzado"):
+                errores.append(f"carreras.json {i}: nivel desconocido {l.get('nivel')}")
+    todas = ids
+    for grupo in (c.get("roles", []), c.get("stack", []), c.get("programas", [])):
+        for x in grupo:
+            for i in x.get("lecciones", []):
+                if i not in todas:
+                    errores.append(f"carreras.json: {x.get('id') or x.get('area')} nombra la lección {i}, que no está en los módulos")
+    fu = cargar("fuentes.json") or {}
+    fids = {f.get("id") for f in fu.get("fuentes", [])}
+    for i in c.get("youtube", []):
+        if i not in fids:
+            errores.append(f"carreras.json: el canal {i} no está en fuentes.json")
+    return ids
+
+
 def main():
     temario = cargar("temario.json")
     indice = cargar("lecciones/indice.json")
@@ -139,6 +213,7 @@ def main():
         return
     ids_temario = {l["id"] for b in temario["bloques"] for m in b["modulos"] for l in m["lecciones"]}
     ids_practica = validar_practica()
+    ids_carrera = validar_carreras()
     vistos, ordenes, lecciones = set(), set(), []
     for l in indice["lecciones"]:
         i = l["id"]
@@ -151,9 +226,12 @@ def main():
         if l.get("tipo") == "practica":
             if i not in ids_practica:
                 errores.append(f"indice: {i} es práctica pero no está en practica.json")
+        elif l.get("tipo") == "carrera":
+            if i not in ids_carrera:
+                errores.append(f"indice: {i} es de la carrera pero no está en carreras.json")
         elif i not in ids_temario:
             errores.append(f"indice: {i} no está en temario.json (las N-xxx van en el módulo MN del Bloque N)")
-        if l.get("tipo") not in ("temario", "novedad", "practica"):
+        if l.get("tipo") not in ("temario", "novedad", "practica", "carrera"):
             errores.append(f"indice: {i} tiene tipo inválido")
         if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", l.get("fecha", "")):
             errores.append(f"indice: {i} tiene fecha inválida")

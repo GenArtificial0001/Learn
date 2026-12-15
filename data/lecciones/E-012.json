@@ -1,0 +1,318 @@
+{
+  "id": "E-012",
+  "titulo": "Memoria en aplicaciones y agentes",
+  "subtitulo": "El modelo no recuerda nada entre pedidos: la memoria la arma tu aplicación. Corto plazo para la conversación, largo plazo para lo que sirve después, y mucho cuidado con qué se guarda.",
+  "modulo": "M3 · Prompt y context engineering",
+  "minutos": 14,
+  "nivel": "intermedio",
+  "objetivos": [
+    "Explicar por qué la **memoria** de una app con LLM la construye tu código y no el modelo.",
+    "Implementar **memoria de corto plazo** con ventana deslizante y resumen.",
+    "Elegir entre hechos guardados, **base vectorial** y archivos de notas para la **memoria de largo plazo**.",
+    "Usar **checkpoints de estado** por hilo, como los de LangGraph.",
+    "Decidir **qué guardar y qué no**, cuidando la privacidad."
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "El modelo no se acuerda de vos",
+      "md": "Cada pedido a la API empieza de cero (E-006). Si el asistente \"se acuerda\" de lo que dijiste hace tres mensajes es porque **tu aplicación volvió a mandar** esos mensajes. La memoria es, entonces, una decisión de diseño: qué guardás, dónde y qué volvés a meter en la ventana de contexto (E-010).\n\nHay dos horizontes:\n\n- **Memoria de corto plazo**: lo que pasa dentro de una conversación o hilo. Es el historial y el estado de la tarea.\n- **Memoria de largo plazo**: lo que sirve entre conversaciones. Preferencias, hechos del usuario, lo que el agente aprendió de tareas anteriores."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Dónde vive cada memoria",
+      "mermaid": "flowchart LR\n  U[\"Mensaje del usuario\"] --> A[\"Tu aplicación\"]\n  CP[\"Corto plazo: historial reciente y resumen del hilo\"] --> A\n  LP[\"Largo plazo: hechos, base vectorial, archivos de notas\"] -->|recuperar lo relevante| A\n  A --> V[\"Ventana de contexto\"]\n  V --> M[\"Modelo\"]\n  M --> R[\"Respuesta\"]\n  R --> CH[\"Checkpoint del hilo\"]\n  R -->|extraer hechos útiles| LP\n  CH --> CP",
+      "pie": "El corto plazo se guarda por hilo en cada vuelta. El largo plazo se alimenta con hechos elegidos y se consulta solo cuando hace falta."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Tipos de memoria y cuándo usarlos",
+      "columnas": [
+        "Tipo",
+        "Horizonte",
+        "Qué guarda",
+        "Cuidado"
+      ],
+      "filas": [
+        [
+          "Historial completo",
+          "Corto",
+          "Todos los mensajes del hilo",
+          "Crece sin parar: costo y context rot"
+        ],
+        [
+          "Ventana deslizante",
+          "Corto",
+          "Los últimos N mensajes",
+          "Se olvida de lo viejo de golpe"
+        ],
+        [
+          "Resumen del historial",
+          "Corto",
+          "Un texto que condensa lo anterior",
+          "El resumen puede perder detalles"
+        ],
+        [
+          "Hechos guardados",
+          "Largo",
+          "Preferencias y datos clave por usuario",
+          "Privacidad y datos desactualizados"
+        ],
+        [
+          "Base vectorial",
+          "Largo",
+          "Recuerdos que se buscan por significado",
+          "Puede traer recuerdos irrelevantes"
+        ],
+        [
+          "Archivos de notas",
+          "Largo",
+          "Notas que el agente lee y edita",
+          "Validar rutas y tamaño de los archivos"
+        ]
+      ],
+      "pie": "Se combinan: lo habitual es ventana más resumen para el corto plazo y algún almacén para el largo plazo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Corto plazo: recortar, borrar o resumir",
+      "md": "La documentación de LangGraph propone tres formas de manejar conversaciones largas:\n\n- **Recortar**: mandarle al modelo solo los mensajes recientes, sin borrarlos del estado guardado. Es la **ventana deslizante**.\n- **Borrar**: sacar mensajes del estado. La guía avisa que el historial que queda tiene que seguir siendo válido.\n- **Resumir**: que un modelo condense lo anterior en un resumen que se guarda aparte. Resuelve el problema de las otras dos: perder información al cortar.\n\nUn detalle que rompe muchas apps: si usás herramientas (E-007), cada pedido de herramienta tiene que ir seguido de su resultado. Anthropic exige que el resultado venga inmediatamente después del pedido. Si tu ventana corta justo en el medio de ese par, la API rechaza el historial: cortá siempre entre turnos completos."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Ventana deslizante con resumen simulado",
+      "lenguaje": "python",
+      "codigo": "VENTANA = 4          # cuántos mensajes recientes se mandan tal cual\nTOKENS_POR_MENSAJE = 150   # supuesto para el ejemplo\n\ndef resumir(resumen_previo, mensajes_viejos):\n    \"\"\"Simula el resumen que haría un modelo: guarda solo hechos útiles.\"\"\"\n    hechos = [m[\"texto\"] for m in mensajes_viejos if m.get(\"hecho\")]\n    partes = ([resumen_previo] if resumen_previo else []) + hechos\n    return \" | \".join(partes)\n\nclass Conversacion:\n    def __init__(self):\n        self.mensajes, self.resumen = [], \"\"\n\n    def agregar(self, rol, texto, hecho=False):\n        self.mensajes.append({\"rol\": rol, \"texto\": texto, \"hecho\": hecho})\n        if len(self.mensajes) > VENTANA:\n            viejos = self.mensajes[:-VENTANA]\n            self.resumen = resumir(self.resumen, viejos)\n            self.mensajes = self.mensajes[-VENTANA:]\n\n    def contexto(self):\n        partes = [f\"[resumen] {self.resumen}\"] if self.resumen else []\n        return partes + [f\"[{m['rol']}] {m['texto']}\" for m in self.mensajes]\n\nc = Conversacion()\nc.agregar(\"usuario\", \"Hola, tengo un auto modelo 2022.\", hecho=True)\nc.agregar(\"asistente\", \"Perfecto, ¿en qué te ayudo?\")\nc.agregar(\"usuario\", \"Prefiero turnos a la mañana.\", hecho=True)\nc.agregar(\"asistente\", \"Anotado.\")\nc.agregar(\"usuario\", \"¿Cuánto sale el service de los 20.000 km?\")\nc.agregar(\"asistente\", \"Depende de la versión, te paso el detalle.\")\nc.agregar(\"usuario\", \"Dale, y reservame un turno.\")\nprint(\"\\n\".join(c.contexto()))\n\n# Tokens enviados por turno: historial completo vs ventana con resumen\nfor turno in (5, 10, 20, 40):\n    completo = turno * 2 * TOKENS_POR_MENSAJE\n    con_ventana = VENTANA * TOKENS_POR_MENSAJE + 100  # 100 tokens de resumen (supuesto)\n    print(f\"turno {turno:>2}: completo {completo:>6} tokens | ventana + resumen {con_ventana} tokens\")\n",
+      "pie": "Corre sin internet. El resumen está simulado: en una app real lo escribe un modelo (conviene uno chico, E-008) con instrucciones de conservar hechos, decisiones y pendientes.",
+      "salida": "[resumen] Hola, tengo un auto modelo 2022. | Prefiero turnos a la mañana.\n[asistente] Anotado.\n[usuario] ¿Cuánto sale el service de los 20.000 km?\n[asistente] Depende de la versión, te paso el detalle.\n[usuario] Dale, y reservame un turno.\nturno  5: completo   1500 tokens | ventana + resumen 700 tokens\nturno 10: completo   3000 tokens | ventana + resumen 700 tokens\nturno 20: completo   6000 tokens | ventana + resumen 700 tokens\nturno 40: completo  12000 tokens | ventana + resumen 700 tokens"
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Tokens de historial que se mandan en cada turno",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "5",
+            "10",
+            "15",
+            "20",
+            "25",
+            "30",
+            "35",
+            "40"
+          ],
+          "datasets": [
+            {
+              "label": "Historial completo",
+              "data": [
+                1500,
+                3000,
+                4500,
+                6000,
+                7500,
+                9000,
+                10500,
+                12000
+              ]
+            },
+            {
+              "label": "Ventana de 4 mensajes más resumen",
+              "data": [
+                700,
+                700,
+                700,
+                700,
+                700,
+                700,
+                700,
+                700
+              ]
+            }
+          ]
+        },
+        "options": {
+          "plugins": {
+            "legend": {
+              "position": "bottom"
+            }
+          },
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Turno de la conversación"
+              }
+            },
+            "y": {
+              "beginAtZero": true,
+              "title": {
+                "display": true,
+                "text": "Tokens de historial por pedido"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Datos calculados con el código de arriba: 150 tokens por mensaje, dos mensajes por turno y un resumen de 100 tokens (supuestos). En la realidad el resumen también crece un poco con el tiempo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Largo plazo: hechos, búsqueda y notas",
+      "md": "- **Hechos por usuario**: un almacén clave y valor separado por usuario. LangGraph lo llama *store* y organiza los recuerdos en espacios con nombre, por ejemplo el identificador del usuario más \"memorias\".\n- **Base vectorial**: guardás recuerdos como texto con su embedding y buscás los parecidos a la pregunta actual (E-013 y E-014). El store de LangGraph puede hacer esa búsqueda semántica si le configurás embeddings.\n- **Archivos de notas**: Anthropic ofrece una herramienta de memoria en la que el modelo pide ver, crear, editar, renombrar o borrar archivos dentro de una carpeta de memorias, y **tu aplicación ejecuta** esas operaciones donde quieras: disco, base de datos. La documentación sugiere combinarla con la compactación: el resumen achica la conversación y la memoria conserva lo que no se puede perder.\n\nEn los tres casos, lo recuperado entra a la ventana como cualquier otro contexto: traé poco y relevante."
+    },
+    {
+      "tipo": "analogia",
+      "titulo": "El almacenero del barrio",
+      "md": "El almacenero se acuerda de lo que le pediste hace un minuto mientras te arma la bolsa (**corto plazo**). Sabe desde hace años que llevás pan negro y que pagás con transferencia (**largo plazo**). Tiene la libreta de fiados donde anota lo importante para no depender de su cabeza (**archivo de notas**).\n\nY un buen almacenero no anota en la libreta que te vio salir de la farmacia: hay cosas que no se guardan aunque las sepa."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Checkpoints de estado por hilo",
+      "md": "En un agente, la memoria de corto plazo no es solo el chat: es **todo el estado** de la tarea. LangGraph lo guarda con un **checkpointer**: en cada paso del grafo guarda una foto del estado, agrupada por un identificador de hilo (`thread_id`).\n\nCon eso ganás continuidad de la conversación, pausas para que una persona apruebe un paso, volver a un punto anterior y recuperarte si el proceso se cae. La documentación lista varias implementaciones: en memoria (se pierde al reiniciar), SQLite para desarrollo y PostgreSQL para producción. Los grafos de estado los ves a fondo en E-020."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Un hilo con memoria en LangGraph",
+      "lenguaje": "python",
+      "codigo": "from langgraph.checkpoint.memory import InMemorySaver\nfrom langgraph.graph import StateGraph, MessagesState, START\n\n\ndef responder(state: MessagesState):\n    # Acá iría la llamada al modelo. Para ver la memoria, contamos los mensajes del hilo.\n    n = len(state[\"messages\"])\n    return {\"messages\": [{\"role\": \"assistant\", \"content\": f\"Mensajes en este hilo: {n}\"}]}\n\n\nbuilder = StateGraph(MessagesState)\nbuilder.add_node(\"responder\", responder)\nbuilder.add_edge(START, \"responder\")\ngraph = builder.compile(checkpointer=InMemorySaver())\n\nhilo = {\"configurable\": {\"thread_id\": \"cliente-42\"}}\ngraph.invoke({\"messages\": [{\"role\": \"user\", \"content\": \"Hola, prefiero turnos a la mañana.\"}]}, hilo)\nr = graph.invoke({\"messages\": [{\"role\": \"user\", \"content\": \"¿Te acordás de mi preferencia?\"}]}, hilo)\nprint(r[\"messages\"][-1].content)\n\notro = {\"configurable\": {\"thread_id\": \"cliente-77\"}}\nr = graph.invoke({\"messages\": [{\"role\": \"user\", \"content\": \"Hola\"}]}, otro)\nprint(r[\"messages\"][-1].content)\n",
+      "pie": "Escrito según la documentación de persistencia y memoria de LangGraph. Lo probamos con LangGraph 1.3.3: imprime \"Mensajes en este hilo: 3\" y \"Mensajes en este hilo: 1\", porque cada thread_id tiene su propia memoria. Necesita el paquete langgraph; no llama a ningún modelo."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Antes de guardar un recuerdo",
+      "mermaid": "flowchart TD\n  H[\"Dato candidato a recordar\"] --> S{\"¿Es una clave, un número de tarjeta o un documento?\"}\n  S -->|sí| N[\"No se guarda nunca\"]\n  S -->|no| D{\"¿Es salud, dinero u otro dato sensible?\"}\n  D -->|sí| C{\"¿El usuario pidió guardarlo?\"}\n  C -->|no| N\n  C -->|sí| G[\"Guardar con fecha y origen\"]\n  D -->|no| U{\"¿Sirve en próximas conversaciones?\"}\n  U -->|sí| G\n  U -->|no| X[\"Descartar\"]",
+      "pie": "Todo recuerdo guardado tiene que poder verse y borrarse, y conviene que venza si no se usa."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Privacidad y seguridad de la memoria",
+      "md": "La memoria convierte una charla pasajera en un **registro de datos personales**. Reglas prácticas:\n\n- **Guardá lo mínimo** y separado por usuario. Nunca mezcles recuerdos de dos clientes.\n- **Nada de credenciales** ni números de documento o de tarjeta. Lo sensible, solo si el usuario lo pide.\n- **Que se pueda ver y borrar**. Anthropic sugiere además borrar periódicamente los archivos de memoria que no se usan hace tiempo y filtrar datos sensibles antes de escribirlos.\n- **Validá las rutas**: con archivos de notas, la documentación de Anthropic advierte que una ruta maliciosa puede salirse de la carpeta de memorias. Hay que validar cada ruta en cada operación.\n- **La memoria también se ataca**: una instrucción maliciosa que queda guardada vuelve en cada conversación. Lo vemos en E-034."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Manos a la obra: memoria de dos niveles",
+      "pasos": [
+        "Al código de la ventana deslizante agregale un diccionario de hechos por usuario, separado por un identificador.",
+        "Hacé que los mensajes marcados como hecho se guarden ahí, con la fecha, en lugar de solo en el resumen.",
+        "Agregá una regla que rechace guardar cualquier texto que parezca un número de tarjeta o una contraseña.",
+        "Simulá una segunda conversación del mismo usuario que arranque con sus hechos guardados en el contexto."
+      ],
+      "listo": "Tu asistente recuerda preferencias entre conversaciones del mismo usuario, no mezcla usuarios y se niega a guardar datos prohibidos."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "La **memoria** de una app con LLM es contexto que tu código guarda y vuelve a traer. Para el **corto plazo**, ventana deslizante más resumen y checkpoints por hilo. Para el **largo plazo**, hechos por usuario, base vectorial o archivos de notas, recuperando poco y relevante. Y antes de guardar algo, preguntate si **debería** guardarse."
+    }
+  ],
+  "resumen": [
+    "El modelo no recuerda entre pedidos: la **memoria** la arma tu aplicación.",
+    "La **memoria de corto plazo** se maneja recortando con **ventana deslizante**, borrando o resumiendo.",
+    "Al recortar, nunca separes un pedido de herramienta de su resultado.",
+    "La **memoria de largo plazo** usa hechos por usuario, **base vectorial** o archivos de notas.",
+    "Un **checkpointer** guarda el estado por hilo y permite pausar, retomar y volver atrás.",
+    "Guardá lo mínimo, nunca credenciales, y que el usuario pueda ver y borrar sus **datos personales**."
+  ],
+  "glosario": [
+    {
+      "es": "memoria de corto plazo",
+      "en": "short-term memory",
+      "def": "Lo que el sistema recuerda dentro de una conversación o hilo."
+    },
+    {
+      "es": "memoria de largo plazo",
+      "en": "long-term memory",
+      "def": "Información guardada para usar en conversaciones futuras."
+    },
+    {
+      "es": "ventana deslizante",
+      "en": "sliding window",
+      "def": "Mandar al modelo solo los últimos mensajes de la conversación."
+    },
+    {
+      "es": "ventana de contexto",
+      "en": "context window",
+      "def": "Todo el texto que el modelo puede tener en cuenta en un pedido; ahí entra la memoria que recuperás."
+    },
+    {
+      "es": "base de datos vectorial",
+      "en": "vector database",
+      "def": "Base que guarda embeddings y busca por similitud de significado."
+    },
+    {
+      "es": "datos personales",
+      "en": "personal data",
+      "def": "Información que identifica o describe a una persona y exige cuidado al guardarla."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "¿Por qué un asistente \"se acuerda\" de lo que dijiste hace tres mensajes?",
+      "opciones": [
+        "Porque el modelo se reentrena con cada mensaje",
+        "Porque la aplicación vuelve a mandar esos mensajes en el contexto",
+        "Porque la API guarda todo automáticamente para siempre",
+        "Porque la temperatura es baja"
+      ],
+      "correcta": 1,
+      "explicacion": "Cada pedido empieza de cero. La **memoria de corto plazo** es el historial que tu app vuelve a meter en la ventana."
+    },
+    {
+      "pregunta": "Tu ventana deslizante cortó el historial justo entre un pedido de herramienta y su resultado. ¿Qué pasa?",
+      "opciones": [
+        "Nada, el modelo lo adivina",
+        "Se duplica el resultado",
+        "El historial queda inválido y la API puede rechazarlo",
+        "La caché se vuelve gratis"
+      ],
+      "correcta": 2,
+      "explicacion": "Anthropic exige que cada resultado venga inmediatamente después de su pedido. Cortá siempre **entre turnos completos**."
+    },
+    {
+      "pregunta": "¿Qué guarda un checkpointer de LangGraph?",
+      "opciones": [
+        "El estado del grafo en cada paso, agrupado por thread_id",
+        "Los pesos del modelo",
+        "Solo el último mensaje del usuario",
+        "Las claves de API"
+      ],
+      "correcta": 0,
+      "explicacion": "El **checkpointer** guarda el estado por hilo. Eso permite continuar la conversación, pausar para aprobación humana y recuperarse de fallas."
+    },
+    {
+      "pregunta": "Un usuario menciona de pasada su diagnóstico médico. ¿Qué hace tu memoria de largo plazo?",
+      "opciones": [
+        "Lo guarda siempre, por las dudas",
+        "Lo comparte con los otros usuarios",
+        "Lo guarda sin fecha para que no venza",
+        "No lo guarda, salvo que el usuario pida que lo recuerde"
+      ],
+      "correcta": 3,
+      "explicacion": "Los datos sensibles se guardan **solo si el usuario lo pide**, con posibilidad de verlos y borrarlos."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "LangGraph: Persistence (documentación)",
+      "url": "https://docs.langchain.com/oss/python/langgraph/persistence"
+    },
+    {
+      "nombre": "LangGraph: Add memory (documentación)",
+      "url": "https://docs.langchain.com/oss/python/langgraph/add-memory"
+    },
+    {
+      "nombre": "Anthropic: Memory tool",
+      "url": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/memory-tool"
+    },
+    {
+      "nombre": "Anthropic: Handle tool calls (orden de pedidos y resultados)",
+      "url": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls"
+    },
+    {
+      "nombre": "Anthropic: Effective context engineering for AI agents",
+      "url": "https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents"
+    }
+  ],
+  "verificado": "2026-12-15"
+}

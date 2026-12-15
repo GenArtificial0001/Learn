@@ -118,6 +118,9 @@
     resaltado = el && document.body.contains(el) ? el : null;
     if (!resaltado) return;
     resaltado.classList.add("leyendo");
+    // si lo que se lee está dentro de una sesión animada que todavía no terminó, se completa para que se vea
+    const ses = resaltado.closest && resaltado.closest(".ss-ventana");
+    if (ses && window.LearnSesion && (ses.classList.contains("andando") || ses.classList.contains("esperando"))) { ses.classList.remove("esperando"); LearnSesion.completar(ses); }
     if (document.visibilityState === "hidden") return;
     const r = resaltado.getBoundingClientRect ? resaltado.getBoundingClientRect() : null;
     const alto = window.innerHeight || 800;

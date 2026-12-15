@@ -1,0 +1,308 @@
+{
+  "id": "E-020",
+  "titulo": "LangGraph: agentes como grafos de estado",
+  "subtitulo": "Describís tu agente como nodos que leen y escriben un estado compartido, unidos por aristas que pueden decidir el camino; el resto (guardar, pausar, retomar) lo pone el framework.",
+  "modulo": "M5 · Agentes y orquestación",
+  "minutos": 14,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Modelar un agente con **estado**, **nodos**, **aristas** y **aristas condicionales**, incluidos los ciclos.",
+    "Explicar qué guarda un **checkpointer** y para qué sirve el identificador de hilo.",
+    "Pausar un grafo con **interrupt** para pedir aprobación humana y retomarlo con **Command**.",
+    "Elegir el modo de **streaming** adecuado y poner un límite de pasos."
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Por qué un grafo",
+      "md": "En E-018 viste que un agente es un bucle: el modelo decide, usa una herramienta, mira el resultado y vuelve a decidir. Escrito con un while funciona, pero en producción aparecen preguntas incómodas. ¿Qué pasa si el proceso se cae en el paso siete? ¿Cómo pausás para que una persona apruebe? ¿Cómo mostrás el avance en vivo?\n\n**LangGraph**, de LangChain Inc., se define como un framework de orquestación de bajo nivel y un entorno de ejecución para agentes **con estado** y de **larga duración**. Es de código abierto (licencia MIT), tiene versión en JavaScript y se puede usar sin LangChain. Su idea: describir el agente como un **grafo** (E-003 te presentó el stack; acá entramos al detalle)."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Las piezas de un grafo de LangGraph",
+      "columnas": [
+        "Pieza",
+        "Qué es",
+        "En código"
+      ],
+      "filas": [
+        [
+          "Estado",
+          "Un diccionario compartido que todos los nodos leen; suele definirse con TypedDict",
+          "class Estado(TypedDict)"
+        ],
+        [
+          "Reductor",
+          "Regla para combinar una actualización con el valor anterior; sin reductor, el valor se pisa",
+          "Annotated[list[str], operator.add]"
+        ],
+        [
+          "Nodo",
+          "Una función que recibe el estado y devuelve solo lo que cambia",
+          "add_node(\"redactar\", redactar)"
+        ],
+        [
+          "Arista",
+          "Paso fijo de un nodo al siguiente",
+          "add_edge(\"redactar\", \"revisar\")"
+        ],
+        [
+          "Arista condicional",
+          "Una función que mira el estado y devuelve el nombre del próximo nodo",
+          "add_conditional_edges(origen, funcion, mapa)"
+        ],
+        [
+          "START y END",
+          "Nodos especiales de entrada y de salida",
+          "from langgraph.graph import START, END"
+        ]
+      ],
+      "pie": "Según la documentación de la Graph API de LangGraph (docs.langchain.com). Antes de ejecutar hay que compilar el grafo con compile()."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Un agente que redacta, pide aprobación y reintenta",
+      "mermaid": "stateDiagram-v2\n  [*] --> redactar\n  redactar --> revisar\n  revisar --> enviar: aprobado\n  revisar --> redactar: rechazado y menos de 3 intentos\n  revisar --> [*]: rechazado 3 veces\n  enviar --> [*]",
+      "pie": "El ciclo redactar, revisar, redactar es lo que hace agente a este grafo. La arista condicional que sale de revisar decide el camino según el estado."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Cómo avanza: superpasos y límite de pasos",
+      "md": "LangGraph ejecuta en **superpasos** (*super-steps*): los nodos que corren en paralelo comparten uno, y los que corren en secuencia usan superpasos distintos. La ejecución termina cuando no queda ningún nodo activo.\n\nComo un grafo con ciclos puede girar sin fin, hay un **límite de recursión**. Según la documentación, desde la versión 1.1.4 el valor por defecto es 10.007 superpasos, un número muy alto. Si lo supera, LangGraph lanza **GraphRecursionError**. Te conviene fijar uno chico y propio con la clave recursion_limit en la configuración, como en el código de abajo: es tu primera defensa contra un agente que se queda dando vueltas (E-023)."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Un motor de grafo en miniatura",
+      "lenguaje": "python",
+      "codigo": "# Un motor de grafo de estado en miniatura (Python puro), para ver qué hace LangGraph por dentro\nimport copy\n\ndef sumar_listas(viejo, nuevo):            # reductor: en vez de pisar, acumula\n    return viejo + nuevo\n\nREDUCTORES = {\"pasos\": sumar_listas}\n\ndef aplicar(estado, cambios):\n    nuevo = dict(estado)\n    for clave, valor in cambios.items():\n        f = REDUCTORES.get(clave)\n        nuevo[clave] = f(estado.get(clave, []), valor) if f else valor\n    return nuevo\n\n# Nodos: reciben el estado y devuelven solo lo que cambia\ndef buscar(e):\n    return {\"datos\": e.get(\"datos\", 0) + 1, \"pasos\": [\"buscar\"]}\n\ndef responder(e):\n    return {\"respuesta\": f\"listo con {e['datos']} búsquedas\", \"pasos\": [\"responder\"]}\n\nNODOS = {\"buscar\": buscar, \"responder\": responder}\n\n# Arista condicional: una función elige el próximo nodo\ndef despues_de_buscar(e):\n    return \"responder\" if e[\"datos\"] >= 3 else \"buscar\"\n\nARISTAS = {\"buscar\": despues_de_buscar, \"responder\": lambda e: \"FIN\"}\n\ndef correr(estado, nodo, checkpoints, max_pasos=10, fallar_en=None):\n    for paso in range(max_pasos):\n        if nodo == \"FIN\":\n            return estado\n        if paso == fallar_en:\n            raise RuntimeError(f\"se cayó el proceso antes de '{nodo}'\")\n        estado = aplicar(estado, NODOS[nodo](estado))\n        nodo = ARISTAS[nodo](estado)\n        checkpoints.append((copy.deepcopy(estado), nodo))   # foto después de cada paso\n    raise RuntimeError(\"se alcanzó el límite de pasos\")\n\ncheckpoints = []\ntry:\n    correr({\"pasos\": []}, \"buscar\", checkpoints, fallar_en=2)\nexcept RuntimeError as error:\n    print(\"error:\", error)\n\nestado, proximo = checkpoints[-1]                 # retomar desde la última foto\nprint(\"retomo en\", proximo, \"con\", estado)\nfinal = correr(estado, proximo, checkpoints)\nprint(\"final:\", final[\"respuesta\"], \"| pasos:\", final[\"pasos\"])\nprint(\"checkpoints guardados:\", len(checkpoints))\n",
+      "pie": "Python puro, sin LangGraph: sirve para ver la mecánica de estado, reductor, arista condicional, checkpoint y reanudación. El proceso se cae a propósito y se retoma desde la última foto sin repetir las búsquedas hechas.",
+      "salida": "error: se cayó el proceso antes de 'buscar'\nretomo en buscar con {'pasos': ['buscar', 'buscar'], 'datos': 2}\nfinal: listo con 3 búsquedas | pasos: ['buscar', 'buscar', 'buscar', 'responder']\ncheckpoints guardados: 4"
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Checkpoints: memoria y tolerancia a fallas",
+      "md": "Si compilás el grafo con un **checkpointer**, LangGraph guarda el estado del hilo como **puntos de control** (*checkpoints*). Cada ejecución lleva un **thread_id** en la configuración, que identifica la conversación o el trámite.\n\nEso habilita cuatro cosas: seguir una conversación, retomar después de una falla, volver a un estado anterior para depurar (*time travel*) y pausar para una persona. Para desarrollo alcanza **InMemorySaver**, que guarda en memoria y pierde todo al reiniciar. En producción la documentación recomienda uno persistente, como **PostgresSaver**. Para memoria que cruza hilos distintos se usan *stores*, otra pieza."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Pasos a repetir si el proceso se cae (corrida de 10 pasos)",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "Falla en el paso 1",
+            "Falla en el paso 2",
+            "Falla en el paso 3",
+            "Falla en el paso 4",
+            "Falla en el paso 5",
+            "Falla en el paso 6",
+            "Falla en el paso 7",
+            "Falla en el paso 8",
+            "Falla en el paso 9",
+            "Falla en el paso 10"
+          ],
+          "datasets": [
+            {
+              "label": "Sin checkpoints: se repite todo",
+              "data": [
+                1,
+                2,
+                3,
+                4,
+                5,
+                6,
+                7,
+                8,
+                9,
+                10
+              ]
+            },
+            {
+              "label": "Con checkpoint por paso: solo el que falló",
+              "data": [
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1
+              ]
+            }
+          ]
+        },
+        "options": {
+          "plugins": {
+            "legend": {
+              "position": "bottom"
+            }
+          },
+          "scales": {
+            "y": {
+              "beginAtZero": true,
+              "title": {
+                "display": true,
+                "text": "Pasos a volver a correr"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Datos calculados: si el proceso se cae en el paso k, sin checkpoints hay que correr de nuevo los k pasos; con una foto después de cada paso, solo el paso k. En un agente, cada paso puede ser una llamada al modelo que cuesta tokens."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Human-in-the-loop con interrupt",
+      "md": "La función **interrupt** pausa el grafo dentro de un nodo y devuelve un valor a quien lo llamó (lo vas a ver en la clave __interrupt__ del resultado). Para seguir, invocás de nuevo con el mismo thread_id y **Command(resume=...)**: ese valor es lo que interrupt devuelve dentro del nodo.\n\nTres reglas de la documentación que conviene tener presentes:\n\n- Hace falta un **checkpointer**: sin él no hay dónde guardar la pausa.\n- Al retomar, el nodo **se ejecuta otra vez desde el principio**, no desde la línea de interrupt. Todo lo que esté antes se repite, así que tiene que ser **idempotente** (hacerlo dos veces da lo mismo que una).\n- No envuelvas interrupt en un try/except genérico: atraparías la señal de pausa."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "El agente del diagrama en LangGraph",
+      "lenguaje": "python",
+      "codigo": "import operator\nfrom typing import Annotated, TypedDict\n\nfrom langgraph.checkpoint.memory import InMemorySaver\nfrom langgraph.graph import END, START, StateGraph\nfrom langgraph.types import Command, interrupt\n\n\nclass Estado(TypedDict):\n    pedido: str\n    borrador: str\n    intentos: int\n    aprobado: bool\n    pasos: Annotated[list[str], operator.add]   # reductor: acumula en vez de pisar\n\n\ndef redactar(estado: Estado) -> dict:\n    n = estado.get(\"intentos\", 0) + 1\n    texto = f\"Respuesta v{n} para: {estado['pedido']}\"   # acá iría la llamada al LLM\n    return {\"borrador\": texto, \"intentos\": n, \"pasos\": [f\"redactar v{n}\"]}\n\n\ndef revisar(estado: Estado) -> dict:\n    # Pausa el grafo y espera la decisión de una persona\n    decision = interrupt({\"borrador\": estado[\"borrador\"], \"pregunta\": \"¿Lo envío?\"})\n    return {\"aprobado\": decision == \"si\", \"pasos\": [f\"revisión humana: {decision}\"]}\n\n\ndef enviar(estado: Estado) -> dict:\n    return {\"pasos\": [\"enviado\"]}           # acá iría la acción real, después de aprobar\n\n\ndef despues_de_revisar(estado: Estado) -> str:\n    if estado[\"aprobado\"]:\n        return \"enviar\"\n    return END if estado[\"intentos\"] >= 3 else \"redactar\"\n\n\nconstructor = StateGraph(Estado)\nconstructor.add_node(\"redactar\", redactar)\nconstructor.add_node(\"revisar\", revisar)\nconstructor.add_node(\"enviar\", enviar)\nconstructor.add_edge(START, \"redactar\")\nconstructor.add_edge(\"redactar\", \"revisar\")\nconstructor.add_conditional_edges(\n    \"revisar\", despues_de_revisar,\n    {\"enviar\": \"enviar\", \"redactar\": \"redactar\", END: END},\n)\nconstructor.add_edge(\"enviar\", END)\ngrafo = constructor.compile(checkpointer=InMemorySaver())\n\nconfig = {\"configurable\": {\"thread_id\": \"reclamo-42\"}, \"recursion_limit\": 20}\nr = grafo.invoke({\"pedido\": \"Reprogramar el service\", \"intentos\": 0, \"pasos\": []}, config)\nprint(r[\"__interrupt__\"][0].value)           # el grafo quedó en pausa\nr = grafo.invoke(Command(resume=\"no\"), config)   # la persona pide otra versión\nr = grafo.invoke(Command(resume=\"si\"), config)   # aprueba la segunda\nprint(r[\"pasos\"])\n",
+      "pie": "No se ejecuta en esta web: necesita pip install -U langgraph. Escrito según la documentación oficial actual de LangGraph (Graph API, interrupts y persistencia). Las llamadas al modelo están reemplazadas por texto fijo. La acción real (enviar) queda en un nodo aparte, después de la aprobación."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Streaming: ver el avance en vivo",
+      "md": "Con **stream** en lugar de invoke recibís eventos mientras el grafo corre. Los modos más usados son **values** (el estado completo después de cada paso), **updates** (solo lo que cambió cada nodo), **messages** (los tokens del modelo a medida que salen) y **custom** (datos propios que emite un nodo). Desde la versión 1.1, pasando version=\"v2\", cada evento llega con la misma forma: un tipo, un espacio de nombres y los datos. Para una interfaz de chat, messages; para un panel de progreso, updates."
+    },
+    {
+      "tipo": "analogia",
+      "titulo": "La planilla de la obra",
+      "md": "Pensá en una obra en construcción con una **planilla** en la obra que todos leen y completan: es el **estado**. Cada oficio (albañil, electricista, plomero) es un **nodo**: mira la planilla, hace lo suyo y anota solo lo que cambió. El **capataz** decide quién entra después según lo que dice la planilla: es la **arista condicional**. Al final del día se saca una foto de la planilla (**checkpoint**): si llueve una semana, se retoma desde la foto, no desde los cimientos. Y cuando hay que romper una pared, se frena hasta que firma el dueño (**interrupt**)."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Manos a la obra: extender el grafo",
+      "pasos": [
+        "Corré el motor en miniatura y cambiá fallar_en a 0 y a 1: mirá desde dónde retoma.",
+        "En el código de LangGraph, agregá un nodo verificar entre redactar y revisar que rechace borradores de más de 200 caracteres sin molestar a la persona.",
+        "Agregá al estado una lista de motivos de rechazo con un reductor que acumule.",
+        "Cambiá recursion_limit a 5 y pensá en qué recorrido se dispararía GraphRecursionError.",
+        "Escribí qué checkpointer usarías en producción y dónde guardarías el thread_id."
+      ],
+      "listo": "Tu grafo tiene un nodo nuevo con su arista condicional, el estado acumula motivos y sabés qué pasa con un límite de pasos chico."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "LangGraph modela un agente como un **grafo de estado**: nodos que devuelven cambios, reductores que los combinan y aristas condicionales que eligen el camino, con ciclos permitidos. Con un **checkpointer** ganás reanudación, memoria del hilo y pausas con **interrupt** para aprobación humana, pero lo que se repite al retomar tiene que ser idempotente."
+    }
+  ],
+  "resumen": [
+    "**LangGraph** es un framework de bajo nivel, de código abierto, para agentes con estado y de larga duración.",
+    "Un grafo tiene **estado**, **nodos**, **aristas** y **aristas condicionales**; los **reductores** definen cómo se combinan las actualizaciones.",
+    "El **checkpointer** guarda el estado por **thread_id** y permite retomar, depurar y pausar.",
+    "**interrupt** pausa para una persona y **Command(resume=...)** retoma; el nodo se re-ejecuta desde el principio.",
+    "Fijá un **recursion_limit** propio y usá **stream** para mostrar el avance."
+  ],
+  "glosario": [
+    {
+      "es": "LangGraph",
+      "en": "LangGraph",
+      "def": "Framework de código abierto para armar agentes con estado como grafos de nodos y aristas."
+    },
+    {
+      "es": "grafo",
+      "en": "graph",
+      "def": "Conjunto de nodos unidos por aristas; en LangGraph, los nodos son pasos del agente."
+    },
+    {
+      "es": "arista condicional",
+      "en": "conditional edge",
+      "def": "Conexión cuyo destino lo decide una función según el estado."
+    },
+    {
+      "es": "punto de control",
+      "en": "checkpoint",
+      "def": "Foto guardada del estado de un hilo que permite retomar o volver atrás."
+    },
+    {
+      "es": "reductor",
+      "en": "reducer",
+      "def": "Regla que combina la actualización de una clave del estado con su valor anterior."
+    },
+    {
+      "es": "bucle del agente",
+      "en": "agent loop",
+      "def": "Ciclo de decidir, actuar con una herramienta y observar el resultado."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Un nodo devuelve {\"pasos\": [\"buscar\"]} y la clave pasos está anotada con operator.add. ¿Qué pasa con el estado?",
+      "opciones": [
+        "Se pisa la lista anterior",
+        "Se agrega \"buscar\" al final de la lista",
+        "Da error porque falta el resto del estado",
+        "Se ignora la actualización"
+      ],
+      "correcta": 1,
+      "explicacion": "El **reductor** operator.add concatena listas: la actualización se suma a lo que había."
+    },
+    {
+      "pregunta": "¿Qué necesitás sí o sí para usar interrupt?",
+      "opciones": [
+        "Un modelo de OpenAI",
+        "Un nodo llamado human",
+        "Un checkpointer al compilar el grafo",
+        "LangSmith"
+      ],
+      "correcta": 2,
+      "explicacion": "La pausa se guarda como **checkpoint**: sin checkpointer no hay de dónde retomar."
+    },
+    {
+      "pregunta": "Al retomar con Command(resume=...), ¿desde dónde sigue el nodo que hizo la pausa?",
+      "opciones": [
+        "Desde el principio del nodo",
+        "Desde la línea siguiente a interrupt",
+        "Desde el nodo START",
+        "Desde el último nodo terminado del grafo anterior"
+      ],
+      "correcta": 0,
+      "explicacion": "El nodo se ejecuta **desde el principio**. Lo que está antes de interrupt se repite, por eso tiene que ser idempotente."
+    },
+    {
+      "pregunta": "Querés mostrar en una interfaz los tokens del modelo a medida que se generan. ¿Qué modo de stream usás?",
+      "opciones": [
+        "values",
+        "updates",
+        "checkpoints",
+        "messages"
+      ],
+      "correcta": 3,
+      "explicacion": "**messages** emite los tokens del modelo con sus metadatos; values y updates emiten estado."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "LangGraph, documentación: Overview",
+      "url": "https://docs.langchain.com/oss/python/langgraph/overview"
+    },
+    {
+      "nombre": "LangGraph, documentación: Graph API",
+      "url": "https://docs.langchain.com/oss/python/langgraph/graph-api"
+    },
+    {
+      "nombre": "LangGraph, documentación: Interrupts",
+      "url": "https://docs.langchain.com/oss/python/langgraph/interrupts"
+    },
+    {
+      "nombre": "LangGraph, documentación: Persistence",
+      "url": "https://docs.langchain.com/oss/python/langgraph/persistence"
+    },
+    {
+      "nombre": "LangGraph, documentación: Streaming",
+      "url": "https://docs.langchain.com/oss/python/langgraph/streaming"
+    },
+    {
+      "nombre": "Repositorio de LangGraph en GitHub (licencia MIT)",
+      "url": "https://github.com/langchain-ai/langgraph"
+    }
+  ],
+  "verificado": "2026-12-15"
+}
