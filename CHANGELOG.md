@@ -10,6 +10,14 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.19.0] - 2026-12-15
+
+### Cambiado
+- **Escuchar usa solo la voz del navegador.** La web ya no descarga audio grabado: es más liviana y rápida, y no gasta datos del celular al escuchar.
+
+### Quitado
+- El audio grabado (carpeta `audio/`, unos 380 MB) y la acción de GitHub que lo grababa en cada actualización.
+
 ## [1.18.0] - 2026-12-15
 
 ### Agregado

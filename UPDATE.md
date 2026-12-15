@@ -56,7 +56,7 @@ Todo el contenido va en **español rioplatense** (voseo), con los términos téc
 
 1. Calculá la fecha de corte: hoy menos 6 meses (por ejemplo, el 15/12/2026 el corte es el 15/06/2026).
 2. Pasá cada novedad de `noticias.json` con `fecha` anterior al corte a `noticias-archivo.json`, **sin cambiarla**, y dejá esa lista también de la más nueva a la más vieja. No borres ninguna: la web las muestra en el **Archivo** plegado al final de Novedades.
-3. Si una novedad movida tenía audio grabado, no hagas nada: la acción "Grabar audio" borra solo el que ya no se usa, y en el archivo se escuchan con la voz del navegador.
+3. No hay audio que mover: la web lee todo con la voz del navegador.
 
 El validador da error si en `noticias.json` queda alguna novedad anterior al corte (calculado con la fecha de `actualizado`).
 
@@ -215,34 +215,15 @@ Tiene que terminar en `OK: datos válidos`. Revisa que los JSON sean válidos, q
 ```bash
 git add data/ CHANGELOG.md
 git commit -m "Actualización AAAA-MM-DD HH hs: L-004, 3 novedades y 2 conceptos nuevos"
-git pull --rebase origin main   # puede haber audio nuevo que subió la acción "Grabar audio"
+git pull --rebase origin main   # por si alguien subió algo antes
 git push origin main
 ```
 
 GitHub Pages publica la rama `main` sola en un minuto o dos.
 
-## 7. Audio grabado (no hace falta hacer nada)
+## 7. Voz (no hace falta hacer nada)
 
-Cada lección y cada novedad tiene un audio `.mp3` con voz en español, para escucharlo con la pantalla bloqueada. **Lo graba solo GitHub**: la acción `.github/workflows/audio.yml` ("Grabar audio") corre cada vez que llegan cambios a `main` en `data/lecciones/` o `data/noticias.json`, graba lo nuevo o lo que cambió y lo sube a `main` en una commit propia ("Audio: grabar…"). Tarda unos minutos.
-
-- Cada corrida graba hasta 70 minutos. Si queda audio pendiente (por ejemplo, después de sumar muchas lecciones juntas), sube lo que grabó y se vuelve a lanzar sola hasta terminar.
-- **No edites a mano** `audio/` ni `audio/indice.json`.
-- Por eso, antes de cada `git push`, hacé `git pull --rebase origin main` (paso 6).
-- Las lecciones y novedades salen leídas tal cual se ven en la web: el texto lo saca `tools/audio/segmentos.js` con el mismo código de la página, así que no hay que escribir nada aparte. Los diagramas, gráficos e interactivos no se leen, solo se nombran.
-- Si se cambia el texto de una lección o novedad, el audio se vuelve a grabar solo (cada audio guarda una "huella" del texto).
-- Mientras el audio de algo nuevo no está, la web lo lee con la voz del navegador.
-
-Para grabar a mano en una computadora (opcional):
-
-```bash
-cd tools/audio && npm install && cd ../..
-pip install piper-tts==1.9.1          # y tener ffmpeg instalado
-python -m piper_tts.download_voices es_AR-daniela-high --download-dir voces
-node tools/audio/segmentos.js > /tmp/segmentos.json
-python3 tools/audio/grabar.py /tmp/segmentos.json --modelo voces/es_AR-daniela-high.onnx
-```
-
-También se puede correr la acción a mano: pestaña **Actions** del repo → "Grabar audio" → **Run workflow**.
+Desde la versión 1.19.0 la web **no usa audio grabado**: todo se escucha con la voz del navegador, para que la página sea liviana con datos del celular. **No generes ni subas audio** (`.mp3`, carpeta `audio/`) ni vuelvas a activar una acción que grabe audio. Las lecciones y novedades se leen tal cual se ven en la web, sin escribir nada aparte.
 
 ## Sección Fuentes (la rutina no la toca)
 
@@ -271,7 +252,7 @@ La página `#/carreras` muestra los 6 perfiles del AI Engineer, el stack actual,
 
 ## Reglas que no se rompen
 
-- No tocar `audio/`: lo maneja la acción "Grabar audio".
+- No generar ni subir audio grabado: la web usa solo la voz del navegador.
 - No tocar las lecciones `P-` ni `data/practica.json` (ver la sección práctica).
 - No tocar las lecciones `E-` ni `data/carreras.json` (ver la sección Carreras).
 

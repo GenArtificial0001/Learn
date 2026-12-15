@@ -282,7 +282,6 @@ def main():
         for x in a.get("lecciones", []):
             if x not in vistos:
                 errores.append(f"progreso: actualización {a.get('fecha')} menciona {x}, que no está publicada")
-    validar_audio(vistos, noticias.get("noticias", []))
 
 
 

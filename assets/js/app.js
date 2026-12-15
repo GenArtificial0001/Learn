@@ -1317,8 +1317,8 @@
         <p>Cada lección, novedad y concepto del diccionario tiene un botón <b>Escuchar</b>, gratis y sin instalar nada. Podés pausar, saltar de párrafo y cambiar la velocidad. Con <b>Escuchar las lecciones seguidas</b> pasa sola de una lección a la siguiente, ideal con auriculares.</p>
         <p>Al escuchar, la página se pone en <b>pantalla completa</b> (sin menú ni cabecera) para seguir el texto resaltado. El botón ${Ico("expandir")} entra y sale, y en ${Ico("ajustes")} podés apagarlo, cambiar la velocidad y elegir la voz. Lo que elegís queda guardado en tu navegador.</p>
         <ul>
-          <li><b>Las lecciones y novedades tienen audio grabado</b> con una voz libre en español (Piper). Ese audio <b>sigue sonando con la pantalla bloqueada</b>, con el celular en el bolsillo o con otra app abierta, y se maneja desde la pantalla bloqueada o los auriculares. El audio de lo nuevo se graba solo unos minutos después de cada actualización.</li>
-          <li>También podés elegir una <b>voz de tu dispositivo</b> en lugar de la grabada; lo que todavía no tiene audio grabado y los conceptos del diccionario se leen siempre con esa voz. <b>En iPhone y iPad esa voz se corta si se bloquea la pantalla o cambiás de app</b>; si se corta, tocá ${Ico("play")} para seguir donde quedó. En iPhone se suman voces en Ajustes › Accesibilidad › Contenido leído › Voces › Español.</li>
+          <li>Se escucha con la <b>voz de tu dispositivo</b>: no descarga audio, así la web anda liviana también con datos del celular. En ${Ico("ajustes")} elegís la voz.</li>
+          <li><b>En iPhone y iPad la voz se corta si se bloquea la pantalla o cambiás de app</b>; si se corta, tocá ${Ico("play")} para seguir donde quedó. En iPhone se suman voces en Ajustes › Accesibilidad › Contenido leído › Voces › Español.</li>
           <li>Los diagramas, gráficos e interactivos no se leen: se nombran para que sepas que están en pantalla.</li>
         </ul>
         <h3>Tu progreso</h3>

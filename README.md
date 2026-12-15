@@ -7,7 +7,7 @@ Web didáctica y **auto actualizable** para aprender Inteligencia Artificial en 
 - **Aprendé a usar**: sección práctica para usar y construir con IA sin tanta teoría. 66 lecciones en 11 rutas (Claude, ChatGPT, Gemini y AI Studio, Codex, Antigravity, Meta AI, otras herramientas, n8n y WhatsApp, APIs de IA y de vibe coding a desarrollar bien con equipos de agentes), por niveles inicial, intermedio y avanzado, con ejercicios, pedidos para copiar y fuentes oficiales.
 - **Novedades** de IA de los últimos 6 meses, explicadas, de la más nueva a la más vieja y siempre con enlace a la fuente original. Las más viejas pasan a un archivo.
 - **Diccionario de IA**: cada concepto técnico que aparece en lecciones y novedades se puede tocar y abre una ventana con su explicación y un gráfico, diagrama o interactivo, sin salir de la página.
-- **Escuchar con voz**: botón 🔊 Escuchar en cada lección, novedad y concepto del diccionario. Las lecciones y novedades tienen **audio grabado** con una voz libre en español (Piper, voz Daniela de Argentina) que sigue sonando con la pantalla bloqueada y se maneja desde la pantalla bloqueada. Tiene pausa, velocidad, salto de párrafo, un modo que lee las lecciones seguidas y pantalla completa al escuchar. Se puede elegir la voz grabada o una voz del dispositivo, y la elección queda guardada. Lo que todavía no tiene audio se lee con la voz del dispositivo.
+- **Escuchar con voz**: botón 🔊 Escuchar en cada lección, novedad y concepto del diccionario. Se escucha con la **voz del navegador**, sin descargar audio, así la web es liviana con datos del celular. Tiene pausa, velocidad, salto de párrafo, un modo que lee las lecciones seguidas y pantalla completa al escuchar. Se puede elegir la voz del dispositivo, y la elección queda guardada.
 - **Estilo oscuro**, negro con rojo neón, con íconos lineales en rojo brillante (`assets/js/iconos.js`) y diagramas de flujo con tarjetas, flechas curvas y etiquetas en píldoras (`assets/js/diagramas.js`).
 - **Menú lateral** con botón ☰ (en pantallas anchas queda fijo al costado) y **barra de avance del curso** abajo de todo, con el porcentaje de lecciones estudiadas.
 - **Fuentes**: canales de YouTube, podcasts, newsletters, repositorios y comunidades para estar al día con IA, con filtros por formato, idioma y nivel.
@@ -22,10 +22,8 @@ Es una web estática (HTML, CSS y JavaScript sin servidor), pensada para GitHub 
 ```
 index.html               la página (una sola, con rutas #/…)
 assets/css/style.css     estilos (modo claro y oscuro)
-assets/js/voz.js         escuchar: audio grabado y, de respaldo, la voz del navegador
-audio/                   audio grabado (.mp3) e índice; lo genera la acción "Grabar audio"
-tools/audio/             saca el texto de cada página y lo graba con Piper
-.github/workflows/       acción "Grabar audio"
+assets/js/voz.js         escuchar con la voz del navegador
+tools/audio/             saca el texto de cada página como se lee (se usa en las pruebas)
 assets/js/app.js         vistas: inicio, temario, lección, novedades, progreso, diccionario
 assets/js/widgets.js     interactivos de las lecciones
 data/temario.json        temario completo por bloques y módulos

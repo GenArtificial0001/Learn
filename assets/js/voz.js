@@ -1,10 +1,6 @@
 /* Learn: escuchar las lecciones y novedades en voz alta.
-   Dos formas, las dos gratis y sin servidor:
-   1. Audio grabado (audio/indice.json + archivos .mp3, los genera tools/audio/ con la voz libre Piper).
-      Es un <audio> común: sigue sonando con la pantalla bloqueada o con el navegador de fondo,
-      y se maneja desde la pantalla bloqueada (Media Session API).
-   2. Respaldo: la voz del navegador (Web Speech API) para lo que todavía no tiene audio grabado
-      y para los conceptos del diccionario. Esta se corta si se bloquea la pantalla.
+   Usa la voz del navegador (Web Speech API): gratis, sin servidor y sin descargar audio.
+   Se corta si se bloquea la pantalla. El código del audio grabado queda apagado (USAR_GRABADO = false).
    app.js arma los segmentos de cada página y llama a Voz.reproducir(...).
    Un segmento es { texto, el }: el texto que se lee y el elemento que se resalta mientras se lee. */
 (function () {
@@ -13,7 +9,9 @@
   const sintesis = window.speechSynthesis;
   const hayHabla = !!(sintesis && window.SpeechSynthesisUtterance);
   const hayAudio = typeof window.Audio === "function";
-  const soportado = hayHabla || hayAudio;
+  // Desde 1.19.0 la web usa solo la voz del navegador: no descarga audio grabado (más liviana con datos del celular).
+  const USAR_GRABADO = false;
+  const soportado = hayHabla || (USAR_GRABADO && hayAudio);
   const esIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   // vel: velocidad · voz: voz del dispositivo elegida · fuente: "grabada" (audio grabado cuando lo hay) o "dispositivo" (siempre la voz del dispositivo)
   // lectura: pantalla completa al escuchar · seguir: seguir con la próxima lección
@@ -139,7 +137,7 @@
 
   // ================= audio grabado =================
   let audioIdx = null; // { voz: {...}, items: { clave: { archivo, dur, huella, marcas[] } } }
-  const cargaAudio = (hayAudio && typeof fetch === "function"
+  const cargaAudio = (USAR_GRABADO && hayAudio && typeof fetch === "function"
     ? fetch("audio/indice.json", { cache: "no-cache" }).then((r) => (r.ok ? r.json() : null)).catch(() => null)
     : Promise.resolve(null)).then((j) => { audioIdx = j && j.items ? j : null; pintarVoces(); return audioIdx; });
   const datosAudio = (clave) => (audioIdx && clave && audioIdx.items[clave]) || null;
@@ -453,7 +451,7 @@
         <label class="rp-lectura-l"><input type="checkbox" class="rp-lectura-auto"> Pantalla completa al escuchar</label>
         <label class="rp-seguir-l"><input type="checkbox" class="rp-seguir"> Seguir con la próxima lección</label>
       </div>
-      <div class="rp-aviso small" hidden>En iPhone y iPad la voz del navegador se corta si se bloquea la pantalla o cambiás de app. Las lecciones y novedades con audio grabado siguen sonando; esta parte todavía no tiene audio grabado.</div>`;
+      <div class="rp-aviso small" hidden>En iPhone y iPad la voz del navegador se corta si se bloquea la pantalla o cambiás de app. Dejá la web abierta mientras escuchás.</div>`;
     document.body.appendChild(barra);
     barra.querySelector(".rp-play").onclick = () => (sonando ? pausar() : seguir());
     barra.querySelector(".rp-prev").onclick = () => saltar(-1);
