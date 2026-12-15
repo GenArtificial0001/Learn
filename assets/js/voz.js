@@ -421,6 +421,7 @@
           <button type="button" class="rp-btn rp-stop" aria-label="Detener y cerrar" title="Detener">✕</button>
         </div>
       </div>
+      <div class="rp-fila rp-ir-fila"><button type="button" class="rp-ir" hidden>📍 Ir al punto de audio</button></div>
       <div class="rp-fila rp-ajustes small">
         <label>Velocidad <select class="rp-vel">${[0.75, 0.9, 1, 1.15, 1.3, 1.5, 1.75, 2].map((v) => `<option value="${v}">${String(v).replace(".", ",")}×</option>`).join("")}</select></label>
         <label class="rp-voz-l">Voz <select class="rp-voz"></select></label>
@@ -433,6 +434,7 @@
     barra.querySelector(".rp-prev").onclick = () => saltar(-1);
     barra.querySelector(".rp-next").onclick = () => saltar(1);
     barra.querySelector(".rp-stop").onclick = () => detener(true);
+    barra.querySelector(".rp-ir").onclick = irAlPunto;
     const vel = barra.querySelector(".rp-vel");
     vel.value = String(cfg.vel);
     if (vel.value !== String(cfg.vel)) vel.value = "1";
@@ -486,6 +488,7 @@
     const pl = barra.querySelector(".rp-play");
     pl.textContent = sonando ? "⏸" : "▶";
     pl.setAttribute("aria-label", sonando ? "Pausar" : "Seguir");
+    barra.querySelector(".rp-ir").hidden = !(destinoAudio() || elementoActual());
     if (modo === "audio") {
       if (!aud || !cola.length) { estadoTexto(""); return; }
       const dur = isFinite(aud.duration) && aud.duration ? aud.duration : (datosAudio(cola[ci].clave) || {}).dur || 0;
@@ -498,6 +501,61 @@
     const segAct = lista.length ? lista[Math.min(i, lista.length - 1)].seg + 1 : 0;
     estadoTexto(lista.length ? `${sonando ? "Leyendo" : i >= lista.length ? "Terminado" : "En pausa"} · parte ${Math.min(segAct, segs)} de ${segs}` : "");
   }
+  // ---------- "Ir al punto de audio": lleva al texto que se está escuchando ----------
+  let irPedido = 0;
+  // la página donde está lo que suena (con audio grabado sigue sonando aunque cambies de página)
+  function destinoAudio() {
+    if (info.tipo === "termino") return null;
+    if (modo === "audio" && cola.length && cola[ci] && cola[ci].clave) {
+      const c = cola[ci].clave;
+      return c.startsWith("noticia:") ? "#/noticias" : "#/leccion/" + c;
+    }
+    return null;
+  }
+  // el párrafo que se escucha ahora, si está en pantalla
+  function elementoActual() {
+    if (info.tipo === "termino") return null;
+    const vivo = (e) => (e && document.body.contains(e) ? e : null);
+    if (modo === "audio") {
+      if (!cola.length || !cola[ci]) return null;
+      const e = vivo(elems[segIdx]) || vivo(elems[0]);
+      if (e) return e;
+      const raiz = vivo(cola[ci].raiz);
+      if (!raiz) return null;
+      // sin resaltado exacto (el audio es de una versión anterior del texto): se estima por el tiempo
+      const segs = segmentosDe(raiz);
+      const dur = aud && isFinite(aud.duration) && aud.duration ? aud.duration : (datosAudio(cola[ci].clave) || {}).dur || 0;
+      if (!segs.length || !dur || !aud) return raiz;
+      return segs[Math.min(segs.length - 1, Math.floor((aud.currentTime / dur) * segs.length))].el;
+    }
+    if (!lista.length) return null;
+    const t = lista[Math.min(i, lista.length - 1)];
+    return vivo(t && t.el);
+  }
+  function mostrarElemento(el) {
+    if (!el) return;
+    if (el.scrollIntoView) el.scrollIntoView({ block: "center", behavior: "smooth" });
+    el.classList.remove("destello");
+    void el.offsetWidth; // reinicia la animación
+    el.classList.add("destello");
+    setTimeout(() => el.classList.remove("destello"), 2200);
+  }
+  function irAlPunto() {
+    const dest = destinoAudio();
+    const el = elementoActual();
+    if (el && (!dest || location.hash === dest)) { mostrarElemento(el); return; }
+    if (!dest) return;
+    irPedido = Date.now();
+    if (location.hash === dest) setTimeout(() => mostrarElemento(elementoActual()), 300);
+    else location.hash = dest; // app.js dibuja la página y avisa con alMostrar
+  }
+  function cumplirIrPedido() {
+    if (!irPedido || Date.now() - irPedido > 8000) { irPedido = 0; return; }
+    irPedido = 0;
+    // después de que la página termina de ubicarse arriba
+    setTimeout(() => mostrarElemento(elementoActual()), 250);
+  }
+
   function avisoSinVoz() {
     alert("Este navegador no puede leer en voz alta. Probá con Chrome, Edge o Safari actualizados.");
   }
@@ -520,6 +578,7 @@
     prepararResaltado(cola[ci]);
     segIdx = -1;
     alAvanzarAudio();
+    cumplirIrPedido();
   }
   function alCerrarModal() { if (info.tipo === "termino" && lista.length) detener(true); }
 

@@ -172,9 +172,12 @@
     }
   }
 
-  // ventana (modal) del término: se abre encima de la página, sin salir de ella
+  // ventana (modal) del término: se abre encima de la página, sin salir de ella.
+  // Cada término abierto suma un paso al historial del navegador, así el botón Volver del celular
+  // (o el gesto de deslizar) vuelve al término anterior o cierra la ventana, en vez de salir de la página.
   const modalCharts = [];
-  let modalHist = [], modalFoco = null;
+  let modalFoco = null;
+  const profModal = () => (history.state && history.state.modal ? history.state.prof || 1 : 0);
   function crearModal() {
     let fondo = document.getElementById("modal-termino");
     if (fondo) return fondo;
@@ -191,10 +194,18 @@
       <div class="modal-cuerpo"></div>
     </div>`;
     document.body.appendChild(fondo);
-    fondo.addEventListener("click", (e) => { if (e.target === fondo) cerrarTermino(); });
-    fondo.querySelector(".modal-cerrar").addEventListener("click", cerrarTermino);
-    fondo.querySelector(".modal-atras").addEventListener("click", () => { modalHist.pop(); const prev = modalHist.pop(); if (prev) abrirTermino(prev); });
+    fondo.addEventListener("click", (e) => { if (e.target === fondo) pedirCerrarTermino(); });
+    fondo.querySelector(".modal-cerrar").addEventListener("click", pedirCerrarTermino);
+    fondo.querySelector(".modal-atras").addEventListener("click", () => { if (profModal() > 1) history.back(); else pedirCerrarTermino(); });
     return fondo;
+  }
+
+  // cerrar a pedido (✕, Escape, tocar afuera): saca del historial los pasos de la ventana
+  function pedirCerrarTermino() {
+    const p = profModal();
+    const fondo = document.getElementById("modal-termino");
+    if (p > 0 && fondo && !fondo.hidden) history.go(-p); // el popstate la cierra
+    else cerrarTermino();
   }
 
   function cerrarTermino() {
@@ -205,19 +216,22 @@
     fondo.hidden = true;
     fondo.querySelector(".modal-cuerpo").innerHTML = "";
     document.body.classList.remove("modal-abierto");
-    modalHist = [];
-    if (location.hash.startsWith("#/diccionario/")) history.replaceState(null, "", "#/diccionario");
-    if (modalFoco && document.body.contains(modalFoco)) modalFoco.focus();
+    if (location.hash.startsWith("#/diccionario/") && !profModal()) {
+      history.replaceState(history.state, "", "#/diccionario");
+      rutaMostrada = location.hash;
+    }
+    if (modalFoco && document.body.contains(modalFoco)) modalFoco.focus({ preventScroll: true });
     modalFoco = null;
   }
 
-  async function abrirTermino(id) {
+  async function abrirTermino(id, opc = {}) {
     await diccionario();
     const t = dicc.porId.get(id);
     if (!t) return;
     const fondo = crearModal();
-    if (fondo.hidden) { modalFoco = document.activeElement; modalHist = []; }
-    modalHist.push(id);
+    const yaAbierta = !fondo.hidden;
+    if (!yaAbierta) modalFoco = document.activeElement;
+    if (!opc.sinHistoria) history.pushState(Object.assign({}, history.state, { modal: id, prof: (yaAbierta ? profModal() : 0) + 1 }), "");
     while (modalCharts.length) { try { modalCharts.pop().destroy(); } catch (e) { /* nada */ } }
     const cuerpo = fondo.querySelector(".modal-cuerpo");
     const rel = (t.relacionados || []).map((r) => dicc.porId.get(r)).filter(Boolean);
@@ -234,18 +248,20 @@
         ${t.leccion ? `<a href="#/leccion/${esc(t.leccion)}">Ver la lección ${esc(t.leccion)} →</a>` : ""}
         <a href="#/diccionario">Ver todo el diccionario →</a>
       </div>`;
-    fondo.querySelector(".modal-atras").hidden = modalHist.length < 2;
+    fondo.querySelector(".modal-atras").hidden = profModal() < 2;
     fondo.hidden = false;
     document.body.classList.add("modal-abierto");
     const vis = cuerpo.querySelector(".modal-visual");
     for (const b of t.visual || []) vis.appendChild(renderBloque(b, modalCharts));
     renderMermaid(vis);
     marcarTerminos(cuerpo.querySelector(".modal-texto"), null, t.id);
-    cuerpo.querySelectorAll(".modal-pie a").forEach((a) => a.addEventListener("click", () => cerrarTermino()));
+    cuerpo.querySelectorAll(".modal-pie a").forEach((a) => a.addEventListener("click", (e) => {
+      if (a.getAttribute("href") === location.hash) { e.preventDefault(); pedirCerrarTermino(); } // ya estás en esa página: solo se cierra
+    }));
     cuerpo.querySelector(".voz-termino")?.addEventListener("click", () => Voz.reproducir(Voz.segmentosDe(cuerpo), { titulo: t.termino, tipo: "termino" }));
     if (hayVoz() && Voz.info.tipo === "termino") Voz.detener(true);
     fondo.querySelector(".modal").scrollTop = 0;
-    fondo.querySelector(".modal").focus();
+    fondo.querySelector(".modal").focus({ preventScroll: true });
   }
 
   document.addEventListener("click", (e) => {
@@ -255,7 +271,7 @@
   document.addEventListener("keydown", (e) => {
     const fondo = document.getElementById("modal-termino");
     if (!fondo || fondo.hidden) return;
-    if (e.key === "Escape") { cerrarTermino(); return; }
+    if (e.key === "Escape") { pedirCerrarTermino(); return; }
     if (e.key === "Tab") {  // mantener el foco dentro de la ventana
       const f = [...fondo.querySelectorAll("button, a[href], input, select, [tabindex]")].filter((x) => !x.hidden && x.offsetParent !== null);
       if (!f.length) return;
@@ -569,7 +585,7 @@
     app.innerHTML = `
       <article class="leccion">
         <div class="leccion-head">
-          <p class="small muted no-voz">${infoP ? `<a href="#/practica">Aprendé a usar</a> › <a href="#/practica/${esc(infoP.ruta.id)}">${esc(infoP.ruta.titulo)}</a>` : `<a href="#/temario">Temario</a> › ${esc(info ? info.modulo.titulo : (L.modulo || "Novedades"))}`}</p>
+          <p class="small muted no-voz migas"><button type="button" class="btn-volver" data-padre="${infoP ? "#/practica/" + esc(infoP.ruta.id) : "#/temario"}" aria-label="Volver a la página anterior">← Volver</button> ${infoP ? `<a href="#/practica">Aprendé a usar</a> › <a href="#/practica/${esc(infoP.ruta.id)}">${esc(infoP.ruta.titulo)}</a>` : `<a href="#/temario">Temario</a> › ${esc(info ? info.modulo.titulo : (L.modulo || "Novedades"))}`}</p>
           <h1>${esc(L.titulo)}</h1>
           ${L.subtitulo ? `<p class="lead">${esc(L.subtitulo)}</p>` : ""}
           <div>
@@ -882,7 +898,7 @@
       data: { labels: orden.map((x) => x[0]), datasets: [{ label: "Conceptos", data: orden.map((x) => x[1]), backgroundColor: PALETA }] },
       options: { indexAxis: "y", plugins: { legend: { display: false } }, scales: { x: { ticks: { precision: 0 } } } },
     });
-    if (abrir && dicc.porId.has(abrir)) abrirTermino(abrir);
+    if (abrir && dicc.porId.has(abrir) && !(history.state && history.state.modal)) abrirTermino(abrir);
   }
 
   async function vistaAcerca() {
@@ -920,16 +936,80 @@
     if (u && el) el.textContent = ` Última actualización: ${fechaLarga(u.fecha)}${u.hora ? ", " + u.hora + " hs" : ""}.`;
   }
 
+  // ---------- historial: botón Volver y lugar de cada página ----------
+  // La web es una sola página que cambia con el #. Para que Volver (el botón de la lección, el del
+  // navegador o el gesto del celular) deje todo como estaba, cada paso del historial guarda:
+  // k = clave para recordar hasta dónde bajaste y qué grupos abriste, y d = cuántas páginas de Learn hay antes.
+  try { history.scrollRestoration = "manual"; } catch (e) { /* navegador viejo */ }
+  let rutaMostrada = null, dibujando = false, profAnterior = null;
+  const LS_POS = "learn.posiciones";
+  const posiciones = (() => { try { return JSON.parse(sessionStorage.getItem(LS_POS)) || {}; } catch (e) { return {}; } })();
+  const nuevaClave = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  function guardarPos() {
+    const s = history.state;
+    if (dibujando || !s || !s.k || location.hash !== rutaMostrada) return;
+    const det = [...app.querySelectorAll("details")];
+    posiciones[s.k] = { y: Math.round(window.scrollY), det: det.length ? det.map((d) => (d.open ? 1 : 0)).join("") : "" };
+    const claves = Object.keys(posiciones);
+    if (claves.length > 80) delete posiciones[claves[0]];
+    try { sessionStorage.setItem(LS_POS, JSON.stringify(posiciones)); } catch (e) { /* sin almacenamiento */ }
+  }
+  let posPendiente = false;
+  window.addEventListener("scroll", () => {
+    if (posPendiente) return;
+    posPendiente = true;
+    setTimeout(() => { posPendiente = false; guardarPos(); }, 200);
+  }, { passive: true });
+  app.addEventListener("toggle", () => guardarPos(), true);
+  function restaurarPos(pos) {
+    if (!pos) { window.scrollTo(0, 0); return; }
+    const det = [...app.querySelectorAll("details")];
+    if (pos.det && pos.det.length === det.length) det.forEach((d, i) => { d.open = pos.det[i] === "1"; });
+    let ultimo = null;
+    const ir = () => {
+      if (ultimo !== null && Math.abs(window.scrollY - ultimo) > 2) return; // ya te moviste vos
+      window.scrollTo(0, pos.y);
+      ultimo = window.scrollY;
+    };
+    ir();
+    // los gráficos y diagramas terminan de dibujarse después y empujan la página: se vuelve a ubicar
+    setTimeout(ir, 350);
+    setTimeout(ir, 1000);
+  }
+  // botón "← Volver" de las páginas: vuelve a la página anterior de Learn, o a "padre" si entraste directo
+  function volver(padre) {
+    if (history.state && history.state.d > 0) history.back();
+    else location.hash = padre;
+  }
+  app.addEventListener("click", (e) => {
+    const b = e.target.closest && e.target.closest(".btn-volver");
+    if (b) { e.preventDefault(); volver(b.dataset.padre || "#/"); }
+  });
+  // atrás o adelante dentro de la misma página: solo cambia la ventana del diccionario
+  window.addEventListener("popstate", () => {
+    if (location.hash !== rutaMostrada) return; // cambió la página: la dibuja el router (hashchange)
+    const s = history.state || {};
+    if (s.modal) abrirTermino(s.modal, { sinHistoria: true }); else cerrarTermino();
+  });
+
   // ---------- router ----------
   async function router() {
+    guardarPos();
     cerrarTermino();
     limpiarCharts();
+    dibujando = true;
+    const est0 = history.state || {};
+    const volviendo = !!est0.k; // un paso que ya existía: atrás, adelante o recargar
+    const marca = Object.assign({}, est0, { k: est0.k || nuevaClave(), d: est0.d != null ? est0.d : profAnterior == null ? 0 : profAnterior + 1 });
+    history.replaceState(marca, "");
+    profAnterior = marca.d;
+    rutaMostrada = location.hash;
     const h = location.hash.replace(/^#\/?/, "");
     const [ruta, param] = h.split("/");
     const r = ruta || "inicio";
     if (hayVoz()) Voz.alNavegar(r, param ? decodeURIComponent(param) : null);
     setMenu(r === "leccion" ? (/^P-/.test(param || "") ? "practica" : "temario") : r === "glosario" ? "diccionario" : r);
-    window.scrollTo(0, 0);
+    if (!volviendo) window.scrollTo(0, 0);
     try {
       if (r === "inicio") await vistaInicio();
       else if (r === "temario") await vistaTemario();
@@ -942,9 +1022,22 @@
       else app.innerHTML = '<h1>No encontrado</h1><p><a href="#/">Volver al inicio</a></p>';
       if (r !== "inicio") datos().then((d) => pieActualizacion(d.progreso)).catch(() => {});
       document.title = (document.querySelector("#app h1")?.textContent || "Learn") + " · Learn";
+      if (hayVoz()) avisarNoticiaQueSuena();
     } catch (e) {
       app.innerHTML = `<h1>Algo falló</h1><p class="aviso">${esc(e.message)}</p>`;
     }
+    dibujando = false;
+    if (location.hash !== rutaMostrada) return; // mientras se dibujaba ya fuiste a otra página
+    restaurarPos(volviendo ? posiciones[marca.k] : null);
+    const s = history.state || {};
+    if (s.modal && document.getElementById("modal-termino")?.hidden !== false) abrirTermino(s.modal, { sinHistoria: true }); // volviste a un término que estaba abierto
+  }
+  // si suena el audio de una novedad y su tarjeta está en pantalla, se resalta el párrafo que se escucha
+  function avisarNoticiaQueSuena() {
+    const c = Voz.info && Voz.info.clave;
+    if (Voz.modo !== "audio" || !c || !c.startsWith("noticia:")) return;
+    const card = [...app.querySelectorAll(".noticia[data-id]")].find((x) => x.dataset.id === c.slice(8));
+    if (card) Voz.alMostrar(c, card);
   }
   window.addEventListener("hashchange", router);
   router();
