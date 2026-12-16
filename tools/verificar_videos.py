@@ -137,8 +137,21 @@ def clave_orden(v, pos):
     return (0 if es else 1, -puntaje(v), pos)
 
 
+def diagnostico(vid):
+    """Muestra qué devuelve YouTube al pedir la página del video (para ver por qué no salen las cifras)."""
+    for url in (f"https://www.youtube.com/watch?v={vid}&hl=en", f"https://m.youtube.com/watch?v={vid}&hl=en"):
+        cod, html = pedir(url, {"Cookie": "CONSENT=YES+1; SOCS=CAI"})
+        html = html or ""
+        marcas = {m: (m in html) for m in ("videoDetails", "viewCount", "likeCount", "along with", "confirm you", "consent.youtube", "captcha")}
+        print(url, "código", cod, "largo", len(html), marcas)
+    print("cifras_pagina:", cifras_pagina(vid))
+
+
 def main():
     args = sys.argv[1:]
+    if "--diagnostico" in args:
+        diagnostico(args[args.index("--diagnostico") + 1])
+        return
     elegir, sin_red = "--elegir" in args, "--sin-red" in args
     solo = set()
     if "--solo" in args:
