@@ -109,13 +109,19 @@ def _numero(s):
 
 def cifras_pagina(vid):
     """(vistas, me_gusta) leyendo la página del video; None si no aparece."""
-    cod, html = pedir(f"https://www.youtube.com/watch?v={vid}&hl=en", {"Cookie": "CONSENT=YES+1; SOCS=CAI"})
-    if cod != 200 or not html:
+    html = ""
+    for intento in range(3):  # YouTube a veces corta si se le piden muchas páginas seguidas: esperar y reintentar
+        cod, html = pedir(f"https://www.youtube.com/watch?v={vid}&hl=en", {"Cookie": "CONSENT=YES+1; SOCS=CAI"})
+        if cod == 200 and html and '"videoDetails"' in html:
+            break
+        time.sleep(5 * (intento + 1))
+    if not html or '"videoDetails"' not in html:
         return None, None
     m = re.search(r'"videoDetails":\{.*?"viewCount":"(\d+)"', html, re.S)
     vistas = int(m.group(1)) if m else None
     gusta = None
-    for pat in (r'"likeCount":"(\d+)"', r'along with ([\d,\.]+) other', r'"label":"([\d,\.]+) likes"', r'"accessibilityText":"like this video along with ([\d,\.]+)'):
+    for pat in (r'"likeCountIfIndifferentNumber":"(\d+)"', r'"likeCount":"(\d+)"', r'"likeCount":(\d+)[,}]',
+                r'along with ([\d,\.]+) other', r'"label":"([\d,\.]+) likes"'):
         m = re.search(pat, html)
         if m:
             gusta = _numero(m.group(1))
@@ -144,6 +150,8 @@ def diagnostico(vid):
         html = html or ""
         marcas = {m: (m in html) for m in ("videoDetails", "viewCount", "likeCount", "along with", "confirm you", "consent.youtube", "captcha")}
         print(url, "código", cod, "largo", len(html), marcas)
+        for mm in list(re.finditer(r'likeCount', html))[:4]:
+            print("   …", html[max(0, mm.start() - 40):mm.start() + 80].replace("\n", " "))
     print("cifras_pagina:", cifras_pagina(vid))
 
 
@@ -193,7 +201,7 @@ def main():
             vistas, gusta, _ = api[vid]
         else:
             vistas, gusta = cifras_pagina(vid)
-            time.sleep(0.5)
+            time.sleep(1.5)
         if vistas is not None:
             v["vistas"] = vistas
             v["medido"] = HOY
@@ -229,7 +237,7 @@ def main():
                 cambio = True
             quedan.append(v)
         # 2) elegir ("licitar") si nunca se eligió por cifras, o completar si faltan por roturas
-        nunca_elegida = not any("medido" in v for v in quedan)
+        nunca_elegida = not L.get("videos_elegidos")
         reserva = [dict(c) for c in cands.get(lid, []) if c.get("url") not in malos]
         if elegir and nunca_elegida and reserva:
             pool = {v["url"]: v for v in quedan}
@@ -253,6 +261,9 @@ def main():
             nuevos = [v for _, v in vivos[:MAX_VIDEOS]]
             if [v["url"] for v in nuevos] != [v["url"] for v in quedan] or nuevos != quedan:
                 quedan, cambio = nuevos, True
+            if any("medido" in v for v in nuevos):  # solo cuenta como elegida si hubo cifras para comparar
+                L["videos_elegidos"] = HOY
+                cambio = True
         else:
             for v in quedan:
                 antes = (v.get("vistas"), v.get("me_gusta"))

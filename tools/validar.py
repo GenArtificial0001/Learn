@@ -346,6 +346,8 @@ def main():
             if not str(f.get("url", "")).startswith("https://"):
                 errores.append(f"{i}: fuente sin URL https")
         validar_videos(i, L.get("videos"))
+        if "videos_elegidos" in L and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(L["videos_elegidos"])):
+            errores.append(f"{i}: videos_elegidos tiene que ser una fecha AAAA-MM-DD")
         tipos = {b.get("tipo") for b in L.get("bloques", [])}
         if not tipos & {"diagrama", "grafico", "interactivo"}:
             avisos.append(f"{i}: no tiene ningún gráfico, diagrama ni interactivo")

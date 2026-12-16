@@ -10,6 +10,14 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.22.1] - 2026-12-16
+
+### Agregado
+- Videos para las 137 lecciones que no tenían: ahora **todas las lecciones (259) tienen videos**. Se sumaron 714 candidatos (1.083 en total, de 4 a 6 por lección), siempre sacados de búsquedas reales en YouTube.
+
+### Arreglado
+- La revisión de videos ahora lee bien los "me gusta" de la página del video, reintenta cuando YouTube corta por pedir muchas páginas seguidas y marca cada lección ya elegida por cifras (`videos_elegidos`), así la elección por vistas y "me gusta" no se saltea lecciones.
+
 ## [1.22.0] - 2026-12-16
 
 ### Agregado

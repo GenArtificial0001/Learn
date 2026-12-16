@@ -198,7 +198,7 @@ Cómo se ve: cada lección muestra hasta 3 videos en el recuadro "Videos para en
 - comprueba cada candidato con el **oEmbed** de YouTube: 200 = existe y se puede insertar; 401 = el dueño no deja insertarlo; 400/403/404 = borrado o privado. Los que no se pueden insertar **no entran** (y quedan en `descartados`);
 - mide **vistas** y **"me gusta"** (con la API de datos de YouTube si el repo tiene el secreto `YOUTUBE_API_KEY`; si no, leyendo la página del video, que a veces no da la cifra: entonces queda sin cifra, nunca se inventa);
 - ordena: primero los que están en español (con al menos 1.000 vistas), y dentro de cada idioma por **puntaje = log10(1 + vistas) × (1 + 10 × proporción de "me gusta", hasta 10 %)**, así gana lo más visto pero una buena proporción de "me gusta" pesa (no gana solo lo más viejo);
-- deja los 3 mejores en la lección con `vistas`, `me_gusta`, `medido` (fecha de la medición) y `canal` (lo da el oEmbed).
+- deja los 3 mejores en la lección con `vistas`, `me_gusta`, `medido` (fecha de la medición) y `canal` (lo da el oEmbed). Si hubo cifras para comparar, marca la lección con `"videos_elegidos": "AAAA-MM-DD"`, y desde ahí la revisión semanal solo cambia los que se rompan. Para volver a elegir una lección, borrá ese campo.
 
 **4. La revisión semanal (domingos).** Ver [AUTOMATIZACION.md](AUTOMATIZACION.md): la acción "Videos" corre los domingos a las 2:00 y la rutina de Claude a las 3:00. Si un video **anda, se queda el mismo**; si está roto, se cambia por el mejor candidato de reserva. Lo que no se pudo reemplazar queda en `data/videos_rotos.json` (`necesitan_busqueda`) y la rutina busca candidatos nuevos solo para eso.
 
