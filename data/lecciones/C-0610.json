@@ -1,0 +1,395 @@
+{
+  "id": "C-0610",
+  "titulo": "LangGraph, human-in-the-loop y MCP",
+  "subtitulo": "Orquestación e interoperabilidad: workflows con estado que piden aprobación antes de actuar y se conectan con herramientas externas por Model Context Protocol.",
+  "modulo": "ITBA (Instituto Tecnológico de Buenos Aires), Educación Ejecutiva · Certificación Profesional en Desarrollador de Agentes de IA · Módulo 10",
+  "programa": "itba-desarrollador-agentes-ia",
+  "minutos": 25,
+  "nivel": "intermedio",
+  "objetivos": [
+    "Modelar un **workflow con estado** en LangGraph: nodos, transiciones condicionales, reductores y límite de pasos.",
+    "Configurar **reintentos y manejo de errores** por nodo y calcular a mano cuánto tiempo agregan.",
+    "Insertar una **aprobación humana** con `interrupt` y `Command(resume=...)` respetando las reglas de reanudación e idempotencia.",
+    "Explicar **MCP**: host, cliente, servidor, transportes y las primitivas herramientas, recursos y prompts.",
+    "Escribir un **servidor MCP mínimo** y consumir su herramienta desde un cliente, y decidir entre API directa, tool calling y MCP."
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección corresponde a la **Clase 10** de la **Certificación Profesional en Desarrollador de Agentes de IA** de Educación Ejecutiva del **ITBA** (Instituto Tecnológico de Buenos Aires): **Módulo 10, «LangGraph, human-in-the-loop y MCP»**, con el subtítulo oficial «Orquestación e interoperabilidad». Viene después de la clase de herramientas y workflows agénticos, y es la que convierte el agente del proyecto en un flujo controlado que pide permiso antes de tocar algo importante y que se conecta con sistemas externos por un protocolo estándar.\n\nLos temas oficiales que desarrolla esta lección, en el orden del programa, son:\n\n1. Workflows con estado\n2. Nodos, transiciones y condiciones\n3. Manejo de errores\n4. Aprobación humana\n5. Acciones sensibles\n6. Introducción a Model Context Protocol\n7. Clientes, servidores, herramientas y recursos\n8. Consumo de una herramienta mediante MCP\n9. Comparación entre API directa, tool calling y MCP\n10. Creación mínima de un servidor MCP\n11. Integraciones adicionales\n12. Comparación con otros frameworks\n13. Finalización del workflow del proyecto\n14. Laboratorio: integración de una herramienta externa con aprobación humana\n\nVamos a usar un mismo ejemplo de punta a punta: un asistente de atención al cliente que recibe pedidos, distingue los informativos de los que mueven plata (un reembolso), consulta un sistema externo, frena para que una persona apruebe y recién ahí ejecuta. Si querés repasar antes la base, tenés [Workflows y agentes: cuándo usar cada uno](#/leccion/E-018), [Tool use: que el modelo use funciones](#/leccion/E-007), [LangGraph: agentes como grafos de estado](#/leccion/E-020) y [Model Context Protocol (MCP)](#/leccion/E-019)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Workflows con estado: por qué un grafo",
+      "md": "Un **workflow con estado** es un programa en pasos donde cada paso lee y escribe una misma estructura de datos compartida, el **estado** (*state*). La diferencia con encadenar llamadas sueltas es que el estado se puede **guardar**, **inspeccionar** y **retomar**: si el proceso se corta, o si tiene que esperar tres horas a que un supervisor apruebe, no se pierde nada.\n\nLangGraph modela ese workflow como un **grafo**: los **nodos** son funciones de Python y las **aristas** (*edges*) dicen qué nodo corre después. El estado se declara con un `TypedDict` y cada nodo devuelve **solo las claves que cambia**, no el estado entero. Qué pasa con ese cambio lo decide el **reductor** (*reducer*) de cada clave: según la documentación oficial, el reductor por defecto ignora el valor viejo y lo reemplaza por el nuevo; si anotás una clave con `Annotated[list[str], add]`, el reductor pasa a ser la suma de listas y los cambios se **acumulan**. Esto importa en la práctica: un historial de mensajes o un registro de pasos tiene que acumular, mientras que un campo como `monto` tiene que pisarse.\n\nLa ejecución avanza por **superpasos** (*super-steps*): la documentación define un superpaso como una iteración sobre los nodos del grafo, y los nodos que corren en paralelo forman parte del mismo superpaso. Al final de cada superpaso, si compilaste el grafo con un **checkpointer**, LangGraph guarda una foto del estado (un **punto de control**, *checkpoint*) asociada a un `thread_id`. Ese mecanismo es la base de todo lo demás en esta clase: reintentar, pausar para pedir aprobación y reanudar."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "Cómo un nodo cambia el estado",
+      "tex": "S_{t+1}[k] = \\begin{cases} r_k\\big(S_t[k],\\; u[k]\\big) & \\text{si } k \\text{ tiene reductor } r_k \\\\ u[k] & \\text{si no tiene reductor} \\\\ S_t[k] & \\text{si } k \\notin u \\end{cases} \\qquad u = f_n(S_t)",
+      "pie": "En palabras: el nodo n mira el estado actual y devuelve un cambio parcial u. Para cada clave k del cambio, si la clave tiene reductor se combina el valor viejo con el nuevo (por ejemplo, sumando listas); si no tiene, el valor nuevo pisa al viejo; las claves que el nodo no tocó quedan igual."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "El workflow del proyecto: pedido, consulta, aprobación y acción",
+      "mermaid": "flowchart TD\n  A[\"Entrada: pedido del cliente\"] --> B[\"clasificar\"]\n  B --> C{\"¿Mueve plata o datos?\"}\n  C -->|no| D[\"responder con información\"]\n  C -->|sí| E[\"consultar_api por MCP, con reintentos\"]\n  E --> F[\"aprobar: interrupt y checkpoint\"]\n  F --> G{\"¿El revisor aprueba?\"}\n  G -->|sí| H[\"ejecutar la herramienta sensible\"]\n  G -->|no| I[\"cancelar y avisar\"]\n  E -->|falla tras 3 intentos| J[\"manejador de error\"]\n  D --> K[\"FIN\"]\n  H --> K\n  I --> K\n  J --> K",
+      "pie": "Cada flecha es una transición; los rombos son condiciones que evalúa una función de ruteo. El nodo aprobar es el único que puede quedar en pausa días enteros sin consumir cómputo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Nodos, transiciones y condiciones",
+      "md": "Un **nodo** es una función que recibe el estado y devuelve un diccionario con cambios. Una **transición fija** se declara con `add_edge(\"a\", \"b\")`: siempre que termina `a`, corre `b`. Una **transición condicional** se declara con `add_conditional_edges(\"a\", funcion_de_ruteo)`: la función mira el estado y devuelve el nombre del próximo nodo. Si la anotás con `Literal[\"x\", \"y\"]`, LangGraph sabe de antemano los destinos posibles y puede dibujar el grafo. Los nodos especiales `START` y `END` marcan la entrada y la salida.\n\nHay una tercera forma, útil cuando el mismo nodo decide **qué cambiar y adónde ir**: devolver `Command(update={...}, goto=\"otro_nodo\")`. Es lo que vas a usar en el nodo de aprobación, porque la ruta depende de la respuesta humana.\n\nDos consejos de diseño. Primero, **condiciones deterministas**: la función de ruteo tiene que decidir con datos del estado (un campo `sensible`, un número de intentos), no con otra llamada al modelo, así el recorrido es reproducible y testeable. Segundo, **límite de pasos**: un grafo con ciclos (por ejemplo, redactar, revisar y volver a redactar) puede no terminar nunca. LangGraph corta la ejecución al llegar al `recursion_limit`; la documentación indica que desde la versión 1.0.6 el valor por defecto es de 1000 pasos y que se fija como clave propia de la configuración, por ejemplo `config={\"recursion_limit\": 5}`, no dentro de `configurable`. Para un agente de atención al cliente, 1000 pasos es muchísimo: conviene bajarlo a un número que refleje tu peor caso razonable."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Manejo de errores: reintentos, tiempos y compensación",
+      "md": "Los nodos que llaman a servicios externos fallan: timeouts, límites de uso, cortes de red. LangGraph permite adjuntar a cada nodo una **política de reintentos** (`RetryPolicy`) y una **política de tiempo** (`TimeoutPolicy`). Según la página de tolerancia a fallas, los valores por defecto de `RetryPolicy` son: `max_attempts=3` (cantidad máxima de intentos, **contando el primero**), `initial_interval=0.5` segundos antes del primer reintento, `backoff_factor=2.0` (multiplicador de la espera tras cada reintento), `max_interval=128.0` segundos como tope y `jitter=True`, que suma un ruido aleatorio para que muchos clientes no reintenten todos al mismo tiempo. Con `retry_on` elegís qué excepciones se reintentan: un `ConnectionError` sí, un error de validación de datos no, porque va a fallar igual.\n\nCuando un nodo excede su tiempo, la documentación aclara que LangGraph descarta las escrituras del intento fallido y deja que la política de reintentos decida. Y si después de agotar los intentos el nodo sigue fallando, podés registrar un **manejador de error** (`error_handler`) que recibe el estado y el error y devuelve un `Command` para **compensar** (por ejemplo, revertir una reserva) y desviar el flujo a un nodo de cierre. La documentación remarca que el origen de la falla queda guardado en el checkpoint: si el proceso se cae mientras corre el manejador, al reanudar el manejador ve el mismo contexto de error.\n\nEl principio que conecta todo es la **idempotencia** (ver [Agentes confiables en producción](#/leccion/E-023)): si un nodo puede correr dos veces, correrlo dos veces tiene que dar el mismo resultado que una. Una consulta de solo lectura es idempotente por naturaleza; un pago no, salvo que uses una clave de idempotencia que el sistema de destino respete."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto: cuánto espera un nodo con la política por defecto",
+      "md": "El nodo `consultar_api` tiene `RetryPolicy()` con los valores por defecto y el proveedor responde con error de conexión las dos primeras veces. Calculemos a mano (sin contar el ruido del jitter).",
+      "pasos": [
+        "Intento 1 (el original): falla. Como `max_attempts=3`, quedan 2 intentos.",
+        "Espera antes del intento 2: `initial_interval` = 0,5 s.",
+        "Intento 2: falla. Nueva espera = 0,5 × `backoff_factor` 2,0 = 1,0 s. Está por debajo del tope `max_interval` de 128 s, así que se usa entera.",
+        "Intento 3: responde bien. Tiempo extra perdido en esperas: 0,5 + 1,0 = **1,5 s** más lo que tardaron las dos llamadas fallidas.",
+        "Si el intento 3 también fallaba, no hay intento 4: se propaga el error o corre el `error_handler`. La espera que hubiera seguido sería 2,0 s, y la del n-ésimo reintento, en general, 0,5 × 2 elevado a (n − 1), con tope 128 s: el tope se alcanza en el reintento 9 (0,5 × 256 = 128).",
+        "Conclusión práctica: con los valores por defecto un nodo puede sumar 1,5 s de espera. Si tu presupuesto de latencia total es de 3 s, mirá esa cifra antes de subir `max_attempts`."
+      ]
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Un motor de grafo en miniatura: estado, reductor, reintentos, pausa y reanudación",
+      "lenguaje": "python",
+      "codigo": "import copy\nfrom operator import add\n\n# El estado es un diccionario. \"log\" usa un reductor que acumula; el resto se pisa.\nREDUCTORES = {\"log\": add}\n\ndef aplicar(estado, cambio):\n    nuevo = dict(estado)\n    for clave, valor in cambio.items():\n        if clave in REDUCTORES:\n            nuevo[clave] = REDUCTORES[clave](estado.get(clave, []), valor)\n        else:\n            nuevo[clave] = valor\n    return nuevo\n\nclass Interrupcion(Exception):\n    def __init__(self, valor):\n        self.valor = valor\n\nfallas = {\"n\": 0}\n\ndef clasificar(s, decision=None):\n    sensible = \"reembolso\" in s[\"pedido\"]\n    return {\"sensible\": sensible, \"log\": [f\"clasificar: sensible={sensible}\"]}\n\ndef consultar_api(s, decision=None):\n    fallas[\"n\"] += 1\n    if fallas[\"n\"] < 3:                      # el proveedor falla dos veces\n        raise ConnectionError(\"timeout del proveedor\")\n    return {\"monto\": 1500, \"log\": [f\"consultar_api: ok en el intento {fallas['n']}\"]}\n\ndef aprobar(s, decision=None):\n    if decision is None:                     # primera pasada: pausa\n        raise Interrupcion({\"pregunta\": \"¿Aprobás el reembolso?\", \"monto\": s[\"monto\"]})\n    return {\"aprobado\": decision, \"log\": [f\"aprobar: decisión humana={decision}\"]}\n\ndef ejecutar(s, decision=None):\n    return {\"resultado\": f\"reembolso de ${s['monto']} hecho\", \"log\": [\"ejecutar: herramienta llamada\"]}\n\ndef cancelar(s, decision=None):\n    return {\"resultado\": \"cancelado por el revisor\", \"log\": [\"cancelar\"]}\n\ndef responder(s, decision=None):\n    return {\"resultado\": \"respuesta informativa\", \"log\": [\"responder\"]}\n\nNODOS = {f.__name__: f for f in (clasificar, consultar_api, aprobar, ejecutar, cancelar, responder)}\nRUTAS = {\n    \"clasificar\": lambda s: \"consultar_api\" if s[\"sensible\"] else \"responder\",\n    \"consultar_api\": lambda s: \"aprobar\",\n    \"aprobar\": lambda s: \"ejecutar\" if s[\"aprobado\"] else \"cancelar\",\n    \"ejecutar\": lambda s: \"FIN\", \"cancelar\": lambda s: \"FIN\", \"responder\": lambda s: \"FIN\",\n}\n\ndef correr(estado, nodo, guardados, decision=None, limite=25, max_intentos=3):\n    pasos = 0\n    while nodo != \"FIN\":\n        pasos += 1\n        if pasos > limite:\n            raise RuntimeError(\"límite de pasos\")\n        guardados.append((nodo, copy.deepcopy(estado)))   # checkpoint antes del nodo\n        espera = 0.5\n        for intento in range(1, max_intentos + 1):\n            try:\n                cambio = NODOS[nodo](estado, decision if nodo == \"aprobar\" else None)\n                break\n            except Interrupcion as pausa:\n                return estado, nodo, pausa.valor\n            except ConnectionError as error:\n                if intento == max_intentos:\n                    raise\n                print(f\"  {nodo}: {error}; espero {espera} s y reintento\")\n                espera *= 2\n        estado = aplicar(estado, cambio)\n        nodo = RUTAS[nodo](estado)\n    return estado, \"FIN\", None\n\nguardados = []\nestado, nodo, pendiente = correr({\"pedido\": \"reembolso del pedido 42\", \"log\": []}, \"clasificar\", guardados)\nprint(\"Pausado en:\", nodo, \"| pregunta:\", pendiente)\nprint(\"Checkpoints guardados:\", len(guardados))\n# ... horas después, el revisor aprueba. Se reanuda desde el último checkpoint.\nnodo_guardado, estado_guardado = guardados[-1]\nfinal, _, _ = correr(estado_guardado, nodo_guardado, guardados, decision=True)\nprint(\"Resultado:\", final[\"resultado\"])\nfor linea in final[\"log\"]:\n    print(\" -\", linea)\n",
+      "salida": "  consultar_api: timeout del proveedor; espero 0.5 s y reintento\n  consultar_api: timeout del proveedor; espero 1.0 s y reintento\nPausado en: aprobar | pregunta: {'pregunta': '¿Aprobás el reembolso?', 'monto': 1500}\nCheckpoints guardados: 3\nResultado: reembolso de $1500 hecho\n - clasificar: sensible=True\n - consultar_api: ok en el intento 3\n - aprobar: decisión humana=True\n - ejecutar: herramienta llamada",
+      "pie": "Solo biblioteca estándar. No usa LangGraph: imita sus ideas para que veas qué hace por dentro. Fijate que hay un checkpoint antes de cada nodo y que la reanudación arranca desde el último, con el estado guardado, y vuelve a ejecutar el nodo aprobar entero, esta vez con la decisión humana. Las esperas se imprimen pero no se duermen, para que corra rápido."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Traza del estado en la corrida anterior",
+      "columnas": [
+        "Paso",
+        "Nodo",
+        "Cambio que devuelve",
+        "Estado después (claves relevantes)"
+      ],
+      "filas": [
+        [
+          "1",
+          "clasificar",
+          "sensible=True, log += 1 línea",
+          "sensible=True, log con 1 línea"
+        ],
+        [
+          "2",
+          "consultar_api (3 intentos)",
+          "monto=1500, log += 1 línea",
+          "monto=1500, log con 2 líneas"
+        ],
+        [
+          "3",
+          "aprobar, primera pasada",
+          "ninguno: lanza la interrupción",
+          "sin cambios; se devuelve la pregunta y quedan 3 checkpoints"
+        ],
+        [
+          "3 bis",
+          "aprobar, reanudado con True",
+          "aprobado=True, log += 1 línea",
+          "aprobado=True, log con 3 líneas"
+        ],
+        [
+          "4",
+          "ejecutar",
+          "resultado, log += 1 línea",
+          "resultado listo, log con 4 líneas"
+        ]
+      ],
+      "pie": "Las líneas de log se acumulan porque esa clave tiene reductor (suma de listas); monto, aprobado y resultado se pisan. Si log no tuviera reductor, al final tendría una sola línea."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Aprobación humana y acciones sensibles",
+      "md": "**Humano en el circuito** (*human-in-the-loop*) significa que el workflow se detiene en un punto definido, le muestra a una persona lo que va a hacer y sigue según su respuesta. En LangGraph se hace llamando a `interrupt(valor)` dentro de un nodo: el valor (por ejemplo, la pregunta y el monto) le llega a quien invocó el grafo, y cuando se reanuda con `Command(resume=respuesta)`, esa respuesta pasa a ser el valor de retorno de `interrupt`. Requiere un checkpointer, y hay que reanudar con el **mismo** `thread_id`; uno nuevo arranca un hilo vacío.\n\nLa documentación oficial fija reglas que conviene aprender de memoria, porque sus violaciones no dan error, dan comportamientos raros:\n\n- **Al reanudar, el nodo se ejecuta de nuevo desde el principio.** Todo lo que está antes de `interrupt` corre dos veces. Por eso los efectos secundarios antes de la pausa tienen que ser idempotentes, o ir después, o en otro nodo.\n- **No envuelvas `interrupt` en un `try/except` genérico**: la pausa funciona lanzando una excepción, y un `except` amplio la atrapa.\n- **Mantené el orden de las interrupciones** dentro de un nodo: la correspondencia con las respuestas es por posición.\n- **El valor tiene que ser serializable en JSON**: nada de funciones ni objetos.\n- **Usá un checkpointer durable en producción** (respaldado por base de datos); `InMemorySaver` se pierde si se reinicia el proceso.\n\n¿Qué es una **acción sensible**? Una forma operativa de definirla: cualquier llamada que sea **irreversible** (borrar, enviar un correo, publicar), que **mueva plata** (pagar, reembolsar), que **cambie permisos** o que **saque datos** fuera de tu organización. Para esas acciones, la aprobación no es opcional, y el mensaje de aprobación tiene que mostrar **exactamente** lo que se va a ejecutar: destinatario, monto, parámetros. Aprobar \"el reembolso\" sin ver el monto es aprobar a ciegas. Las acciones de solo lectura, en cambio, suelen ir sin aprobación: pedir permiso para todo genera **fatiga de aprobación** y la gente termina aceptando sin leer."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "El mismo workflow con LangGraph",
+      "lenguaje": "python",
+      "codigo": "from operator import add\nfrom typing import Annotated, Literal, TypedDict\n\nfrom langgraph.checkpoint.memory import InMemorySaver\nfrom langgraph.graph import END, START, StateGraph\nfrom langgraph.types import Command, RetryPolicy, interrupt\n\n\nclass Estado(TypedDict):\n    pedido: str\n    monto: int\n    resultado: str\n    log: Annotated[list[str], add]   # reductor: acumula en vez de pisar\n\n\ndef clasificar(state: Estado):\n    return {\"log\": [\"clasificar\"]}\n\n\ndef ruta(state: Estado) -> Literal[\"consultar_api\", \"responder\"]:\n    return \"consultar_api\" if \"reembolso\" in state[\"pedido\"] else \"responder\"\n\n\ndef consultar_api(state: Estado):\n    # acá iría la llamada real al sistema de pedidos (solo lectura)\n    return {\"monto\": 1500, \"log\": [\"consultar_api\"]}\n\n\ndef aprobar(state: Estado) -> Command[Literal[\"ejecutar\", \"cancelar\"]]:\n    # nada con efectos secundarios ANTES de interrupt: el nodo se re-ejecuta al reanudar\n    decision = interrupt({\"pregunta\": \"¿Aprobás el reembolso?\", \"monto\": state[\"monto\"]})\n    return Command(goto=\"ejecutar\" if decision else \"cancelar\")\n\n\ndef ejecutar(state: Estado):\n    return {\"resultado\": f\"reembolso de ${state['monto']} hecho\", \"log\": [\"ejecutar\"]}\n\n\ndef cancelar(state: Estado):\n    return {\"resultado\": \"cancelado\", \"log\": [\"cancelar\"]}\n\n\ndef responder(state: Estado):\n    return {\"resultado\": \"respuesta informativa\", \"log\": [\"responder\"]}\n\n\nbuilder = StateGraph(Estado)\nbuilder.add_node(\"clasificar\", clasificar)\nbuilder.add_node(\"consultar_api\", consultar_api, retry_policy=RetryPolicy(max_attempts=3))\nbuilder.add_node(\"aprobar\", aprobar)\nbuilder.add_node(\"ejecutar\", ejecutar)\nbuilder.add_node(\"cancelar\", cancelar)\nbuilder.add_node(\"responder\", responder)\nbuilder.add_edge(START, \"clasificar\")\nbuilder.add_conditional_edges(\"clasificar\", ruta)\nbuilder.add_edge(\"consultar_api\", \"aprobar\")\nfor fin in (\"ejecutar\", \"cancelar\", \"responder\"):\n    builder.add_edge(fin, END)\n\ngraph = builder.compile(checkpointer=InMemorySaver())   # en producción, uno durable\nconfig = {\"configurable\": {\"thread_id\": \"pedido-42\"}}\n\nprimera = graph.invoke({\"pedido\": \"reembolso del pedido 42\", \"log\": []}, config)\nprint(primera[\"__interrupt__\"][0].value)          # lo que ve el revisor\n\nfinal = graph.invoke(Command(resume=True), config)  # mismo thread_id\nprint(final[\"resultado\"])",
+      "pie": "Código armado con las piezas que muestra la documentación oficial de LangGraph (interrupt, Command, InMemorySaver, add_conditional_edges, RetryPolicy y el reductor con Annotated), verificada el 15 de diciembre de 2026. No se ejecuta en el chequeo y no lleva salida inventada: según la documentación, la primera llamada devuelve la interrupción bajo la clave __interrupt__ y la segunda devuelve el estado final. La documentación también ofrece graph.stream_events con version=\"v3\" y la recomienda para grafos con interrupciones."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Introducción a MCP: clientes, servidores, herramientas y recursos",
+      "md": "El **Model Context Protocol** (MCP) es un protocolo abierto para conectar aplicaciones de IA con fuentes de datos y herramientas. Resuelve un problema de combinatoria: sin un estándar, cada aplicación tiene que escribir un conector a medida para cada sistema. Con MCP, cada sistema publica **un servidor** y cada aplicación implementa **un cliente**.\n\nLos participantes, según la documentación oficial: el **host** es la aplicación de IA (Claude Code, Claude Desktop, VS Code); el host crea **un cliente MCP por cada servidor** al que se conecta, y cada cliente mantiene una conexión dedicada con su **servidor MCP**, que es el programa que ofrece el contexto. Un servidor local que usa **stdio** (entrada y salida estándar) suele atender a un solo cliente; uno remoto con **Streamable HTTP** suele atender a muchos.\n\nEl protocolo tiene dos capas. La **capa de datos** usa **JSON-RPC 2.0** y define los mensajes; la **capa de transporte** define cómo viajan (stdio o Streamable HTTP, con autenticación por tokens y OAuth recomendado). Los servidores exponen tres **primitivas**: **herramientas** (*tools*), funciones ejecutables que el **modelo** decide cuándo llamar; **recursos** (*resources*), datos de solo lectura identificados por una URI, que maneja la **aplicación**; y **prompts**, plantillas que invoca el **usuario**. Cada primitiva tiene su método de descubrimiento (`tools/list`, `resources/list`, `prompts/list`) y su método de uso (`tools/call`, `resources/read`, `prompts/get`). Del lado del cliente, la primitiva vigente es la **elicitación** (`elicitation/create`), que le permite al servidor pedirle datos o una confirmación al usuario.\n\nUn dato de actualidad: en la versión del protocolo `2026-07-28` MCP pasó a ser **sin estado** (*stateless*): cada pedido lleva en su campo `_meta` la versión del protocolo y las capacidades del cliente, y el servidor publica las suyas con el pedido `server/discover`. En esa misma versión quedaron **obsoletas** *roots*, *sampling* y el logging por protocolo; la documentación recomienda pasar carpetas por parámetros, llamar directo a la API del proveedor del modelo y loguear a `stderr` o con OpenTelemetry. Si encontrás tutoriales que hablan de un apretón de manos `initialize`, son de versiones anteriores."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Creación mínima de un servidor MCP",
+      "lenguaje": "python",
+      "codigo": "# servidor_pedidos.py (SDK de Python de MCP, versión 2)\nimport logging\n\nfrom mcp.server import MCPServer\n\nlogger = logging.getLogger(__name__)   # logging escribe en stderr, no en stdout\nmcp = MCPServer(\"pedidos\")\n\nPEDIDOS = {\"42\": \"entregado el 2 de diciembre, monto 1500\"}\n\n\n@mcp.tool()\ndef consultar_pedido(pedido_id: str) -> str:\n    \"\"\"Devuelve el estado y el monto de un pedido. Solo lectura.\n\n    Args:\n        pedido_id: número de pedido, por ejemplo \"42\"\n    \"\"\"\n    logger.info(\"consultar_pedido %s\", pedido_id)\n    return PEDIDOS.get(pedido_id, \"No existe ese pedido.\")\n\n\n@mcp.resource(\"politicas://reembolsos\")\ndef politica_reembolsos() -> str:\n    \"\"\"Política de reembolsos vigente, para dar contexto al modelo.\"\"\"\n    return \"Se reembolsa hasta 30 días después de la entrega, con aprobación de un supervisor.\"\n\n\nif __name__ == \"__main__\":\n    mcp.run(transport=\"stdio\")   # nunca print() en un servidor stdio",
+      "pie": "Sigue el tutorial oficial «Build an MCP server», que pide Python 3.10 o superior y el SDK de Python 2.0.0 o superior, e importa MCPServer desde mcp.server. El SDK arma el esquema de la herramienta a partir de las anotaciones de tipo y del docstring, así que escribí descripciones claras: son lo que lee el modelo. El tutorial advierte que en un servidor stdio escribir en stdout corrompe los mensajes JSON-RPC."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Consumo de una herramienta mediante MCP",
+      "lenguaje": "python",
+      "codigo": "# cliente.py: consume la herramienta del servidor por stdio\nimport asyncio\n\nfrom mcp import Client, StdioServerParameters\nfrom mcp.client.stdio import stdio_client\nfrom mcp_types import TextContent\n\n\nasync def main() -> None:\n    params = StdioServerParameters(command=\"python\", args=[\"servidor_pedidos.py\"])\n    async with Client(stdio_client(params)) as client:   # lanza el servidor y negocia versión\n        herramientas = await client.list_tools()\n        print([t.name for t in herramientas.tools])\n\n        res = await client.call_tool(\"consultar_pedido\", {\"pedido_id\": \"42\"})\n        textos = [b.text for b in res.content if isinstance(b, TextContent)]\n        print(textos, \"error:\", res.is_error)\n\n\nasyncio.run(main())",
+      "pie": "Basado en el tutorial oficial «Build an MCP client» (SDK 2.0 o superior). Al entrar al async with, el cliente lanza el servidor como subproceso y acuerda la versión del protocolo; al salir, lo cierra. call_tool devuelve un CallToolResult: si la herramienta lanza una excepción, no explota del lado del cliente, sino que llega con is_error activado, y conviene pasarle ese dato al modelo para que pruebe otra cosa. Para usarla con un modelo, convertís cada herramienta en un diccionario con name, description e input_schema y la pasás en el parámetro tools de la API de mensajes."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Comparación entre API directa, tool calling y MCP",
+      "columnas": [
+        "Criterio",
+        "API directa",
+        "Tool calling",
+        "MCP"
+      ],
+      "filas": [
+        [
+          "Quién decide llamar",
+          "tu código, siempre en el mismo lugar",
+          "el modelo elige herramienta y argumentos; tu código ejecuta",
+          "el modelo elige; el cliente MCP enruta al servidor"
+        ],
+        [
+          "Dónde vive la integración",
+          "dentro de tu aplicación",
+          "dentro de tu aplicación (función más esquema JSON)",
+          "en un servidor aparte, reutilizable por cualquier host"
+        ],
+        [
+          "Descubrimiento",
+          "no hay: está escrito en el código",
+          "lista fija de herramientas en cada pedido",
+          "dinámico con tools/list y avisos de cambio"
+        ],
+        [
+          "Costo en tokens",
+          "cero tokens extra",
+          "definiciones de herramientas en cada pedido",
+          "igual que tool calling, multiplicado por todas las herramientas conectadas"
+        ],
+        [
+          "Cuándo conviene",
+          "pasos deterministas que siempre se hacen",
+          "pocas acciones propias de una app",
+          "la misma integración la usan varios hosts o equipos"
+        ],
+        [
+          "Ejemplo resuelto: 5 hosts y 8 sistemas",
+          "5 × 8 = 40 integraciones a medida",
+          "5 × 8 = 40 definiciones mantenidas por separado",
+          "5 clientes + 8 servidores = 13 piezas"
+        ]
+      ],
+      "pie": "La última fila es el cálculo a mano del argumento central de MCP: pasar de un problema multiplicativo (N × M) a uno aditivo (N + M). Con 5 aplicaciones y 8 sistemas, el ahorro es de 40 a 13 piezas para mantener. En el workflow del proyecto conviven las tres: clasificar es una llamada directa, la elección de acción es tool calling y la consulta de pedidos llega por MCP."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Caso real: tokens de una tarea con herramientas MCP cargadas de una vez o usadas desde código",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "Definiciones y resultados por el contexto",
+            "Ejecución de código con MCP"
+          ],
+          "datasets": [
+            {
+              "label": "Tokens de la tarea",
+              "data": [
+                150000,
+                2000
+              ]
+            }
+          ]
+        },
+        "options": {
+          "plugins": {
+            "legend": {
+              "display": false
+            }
+          }
+        }
+      },
+      "pie": "Datos publicados por Anthropic en «Code execution with MCP: building more efficient agents» (blog de ingeniería, 4 de noviembre de 2025): en una tarea que baja la transcripción de una reunión de Google Drive y la adjunta a un lead de Salesforce, el uso pasó de 150.000 a 2.000 tokens, un ahorro del 98,7 %. El problema medido es que cargar todas las definiciones de herramientas y pasar resultados intermedios por el modelo llena la ventana de contexto."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Integraciones adicionales, otros frameworks, costos y errores comunes",
+      "md": "**Integraciones adicionales.** El mismo servidor que escribiste se puede probar por HTTP con `uv run mcp run servidor_pedidos.py --transport streamable-http` (comando del SDK, después de instalarlo con `uv add \"mcp[cli]\"`), conectar a Claude Desktop agregándolo en la clave `mcpServers` de su archivo de configuración, o usar desde LangChain, cuya documentación actual indica instalar `langchain[mcp]` y envolver el servidor con un `MCPAdapter` que lista las herramientas para pasárselas a un agente. Para inspeccionar un servidor sin escribir cliente existe el **MCP Inspector**, una de las herramientas de desarrollo del proyecto. En [MCP: conectar Claude con tus propios sistemas](#/leccion/P-017) tenés el recorrido con Claude Code.\n\n**Comparación con otros frameworks.** Un bucle propio en Python (como el motor en miniatura) te da control total, pero tenés que escribir vos los checkpoints, los reintentos y la reanudación. LangGraph es de bajo nivel: no esconde el grafo, y a cambio te da persistencia, interrupciones y reintentos probados. CrewAI se describe como un framework para orquestar agentes autónomos y separa dos piezas: los **Flows**, workflows guiados por eventos que manejan estado, y los **Crews**, equipos de agentes que reciben trabajo de un Flow. La pregunta para elegir no es cuál es mejor, sino **cuánto control necesitás sobre cada transición**. Para un flujo con dinero en juego y aprobaciones, el control explícito suele ganar.\n\n**Costo.** Una interrupción no cuesta tokens: mientras espera, el grafo no corre. Sí cuesta almacenamiento (un checkpoint por superpaso y por hilo) y, sobre todo, **latencia humana**: minutos u horas. Cada herramienta conectada agrega su definición a los tokens de entrada de cada llamada al modelo, por eso conectar 20 servidores \"por las dudas\" encarece todo, como muestra el caso del gráfico.\n\n**Errores comunes.** Cobrar dos veces porque el pago estaba antes de `interrupt`; perder el hilo por reanudar con otro `thread_id`; usar `InMemorySaver` en producción y perder las aprobaciones pendientes al reiniciar; un `print()` en un servidor stdio que rompe el protocolo; descripciones de herramientas vagas que hacen que el modelo elija mal; y conectar servidores MCP de terceros sin revisarlos, que es la puerta del **envenenamiento de herramientas** (lo ves en [Seguridad de agentes y de MCP](#/leccion/E-034)).\n\n**Cuándo no usarlo.** Si tu flujo es lineal, sin ciclos ni pausas, un par de funciones encadenadas alcanza y LangGraph es una dependencia de más. Si la integración la usa una sola aplicación y nadie más, un servidor MCP agrega un proceso, un transporte y una superficie de ataque que no necesitás: una herramienta local de tool calling es más simple."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Laboratorio: integración de una herramienta externa con aprobación humana",
+      "md": "Este laboratorio también cierra la **finalización del workflow del proyecto**: al terminar, tu agente tiene su forma definitiva antes de pasar a seguridad y despliegue (Clase 11). Partí del código de LangGraph y del servidor MCP de esta lección.",
+      "pasos": [
+        "Agregá al servidor MCP una segunda herramienta, `emitir_reembolso(pedido_id: str, monto: int, clave_idempotencia: str)`, que guarde en un diccionario las claves ya usadas y, si la clave se repite, devuelva el resultado anterior sin reembolsar de nuevo.",
+        "En el grafo, reemplazá el `consultar_api` simulado por una llamada al cliente MCP (`call_tool(\"consultar_pedido\", ...)`) y hacé que `ejecutar` llame a `emitir_reembolso` usando como clave de idempotencia el `thread_id`.",
+        "En el nodo `aprobar`, mostrá al revisor el pedido, el monto y el texto completo de la política leída del recurso `politicas://reembolsos`. Permití tres respuestas: aprobar, rechazar o aprobar con otro monto (resume con un diccionario).",
+        "Agregá un manejador de error: si `consultar_pedido` falla los 3 intentos, el flujo termina en un nodo que responde «no pude verificar el pedido, lo derivo a una persona» y no ejecuta nada.",
+        "Bajá el `recursion_limit` a un valor que justifiques contando el camino más largo de tu grafo.",
+        "Escribí tres pruebas: un pedido informativo que no pasa por aprobación, un reembolso rechazado que no llama a `emitir_reembolso` y un reembolso aprobado que se reanuda dos veces seguidas sin reembolsar dos veces."
+      ],
+      "listo": "Está listo cuando: (1) ningún reembolso se ejecuta sin una aprobación registrada con el monto exacto; (2) reanudar dos veces el mismo hilo produce un solo reembolso gracias a la clave de idempotencia; (3) una falla persistente del sistema de pedidos termina en derivación y no en excepción; (4) el servidor MCP no escribe nada en stdout; (5) podés explicar con un dibujo del grafo cada transición y el número de pasos del camino más largo."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Un agente que toca sistemas reales necesita tres cosas que esta clase junta: un **estado que se guarda** en cada paso (para reintentar y reanudar), una **pausa explícita** antes de toda acción sensible, con la persona viendo exactamente qué se va a ejecutar, y una forma **estándar** de conectarse con sistemas externos. LangGraph aporta las dos primeras con checkpoints e `interrupt`; MCP aporta la tercera con servidores reutilizables. El trabajo del ingeniero es decidir **qué** acciones son sensibles, **cuántos** reintentos tolera el presupuesto de latencia y **qué** herramientas vale la pena conectar."
+    }
+  ],
+  "resumen": [
+    "Un **workflow con estado** guarda una foto del estado en cada superpaso (checkpoint), lo que permite reintentar, pausar y reanudar sin perder nada.",
+    "En LangGraph cada nodo devuelve un cambio parcial y el **reductor** de cada clave decide si se pisa o se acumula; las rutas se definen con aristas fijas, condicionales o con `Command`.",
+    "La **RetryPolicy** por defecto hace 3 intentos con esperas de 0,5 s y 1 s; las fallas persistentes van a un **manejador de error** que compensa.",
+    "Con `interrupt` el grafo se detiene antes de una **acción sensible**; al reanudar con el mismo `thread_id` el nodo se re-ejecuta entero, así que lo anterior a la pausa tiene que ser **idempotente**.",
+    "**MCP** separa host, cliente y servidor; los servidores exponen herramientas (las elige el modelo), recursos (los maneja la aplicación) y prompts (los invoca el usuario), y convierte N × M integraciones en N + M."
+  ],
+  "glosario": [
+    {
+      "es": "humano en el circuito",
+      "en": "human-in-the-loop",
+      "def": "Diseño en el que el flujo se detiene en un punto definido para que una persona apruebe, edite o rechace antes de seguir."
+    },
+    {
+      "es": "punto de control",
+      "en": "checkpoint",
+      "def": "Foto del estado de un grafo guardada al final de un superpaso, asociada a un hilo, que permite reanudar o volver atrás."
+    },
+    {
+      "es": "reductor de estado",
+      "en": "state reducer",
+      "def": "Función que combina el valor viejo de una clave del estado con el cambio que devuelve un nodo; por defecto, el nuevo pisa al viejo."
+    },
+    {
+      "es": "servidor mcp",
+      "en": "MCP server",
+      "def": "Programa que ofrece herramientas, recursos y prompts a aplicaciones de IA a través del Model Context Protocol."
+    },
+    {
+      "es": "cliente mcp",
+      "en": "MCP client",
+      "def": "Componente del host que mantiene una conexión dedicada con un servidor MCP y obtiene de él contexto y herramientas."
+    },
+    {
+      "es": "primitivas de mcp",
+      "en": "MCP primitives",
+      "def": "Los tipos de cosas que se intercambian por MCP: herramientas, recursos y prompts del lado del servidor, y elicitación del lado del cliente."
+    },
+    {
+      "es": "idempotencia",
+      "en": "idempotency",
+      "def": "Propiedad de una operación que, ejecutada dos veces, deja el mismo resultado que ejecutada una vez."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Un nodo de LangGraph devuelve {\"log\": [\"b\"]} y el estado tenía log = [\"a\"]. La clave log está declarada como Annotated[list[str], add]. ¿Cuánto vale log después?",
+      "opciones": [
+        "[\"b\"]",
+        "[\"a\", \"b\"]",
+        "[\"a\"]",
+        "[[\"a\"], [\"b\"]]"
+      ],
+      "correcta": 1,
+      "explicacion": "Con el reductor add, el valor viejo y el nuevo se suman como listas. Sin reductor, el valor por defecto sería reemplazar y quedaría [\"b\"]."
+    },
+    {
+      "pregunta": "Con RetryPolicy por defecto (max_attempts=3, initial_interval=0.5, backoff_factor=2.0) y sin contar el jitter, ¿cuántos segundos de espera suma un nodo que falla dos veces y anda en el tercer intento?",
+      "opciones": [
+        "0,5 s",
+        "1,0 s",
+        "1,5 s",
+        "3,5 s"
+      ],
+      "correcta": 2,
+      "explicacion": "Espera 0,5 s antes del segundo intento y 1,0 s antes del tercero: 0,5 + 1,0 = 1,5 s. max_attempts cuenta el intento original."
+    },
+    {
+      "pregunta": "Un nodo hace un cobro con tarjeta y después llama a interrupt para pedir confirmación. ¿Qué pasa al reanudar?",
+      "opciones": [
+        "Nada raro: el nodo sigue desde la línea de interrupt",
+        "El nodo se re-ejecuta desde el principio y el cobro puede hacerse dos veces",
+        "LangGraph detecta el cobro y lo salta",
+        "El grafo falla porque interrupt no se puede usar después de un efecto secundario"
+      ],
+      "correcta": 1,
+      "explicacion": "La documentación indica que al reanudar el nodo vuelve a correr desde el principio. Los efectos secundarios antes de interrupt tienen que ser idempotentes o moverse después o a otro nodo."
+    },
+    {
+      "pregunta": "Según la documentación de MCP, ¿quién controla cada primitiva del servidor?",
+      "opciones": [
+        "Herramientas: el usuario; recursos: el modelo; prompts: la aplicación",
+        "Herramientas: el modelo; recursos: la aplicación; prompts: el usuario",
+        "Las tres las controla el servidor",
+        "Herramientas y recursos: el modelo; prompts: el servidor"
+      ],
+      "correcta": 1,
+      "explicacion": "Las herramientas las decide llamar el modelo, los recursos los maneja la aplicación como contexto de solo lectura y los prompts los invoca el usuario de forma explícita."
+    },
+    {
+      "pregunta": "Una empresa tiene 4 aplicaciones de IA y quiere conectarlas a 6 sistemas internos. ¿Cuántas piezas tiene que mantener con integraciones a medida y cuántas con MCP?",
+      "opciones": [
+        "24 y 24",
+        "10 y 24",
+        "24 y 10",
+        "6 y 4"
+      ],
+      "correcta": 2,
+      "explicacion": "A medida es multiplicativo: 4 × 6 = 24 conectores. Con MCP es aditivo: 4 clientes más 6 servidores = 10."
+    },
+    {
+      "pregunta": "Tu servidor MCP usa transporte stdio y agregaste print(\"procesando\") dentro de una herramienta. ¿Qué problema causa?",
+      "opciones": [
+        "Ninguno: se ve en la consola del host",
+        "Corrompe los mensajes JSON-RPC, porque stdout es el canal del protocolo",
+        "Hace que la herramienta devuelva is_error",
+        "Solo afecta al transporte Streamable HTTP"
+      ],
+      "correcta": 1,
+      "explicacion": "En stdio, stdout transporta los mensajes del protocolo. Para registrar hay que usar logging, que escribe en stderr."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "ITBA: Certificación Profesional en Desarrollador de Agentes de IA (temario de la Clase 10)",
+      "url": "https://innovacion.itba.edu.ar/programas/negocios-digitales/desarrollador-de-agentes-de-ia"
+    },
+    {
+      "nombre": "LangGraph: Interrupts (documentación oficial)",
+      "url": "https://docs.langchain.com/oss/python/langgraph/interrupts"
+    },
+    {
+      "nombre": "LangGraph: Graph API (estado, reductores, superpasos, recursion_limit)",
+      "url": "https://docs.langchain.com/oss/python/langgraph/graph-api"
+    },
+    {
+      "nombre": "LangGraph: Fault tolerance (RetryPolicy, timeouts, manejadores de error)",
+      "url": "https://docs.langchain.com/oss/python/langgraph/fault-tolerance"
+    },
+    {
+      "nombre": "Model Context Protocol: Architecture overview",
+      "url": "https://modelcontextprotocol.io/docs/learn/architecture"
+    },
+    {
+      "nombre": "Model Context Protocol: Build an MCP server",
+      "url": "https://modelcontextprotocol.io/docs/develop/build-server"
+    },
+    {
+      "nombre": "Model Context Protocol: Build an MCP client",
+      "url": "https://modelcontextprotocol.io/docs/develop/build-client"
+    },
+    {
+      "nombre": "Anthropic Engineering: Code execution with MCP",
+      "url": "https://www.anthropic.com/engineering/code-execution-with-mcp"
+    }
+  ],
+  "verificado": "2026-12-16"
+}

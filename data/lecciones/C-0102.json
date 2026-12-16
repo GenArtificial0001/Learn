@@ -1,0 +1,416 @@
+{
+  "id": "C-0102",
+  "titulo": "Encadenamiento lógico: orquestación con LangChain",
+  "subtitulo": "Módulo 2 de AI Engineering de Coderhouse: cadenas con LCEL y runnables, validación estructurada y resiliencia, evaluación de la orquestación con contratos de datos, y la pre-entrega 2",
+  "modulo": "Coderhouse · Curso de AI Engineering · Módulo 2",
+  "programa": "coderhouse-ai-engineering",
+  "minutos": 25,
+  "nivel": "intermedio",
+  "objetivos": [
+    "Explicar qué es un runnable y componer cadenas con LCEL usando secuencias, ramas en paralelo, RunnableLambda y RunnablePassthrough.",
+    "Usar invoke, batch con max_concurrency y stream, y pasar configuración (run_name, tags, metadata) para trazar cada corrida.",
+    "Definir la salida de un paso como contrato con Pydantic y obtenerla con with_structured_output, sin perder el error cuando falla.",
+    "Separar fallas de transporte y de contrato, y resolverlas con max_retries, with_retry, el error como pista y with_fallbacks.",
+    "Calcular la probabilidad de cumplir el contrato y el costo esperado de los reintentos, y evaluar un pipeline con un golden set."
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla el **Módulo 2** del **Curso de AI Engineering** de **Coderhouse**, titulado «Encadenamiento lógico: orquestación con LangChain». En el módulo 1 armaste un cliente robusto que le habla a un modelo; acá aprendés a **encadenar** pasos (limpiar la entrada, armar el prompt, llamar al modelo, validar la salida, guardar) para que un sistema con LLM se comporte como un **pipeline** predecible y no como una conversación suelta. Al desplegar el módulo en la página oficial del curso aparecen estas clases, y la lección las desarrolla en este orden:\n\n1. **Arquitectura de cadenas con LCEL y runnables**: qué es un runnable, cómo se componen con el operador `|`, las ramas en paralelo, `RunnableLambda`, `RunnablePassthrough` y los métodos `invoke`, `batch` y `stream`.\n2. **Validación estructurada y resiliencia en cadenas**: salidas estructuradas con Pydantic y `with_structured_output`, validadores, reintentos con `with_retry`, respaldo con `with_fallbacks` y el error como pista para el siguiente intento.\n3. **Evaluación: Orquestación y contratos de datos**: qué es un contrato de datos entre pasos, cómo se prueba, qué métricas se miden (validez, exactitud por campo, reintentos, latencia) y cómo se arma un golden set.\n4. **Pre-entrega 2: Pipeline de procesamiento validado**: un proyecto guiado con código base que corre, pasos y criterios de aprobación.\n\nSe apoya en lecciones que ya tenés en Learn: [Salidas estructuradas y validación](#/leccion/E-011), [Workflows y agentes: cuándo usar cada uno](#/leccion/E-018) y [Evals: probar un sistema que no es determinista](#/leccion/E-024). Acá todo se baja a la herramienta del módulo, LangChain, y a la pregunta de ingeniería: cómo hacer que cada eslabón entregue exactamente lo que el siguiente espera."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 1. Arquitectura de cadenas con LCEL y runnables",
+      "md": "Casi ninguna aplicación con LLM es una sola llamada. Un clasificador de reclamos, por ejemplo, **limpia** el texto, arma un **prompt** con instrucciones, llama al **modelo**, **interpreta** la respuesta y la **guarda**. Si cada paso es una función con su propia forma de llamarse, el código se llena de pegamento: conversiones, `try`, bucles para procesar listas, versiones asíncronas duplicadas. LangChain resuelve eso con una idea sola: **todo paso es un runnable**.\n\n**Qué es un runnable.** Según la referencia de `langchain_core`, un *Runnable* es una unidad de trabajo que se puede invocar, procesar en lote, transmitir en vivo, transformar y componer. Todos comparten los mismos métodos:\n\n- `invoke` transforma una entrada en una salida; `ainvoke` es su versión asíncrona.\n- `batch` procesa una lista de entradas; por defecto corre `invoke` en paralelo con un grupo de hilos. Con `config={\"max_concurrency\": 5}` le ponés techo a cuántas llamadas van a la vez, que es lo que te protege del límite de pedidos del proveedor.\n- `stream` devuelve la salida a medida que se produce, para mostrar texto mientras el modelo genera.\n\nUn prompt de plantilla, un modelo de chat, un analizador de salida (*output parser*) y una función tuya envuelta en `RunnableLambda` son todos runnables. Por eso se pueden enchufar entre sí.\n\n**LCEL, el lenguaje para componerlos.** LCEL (*LangChain Expression Language*) es la forma declarativa de unir runnables:\n\n- **Secuencia.** `a | b | c` arma un `RunnableSequence`: la salida de cada uno es la entrada del siguiente. El resultado también es un runnable, así que la cadena entera tiene `invoke`, `batch` y `stream` gratis.\n- **Paralelo.** Un diccionario dentro de una secuencia se convierte solo en un `RunnableParallel`: cada valor recibe **la misma entrada** y la salida es un diccionario con una clave por rama. Sirve para calcular a la vez un resumen, una categoría y un puntaje de urgencia del mismo reclamo.\n- **Pasar y agregar.** `RunnablePassthrough()` devuelve la entrada sin tocarla (útil para conservar el original en una rama), y `RunnablePassthrough.assign(clave=funcion)` agrega una clave nueva al diccionario sin perder las otras.\n- **Funciones propias.** `RunnableLambda(fn)` envuelve cualquier función de Python para que funcione en contextos síncronos y asíncronos y aparezca en las trazas. La referencia aclara un límite: un `RunnableLambda` no transmite en vivo, así que si lo ponés al final de una cadena, el streaming se corta ahí.\n\n**La configuración viaja con la llamada.** Todo método acepta un `config` (`RunnableConfig`). La guía de modelos de LangChain lista sus claves: `run_name` identifica esa invocación en logs y trazas, `tags` y `metadata` se heredan a todos los subpasos para filtrar después, `max_concurrency` limita el paralelismo de `batch` y `callbacks` engancha manejadores de eventos. Con eso, sin tocar la cadena, podés marcar una corrida como «pre-entrega-2» y encontrarla después en LangSmith.\n\n**Cuándo una cadena alcanza y cuándo no.** Una cadena LCEL es un **grafo acíclico**: los datos van siempre hacia adelante. Para pasos fijos (extraer, clasificar, resumir, validar) es ideal, porque es predecible, se prueba paso por paso y es barata. Cuando el sistema tiene que **volver atrás** (reintentar con otra estrategia, preguntar al usuario, decidir qué herramienta usar en un bucle), necesitás estado y ciclos: eso es LangGraph, que llega en el módulo 5. Es la misma distinción entre *workflow* y *agente* de la lección [Workflows y agentes](#/leccion/E-018)."
+    },
+    {
+      "tipo": "analogia",
+      "titulo": "Caños con la misma rosca",
+      "md": "Pensá en una instalación de agua. Si cada caño tuviera una rosca distinta, cada unión necesitaría un adaptador hecho a mano. LangChain estandariza la rosca: todo runnable recibe algo por `invoke` y devuelve algo, así que cualquier pieza se enrosca con cualquier otra usando `|`. Una «T» reparte el agua a varios caños a la vez (el diccionario que se vuelve `RunnableParallel`), y una llave de paso con filtro deja pasar solo el agua limpia (el validador). Pero la rosca común no garantiza que lo que sale de un caño sea lo que el siguiente necesita: para eso está el **contrato de datos**, que es el tema 2 y el 3."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "LCEL desarmado: un mini operador | en Python puro",
+      "lenguaje": "python",
+      "codigo": "# Mini LCEL en Python puro: el operador | arma una secuencia y un dict corre ramas en paralelo\nimport time\nfrom concurrent.futures import ThreadPoolExecutor\n\nclass Runnable:\n    def __init__(self, fn, nombre):\n        self.fn, self.nombre = fn, nombre\n    def invoke(self, x):\n        return self.fn(x)\n    def batch(self, xs, max_concurrency=4):\n        with ThreadPoolExecutor(max_workers=max_concurrency) as pool:\n            return list(pool.map(self.invoke, xs))\n    def __or__(self, otro):                       # a | b  ->  secuencia\n        otro = coercer(otro)\n        return Runnable(lambda x: otro.invoke(self.invoke(x)), f\"{self.nombre} | {otro.nombre}\")\n\ndef coercer(obj):\n    if isinstance(obj, Runnable):\n        return obj\n    if isinstance(obj, dict):                     # dict -> ramas en paralelo sobre la misma entrada\n        def paralelo(x):\n            with ThreadPoolExecutor() as pool:\n                fut = {k: pool.submit(coercer(v).invoke, x) for k, v in obj.items()}\n                return {k: f.result() for k, f in fut.items()}\n        return Runnable(paralelo, \"{\" + \", \".join(obj) + \"}\")\n    if callable(obj):\n        return Runnable(obj, getattr(obj, \"__name__\", \"lambda\"))\n    raise TypeError(obj)\n\ndef llm_falso(prompt):                            # simula un modelo: tarda 0,2 s\n    time.sleep(0.2)\n    return f\"<resumen de {len(prompt.split())} palabras>\"\n\nlimpiar = Runnable(lambda t: \" \".join(t.split()), \"limpiar\")\nprompt = Runnable(lambda t: f\"Resumí este reclamo: {t}\", \"prompt\")\nmodelo = Runnable(llm_falso, \"modelo\")\ncadena = limpiar | {\n    \"resumen\": prompt | modelo,\n    \"palabras\": lambda t: len(t.split()),\n    \"urgente\": lambda t: \"no anda\" in t.lower(),\n}\nprint(\"cadena:\", cadena.nombre)\nt0 = time.perf_counter()\nprint(cadena.invoke(\"  El auto   NO ANDA desde el service  \"))\nprint(f\"invoke: {time.perf_counter() - t0:.1f} s\")\n\nreclamos = [f\"reclamo número {i} sobre la garantía\" for i in range(8)]\nfor mc in (1, 4, 8):\n    t0 = time.perf_counter()\n    cadena.batch(reclamos, max_concurrency=mc)\n    print(f\"batch de 8 con max_concurrency={mc}: {time.perf_counter() - t0:.1f} s\")\n",
+      "salida": "cadena: limpiar | {resumen, palabras, urgente}\n{'resumen': '<resumen de 10 palabras>', 'palabras': 7, 'urgente': True}\ninvoke: 0.2 s\nbatch de 8 con max_concurrency=1: 1.6 s\nbatch de 8 con max_concurrency=4: 0.4 s\nbatch de 8 con max_concurrency=8: 0.2 s",
+      "pie": "Solo biblioteca estándar; el modelo está simulado con una espera de 0,2 s. No es LangChain: es una reconstrucción de juguete de la idea, para que veas qué hace el operador `|` (encadenar invoke), qué hace un dict (ramas en paralelo sobre la misma entrada) y qué hace `max_concurrency` en `batch`. Con 8 pedidos de 0,2 s, en serie se tarda 1,6 s; con 4 a la vez, dos tandas de 0,2 s; con 8, una sola tanda. Los tiempos son reales de la simulación y pueden variar unas centésimas."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "La misma cadena con LangChain: prompt, modelo, parser, paralelo y batch",
+      "lenguaje": "python",
+      "codigo": "# pip install langchain langchain-anthropic\n# En el entorno: ANTHROPIC_API_KEY (la lee el integrador del proveedor)\nfrom langchain.chat_models import init_chat_model\nfrom langchain_core.output_parsers import StrOutputParser\nfrom langchain_core.prompts import ChatPromptTemplate\nfrom langchain_core.runnables import RunnableLambda, RunnablePassthrough\n\nmodelo = init_chat_model(\"claude-sonnet-5-5\", temperature=0, max_retries=2, timeout=30)\n\nlimpiar = RunnableLambda(lambda d: {\"reclamo\": \" \".join(d[\"reclamo\"].split())})\nresumir = (ChatPromptTemplate.from_messages([\n               (\"system\", \"Sos analista de posventa. Respondé en una sola frase.\"),\n               (\"human\", \"Resumí este reclamo: {reclamo}\")])\n           | modelo\n           | StrOutputParser())\n\n# Un dict dentro de una secuencia se convierte en RunnableParallel: ramas sobre la misma entrada\ncadena = limpiar | {\n    \"resumen\": resumir,\n    \"palabras\": RunnableLambda(lambda d: len(d[\"reclamo\"].split())),\n    \"original\": RunnablePassthrough(),\n}\n# .assign agrega una clave nueva calculada a partir de las anteriores, sin perder las demás\ncadena = cadena | RunnablePassthrough.assign(largo_resumen=lambda d: len(d[\"resumen\"]))\n\nprint(cadena.invoke({\"reclamo\": \"  El auto   NO ANDA desde el service  \"}))\n\n# batch corre los pedidos en paralelo; max_concurrency pone el techo\nreclamos = [{\"reclamo\": f\"reclamo {i} sobre la garantía\"} for i in range(20)]\nresultados = cadena.batch(reclamos, config={\"max_concurrency\": 5, \"run_name\": \"resumir_reclamos\",\n                                            \"tags\": [\"pre-entrega-2\"]})\n\nfor trozo in resumir.stream({\"reclamo\": \"Pide turno para el service de 20.000 km\"}):\n    print(trozo, end=\"\", flush=True)   # stream: el texto llega a medida que se genera\n",
+      "pie": "No se ejecuta en esta web: necesita los paquetes langchain y langchain-anthropic y la clave en ANTHROPIC_API_KEY. Escrito según la referencia de langchain_core (operador |, dict convertido en RunnableParallel, RunnableLambda, RunnablePassthrough) y la guía de modelos de LangChain (init_chat_model con temperature, timeout y max_retries; batch con max_concurrency, run_name y tags en el config; stream). No mostramos salida porque depende del modelo."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "El pipeline validado de la pre-entrega",
+      "mermaid": "flowchart LR\n  A[\"Reclamo crudo\"] --> B[\"Limpiar y normalizar\"]\n  B --> C[\"Prompt con instrucciones y esquema\"]\n  C --> D[\"Modelo principal con salida estructurada\"]\n  D --> E{\"¿Cumple el contrato?\"}\n  E -->|sí| F[\"Ticket validado\"]\n  E -->|no| G{\"¿Quedan intentos?\"}\n  G -->|sí| H[\"Agregar el error como pista\"]\n  H --> D\n  G -->|no| I[\"Modelo de respaldo\"]\n  I --> F\n  F --> J[\"Guardar y registrar métricas\"]",
+      "pie": "Cada flecha es una frontera con contrato: lo que sale de un paso tiene una forma conocida. El bucle de reintento está adentro de un paso; la cadena completa sigue yendo siempre hacia adelante."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 2. Validación estructurada y resiliencia en cadenas",
+      "md": "Un LLM devuelve texto. Tu sistema necesita **datos**: una categoría de una lista cerrada, una prioridad entera, una fecha. El paso que convierte uno en otro es el más frágil del pipeline, porque el modelo puede agregar un «¡Claro! Acá está:», inventar una categoría que no existe o escribir «alta» donde esperabas un número.\n\n**Salida estructurada.** Hay tres niveles de exigencia, de menor a mayor:\n\n1. **Pedirlo en el prompt** («respondé en JSON con estas claves»). Funciona casi siempre, y por eso es peligroso: falla poco y sin avisar.\n2. **Usar la función del proveedor.** Los proveedores modernos aceptan un esquema y obligan al modelo a respetarlo, con llamadas a herramientas o con un modo de esquema JSON. En LangChain eso es `modelo.with_structured_output(Esquema)`. Según la referencia de `ChatAnthropic`, el parámetro `method` acepta `'function_calling'` (por defecto) o `'json_schema'`.\n3. **Validar del lado tuyo siempre**, aunque el proveedor garantice el formato. El formato puede estar bien y el contenido mal: una prioridad 9, un resumen vacío, un correo personal adentro del resumen.\n\n**Pydantic como contrato.** Con Pydantic declarás el esquema como una clase: `Literal[...]` para valores cerrados, `Field(ge=1, le=5)` para rangos, `min_length` para largos, y **validadores** para reglas de negocio. La documentación de Pydantic distingue validadores *after* (corren después de la validación interna y son los más seguros), *before* (reciben la entrada cruda), *plain* y *wrap*, y validadores de modelo para reglas que cruzan campos (por ejemplo, que una prioridad 5 exija categoría «garantia»). La misma clase sirve para pedirle el esquema al modelo y para validar lo que devuelve.\n\n**`include_raw`: no perder el error.** Por defecto `with_structured_output` devuelve el objeto ya interpretado y lanza una excepción si no puede. Con `include_raw=True`, la referencia indica que la salida es siempre un diccionario con tres claves: `raw` (el mensaje original del modelo), `parsed` (el objeto) y `parsing_error` (el error, si hubo). Así podés registrar qué devolvió el modelo cuando rompió el contrato, que es oro para mejorar el prompt.\n\n**Resiliencia: reintentar y tener respaldo.** Hay dos familias de fallas y cada una tiene su remedio:\n\n- **Fallas de transporte** (red, timeout, error 429 o 5xx): las reintenta el propio cliente del modelo con `max_retries`, como viste en el módulo 1.\n- **Fallas de contrato** (la respuesta llegó pero no valida): las reintenta tu cadena. `runnable.with_retry(...)` envuelve cualquier runnable; según la referencia, sus parámetros son `retry_if_exception_type` (una tupla de excepciones, o una función que decide si reintentar), `wait_exponential_jitter` (por defecto `True`), `stop_after_attempt` (por defecto 3) y `exponential_jitter_params`. Conviene reintentar **solo** tu excepción de contrato, no cualquier error: un error de programación reintentado tres veces solo gasta el triple.\n- **Respaldo.** `runnable.with_fallbacks([otro])` prueba los respaldos en orden hasta que uno funcione. Su firma tiene `exceptions_to_handle`, por defecto `(Exception,)`, y `exception_key`, por defecto `None`; si le das un nombre, la excepción del intento anterior se le pasa al respaldo dentro de la entrada con esa clave.\n\n**El error como pista.** Reintentar exactamente el mismo prompt a temperatura 0 suele dar exactamente la misma respuesta mala. Lo que funciona es devolverle al modelo **qué regla rompió** («prioridad tiene que ser un entero de 1 a 5») en el siguiente intento. Es el patrón evaluador-optimizador en miniatura: un validador determinista evalúa, el modelo corrige."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "Probabilidad de cumplir el contrato y llamadas esperadas con k intentos",
+      "tex": "\\begin{aligned} P_{\\text{ok}}(k) &= 1-(1-p)^{k} \\\\ \\mathbb{E}[\\text{llamadas}] &= \\sum_{i=0}^{k-1}(1-p)^{i} = \\frac{1-(1-p)^{k}}{p} \\end{aligned}",
+      "pie": "En palabras: si cada intento cumple el contrato con probabilidad p, de forma independiente, la probabilidad de lograrlo en alguno de k intentos es uno menos la probabilidad de fallar los k. La cantidad esperada de llamadas es la suma de las probabilidades de llegar a cada intento: el primero siempre, el segundo con probabilidad 1 − p, el tercero con (1 − p) al cuadrado, y así. Con el error como pista, los intentos no son independientes (el segundo suele ser mejor que el primero), así que la fórmula es una cota pesimista útil para dimensionar."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: cuánto cuesta blindar un clasificador",
+      "md": "Datos: el modelo cumple el contrato el 80 % de las veces (p = 0,8); permitís k = 3 intentos; el primer intento usa 700 tokens de entrada y 150 de salida; cada reintento reenvía el prompt, la respuesta mala y el mensaje de error, 900 tokens de entrada y 150 de salida. Precios de Claude Sonnet 5.5 según la página oficial: USD 2 por millón de tokens de entrada y USD 10 por millón de salida. Volumen: 10.000 reclamos por mes.",
+      "pasos": [
+        "Probabilidad de cumplir: 1 − 0,2³ = 1 − 0,008 = 0,992. Sin reintentos sería 0,8: pasás de 2.000 reclamos rotos por mes a 80.",
+        "Llamadas esperadas: 1 + 0,2 + 0,04 = 1,24 por reclamo.",
+        "Tokens de entrada esperados: 700 + 0,2 × 900 + 0,04 × 900 = 700 + 180 + 36 = 916. De salida: 150 × 1,24 = 186.",
+        "Costo por reclamo: 916 × 2 / 1.000.000 = 0,001832 USD más 186 × 10 / 1.000.000 = 0,00186 USD, total 0,003692 USD. Por mes: 10.000 × 0,003692 ≈ 36,92 USD.",
+        "Sin reintentos: 700 × 2 / 1.000.000 + 150 × 10 / 1.000.000 = 0,0029 USD por reclamo, 29 USD por mes. Blindar cuesta unos 7,92 USD más por mes, un 27 % más, y elimina 1.920 reclamos rotos.",
+        "Los 80 que agotan los intentos van al respaldo. Si un intento tarda 1,5 s, el tiempo esperado es 1,24 × 1,5 ≈ 1,86 s y el peor caso del paso principal es 4,5 s más lo que tarde el respaldo: ese peor caso es el que tenés que comparar con tu presupuesto de latencia.",
+        "Conclusión: si p fuera 0,95, las llamadas esperadas bajarían a 1,05. Mejorar el prompt y el esquema (subir p) suele ser más barato que agregar intentos."
+      ]
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Probabilidad de cumplir el contrato según la cantidad de intentos",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "1 intento",
+            "2",
+            "3",
+            "4",
+            "5"
+          ],
+          "datasets": [
+            {
+              "label": "p = 0,60",
+              "data": [
+                60,
+                84,
+                93.6,
+                97.44,
+                98.98
+              ]
+            },
+            {
+              "label": "p = 0,80",
+              "data": [
+                80,
+                96,
+                99.2,
+                99.84,
+                99.97
+              ]
+            },
+            {
+              "label": "p = 0,95",
+              "data": [
+                95,
+                99.75,
+                99.99,
+                100,
+                100
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "min": 55,
+              "max": 100,
+              "title": {
+                "display": true,
+                "text": "% de salidas válidas"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Calculado con la fórmula 1 − (1 − p)^k, suponiendo intentos independientes; los valores de p son ilustrativos. La lección práctica: el segundo intento es el que más aporta, y a partir del tercero la mejora es marginal salvo que el modelo cumpla poco. Con p = 0,60, ni cinco intentos llegan al 99 %: ahí hay que arreglar el prompt o el esquema."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Contrato, reintento con pista y respaldo, paso por paso",
+      "lenguaje": "python",
+      "codigo": "# Contrato de datos + validación + reintento con el error como pista + respaldo (todo simulado)\nimport json\nfrom dataclasses import dataclass\n\nCATEGORIAS = {\"garantia\", \"facturacion\", \"repuestos\", \"otro\"}\n\nclass ErrorDeContrato(ValueError): ...\n\n@dataclass(frozen=True)\nclass Ticket:                                    # el contrato: tipos, dominios y reglas\n    categoria: str\n    prioridad: int                               # 1 (baja) a 5 (crítica)\n    resumen: str\n\n    @classmethod\n    def validar(cls, texto: str) -> \"Ticket\":\n        try:\n            d = json.loads(texto)\n        except json.JSONDecodeError as e:\n            raise ErrorDeContrato(f\"no es JSON: {e.msg}\")\n        faltan = {\"categoria\", \"prioridad\", \"resumen\"} - d.keys()\n        if faltan:\n            raise ErrorDeContrato(f\"faltan campos: {sorted(faltan)}\")\n        if d[\"categoria\"] not in CATEGORIAS:\n            raise ErrorDeContrato(f\"categoria '{d['categoria']}' fuera de {sorted(CATEGORIAS)}\")\n        if not isinstance(d[\"prioridad\"], int) or not 1 <= d[\"prioridad\"] <= 5:\n            raise ErrorDeContrato(\"prioridad tiene que ser un entero de 1 a 5\")\n        if not 10 <= len(d[\"resumen\"]) <= 200:\n            raise ErrorDeContrato(\"resumen de 10 a 200 caracteres\")\n        return cls(d[\"categoria\"], d[\"prioridad\"], d[\"resumen\"])\n\n# Respuestas guionadas de un \"modelo\" principal que se equivoca y de uno de respaldo\nGUION = {\n    \"R1\": ['{\"categoria\": \"garantia\", \"prioridad\": 4, \"resumen\": \"Falla de motor dentro de garantía\"}'],\n    \"R2\": ['Claro! Aquí está: {\"categoria\": \"garantia\"...',\n           '{\"categoria\": \"repuestos\", \"prioridad\": 2, \"resumen\": \"Pide precio de pastillas de freno\"}'],\n    \"R3\": ['{\"categoria\": \"reclamo\", \"prioridad\": 3, \"resumen\": \"Cobro duplicado en la factura\"}',\n           '{\"categoria\": \"facturacion\", \"prioridad\": \"alta\", \"resumen\": \"Cobro duplicado en la factura\"}',\n           '{\"categoria\": \"facturacion\", \"prioridad\": 3, \"resumen\": \"Cobro duplicado en la factura\"}'],\n    \"R4\": ['{\"prioridad\": 9}', '{\"prioridad\": 9}', '{\"prioridad\": 9}'],\n}\ndef modelo_principal(id_, intento, pista):\n    return GUION[id_][min(intento, len(GUION[id_]) - 1)]\ndef modelo_respaldo(id_):\n    return '{\"categoria\": \"otro\", \"prioridad\": 3, \"resumen\": \"Derivado a revisión humana\"}'\n\ndef procesar(id_, max_intentos=3):\n    pista, log = None, []\n    for intento in range(max_intentos):\n        crudo = modelo_principal(id_, intento, pista)\n        try:\n            return Ticket.validar(crudo), intento + 1, \"principal\", log\n        except ErrorDeContrato as e:\n            pista = str(e)                       # el error vuelve al prompt del siguiente intento\n            log.append(pista)\n    return Ticket.validar(modelo_respaldo(id_)), max_intentos, \"respaldo\", log\n\nllamadas = 0\nfor id_ in GUION:\n    t, intentos, fuente, log = procesar(id_)\n    llamadas += intentos + (fuente == \"respaldo\")\n    print(f\"{id_}: {t.categoria:<11} p={t.prioridad} intentos={intentos} vía {fuente}\")\n    for linea in log:\n        print(\"     rechazo:\", linea)\nprint(f\"llamadas al modelo: {llamadas} para {len(GUION)} tickets ({llamadas / len(GUION):.2f} por ticket)\")\n",
+      "salida": "R1: garantia    p=4 intentos=1 vía principal\nR2: repuestos   p=2 intentos=2 vía principal\n     rechazo: no es JSON: Expecting value\nR3: facturacion p=3 intentos=3 vía principal\n     rechazo: categoria 'reclamo' fuera de ['facturacion', 'garantia', 'otro', 'repuestos']\n     rechazo: prioridad tiene que ser un entero de 1 a 5\nR4: otro        p=3 intentos=3 vía respaldo\n     rechazo: faltan campos: ['categoria', 'resumen']\n     rechazo: faltan campos: ['categoria', 'resumen']\n     rechazo: faltan campos: ['categoria', 'resumen']\nllamadas al modelo: 10 para 4 tickets (2.50 por ticket)",
+      "pie": "Solo biblioteca estándar; los dos modelos están guionados para mostrar los cuatro caminos posibles: cumple al primer intento (R1), texto que no es JSON y se corrige (R2), dos reglas de negocio rotas y corregidas con la pista (R3), y un caso que agota los intentos y va al respaldo (R4). El validador es una dataclass con un método validar; en el proyecto real cumple ese rol un modelo de Pydantic."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Con LangChain: Pydantic, with_structured_output, with_retry y with_fallbacks",
+      "lenguaje": "python",
+      "codigo": "# pip install langchain langchain-anthropic pydantic\nfrom typing import Literal\n\nfrom langchain.chat_models import init_chat_model\nfrom langchain_core.prompts import ChatPromptTemplate\nfrom langchain_core.runnables import RunnableLambda\nfrom pydantic import BaseModel, Field, field_validator\n\n\nclass Ticket(BaseModel):                         # el contrato de datos de la salida\n    categoria: Literal[\"garantia\", \"facturacion\", \"repuestos\", \"otro\"]\n    prioridad: int = Field(ge=1, le=5, description=\"1 baja, 5 crítica\")\n    resumen: str = Field(min_length=10, max_length=200)\n\n    @field_validator(\"resumen\")\n    @classmethod\n    def sin_datos_personales(cls, v: str) -> str:\n        if \"@\" in v:\n            raise ValueError(\"el resumen no puede llevar correos\")\n        return v\n\n\nclass ContratoRoto(Exception): ...\n\n\ndef exigir(r: dict) -> Ticket:\n    # con include_raw=True la salida es un dict con raw, parsed y parsing_error\n    if r[\"parsing_error\"] is not None or r[\"parsed\"] is None:\n        raise ContratoRoto(str(r[\"parsing_error\"]))\n    return r[\"parsed\"]\n\n\nprompt = ChatPromptTemplate.from_messages([\n    (\"system\", \"Clasificá reclamos de posventa. Si no sabés la categoría, usá 'otro'.\"),\n    (\"human\", \"{reclamo}\")])\n\nprincipal = init_chat_model(\"claude-sonnet-5-5\", temperature=0, max_retries=2)\nrespaldo = init_chat_model(\"claude-haiku-5-5\", temperature=0, max_retries=2)\n\npaso_principal = (prompt\n                  | principal.with_structured_output(Ticket, include_raw=True)\n                  | RunnableLambda(exigir)\n                  ).with_retry(stop_after_attempt=3, retry_if_exception_type=(ContratoRoto,))\n\npaso_respaldo = prompt | respaldo.with_structured_output(Ticket)\n\nclasificar = paso_principal.with_fallbacks([paso_respaldo], exceptions_to_handle=(Exception,))\n\nticket = clasificar.invoke({\"reclamo\": \"Me cobraron dos veces el service de 40.000 km\"})\nprint(ticket.model_dump())\n",
+      "pie": "No se ejecuta en esta web: necesita langchain, langchain-anthropic y pydantic, y la clave en ANTHROPIC_API_KEY. Escrito según la referencia de ChatAnthropic.with_structured_output (include_raw devuelve raw, parsed y parsing_error), de Runnable.with_retry (retry_if_exception_type, stop_after_attempt) y de Runnable.with_fallbacks (exceptions_to_handle), y la documentación de validadores de Pydantic. El max_retries del modelo cubre fallas de red; el with_retry de la cadena cubre fallas de contrato. Este with_retry reintenta el mismo prompt: para pasar el error como pista, el bucle va en una función propia como en el código anterior, o en un grafo de LangGraph."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 3. Evaluación: Orquestación y contratos de datos",
+      "md": "Una cadena es tan confiable como su frontera más débil. La herramienta para pensar esas fronteras es el **contrato de datos** (*data contract*): un acuerdo explícito, escrito en código, sobre qué entrega un paso al siguiente.\n\n**Qué tiene un contrato.**\n\n- **Forma**: qué campos, de qué tipo, cuáles obligatorios.\n- **Dominio**: valores permitidos (una lista cerrada de categorías, una prioridad de 1 a 5, una fecha que no sea futura).\n- **Semántica**: qué significa cada campo. «Prioridad 5» tiene que querer decir lo mismo para el modelo, para el validador y para la persona que atiende el ticket; por eso la descripción del campo va en el esquema y el modelo la recibe.\n- **Versión**: si agregás un campo obligatorio, los pasos que consumen la salida vieja se rompen. Un campo `version` en la salida y cambios compatibles (agregar opcionales, nunca renombrar) evitan sorpresas.\n\n**Dónde se ponen.** En cada flecha del diagrama del pipeline: a la entrada (¿el reclamo tiene texto?, ¿no supera el largo máximo?), entre el modelo y el resto (la salida estructurada) y antes de guardar (¿la fila respeta el esquema de la base?). La regla práctica es **validar donde cambia el dueño del dato**: donde termina el código que controlás y empieza el modelo, y al revés.\n\n**Cómo se evalúa la orquestación.** Hay dos tipos de prueba, y hacen falta las dos:\n\n1. **Pruebas de contrato, deterministas.** Se escriben como tests comunes: entradas válidas e inválidas para cada validador, una salida con categoría inventada, una prioridad como texto. No llaman al modelo y corren en cada cambio.\n2. **Evaluación con un golden set.** Un conjunto de entradas reales con la salida correcta anotada por una persona (de 50 a 200 casos para empezar). Corrés el pipeline entero y medís.\n\n**Las métricas del pipeline.**\n\n- **Tasa de validez**: qué fracción de salidas cumple el contrato. Una salida inválida es un error en todo lo demás.\n- **Exactitud por campo**: para cada campo, qué fracción coincide con el golden set. Te dice si el problema es la categoría o la prioridad.\n- **Registro exacto**: qué fracción acierta todos los campos a la vez; es la métrica más dura y la más honesta.\n- **Reintentos por ítem y uso del respaldo**: si suben después de un cambio de prompt, empeoraste aunque la exactitud final no se mueva, porque pagás más y tardás más.\n- **Latencia por paso y total**, en mediana y en percentiles altos: el reintento se ve en la cola, no en el promedio.\n\n**Observabilidad.** Con `run_name`, `tags` y `metadata` en el config, cada corrida queda trazada por paso en LangSmith, y podés filtrar las que usaron el respaldo o las que tuvieron `parsing_error`. Lo vas a profundizar en el módulo 7 y en [Evals: probar un sistema que no es determinista](#/leccion/E-024)."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Ejemplo resuelto a mano: ocho reclamos contra el golden set",
+      "columnas": [
+        "Reclamo",
+        "Golden (cat., prio.)",
+        "Salida del pipeline",
+        "¿Válida?",
+        "Cat.",
+        "Prio."
+      ],
+      "filas": [
+        [
+          "1",
+          "garantia, 4",
+          "garantia, 4",
+          "sí",
+          "bien",
+          "bien"
+        ],
+        [
+          "2",
+          "repuestos, 2",
+          "repuestos, 3",
+          "sí",
+          "bien",
+          "mal"
+        ],
+        [
+          "3",
+          "facturacion, 3",
+          "facturacion, 3 (2 reintentos)",
+          "sí",
+          "bien",
+          "bien"
+        ],
+        [
+          "4",
+          "otro, 1",
+          "otro, 1",
+          "sí",
+          "bien",
+          "bien"
+        ],
+        [
+          "5",
+          "garantia, 5",
+          "garantia, 5",
+          "sí",
+          "bien",
+          "bien"
+        ],
+        [
+          "6",
+          "repuestos, 1",
+          "«Perdón, no entendí»",
+          "no",
+          "mal",
+          "mal"
+        ],
+        [
+          "7",
+          "facturacion, 2",
+          "facturacion, 2",
+          "sí",
+          "bien",
+          "bien"
+        ],
+        [
+          "8",
+          "garantia, 3",
+          "repuestos, 3",
+          "sí",
+          "mal",
+          "bien"
+        ],
+        [
+          "Total",
+          "",
+          "",
+          "7/8 = 87,5 %",
+          "6/8 = 75 %",
+          "6/8 = 75 %"
+        ]
+      ],
+      "pie": "El registro exacto cuenta las filas con los dos campos bien: 1, 3, 4, 5 y 7, o sea 5/8 = 62,5 %. La fila 6 cuenta como error en todo porque no cumple el contrato. Mirando por campo ves que los errores no se concentran en uno: hay uno de categoría (8), uno de prioridad (2) y un contrato roto (6). El código de abajo calcula lo mismo."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Las métricas del golden set, calculadas",
+      "lenguaje": "python",
+      "codigo": "# Evaluar un pipeline contra un golden set: validez del contrato, exactitud por campo y latencia\nimport json, statistics\n\nGOLDEN = [  # lo que un humano dijo que era correcto\n    (\"garantia\", 4), (\"repuestos\", 2), (\"facturacion\", 3), (\"otro\", 1),\n    (\"garantia\", 5), (\"repuestos\", 1), (\"facturacion\", 2), (\"garantia\", 3),\n]\nSALIDAS = [  # (texto que devolvió el pipeline, milisegundos de punta a punta)\n    ('{\"categoria\": \"garantia\", \"prioridad\": 4}', 820),\n    ('{\"categoria\": \"repuestos\", \"prioridad\": 3}', 760),\n    ('{\"categoria\": \"facturacion\", \"prioridad\": 3}', 2400),   # necesitó 2 reintentos\n    ('{\"categoria\": \"otro\", \"prioridad\": 1}', 700),\n    ('{\"categoria\": \"garantia\", \"prioridad\": 5}', 910),\n    ('Perdón, no entendí el reclamo', 3900),                  # contrato roto\n    ('{\"categoria\": \"facturacion\", \"prioridad\": 2}', 880),\n    ('{\"categoria\": \"repuestos\", \"prioridad\": 3}', 790),\n]\n\ndef valida(texto):\n    try:\n        d = json.loads(texto)\n    except json.JSONDecodeError:\n        return None\n    ok = d.get(\"categoria\") in {\"garantia\", \"facturacion\", \"repuestos\", \"otro\"} \\\n        and isinstance(d.get(\"prioridad\"), int) and 1 <= d[\"prioridad\"] <= 5\n    return d if ok else None\n\nvalidas = cat_ok = pri_ok = ambos = 0\nfor (cat, pri), (texto, _) in zip(GOLDEN, SALIDAS):\n    d = valida(texto)\n    if d is None:\n        continue                      # una salida inválida cuenta como error en todo\n    validas += 1\n    cat_ok += d[\"categoria\"] == cat\n    pri_ok += d[\"prioridad\"] == pri\n    ambos += d[\"categoria\"] == cat and d[\"prioridad\"] == pri\n\nn = len(GOLDEN)\nms = sorted(t for _, t in SALIDAS)\nprint(f\"validez del contrato: {validas}/{n} = {validas / n:.1%}\")\nprint(f\"exactitud de categoria: {cat_ok}/{n} = {cat_ok / n:.1%}\")\nprint(f\"exactitud de prioridad: {pri_ok}/{n} = {pri_ok / n:.1%}\")\nprint(f\"registro exacto (los dos campos): {ambos}/{n} = {ambos / n:.1%}\")\nprint(f\"latencia mediana {statistics.median(ms):.0f} ms, máxima {ms[-1]} ms\")\n",
+      "salida": "validez del contrato: 7/8 = 87.5%\nexactitud de categoria: 6/8 = 75.0%\nexactitud de prioridad: 6/8 = 75.0%\nregistro exacto (los dos campos): 5/8 = 62.5%\nlatencia mediana 850 ms, máxima 3900 ms",
+      "pie": "Solo biblioteca estándar. Las salidas son las de la tabla, con latencias de juguete. Fijate que la mediana (850 ms) no delata nada; el máximo (3.900 ms) corresponde al reclamo que rompió el contrato y agotó intentos. Por eso la latencia se mira en percentiles altos."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Casos publicados, errores comunes, costo y límites",
+      "md": "**Un caso medido.** Cuando OpenAI presentó Structured Outputs en su API, el 6 de agosto de 2024, publicó que en su evaluación de seguimiento de esquemas JSON complejos el modelo gpt-4o-2024-08-06 con Structured Outputs obtenía un 100 %, mientras que gpt-4-0613, sin esa función, quedaba por debajo del 40 %. La lección para el pipeline: pedir el formato en el prompt y rezar no alcanza; usar la función de salida estructurada del proveedor cierra la **forma**, y tu validador sigue haciendo falta para el **contenido** (rangos, reglas de negocio, datos personales), que ningún esquema JSON garantiza.\n\n**Errores comunes.**\n\n- Reintentar cualquier excepción. Un `KeyError` de tu código reintentado tres veces es el mismo error, más caro. Reintentá solo tu excepción de contrato.\n- Reintentar dos veces sin saberlo: el `max_retries` del modelo más un `with_retry` que también atrapa errores de red multiplican los intentos (3 × 3 = 9 llamadas en el peor caso).\n- Tirar el texto crudo cuando falla la validación. Sin `include_raw` no sabés qué devolvió el modelo y no podés mejorar el prompt.\n- Un respaldo que no cumple el mismo contrato. Si el respaldo devuelve otra forma, rompiste el paso siguiente; tiene que validar contra el mismo esquema.\n- Poner un `RunnableLambda` al final y esperar streaming: corta la transmisión en vivo.\n- Medir solo la exactitud final y no los reintentos: un cambio que duplica los reintentos te duplica el costo sin que lo veas.\n\n**Costo.** Cada reintento reenvía el prompt completo, así que cuesta igual o más que el primer intento; el ejemplo resuelto da un 27 % más de gasto para pasar del 80 % al 99,2 % de salidas válidas. `batch` no abarata nada (es paralelismo del lado tuyo); para abaratar procesamiento masivo que puede esperar, la API de lotes de Anthropic cobra la mitad, según su página de precios.\n\n**Cuándo NO usar una cadena LCEL.** Si el flujo necesita ciclos, decisiones del modelo sobre qué hacer después o estado que persiste entre pasos, una cadena se vuelve un nido de condicionales: usá LangGraph. Si es una sola llamada con un esquema, no hace falta ninguna capa: el SDK del proveedor alcanza. Y si el paso es determinista (extraer un número con una expresión regular, sumar montos), no lo hagas con un LLM.\n\n**Para tu trabajo como AI Engineer.** Este módulo es el corazón del trabajo cotidiano: casi todo lo que se pone en producción son pipelines de extracción, clasificación y transformación con contratos claros. Saber decir «esta etapa cumple el contrato el 99,2 % de las veces, cuesta 0,0037 USD por ítem y su p95 es de 2,4 s» es lo que separa un prototipo de un sistema."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Pre-entrega 2: Pipeline de procesamiento validado",
+      "md": "**Qué se pide.** Un pipeline que reciba reclamos de posventa en texto libre y devuelva, para cada uno, un ticket validado con `categoria` (garantia, facturacion, repuestos u otro), `prioridad` (1 a 5) y `resumen` (10 a 200 caracteres, sin correos ni teléfonos), procesando una lista en lote con concurrencia limitada, con reintento ante contrato roto, respaldo, y un informe de métricas contra un golden set.\n\n**Código base.** Partí del código «Contrato, reintento con pista y respaldo» (corre sin claves con el modelo guionado) y del de métricas; después reemplazá el modelo guionado por el de LangChain con `with_structured_output` y `include_raw=True`.",
+      "pasos": [
+        "Escribí el contrato como modelo de Pydantic con `Literal`, `Field` y un validador que rechace correos y teléfonos en el resumen. Escribí al menos 8 tests de contrato (4 válidos, 4 inválidos) que corran sin modelo.",
+        "Armá la cadena LCEL: limpiar con `RunnableLambda`, prompt con `ChatPromptTemplate`, modelo con `with_structured_output(Ticket, include_raw=True)` y una función que exija `parsing_error` nulo.",
+        "Agregá el reintento solo para tu excepción de contrato, con un máximo de 3 intentos, pasando el mensaje de error como pista en el segundo y el tercero, y un respaldo con otro modelo que valide contra el mismo esquema.",
+        "Procesá con `batch` y `config={\"max_concurrency\": 5, \"run_name\": ..., \"tags\": [...]}`; registrá por ítem intentos, si usó respaldo, tokens y milisegundos.",
+        "Armá un golden set de 40 reclamos anotados a mano (10 por categoría) y calculá tasa de validez, exactitud por campo, registro exacto, reintentos por ítem, uso del respaldo y latencia mediana y máxima.",
+        "Escribí un informe de una página: métricas, tres errores típicos que encontraste con el texto crudo que los causó, y el costo estimado por 10.000 reclamos con la fórmula de llamadas esperadas."
+      ],
+      "listo": "Está listo cuando: los tests de contrato pasan sin red; la tasa de validez final es 100 % (lo que no valida terminó en el respaldo o marcado para revisión humana, nunca como dato inválido); el registro exacto supera el 85 % en el golden set; ninguna corrida hace más de 3 intentos del modelo principal; el informe muestra el costo por ítem calculado y no estimado a ojo; y cambiar el modelo principal es cambiar una línea."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Orquestar con LangChain es **componer runnables** que comparten la misma interfaz (`invoke`, `batch`, `stream`) con el operador `|`, ramas en paralelo y funciones propias. Pero la rosca común no alcanza: cada frontera entre pasos necesita un **contrato de datos** validado en código, porque el modelo devuelve texto y tu sistema necesita datos. Salida estructurada para la forma, validadores para el contenido, reintento con el error como pista para las fallas de contrato, respaldo para lo que igual falla, y un **golden set** con métricas de validez, exactitud por campo, reintentos y latencia para saber, con números, si el pipeline está listo."
+    }
+  ],
+  "resumen": [
+    "En LangChain **todo paso es un runnable** con la misma interfaz (`invoke`, `batch`, `stream`); con **LCEL** se componen con `|`, un diccionario se vuelve **RunnableParallel** y `RunnableLambda` envuelve funciones propias.",
+    "`batch` corre en paralelo del lado tuyo y `max_concurrency` en el config pone el techo; `run_name`, `tags` y `metadata` dejan cada corrida trazada.",
+    "Un LLM devuelve texto: el **contrato de datos** (forma, dominio, semántica y versión) se escribe con **Pydantic** y se obtiene con `with_structured_output`; con `include_raw=True` no perdés el error.",
+    "Las fallas de transporte las reintenta el cliente con `max_retries`; las de contrato, tu cadena con **with_retry** (solo tu excepción) y el error como pista; lo que igual falla va a **with_fallbacks**.",
+    "Con probabilidad p por intento, k intentos cumplen con **1 − (1 − p)^k** y cuestan **(1 − (1 − p)^k)/p** llamadas esperadas: subir p mejorando prompt y esquema suele ser más barato que agregar intentos.",
+    "La orquestación se evalúa con **pruebas de contrato** sin modelo y un **golden set**: tasa de validez, exactitud por campo, registro exacto, reintentos y latencia en percentiles."
+  ],
+  "glosario": [
+    {
+      "es": "LCEL",
+      "en": "LangChain Expression Language",
+      "def": "La forma declarativa de LangChain de unir runnables con el operador | y diccionarios que se vuelven ramas en paralelo."
+    },
+    {
+      "es": "encadenamiento de prompts",
+      "en": "prompt chaining",
+      "def": "Dividir una tarea en pasos fijos donde la salida de una llamada al modelo es la entrada de la siguiente."
+    },
+    {
+      "es": "salida estructurada",
+      "en": "structured output",
+      "def": "Respuesta del modelo que respeta un esquema dado, con campos y tipos fijos, en lugar de texto libre."
+    },
+    {
+      "es": "pydantic",
+      "en": "Pydantic",
+      "def": "Biblioteca de Python para declarar esquemas como clases con tipos, restricciones y validadores, y validar datos contra ellos."
+    },
+    {
+      "es": "contrato de datos",
+      "en": "data contract",
+      "def": "Acuerdo explícito, escrito en código, sobre la forma, los valores permitidos, el significado y la versión de lo que un paso entrega al siguiente."
+    },
+    {
+      "es": "fallback",
+      "en": "fallback",
+      "def": "Respaldo: si un paso falla después de sus reintentos, el pedido se manda a otro modelo o camino que cumple el mismo contrato."
+    },
+    {
+      "es": "golden set",
+      "en": "golden set",
+      "def": "Conjunto de entradas reales con la salida correcta anotada por una persona, contra el que se mide el sistema."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "En una cadena LCEL escribís `limpiar | {\"resumen\": resumir, \"palabras\": contar}`. ¿Qué recibe `contar`?",
+      "opciones": [
+        "La salida de resumir",
+        "La salida de limpiar, igual que resumir",
+        "El texto original antes de limpiar",
+        "Nada: el dict es solo para formatear la salida"
+      ],
+      "correcta": 1,
+      "explicacion": "Un dict dentro de una secuencia se convierte en RunnableParallel: cada rama recibe la misma entrada, que es la salida del paso anterior (limpiar), y la salida es un dict con una clave por rama."
+    },
+    {
+      "pregunta": "Un modelo cumple el contrato el 80 % de las veces y permitís 3 intentos independientes. ¿Cuántas llamadas esperadas hacés por ítem y qué fracción termina válida?",
+      "opciones": [
+        "3 llamadas y 99,2 %",
+        "1,24 llamadas y 99,2 %",
+        "1,24 llamadas y 96 %",
+        "1,2 llamadas y 99,2 %"
+      ],
+      "correcta": 1,
+      "explicacion": "Llamadas esperadas: 1 + 0,2 + 0,04 = 1,24. Probabilidad de cumplir: 1 − 0,2³ = 0,992. El tercer intento solo ocurre con probabilidad 0,04."
+    },
+    {
+      "pregunta": "Con `with_structured_output(Ticket, include_raw=True)`, ¿qué devuelve la llamada?",
+      "opciones": [
+        "El objeto Ticket o una excepción",
+        "Un dict con raw, parsed y parsing_error",
+        "El texto crudo del modelo sin interpretar",
+        "Una lista de intentos"
+      ],
+      "correcta": 1,
+      "explicacion": "Según la referencia, con include_raw=True la salida es siempre un dict con el mensaje original (raw), el objeto interpretado (parsed) y el error de interpretación (parsing_error), que se atrapa en lugar de lanzarse."
+    },
+    {
+      "pregunta": "Tu modelo tiene `max_retries=2` y la cadena tiene `with_retry(stop_after_attempt=3)` que atrapa cualquier excepción. Ante una caída de red persistente, ¿cuántas llamadas al modelo puede hacer en el peor caso?",
+      "opciones": [
+        "3",
+        "5",
+        "6",
+        "9"
+      ],
+      "correcta": 3,
+      "explicacion": "Cada uno de los 3 intentos de la cadena hace hasta 1 + 2 = 3 llamadas del cliente: 3 × 3 = 9. Por eso with_retry debe atrapar solo la excepción de contrato y dejar la red al cliente."
+    },
+    {
+      "pregunta": "En el golden set de ocho reclamos de la lección, ¿por qué el registro exacto (62,5 %) es menor que la exactitud de cada campo (75 %)?",
+      "opciones": [
+        "Porque la salida inválida no cuenta en el registro exacto pero sí en los campos",
+        "Porque los errores de categoría y de prioridad caen en reclamos distintos, y cada uno arruina su registro",
+        "Porque el registro exacto usa la mediana",
+        "Porque los reintentos restan puntos"
+      ],
+      "correcta": 1,
+      "explicacion": "Hay un error de prioridad (reclamo 2), uno de categoría (reclamo 8) y un contrato roto (reclamo 6) que falla en todo. Como 2 y 8 son reclamos distintos, solo 5 de 8 tienen los dos campos bien."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Coderhouse: Curso de AI Engineering (temario)",
+      "url": "https://www.coderhouse.com/ar/cursos/ai-engineering"
+    },
+    {
+      "nombre": "LangChain Reference: langchain_core.runnables.base (Runnable, secuencias, RunnableParallel, RunnableLambda)",
+      "url": "https://reference.langchain.com/python/langchain_core/runnables/base"
+    },
+    {
+      "nombre": "LangChain Reference: Runnable.with_retry",
+      "url": "https://reference.langchain.com/python/langchain-core/runnables/base/Runnable/with_retry"
+    },
+    {
+      "nombre": "LangChain Reference: Runnable.with_fallbacks",
+      "url": "https://reference.langchain.com/python/langchain-core/runnables/base/Runnable/with_fallbacks"
+    },
+    {
+      "nombre": "LangChain Reference: ChatAnthropic.with_structured_output",
+      "url": "https://reference.langchain.com/python/langchain-anthropic/chat_models/ChatAnthropic/with_structured_output"
+    },
+    {
+      "nombre": "LangChain Docs: Models (batch, max_concurrency, RunnableConfig, salida estructurada)",
+      "url": "https://docs.langchain.com/oss/python/langchain/models"
+    },
+    {
+      "nombre": "Pydantic: Validators",
+      "url": "https://pydantic.dev/docs/validation/latest/concepts/validators/"
+    },
+    {
+      "nombre": "OpenAI: Introducing Structured Outputs in the API (6 de agosto de 2024)",
+      "url": "https://openai.com/index/introducing-structured-outputs-in-the-api/"
+    }
+  ],
+  "verificado": "2026-12-16"
+}

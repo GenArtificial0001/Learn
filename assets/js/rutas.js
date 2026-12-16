@@ -6,6 +6,7 @@
  *   Diccionario       diccionario/ (?termino=…)  Fuentes     fuentes/
  *   Cambios           cambios/                Acerca         acerca/
  *   Una lección       leccion/?id=L-001
+ *   Un programa       programa/?id=coderhouse-ai-engineering (sus módulos y las lecciones C-)
  *
  * Cada carpeta tiene su index.html (los arma tools/paginas.py a partir del index.html de la raíz).
  * Por dentro la web sigue nombrando cada página como antes ("#/temario", "#/leccion/L-001"):
@@ -22,6 +23,7 @@
     temario: { dir: "temario" },
     practica: { dir: "practica", param: "ruta" },
     carreras: { dir: "carreras", param: "modulo" },
+    programa: { dir: "programa", param: "id" },
     leccion: { dir: "leccion", param: "id" },
     noticias: { dir: "novedades" },
     progreso: { dir: "progreso" },

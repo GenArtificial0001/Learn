@@ -251,8 +251,11 @@ Para quien escriba una lección práctica:
 La página `#/carreras` muestra los 6 perfiles del AI Engineer, el stack actual, la diferencia con el ML Engineer, los temarios de programas de escuelas, universidades y certificaciones, y la carrera propia en módulos con las lecciones `E-001`…`E-039`. Sus datos están en `data/carreras.json` (`diferencia`, `roles`, `stack`, `grupos`, `programas`, `modulos`, `youtube` con ids de `data/fuentes.json`). **La rutina de las 6, 12 y 17 hs no la cambia ni escribe lecciones `E-`**: se revisa en una tarea aparte, abriendo cada página oficial, porque los temarios, precios y nombres de productos cambian seguido.
 
 - Las lecciones `E-` usan el formato de las prácticas (con `"verificado"`) y en `data/lecciones/indice.json` van con `"tipo": "carrera"`. El id tiene que existir en los `modulos` de `data/carreras.json`.
+- Cada módulo de cada programa tiene su lección `C-PPMM` (PP = número del programa en `programas`, MM = número del módulo), con `"tipo": "programa"` en el índice. Esa lección desarrolla, en orden, los temas y subtemas oficiales del módulo (`temas` del módulo, leídos en la página oficial), y su primer bloque "Qué ves en este módulo" los lista. Los módulos que todavía no la tienen están en `tools/pendientes_programas.txt`, que solo se achica.
 
 ## Reglas que no se rompen
+
+- **Nunca solo el título** (regla de Jorge, 15/12/2026: "Nunca más me pongas solo el título"). Todo curso, módulo, tema o subtema que aparezca en la web lleva su contenido desarrollado completo y didáctico: explicación propia, ejemplo resuelto, código que corre con su salida, diagramas, errores comunes y un ejercicio con solución. Nunca se publica un título o una línea sola "para completar después". `tools/validar.py` lo controla: frena si una lección tiene menos palabras que el mínimo de su tipo, o si un módulo de un programa no tiene su lección y no está en `tools/pendientes_programas.txt`.
 
 - No generar ni subir audio grabado: la web usa solo la voz del navegador.
 - No tocar las lecciones `P-` ni `data/practica.json` (ver la sección práctica).

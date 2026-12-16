@@ -1,0 +1,364 @@
+{
+  "id": "C-0105",
+  "titulo": "Razonamiento autónomo: introducción de agentes con LangGraph",
+  "subtitulo": "Módulo 5 de AI Engineering de Coderhouse: grafos con nodos, aristas y estado en LangGraph, tool calling con LangChain, ciclos ReAct con checkpoints persistentes, y la pre-entrega 5",
+  "modulo": "Coderhouse · Curso de AI Engineering · Módulo 5",
+  "programa": "coderhouse-ai-engineering",
+  "minutos": 25,
+  "nivel": "intermedio",
+  "objetivos": [
+    "Modelar un agente como grafo de LangGraph con estado tipado, reductores, nodos, aristas fijas y condicionales.",
+    "Definir herramientas con @tool, conectarlas con bind_tools y ejecutar sus tool_calls devolviendo ToolMessages con el mismo id.",
+    "Explicar el ciclo ReAct y ponerle una condición de parada y un límite de pasos acorde al presupuesto.",
+    "Persistir el estado por hilo con un checkpointer, retomarlo después de un reinicio e inspeccionarlo con get_state y get_state_history.",
+    "Calcular cómo crecen los tokens y el costo con las vueltas del ciclo y construir el agente de la pre-entrega 5."
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla el **Módulo 5** del **Curso de AI Engineering** de **Coderhouse**, titulado «Razonamiento autónomo: introducción de agentes con LangGraph». Hasta el módulo 4 tu sistema seguía un camino fijo: recuperar, armar el prompt, responder. Acá das el salto a un **agente**: un modelo que decide qué herramienta usar, mira el resultado, decide de nuevo, y repite hasta terminar, con memoria que sobrevive entre turnos y reinicios. Al desplegar el módulo en la página oficial aparecen estas clases, y la lección las desarrolla en este orden:\n\n1. **Arquitectura de grafos: nodos, aristas y estado en LangGraph**: el estado y sus reductores, los nodos, las aristas fijas y condicionales, START y END, los superpasos y la compilación.\n2. **Tool Calling: Definición y Ejecución de Herramientas con LangChain**: cómo el modelo pide una función, de dónde sale el esquema, `@tool`, `bind_tools`, las `tool_calls`, los mensajes de herramienta, `ToolNode` y el manejo de errores.\n3. **Ciclos ReAct y Persistencia de Checkpoints en Agentes Autónomos**: el ciclo pensar, actuar y observar del paper ReAct, la condición de parada y el límite de pasos, y los checkpointers que guardan el estado por hilo para retomar, inspeccionar y volver atrás.\n4. **Pre-entrega 5: Agente de razonamiento cíclico con memoria persistente**: un proyecto guiado con código base que corre, pasos y criterios de aprobación.\n\nSe apoya en [LangGraph: agentes como grafos de estado](#/leccion/E-020), [Tool use: que el modelo use funciones](#/leccion/E-007), [Memoria en aplicaciones y agentes](#/leccion/E-012) y [Workflows y agentes: cuándo usar cada uno](#/leccion/E-018)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 1. Arquitectura de grafos: nodos, aristas y estado en LangGraph",
+      "md": "En el módulo 2 una cadena LCEL iba siempre hacia adelante. Un agente necesita **volver**: después de consultar el stock, el modelo tiene que leer el resultado y decidir si pregunta otra cosa o responde. Eso es un **grafo con ciclos**, y LangGraph es la biblioteca para escribirlo.\n\n**Las tres piezas.**\n\n- **Estado**: un diccionario tipado (la documentación usa `TypedDict` como esquema principal; también acepta dataclasses y Pydantic) que todos los nodos leen. Es la memoria de trabajo de la ejecución.\n- **Nodos**: funciones de Python que reciben el estado y devuelven **solo las claves que cambian**. Un nodo llama al modelo, otro ejecuta herramientas, otro valida.\n- **Aristas**: dicen qué nodo corre después. `add_edge(\"a\", \"b\")` es fija. `add_conditional_edges(\"a\", funcion)` llama a una función que mira el estado y devuelve el nombre del siguiente nodo (o varios, que corren en paralelo). `START` es el nodo virtual por donde entra la entrada y `END` el que termina.\n\n**Reductores: cómo se combina un cambio.** Cuando un nodo devuelve `{\"messages\": [nuevo]}`, ¿se pisa la lista o se agrega? Lo decide el **reductor** de esa clave. Por defecto se pisa. El reductor `add_messages`, según la documentación, **agrega** mensajes nuevos y **actualiza** los existentes por su id. `MessagesState` es un estado ya armado con una sola clave `messages` que usa ese reductor; podés heredarlo para sumar campos propios.\n\n**Superpasos.** LangGraph ejecuta por **superpasos**: en cada uno corren los nodos activos (los que corren en paralelo comparten superpaso) y al final se aplican sus cambios al estado. Es la unidad que después guarda el checkpointer.\n\n**Command: actualizar y saltar en uno.** Un nodo puede devolver `Command(update={...}, goto=\"otro_nodo\")` para cambiar el estado y elegir el siguiente nodo a la vez; la documentación advierte que las aristas fijas del mismo nodo se ejecutan igual, así que conviene usar un solo método de ruteo por nodo.\n\n**Compilar.** `builder.compile(checkpointer=...)` valida el grafo (nodos sin conexión, aristas a nodos que no existen) y devuelve un objeto que es un runnable: tiene `invoke`, `stream` y `batch`, como las cadenas del módulo 2."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "El grafo de un agente ReAct",
+      "mermaid": "flowchart TD\n  S[\"START: mensaje del usuario\"] --> M[\"Nodo modelo: razona y decide\"]\n  M --> C{\"¿El último mensaje trae tool_calls?\"}\n  C -->|sí| T[\"Nodo herramientas: ejecuta y devuelve ToolMessages\"]\n  T --> M\n  C -->|no| E[\"END: respuesta final\"]\n  M -.-> K[\"Checkpointer: guarda el estado en cada superpaso\"]\n  T -.-> K",
+      "pie": "Dos nodos, una arista condicional y una arista de vuelta: con eso alcanza para un agente. El checkpointer no es un nodo; guarda una foto del estado después de cada superpaso, por hilo."
+    },
+    {
+      "tipo": "analogia",
+      "titulo": "El mecánico con la planilla",
+      "md": "Un mecánico diagnostica un auto que no arranca. **Piensa** («puede ser la batería»), **actúa** (mide con el tester) y **observa** (12,6 voltios: la batería está bien). Vuelve a pensar con ese dato nuevo («entonces el burro de arranque») y repite hasta encontrar la falla. Las herramientas son el tester, el escáner y el manual; él decide cuál usar y cuándo parar. La **planilla de la orden de trabajo** es el checkpoint: si se termina el turno, el mecánico del turno siguiente lee qué se midió y sigue desde ahí, sin volver a empezar. Y el taller tiene una regla: si después de tres horas no hay diagnóstico, se avisa al jefe. Eso es el límite de pasos."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 2. Tool Calling: Definición y Ejecución de Herramientas con LangChain",
+      "md": "Un modelo de lenguaje no puede consultar tu ERP ni sumar con precisión garantizada. Lo que sí puede es **pedir** que lo hagas vos: eso es **tool calling** (llamada a herramientas).\n\n**Cómo funciona.** Le mandás al modelo, junto con los mensajes, una lista de herramientas, cada una con **nombre**, **descripción** y **esquema de argumentos** (JSON Schema). Si el modelo decide que necesita una, en lugar de texto devuelve un mensaje con una o varias **tool_calls**: cada una tiene el nombre de la herramienta, los argumentos y un **id**. Tu código ejecuta la función y le devuelve al modelo un **mensaje de herramienta** con el resultado y el mismo id. El modelo nunca ejecuta nada: propone, vos ejecutás. Ese límite es también tu primera barrera de seguridad.\n\n**Definir herramientas en LangChain.** Con el decorador `@tool`, según la documentación, el **docstring** se vuelve la descripción y las **anotaciones de tipo** son obligatorias porque definen el esquema de entrada. `@tool(\"nombre\")` cambia el nombre (se recomienda `snake_case`) y `@tool(args_schema=ModeloPydantic)` usa un esquema con descripciones por campo. La descripción es un **prompt**: si dice «consulta stock», el modelo la va a usar para cualquier cosa parecida; escribí cuándo usarla, cuándo no y qué devuelve.\n\n**Conectar con el modelo.** `modelo.bind_tools(herramientas)` registra la lista; cada `invoke` devuelve un `AIMessage` cuyo atributo `tool_calls` es una lista de diccionarios con `name`, `args` e `id`. La documentación es explícita: **toda tool call del historial tiene que tener su `ToolMessage`** correspondiente con ese `tool_call_id`; si falta, el siguiente pedido al proveedor falla.\n\n**ToolNode.** En LangGraph no hace falta escribir el bucle de ejecución: `ToolNode(herramientas)`, de `langgraph.prebuilt`, es un nodo que toma el último `AIMessage`, ejecuta sus tool calls (varias a la vez, en paralelo) y devuelve los `ToolMessage`. Con `handle_tool_errors=True`, que es el valor por defecto, atrapa las excepciones de tus funciones y se las devuelve al modelo como un `ToolMessage` con estado de error, para que el modelo corrija (un código mal escrito, un argumento de otro tipo) en lugar de que se caiga el programa.\n\n**Buenas prácticas.** Pocas herramientas y bien separadas (con veinte parecidas el modelo se confunde); argumentos con tipos estrechos (`Literal`, rangos); resultados cortos y en texto que el modelo entienda (no un JSON de 5.000 líneas); validar los argumentos del lado tuyo; y nunca dar una herramienta que borra o paga sin un paso de aprobación humana, que llega en el módulo 7."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Tool calling desarmado: esquema, validación, ejecución y errores",
+      "lenguaje": "python",
+      "codigo": "# Tool calling desarmado: del docstring y los tipos a un esquema, validar argumentos, ejecutar y devolver\nimport inspect, json\n\nTIPOS = {str: \"string\", int: \"integer\", float: \"number\", bool: \"boolean\"}\n\ndef herramienta(fn):\n    \"\"\"Como @tool: el nombre, el docstring y las anotaciones se vuelven el esquema que ve el modelo.\"\"\"\n    firma = inspect.signature(fn)\n    props = {p: {\"type\": TIPOS[a.annotation]} for p, a in firma.parameters.items()}\n    requeridos = [p for p, a in firma.parameters.items() if a.default is inspect.Parameter.empty]\n    fn.esquema = {\"name\": fn.__name__, \"description\": inspect.getdoc(fn),\n                  \"input_schema\": {\"type\": \"object\", \"properties\": props, \"required\": requeridos}}\n    return fn\n\n@herramienta\ndef stock_repuesto(codigo: str, sucursal: str = \"central\") -> str:\n    \"\"\"Devuelve cuántas unidades hay de un repuesto en una sucursal.\"\"\"\n    stock = {(\"FR-208\", \"central\"): 12, (\"FR-208\", \"sur\"): 0}\n    if (codigo, sucursal) not in stock:\n        raise ValueError(f\"no conozco el código {codigo} en {sucursal}\")\n    return f\"{stock[(codigo, sucursal)]} unidades de {codigo} en {sucursal}\"\n\n@herramienta\ndef precio(codigo: str, cantidad: int) -> str:\n    \"\"\"Precio total en pesos de una cantidad de repuestos.\"\"\"\n    return f\"${cantidad * 18500:,} por {cantidad} de {codigo}\".replace(\",\", \".\")\n\nREGISTRO = {f.__name__: f for f in (stock_repuesto, precio)}\nprint(json.dumps(stock_repuesto.esquema, ensure_ascii=False))\n\ndef ejecutar(llamada):\n    \"\"\"Lo que hace un ToolNode: validar, ejecutar y devolver un mensaje de herramienta con el mismo id.\"\"\"\n    fn = REGISTRO.get(llamada[\"name\"])\n    try:\n        if fn is None:\n            raise LookupError(f\"herramienta desconocida {llamada['name']}\")\n        esq = fn.esquema[\"input_schema\"]\n        for req in esq[\"required\"]:\n            if req not in llamada[\"args\"]:\n                raise TypeError(f\"falta el argumento {req}\")\n        for k, v in llamada[\"args\"].items():\n            esperado = esq[\"properties\"][k][\"type\"]\n            if TIPOS[type(v)] != esperado:\n                raise TypeError(f\"{k} tiene que ser {esperado}\")\n        return {\"role\": \"tool\", \"tool_call_id\": llamada[\"id\"], \"content\": fn(**llamada[\"args\"]), \"status\": \"success\"}\n    except Exception as e:                          # el error vuelve al modelo como texto, no tira el programa\n        return {\"role\": \"tool\", \"tool_call_id\": llamada[\"id\"], \"content\": f\"Error: {e}\", \"status\": \"error\"}\n\n# Un mensaje del modelo puede pedir varias herramientas a la vez (llamadas en paralelo)\ntool_calls = [\n    {\"id\": \"call_1\", \"name\": \"stock_repuesto\", \"args\": {\"codigo\": \"FR-208\"}},\n    {\"id\": \"call_2\", \"name\": \"precio\", \"args\": {\"codigo\": \"FR-208\", \"cantidad\": \"4\"}},\n    {\"id\": \"call_3\", \"name\": \"stock_repuesto\", \"args\": {\"codigo\": \"XX-1\", \"sucursal\": \"sur\"}},\n    {\"id\": \"call_4\", \"name\": \"precio\", \"args\": {\"codigo\": \"FR-208\", \"cantidad\": 4}},\n]\nfor c in tool_calls:\n    r = ejecutar(c)\n    print(f\"{r['tool_call_id']} [{r['status']}] {r['content']}\")\n",
+      "salida": "{\"name\": \"stock_repuesto\", \"description\": \"Devuelve cuántas unidades hay de un repuesto en una sucursal.\", \"input_schema\": {\"type\": \"object\", \"properties\": {\"codigo\": {\"type\": \"string\"}, \"sucursal\": {\"type\": \"string\"}}, \"required\": [\"codigo\"]}}\ncall_1 [success] 12 unidades de FR-208 en central\ncall_2 [error] Error: cantidad tiene que ser integer\ncall_3 [error] Error: no conozco el código XX-1 en sur\ncall_4 [success] $74.000 por 4 de FR-208",
+      "pie": "Solo biblioteca estándar. El decorador imita lo que hace @tool: arma el esquema desde el nombre, el docstring y las anotaciones (sucursal no es obligatoria porque tiene valor por defecto). La función ejecutar imita a un ToolNode con manejo de errores: valida, ejecuta y devuelve un mensaje con el mismo id; las llamadas 2 y 3 fallan (un número mandado como texto, un código que no existe) y el error vuelve como texto para que el modelo corrija, que es lo que hace la llamada 4."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Con LangChain: @tool, bind_tools, tool_calls y ToolMessage",
+      "lenguaje": "python",
+      "codigo": "# pip install langchain langchain-anthropic pydantic\n# En el entorno: ANTHROPIC_API_KEY\nfrom langchain.chat_models import init_chat_model\nfrom langchain.messages import HumanMessage, ToolMessage\nfrom langchain.tools import tool\nfrom pydantic import BaseModel, Field\n\n\nclass ConsultaStock(BaseModel):\n    \"\"\"Entrada para consultar stock.\"\"\"\n    codigo: str = Field(description=\"Código de repuesto, por ejemplo FR-208\")\n    sucursal: str = Field(default=\"central\", description=\"Sucursal: central o sur\")\n\n\n@tool(args_schema=ConsultaStock)\ndef stock_repuesto(codigo: str, sucursal: str = \"central\") -> str:\n    \"\"\"Devuelve cuántas unidades hay de un repuesto en una sucursal.\"\"\"\n    return f\"12 unidades de {codigo} en {sucursal}\"      # acá iría la consulta real al ERP\n\n\n@tool\ndef precio(codigo: str, cantidad: int) -> str:\n    \"\"\"Precio total en pesos de una cantidad de repuestos.\"\"\"\n    return f\"${cantidad * 18500} por {cantidad} de {codigo}\"\n\n\nherramientas = {t.name: t for t in (stock_repuesto, precio)}\nmodelo = init_chat_model(\"claude-sonnet-5-5\", temperature=0).bind_tools(list(herramientas.values()))\n\nmensajes = [HumanMessage(\"¿Hay 4 juegos de FR-208 en la sucursal sur y cuánto salen?\")]\nrespuesta = modelo.invoke(mensajes)\nmensajes.append(respuesta)\nfor llamada in respuesta.tool_calls:            # cada una: {\"name\": ..., \"args\": {...}, \"id\": ...}\n    resultado = herramientas[llamada[\"name\"]].invoke(llamada[\"args\"])\n    mensajes.append(ToolMessage(content=resultado, tool_call_id=llamada[\"id\"]))\nprint(modelo.invoke(mensajes).content)        # segunda vuelta: el modelo redacta con los resultados\n",
+      "pie": "No se ejecuta en esta web: necesita langchain, langchain-anthropic y pydantic, y la clave en ANTHROPIC_API_KEY. Escrito según la guía de herramientas de LangChain (@tool, args_schema con Pydantic, ToolMessage con tool_call_id) y el ejemplo de agente de la guía de workflows y agentes de LangGraph (bind_tools y el recorrido de tool_calls). Es un solo ciclo hecho a mano; el código del tema 3 lo convierte en un grafo que repite hasta terminar."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 3. Ciclos ReAct y Persistencia de Checkpoints en Agentes Autónomos",
+      "md": "**ReAct: razonar y actuar intercalados.** El paper «ReAct: Synergizing Reasoning and Acting in Language Models» (Yao y otros, publicado en ICLR) propuso que el modelo alterne **pensamientos** (razonar en texto qué hacer), **acciones** (llamar una herramienta) y **observaciones** (leer el resultado). Su resumen informa que en preguntas con búsqueda (HotpotQA y Fever) ReAct reduce la alucinación y la propagación de errores de la cadena de pensamiento pura, porque verifica contra una fuente; y que en dos tareas interactivas, ALFWorld y WebShop, superó a métodos de imitación y de aprendizaje por refuerzo por **34 y 10 puntos absolutos** de tasa de éxito, con solo uno o dos ejemplos en el prompt. Los modelos actuales hacen esto de forma nativa con tool calling: el «pensamiento» es el texto del mensaje y la «acción» son sus tool calls.\n\n**El ciclo en el grafo.** Es el diagrama de arriba: nodo modelo, arista condicional que mira si hay tool calls, nodo de herramientas y vuelta al modelo. Termina cuando el modelo responde sin pedir herramientas. LangChain ofrece el mismo agente ya armado con `create_agent(model=..., tools=..., system_prompt=...)`, que su documentación define como «un modelo que llama herramientas en un bucle hasta que la tarea está completa»; armarlo a mano en LangGraph te deja meter nodos propios (validar, pedir aprobación, resumir).\n\n**Condición de parada y límite de pasos.** Un agente puede entrar en bucle (pedir la misma herramienta una y otra vez). LangGraph cuenta superpasos y, al llegar al **límite de recursión**, lanza `GraphRecursionError`. Según la guía de la Graph API, el valor por defecto es **1000** desde la versión 1.0.6, y se cambia con `config={\"recursion_limit\": 12}` (clave de primer nivel, no dentro de `configurable`). Para un agente de atención, 1000 es demasiado: poné un límite que refleje tu presupuesto de costo y latencia.\n\n**Checkpoints: memoria que sobrevive.** Un **checkpointer** guarda una foto del estado después de **cada superpaso**, agrupada por **hilo** (`thread_id` en el config). Eso da cuatro cosas:\n\n1. **Memoria de conversación**: el segundo `invoke` con el mismo `thread_id` arranca con todos los mensajes anteriores; con otro `thread_id`, arranca vacío.\n2. **Tolerancia a fallas**: si el proceso se cae, el hilo se retoma desde el último checkpoint.\n3. **Inspección**: `get_state(config)` devuelve un `StateSnapshot` con `values` (el estado), `next` (qué nodos faltan; vacío si terminó), `config` (con `thread_id` y `checkpoint_id`), `metadata` (con `source`, `writes` y `step`), `created_at`, `parent_config` y `tasks`. `get_state_history(config)` devuelve todas las fotos, **de la más nueva a la más vieja**.\n4. **Viaje en el tiempo**: invocar con un `checkpoint_id` anterior vuelve a ejecutar desde ahí (incluidas las llamadas al modelo), y `update_state` crea un checkpoint nuevo con valores corregidos, pasando por los reductores.\n\n**Cuál usar.** Según la documentación de checkpointers: `InMemorySaver` guarda en RAM y se pierde al reiniciar (para pruebas); `SqliteSaver`, del paquete `langgraph-checkpoint-sqlite`, guarda en un archivo (para desarrollo y la pre-entrega; su versión asíncrona es `AsyncSqliteSaver`); `PostgresSaver`, de `langgraph-checkpoint-postgres`, es el recomendado para producción y requiere llamar a `setup()` una vez.\n\n**Memoria de corto y largo plazo.** El checkpointer es memoria **del hilo** (corto plazo). Lo que tiene que sobrevivir entre hilos («este cliente prefiere la sucursal sur») va en un *store* aparte, que el ejemplo de la documentación compila junto al checkpointer."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "Tokens de entrada de un ciclo ReAct de n vueltas",
+      "tex": "\\begin{aligned} \\text{entrada}_i &= P + (i-1)\\,\\Delta \\\\ \\text{Total}(n) &= \\sum_{i=1}^{n}\\left(P+(i-1)\\Delta\\right) = nP + \\Delta\\,\\frac{n(n-1)}{2} \\end{aligned}",
+      "pie": "En palabras: P son los tokens fijos de cada llamada al modelo (instrucciones del sistema, esquemas de las herramientas y pregunta) y Δ lo que agrega cada vuelta al historial (el pensamiento, la tool call y la observación). La llamada número i manda P más i − 1 veces Δ, porque el historial se reenvía completo. El total crece con el cuadrado de las vueltas: duplicar las vueltas más que duplica el costo."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Ejemplo resuelto a mano: el costo de un agente que da vueltas",
+      "columnas": [
+        "Vuelta i",
+        "Entrada de la llamada (P + (i − 1) × 300)",
+        "Entrada acumulada",
+        "Costo acumulado de entrada (USD)"
+      ],
+      "filas": [
+        [
+          "1",
+          "1.500",
+          "1.500",
+          "0,0030"
+        ],
+        [
+          "2",
+          "1.800",
+          "3.300",
+          "0,0066"
+        ],
+        [
+          "3",
+          "2.100",
+          "5.400",
+          "0,0108"
+        ],
+        [
+          "4",
+          "2.400",
+          "7.800",
+          "0,0156"
+        ],
+        [
+          "6",
+          "3.000",
+          "13.500",
+          "0,0270"
+        ],
+        [
+          "8",
+          "3.600",
+          "20.400",
+          "0,0408"
+        ]
+      ],
+      "pie": "Supuestos: P = 1.500 tokens (sistema, dos herramientas y la pregunta), Δ = 300 tokens por vuelta, precio de entrada de Claude Sonnet 5.5 de USD 2 por millón de tokens según la página oficial de precios. Con la fórmula: Total(4) = 4 × 1.500 + 300 × 4 × 3 / 2 = 6.000 + 1.800 = 7.800; Total(8) = 12.000 + 300 × 28 = 20.400. Ocho vueltas cuestan 2,6 veces lo que cuestan cuatro, no el doble. Con 20.000 conversaciones por mes, la diferencia entre resolver en 4 o en 8 vueltas es (0,0408 − 0,0156) × 20.000 ≈ 504 USD de entrada por mes, sin contar la salida."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Tokens de entrada por llamada y acumulados en un ciclo ReAct",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6",
+            "7",
+            "8"
+          ],
+          "datasets": [
+            {
+              "label": "Entrada de esa llamada",
+              "data": [
+                1500,
+                1800,
+                2100,
+                2400,
+                2700,
+                3000,
+                3300,
+                3600
+              ]
+            },
+            {
+              "label": "Entrada acumulada",
+              "data": [
+                1500,
+                3300,
+                5400,
+                7800,
+                10500,
+                13500,
+                16800,
+                20400
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "vuelta del ciclo"
+              }
+            },
+            "y": {
+              "title": {
+                "display": true,
+                "text": "tokens"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Calculado con la fórmula de arriba, con P = 1.500 y Δ = 300 (valores ilustrativos). La línea de cada llamada crece en recta; la acumulada, en curva. Por eso el límite de pasos, resumir el historial y dar herramientas que devuelvan resultados cortos son decisiones de costo, no solo de prolijidad."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Un grafo ReAct con checkpoints en SQLite, hilos y límite de pasos",
+      "lenguaje": "python",
+      "codigo": "# Un grafo ReAct con estado, arista condicional, límite de pasos y checkpoints en SQLite (todo simulado)\nimport json, sqlite3\n\nclass Grafo:\n    def __init__(self, db, limite=10):\n        self.nodos, self.aristas, self.condicionales, self.limite = {}, {}, {}, limite\n        self.db = db\n        db.execute(\"CREATE TABLE IF NOT EXISTS checkpoints (hilo TEXT, paso INTEGER, siguiente TEXT, estado TEXT)\")\n    def nodo(self, nombre, fn): self.nodos[nombre] = fn\n    def arista(self, a, b): self.aristas[a] = b\n    def condicional(self, a, router): self.condicionales[a] = router\n    def _guardar(self, hilo, paso, siguiente, estado):\n        self.db.execute(\"INSERT INTO checkpoints VALUES (?,?,?,?)\", (hilo, paso, siguiente, json.dumps(estado)))\n        self.db.commit()\n    def ultimo(self, hilo):\n        return self.db.execute(\"SELECT paso, siguiente, estado FROM checkpoints WHERE hilo=? \"\n                               \"ORDER BY paso DESC LIMIT 1\", (hilo,)).fetchone()\n    def invoke(self, entrada, hilo):\n        fila = self.ultimo(hilo)\n        paso, estado = (fila[0], json.loads(fila[2])) if fila else (0, {\"messages\": []})\n        estado[\"messages\"] += entrada[\"messages\"]          # reductor add_messages: agrega, no pisa\n        actual = \"modelo\"\n        while actual != \"FIN\":\n            if paso >= self.limite:\n                raise RuntimeError(f\"límite de {self.limite} pasos: posible bucle\")\n            cambio = self.nodos[actual](estado)\n            estado[\"messages\"] += cambio.get(\"messages\", [])\n            paso += 1\n            actual = self.condicionales[actual](estado) if actual in self.condicionales else self.aristas[actual]\n            self._guardar(hilo, paso, actual, estado)        # un checkpoint por paso\n        return estado\n\ndef stock(codigo): return {\"FR-208\": 12}.get(codigo, 0)\n\ndef modelo(estado):                                          # \"LLM\" guionado que razona y actúa\n    ultimo = estado[\"messages\"][-1]\n    if ultimo[\"role\"] == \"user\" and \"pastillas\" in ultimo[\"content\"]:\n        return {\"messages\": [{\"role\": \"ai\", \"content\": \"Pienso: necesito el stock.\",\n                              \"tool_calls\": [{\"id\": \"c1\", \"name\": \"stock\", \"args\": {\"codigo\": \"FR-208\"}}]}]}\n    if ultimo[\"role\"] == \"tool\":\n        return {\"messages\": [{\"role\": \"ai\", \"content\": f\"Hay {ultimo['content']} juegos de pastillas FR-208.\"}]}\n    previas = [m[\"content\"] for m in estado[\"messages\"] if m[\"role\"] == \"ai\" and \"Hay\" in m[\"content\"]]\n    return {\"messages\": [{\"role\": \"ai\", \"content\": f\"Te había dicho: {previas[-1] if previas else 'nada todavía'}\"}]}\n\ndef herramientas(estado):\n    salida = []\n    for tc in estado[\"messages\"][-1][\"tool_calls\"]:\n        salida.append({\"role\": \"tool\", \"tool_call_id\": tc[\"id\"], \"content\": str(stock(**tc[\"args\"]))})\n    return {\"messages\": salida}\n\ndef router(estado):                                          # arista condicional: ¿pidió herramientas?\n    return \"herramientas\" if estado[\"messages\"][-1].get(\"tool_calls\") else \"FIN\"\n\ndb = sqlite3.connect(\":memory:\")\ng = Grafo(db)\ng.nodo(\"modelo\", modelo); g.nodo(\"herramientas\", herramientas)\ng.condicional(\"modelo\", router); g.arista(\"herramientas\", \"modelo\")\n\ne = g.invoke({\"messages\": [{\"role\": \"user\", \"content\": \"¿Hay pastillas de freno FR-208?\"}]}, hilo=\"cliente-42\")\nfor m in e[\"messages\"]:\n    print(f\"{m['role']:>5}: {m['content']}\" + (f\"  -> pide {m['tool_calls'][0]['name']}\" if m.get(\"tool_calls\") else \"\"))\n\n# Otro proceso (o el mismo después de reiniciarse) retoma el hilo desde el último checkpoint\ng2 = Grafo(db)\ng2.nodo(\"modelo\", modelo); g2.nodo(\"herramientas\", herramientas)\ng2.condicional(\"modelo\", router); g2.arista(\"herramientas\", \"modelo\")\ne = g2.invoke({\"messages\": [{\"role\": \"user\", \"content\": \"¿Qué me dijiste recién?\"}]}, hilo=\"cliente-42\")\nprint(\"turno 2:\", e[\"messages\"][-1][\"content\"])\nprint(\"checkpoints del hilo:\", db.execute(\"SELECT COUNT(*) FROM checkpoints WHERE hilo='cliente-42'\").fetchone()[0])\ne = g2.invoke({\"messages\": [{\"role\": \"user\", \"content\": \"¿Qué me dijiste recién?\"}]}, hilo=\"cliente-7\")\nprint(\"otro hilo:\", e[\"messages\"][-1][\"content\"])\n\n# Un modelo que nunca deja de pedir herramientas: el límite de pasos corta el bucle\nterco = Grafo(db, limite=6)\nterco.nodo(\"modelo\", lambda s: {\"messages\": [{\"role\": \"ai\", \"content\": \"una más\",\n                                              \"tool_calls\": [{\"id\": \"x\", \"name\": \"stock\", \"args\": {\"codigo\": \"FR-208\"}}]}]})\nterco.nodo(\"herramientas\", herramientas)\nterco.condicional(\"modelo\", router); terco.arista(\"herramientas\", \"modelo\")\ntry:\n    terco.invoke({\"messages\": [{\"role\": \"user\", \"content\": \"buscá\"}]}, hilo=\"bucle\")\nexcept RuntimeError as err:\n    print(\"cortado:\", err)\n",
+      "salida": " user: ¿Hay pastillas de freno FR-208?\n   ai: Pienso: necesito el stock.  -> pide stock\n tool: 12\n   ai: Hay 12 juegos de pastillas FR-208.\nturno 2: Te había dicho: Hay 12 juegos de pastillas FR-208.\ncheckpoints del hilo: 4\notro hilo: Te había dicho: nada todavía\ncortado: límite de 6 pasos: posible bucle",
+      "pie": "Solo biblioteca estándar (sqlite3 en memoria para que corra en cualquier lado; con un archivo, el hilo sobrevive a reiniciar el programa). El «modelo» está guionado. Muestra las piezas del módulo: estado con un reductor que agrega mensajes, arista condicional que mira si hay tool_calls, un checkpoint por paso, un segundo grafo que retoma el hilo cliente-42 y recuerda la respuesta anterior, otro hilo que arranca vacío, y un modelo terco que el límite de pasos corta."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "El agente real en LangGraph: MessagesState, ToolNode y SqliteSaver",
+      "lenguaje": "python",
+      "codigo": "# pip install langgraph langgraph-checkpoint-sqlite langchain langchain-anthropic\nimport sqlite3\nfrom typing import Literal\n\nfrom langchain.chat_models import init_chat_model\nfrom langchain.messages import SystemMessage\nfrom langchain.tools import tool\nfrom langgraph.checkpoint.sqlite import SqliteSaver\nfrom langgraph.graph import END, START, MessagesState, StateGraph\nfrom langgraph.prebuilt import ToolNode\n\n\n@tool\ndef stock_repuesto(codigo: str, sucursal: str = \"central\") -> str:\n    \"\"\"Devuelve cuántas unidades hay de un repuesto en una sucursal.\"\"\"\n    return f\"12 unidades de {codigo} en {sucursal}\"\n\n\nherramientas = [stock_repuesto]\nmodelo = init_chat_model(\"claude-sonnet-5-5\", temperature=0).bind_tools(herramientas)\nSISTEMA = SystemMessage(\"Sos el asistente de repuestos. Usá herramientas para datos de stock; \"\n                        \"no inventes cantidades. Si no podés resolverlo, decilo.\")\n\n\ndef llamar_modelo(estado: MessagesState):\n    return {\"messages\": [modelo.invoke([SISTEMA] + estado[\"messages\"])]}\n\n\ndef continuar(estado: MessagesState) -> Literal[\"herramientas\", \"__end__\"]:\n    return \"herramientas\" if estado[\"messages\"][-1].tool_calls else END\n\n\ng = StateGraph(MessagesState)                     # estado: una lista de mensajes con reductor add_messages\ng.add_node(\"modelo\", llamar_modelo)\ng.add_node(\"herramientas\", ToolNode(herramientas))  # ejecuta las tool_calls y devuelve ToolMessages\ng.add_edge(START, \"modelo\")\ng.add_conditional_edges(\"modelo\", continuar)      # el ciclo ReAct: modelo -> herramientas -> modelo\ng.add_edge(\"herramientas\", \"modelo\")\n\ncheckpointer = SqliteSaver(sqlite3.connect(\"agente.db\", check_same_thread=False))\nagente = g.compile(checkpointer=checkpointer)\n\nconfig = {\"configurable\": {\"thread_id\": \"cliente-42\"}, \"recursion_limit\": 12}\nagente.invoke({\"messages\": [{\"role\": \"user\", \"content\": \"¿Hay pastillas FR-208?\"}]}, config)\nr = agente.invoke({\"messages\": [{\"role\": \"user\", \"content\": \"¿Y en la sucursal sur?\"}]}, config)\nprint(r[\"messages\"][-1].content)                  # recuerda que hablábamos de FR-208\n\nfoto = agente.get_state(config)                   # StateSnapshot: values, next, config, metadata...\nprint(len(foto.values[\"messages\"]), foto.next)\nfor f in agente.get_state_history(config):        # del más nuevo al más viejo\n    print(f.config[\"configurable\"][\"checkpoint_id\"], f.metadata[\"step\"], f.next)\n",
+      "pie": "No se ejecuta en esta web: necesita langgraph, langgraph-checkpoint-sqlite, langchain y langchain-anthropic, y la clave en ANTHROPIC_API_KEY. Escrito según la guía de la Graph API (StateGraph, MessagesState, START, END, add_conditional_edges, recursion_limit en el config), la guía de checkpointers (SqliteSaver con una conexión de sqlite3, thread_id, get_state, get_state_history del más nuevo al más viejo, metadata con step) y la guía de llamada a herramientas (ToolNode). La función continuar devuelve END cuando el modelo ya no pide herramientas."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Casos publicados, errores comunes, costo y límites",
+      "md": "**Casos medidos.** El primero es el propio paper de ReAct: intercalar razonamiento y acciones le dio 34 puntos absolutos más de éxito en ALFWorld y 10 en WebShop frente a los métodos de imitación y de refuerzo con los que se comparó. El segundo es de la industria: LangChain publicó el 12 de febrero de 2025 el caso de **Klarna**, cuyo asistente de atención al cliente está construido con LangGraph (una arquitectura multiagente que rutea pedidos) y observado con LangSmith. Según ese artículo, en nueve meses bajó un **80 %** el tiempo promedio de resolución de consultas, automatiza cerca del 70 % de las tareas repetitivas de soporte y hace el trabajo de 700 personas de tiempo completo, para más de 85 millones de usuarios activos. Ojo con leerlo como «el agente reemplaza a todos»: en el módulo de adopción del curso de agentes se ve que Klarna después volvió a sumar atención humana.\n\n**Errores comunes.**\n\n- Un `AIMessage` con tool calls sin sus `ToolMessage` en el historial: el siguiente pedido al proveedor falla. Pasa cuando un nodo propio ejecuta solo algunas.\n- Olvidarse del `thread_id`: con checkpointer, el grafo lo exige; sin checkpointer, cada turno arranca sin memoria.\n- Un `thread_id` compartido entre usuarios: un cliente ve la conversación de otro. El id del hilo sale de tu sistema de sesiones, nunca del texto del usuario.\n- Dejar el límite de recursión en el valor por defecto de 1000: un bucle te cuesta cientos de llamadas antes de cortarse.\n- Herramientas con descripciones vagas o solapadas, que el modelo usa para lo que no son.\n- `InMemorySaver` en producción: un reinicio borra todas las conversaciones.\n- Herramientas que devuelven resultados enormes: cada vuelta los reenvía y la tabla de costo se dispara.\n\n**Costo y latencia.** Cada vuelta es una llamada completa al modelo con todo el historial: el costo de entrada crece con el cuadrado de las vueltas, y la latencia se suma (cuatro vueltas de 2 s son 8 s antes de la respuesta). Los checkpoints también ocupan: una foto por superpaso, con todos los mensajes; en producción se define cuánto tiempo se guardan.\n\n**Cuándo NO usar un agente.** Si el camino es siempre el mismo (recuperar y responder, clasificar y guardar), una cadena del módulo 2 es más barata, más rápida y más fácil de probar. Un agente se justifica cuando no sabés de antemano cuántos pasos ni qué herramientas va a necesitar la tarea. Es el criterio de [Workflows y agentes](#/leccion/E-018): empezá por lo más simple que funcione.\n\n**Para tu trabajo como AI Engineer.** Un agente en producción es, sobre todo, un problema de **estado**: dónde vive, quién lo puede ver, cómo se retoma, cuánto cuesta cada vuelta y cuándo se corta. LangGraph te da las piezas; las decisiones son tuyas."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Pre-entrega 5: Agente de razonamiento cíclico con memoria persistente",
+      "md": "**Qué se pide.** Un agente de LangGraph que atienda consultas de un dominio que elijas (por ejemplo, repuestos de un concesionario) con al menos tres herramientas, que razone en ciclo hasta resolver, que recuerde la conversación por cliente entre turnos y **entre reinicios del programa**, y que corte con un mensaje claro si se pasa de pasos.\n\n**Código base.** El grafo ReAct con SQLite corre sin claves y ya tiene el ciclo, los hilos y el límite; después pasalo a LangGraph con el código del agente real.",
+      "pasos": [
+        "Definí tres herramientas con `@tool` y docstrings que digan cuándo usarlas y qué devuelven (por ejemplo: stock por sucursal, precio, y buscar en el manual con la colección de Chroma del módulo 3). Escribí un test por herramienta sin modelo.",
+        "Armá el grafo: `StateGraph(MessagesState)`, nodo modelo con `bind_tools`, `ToolNode` con `handle_tool_errors` activo, arista condicional y arista de vuelta. Agregá un mensaje de sistema que prohíba inventar datos de stock.",
+        "Compilá con `SqliteSaver` sobre un archivo y usá `thread_id` derivado del id del cliente. Probá: dos turnos en un hilo, cerrar el programa, volver a abrirlo y hacer una pregunta que dependa del turno anterior.",
+        "Poné `recursion_limit` acorde a tu presupuesto (por ejemplo 12) y atrapá `GraphRecursionError` para responder «no pude resolverlo, te derivo a una persona» en lugar de mostrar el error.",
+        "Registrá por conversación: vueltas, herramientas usadas, tokens de entrada y salida y segundos. Con `get_state_history` mostrá la traza de una conversación completa.",
+        "Armá 15 consultas de prueba (10 que necesitan herramientas, 3 que no, 2 imposibles) y medí: tasa de resolución correcta, vueltas promedio y costo promedio con la fórmula de tokens."
+      ],
+      "listo": "Está listo cuando: el agente recuerda el turno anterior después de reiniciar el programa; dos clientes distintos nunca ven el historial del otro; ninguna respuesta da un dato de stock que no salió de una herramienta; un error de herramienta no tira el programa sino que el modelo lo corrige o lo explica; ninguna conversación supera el límite de pasos sin un mensaje claro; y el informe muestra vueltas y costo promedio medidos."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Un agente es un **grafo con un ciclo**: un nodo de modelo que decide, una **arista condicional** que mira si pidió herramientas, un nodo que las ejecuta y una vuelta al modelo, sobre un **estado** con reductores que acumulan mensajes. El **tool calling** separa proponer de ejecutar: el modelo pide con nombre, argumentos e id; tu código valida, ejecuta y responde con el mismo id. El ciclo **ReAct** (pensar, actuar, observar) termina cuando el modelo responde sin pedir nada o cuando el **límite de pasos** lo corta. Y el **checkpointer** guarda el estado en cada superpaso por `thread_id`, lo que da memoria entre turnos, recuperación ante caídas e inspección del historial. Cada vuelta reenvía todo: el costo crece con el cuadrado de las vueltas."
+    }
+  ],
+  "resumen": [
+    "Un grafo de **LangGraph** tiene **estado** (con **reductores** como `add_messages`, que agrega en lugar de pisar), **nodos** que devuelven solo lo que cambian y **aristas** fijas o **condicionales**; se ejecuta por **superpasos**.",
+    "En el **tool calling** el modelo propone `tool_calls` con nombre, argumentos e **id**; tu código ejecuta y responde con un `ToolMessage` con ese id. `@tool` arma el esquema desde el docstring y los tipos, y `ToolNode` ejecuta en paralelo y devuelve los errores al modelo.",
+    "El ciclo **ReAct** alterna pensar, actuar y observar; en su paper superó a los métodos comparados por 34 y 10 puntos absolutos en ALFWorld y WebShop.",
+    "El **límite de recursión** corta bucles con `GraphRecursionError` (por defecto 1000 desde la versión 1.0.6): conviene bajarlo según el presupuesto.",
+    "El **checkpointer** guarda el estado en cada superpaso por **thread_id**: memoria entre turnos, recuperación, `get_state` y `get_state_history`; `InMemorySaver` para pruebas, `SqliteSaver` para desarrollo y `PostgresSaver` para producción.",
+    "Cada vuelta reenvía el historial: los tokens de entrada suman **nP + Δ n(n − 1)/2** y crecen con el cuadrado de las vueltas."
+  ],
+  "glosario": [
+    {
+      "es": "langgraph",
+      "en": "LangGraph",
+      "def": "Biblioteca para escribir agentes y workflows como grafos con estado, nodos, aristas y ciclos."
+    },
+    {
+      "es": "arista condicional",
+      "en": "conditional edge",
+      "def": "Arista que llama a una función sobre el estado para decidir qué nodo corre después."
+    },
+    {
+      "es": "llamadas a herramientas",
+      "en": "tool calls",
+      "def": "Pedidos del modelo para ejecutar una función, con nombre, argumentos e id, que tu código ejecuta y responde."
+    },
+    {
+      "es": "resultado de herramienta",
+      "en": "tool result",
+      "def": "Mensaje que devuelve el resultado o el error de una herramienta al modelo, con el mismo id de la llamada."
+    },
+    {
+      "es": "react",
+      "en": "ReAct",
+      "def": "Patrón en el que el modelo alterna razonamiento, acciones con herramientas y observaciones de sus resultados."
+    },
+    {
+      "es": "bucle del agente",
+      "en": "agent loop",
+      "def": "Ciclo en el que el modelo decide, se ejecuta lo que pidió y el resultado vuelve al modelo hasta que termina."
+    },
+    {
+      "es": "checkpointer",
+      "en": "checkpointer",
+      "def": "Componente que guarda una foto del estado del grafo en cada superpaso, agrupada por hilo, para retomarlo e inspeccionarlo."
+    },
+    {
+      "es": "memoria de corto plazo",
+      "en": "short-term memory",
+      "def": "Lo que el agente recuerda dentro de un hilo de conversación, guardado por el checkpointer."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Un nodo devuelve `{\"messages\": [nuevo]}` en un estado `MessagesState`. ¿Qué pasa con la lista de mensajes?",
+      "opciones": [
+        "Se reemplaza por la lista con un solo mensaje",
+        "Se agrega el mensaje nuevo, o se actualiza si ya existía uno con el mismo id",
+        "Se descarta porque los nodos no pueden cambiar mensajes",
+        "Se duplica la lista"
+      ],
+      "correcta": 1,
+      "explicacion": "MessagesState usa el reductor add_messages, que agrega mensajes nuevos y actualiza los existentes por id. Sin reductor, el valor por defecto es pisar."
+    },
+    {
+      "pregunta": "Con P = 1.500 tokens fijos y Δ = 300 por vuelta, ¿cuántos tokens de entrada suma un ciclo ReAct de 4 vueltas?",
+      "opciones": [
+        "6.000",
+        "7.200",
+        "7.800",
+        "9.600"
+      ],
+      "correcta": 2,
+      "explicacion": "4 × 1.500 + 300 × 4 × 3 / 2 = 6.000 + 1.800 = 7.800. Las llamadas mandan 1.500, 1.800, 2.100 y 2.400 tokens."
+    },
+    {
+      "pregunta": "Llamás dos veces al grafo compilado con SqliteSaver, la primera con thread_id \"a\" y la segunda con thread_id \"b\". ¿Qué ve el modelo en la segunda llamada?",
+      "opciones": [
+        "Los mensajes de las dos llamadas",
+        "Solo el mensaje nuevo: cada hilo tiene su propio estado",
+        "El último checkpoint de cualquier hilo",
+        "Un error porque el hilo b no existe"
+      ],
+      "correcta": 1,
+      "explicacion": "Los checkpoints se agrupan por thread_id. Un hilo nuevo arranca con estado vacío; para recordar, hay que usar el mismo thread_id."
+    },
+    {
+      "pregunta": "El modelo devolvió un AIMessage con tres tool_calls y tu nodo propio solo agregó dos ToolMessages. ¿Qué pasa en la siguiente llamada al modelo?",
+      "opciones": [
+        "El modelo ignora la tercera",
+        "Falla: toda tool call del historial necesita su ToolMessage con el mismo tool_call_id",
+        "LangGraph la ejecuta sola",
+        "Se reintenta la tercera automáticamente"
+      ],
+      "correcta": 1,
+      "explicacion": "La documentación de herramientas lo exige: cada tool call del historial debe tener su ToolMessage correspondiente. ToolNode lo garantiza ejecutando todas."
+    },
+    {
+      "pregunta": "Según la guía de checkpointers, ¿en qué orden devuelve get_state_history las fotos del hilo y qué indica un next vacío?",
+      "opciones": [
+        "De la más vieja a la más nueva; que hubo un error",
+        "De la más nueva a la más vieja; que el grafo terminó",
+        "Al azar; que falta el thread_id",
+        "De la más nueva a la más vieja; que el grafo está esperando una herramienta"
+      ],
+      "correcta": 1,
+      "explicacion": "El historial viene ordenado del más nuevo al más viejo (el índice 0 es el último), y next es la tupla de nodos por ejecutar: vacía significa que el grafo terminó."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Coderhouse: Curso de AI Engineering (temario)",
+      "url": "https://www.coderhouse.com/ar/cursos/ai-engineering"
+    },
+    {
+      "nombre": "LangGraph Docs: Graph API (estado, reductores, superpasos, recursion_limit, Command)",
+      "url": "https://docs.langchain.com/oss/python/langgraph/graph-api"
+    },
+    {
+      "nombre": "LangGraph Docs: Checkpointers (StateSnapshot, historial, SqliteSaver, PostgresSaver)",
+      "url": "https://docs.langchain.com/oss/python/langgraph/checkpointers"
+    },
+    {
+      "nombre": "LangGraph Docs: Workflows and agents (agente con bind_tools y ToolMessage)",
+      "url": "https://docs.langchain.com/oss/python/langgraph/workflows-agents"
+    },
+    {
+      "nombre": "LangChain Docs: Tools (@tool, args_schema, ToolMessage)",
+      "url": "https://docs.langchain.com/oss/python/langchain/tools"
+    },
+    {
+      "nombre": "LangChain Docs: Call tools (ToolNode y handle_tool_errors)",
+      "url": "https://docs.langchain.com/oss/python/call-tools"
+    },
+    {
+      "nombre": "Yao y otros: ReAct, Synergizing Reasoning and Acting in Language Models (arXiv 2210.03629)",
+      "url": "https://arxiv.org/abs/2210.03629"
+    },
+    {
+      "nombre": "LangChain: How Klarna's AI assistant redefined customer support (12 de febrero de 2025)",
+      "url": "https://www.langchain.com/blog/customers-klarna"
+    }
+  ],
+  "verificado": "2026-12-16"
+}

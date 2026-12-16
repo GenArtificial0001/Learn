@@ -1,0 +1,326 @@
+{
+  "id": "C-0603",
+  "titulo": "Salidas estructuradas y aplicaciones robustas",
+  "subtitulo": "Structured outputs, JSON Schema y Pydantic, respuestas inválidas y tool calling, timeouts, reintentos con backoff y rate limits, tokens, costo y latencia, streaming, abstracción de proveedores, Ollama y el laboratorio del servicio que valida objetos.",
+  "modulo": "ITBA, Educación Ejecutiva · Certificación Profesional en Desarrollador de Agentes de IA · Módulo 3",
+  "programa": "itba-desarrollador-agentes-ia",
+  "minutos": 25,
+  "nivel": "intermedio",
+  "objetivos": [
+    "Diseñar un **contrato** de salida con **JSON Schema** generado desde un modelo de **Pydantic**.",
+    "Obtener objetos con **salidas estructuradas** y con **tool calling** estricto, y validarlos siempre en tu código.",
+    "Manejar **respuestas inválidas** con revisión de stop_reason, reparación limitada y cola de revisión humana.",
+    "Configurar **timeouts**, **reintentos con backoff y jitter** y respetar los **rate limits** del proveedor.",
+    "Registrar **tokens**, estimar **costos** y medir **latencia** por percentiles, con y sin streaming.",
+    "Construir un servicio detrás de una **interfaz de proveedor** con respaldo y ejecución opcional con **Ollama**."
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección corresponde al **Módulo 3, \"Salidas estructuradas y aplicaciones robustas\"**, de la **Certificación Profesional en Desarrollador de Agentes de IA** del **ITBA (Instituto Tecnológico de Buenos Aires), Educación Ejecutiva**. Es la clase 3 de 12 y cierra el primer tramo del programa: en la clase 2 construiste un cliente que habla con el modelo; acá ese cliente se convierte en un **servicio** cuya salida pueden consumir otros programas sin que nadie la revise a mano, que aguanta errores, límites y demoras, y que sabe cuánto cuesta y cuánto tarda.\n\nLos temas, actividades y laboratorio oficiales de la clase, en el orden del syllabus, son:\n\n- Generar resultados utilizables por otros sistemas\n- Structured outputs\n- JSON Schema\n- Validación con Pydantic\n- Manejo de respuestas inválidas\n- Tool calling\n- Timeouts\n- Reintentos\n- Rate limits\n- Registro de tokens\n- Estimación de costos\n- Medición de latencia\n- Streaming\n- Backoff\n- Abstracción de proveedores\n- Ejecución opcional con Ollama\n- Finalización del primer entregable\n- Laboratorio: construcción de un servicio que transforme entradas no estructuradas en objetos validados\n\nEl syllabus nombra la finalización del primer entregable sin describir su contenido, así que la lección lo trata junto con el laboratorio. El backoff figura después del streaming, pero se entiende junto con los reintentos y la lección lo desarrolla ahí. Viene de [APIs, prompting y configuración](#/leccion/C-0602). Para profundizar: [Salidas estructuradas y validación](#/leccion/E-011), [Tool use: que el modelo use funciones](#/leccion/E-007) y [Tokens, costo y latencia: medir y bajar](#/leccion/E-008)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Generar resultados utilizables por otros sistemas: structured outputs",
+      "md": "**Generar resultados utilizables por otros sistemas.** Una respuesta en prosa sirve para que la lea una persona. Pero en una aplicación real la salida del modelo casi siempre la consume **otro programa**: una base de datos que guarda el pedido, un CRM que crea el contacto, un flujo de n8n que decide la rama siguiente, otro agente. Para ese consumidor, \"Claro, acá tenés el pedido: Marta quiere tres monitores\" es inservible; lo que necesita es un objeto con campos fijos, tipos conocidos y valores dentro de un conjunto permitido. El cambio de mentalidad de esta clase es tratar la salida del modelo como una **interfaz entre sistemas**, con un **contrato**, y no como un texto.\n\n**Structured outputs.** Durante años la técnica fue pedir JSON en el *prompt* y rezar: el modelo agregaba texto antes, cercas de Markdown, comas de más o campos inventados. Las APIs actuales ofrecen **salidas estructuradas**: le pasás un esquema y el proveedor restringe la generación para que la respuesta lo cumpla. La técnica de fondo es la **decodificación restringida**: en cada paso, el motor de inferencia anula la probabilidad de los tokens que romperían el esquema. En la API de Claude, el esquema va en `output_config.format` con `type: \"json_schema\"` (el viejo parámetro `output_format` quedó obsoleto en la API, aunque el helper `parse` del SDK de Python sigue recibiendo ahí la clase de Pydantic y la convierte), y la documentación lo lista como disponible en todos los modelos de la API de mensajes.\n\n**Un caso publicado.** OpenAI anunció las salidas estructuradas en su API el 6 de agosto de 2024. Según ese anuncio, en sus evaluaciones de seguimiento de esquemas JSON complejos, `gpt-4o-2024-08-06` con salidas estructuradas obtuvo **100 %**, contra **menos de 40 %** de `gpt-4-0613`; el modelo nuevo solo, sin el paso de decodificación restringida, llegaba a **93 %**. Explicaron que convierten el esquema en una gramática libre de contexto que se procesa y se guarda en caché, por lo que la primera llamada con un esquema nuevo es más lenta (típicamente menos de 10 segundos, hasta un minuto para esquemas complejos) y las siguientes no suman demora. La lección para tu diseño: con buenas instrucciones un modelo acierta casi siempre, pero \"casi siempre\" en 50.000 pedidos por mes son miles de objetos rotos; la restricción y la validación cubren esa diferencia."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "JSON Schema: el contrato escrito",
+      "md": "**JSON Schema** es el estándar para describir la forma de un documento JSON, y es el idioma común entre tu código, el proveedor del modelo y los sistemas que consumen la salida. Las palabras clave que vas a usar todo el tiempo: `type` (`object`, `string`, `integer`, `number`, `boolean`, `array`, `null`), `properties` (los campos de un objeto), `required` (cuáles son obligatorios), `enum` (lista cerrada de valores), `items` (el esquema de los elementos de un arreglo) y `additionalProperties: false` (prohíbe campos que no declaraste). Un campo opcional que puede faltar se modela mejor como obligatorio con tipo que admite `null`: así el consumidor siempre encuentra la clave y distingue \"no se sabe\" de \"me olvidé\".\n\nLa documentación de Claude marca límites concretos para lo que la API puede imponer: los objetos tienen que llevar `additionalProperties: false`; un diccionario con claves arbitrarias sale como objeto vacío, por lo que conviene un arreglo de pares `{clave, valor}`; y las restricciones numéricas y de longitud (`minimum`, `maximum`, `minLength`, `maxLength`) **no** las aplica la API: los helpers del SDK las sacan del esquema enviado, las agregan a la descripción del campo y las validan localmente. También advierte que en `enum` el modelo puede cambiar mayúsculas y minúsculas sin error, y recomienda comparar sin distinguirlas. Consejos de diseño: esquemas **chicos y planos** (cada nivel y cada campo opcional es una oportunidad de error), nombres de campo que se expliquen solos, una `description` en cada campo con lo que debe ir ahí, y una salida de escape (`\"categoria\": \"otro\"` o un campo `confianza`) para no forzar al modelo a inventar."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Validación con Pydantic",
+      "md": "**Pydantic** es la librería de Python para declarar modelos de datos con anotaciones de tipo y validarlos. Escribís una clase que hereda de `BaseModel` con sus campos y tipos (`str`, `int`, `bool`, `Literal[\"notebook\", \"monitor\"]`, `Field(ge=1)` para un mínimo) y la librería te da tres cosas que encajan exacto con este problema: `model_json_schema()` genera el **JSON Schema** de la clase (el que le mandás al proveedor), `model_validate_json()` valida el texto JSON que devolvió el modelo y lo convierte en un objeto de Python, y si algo no cumple lanza **un** `ValidationError` con todos los problemas, que `errors()` lista con su ubicación (`loc`) y su mensaje. Así el esquema se escribe una sola vez y sirve para pedir, validar y documentar.\n\n¿Por qué validar si el proveedor ya restringe la salida? Por tres razones. Primero, como viste, hay reglas que la API no impone (mínimos, máximos, longitudes, formatos) y reglas de negocio que ningún esquema expresa (que la fecha de entrega no sea pasada, que el producto exista en el catálogo). Segundo, la documentación de Claude reconoce casos en los que la salida puede no cumplir el esquema: rechazos y respuestas cortadas. Tercero, mañana podés cambiar de proveedor o correr un modelo local que no garantiza nada. **El contrato es tuyo y lo valida tu código**, siempre, en el borde del servicio. Un detalle de Pydantic que importa: por defecto convierte tipos cuando puede (`\"3\"` pasa a `3`); el modo estricto (`strict=True`) desactiva esa conversión. Para datos que vienen de un modelo conviene decidirlo a conciencia: la conversión tapa errores, la estrictez rechaza más."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Manejo de respuestas inválidas",
+      "md": "Aunque uses salidas estructuradas, tu servicio tiene que tener un camino para cada forma en que una respuesta puede no servir. La documentación de Claude nombra dos con su `stop_reason`: **`refusal`** (el modelo se negó; la API responde 200, cobra los tokens y la salida puede no cumplir el esquema) y **`max_tokens`** (la respuesta quedó cortada; hay que reintentar con más tokens). Sin salidas estructuradas (por ejemplo, con un modelo local o un proveedor que no las soporta) se suman: texto alrededor del JSON, cercas de Markdown, JSON mal formado, campos faltantes o de más, tipos equivocados y valores fuera del `enum`.\n\nLa estrategia, en orden: (1) **revisar `stop_reason`** antes de parsear; (2) **extraer** el objeto si vino envuelto en texto, de forma conservadora; (3) **validar** con el esquema y las reglas de negocio; (4) si falla, **reparar**: reenviar el pedido agregando el error concreto (\"falta el campo urgente; cantidad debe ser entero\"), que es mucho más eficaz que repetir igual; (5) **limitar** los intentos (dos o tres) porque cada reparación reenvía todo el contexto y se paga; (6) si se agotan, mandar el caso a una **cola de revisión humana** con la entrada, la última respuesta y los errores. Lo que nunca se hace es **completar en silencio** con valores por defecto: un `urgente: false` inventado es peor que un error visible, porque el sistema de abajo lo cree. Registrá la tasa de respuestas inválidas por versión de *prompt* y de modelo: si sube, algo cambió."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "El camino de una entrada hasta un objeto validado",
+      "mermaid": "flowchart TD\n  E[\"Texto libre del usuario\"] --> L[\"Llamar al modelo con el esquema\"]\n  L --> H{\"¿Error HTTP o timeout?\"}\n  H -->|\"transitorio\"| BO[\"Backoff con jitter\"] --> L\n  H -->|\"del pedido\"| ERR[\"Error claro al llamador\"]\n  H -->|\"no\"| S{\"¿stop_reason refusal o max_tokens?\"}\n  S -->|\"sí\"| REV[\"Cola de revisión humana\"]\n  S -->|\"no\"| V{\"¿Valida con Pydantic?\"}\n  V -->|\"sí\"| OK[\"Objeto validado al sistema siguiente\"]\n  V -->|\"no\"| I{\"¿Quedan intentos?\"}\n  I -->|\"sí\"| R[\"Reparar: reenviar con los errores\"] --> L\n  I -->|\"no\"| REV\n  L -.-> LOG[\"Registro: tokens, costo, latencia\"]",
+      "pie": "Cada flecha es un camino que el servicio del laboratorio implementa: los errores transitorios vuelven a llamar con espera, los del pedido se informan, las respuestas cortadas o rechazadas y las que no se pudieron reparar van a revisión humana, y cada llamada deja su registro."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tool calling: el esquema como parámetros de una función",
+      "md": "El **tool calling** (uso de herramientas) es otra forma de obtener datos estructurados: definís una herramienta con nombre, descripción y un `input_schema` en JSON Schema, y el modelo, en lugar de texto, devuelve un bloque `tool_use` con los argumentos para llamarla. Tu código ejecuta la función y, si la conversación sigue, devuelve el resultado en un bloque `tool_result`. Para extracción pura hay un atajo: **forzar** la herramienta con `tool_choice` de tipo `tool` y su nombre, de modo que el modelo siempre la llame, y agregar `strict: true` en la definición para que los argumentos cumplan el esquema con la misma garantía que las salidas estructuradas. La documentación de Claude indica que las dos cosas pueden combinarse en un mismo pedido.\n\n¿Cuál usar? Si la respuesta **es** el dato (extraer un pedido, clasificar un reclamo), las salidas estructuradas son lo más directo. Si el modelo tiene que **decidir** qué acción tomar entre varias y con qué argumentos (buscar en el catálogo, crear un ticket, consultar el stock), eso es *tool calling*, y es la base de los agentes de los módulos siguientes. En los dos casos, validá los argumentos antes de ejecutar: una herramienta que escribe en tu base de datos con argumentos sin validar es una puerta abierta. Costo a tener en cuenta: las definiciones de herramientas viajan como tokens de entrada en cada pedido, y además la API agrega su propio *prompt* de sistema para herramientas."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Structured outputs, tool calling y streaming con el SDK de Claude",
+      "codigo": "import time\nfrom typing import Literal\nfrom anthropic import Anthropic\nfrom pydantic import BaseModel, Field, ValidationError\n\nclass Pedido(BaseModel):\n    cliente: str\n    producto: Literal[\"notebook\", \"monitor\", \"teclado\"]\n    cantidad: int = Field(ge=1)       # la API no aplica minimum: el SDK lo valida localmente\n    urgente: bool\n\nclient = Anthropic(timeout=30.0, max_retries=3)   # lee ANTHROPIC_API_KEY del entorno\nMODELO = \"claude-sonnet-5-5\"\n\n# Opción A: structured outputs con el helper parse y un modelo de Pydantic\ndef extraer(texto: str) -> Pedido | None:\n    t0 = time.perf_counter()\n    r = client.messages.parse(\n        model=MODELO,\n        max_tokens=512,\n        system=\"Extraé el pedido del mensaje del cliente.\",\n        messages=[{\"role\": \"user\", \"content\": f\"<entrada>{texto}</entrada>\"}],\n        output_format=Pedido,\n    )\n    latencia = time.perf_counter() - t0\n    print(\"tokens:\", r.usage.input_tokens, r.usage.output_tokens,\n          \"latencia:\", round(latencia, 2), \"request_id:\", r._request_id)\n    if r.stop_reason in (\"refusal\", \"max_tokens\"):   # casos en que el esquema no está garantizado\n        return None\n    return r.parsed_output\n\n# Opción B: tool calling con strict, forzando la herramienta\nHERRAMIENTA = {\n    \"name\": \"registrar_pedido\",\n    \"description\": \"Registra un pedido de compra extraído del mensaje del cliente.\",\n    \"strict\": True,\n    \"input_schema\": Pedido.model_json_schema(),\n}\n\ndef extraer_con_herramienta(texto: str) -> Pedido | None:\n    r = client.messages.create(\n        model=MODELO, max_tokens=512, tools=[HERRAMIENTA],\n        tool_choice={\"type\": \"tool\", \"name\": \"registrar_pedido\"},\n        messages=[{\"role\": \"user\", \"content\": f\"<entrada>{texto}</entrada>\"}],\n    )\n    bloque = next(b for b in r.content if b.type == \"tool_use\")\n    try:\n        return Pedido.model_validate(bloque.input)   # validar igual: el contrato es tuyo\n    except ValidationError as e:\n        print(e.errors())\n        return None\n\n# Streaming: el primer token llega antes y se mide aparte\ndef resumir_en_vivo(texto: str):\n    t0 = time.perf_counter(); primero = None\n    with client.messages.stream(\n        model=MODELO, max_tokens=1024,\n        messages=[{\"role\": \"user\", \"content\": f\"Resumí:\\n<entrada>{texto}</entrada>\"}],\n    ) as stream:\n        for fragmento in stream.text_stream:\n            if primero is None:\n                primero = time.perf_counter() - t0\n            print(fragmento, end=\"\", flush=True)\n        final = stream.get_final_message()\n    total = time.perf_counter() - t0\n    print(f\"\\nprimer token: {primero:.2f} s, total: {total:.2f} s, \"\n          f\"salida: {final.usage.output_tokens} tokens\")",
+      "lenguaje": "python",
+      "pie": "Escrito según la documentación de Claude: messages.parse con output_format igual a una clase de Pydantic devuelve parsed_output; strict: true en la herramienta y tool_choice de tipo tool para forzarla; messages.stream con text_stream y get_final_message. No se ejecuta acá porque necesita las librerías anthropic y pydantic y una clave en ANTHROPIC_API_KEY; los valores impresos dependen de tu cuenta."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Timeouts, reintentos y rate limits",
+      "md": "**Timeouts.** Un pedido sin tiempo máximo puede dejar colgado a tu usuario o a todo un *pipeline*. Hay dos niveles: el *timeout* de cada llamada al proveedor (el SDK de Claude trae 10 minutos por defecto para pedidos sin *streaming*; para extraer un pedido corto, 20 a 30 segundos son razonables) y el *timeout* total de la operación de tu servicio, que incluye todos los reintentos. El segundo es el que le prometés a quien te llama: si es de 30 segundos, no tiene sentido permitir cuatro reintentos de 30 cada uno.\n\n**Reintentos y backoff.** Solo se reintentan los errores transitorios (red, *timeout*, 408, 409, 429, 5xx y 529), nunca los del pedido (400, 401, 403, 404, 413). Y nunca se reintenta de inmediato: si el proveedor está saturado, mil clientes que reintentan en el mismo milisegundo lo saturan más. El **backoff exponencial** duplica la espera en cada intento; el **jitter** le agrega azar para que los clientes no se sincronicen. Si la respuesta trae `retry-after`, esa espera manda. El SDK de Claude ya hace esto (2 reintentos por defecto); lo que te queda es elegir `max_retries`, poner el *timeout* y decidir qué hacer cuando se agotan. Cuidado con los reintentos de operaciones con efectos: si tu herramienta crea un pedido y el *timeout* llegó después de crearlo, reintentar lo duplica; para eso existen las claves de idempotencia.\n\n**Rate limits.** La documentación de Claude separa dos clases de límites: de **gasto** (un tope mensual por organización que depende del nivel de uso, de 500 dólares en el nivel Start a 200.000 en Scale) y de **tasa**, medidos por clase de modelo en **RPM** (pedidos por minuto), **ITPM** (tokens de entrada por minuto) y **OTPM** (tokens de salida por minuto). Se aplican con un algoritmo de **cubeta de tokens** que se rellena de forma continua, así que una ráfaga corta puede superarlos aunque el promedio no lo haga. Superarlos devuelve 429 `rate_limit_error`, y cada respuesta informa el estado en encabezados como `anthropic-ratelimit-requests-remaining` o `anthropic-ratelimit-input-tokens-remaining`, más `retry-after` cuando corresponde. Dos detalles útiles: los tokens leídos de la caché de *prompts* no cuentan para el ITPM, y el 429 por tope de gasto no trae `retry-after` y no se resuelve reintentando."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "Backoff exponencial con jitter completo",
+      "tex": "\\text{espera}_k \\sim \\mathcal{U}\\left(0,\\; \\min\\left(\\text{tope},\\; \\text{base} \\cdot 2^{k}\\right)\\right)",
+      "pie": "En palabras: antes del reintento número k (contando desde 0), se espera un tiempo al azar entre cero y el menor de dos valores: el tope máximo o la base multiplicada por 2 elevado a k. Con base 0,5 s y tope 8 s, los techos son 0,5, 1, 2, 4 y 8 s. El azar evita que muchos clientes reintenten todos juntos."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Registro de tokens, estimación de costos y medición de latencia",
+      "md": "**Registro de tokens.** Cada respuesta trae `usage` con los tokens de entrada y salida (y, si usás caché, los de escritura y lectura de caché). Registralos **por llamada**, junto con el modelo, la versión del *prompt*, el número de intento, el resultado de la validación y el `request_id`. Sumar solo un total mensual no alcanza: lo que querés saber es cuánto cuesta un pedido exitoso, incluidos sus reintentos y reparaciones, y qué parte del gasto se va en respuestas que después se descartaron.\n\n**Estimación de costos.** La cuenta es simple: tokens de entrada por precio de entrada más tokens de salida por precio de salida, con precios en dólares por millón de tokens. Según la página de modelos de Claude consultada para esta lección, Sonnet 5.5 cuesta 2 dólares de entrada y 10 de salida, Opus 5.5 cuesta 4 y 20, y Haiku 5.5 arranca en 0,10 y 0,50. La salida cuesta cinco veces más que la entrada, así que un esquema que pide solo lo necesario ahorra más de lo que parece. Sumá siempre el costo de reparaciones y reintentos, y el de las definiciones de herramientas y el *prompt* de sistema, que viajan en cada pedido.\n\n**Medición de latencia.** Medí con `time.perf_counter()` alrededor de cada llamada y separá tres números: la latencia total, el **tiempo al primer token** (cuando usás *streaming*, es lo que siente el usuario) y la latencia de la operación completa con reintentos. No mires el promedio: mirá percentiles (p50 y p95), porque un 5 % de pedidos de 20 segundos arruina la experiencia aunque el promedio sea de 2. La latencia depende sobre todo de los tokens de **salida** (se generan de a uno), del tamaño del modelo y de la carga del proveedor."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto: cuánto cuesta el servicio por mes",
+      "md": "Supuestos: 50.000 pedidos por mes; cada llamada envía 420 tokens de entrada (sistema con el esquema más el mensaje) y recibe 60 de salida (el JSON).",
+      "pasos": [
+        "Costo por llamada con Sonnet 5.5: 420 × 2 / 1.000.000 + 60 × 10 / 1.000.000 = 0,00084 + 0,0006 = **0,00144 dólares**.",
+        "Por mes: 50.000 × 0,00144 = **72 dólares**. Con Opus 5.5 (4 y 20) el doble: 144 dólares. Con Haiku 5.5 al precio inicial de 0,10 y 0,50: 50.000 × (420 × 0,10 + 60 × 0,50) / 1.000.000 = **3,60 dólares**.",
+        "Reparaciones: si el 10 % de los pedidos necesita un segundo intento de tamaño parecido, el costo sube cerca de un 10 %: con Sonnet, unos 79 dólares. Si un mal *prompt* lleva las reparaciones al 50 %, el costo sube a unos 108: medir la tasa de inválidas es medir plata.",
+        "Decisión: antes de elegir el modelo grande, probá el chico con el mismo conjunto de casos de prueba. Si Haiku valida el 98 % a la primera y Sonnet el 99 %, la diferencia de un punto cuesta unos 68 dólares por mes y puede resolverse mandando ese 1 % a revisión humana o a un segundo intento con el modelo grande."
+      ]
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Costo mensual estimado del servicio según el modelo",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "Haiku 5.5 (precio inicial)",
+            "Sonnet 5.5",
+            "Opus 5.5"
+          ],
+          "datasets": [
+            {
+              "label": "Dólares por mes, sin reparaciones",
+              "data": [
+                3.6,
+                72,
+                144
+              ]
+            },
+            {
+              "label": "Con 10 % de segundos intentos",
+              "data": [
+                3.96,
+                79.2,
+                158.4
+              ]
+            }
+          ]
+        }
+      },
+      "pie": "Calculado para 50.000 pedidos de 420 tokens de entrada y 60 de salida con los precios por millón de tokens de la página de modelos de Claude. Son estimaciones del ejemplo resuelto, no mediciones."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Streaming y backoff dentro de un stream",
+      "md": "**Streaming.** Con `stream` la API envía la respuesta a medida que se genera, como eventos: `message_start` (con el uso inicial), luego por cada bloque `content_block_start`, varios `content_block_delta` y `content_block_stop`, después `message_delta` (con `stop_reason` y el uso, que la documentación aclara que es **acumulado**) y por último `message_stop`; pueden aparecer eventos `ping` y conviene ignorar los tipos desconocidos. En el SDK de Python, `client.messages.stream(...)` expone `text_stream` para imprimir el texto a medida que llega y `get_final_message()` para obtener el mensaje completo.\n\n¿Cuándo sirve? Cuando una **persona** espera la respuesta: el tiempo al primer token baja de varios segundos a menos de uno aunque el total sea igual. Y la documentación lo exige en la práctica para pedidos con `max_tokens` grande, para evitar los *timeouts* HTTP. Para un JSON corto que consume otro programa, en cambio, el *streaming* casi no aporta: el consumidor necesita el objeto entero para validarlo (hay parsers de JSON parcial, pero suman complejidad).\n\n**Backoff con streaming.** Un error puede llegar **en medio** del stream, como un evento `error` de tipo `overloaded_error` (el equivalente del 529). El SDK de Python no reintenta los errores que llegan dentro de un stream ya empezado: termina el stream y lanza una excepción, y la decisión de reintentar (con el mismo backoff con jitter) es de tu código. Antes de reintentar, decidí qué hacer con lo que ya mostraste: la documentación sugiere, para los modelos nuevos, pedirle que continúe desde la respuesta parcial."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Abstracción de proveedores y ejecución opcional con Ollama",
+      "md": "**Abstracción de proveedores.** Si cada parte de tu sistema llama directo al SDK de un proveedor, cambiar de modelo o sumar un respaldo es reescribir medio proyecto. La solución es una **interfaz propia** chica: una función o clase `extraer(texto) -> Pedido | None` que el resto del sistema usa sin saber quién responde atrás. Detrás de esa interfaz podés tener la API de Claude, otra nube o un modelo local, con un **respaldo** (*fallback*) que prueba el siguiente cuando uno falla o no tiene cupo. Librerías como LangChain (`init_chat_model`, `with_structured_output`) o LiteLLM ofrecen esa capa hecha; escribirla vos tiene la ventaja de que es mínima y la entendés entera. La regla de oro: el **contrato** (el modelo de Pydantic) está del lado de tu sistema, no del proveedor. Cuándo no vale la pena: en un prototipo con un solo proveedor, la abstracción es una capa más sin beneficio; agregala cuando aparezca el segundo.\n\n**Ejecución opcional con Ollama.** Ollama corre modelos abiertos en tu máquina, sin costo por token y sin que los datos salgan de tu red, a cambio de calidad y velocidad que dependen de tu hardware. Desde diciembre de 2024 soporta salidas estructuradas: en la librería de Python, `chat(..., format=Pedido.model_json_schema())` restringe la salida al esquema, y su documentación sugiere temperatura 0 e incluir también el esquema como texto en el *prompt*. También expone una API compatible con OpenAI que acepta `response_format`. Sirve para desarrollar sin gastar, para datos que no pueden salir de la empresa y como respaldo cuando la nube no responde; validá igual con Pydantic, porque un modelo chico cumple la forma pero se equivoca en el contenido con más frecuencia."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Laboratorio, versión simulada: del texto libre al objeto validado",
+      "codigo": "\"\"\"Servicio que transforma texto libre en objetos validados.\nSolo biblioteca estándar: el proveedor es simulado para ver cada camino.\"\"\"\nimport json, random, re\nfrom dataclasses import dataclass\n\n# 1. El contrato: un JSON Schema (subconjunto) del objeto que esperan otros sistemas\nESQUEMA = {\n    \"type\": \"object\",\n    \"properties\": {\n        \"cliente\":  {\"type\": \"string\"},\n        \"producto\": {\"type\": \"string\", \"enum\": [\"notebook\", \"monitor\", \"teclado\"]},\n        \"cantidad\": {\"type\": \"integer\", \"minimum\": 1},\n        \"urgente\":  {\"type\": \"boolean\"},\n    },\n    \"required\": [\"cliente\", \"producto\", \"cantidad\", \"urgente\"],\n    \"additionalProperties\": False,\n}\nTIPOS = {\"string\": str, \"integer\": int, \"boolean\": bool, \"object\": dict}\n\ndef validar(obj, esquema):\n    \"\"\"Devuelve la lista de errores (vacía si el objeto cumple el esquema).\"\"\"\n    errores = []\n    if not isinstance(obj, dict):\n        return [\"la raíz no es un objeto\"]\n    for campo in esquema[\"required\"]:\n        if campo not in obj:\n            errores.append(f\"falta el campo '{campo}'\")\n    for campo, valor in obj.items():\n        regla = esquema[\"properties\"].get(campo)\n        if regla is None:\n            errores.append(f\"campo no permitido '{campo}'\")\n            continue\n        tipo = TIPOS[regla[\"type\"]]\n        if isinstance(valor, bool) and tipo is int or not isinstance(valor, tipo):\n            errores.append(f\"'{campo}' debe ser {regla['type']}\")\n            continue\n        if \"enum\" in regla and valor not in regla[\"enum\"]:\n            errores.append(f\"'{campo}' debe ser uno de {regla['enum']}\")\n        if \"minimum\" in regla and valor < regla[\"minimum\"]:\n            errores.append(f\"'{campo}' debe ser >= {regla['minimum']}\")\n    return errores\n\ndef extraer_json(texto):\n    \"\"\"Quita cercas ```json y texto alrededor; puede lanzar ValueError.\"\"\"\n    m = re.search(r\"\\{.*\\}\", texto, re.S)\n    if not m:\n        raise ValueError(\"no hay un objeto JSON en la respuesta\")\n    return json.loads(m.group(0))\n\n# 2. Abstracción de proveedores: todos devuelven lo mismo\n@dataclass\nclass Respuesta:\n    texto: str\n    tokens_entrada: int\n    tokens_salida: int\n    latencia_s: float\n\nclass ProveedorSimulado:\n    def __init__(self, nombre, guion, precio_in, precio_out):\n        self.nombre, self.guion = nombre, list(guion)\n        self.precio_in, self.precio_out = precio_in, precio_out   # USD por millón\n    def completar(self, sistema, usuario):\n        paso = self.guion.pop(0)\n        if isinstance(paso, int):                 # un código de error HTTP\n            raise ErrorHTTP(paso)\n        texto, lat = paso\n        return Respuesta(texto, 180 + len(usuario) // 4, len(texto) // 4, lat)\n    def costo(self, r):\n        return (r.tokens_entrada * self.precio_in + r.tokens_salida * self.precio_out) / 1e6\n\nclass ErrorHTTP(Exception):\n    def __init__(self, codigo):\n        super().__init__(f\"HTTP {codigo}\"); self.codigo = codigo\n\nREINTENTABLES = {408, 409, 429, 500, 529}\n\ndef backoff(intento, base=0.5, tope=8.0, rng=random.Random(7)):\n    \"\"\"Espera exponencial con jitter completo: entre 0 y min(tope, base*2^intento).\"\"\"\n    return round(rng.uniform(0, min(tope, base * 2 ** intento)), 2)\n\n# 3. El servicio: llamar, reintentar, validar, reparar y registrar\ndef transformar(proveedor, texto, max_intentos=4):\n    sistema = \"Extraé el pedido. Respondé solo JSON que cumpla este esquema: \" + json.dumps(ESQUEMA)\n    usuario = f\"<entrada>{texto}</entrada>\"\n    registro = []\n    for intento in range(max_intentos):\n        try:\n            r = proveedor.completar(sistema, usuario)\n        except ErrorHTTP as e:\n            if e.codigo not in REINTENTABLES:\n                registro.append(f\"  intento {intento+1}: {e} no reintentable\")\n                return None, registro\n            espera = backoff(intento)\n            registro.append(f\"  intento {intento+1}: {e}, espero {espera} s\")\n            continue\n        costo = proveedor.costo(r)\n        linea = (f\"  intento {intento+1}: {r.tokens_entrada} in / {r.tokens_salida} out, \"\n                 f\"{r.latencia_s} s, USD {costo:.6f}\")\n        try:\n            obj = extraer_json(r.texto)\n            errores = validar(obj, ESQUEMA)\n        except ValueError as e:                    # json.JSONDecodeError es un ValueError\n            errores = [f\"JSON inválido: {e}\"]\n        if not errores:\n            registro.append(linea + \" -> válido\")\n            return obj, registro\n        registro.append(linea + \" -> \" + \"; \".join(errores))\n        # reparación: se le devuelve al modelo el error concreto\n        usuario += f\"\\nTu respuesta anterior no sirvió: {'; '.join(errores)}. Corregila.\"\n    registro.append(\"  se agotaron los intentos: a revisión humana\")\n    return None, registro\n\nif __name__ == \"__main__\":\n    texto = \"Hola, soy Marta Gómez. Necesito 3 monitores para mañana sin falta.\"\n    casos = {\n        \"válido de entrada\": [('{\"cliente\": \"Marta Gómez\", \"producto\": \"monitor\", \"cantidad\": 3, \"urgente\": true}', 1.2)],\n        \"texto alrededor y cerca\": [('Claro, acá está:\\n```json\\n{\"cliente\": \"Marta Gómez\", \"producto\": \"monitor\", \"cantidad\": 3, \"urgente\": true}\\n```', 1.4)],\n        \"inválido y reparado\": [('{\"cliente\": \"Marta Gómez\", \"producto\": \"monitores\", \"cantidad\": \"3\"}', 1.1),\n                                ('{\"cliente\": \"Marta Gómez\", \"producto\": \"monitor\", \"cantidad\": 3, \"urgente\": true}', 1.3)],\n        \"429 y 529 con backoff\": [429, 529, ('{\"cliente\": \"Marta Gómez\", \"producto\": \"monitor\", \"cantidad\": 3, \"urgente\": true}', 1.2)],\n        \"clave inválida\": [401],\n        \"nunca válido\": [('{\"producto\": \"silla\"}', 0.9)] * 4,\n    }\n    for nombre, guion in casos.items():\n        prov = ProveedorSimulado(\"simulado\", guion, precio_in=2.0, precio_out=10.0)\n        obj, reg = transformar(prov, texto)\n        print(f\"[{nombre}] resultado: {obj}\")\n        print(\"\\n\".join(reg))\n    # estimación de costo para un mes\n    n, t_in, t_out = 50_000, 420, 60\n    for modelo, p_in, p_out in [(\"Haiku 5.5 (desde)\", 0.10, 0.50), (\"Sonnet 5.5\", 2.0, 10.0), (\"Opus 5.5\", 4.0, 20.0)]:\n        print(f\"{modelo:18} {n} pedidos/mes: USD {n * (t_in * p_in + t_out * p_out) / 1e6:8.2f}\")",
+      "lenguaje": "python",
+      "pie": "Corre con la biblioteca estándar. El proveedor es simulado con respuestas guionadas para recorrer cada camino: válido, envuelto en texto, inválido y reparado, errores 429 y 529 con backoff (las esperas se calculan pero no se duermen), 401 no reintentable, y un caso que nunca valida y termina en revisión humana; los tokens son aproximados a partir del largo del texto. Notá en el último caso cómo cada reparación agranda la entrada y el costo. Al final, la estimación mensual del ejemplo resuelto.",
+      "salida": "[válido de entrada] resultado: {'cliente': 'Marta Gómez', 'producto': 'monitor', 'cantidad': 3, 'urgente': True}\n  intento 1: 201 in / 20 out, 1.2 s, USD 0.000602 -> válido\n[texto alrededor y cerca] resultado: {'cliente': 'Marta Gómez', 'producto': 'monitor', 'cantidad': 3, 'urgente': True}\n  intento 1: 201 in / 27 out, 1.4 s, USD 0.000672 -> válido\n[inválido y reparado] resultado: {'cliente': 'Marta Gómez', 'producto': 'monitor', 'cantidad': 3, 'urgente': True}\n  intento 1: 201 in / 17 out, 1.1 s, USD 0.000572 -> falta el campo 'urgente'; 'producto' debe ser uno de ['notebook', 'monitor', 'teclado']; 'cantidad' debe ser integer\n  intento 2: 241 in / 20 out, 1.3 s, USD 0.000682 -> válido\n[429 y 529 con backoff] resultado: {'cliente': 'Marta Gómez', 'producto': 'monitor', 'cantidad': 3, 'urgente': True}\n  intento 1: HTTP 429, espero 0.16 s\n  intento 2: HTTP 529, espero 0.15 s\n  intento 3: 201 in / 20 out, 1.2 s, USD 0.000602 -> válido\n[clave inválida] resultado: None\n  intento 1: HTTP 401 no reintentable\n[nunca válido] resultado: None\n  intento 1: 201 in / 5 out, 0.9 s, USD 0.000452 -> falta el campo 'cliente'; falta el campo 'cantidad'; falta el campo 'urgente'; 'producto' debe ser uno de ['notebook', 'monitor', 'teclado']\n  intento 2: 247 in / 5 out, 0.9 s, USD 0.000544 -> falta el campo 'cliente'; falta el campo 'cantidad'; falta el campo 'urgente'; 'producto' debe ser uno de ['notebook', 'monitor', 'teclado']\n  intento 3: 294 in / 5 out, 0.9 s, USD 0.000638 -> falta el campo 'cliente'; falta el campo 'cantidad'; falta el campo 'urgente'; 'producto' debe ser uno de ['notebook', 'monitor', 'teclado']\n  intento 4: 340 in / 5 out, 0.9 s, USD 0.000730 -> falta el campo 'cliente'; falta el campo 'cantidad'; falta el campo 'urgente'; 'producto' debe ser uno de ['notebook', 'monitor', 'teclado']\n  se agotaron los intentos: a revisión humana\nHaiku 5.5 (desde)  50000 pedidos/mes: USD     3.60\nSonnet 5.5         50000 pedidos/mes: USD    72.00\nOpus 5.5           50000 pedidos/mes: USD   144.00"
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Ejecución opcional con Ollama: el mismo contrato, modelo local",
+      "codigo": "# Ejecución opcional con Ollama: mismo contrato, modelo local, sin costo por token\n# Requiere tener Ollama instalado y el modelo descargado: ollama pull llama3.1\nfrom ollama import chat\nfrom pydantic import ValidationError\nfrom claude_estructurado import Pedido   # el mismo modelo de Pydantic\n\ndef extraer_local(texto: str) -> Pedido | None:\n    r = chat(\n        model=\"llama3.1\",\n        messages=[{\"role\": \"user\", \"content\":\n                   f\"Extraé el pedido como JSON.\\n<entrada>{texto}</entrada>\"}],\n        format=Pedido.model_json_schema(),   # Ollama restringe la salida a este esquema\n        options={\"temperature\": 0},\n    )\n    try:\n        return Pedido.model_validate_json(r.message.content)\n    except ValidationError as e:              # p. ej. cantidad 0: el esquema local no lo impide todo\n        print(e.errors())\n        return None",
+      "lenguaje": "python",
+      "pie": "Según la documentación de structured outputs de Ollama: format recibe model_json_schema() y la respuesta se valida con model_validate_json. Requiere Ollama corriendo y el modelo descargado; sin salida porque depende de tu máquina."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Abstracción de proveedores con respaldo",
+      "codigo": "# Abstracción de proveedores: el resto del sistema solo conoce esta interfaz\nfrom typing import Protocol\nfrom claude_estructurado import Pedido, extraer\nfrom ollama_local import extraer_local\n\nclass Extractor(Protocol):\n    def __call__(self, texto: str) -> Pedido | None: ...\n\ndef con_respaldo(*extractores: Extractor) -> Extractor:\n    def extractor(texto: str) -> Pedido | None:\n        for ex in extractores:\n            try:\n                pedido = ex(texto)\n                if pedido is not None:\n                    return pedido\n            except Exception as e:            # caído, sin cupo, timeout: probar el siguiente\n                print(f\"{ex.__name__} falló: {type(e).__name__}\")\n        return None\n    return extractor\n\nextraer_pedido = con_respaldo(extraer, extraer_local)   # nube primero, local de respaldo",
+      "lenguaje": "python",
+      "pie": "Una interfaz mínima: el resto del sistema llama a extraer_pedido sin saber si respondió la nube o el modelo local. Depende de los dos archivos anteriores, por eso no se ejecuta acá."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Finalización del primer entregable y laboratorio: servicio que transforma entradas no estructuradas en objetos validados",
+      "md": "El laboratorio de la clase convertido en proyecto guiado. Como el syllabus no describe el contenido del primer entregable, esta lección propone tomar este servicio, sumado al cliente de la clase 2, como ese entregable del proyecto transversal: es la primera pieza que otro sistema puede usar.",
+      "pasos": [
+        "Elegí una entrada no estructurada de tu dominio (mails de pedidos, reclamos, currículums, facturas en texto) y juntá 20 ejemplos reales o realistas, con el objeto correcto escrito a mano para cada uno.",
+        "Escribí el modelo de Pydantic con 4 a 8 campos, una description por campo, al menos un Literal, un campo que admita None y una salida de escape.",
+        "Implementá extraer con structured outputs de Claude y extraer_con_herramienta con tool calling estricto; validá con Pydantic y agregá al menos una regla de negocio que el esquema no exprese.",
+        "Implementá el bucle de reparación con un máximo de 2 reintentos y una cola de revisión (un archivo JSONL alcanza) para lo que no valida.",
+        "Configurá timeout por llamada y total, max_retries y backoff con jitter para tus propios reintentos; registrá por llamada modelo, versión del prompt, intento, tokens, costo, latencia y request_id.",
+        "Corré los 20 casos con dos modelos (y opcionalmente con Ollama) y armá una tabla: porcentaje válido a la primera, exactitud de campos contra tu respuesta a mano, costo por pedido y latencia p50 y p95.",
+        "Envolvé todo detrás de una interfaz extraer(texto) con respaldo entre proveedores y documentá en el README el esquema, cómo correrlo y la tabla de resultados."
+      ],
+      "listo": "Está listo cuando el servicio devuelve un objeto validado o un error explícito para cada una de las 20 entradas sin romperse, ningún campo se completa en silencio con valores inventados, la tabla compara al menos dos modelos en validez, exactitud, costo y latencia, y tenés una estimación de costo mensual para tu volumen esperado basada en tus mediciones."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Cuando la salida del modelo la consume otro programa, se convierte en una **interfaz** con un **contrato**: un JSON Schema generado desde un modelo de **Pydantic**, impuesto con **salidas estructuradas** o **tool calling** estricto y **validado siempre por tu código**. Alrededor, el servicio robusto revisa `stop_reason`, repara con el error concreto y deriva lo irreparable a una persona; reintenta solo lo transitorio con **backoff y jitter** dentro de **timeouts** y **límites de tasa**; registra **tokens, costo y latencia** por llamada; y esconde al proveedor detrás de una interfaz propia, con un modelo local como opción. Ese es el trabajo diario de un AI Engineer."
+    }
+  ],
+  "resumen": [
+    "Si la salida la consume otro sistema, es una **interfaz con contrato**: un **JSON Schema** que conviene generar desde un modelo de **Pydantic** y validar siempre en tu código.",
+    "Las **salidas estructuradas** restringen la generación al esquema; en el anuncio de OpenAI de agosto de 2024 pasaron de menos de 40 % a **100 %** de cumplimiento, pero rechazos y respuestas cortadas siguen existiendo.",
+    "Las **respuestas inválidas** se manejan revisando stop_reason, reparando con el error concreto, limitando intentos y derivando a **revisión humana**, nunca completando en silencio.",
+    "Solo se reintenta lo transitorio, con **backoff exponencial y jitter** dentro de un **timeout** total, respetando los **rate limits** (RPM, ITPM y OTPM) y el encabezado retry-after.",
+    "Registrar **tokens, costo y latencia** por llamada permite estimar el gasto (72 dólares por mes para 50.000 pedidos con Sonnet 5.5 en el ejemplo) y decidir el modelo con datos; una **interfaz de proveedor** con respaldo y **Ollama** como opción local evita quedar atado."
+  ],
+  "glosario": [
+    {
+      "es": "salida estructurada",
+      "en": "structured output",
+      "def": "Respuesta del modelo restringida a un esquema, para que otro programa la consuma sin revisión manual."
+    },
+    {
+      "es": "json schema",
+      "en": "JSON Schema",
+      "def": "Estándar para describir la forma de un JSON: tipos, campos obligatorios, valores permitidos."
+    },
+    {
+      "es": "pydantic",
+      "en": "Pydantic",
+      "def": "Librería de Python que declara modelos de datos con tipos, genera su JSON Schema y valida datos contra ellos."
+    },
+    {
+      "es": "validación de esquema",
+      "en": "schema validation",
+      "def": "Comprobar que un dato cumple su esquema antes de usarlo, y rechazarlo con errores concretos si no."
+    },
+    {
+      "es": "llamada a herramientas",
+      "en": "tool calling",
+      "def": "Mecanismo por el que el modelo devuelve el nombre de una función y sus argumentos para que tu código la ejecute."
+    },
+    {
+      "es": "backoff exponencial",
+      "en": "exponential backoff",
+      "def": "Esperar cada vez más entre reintentos, duplicando la espera, con azar para no sincronizar clientes."
+    },
+    {
+      "es": "tiempo al primer token",
+      "en": "time to first token",
+      "def": "Lo que tarda en llegar el primer fragmento de la respuesta; con streaming es la latencia que percibe el usuario."
+    },
+    {
+      "es": "fallback",
+      "en": "fallback",
+      "def": "Proveedor o modelo de respaldo al que se pasa cuando el principal falla o no tiene cupo."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Usás salidas estructuradas de Claude y la respuesta llega con stop_reason igual a refusal. ¿Qué hacés?",
+      "opciones": [
+        "Parsear igual: el esquema está garantizado",
+        "No parsear como objeto válido: derivar el caso a revisión o informar el rechazo",
+        "Reintentar de inmediato 10 veces",
+        "Completar los campos faltantes con valores por defecto"
+      ],
+      "correcta": 1,
+      "explicacion": "La documentación indica que en un rechazo la salida puede no cumplir el esquema, aunque la API responda 200 y cobre los tokens."
+    },
+    {
+      "pregunta": "Tu modelo de Pydantic tiene cantidad: int = Field(ge=1). ¿Quién garantiza el mínimo cuando usás el helper parse del SDK de Claude?",
+      "opciones": [
+        "La API, con decodificación restringida",
+        "El SDK, validando localmente después de recibir la respuesta",
+        "Nadie",
+        "El modelo, porque está en el prompt"
+      ],
+      "correcta": 1,
+      "explicacion": "La API no aplica minimum ni maximum; los helpers del SDK los quitan del esquema enviado, los ponen en la descripción y los validan localmente."
+    },
+    {
+      "pregunta": "Con base 0,5 s y tope 8 s, ¿cuál es el techo de la espera antes del reintento k = 3 en backoff exponencial con jitter completo?",
+      "opciones": [
+        "0,5 s",
+        "2 s",
+        "4 s",
+        "8 s"
+      ],
+      "correcta": 2,
+      "explicacion": "min(8, 0,5 × 2³) = 4 s; la espera real es un valor al azar entre 0 y 4 s."
+    },
+    {
+      "pregunta": "¿Qué error NO conviene reintentar?",
+      "opciones": [
+        "429 rate_limit_error con retry-after",
+        "529 overloaded_error",
+        "400 invalid_request_error por un campo mal formado",
+        "Un timeout de conexión"
+      ],
+      "correcta": 2,
+      "explicacion": "Un 400 es un error del pedido: va a fallar igual hasta que lo corrijas. Los otros son transitorios."
+    },
+    {
+      "pregunta": "50.000 pedidos de 420 tokens de entrada y 60 de salida con un modelo de 2 y 10 dólares por millón. ¿Cuánto cuesta por mes?",
+      "opciones": [
+        "7,20 dólares",
+        "72 dólares",
+        "720 dólares",
+        "24 dólares"
+      ],
+      "correcta": 1,
+      "explicacion": "Por pedido: 420 × 2 / 10⁶ + 60 × 10 / 10⁶ = 0,00144 dólares; por 50.000, 72 dólares."
+    },
+    {
+      "pregunta": "¿Para qué caso aporta más el streaming?",
+      "opciones": [
+        "Un JSON corto que valida otro programa",
+        "Una respuesta larga que lee una persona en una interfaz de chat",
+        "Un proceso nocturno por lotes",
+        "Una clasificación de una palabra"
+      ],
+      "correcta": 1,
+      "explicacion": "Baja el tiempo al primer token, que es lo que percibe una persona; un programa que valida un JSON necesita el objeto completo."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "ITBA Innovación: Certificación Profesional en Desarrollador de Agentes de IA (plan de estudios)",
+      "url": "https://innovacion.itba.edu.ar/programas/negocios-digitales/desarrollador-de-agentes-de-ia"
+    },
+    {
+      "nombre": "ITBA: syllabus de la edición 2.º cuatrimestre 2026 (PDF)",
+      "url": "https://ar.programasinnovacion.itba.edu.ar/wp-content/uploads/2026/08/Desarrollador-de-Agentes-de-IA-Version-2Q-2026.pdf"
+    },
+    {
+      "nombre": "Claude: Structured outputs",
+      "url": "https://platform.claude.com/docs/en/build-with-claude/structured-outputs"
+    },
+    {
+      "nombre": "Claude: Rate limits",
+      "url": "https://platform.claude.com/docs/en/api/rate-limits"
+    },
+    {
+      "nombre": "Claude: Streaming messages",
+      "url": "https://platform.claude.com/docs/en/build-with-claude/streaming"
+    },
+    {
+      "nombre": "OpenAI (6 de agosto de 2024): Introducing Structured Outputs in the API",
+      "url": "https://openai.com/index/introducing-structured-outputs-in-the-api/"
+    },
+    {
+      "nombre": "Ollama: Structured outputs",
+      "url": "https://docs.ollama.com/capabilities/structured-outputs"
+    },
+    {
+      "nombre": "Pydantic: Models",
+      "url": "https://pydantic.dev/docs/validation/latest/concepts/models/"
+    }
+  ],
+  "verificado": "2026-12-16"
+}

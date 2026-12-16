@@ -1,0 +1,353 @@
+{
+  "id": "C-0103",
+  "titulo": "Persistencia de datos y vector DBs",
+  "subtitulo": "Módulo 3 de AI Engineering de Coderhouse: embeddings y similitud, chunking y preprocesamiento de documentos, persistencia local con ChromaDB y sus operaciones CRUD, y la pre-entrega 3 de RAG local",
+  "modulo": "Coderhouse · Curso de AI Engineering · Módulo 3",
+  "programa": "coderhouse-ai-engineering",
+  "minutos": 25,
+  "nivel": "intermedio",
+  "objetivos": [
+    "Explicar qué captura un embedding y calcular a mano la similitud coseno y las distancias que usa Chroma.",
+    "Decidir cuándo coseno, producto interno y L2 ordenan igual y por qué normalizar los vectores.",
+    "Preprocesar documentos y elegir una estrategia de chunking, tamaño y solapamiento midiendo recall y precisión.",
+    "Usar Chroma con persistencia local: colecciones, configuración del espacio y del índice, add, get, update, upsert, delete y query con filtros.",
+    "Construir y evaluar con recall@k un sistema de recuperación semántica local que cita sus fuentes."
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla el **Módulo 3** del **Curso de AI Engineering** de **Coderhouse**, titulado «Persistencia de datos y vector DBs». Hasta acá tu sistema solo sabía lo que el modelo trae de fábrica y lo que vos le escribías en el prompt. En este módulo aprendés a darle **memoria documental**: convertir manuales, contratos o tickets en vectores, guardarlos en una base de datos vectorial local y recuperar los pedazos relevantes para cada pregunta. Es la base de RAG (*retrieval-augmented generation*, generación aumentada por recuperación). Al desplegar el módulo en la página oficial aparecen estas clases, y la lección las desarrolla en este orden:\n\n1. **Embeddings y similitud**: qué es un embedding, qué captura, cómo se compara con coseno, producto interno y distancia euclídea, y por qué normalizar.\n2. **Estrategias de Chunking y preprocesamiento de documentos**: limpiar y extraer texto, cortar en chunks de tamaño fijo, recursivos, por estructura o semánticos, el solapamiento y los metadatos.\n3. **Persistencia local con ChromaDB: operaciones CRUD**: el cliente persistente, las colecciones y sus métricas de distancia, y crear, leer, actualizar, hacer upsert, borrar y consultar con filtros.\n4. **Pre-entrega 3: Sistema de recuperación semántica local (RAG)**: un proyecto guiado con código base que corre, pasos y criterios de aprobación.\n\nSe apoya en [Embeddings y búsqueda semántica](#/leccion/E-013), [Bases de datos vectoriales](#/leccion/E-014) y [El pipeline RAG de punta a punta](#/leccion/E-015). El módulo 4 lleva esto a la nube con Pinecone; acá todo corre en tu máquina."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 1. Embeddings y similitud",
+      "md": "Una búsqueda por palabras clave encuentra «service» si el documento dice «service». Pero si el usuario pregunta «¿cada cuánto cambio el aceite?» y el manual dice «el primer mantenimiento es a los 10.000 km e incluye lubricante», no hay palabras en común y la búsqueda falla. Un **embedding** resuelve eso: es una lista de números (un vector) que representa el **significado** de un texto, de modo que textos que dicen lo mismo con otras palabras quedan **cerca** en ese espacio.\n\n**De dónde salen.** Un modelo de embeddings es una red neuronal entrenada con pares de textos que significan lo mismo (una pregunta y su respuesta, dos paráfrasis) para que sus vectores queden cerca, y con pares que no, para que queden lejos. El modelo por defecto de Chroma, **all-MiniLM-L6-v2** de Sentence Transformers, corre en tu máquina; su ficha en Hugging Face dice que lleva oraciones y párrafos a un espacio de **384 dimensiones**, que tiene 22,7 millones de parámetros, que se ajustó con más de mil millones de pares de oraciones y que **corta** las entradas de más de 256 piezas de palabra. Ese último dato importa para el tema 2: un chunk más largo que eso se embebe solo hasta donde entra.\n\n**Qué captura y qué no.** Captura tema, intención y sinónimos frecuentes. Le cuesta con números exactos (10.000 y 15.000 km quedan muy cerca), códigos de pieza, negaciones («cubre» y «no cubre» se parecen mucho) y jerga muy propia de tu empresa que el modelo nunca vio. Por eso en el módulo 4 se combina con búsqueda por palabras (búsqueda híbrida).\n\n**Tres formas de medir cercanía.**\n\n- **Similitud coseno**: el coseno del ángulo entre los dos vectores. Vale 1 si apuntan igual, 0 si son perpendiculares. Ignora el largo del vector, solo mira la dirección.\n- **Producto interno** (*inner product*): suma de los productos coordenada a coordenada. Depende del largo: un vector largo «gana» aunque apunte un poco peor.\n- **Distancia euclídea al cuadrado** (L2): suma de las diferencias al cuadrado. Mide lo lejos que están las puntas.\n\nChroma ofrece las tres como **espacio** de una colección, y las define como distancias (más chico es más parecido): `l2` es la suma de diferencias al cuadrado y es la **opción por defecto**; `ip` es 1 menos el producto interno; `cosine` es 1 menos la similitud coseno. **La clave práctica**: si los vectores están normalizados (largo 1), las tres ordenan igual, porque la distancia L2 al cuadrado pasa a ser 2 − 2 × coseno. Si no lo están, L2 y producto interno pueden ordenar distinto que coseno, como muestra el código de abajo. La regla: usá la métrica para la que se entrenó tu modelo de embeddings (casi siempre coseno), y elegila **al crear** la colección, porque el espacio no figura entre lo que la documentación de Chroma deja modificar después.\n\n**Un mismo modelo para todo.** Los vectores de dos modelos distintos no son comparables entre sí, aunque tengan la misma dimensión. La consulta se embebe con el **mismo** modelo que los documentos; si cambiás de modelo, reindexás todo."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "Similitud coseno y las distancias de Chroma",
+      "tex": "\\begin{aligned} \\cos(\\mathbf{a},\\mathbf{b}) &= \\frac{\\sum_i a_i b_i}{\\sqrt{\\sum_i a_i^2}\\,\\sqrt{\\sum_i b_i^2}} \\\\ d_{\\text{cosine}} = 1-\\cos(\\mathbf{a},\\mathbf{b}) \\qquad d_{\\text{ip}} &= 1-\\sum_i a_i b_i \\qquad d_{\\text{l2}} = \\sum_i (a_i-b_i)^2 \\\\ \\text{si } \\lVert\\mathbf{a}\\rVert=\\lVert\\mathbf{b}\\rVert=1:\\quad d_{\\text{l2}} &= 2-2\\cos(\\mathbf{a},\\mathbf{b}) \\end{aligned}",
+      "pie": "En palabras: el coseno es el producto interno dividido por el largo de cada vector. Chroma guarda distancias, así que más chico es más parecido: la distancia coseno es uno menos el coseno, la de producto interno es uno menos el producto interno, y la L2 es la suma de las diferencias al cuadrado (sin raíz). Cuando los dos vectores tienen largo uno, la L2 es dos menos dos veces el coseno: ordenar por una o por otra da el mismo resultado."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: coseno entre una pregunta y un chunk",
+      "md": "Consulta «¿cada cuánto cambio el aceite?» con embedding de juguete q = (0,8; 0,2; 0; 0,1). Chunk «cambio de aceite cada 10.000 km» con d = (0,9; 0,1; 0; 0,2).",
+      "pasos": [
+        "Producto interno: 0,8 × 0,9 + 0,2 × 0,1 + 0 × 0 + 0,1 × 0,2 = 0,72 + 0,02 + 0 + 0,02 = 0,76.",
+        "Largo de q: raíz de 0,64 + 0,04 + 0 + 0,01 = raíz de 0,69 ≈ 0,8307.",
+        "Largo de d: raíz de 0,81 + 0,01 + 0 + 0,04 = raíz de 0,86 ≈ 0,9274.",
+        "Coseno: 0,76 / (0,8307 × 0,9274) = 0,76 / 0,7704 ≈ 0,987. La distancia coseno de Chroma sería 1 − 0,987 = 0,013.",
+        "Distancia L2 sin normalizar: (0,8 − 0,9)² + (0,2 − 0,1)² + 0² + (0,1 − 0,2)² = 0,01 + 0,01 + 0 + 0,01 = 0,03.",
+        "Ahora un segundo chunk que dice lo mismo pero con vector más largo, d₂ = (1,8; 0,3; 0,1; 0,3): su coseno es 0,995 (más parecido todavía), pero su L2 es 1,06, ¡35 veces la del primero! Sin normalizar, L2 lo manda al fondo del ranking. Con vectores normalizados, L2 = 2 − 2 × 0,995 = 0,011 y el orden coincide con el coseno."
+      ]
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Coseno, producto interno y L2 con y sin normalizar",
+      "lenguaje": "python",
+      "codigo": "# Tres medidas de parecido entre embeddings y por qué normalizar importa\nimport numpy as np\n\n# Embeddings de juguete de 4 dimensiones (los reales tienen cientos: all-MiniLM-L6-v2 usa 384)\ndocs = {\n    \"cambio de aceite cada 10.000 km\": np.array([0.9, 0.1, 0.0, 0.2]),\n    \"service de los 10.000 kilómetros\": np.array([1.8, 0.3, 0.1, 0.3]),   # parecido, pero vector más largo\n    \"garantía de la batería\": np.array([0.1, 0.9, 0.3, 0.0]),\n    \"receta de empanadas\": np.array([0.0, 0.1, 0.1, 0.9]),\n}\nconsulta = np.array([0.8, 0.2, 0.0, 0.1])   # \"¿cada cuánto cambio el aceite?\"\n\ndef coseno(a, b): return a @ b / (np.linalg.norm(a) * np.linalg.norm(b))\ndef l2(a, b): return float(((a - b) ** 2).sum())          # como el espacio 'l2' de Chroma: suma de cuadrados\n\nprint(f\"{'documento':<34}{'coseno':>8}{'producto':>10}{'l2':>8}\")\nfor texto, v in docs.items():\n    print(f\"{texto:<34}{coseno(consulta, v):8.3f}{consulta @ v:10.3f}{l2(consulta, v):8.3f}\")\n\nprint(\"\\nCon vectores normalizados (largo 1):\")\nq = consulta / np.linalg.norm(consulta)\nfor texto, v in docs.items():\n    u = v / np.linalg.norm(v)\n    print(f\"{texto:<34}{coseno(q, u):8.3f}{q @ u:10.3f}{l2(q, u):8.3f}   2-2*cos = {2 - 2 * coseno(q, u):.3f}\")\n",
+      "salida": "documento                           coseno  producto      l2\ncambio de aceite cada 10.000 km      0.987     0.760   0.030\nservice de los 10.000 kilómetros     0.995     1.530   1.060\ngarantía de la batería               0.328     0.260   1.080\nreceta de empanadas                  0.145     0.110   1.300\n\nCon vectores normalizados (largo 1):\ncambio de aceite cada 10.000 km      0.987     0.987   0.027   2-2*cos = 0.027\nservice de los 10.000 kilómetros     0.995     0.995   0.011   2-2*cos = 0.011\ngarantía de la batería               0.328     0.328   1.344   2-2*cos = 1.344\nreceta de empanadas                  0.145     0.145   1.709   2-2*cos = 1.709",
+      "pie": "Usa numpy. Los embeddings son de juguete, de 4 dimensiones, elegidos para que el efecto se vea. Sin normalizar, el producto interno pone primero al vector más largo y la L2 pone segundo, casi empatado con la garantía de la batería, a un texto que el coseno considera el más parecido. Normalizados, las tres medidas ordenan igual y se cumple L2 = 2 − 2 × coseno."
+    },
+    {
+      "tipo": "analogia",
+      "titulo": "El mapa de la biblioteca",
+      "md": "Imaginá una biblioteca enorme donde los libros no están ordenados por título sino por **tema**, en un mapa: los de mecánica en un rincón, los de cocina en otro, y dentro de mecánica, los de frenos cerca de los de neumáticos. El embedding es la **coordenada** de cada página en ese mapa. Buscar es pararte en la coordenada de tu pregunta y agarrar las páginas más cercanas. Chunking es decidir si en el mapa ponés **libros enteros, capítulos o párrafos**: con libros enteros, el pin cae en un promedio de todo y no sirve para preguntas puntuales; con frases sueltas, perdés el contexto que hace falta para responder. Y la base vectorial es el **fichero** que guarda las coordenadas y sabe encontrar las vecinas rápido sin medir la distancia a cada libro."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 2. Estrategias de Chunking y preprocesamiento de documentos",
+      "md": "No se embebe un documento entero: se embeben **chunks** (fragmentos). Hay tres razones. Un embedding de un documento de 40 páginas promedia todos sus temas y queda lejos de cualquier pregunta puntual; el modelo de embeddings corta lo que pasa de su largo máximo; y lo que recuperás va a terminar en el prompt del LLM, donde cada token cuesta.\n\n**Primero, preprocesar.** El chunking más fino no arregla un texto sucio. Antes de cortar:\n\n- **Extraer** el texto con la herramienta adecuada al formato (PDF con texto, PDF escaneado que necesita OCR, HTML, Word) y revisar a mano unas páginas: tablas desarmadas y columnas mezcladas son el error más común.\n- **Limpiar**: sacar encabezados y pies de página repetidos, números de página, espacios múltiples, guiones de corte de línea.\n- **Deduplicar**: el mismo párrafo legal en veinte documentos llena los primeros puestos de cualquier búsqueda.\n- **Anotar metadatos**: fuente, página, sección, fecha, versión, idioma. Son los que después permiten filtrar («solo el manual vigente») y **citar**.\n\n**Estrategias de corte**, de la más simple a la más cara:\n\n1. **Tamaño fijo**: cada N caracteres o tokens. Simple y predecible, pero corta oraciones por la mitad.\n2. **Recursiva**: es la que usa por defecto `RecursiveCharacterTextSplitter` de LangChain. Según su documentación, intenta mantener enteras las unidades grandes (párrafos) y, si una no entra en el tamaño, baja a una unidad más fina (líneas, luego palabras). Es el mejor punto de partida.\n3. **Por estructura**: usa la forma del documento: títulos de Markdown, etiquetas de HTML, elementos de JSON, funciones de código. Ideal para manuales con secciones claras, porque el título va como metadato.\n4. **Semántica**: embebe oraciones y corta donde cambia el tema (donde baja la similitud entre oraciones vecinas).\n5. **Con un LLM**: le pedís al modelo que marque dónde termina cada idea. Es la más cara en ingesta.\n\n**Tamaño y solapamiento.** El **solapamiento** (*overlap*) repite el final de un chunk al principio del siguiente para que una idea partida en el borde no se pierda. Tiene costo: más chunks, más almacenamiento y más texto repetido en el prompt. Chunks chicos dan **precisión** (lo recuperado es casi todo relevante); chunks grandes dan contexto pero llenan el prompt de texto que no hace falta. El tamaño se mide en **tokens** cuando importa el modelo (para eso existe `from_tiktoken_encoder`) o en caracteres cuando querés algo estable entre idiomas.\n\n**Contexto del chunk.** Un chunk que dice «el plazo es de 2 años» no sabe de qué plazo habla. Dos remedios: guardar el título de la sección como metadato y anteponerlo al texto antes de embeber, o la **recuperación contextual** de Anthropic, que genera con un LLM una frase de contexto por chunk; está explicada en [RAG avanzado](#/leccion/E-016)."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Chunking recursivo con solapamiento, escrito a mano",
+      "lenguaje": "python",
+      "codigo": "# Chunking recursivo con solapamiento, escrito a mano: párrafos, después líneas, después palabras\nSEPARADORES = [\"\\n\\n\", \"\\n\", \" \"]\n\ndef partir(texto, tam, seps=SEPARADORES):\n    \"\"\"Corta por el separador más grueso posible; si un pedazo sigue grande, baja al siguiente.\"\"\"\n    if len(texto) <= tam:\n        return [texto]\n    sep, *resto = seps or [\"\"]\n    piezas = texto.split(sep) if sep else list(texto)\n    salida, actual = [], \"\"\n    for p in piezas:\n        candidato = p if not actual else actual + sep + p\n        if len(candidato) <= tam:\n            actual = candidato\n        else:\n            if actual:\n                salida.append(actual)\n            actual = \"\"\n            if len(p) > tam:\n                salida.extend(partir(p, tam, resto))\n            else:\n                actual = p\n    if actual:\n        salida.append(actual)\n    return salida\n\ndef con_solapamiento(chunks, solape):\n    \"\"\"Cada chunk arranca con las últimas `solape` letras del anterior (cortadas en un espacio).\"\"\"\n    out = [chunks[0]]\n    for prev, c in zip(chunks, chunks[1:]):\n        cola = prev[-solape:]\n        cola = cola[cola.find(\" \") + 1:] if \" \" in cola else cola\n        out.append(cola + \" \" + c)\n    return out\n\nMANUAL = \"\"\"Garantía. La garantía cubre defectos de fabricación por 3 años o 100.000 km, lo que ocurra primero.\n\nService. El primer service es a los 10.000 km o al año. Incluye cambio de aceite y filtro, y revisión de frenos.\n\nBatería. La batería tiene 2 años de garantía. Si el auto no arranca, verificá primero los bornes.\nExcepciones. No cubre daños por agua ni modificaciones no autorizadas en la instalación eléctrica.\"\"\"\n\nfor tam in (120, 200):\n    chunks = partir(MANUAL, tam)\n    print(f\"tamaño {tam}: {len(chunks)} chunks, largos {[len(c) for c in chunks]}\")\nchunks = con_solapamiento(partir(MANUAL, 120), 30)\nprint(\"\\nCon solapamiento de 30 caracteres:\")\nfor i, c in enumerate(chunks):\n    print(f\"[{i}] {c[:70]}...\")\n",
+      "salida": "tamaño 120: 4 chunks, largos [99, 112, 97, 98]\ntamaño 200: 3 chunks, largos [99, 112, 196]\n\nCon solapamiento de 30 caracteres:\n[0] Garantía. La garantía cubre defectos de fabricación por 3 años o 100.0...\n[1] km, lo que ocurra primero. Service. El primer service es a los 10.000 ...\n[2] filtro, y revisión de frenos. Batería. La batería tiene 2 años de gara...\n[3] verificá primero los bornes. Excepciones. No cubre daños por agua ni m...",
+      "pie": "Solo biblioteca estándar. Es una versión simplificada de la idea de RecursiveCharacterTextSplitter: corta por párrafos, si un párrafo no entra baja a líneas y después a palabras. Con tamaño 200, el tercer párrafo (dos líneas) entra entero; con 120, se parte en sus dos líneas. El solapamiento hace que cada chunk empiece con el final del anterior: el chunk [1] arranca con «km, lo que ocurra primero», el cierre de la garantía, para que una pregunta sobre ese borde encuentre las dos partes."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Chunking medido: recall y precisión por estrategia (Chroma, 2024)",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "Recursivo 200/0",
+            "Recursivo 400/0",
+            "Token 800/400 (default de OpenAI Assistants)",
+            "Cluster semántico 200/0",
+            "LLM (GPT-4o)"
+          ],
+          "datasets": [
+            {
+              "label": "Recall (%)",
+              "data": [
+                88.1,
+                89.5,
+                87.9,
+                87.3,
+                91.9
+              ]
+            },
+            {
+              "label": "Precisión (%) × 10",
+              "data": [
+                70,
+                36,
+                14,
+                80,
+                39
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "min": 0,
+              "max": 100
+            }
+          }
+        }
+      },
+      "pie": "Datos reales del informe técnico de Chroma «Evaluating Chunking Strategies for Retrieval» (Brandon Smith y Anton Troynikov, 3 de julio de 2024), tabla principal con text-embedding-3-large y 5 chunks recuperados; los tamaños están en tokens (tamaño/solapamiento). La precisión se muestra multiplicada por 10 para que entre en la misma escala: los valores reales son 7,0; 3,6; 1,4; 8,0 y 3,9 %. El recall casi no cambia (87 a 92 %), pero la precisión cae cinco veces del recursivo de 200 al de 800 con solapamiento de 400."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Ejemplo resuelto: cuántos tokens le mandás al modelo con cada configuración",
+      "columnas": [
+        "Configuración (tokens)",
+        "Recall",
+        "Precisión",
+        "Tokens recuperados con 5 chunks",
+        "Tokens relevantes aprox."
+      ],
+      "filas": [
+        [
+          "Recursivo 200 / 0",
+          "88,1 %",
+          "7,0 %",
+          "5 × 200 = 1.000",
+          "1.000 × 0,070 = 70"
+        ],
+        [
+          "Recursivo 400 / 0",
+          "89,5 %",
+          "3,6 %",
+          "5 × 400 = 2.000",
+          "2.000 × 0,036 = 72"
+        ],
+        [
+          "Token 800 / 400",
+          "87,9 %",
+          "1,4 %",
+          "5 × 800 = 4.000",
+          "4.000 × 0,014 = 56"
+        ]
+      ],
+      "pie": "Recall y precisión, del informe de Chroma; las columnas de tokens están calculadas a mano suponiendo chunks llenos (es una aproximación: en la práctica son un poco más cortos). La lectura: las tres configuraciones traen más o menos la misma cantidad de texto útil (unos 60 a 70 tokens), pero la de 800 lo entierra en 4.000 tokens, cuatro veces más que la de 200. A USD 2 por millón de tokens de entrada (Claude Sonnet 5.5, página oficial de precios), 3.000 tokens de más por pregunta son 0,006 USD; en 100.000 preguntas por mes, 600 USD tirados en relleno, además de más latencia y más ruido para el modelo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 3. Persistencia local con ChromaDB: operaciones CRUD",
+      "md": "Una **base de datos vectorial** guarda, para cada chunk, su **id**, su **embedding**, su **documento** (el texto) y sus **metadatos**, y sabe responder rápido «dame los k más cercanos a este vector, que cumplan este filtro». Chroma es una de código abierto que corre embebida en tu programa de Python, sin servidor, lo que la hace ideal para prototipos y sistemas chicos.\n\n**Cliente y persistencia.** Según la referencia de Python de Chroma, `chromadb.EphemeralClient()` guarda todo en memoria (se pierde al cerrar) y `chromadb.PersistentClient(path=...)` guarda en una carpeta del disco: al reiniciar el programa, los datos siguen ahí. Sobre el cliente creás **colecciones**, el equivalente a una tabla, con `get_or_create_collection(name=..., configuration=..., embedding_function=...)`.\n\n**Configuración de la colección.** Ahí se elige el espacio de distancia (`{\"hnsw\": {\"space\": \"cosine\"}}`) y los parámetros del índice HNSW, el grafo que permite buscar vecinos aproximados sin comparar contra todos. La documentación de configuración lista `ef_construction` (por defecto 100: más alto, mejor índice pero más memoria y tiempo de construcción), `ef_search` (por defecto 100: más alto, mejor recall pero consultas más lentas; se puede cambiar después) y `max_neighbors` (por defecto 16). Si no pasás función de embedding, Chroma usa all-MiniLM-L6-v2 en tu máquina; si pasás la de OpenAI, lee la clave de `OPENAI_API_KEY`, y la función queda guardada en la configuración para que otro cliente la reconstruya.\n\n**CRUD, operación por operación** (según la referencia de `Collection`):\n\n- **Crear, `add`**: recibe `ids` y `documents` (o `embeddings` ya calculados) y `metadatas`. Si das documentos, Chroma calcula los embeddings. Falla si un id ya existe.\n- **Leer, `get`**: trae por `ids`, o filtra por metadatos con `where` y por contenido con `where_document`, con `limit` y `offset` para paginar. No usa similitud: es una lectura exacta. Por defecto devuelve documentos y metadatos.\n- **Actualizar, `update`**: cambia registros existentes; si cambiás el documento sin pasar embedding, lo recalcula.\n- **Crear o actualizar, `upsert`**: la operación de una **ingesta idempotente**, la que podés correr diez veces sin duplicar.\n- **Borrar, `delete`**: por ids o por filtro; sin ninguno de los dos, la referencia dice que lanza un error (te protege de borrar todo sin querer).\n- **Consultar, `query`**: búsqueda de vecinos con `query_texts` o `query_embeddings`, `n_results` y los mismos filtros; acepta varias consultas a la vez y por defecto devuelve documentos, metadatos y **distancias**.\n\n**Filtros.** `where` acepta comparaciones (`$gt`, `$gte`, `$lt`, `$lte`, `$in`, `$nin`, y la igualdad implícita) combinadas con `$and` y `$or`; `where_document` acepta `$contains`. Un filtro bien puesto vale más que un mejor modelo: «solo la versión vigente del manual» elimina de raíz respuestas con datos viejos.\n\n**IDs estables.** El id de un chunk tiene que derivarse de su origen (archivo, página, posición), no ser un número al azar. Así, reingestar actualiza en lugar de duplicar, y borrar un documento es borrar sus ids con un filtro por fuente."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Del documento a la respuesta: ingesta y consulta",
+      "mermaid": "flowchart LR\n  A[\"Documentos: PDF, HTML, Word\"] --> B[\"Extraer y limpiar texto\"]\n  B --> C[\"Chunking con metadatos\"]\n  C --> D[\"Embeddings del modelo elegido\"]\n  D --> E[\"Chroma: upsert con ids estables\"]\n  Q[\"Pregunta del usuario\"] --> F[\"Embedding de la pregunta, mismo modelo\"]\n  F --> G[\"query con n_results y filtro where\"]\n  E --> G\n  G --> H[\"Chunks más cercanos con distancia\"]\n  H --> I[\"Prompt con contexto e ids para citar\"]\n  I --> J[\"Respuesta del LLM con citas\"]",
+      "pie": "La fila de arriba se corre al cargar o actualizar documentos (ingesta); la de abajo, en cada pregunta. Las dos tienen que usar el mismo modelo de embeddings."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "CRUD real con Chroma: PersistentClient, colección coseno, filtros",
+      "lenguaje": "python",
+      "codigo": "# pip install chromadb   (desde LangChain se usa con langchain-chroma, más abajo)\nimport chromadb\n\ncliente = chromadb.PersistentClient(path=\"./chroma_manual\")       # carpeta donde quedan los datos\ncol = cliente.get_or_create_collection(\n    name=\"manual_posventa\",\n    configuration={\"hnsw\": {\"space\": \"cosine\"}},   # el espacio se elige al crear; por defecto es l2\n)                                                  # sin embedding_function: usa all-MiniLM-L6-v2, local\n\n# CREATE: add falla si el id ya existe\ncol.add(\n    ids=[\"gar-1\", \"srv-1\", \"bat-1\"],\n    documents=[\"La garantía cubre defectos de fabricación por 3 años o 100.000 km.\",\n               \"El primer service es a los 10.000 km o al año.\",\n               \"La batería tiene 2 años de garantía.\"],\n    metadatas=[{\"seccion\": \"garantia\", \"version\": 1, \"pagina\": 4},\n               {\"seccion\": \"service\", \"version\": 1, \"pagina\": 9},\n               {\"seccion\": \"bateria\", \"version\": 1, \"pagina\": 12}],\n)\n# READ: por id o por filtro de metadatos (sin similitud)\nprint(col.get(ids=[\"srv-1\"]))\nprint(col.get(where={\"seccion\": \"garantia\"}, include=[\"documents\", \"metadatas\"]))\n\n# UPDATE: si cambia el documento, Chroma recalcula el embedding\ncol.update(ids=[\"srv-1\"], documents=[\"El primer service es a los 15.000 km o al año.\"],\n           metadatas=[{\"seccion\": \"service\", \"version\": 2, \"pagina\": 9}])\n# UPSERT: crea o actualiza; es lo que usa una ingesta que se corre muchas veces\ncol.upsert(ids=[\"exc-1\"], documents=[\"La garantía no cubre daños por agua.\"],\n           metadatas=[{\"seccion\": \"garantia\", \"version\": 1, \"pagina\": 5}])\n# DELETE: por ids o por filtro\ncol.delete(where={\"version\": {\"$lt\": 1}})\n\n# QUERY: vecinos más cercanos, con filtro de metadatos y de texto\nres = col.query(\n    query_texts=[\"¿cada cuánto es el service?\"],\n    n_results=2,\n    where={\"$and\": [{\"seccion\": {\"$in\": [\"service\", \"garantia\"]}}, {\"version\": {\"$gte\": 1}}]},\n)\nprint(res[\"ids\"][0], res[\"distances\"][0], res[\"documents\"][0])\nprint(col.count())\n",
+      "pie": "No se ejecuta en esta web: necesita el paquete chromadb (y descarga el modelo all-MiniLM-L6-v2 la primera vez). Escrito según la referencia de Python de Chroma (PersistentClient, get_or_create_collection, add, get, update, upsert, delete, query, count), la guía de configuración (espacio cosine en hnsw) y la de filtros de metadatos ($and, $in, $gte, $lt). No mostramos salida porque los ids y distancias dependen del modelo."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Una mini base vectorial con CRUD y persistencia, y un RAG evaluado",
+      "lenguaje": "python",
+      "codigo": "# Mini \"Chroma\" local: CRUD + persistencia en disco + consulta con filtro, y un RAG evaluado con recall@k\nimport json, os, tempfile\nimport numpy as np\nfrom sklearn.feature_extraction.text import HashingVectorizer\n\nEMB = HashingVectorizer(n_features=2**12, analyzer=\"char_wb\", ngram_range=(3, 4), norm=\"l2\", alternate_sign=False)\ndef embed(textos): return EMB.transform(textos).toarray()       # función de embedding fija, como la de una colección\n\nclass Coleccion:\n    def __init__(self, ruta):\n        self.ruta = ruta\n        self.datos = json.load(open(ruta)) if os.path.exists(ruta) else {}\n    def _guardar(self):\n        json.dump(self.datos, open(self.ruta, \"w\"))\n    def add(self, ids, documents, metadatas):\n        for i in ids:\n            if i in self.datos: raise ValueError(f\"id {i} ya existe: usá upsert o update\")\n        self.upsert(ids, documents, metadatas)\n    def upsert(self, ids, documents, metadatas):\n        for i, d, m, e in zip(ids, documents, metadatas, embed(documents)):\n            self.datos[i] = {\"doc\": d, \"meta\": m, \"emb\": e.tolist()}\n        self._guardar()\n    def update(self, ids, documents=None, metadatas=None):\n        for k, i in enumerate(ids):\n            if i not in self.datos: raise KeyError(i)\n            if metadatas: self.datos[i][\"meta\"].update(metadatas[k])\n            if documents:\n                self.datos[i][\"doc\"] = documents[k]\n                self.datos[i][\"emb\"] = embed([documents[k]])[0].tolist()   # recalcula el embedding\n        self._guardar()\n    def delete(self, ids):\n        for i in ids: self.datos.pop(i, None)\n        self._guardar()\n    def _pasa(self, meta, where):\n        return all(meta.get(k) == v for k, v in (where or {}).items())\n    def get(self, where=None):\n        return [i for i, r in self.datos.items() if self._pasa(r[\"meta\"], where)]\n    def query(self, texto, n_results=2, where=None):\n        q = embed([texto])[0]\n        cand = [(1 - float(np.dot(q, r[\"emb\"])), i) for i, r in self.datos.items() if self._pasa(r[\"meta\"], where)]\n        return sorted(cand)[:n_results]                                # distancia coseno = 1 - similitud\n\nruta = os.path.join(tempfile.mkdtemp(), \"manual.json\")\ncol = Coleccion(ruta)\ncol.add([\"gar-1\", \"srv-1\", \"bat-1\", \"exc-1\"],\n        [\"La garantía cubre defectos de fabricación por 3 años o 100.000 km.\",\n         \"El primer service es a los 10.000 km o al año e incluye cambio de aceite y filtro.\",\n         \"La batería tiene 2 años de garantía; si no arranca, revisá los bornes.\",\n         \"La garantía no cubre daños por agua ni modificaciones eléctricas.\"],\n        [{\"seccion\": \"garantia\", \"version\": 1}, {\"seccion\": \"service\", \"version\": 1},\n         {\"seccion\": \"bateria\", \"version\": 1}, {\"seccion\": \"garantia\", \"version\": 1}])\ntry:\n    col.add([\"gar-1\"], [\"duplicado\"], [{\"seccion\": \"garantia\"}])\nexcept ValueError as e:\n    print(\"add rechazado:\", e)\ncol.update([\"srv-1\"], documents=[\"El primer service es a los 15.000 km o al año e incluye cambio de aceite y filtro.\"],\n           metadatas=[{\"version\": 2}])\ncol.delete([\"exc-1\"])\ncol = Coleccion(ruta)                                                  # reabrir: los datos siguen en disco\nprint(\"ids en disco:\", sorted(col.datos), \"| sección garantía:\", col.get(where={\"seccion\": \"garantia\"}))\nprint(\"service versión:\", col.datos[\"srv-1\"][\"meta\"][\"version\"], \"|\", col.datos[\"srv-1\"][\"doc\"][:45], \"...\")\n\n# RAG mínimo evaluado: ¿el chunk correcto aparece entre los k primeros?\nGOLDEN = [(\"¿A los cuántos km es el primer service?\", \"srv-1\"),\n          (\"¿Cuántos años de garantía tiene la batería?\", \"bat-1\"),\n          (\"¿La garantía cubre defectos de fábrica?\", \"gar-1\"),\n          (\"Mi auto no arranca, ¿qué reviso?\", \"bat-1\"),\n          (\"¿Cuánto dura la cobertura del acumulador?\", \"bat-1\")]\nfor k in (1, 2):\n    aciertos = sum(esperado in [i for _, i in col.query(p, n_results=k)] for p, esperado in GOLDEN)\n    print(f\"recall@{k}: {aciertos}/{len(GOLDEN)}\")\npregunta = GOLDEN[0][0]\ncontexto = \"\\n\".join(f\"[{i}] {col.datos[i]['doc']}\" for _, i in col.query(pregunta, n_results=2))\nprint(\"\\nPrompt para el modelo:\\nRespondé solo con el contexto y citá el id.\\n\" + contexto + f\"\\nPregunta: {pregunta}\")\nprint(\"\\nLa que falla:\", [(round(d, 2), i) for d, i in col.query(\"¿Cuánto dura la cobertura del acumulador?\", n_results=3)])\n",
+      "salida": "add rechazado: id gar-1 ya existe: usá upsert o update\nids en disco: ['bat-1', 'gar-1', 'srv-1'] | sección garantía: ['gar-1']\nservice versión: 2 | El primer service es a los 15.000 km o al año ...\nrecall@1: 4/5\nrecall@2: 4/5\n\nPrompt para el modelo:\nRespondé solo con el contexto y citá el id.\n[srv-1] El primer service es a los 15.000 km o al año e incluye cambio de aceite y filtro.\n[gar-1] La garantía cubre defectos de fabricación por 3 años o 100.000 km.\nPregunta: ¿A los cuántos km es el primer service?\n\nLa que falla: [(0.9, 'gar-1'), (0.92, 'srv-1'), (0.94, 'bat-1')]",
+      "pie": "Usa numpy y scikit-learn. Imita la interfaz de una colección de Chroma (add que rechaza ids repetidos, get con where, update que recalcula el embedding, upsert, delete, query con distancia coseno) y guarda en un archivo JSON para mostrar la persistencia: al reabrir, los datos siguen. El «embedding» es un HashingVectorizer de trigramas de caracteres, no un modelo semántico: por eso acierta las preguntas que comparten palabras con el manual y falla «acumulador», que un modelo de embeddings real sí asociaría con «batería». Fijate también que la actualización a 15.000 km quedó en disco: el RAG responde con la versión nueva."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "La ingesta con LangChain: splitter, Chroma y retriever",
+      "lenguaje": "python",
+      "codigo": "# pip install langchain-text-splitters langchain-chroma langchain-openai\n# En el entorno: OPENAI_API_KEY\nfrom langchain_chroma import Chroma\nfrom langchain_core.documents import Document\nfrom langchain_openai import OpenAIEmbeddings\nfrom langchain_text_splitters import RecursiveCharacterTextSplitter\n\npaginas = [Document(page_content=texto, metadata={\"fuente\": \"manual.pdf\", \"pagina\": n})\n           for n, texto in enumerate([\"...texto de la página 1...\", \"...texto de la página 2...\"], start=1)]\n\nsplitter = RecursiveCharacterTextSplitter(chunk_size=800, chunk_overlap=100)   # en caracteres\nchunks = splitter.split_documents(paginas)          # cada chunk hereda los metadatos de su página\n\nvs = Chroma(collection_name=\"manual_posventa\",\n            embedding_function=OpenAIEmbeddings(model=\"text-embedding-3-small\"),\n            persist_directory=\"./chroma_langchain\")\nids = [f\"{c.metadata['fuente']}-p{c.metadata['pagina']}-{i}\" for i, c in enumerate(chunks)]\nvs.add_documents(documents=chunks, ids=ids)         # ids estables: reingestar no duplica\n\nfor doc, dist in vs.similarity_search_with_score(\"¿cada cuánto es el service?\", k=3,\n                                                 filter={\"fuente\": \"manual.pdf\"}):\n    print(round(dist, 3), doc.metadata, doc.page_content[:60])\n\nretriever = vs.as_retriever(search_type=\"mmr\", search_kwargs={\"k\": 4, \"fetch_k\": 20})\n",
+      "pie": "No se ejecuta en esta web: necesita langchain-text-splitters, langchain-chroma y langchain-openai, y la clave en OPENAI_API_KEY. Escrito según la integración de Chroma de LangChain (Chroma con collection_name, embedding_function y persist_directory; add_documents con ids; similarity_search_with_score con filter; as_retriever con search_type mmr, k y fetch_k) y la guía de text splitters. El retriever con MMR (máxima relevancia marginal) trae 20 candidatos y elige 4 que sean relevantes pero distintos entre sí, para no mandar cuatro chunks que dicen lo mismo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Casos publicados, errores comunes, costo y límites",
+      "md": "**Un caso medido.** El equipo de Chroma publicó el 3 de julio de 2024 un informe técnico, «Evaluating Chunking Strategies for Retrieval», de Brandon Smith y Anton Troynikov. Armaron 472 consultas sobre cinco corpus (discursos, Wikipedia, chats, finanzas y PubMed) y midieron recall, precisión e intersección sobre unión **a nivel de token**: qué parte de lo relevante se recuperó y qué parte de lo recuperado era relevante. Encontraron que la estrategia de chunking cambia los resultados hasta 9 puntos de recall; que el divisor recursivo de 200 tokens sin solapamiento rinde bien en todas las métricas; y que la configuración por defecto de OpenAI Assistants (800 tokens con 400 de solapamiento) tiene la peor precisión de las comparadas, 1,4 %, contra 7,0 % del recursivo de 200. Es decir: el tamaño por defecto de una herramienta no es necesariamente el bueno, y se mide.\n\n**Errores comunes.**\n\n- Embeber la consulta con un modelo y los documentos con otro. No hay error visible: los resultados son simplemente malos.\n- Dejar la colección en `l2` con un modelo pensado para coseno y vectores sin normalizar.\n- Usar `add` en una ingesta que se repite: falla con ids existentes o, con ids al azar, duplica todo. La ingesta usa `upsert` con ids estables.\n- Chunks sin metadatos: no podés filtrar por versión ni citar la página.\n- No revisar el texto extraído de los PDF: tablas desarmadas y encabezados repetidos contaminan todo lo que viene después.\n- Elegir el tamaño de chunk a ojo, sin un golden set de preguntas con el chunk esperado.\n\n**Costo.** Con all-MiniLM-L6-v2 los embeddings son gratis en dinero y se pagan en CPU. El almacenamiento crece con la dimensión: 384 números de 4 bytes son 1.536 bytes por vector; 100.000 chunks son unos 153,6 millones de bytes (cerca de 146 MiB) solo de vectores, más el texto, los metadatos y el índice HNSW, que según la documentación ocupa más memoria cuanto más altos son `max_neighbors` y `ef_construction`. Con un modelo de API pagás cada embedding en la ingesta y en cada pregunta. El costo mayor suele estar en el **prompt** del LLM: lo muestra la tabla de tokens recuperados.\n\n**Cuándo NO usar una base vectorial.** Si tus documentos entran enteros en la ventana de contexto y son pocos, mandarlos completos (con caché de prompt) puede ser más simple y más exacto. Si las preguntas buscan identificadores exactos (un número de chasis, un código de pieza), una búsqueda por texto o una consulta SQL gana. Y Chroma local, embebido en un proceso, no es la opción para muchos servidores escribiendo a la vez: para eso está el módulo 4 con una base gestionada.\n\n**Para tu trabajo como AI Engineer.** En la mayoría de los proyectos con documentos internos, la calidad de las respuestas depende más de la ingesta (limpieza, chunking, metadatos) que del modelo que responde. Saber medir recall@k y precisión sobre un golden set propio es lo que te permite defender una decisión de chunking con números."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Pre-entrega 3: Sistema de recuperación semántica local (RAG)",
+      "md": "**Qué se pide.** Un sistema local que ingeste una carpeta de documentos (por ejemplo, manuales de producto en PDF o Markdown), los guarde en Chroma con persistencia, responda preguntas citando la fuente y la página, y se pueda actualizar sin duplicar. Todo corre en tu máquina; el LLM que redacta la respuesta puede ser una API con su clave en variable de entorno.\n\n**Código base.** El de la mini base vectorial corre sin nada instalado y ya tiene la interfaz; reemplazala por `chromadb.PersistentClient` siguiendo el código de CRUD real.",
+      "pasos": [
+        "Ingesta: extraé el texto, limpiá encabezados y pies repetidos, cortá con un divisor recursivo (empezá con unos 200 a 400 tokens y sin solapamiento) y guardá fuente, página, sección y versión como metadatos.",
+        "Generá ids estables (archivo, página, número de chunk) y cargá con `upsert` en una colección creada con espacio `cosine`. Correr la ingesta dos veces tiene que dejar el mismo `count()`.",
+        "Implementá las cuatro operaciones de mantenimiento: agregar un documento nuevo, actualizar uno modificado (borrando antes sus chunks viejos por filtro de fuente), borrar uno, y listar qué fuentes hay.",
+        "Consulta: embebé la pregunta, pedí 3 a 5 resultados con filtro por versión vigente, armá un prompt que diga «respondé solo con el contexto y citá el id» y, si la mejor distancia supera un umbral que vos calibres, respondé que no está en los documentos.",
+        "Armá un golden set de 30 preguntas con el id del chunk que las responde y medí recall@1, recall@3 y recall@5. Probá dos tamaños de chunk y quedate con el mejor, con los números.",
+        "Documentá en un README: cómo correr la ingesta, el tamaño de chunk elegido y por qué, las métricas, y tres preguntas que el sistema responde mal y qué harías con cada una."
+      ],
+      "listo": "Está listo cuando: reiniciar el programa no pierde datos; reingestar no cambia la cantidad de registros; actualizar un documento hace que la respuesta use el dato nuevo; recall@5 es de al menos 0,8 en tu golden set; toda respuesta cita ids que existen en la colección; ante una pregunta fuera de tema el sistema dice que no lo sabe en lugar de inventar; y ninguna clave aparece en el código."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Persistir conocimiento para un LLM es una cadena de decisiones medibles. Los **embeddings** ponen cada texto en un espacio donde cerca significa «habla de lo mismo», y la **similitud coseno** mide esa cercanía (con vectores normalizados, todas las métricas ordenan igual). El **chunking** decide qué unidad se embebe: chunks chicos y limpios, con metadatos, dan precisión y prompts baratos. **Chroma** guarda ids, vectores, textos y metadatos en disco, con CRUD completo (`add`, `get`, `update`, `upsert`, `delete`) y `query` con filtros. Y todo se valida con un golden set y recall@k, no a ojo."
+    }
+  ],
+  "resumen": [
+    "Un **embedding** es un vector que representa el significado de un texto; all-MiniLM-L6-v2, el modelo por defecto de Chroma, usa **384 dimensiones** y corta entradas de más de 256 piezas de palabra.",
+    "La **similitud coseno** mira solo la dirección; Chroma ofrece los espacios `l2` (por defecto), `ip` y `cosine`, y con vectores **normalizados** todos ordenan igual porque L2 = 2 − 2 × coseno.",
+    "Antes de cortar se **limpia** y se anotan **metadatos**; el divisor **recursivo** es el mejor punto de partida, y el informe de Chroma de 2024 mostró que 200 tokens sin solapamiento rinde bien y que 800 con 400 tiene la peor precisión.",
+    "**Chroma** persiste en disco con `PersistentClient`; `add` falla con ids repetidos, `upsert` hace la ingesta idempotente, `update` recalcula embeddings, `delete` exige ids o filtro y `query` devuelve distancias con filtros `where`.",
+    "El sistema se evalúa con un **golden set** y **recall@k**, y el costo grande suele estar en los tokens que el chunking mete en el prompt."
+  ],
+  "glosario": [
+    {
+      "es": "embedding",
+      "en": "embedding",
+      "def": "Vector de números que representa el significado de un texto, de modo que textos parecidos quedan cerca."
+    },
+    {
+      "es": "similitud coseno",
+      "en": "cosine similarity",
+      "def": "Coseno del ángulo entre dos vectores: el producto interno dividido por sus largos; 1 es misma dirección."
+    },
+    {
+      "es": "chunking",
+      "en": "chunking",
+      "def": "Cortar documentos en fragmentos que se embeben y recuperan por separado."
+    },
+    {
+      "es": "solapamiento entre chunks",
+      "en": "chunk overlap",
+      "def": "Texto repetido entre el final de un chunk y el principio del siguiente para no perder ideas partidas en el borde."
+    },
+    {
+      "es": "base de datos vectorial",
+      "en": "vector database",
+      "def": "Base que guarda vectores con su texto y metadatos y responde rápido cuáles son los más cercanos a una consulta, con filtros."
+    },
+    {
+      "es": "hnsw",
+      "en": "Hierarchical Navigable Small World",
+      "def": "Índice en forma de grafo por capas que encuentra vecinos aproximados sin comparar contra todos los vectores."
+    },
+    {
+      "es": "recall@k",
+      "en": "recall at k",
+      "def": "Fracción de preguntas para las que el fragmento correcto aparece entre los k primeros resultados."
+    },
+    {
+      "es": "chroma",
+      "en": "Chroma (ChromaDB)",
+      "def": "Base de datos vectorial de código abierto que puede correr embebida en Python, en memoria o persistida en disco."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Con q = (0,8; 0,2; 0; 0,1) y d = (0,9; 0,1; 0; 0,2), ¿cuál es aproximadamente la distancia coseno que reportaría Chroma?",
+      "opciones": [
+        "0,76",
+        "0,987",
+        "0,013",
+        "0,03"
+      ],
+      "correcta": 2,
+      "explicacion": "El coseno es 0,76 / (0,8307 × 0,9274) ≈ 0,987 y Chroma guarda la distancia 1 − coseno ≈ 0,013. 0,03 es la distancia L2 sin normalizar."
+    },
+    {
+      "pregunta": "Dos vectores normalizados tienen similitud coseno 0,9. ¿Cuál es su distancia L2 al cuadrado?",
+      "opciones": [
+        "0,1",
+        "0,2",
+        "0,9",
+        "1,8"
+      ],
+      "correcta": 1,
+      "explicacion": "Con vectores de largo 1, L2 = 2 − 2 × coseno = 2 − 1,8 = 0,2. Por eso con vectores normalizados ordenar por L2 o por coseno da lo mismo."
+    },
+    {
+      "pregunta": "Tu ingesta se ejecuta todas las noches sobre los mismos manuales. ¿Qué operación de Chroma y qué tipo de ids usás para no duplicar?",
+      "opciones": [
+        "add con ids aleatorios",
+        "upsert con ids derivados de archivo, página y posición",
+        "update con ids aleatorios",
+        "query antes de cada add"
+      ],
+      "correcta": 1,
+      "explicacion": "add falla si el id ya existe y con ids aleatorios duplicaría todo. upsert crea o actualiza, y los ids estables hacen que el mismo chunk caiga siempre en el mismo registro."
+    },
+    {
+      "pregunta": "Según el informe de Chroma, con 5 chunks recuperados, ¿cuántos tokens le mandás aproximadamente al modelo con 800/400 frente a 200/0, y qué pasa con la precisión?",
+      "opciones": [
+        "4.000 contra 1.000; la precisión baja de 7,0 % a 1,4 %",
+        "1.000 contra 4.000; la precisión sube",
+        "Los mismos tokens; cambia solo el recall",
+        "4.000 contra 1.000; el recall baja de 88 % a 50 %"
+      ],
+      "correcta": 0,
+      "explicacion": "5 × 800 = 4.000 y 5 × 200 = 1.000. El recall casi no cambia (87,9 % contra 88,1 %) pero la precisión cae de 7,0 % a 1,4 %: cuatro veces más texto con la misma información útil."
+    },
+    {
+      "pregunta": "La mini base vectorial de la lección falla la pregunta sobre el «acumulador». ¿Por qué?",
+      "opciones": [
+        "Porque el chunk de la batería fue borrado",
+        "Porque su embedding son n-gramas de caracteres sin significado: no sabe que acumulador y batería son lo mismo",
+        "Porque el espacio es l2",
+        "Porque n_results era 1"
+      ],
+      "correcta": 1,
+      "explicacion": "El HashingVectorizer solo compara pedazos de letras. Un modelo de embeddings entrenado con pares de paráfrasis acerca sinónimos; uno léxico no. Con k = 2 también falla, así que no es un problema de n_results."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Coderhouse: Curso de AI Engineering (temario)",
+      "url": "https://www.coderhouse.com/ar/cursos/ai-engineering"
+    },
+    {
+      "nombre": "Chroma Docs: referencia de Python, Collection (add, get, update, upsert, delete, query)",
+      "url": "https://docs.trychroma.com/reference/python/collection"
+    },
+    {
+      "nombre": "Chroma Docs: referencia de Python, Client (PersistentClient, get_or_create_collection)",
+      "url": "https://docs.trychroma.com/reference/python/client"
+    },
+    {
+      "nombre": "Chroma Docs: Configure (espacios de distancia y parámetros HNSW)",
+      "url": "https://docs.trychroma.com/docs/collections/configure"
+    },
+    {
+      "nombre": "Chroma Docs: Metadata filtering",
+      "url": "https://docs.trychroma.com/docs/querying-collections/metadata-filtering"
+    },
+    {
+      "nombre": "Hugging Face: sentence-transformers/all-MiniLM-L6-v2 (ficha del modelo)",
+      "url": "https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2"
+    },
+    {
+      "nombre": "Smith y Troynikov, Chroma Technical Report: Evaluating Chunking Strategies for Retrieval (3 de julio de 2024)",
+      "url": "https://www.trychroma.com/research/evaluating-chunking"
+    },
+    {
+      "nombre": "LangChain Docs: integración con Chroma",
+      "url": "https://docs.langchain.com/oss/python/integrations/vectorstores/chroma"
+    }
+  ],
+  "verificado": "2026-12-16"
+}

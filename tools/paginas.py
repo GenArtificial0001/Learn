@@ -20,6 +20,7 @@ PAGINAS = {
     "temario": ("Temario", "El temario completo de Inteligencia Artificial, módulo por módulo, basado en Berkeley, Stanford, MIT, Tokio, Tsinghua y la UTN."),
     "practica": ("Aprendé a usar", "Rutas prácticas para usar Claude, ChatGPT, Gemini, Codex, Antigravity, n8n y APIs de IA, paso a paso."),
     "carreras": ("Carreras de AI Engineer", "Carreras de AI Engineer: módulos, roles, stack y lecciones para trabajar construyendo con IA."),
+    "programa": ("Programa", "Un programa de AI Engineer módulo por módulo: los temas oficiales de cada módulo y la lección que los desarrolla."),
     "leccion": ("Lección", "Una lección de Learn con explicación, diagramas, gráficos, glosario y cuestionario."),
     "novedades": ("Novedades", "Las novedades de IA de los últimos 6 meses, de la más nueva a la más vieja, con su fuente original."),
     "progreso": ("Progreso", "Tu avance en Learn: lecciones estudiadas, cuestionarios y actualizaciones de la web."),

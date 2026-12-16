@@ -10,6 +10,17 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.21.0] - 2026-12-16
+
+### Agregado
+- **Programas módulo por módulo:** en Carreras de AI Engineer, los programas ahora están arriba de todo, en "Estudiá un programa, módulo por módulo". Cada programa tiene su página (`/programa/?id=…`) con sus módulos, los temas oficiales de cada uno y el botón para estudiarlo.
+- **42 lecciones nuevas de módulo (C-0101 a C-0913):** cada una desarrolla en orden los temas y subtemas oficiales del módulo, con ejemplos resueltos, código que corre con su salida, diagramas, errores comunes, costos, un caso real y un ejercicio con solución. Cubren Coderhouse (AI Engineering, AI Agents, AI Automation y la Diplomatura en IA), Digital House, ITBA, Henry y Platzi.
+- Los temas de los módulos de Coderhouse se leyeron clase por clase en su página oficial el 16/12/2026.
+- 44 conceptos nuevos en el diccionario (1.084 en total).
+
+### Cambiado
+- **Regla fija: nunca solo el título.** El validador frena si un módulo aparece solo con su título o si una lección queda corta. Los módulos que todavía no tienen su lección están en una lista que solo se achica.
+
 ## [1.20.0] - 2026-12-15
 
 ### Agregado

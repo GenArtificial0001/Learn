@@ -204,6 +204,59 @@ def validar_carreras():
     return ids
 
 
+# Regla fija de Jorge (15/12/2026): "Nunca más me pongas solo el título". Todo curso, módulo,
+# tema o subtema que se agregue va desarrollado completo y didáctico. Estos mínimos lo controlan.
+MIN_PALABRAS = {"temario": 2600, "programa": 2600, "practica": 1800, "carrera": 1200, "novedad": 500}
+
+
+def _norm(x):
+    import unicodedata
+    return re.sub(r"\s+", " ", unicodedata.normalize("NFKD", x).encode("ascii", "ignore").decode().lower()).strip()
+
+
+def validar_programas(publicadas, lecciones):
+    """Cada módulo de un programa de carreras.json tiene su lección C-PPMM publicada que desarrolla sus temas.
+    Los módulos que todavía no la tienen solo pueden estar en tools/pendientes_programas.txt, una lista
+    que solo se achica: un módulo nuevo nunca entra con el título solo."""
+    c = cargar("carreras.json") or {}
+    ruta = os.path.join(RAIZ, "tools", "pendientes_programas.txt")
+    pend = set()
+    if os.path.exists(ruta):
+        pend = {x.split("#")[0].strip() for x in open(ruta, encoding="utf-8") if x.split("#")[0].strip()}
+    texto = dict(lecciones)
+    usadas = set()
+    for pi, p in enumerate(c.get("programas", []), 1):
+        for mi, m in enumerate(p.get("modulos", []), 1):
+            cid = f"C-{pi:02d}{mi:02d}"
+            donde = f"carreras.json {p.get('id')} módulo {mi} ({cid})"
+            if not m.get("titulo"):
+                errores.append(f"{donde}: falta el título")
+            if not m.get("leccion"):
+                if cid not in pend:
+                    errores.append(f"{donde}: '{m.get('titulo')}' está solo con el título. Escribí su lección {cid} completa (regla: nunca solo el título)")
+                continue
+            if m["leccion"] != cid:
+                errores.append(f"{donde}: su lección tiene que ser {cid}, no {m['leccion']}")
+            usadas.add(m["leccion"])
+            if cid in pend:
+                errores.append(f"{donde}: ya tiene lección; sacalo de tools/pendientes_programas.txt")
+            if m["leccion"] not in publicadas:
+                errores.append(f"{donde}: la lección {m['leccion']} no está publicada")
+                continue
+            if not m.get("temas"):
+                errores.append(f"{donde}: faltan sus temas oficiales")
+                continue
+            L = texto.get(m["leccion"], {})
+            B = L.get("bloques") or [{}]
+            primero = _norm(B[0].get("md", ""))
+            faltan = [t for t in m["temas"] if _norm(t)[:30] not in primero]
+            if faltan:
+                errores.append(f"{donde}: el primer bloque de {cid} no lista estos temas: {faltan[:3]}")
+    for i, _ in lecciones:
+        if i.startswith("C-") and i not in usadas:
+            errores.append(f"{i}: lección de programa que ningún módulo de carreras.json usa")
+
+
 def main():
     temario = cargar("temario.json")
     indice = cargar("lecciones/indice.json")
@@ -226,12 +279,15 @@ def main():
         if l.get("tipo") == "practica":
             if i not in ids_practica:
                 errores.append(f"indice: {i} es práctica pero no está en practica.json")
+        elif l.get("tipo") == "programa":
+            if not re.fullmatch(r"C-\d{4}", i):
+                errores.append(f"indice: {i} es de programa pero su id no es C-PPMM")
         elif l.get("tipo") == "carrera":
             if i not in ids_carrera:
                 errores.append(f"indice: {i} es de la carrera pero no está en carreras.json")
         elif i not in ids_temario:
             errores.append(f"indice: {i} no está en temario.json (las N-xxx van en el módulo MN del Bloque N)")
-        if l.get("tipo") not in ("temario", "novedad", "practica", "carrera"):
+        if l.get("tipo") not in ("temario", "novedad", "practica", "carrera", "programa"):
             errores.append(f"indice: {i} tiene tipo inválido")
         if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", l.get("fecha", "")):
             errores.append(f"indice: {i} tiene fecha inválida")
@@ -244,6 +300,10 @@ def main():
             if not L.get(k):
                 errores.append(f"{i}: falta '{k}'")
         lecciones.append((i, L))
+        palabras = len(re.findall(r"\w+", json.dumps(L.get("bloques", []), ensure_ascii=False)))
+        minimo = MIN_PALABRAS.get(l.get("tipo"), 500)
+        if palabras < minimo:
+            errores.append(f"{i}: {palabras} palabras en sus bloques; una lección {l.get('tipo')} lleva al menos {minimo} (regla: nunca solo el título)")
         for b in L.get("bloques", []):
             validar_bloque(i, b)
         for q in L.get("quiz", []):
@@ -273,6 +333,7 @@ def main():
             errores.append(f"noticia {n.get('id')}: la lección relacionada {n['leccion']} no está publicada")
     validar_archivo_noticias(noticias, urls, nids)
     validar_diccionario(vistos, lecciones)
+    validar_programas(vistos, lecciones)
     prox = progreso.get("proximo", {})
     if prox.get("temario") and prox["temario"] in vistos:
         errores.append(f"progreso: próxima lección {prox['temario']} ya está publicada")

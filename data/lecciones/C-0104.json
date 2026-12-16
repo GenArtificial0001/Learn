@@ -1,0 +1,417 @@
+{
+  "id": "C-0104",
+  "titulo": "Escalabilidad documental: RAG avanzado y Pinecone",
+  "subtitulo": "Módulo 4 de AI Engineering de Coderhouse: Pinecone Serverless, ingesta masiva, metadatos y namespaces, métricas de recuperación, búsqueda híbrida y la pre-entrega 4",
+  "modulo": "Coderhouse · Curso de AI Engineering · Módulo 4",
+  "programa": "coderhouse-ai-engineering",
+  "minutos": 25,
+  "nivel": "intermedio",
+  "objetivos": [
+    "Explicar qué significa que Pinecone sea serverless: almacenamiento de objetos separado del cómputo, caminos de escritura y lectura, y persistencia.",
+    "Crear un índice con la Documents API y cargar documentos en lotes con ids estables, reemplazos limpios y metadatos filtrables.",
+    "Escribir filtros de metadatos con $eq, $in, $gte, $and y $or, y diseñar la multitenencia con un namespace por cliente calculando su costo.",
+    "Calcular a mano recall@k, precisión@k, MRR y nDCG, y elegir cuál informar en un RAG.",
+    "Implementar recuperación híbrida con fusión RRF y reranking, y justificar cada pieza con métricas en la pre-entrega 4."
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla el **Módulo 4** del **Curso de AI Engineering** de **Coderhouse** (Argentina, online y en vivo), titulado «Escalabilidad documental: RAG avanzado y Pinecone». Al desplegar el módulo en la página oficial del curso aparecen cuatro clases, y la lección las desarrolla en ese mismo orden:\n\n1. **Pinecone Serverless: persistencia vectorial en la nube**: qué significa que la base vectorial sea serverless, cómo guarda y lee los datos, y cómo se crea un índice con la Documents API.\n2. **Ingesta masiva y gestión de metadatos avanzados**: cargar cientos de miles de fragmentos en lotes con ids estables, reemplazar documentos, filtrar con operadores de metadatos, separar clientes con namespaces y calcular el costo.\n3. **Métricas y recuperación híbrida**: recall@k, precisión@k, MRR y nDCG para medir la recuperación, y búsqueda híbrida con fusión RRF y reranking para mejorarla.\n4. **Pre-entrega 4: Sistema RAG escalable en la nube con Pinecone**: un proyecto guiado con código base que corre, pasos y criterios de aprobación.\n\nSe apoya en lecciones que ya tenés en Learn: [Embeddings y búsqueda semántica](#/leccion/E-013), [Bases de datos vectoriales](#/leccion/E-014), [El pipeline RAG de punta a punta](#/leccion/E-015), [RAG avanzado: híbrido, reranking y RAG agéntico](#/leccion/E-016) y [Evaluar un sistema RAG](#/leccion/E-017). Acá todo eso se lleva a escala y se baja a Pinecone con código."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 1. Pinecone Serverless: persistencia vectorial en la nube",
+      "md": "Un RAG de demostración (generación aumentada por recuperación: buscar fragmentos relevantes y pasárselos al modelo para que responda con ellos) anda con un PDF y una lista en memoria. Con un millón de fragmentos aparecen problemas que no son del modelo: dónde se guardan los vectores para que no se pierdan, cómo se cargan rápido, cómo se separan los clientes y cuánto cuesta cada consulta.\n\n**Pinecone** es una base de datos vectorial gestionada: no la instalás, la usás por API. **Serverless** quiere decir que no elegís ni dimensionás servidores: creás un índice y pagás por lo que guardás, escribís y leés. La guía de arquitectura de Pinecone explica cómo lo logra:\n\n- **El almacenamiento está separado del cómputo.** Todos los datos viven en un almacenamiento de objetos distribuido, en la misma región de nube que el índice. Los datos de cada namespace se guardan como archivos inmutables llamados *slabs*.\n- **Camino de escritura.** Cada escritura se anota en un registro con un número de secuencia y en ese momento ya es durable; después se procesa en segundo plano. Un constructor de índices la junta primero en una tabla en memoria (*memtable*) y periódicamente la vuelca en slabs. Los slabs chicos llevan un indexado liviano y se van fusionando en slabs más grandes con un indexado más pesado, que rinde mejor a escala.\n- **Camino de lectura.** Un enrutador de consultas ubica los slabs que hacen falta y reparte la consulta entre ejecutores, que aplican los filtros de metadatos y devuelven candidatos; el enrutador los junta y saca duplicados. También mira la memtable, así que **lo que acabás de escribir ya se puede buscar**. Los slabs suelen estar en caché en memoria o en SSD local.\n- **Lecturas y escrituras escalan por separado**, según la demanda de cada una.\n\nLa jerarquía es organización, proyecto, índice y namespace; cada clave de API pertenece a un proyecto. **Persistencia** acá significa que los vectores sobreviven a tu programa: los cargás una vez y los consulta cualquier servicio con permiso.\n\n**Cómo se trabaja hoy: la Documents API.** Guarda en un índice, definido por un **esquema**, el texto, los vectores y los metadatos. En el esquema declarás un campo de texto con **full_text_search** (búsqueda por palabras con ranking BM25), un campo con **embed** (Pinecone lo convierte en vector con un modelo propio; el modelo por defecto es llama-text-embed-v2, de 1024 dimensiones) o campos **dense_vector** si calculás los embeddings vos; todo campo no declarado queda como **metadato** para filtrar. Un mismo campo puede tener las dos búsquedas, y eso habilita el RAG híbrido sin mantener dos bases. Ojo con los tutoriales viejos: los índices creados con create_index y dimension usan la Vectors API, y los de create_index_for_model la Records API, que la documentación marca como legadas. El código nuevo conviene escribirlo contra la Documents API, que pide el paquete pinecone 10.1.0 o superior.\n\n**Cuándo NO hace falta.** Anthropic sugiere que si tu base de conocimiento tiene menos de 200.000 tokens (unas 500 páginas) la pongas entera en el prompt, sin RAG, con caché de prompts."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Un RAG a escala: dos caminos, ingesta y consulta",
+      "mermaid": "flowchart LR\n  A[\"Documentos nuevos o cambiados\"] --> B[\"Partir en fragmentos con id estable\"]\n  B --> C[\"Agregar metadatos y contexto\"]\n  C --> D[\"batch_upsert por lotes al namespace del cliente\"]\n  D --> E[(\"Índice de Pinecone\")]\n  Q[\"Pregunta del usuario\"] --> R[\"Búsqueda semántica con filtro\"]\n  Q --> S[\"Búsqueda por palabras BM25\"]\n  E --> R\n  E --> S\n  R --> F[\"Fusión RRF\"]\n  S --> F\n  F --> G[\"Reranker: de 50 a 8\"]\n  G --> H[\"LLM responde citando fragmentos\"]",
+      "pie": "Arriba la ingesta, que corre cuando cambian los documentos; abajo la consulta, que corre en cada pregunta. Las dos comparten el índice y el esquema."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Crear el índice y cargar documentos a escala",
+      "lenguaje": "python",
+      "codigo": "import os\nimport time\n\nfrom pinecone import Pinecone, SchemaBuilder\n\npc = Pinecone(api_key=os.environ[\"PINECONE_API_KEY\"])   # la clave, siempre por variable de entorno\n\n# 1. Esquema: un campo de texto con búsqueda por palabras (BM25) y embedding integrado.\n#    El ejemplo oficial usa \"en\"; antes de cambiar el idioma, revisá cuáles acepta la documentación.\nschema = (\n    SchemaBuilder()\n    .add_string_field(\"chunk_text\", full_text_search={\"language\": \"en\"}, embed={})\n    .build()\n)\nif not pc.indexes.exists(name=\"manuales\"):\n    pc.indexes.create(name=\"manuales\", schema=schema)\nwhile not pc.indexes.describe(name=\"manuales\").status.ready:\n    time.sleep(2)\nindex = pc.index(name=\"manuales\")\n\n# 2. Ingesta masiva: un namespace por cliente e ids estables \"documento#fragmento\".\n#    Los campos no declarados (modelo, anio) quedan como metadatos para filtrar.\ndocumentos = [\n    {\"_id\": \"manual-ranger#0001\", \"chunk_text\": \"Código P0420: eficiencia del catalizador por debajo del umbral.\",\n     \"modelo\": \"ranger\", \"anio\": 2026},\n    {\"_id\": \"manual-ranger#0002\", \"chunk_text\": \"Cambio de aceite cada 10000 km o una vez por año.\",\n     \"modelo\": \"ranger\", \"anio\": 2026},\n    # ... cientos de miles más, generados por tu pipeline de chunking\n]\nresultado = index.documents.batch_upsert(\n    namespace=\"concesionaria-norte\",\n    documents=documentos,\n    batch_size=96,          # con embedding integrado el máximo es 96 documentos por pedido\n    max_concurrency=10,     # pedidos en paralelo\n)\n",
+      "pie": "Código según la guía de inicio y la guía de upsert de Pinecone, y contrastado con la firma de los métodos del paquete pinecone 11.0.0 (diciembre de 2026). No se ejecuta en la web porque necesita una cuenta y la variable PINECONE_API_KEY. batch_upsert divide la lista, manda los lotes en paralelo y, si el servidor rechaza un lote por grande, lo parte a la mitad."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 2. Ingesta masiva: ids estables, reemplazos y lotes",
+      "md": "Tres decisiones de diseño separan una ingesta que escala de una que se vuelve inmanejable:\n\n1. **Ids estables y con sentido.** Si el id es documento#número_de_fragmento, volver a cargar el mismo documento **pisa** los fragmentos en lugar de duplicarlos: el upsert (insertar o actualizar) es idempotente, o sea que hacerlo dos veces deja el mismo resultado que hacerlo una. Con ids aleatorios, cada reintento agrega copias.\n2. **Reemplazo completo de un documento.** Si la versión nueva tiene menos fragmentos que la vieja, los sobrantes quedan vivos. Pinecone tiene una guía para buscar, borrar y reemplazar los fragmentos de un documento fuente; el patrón seguro es borrar los del documento y recién después subir los nuevos, guardando el documento de origen como metadato.\n3. **Lotes en paralelo.** Cada upsert espera su respuesta, así que la documentación recomienda mandar varios a la vez. En Python, batch_upsert lo hace por vos con batch_size y max_concurrency.\n\nPara el **chunking** (partir documentos en fragmentos) valen las reglas de [El pipeline RAG de punta a punta](#/leccion/E-015): fragmentos de unos cientos de tokens, cortes en límites naturales del texto y algo de solapamiento. A escala sumá una más: guardá en metadatos la fuente, la versión y la fecha, porque te van a hacer falta para filtrar, para citar y para borrar."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Límites de la ingesta que conviene saber de memoria",
+      "columnas": [
+        "Límite",
+        "Valor",
+        "Qué implica"
+      ],
+      "filas": [
+        [
+          "Documentos por pedido de upsert",
+          "1000, o 96 si el esquema usa embed",
+          "con embedding integrado, lotes de 96"
+        ],
+        [
+          "Tamaño de un pedido",
+          "2 MB",
+          "fragmentos muy largos obligan a lotes más chicos"
+        ],
+        [
+          "Tamaño de un documento",
+          "2 MB",
+          "partir antes de subir"
+        ],
+        [
+          "Metadatos filtrables por documento",
+          "40 KB",
+          "guardá ids y etiquetas, no el documento entero"
+        ],
+        [
+          "Largo del id",
+          "512 caracteres",
+          "ids tipo documento#fragmento entran de sobra"
+        ],
+        [
+          "Valores en un filtro $in o $nin",
+          "10.000",
+          "no filtres por listas enormes de usuarios"
+        ],
+        [
+          "Corpus enorme ya en la nube",
+          "importación masiva desde S3, Cloud Storage o Blob Storage",
+          "sin pasar por upsert"
+        ]
+      ],
+      "pie": "Valores de las guías Upsert data, Design for multitenancy e Import data de Pinecone, consultadas el 15 de diciembre de 2026."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Metadatos avanzados: operadores, diseño y namespaces",
+      "md": "Los **metadatos** son los campos que acompañan a cada fragmento y sirven para filtrar antes de rankear: fuente, versión, tipo de documento, modelo de auto, año. La guía de filtrado de Pinecone define estos operadores:\n\n- **$eq** y **$ne**: igual y distinto, para números, textos y booleanos.\n- **$gt, $gte, $lt, $lte**: mayor, mayor o igual, menor, menor o igual; **solo para números**. Por eso una fecha conviene guardarla como número (por ejemplo 20261201), no como texto.\n- **$in** y **$nin**: está o no está en una lista de hasta 10.000 valores, de textos o números.\n- **$exists**: el campo existe.\n- **$and, $or, $not**: combinan o niegan condiciones.\n- En los índices de documentos hay además filtros de texto: **$match_phrase, $match_all, $match_any**.\n\nUn filtro compuesto se escribe así: `{\"$and\": [{\"tipo\": {\"$eq\": \"falla\"}}, {\"anio\": {\"$gte\": 2025}}]}`. Tres reglas que la guía remarca: un operador de comparación no puede ir suelto en el nivel de arriba, siempre va dentro de un campo; el valor de un filtro no puede ser una lista pelada (para eso está $in); y si el metadato es una lista, el filtro acepta el fragmento cuando **cualquiera** de sus valores cumple, mientras que $ne y $nin lo excluyen si cualquiera coincide. Un filtro inválido devuelve error 400.\n\n**Diseño.** Guardá en metadatos etiquetas cortas (40 KB por documento como máximo), no el texto entero. Para borrar los fragmentos de un documento, la guía indica buscar o traer los ids que coinciden y borrar por id, y eso es mucho más fácil si los ids siguen el patrón documento#fragmento.\n\n**Namespaces: un cajón por cliente.** Un **namespace** es una partición del índice: cada consulta y cada escritura van a un namespace concreto. Es la herramienta principal para la **multitenencia** (*multitenancy*), atender a muchos clientes con el mismo sistema sin mezclar sus datos. La guía de diseño compara dos caminos: un namespace por cliente, que llama el más eficiente y que impide que un error de código busque en datos ajenos, o un namespace compartido con filtro por metadatos, donde el aislamiento depende de que **cada** consulta lleve el filtro correcto. El filtro compartido sirve para pocos identificadores de grupo (organización, proyecto), no para miles de ids de usuario. Y la diferencia es de plata: una búsqueda se cobra por el **tamaño del namespace**, no por lo que deja pasar el filtro. El ejemplo de la guía: 100 clientes de 1 GB cuestan 1 unidad de lectura por búsqueda con un namespace cada uno, y 100 unidades si están juntos y se filtra."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "Tamaño del índice y costo de lectura",
+      "tex": "\\begin{aligned} S &= N\\,\\left(b_{id} + b_{meta} + b_{texto} + 4d\\right) \\\\ RU_{consulta} &= \\max\\left(0{,}25,\\; GB_{namespace}\\right) \\end{aligned}",
+      "pie": "En palabras: el tamaño S de un índice de documentos es la cantidad de documentos N por lo que pesa cada uno, que es su id, sus metadatos, su texto y 4 bytes por cada una de las d dimensiones del vector denso (si usás vectores dispersos se suman 8 bytes por valor no nulo). Una consulta cuesta una unidad de lectura (RU) por cada GB del namespace donde busca, con un mínimo de 0,25. Fórmulas de la guía Understand Pinecone cost; el precio de cada unidad está en la página de precios y cambia según el plan."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: cuánto pesa y cuánto lee un corpus de manuales",
+      "md": "Supongamos 2.000.000 de fragmentos de manuales técnicos, de unos 500 tokens cada uno. Los tamaños de id, metadatos y texto son supuestos razonables; el resto sale de las fórmulas.",
+      "pasos": [
+        "Bytes de un fragmento: id 20 + metadatos 300 + texto 2.000 (unos 4 caracteres por token) + vector 1024 × 4 = 4.096. Total: 6.416 bytes.",
+        "Tamaño del índice: 2.000.000 × 6.416 = 12.832.000.000 bytes, o sea 12,83 GB.",
+        "Todos los clientes en un solo namespace: cada consulta lee 12,83 GB, entonces cuesta 12,83 RU aunque filtres por cliente.",
+        "Diez clientes del mismo tamaño, un namespace cada uno: 1,28 GB por namespace, 1,28 RU por consulta. Diez veces menos.",
+        "Cien clientes: 0,13 GB por namespace, pero se aplica el mínimo y cada consulta cuesta 0,25 RU.",
+        "Embeddings de la carga inicial: 2.000.000 × 500 = 1.000 millones de tokens. Con la tarifa de ejemplo de la documentación, 0,08 dólares por millón, son 80 dólares una sola vez; la tarifa real depende del plan y del modelo.",
+        "Conclusión: el namespace por cliente baja el costo de cada consulta y además aísla los datos; el costo de embeber se paga al cargar y se repite solo en lo que cambia."
+      ]
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "La misma cuenta en Python",
+      "lenguaje": "python",
+      "codigo": "# Tamaño de un índice de documentos y unidades de lectura (RU) por consulta,\n# con las fórmulas de la guía de costos de Pinecone\nN_CHUNKS = 2_000_000        # fragmentos de todo el corpus\nB_ID, B_META = 20, 300      # bytes del id y de los metadatos (supuestos)\nB_TEXTO = 2_000             # bytes de texto por fragmento (unos 500 tokens, supuesto)\nDIM = 1024                  # dimensiones del embedding denso (llama-text-embed-v2)\n\nbytes_por_doc = B_ID + B_META + B_TEXTO + DIM * 4\ngb_total = N_CHUNKS * bytes_por_doc / 1e9\nprint(f\"bytes por fragmento: {bytes_por_doc}\")\nprint(f\"índice completo: {gb_total:.2f} GB\")\n\ndef ru_consulta(gb_namespace):\n    return max(0.25, gb_namespace)              # 1 RU por GB, mínimo 0,25\n\nfor clientes in (1, 10, 100):\n    gb_ns = gb_total / clientes                 # un namespace por cliente, mismo tamaño\n    print(f\"{clientes:>3} namespace(s): {gb_ns:6.2f} GB c/u -> {ru_consulta(gb_ns):5.2f} RU por consulta\")\n\ntokens = N_CHUNKS * 500\nprint(f\"tokens a embeber una vez: {tokens / 1e6:,.0f} millones \"\n      f\"-> USD {tokens / 1e6 * 0.08:,.2f} a la tarifa de ejemplo de 0,08 por millón\")\n",
+      "salida": "bytes por fragmento: 6416\níndice completo: 12.83 GB\n  1 namespace(s):  12.83 GB c/u -> 12.83 RU por consulta\n 10 namespace(s):   1.28 GB c/u ->  1.28 RU por consulta\n100 namespace(s):   0.13 GB c/u ->  0.25 RU por consulta\ntokens a embeber una vez: 1,000 millones -> USD 80.00 a la tarifa de ejemplo de 0,08 por millón",
+      "pie": "Corre con la biblioteca estándar. Cambiá N_CHUNKS, DIM o la cantidad de clientes y mirá cómo se mueven el tamaño y las RU. Los supuestos de bytes por texto y metadatos son tuyos; las fórmulas son las de Pinecone."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 3. Métricas de recuperación: cómo saber si encontraste lo correcto",
+      "md": "Antes de mejorar la recuperación hay que poder **medirla**. Se arma un conjunto de prueba: preguntas reales, cada una con el id del fragmento (o los fragmentos) que la responde, anotado a mano. Después se corre el buscador y se compara su lista con lo anotado. Las cuatro métricas clásicas, tal como las define el artículo de evaluación de Pinecone:\n\n- **Recall@k** (exhaustividad en k): de los fragmentos relevantes, qué proporción aparece entre los k primeros. Es la más fácil de interpretar y la que más importa en RAG, porque lo que no se recupera el modelo no lo ve. No mira el orden, y con k grande cualquiera saca 1, así que nunca se informa sola.\n- **Precisión@k**: de los k resultados, qué proporción es relevante. El denominador es siempre k. Importa porque cada fragmento irrelevante que le pasás al LLM son tokens pagados y ruido.\n- **MRR** (rango recíproco medio, *mean reciprocal rank*): para cada pregunta se toma 1 dividido la posición del **primer** resultado relevante, y se promedia. Premia que lo correcto esté arriba; ignora los demás relevantes.\n- **nDCG@k** (ganancia acumulada descontada normalizada): suma la relevancia de cada resultado dividida por el logaritmo en base 2 de su posición más uno, y la normaliza por el mejor orden posible. Mira el orden y admite relevancias graduadas (muy relevante, algo relevante), pero pide anotar más.\n\nEn la práctica, un equipo de RAG mira **recall@k con el k que realmente le pasa al LLM** (si mandás 8 fragmentos, recall@8) y MRR o nDCG para ver si el reranker ordena bien. Para armar el conjunto de prueba y evaluar también la respuesta final, seguí [Evaluar un sistema RAG](#/leccion/E-017)."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "Las cuatro métricas de recuperación",
+      "tex": "\\begin{aligned} \\text{Recall@}k &= \\frac{|\\text{relevantes} \\cap \\text{top}_k|}{|\\text{relevantes}|} \\qquad \\text{Precisión@}k = \\frac{|\\text{relevantes} \\cap \\text{top}_k|}{k} \\\\ \\text{MRR} &= \\frac{1}{Q}\\sum_{q=1}^{Q} \\frac{1}{\\text{rango}_q} \\qquad \\text{nDCG@}k = \\frac{\\text{DCG@}k}{\\text{IDCG@}k}, \\quad \\text{DCG@}k = \\sum_{i=1}^{k} \\frac{rel_i}{\\log_2(1+i)} \\end{aligned}",
+      "pie": "En palabras: recall es cuántos de los relevantes encontraste dentro de los k primeros, sobre el total de relevantes; precisión es cuántos de los k son relevantes, sobre k; MRR promedia, sobre las Q preguntas, uno dividido la posición del primer relevante; nDCG suma la relevancia de cada posición i descontada por el logaritmo de i más uno y la divide por la misma suma en el orden ideal (IDCG). Definiciones del artículo Evaluation Measures in Information Retrieval de Pinecone. Convención de esta lección: si el relevante no aparece en los k primeros, esa pregunta aporta 0 al MRR."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Ejemplo resuelto a mano: tres preguntas, k = 5, un fragmento correcto cada una",
+      "columnas": [
+        "Pregunta",
+        "Posición del correcto",
+        "Recall@5",
+        "Precisión@5",
+        "1 / rango",
+        "nDCG@5"
+      ],
+      "filas": [
+        [
+          "P1: qué es el código P0420",
+          "1",
+          "1",
+          "1/5 = 0,20",
+          "1/1 = 1",
+          "1 / log2(2) = 1"
+        ],
+        [
+          "P2: cada cuánto cambio el aceite",
+          "3",
+          "1",
+          "1/5 = 0,20",
+          "1/3 = 0,333",
+          "(1 / log2(4)) / 1 = 0,5"
+        ],
+        [
+          "P3: qué cubre la garantía",
+          "9 (fuera del top 5)",
+          "0",
+          "0/5 = 0",
+          "0",
+          "0"
+        ],
+        [
+          "Promedio de las tres",
+          "",
+          "2/3 = 0,667",
+          "0,40/3 = 0,133",
+          "1,333/3 = 0,444",
+          "1,5/3 = 0,5"
+        ]
+      ],
+      "pie": "Con un solo relevante por pregunta, el orden ideal lo pone primero, así que IDCG@5 = 1 / log2(2) = 1 y nDCG es directamente 1 / log2(1 + posición). Leé la tabla así: el buscador encuentra dos de cada tres respuestas en el top 5 (recall 0,667), pero en promedio el primer correcto no está arriba de todo (MRR 0,444). Si después de sumar reranking P2 sube a la posición 1, el MRR pasa a (1 + 1 + 0)/3 = 0,667 y el recall no cambia: el reranker mejora el orden, no lo que se encuentra."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Recuperación híbrida: dos buscadores, fusión RRF y reranking",
+      "md": "Con millones de fragmentos, la búsqueda vectorial sola falla de una forma típica: trae textos **parecidos** pero no el exacto. Si el técnico pregunta por el código P0420, el embedding encuentra fichas de catalizadores en general, y la ficha del P0420 puede quedar quinta. Por eso el RAG avanzado combina tres piezas (las ves en detalle en [RAG avanzado](#/leccion/E-016)):\n\n- **Búsqueda híbrida.** Correr una búsqueda semántica y una por palabras (BM25) y juntar los resultados. En la Documents API las dos se hacen sobre el mismo campo, con score_by de tipo embed y de tipo text. La guía de búsqueda híbrida de Pinecone propone hacer búsquedas separadas y fusionarlas en tu código con **RRF**; la consulta combinada densa más dispersa de las API legadas no pasa a la Documents API.\n- **Fusión por rango recíproco (RRF).** Cada documento suma 1 / (60 + su posición) en cada lista donde aparece. Se fusiona por posición porque los puntajes de BM25 y de coseno están en escalas distintas.\n- **Reranking.** Un modelo que lee la pregunta y cada candidato **juntos** y les pone un puntaje de 0 a 1, más preciso que la similitud de vectores pero más caro. Se usa sobre pocos candidatos: traés 50 o 150, el reranker deja los mejores 8 o 20. Pinecone ofrece rerankers alojados como bge-reranker-v2-m3 y cohere-rerank-4-fast, por la operación inference.rerank."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Consulta híbrida con RRF y reranking en Pinecone",
+      "lenguaje": "python",
+      "codigo": "import os\n\nfrom pinecone import Pinecone\n\npc = Pinecone(api_key=os.environ[\"PINECONE_API_KEY\"])\nindex = pc.index(name=\"manuales\")   # el índice que creaste y cargaste en el paso anterior\n\n# 3. Recuperación híbrida: dos búsquedas sobre el mismo campo y fusión RRF en tu código\nconsulta = \"qué indica el código P0420\"\nsemantica = index.documents.search(\n    namespace=\"concesionaria-norte\",\n    top_k=50,\n    score_by=[{\"type\": \"embed\", \"fields\": [\"chunk_text\"], \"query\": consulta}],\n    filter={\"modelo\": {\"$eq\": \"ranger\"}},\n    include_fields=[\"chunk_text\"],\n)\nlexica = index.documents.search(\n    namespace=\"concesionaria-norte\",\n    top_k=50,\n    score_by=[{\"type\": \"text\", \"fields\": [\"chunk_text\"], \"query\": \"P0420\"}],\n    include_fields=[\"chunk_text\"],\n)\n\ndef rrf(*resultados, k=60):\n    puntaje, texto = {}, {}\n    for r in resultados:\n        for posicion, m in enumerate(r.matches, start=1):\n            puntaje[m.id] = puntaje.get(m.id, 0.0) + 1 / (k + posicion)\n            texto[m.id] = m.chunk_text\n    orden = sorted(puntaje, key=puntaje.get, reverse=True)\n    return [{\"id\": i, \"chunk_text\": texto[i]} for i in orden]\n\ncandidatos = rrf(semantica, lexica)[:50]\n\n# 4. Reranking con un modelo alojado en Pinecone: de 50 candidatos quedan 8\nordenados = pc.inference.rerank(\n    model=\"bge-reranker-v2-m3\",\n    query=consulta,\n    documents=candidatos,\n    rank_fields=[\"chunk_text\"],\n    top_n=8,\n    return_documents=True,\n    parameters={\"truncate\": \"END\"},   # corta en 1024 tokens consulta más documento\n)\ncontexto = [fila.document[\"chunk_text\"] for fila in ordenados.data]\n",
+      "pie": "Continúa el código anterior: reabre el cliente y el índice con las mismas llamadas del paso 1 y 2. Búsquedas según la guía de inicio de la Documents API; rerank según la guía Rerank results y la firma de inference.rerank del paquete pinecone 11.0.0. Con truncate END, el modelo bge-reranker-v2-m3 corta la entrada en 1024 tokens en lugar de dar error. No se ejecuta en la web."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Código base de la pre-entrega: namespaces, filtros, híbrido y métricas",
+      "lenguaje": "python",
+      "codigo": "# Código base de la pre-entrega: namespaces, metadatos, búsqueda híbrida con RRF y métricas\nfrom sklearn.feature_extraction.text import TfidfVectorizer\nfrom sklearn.decomposition import TruncatedSVD\nfrom sklearn.metrics.pairwise import cosine_similarity\n\nDOCS = {  # namespace -> {id: (texto, metadatos)}\n    \"taller-norte\": {\n        \"man#1\": (\"Cambio de aceite cada 10000 km o una vez por año\", {\"tipo\": \"service\", \"anio\": 2026}),\n        \"man#2\": (\"Código de falla P0420: catalizador con eficiencia baja\", {\"tipo\": \"falla\", \"anio\": 2026}),\n        \"man#3\": (\"La garantía cubre la caja automática por cinco años\", {\"tipo\": \"garantia\", \"anio\": 2025}),\n        \"man#4\": (\"Presión de neumáticos recomendada: 32 psi en frío\", {\"tipo\": \"service\", \"anio\": 2026}),\n        \"man#5\": (\"Si se enciende la luz del motor, revisar el catalizador\", {\"tipo\": \"falla\", \"anio\": 2026}),\n        \"man#6\": (\"El service de 20000 km incluye filtros y frenos\", {\"tipo\": \"service\", \"anio\": 2024}),\n    },\n    \"taller-sur\": {\n        \"man#1\": (\"Horario de atención: lunes a viernes de 8 a 17\", {\"tipo\": \"info\", \"anio\": 2026}),\n        \"man#2\": (\"Código P0420 en motores diésel: revisar sensores\", {\"tipo\": \"falla\", \"anio\": 2026}),\n    },\n}\n\ndef pasa_filtro(meta, filtro):\n    \"\"\"Mini versión de $eq y $gte, con $and implícito entre campos.\"\"\"\n    for campo, cond in filtro.items():\n        for op, valor in cond.items():\n            if op == \"$eq\" and meta.get(campo) != valor: return False\n            if op == \"$gte\" and not meta.get(campo, -1) >= valor: return False\n    return True\n\ndef buscar(namespace, consulta, k=3, filtro=None):\n    ns = {i: t for i, (t, m) in DOCS[namespace].items() if pasa_filtro(m, filtro or {})}\n    ids, textos = list(ns), list(ns.values())          # solo ese namespace, ya filtrado\n    tfidf = TfidfVectorizer().fit(textos + [consulta])\n    X, q = tfidf.transform(textos), tfidf.transform([consulta])\n    lexico = cosine_similarity(q, X)[0]                # coincidencia de palabras\n    svd = TruncatedSVD(n_components=min(3, len(ids) - 1), random_state=0).fit(X)\n    denso = cosine_similarity(svd.transform(q), svd.transform(X))[0]   # denso de juguete (LSA)\n    rank_lex = [ids[j] for j in lexico.argsort()[::-1]][:k]\n    rank_den = [ids[j] for j in denso.argsort()[::-1]][:k]\n    fusion = {}\n    for ranking in (rank_lex, rank_den):\n        for pos, doc in enumerate(ranking, start=1):\n            fusion[doc] = fusion.get(doc, 0) + 1 / (60 + pos)    # RRF con k = 60\n    rank_rrf = sorted(fusion, key=lambda d: -fusion[d])[:k]\n    return {\"léxico\": rank_lex, \"denso\": rank_den, \"híbrido RRF\": rank_rrf}\n\nPRUEBA = [  # pregunta -> id del fragmento correcto (anotado a mano)\n    (\"motor con eficiencia baja\", \"man#2\"),\n    (\"aceite y filtros\", \"man#1\"),\n    (\"años de cobertura\", \"man#3\"),\n    (\"psi\", \"man#4\"),\n    (\"qué hago si se enciende el testigo\", \"man#5\"),\n]\n\ndef metricas(k=3):\n    tabla = {}\n    for pregunta, correcto in PRUEBA:\n        for metodo, ranking in buscar(\"taller-norte\", pregunta, k).items():\n            acierto, rr = tabla.setdefault(metodo, [0, 0.0])\n            pos = ranking.index(correcto) + 1 if correcto in ranking else None\n            tabla[metodo] = [acierto + (pos is not None), rr + (1 / pos if pos else 0)]\n    for metodo, (acierto, rr) in tabla.items():\n        print(f\"{metodo:12s} recall@{k} = {acierto / len(PRUEBA):.2f}   MRR@{k} = {rr / len(PRUEBA):.3f}\")\n\nprint(buscar(\"taller-norte\", \"años de cobertura\"))\nprint(\"con filtro tipo=falla:\", buscar(\"taller-norte\", \"revisar\", k=2, filtro={\"tipo\": {\"$eq\": \"falla\"}})[\"híbrido RRF\"])\nprint(\"con filtro anio>=2026:\", buscar(\"taller-norte\", \"service km\", k=2, filtro={\"anio\": {\"$gte\": 2026}})[\"híbrido RRF\"])\nmetricas(k=1)\nmetricas(k=3)\n",
+      "salida": "{'léxico': ['man#3', 'man#6', 'man#2'], 'denso': ['man#6', 'man#1', 'man#5'], 'híbrido RRF': ['man#6', 'man#3', 'man#1']}\ncon filtro tipo=falla: ['man#5', 'man#2']\ncon filtro anio>=2026: ['man#1', 'man#5']\nléxico       recall@1 = 0.80   MRR@1 = 0.800\ndenso        recall@1 = 0.80   MRR@1 = 0.800\nhíbrido RRF  recall@1 = 0.80   MRR@1 = 0.800\nléxico       recall@3 = 1.00   MRR@3 = 0.900\ndenso        recall@3 = 0.80   MRR@3 = 0.800\nhíbrido RRF  recall@3 = 1.00   MRR@3 = 0.800",
+      "pie": "Corre con scikit-learn. El «denso» es de juguete: LSA, una reducción de la matriz TF-IDF a pocas dimensiones, no un modelo de embeddings real, y el filtro imita solo $eq y $gte. Fijate tres cosas en la salida. Solo se miran los documentos del namespace taller-norte, nunca los del otro cliente. Para «años de cobertura» el léxico acierta primero, el denso no lo encuentra y el híbrido lo deja segundo. Y en las métricas el híbrido iguala al léxico en recall@3 pero tiene peor MRR@3: con cinco preguntas la fusión no siempre gana, y por eso se mide antes de decidir. Es la base que vas a reemplazar por Pinecone en la pre-entrega."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Fallas de recuperación en el top 20 según la técnica (Anthropic, 2024)",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "Embeddings solos",
+            "Embeddings contextuales",
+            "Contextuales + BM25 contextual",
+            "Lo anterior + reranking"
+          ],
+          "datasets": [
+            {
+              "label": "Fallas de recuperación en el top 20 (%)",
+              "data": [
+                5.7,
+                3.7,
+                2.9,
+                1.9
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "beginAtZero": true
+            }
+          }
+        }
+      },
+      "pie": "Datos publicados por Anthropic el 19 de septiembre de 2024 en Introducing Contextual Retrieval: tasa de fallas (1 menos el recall@20) promediada entre dominios, con embeddings de Gemini. Las reducciones frente a la línea base son 35 %, 49 % y 67 %."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Un caso publicado, errores comunes, costos y límites",
+      "md": "**El caso de referencia: contextual retrieval de Anthropic.** Un fragmento como «los ingresos crecieron 3 %» no dice de qué empresa ni de qué trimestre. Antes de indexar, un LLM escribe para cada fragmento un contexto breve (unos 50 a 100 tokens) que se pega adelante, y recién ahí se calculan el embedding y el índice BM25. Resultado medido: las fallas de recuperación en el top 20 (1 menos el recall@20) bajaron de 5,7 % a 3,7 % con embeddings contextuales, a 2,9 % sumando BM25 contextual y a 1,9 % agregando reranking. Traían 150 candidatos, rerankeaban y pasaban 20 al modelo, porque 20 funcionó mejor que 5 o 10. El costo estimado fue de alrededor de 1,02 dólares por millón de tokens de documentos, una sola vez, gracias al caché de prompts. La lección de método es la del tema 3: cada pieza se justificó con una métrica.\n\n**Errores que se repiten:**\n\n- Un solo namespace para todos los clientes con un filtro que «nunca se olvida». Se olvida.\n- Ids aleatorios: cada reingesta duplica fragmentos y el top 10 se llena de copias.\n- No borrar los fragmentos de la versión vieja de un documento.\n- Guardar fechas como texto y querer filtrar con $gte, que solo compara números.\n- Cambiar el modelo de embeddings sin reindexar todo: vectores de dos modelos no se comparan.\n- Informar solo recall@50 cuando al LLM le pasás 8 fragmentos.\n- Sumar reranking, HyDE y contexto sin medir: cada técnica cuesta y no siempre suma.\n\n**Dónde está el costo.** Al cargar: tokens de embeddings, unidades de escritura (1 por KB del pedido, mínimo 5 por pedido) y, si usás contextual retrieval, una llamada al LLM por fragmento. Al consultar: unidades de lectura según el tamaño del namespace, el reranker por cada consulta y los tokens de contexto que le pasás al LLM, que suelen ser el gasto mayor. Y el almacenamiento, por GB al mes.\n\n**Límites.** El RAG responde bien preguntas cuya respuesta está en pocos fragmentos. Para preguntas globales («¿qué temas se repiten en todos los reclamos del año?») hace falta otro enfoque, como GraphRAG o resúmenes previos."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Pre-entrega 4: Sistema RAG escalable en la nube con Pinecone",
+      "md": "Coderhouse publica el título de la pre-entrega; este enunciado es una propuesta que cubre lo que ese título pide. **Qué se pide:** el núcleo de recuperación de un asistente para tres concesionarias que comparten sistema, persistido en Pinecone Serverless, con ingesta masiva idempotente, metadatos filtrables, un namespace por cliente, búsqueda híbrida y un informe de métricas que justifique cada pieza. Arrancá del código base de esta lección y reemplazá cada parte de juguete por su par en Pinecone. Organizá el repositorio en tres scripts: ingesta.py, buscar.py y evaluar.py, con la clave en la variable de entorno PINECONE_API_KEY.",
+      "pasos": [
+        "Corpus: juntá al menos 300 fragmentos repartidos en 3 clientes (manuales, preguntas frecuentes, fichas de fallas). Si no tenés datos propios, generá textos de prueba sin datos personales.",
+        "Esquema e índice: creá un índice de la Documents API con un campo de texto que tenga full_text_search y embed, como en el código del tema 1.",
+        "Ingesta: ids documento#fragmento, metadatos fuente, version (número), tipo y anio (número). Cargá cada cliente en su namespace con batch_upsert, batch_size 96 y algo de concurrencia, y registrá cuánto tardó.",
+        "Reemplazo: reescribí un documento con menos fragmentos; borrá por id los del documento viejo y subí los nuevos. Verificá con una búsqueda que no quedó ningún huérfano.",
+        "Filtros: implementá en buscar.py un parámetro de filtro y probá al menos un $and con $eq y $gte.",
+        "Conjunto de prueba: escribí 40 preguntas con el id correcto anotado; al menos 10 con códigos o nombres exactos.",
+        "Evaluación: en evaluar.py medí recall@8 y MRR con semántica sola, híbrida con RRF y híbrida con reranking de 50 a 8, más la latencia media de cada variante.",
+        "Aislamiento: corré 10 preguntas de un cliente contra los otros dos namespaces y contá cuántos resultados vienen de datos del cliente que pregunta."
+      ],
+      "listo": "Está aprobado si: el índice persiste (cerrás el programa, lo volvés a abrir y la búsqueda devuelve lo mismo); correr ingesta.py dos veces deja la misma cantidad de registros; el reemplazo no deja fragmentos huérfanos; el filtro compuesto devuelve solo fragmentos que cumplen las dos condiciones; la prueba de aislamiento da cero cruces; y entregás una tabla con recall@8, MRR y latencia de las tres variantes sobre las mismas 40 preguntas, con dos frases que digan qué variante elegís y por qué, incluida una estimación de unidades de lectura por consulta con la fórmula del tema 2."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Escalar un RAG no es cambiar de modelo: es **ingeniería de datos y de recuperación**. Ids estables y lotes en paralelo para la ingesta, **un namespace por cliente** para aislar y abaratar, búsqueda **híbrida con RRF** para no perder lo exacto, **reranking** para ordenar pocos candidatos con precisión, y una **medición de recall** que justifique cada pieza. Pinecone te da el índice, el embedding y el reranker por API; las decisiones de diseño siguen siendo tuyas, y son el trabajo diario de un AI Engineer."
+    }
+  ],
+  "resumen": [
+    "**Pinecone Serverless** separa el almacenamiento (objetos inmutables llamados slabs) del cómputo; una escritura es durable apenas se registra y se puede buscar enseguida.",
+    "La **Documents API** guarda texto, vectores y metadatos con un **esquema**; un campo puede tener búsqueda BM25 y embedding integrado a la vez.",
+    "La ingesta masiva usa **ids estables**, lotes en paralelo con **batch_upsert** (96 documentos por pedido con embedding integrado) y metadatos filtrables con operadores como **$eq, $in, $gte y $and**.",
+    "Un **namespace por cliente** aísla los datos y abarata cada búsqueda, porque una consulta cuesta **1 RU por GB del namespace** (mínimo 0,25).",
+    "La recuperación se mide con **recall@k, precisión@k, MRR y nDCG**; recall dice si encontraste, MRR y nDCG si lo pusiste arriba.",
+    "La **búsqueda híbrida con RRF y reranking** se queda solo si las métricas mejoran; en el caso de Anthropic las fallas en el top 20 bajaron de 5,7 % a 1,9 %."
+  ],
+  "glosario": [
+    {
+      "es": "filtro por metadatos",
+      "en": "metadata filter",
+      "def": "Condición sobre los campos que acompañan a cada fragmento (tipo, año, fuente) que se aplica en la búsqueda para quedarse solo con los que la cumplen."
+    },
+    {
+      "es": "namespace vectorial",
+      "en": "namespace",
+      "def": "Partición de un índice vectorial; cada consulta y cada escritura van a un namespace concreto."
+    },
+    {
+      "es": "multitenencia",
+      "en": "multitenancy",
+      "def": "Atender a muchos clientes con el mismo sistema manteniendo separados sus datos."
+    },
+    {
+      "es": "búsqueda híbrida",
+      "en": "hybrid search",
+      "def": "Combinar búsqueda por palabras y búsqueda semántica y fusionar sus resultados."
+    },
+    {
+      "es": "fusión por rango recíproco",
+      "en": "reciprocal rank fusion",
+      "def": "Fusión de rankings que suma 1 dividido por 60 más la posición de cada documento en cada lista."
+    },
+    {
+      "es": "rango recíproco medio",
+      "en": "mean reciprocal rank (MRR)",
+      "def": "Promedio, sobre las preguntas de prueba, de uno dividido la posición del primer resultado relevante; vale 1 si siempre está primero."
+    },
+    {
+      "es": "ingesta de documentos",
+      "en": "document ingestion",
+      "def": "Proceso de partir, enriquecer, embeber y cargar documentos en el índice."
+    },
+    {
+      "es": "recall@k",
+      "en": "recall at k",
+      "def": "Proporción de preguntas en que el fragmento correcto aparece entre los k primeros resultados."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Un índice tiene 4.000.000 de fragmentos de 6.416 bytes cada uno, todos en un solo namespace. ¿Cuántas unidades de lectura cuesta una consulta según la fórmula de Pinecone?",
+      "opciones": [
+        "0,25 RU, el mínimo",
+        "25,66 RU",
+        "6,4 RU",
+        "1 RU por resultado devuelto"
+      ],
+      "correcta": 1,
+      "explicacion": "4.000.000 × 6.416 bytes = 25,66 GB, y la consulta cuesta 1 RU por GB del namespace, sin importar cuántos resultados pasen el filtro."
+    },
+    {
+      "pregunta": "En la tabla resuelta, P2 tiene el fragmento correcto en la posición 3 con k = 5. ¿Cuánto valen su recall@5, su 1/rango y su nDCG@5?",
+      "opciones": [
+        "1; 0,333; 0,5",
+        "0,333; 1; 1",
+        "1; 3; 0,2",
+        "0,2; 0,333; 0,667"
+      ],
+      "correcta": 0,
+      "explicacion": "El correcto está dentro del top 5, así que recall@5 = 1; el rango recíproco es 1/3 = 0,333; y nDCG@5 = (1 / log2(1 + 3)) / 1 = 1/2 = 0,5."
+    },
+    {
+      "pregunta": "Querés traer solo fichas de fallas del año 2025 en adelante. ¿Qué filtro es válido según la guía de Pinecone?",
+      "opciones": [
+        "{\"tipo\": [\"falla\"], \"anio\": \">=2025\"}",
+        "{\"$gte\": 2025, \"tipo\": \"falla\"}",
+        "{\"$and\": [{\"tipo\": {\"$eq\": \"falla\"}}, {\"anio\": {\"$gte\": 2025}}]}",
+        "{\"anio\": {\"$gte\": \"2025\"}}"
+      ],
+      "correcta": 2,
+      "explicacion": "Un operador de comparación no puede ir suelto arriba, el valor no puede ser una lista pelada y $gte solo compara números; por eso el año va como número y las condiciones se combinan con $and."
+    },
+    {
+      "pregunta": "Un documento está 1.º en la lista semántica y 3.º en la de BM25. ¿Cuál es su puntaje RRF con k = 60?",
+      "opciones": [
+        "1/61 + 1/63, cerca de 0,0323",
+        "1/1 + 1/3",
+        "(1 + 3) / 60",
+        "1/64"
+      ],
+      "correcta": 0,
+      "explicacion": "RRF suma 1/(60 + posición) por cada lista: 1/61 + 1/63 da aproximadamente 0,0164 + 0,0159 = 0,0323."
+    },
+    {
+      "pregunta": "En la tabla resuelta, si un reranker sube el correcto de P2 de la posición 3 a la 1, ¿qué pasa con las métricas promedio?",
+      "opciones": [
+        "Sube el recall@5 de 0,667 a 1",
+        "El MRR pasa de 0,444 a 0,667 y el recall@5 no cambia",
+        "Baja la precisión@5",
+        "No cambia nada porque P2 ya estaba en el top 5"
+      ],
+      "correcta": 1,
+      "explicacion": "P2 ya estaba en el top 5, así que el recall queda en 2/3; su rango recíproco pasa de 1/3 a 1 y el MRR queda en (1 + 1 + 0)/3 = 0,667. El reranker mejora el orden, no lo que se encuentra."
+    },
+    {
+      "pregunta": "Tenés 100 clientes de 1 GB cada uno. ¿Qué recomienda la guía de multitenencia de Pinecone y por qué?",
+      "opciones": [
+        "Un namespace compartido con filtro, porque el filtro reduce el costo",
+        "Un índice por cliente siempre",
+        "Un namespace por cliente: aísla los datos y cada búsqueda cuesta 1 RU en vez de 100",
+        "Guardar el id del cliente en el texto del fragmento"
+      ],
+      "correcta": 2,
+      "explicacion": "El costo depende del tamaño del namespace, no del filtro: 1 GB da 1 RU; 100 GB juntos dan 100 RU aunque filtres. Además el namespace evita que un filtro mal puesto mezcle clientes."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Coderhouse: Curso de AI Engineering (temario)",
+      "url": "https://www.coderhouse.com/ar/cursos/ai-engineering"
+    },
+    {
+      "nombre": "Pinecone: Architecture (serverless)",
+      "url": "https://docs.pinecone.io/guides/core-concepts/architecture"
+    },
+    {
+      "nombre": "Pinecone: Upsert data",
+      "url": "https://docs.pinecone.io/guides/data/upsert-data"
+    },
+    {
+      "nombre": "Pinecone: Filter by metadata",
+      "url": "https://docs.pinecone.io/guides/search/filter-by-metadata"
+    },
+    {
+      "nombre": "Pinecone: Design for multitenancy",
+      "url": "https://docs.pinecone.io/guides/data/design-for-multitenancy"
+    },
+    {
+      "nombre": "Pinecone: Understand Pinecone cost",
+      "url": "https://docs.pinecone.io/guides/cost/understand-cost"
+    },
+    {
+      "nombre": "Pinecone Learn: Evaluation Measures in Information Retrieval",
+      "url": "https://www.pinecone.io/learn/offline-evaluation/"
+    },
+    {
+      "nombre": "Anthropic: Introducing Contextual Retrieval (19 de septiembre de 2024)",
+      "url": "https://www.anthropic.com/engineering/contextual-retrieval"
+    }
+  ],
+  "verificado": "2026-12-16"
+}

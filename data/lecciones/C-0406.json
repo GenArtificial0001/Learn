@@ -1,0 +1,362 @@
+{
+  "id": "C-0406",
+  "titulo": "AI Engineering",
+  "subtitulo": "Construir un sistema de IA con Python capa por capa: cliente de LLM propio, cadenas con LangChain, RAG con bases vectoriales, agentes con LangGraph y despliegue en producción.",
+  "modulo": "Coderhouse · Diplomatura en Inteligencia Artificial · Módulo 6",
+  "programa": "coderhouse-diplomatura-ia",
+  "minutos": 25,
+  "nivel": "intermedio",
+  "objetivos": [
+    "Separar un sistema de IA en **capas** con interfaces chicas y probar cada una con dobles.",
+    "Escribir una **abstracción de LLM** con timeouts, reintentos con backoff y jitter, respaldo y costo por pedido.",
+    "Orquestar pasos con **LCEL** y devolver **salidas estructuradas** validadas con Pydantic.",
+    "Armar un **RAG** con base vectorial, calcular la **similitud del coseno** a mano y elegir el tamaño de chunk midiendo recall.",
+    "Construir un **agente ReAct** con LangGraph (estado, ToolNode, aristas condicionales, checkpointer) y **desplegarlo** detrás de FastAPI."
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla el sexto bloque de la **Diplomatura en Inteligencia Artificial** de **Coderhouse**, que en la sección «¿Qué aprenderás?» de su página aparece como **Módulo 6: AI Engineering**. Corresponde al curso **AI Engineering** del segundo módulo de la diplomatura, que en sus clases va del cliente de LLM asíncrono a las cadenas validadas, el RAG local con ChromaDB y en la nube con Pinecone, los agentes y equipos de agentes con LangGraph, y la API de producción con observabilidad. Los temas oficiales del bloque, que la lección desarrolla en este orden, son:\n\n1. **Construir sistemas de IA con Python capa por capa**\n2. **Abstracción de LLMs**\n3. **Orquestación con LangChain**\n4. **RAG con bases vectoriales**\n5. **Agentes con LangGraph**\n6. **Despliegue en producción**\n\nCada tema tiene además su clase desarrollada en el curso oficial: [La interfaz base: conexión y abstracción de LLMs](#/leccion/C-0101), [Encadenamiento lógico: orquestación con LangChain](#/leccion/C-0102), [RAG avanzado y Pinecone](#/leccion/C-0104) y [Producción y robustez](#/leccion/C-0107). Para profundizar por tu cuenta: [Hablar con un LLM por API](#/leccion/E-006), [El pipeline RAG de punta a punta](#/leccion/E-015), [LangGraph: agentes como grafos de estado](#/leccion/E-020) y [De notebook a servicio: FastAPI y Docker](#/leccion/E-028)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "1. Construir sistemas de IA con Python capa por capa",
+      "md": "Un sistema de IA de verdad no es un *notebook* con una llamada al modelo: es un programa con partes que cambian a ritmos distintos. El modelo de moda cambia cada pocos meses, la base vectorial quizás una vez, la API pública casi nunca. Si todo está mezclado en un archivo, cambiar el modelo rompe el servicio. La solución clásica de ingeniería es separar en **capas**, donde cada una solo conoce la interfaz de la de abajo:\n\n1. **Configuración**: modelo, *timeouts*, claves. Sale de variables de entorno (por ejemplo `ANTHROPIC_API_KEY`), nunca del código.\n2. **Cliente de LLM**: una interfaz propia (`completar(prompt) -> Respuesta`) con adaptadores por proveedor, reintentos, respaldo y registro de tokens.\n3. **Orquestación**: cadenas que arman el *prompt*, llaman al modelo y validan la salida contra un contrato de datos.\n4. **Recuperación**: *embeddings*, base vectorial y búsqueda, detrás de una función `buscar(consulta, k, filtros)`.\n5. **Agente**: el ciclo que decide qué herramienta usar (la búsqueda es una de ellas) y cuándo terminar.\n6. **Servicio**: la API HTTP, la observabilidad, los límites y el despliegue.\n\nLa ventaja concreta es la **prueba por capa**: cada capa se prueba con un doble de la de abajo (un proveedor simulado que falla a propósito, un recuperador que devuelve chunks fijos) sin gastar tokens. Y cuando algo falla en producción, la traza te dice en qué capa. Por eso el curso arma una **pre-entrega por capa**: primero el cliente robusto, después el *pipeline* validado, después la recuperación, y así hasta el sistema completo."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Las seis capas y qué ve cada una",
+      "mermaid": "flowchart TB\n  U[\"Usuario o sistema cliente\"] --> S[\"Servicio: FastAPI, límites, trazas\"]\n  S --> A[\"Agente: grafo de LangGraph\"]\n  A --> O[\"Orquestación: cadenas LCEL con contrato\"]\n  A --> R[\"Recuperación: buscar consulta, k, filtros\"]\n  O --> C[\"Cliente de LLM: interfaz propia\"]\n  R --> V[\"Base vectorial: Chroma o Pinecone\"]\n  C --> P1[\"Adaptador Anthropic\"]\n  C --> P2[\"Adaptador de respaldo\"]\n  K[\"Configuración: variables de entorno\"] -.-> C\n  K -.-> V\n  K -.-> S",
+      "pie": "Las flechas van siempre hacia abajo: una capa nunca importa algo de la de arriba. Eso es lo que permite cambiar el proveedor del modelo o la base vectorial sin tocar el agente ni la API."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "2. Abstracción de LLMs",
+      "md": "**Abstraer** el LLM es escribir tu propia interfaz chica y hacer que el resto del sistema dependa de ella y no del SDK de un proveedor. En Python se expresa bien con un `Protocol`: cualquier clase que tenga el método `completar` cumple, sin heredar de nada. Detrás de la interfaz van los **adaptadores**: uno traduce a la API de Anthropic, otro a la de otro proveedor, otro a un modelo local con Ollama, y uno **simulado** para las pruebas.\n\nLa capa de abstracción es el lugar natural para cuatro responsabilidades que no querés repetir en cada llamada:\n\n- **Timeouts**: un tope de espera por pedido. Sin él, un pedido colgado bloquea al usuario indefinidamente.\n- **Reintentos con *backoff* exponencial y *jitter***: ante un error transitorio (límite de velocidad, servidor sobrecargado, *timeout*) se reintenta esperando cada vez más, con un componente aleatorio para que miles de clientes no reintenten todos en el mismo instante. Un error de validación del pedido (por ejemplo, un parámetro inválido) no se reintenta: va a fallar igual.\n- **Respaldo** (*fallback*): si el proveedor principal sigue fallando, se pasa a otro modelo, aceptando una respuesta quizás peor pero a tiempo.\n- **Registro de tokens y costo**: cada respuesta trae cuántos tokens de entrada y salida usó; multiplicados por el precio dan el costo del pedido.\n\nUn detalle: los SDK oficiales ya reintentan solos (LangChain, por ejemplo, documenta 6 reintentos por defecto con *backoff* exponencial y *jitter*). Si también reintentás en tu capa, los reintentos se multiplican. Decidí en qué capa vive la política y apagala en la otra."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Una interfaz propia con reintentos, respaldo y costo por pedido",
+      "codigo": "import random\nfrom dataclasses import dataclass\nfrom typing import Protocol\n\n# Precios en USD por millón de tokens (entrada, salida), de la página de modelos de Claude\nPRECIOS = {\"claude-sonnet-5-5\": (2.00, 10.00), \"claude-haiku-5-5\": (0.10, 0.50)}\n\n@dataclass\nclass Respuesta:\n    texto: str\n    modelo: str\n    tokens_in: int\n    tokens_out: int\n\n    @property\n    def costo(self) -> float:\n        pin, pout = PRECIOS[self.modelo]\n        return (self.tokens_in * pin + self.tokens_out * pout) / 1_000_000\n\nclass ProveedorLLM(Protocol):            # la interfaz: lo único que ven las capas de arriba\n    modelo: str\n    def completar(self, prompt: str) -> Respuesta: ...\n\nclass ErrorTransitorio(Exception):        # 429, 529, timeout: vale la pena reintentar\n    pass\n\nclass Simulado:\n    \"\"\"Proveedor de prueba: falla las primeras `fallas` veces y después responde.\"\"\"\n    def __init__(self, modelo, fallas=0):\n        self.modelo, self.fallas = modelo, fallas\n    def completar(self, prompt):\n        if self.fallas > 0:\n            self.fallas -= 1\n            raise ErrorTransitorio(\"529 overloaded\")\n        return Respuesta(f\"[{self.modelo}] respuesta a: {prompt[:30]}\", self.modelo,\n                         tokens_in=len(prompt) // 4 + 300, tokens_out=180)\n\nclass ClienteRobusto:\n    \"\"\"Reintentos con backoff exponencial y jitter; si se agotan, pasa al respaldo.\"\"\"\n    def __init__(self, principal, respaldo, intentos=3, base=0.5, semilla=7):\n        self.cadena, self.intentos, self.base = [principal, respaldo], intentos, base\n        self.rng, self.log = random.Random(semilla), []\n    def completar(self, prompt):\n        for prov in self.cadena:\n            for n in range(self.intentos):\n                try:\n                    r = prov.completar(prompt)\n                    self.log.append((prov.modelo, n + 1, \"ok\"))\n                    return r\n                except ErrorTransitorio as e:\n                    espera = self.rng.uniform(0, self.base * 2 ** n)   # full jitter\n                    self.log.append((prov.modelo, n + 1, f\"{e}; esperaría {espera:.2f} s\"))\n        raise RuntimeError(\"todos los proveedores fallaron\")\n\npregunta = \"Resumí la política de garantías del manual en tres puntos para un cliente.\"\ncasos = {\"todo bien\": ClienteRobusto(Simulado(\"claude-sonnet-5-5\"), Simulado(\"claude-haiku-5-5\")),\n         \"2 fallas y se recupera\": ClienteRobusto(Simulado(\"claude-sonnet-5-5\", 2), Simulado(\"claude-haiku-5-5\")),\n         \"principal caído\": ClienteRobusto(Simulado(\"claude-sonnet-5-5\", 9), Simulado(\"claude-haiku-5-5\"))}\nfor nombre, cli in casos.items():\n    r = cli.completar(pregunta)\n    print(f\"== {nombre}: respondió {r.modelo}, {r.tokens_in}+{r.tokens_out} tokens, USD {r.costo:.6f}\")\n    for paso in cli.log:\n        print(\"   \", paso)\n\nmil = Respuesta(\"\", \"claude-sonnet-5-5\", 2_000, 400).costo * 1000\nmil_h = Respuesta(\"\", \"claude-haiku-5-5\", 2_000, 400).costo * 1000\nprint(f\"\\n1.000 pedidos de 2.000+400 tokens: Sonnet USD {mil:.2f}, Haiku USD {mil_h:.2f}\")",
+      "lenguaje": "python",
+      "pie": "Corre solo con la biblioteca estándar. Los proveedores son simulados para poder forzar fallas; los precios son los publicados en la página de modelos de Claude (Sonnet 5.5: 2 y 10 dólares por millón de tokens de entrada y salida; Haiku 5.5: desde 0,10 y 0,50). Las esperas se calculan pero no se duermen, para que el ejemplo sea instantáneo.",
+      "salida": "== todo bien: respondió claude-sonnet-5-5, 318+180 tokens, USD 0.002436\n    ('claude-sonnet-5-5', 1, 'ok')\n== 2 fallas y se recupera: respondió claude-sonnet-5-5, 318+180 tokens, USD 0.002436\n    ('claude-sonnet-5-5', 1, '529 overloaded; esperaría 0.16 s')\n    ('claude-sonnet-5-5', 2, '529 overloaded; esperaría 0.15 s')\n    ('claude-sonnet-5-5', 3, 'ok')\n== principal caído: respondió claude-haiku-5-5, 318+180 tokens, USD 0.000122\n    ('claude-sonnet-5-5', 1, '529 overloaded; esperaría 0.16 s')\n    ('claude-sonnet-5-5', 2, '529 overloaded; esperaría 0.15 s')\n    ('claude-sonnet-5-5', 3, '529 overloaded; esperaría 1.30 s')\n    ('claude-haiku-5-5', 1, 'ok')\n\n1.000 pedidos de 2.000+400 tokens: Sonnet USD 8.00, Haiku USD 0.40"
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Ejemplo resuelto: costo de un pedido y de un millón de pedidos",
+      "columnas": [
+        "Modelo",
+        "Entrada: 2.000 tokens",
+        "Salida: 400 tokens",
+        "Costo por pedido",
+        "Un millón de pedidos"
+      ],
+      "filas": [
+        [
+          "Claude Sonnet 5.5 (2 y 10 USD por millón)",
+          "2.000 × 2 / 1.000.000 = 0,004",
+          "400 × 10 / 1.000.000 = 0,004",
+          "0,008 USD",
+          "8.000 USD"
+        ],
+        [
+          "Claude Haiku 5.5 (desde 0,10 y 0,50)",
+          "2.000 × 0,10 / 1.000.000 = 0,0002",
+          "400 × 0,50 / 1.000.000 = 0,0002",
+          "0,0004 USD",
+          "400 USD"
+        ],
+        [
+          "Claude Opus 5.5 (4 y 20)",
+          "2.000 × 4 / 1.000.000 = 0,008",
+          "400 × 20 / 1.000.000 = 0,008",
+          "0,016 USD",
+          "16.000 USD"
+        ],
+        [
+          "Sonnet con 2 reintentos fallidos que cobran la entrada",
+          "3 × 0,004 = 0,012",
+          "0,004",
+          "0,016 USD",
+          "16.000 USD"
+        ]
+      ],
+      "pie": "Precios de la página de modelos de Claude, consultada el 16 de diciembre de 2026. La última fila es un supuesto de peor caso para mostrar el efecto: si un pedido falla después de procesar la entrada, los reintentos pueden duplicar el costo. Fijate además que en Sonnet la salida pesa lo mismo que la entrada aunque son 5 veces menos tokens."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "3. Orquestación con LangChain",
+      "md": "**Orquestar** es combinar pasos (armar el *prompt*, llamar al modelo, parsear, validar, buscar) en un flujo con entradas y salidas claras. LangChain lo resuelve con **LCEL** (*LangChain Expression Language*): cada pieza es un **Runnable**, un objeto con los mismos métodos `invoke` (una entrada), `batch` (varias), `stream` (por partes) y sus versiones asíncronas (`ainvoke`, `abatch`). El operador `|` conecta Runnables: `prompt | modelo | parser` es una cadena que también es un Runnable.\n\nPara crear el modelo, `init_chat_model` recibe el nombre y los parámetros comunes (`temperature`, `timeout`, `max_tokens`, `max_retries`) con la misma forma para cualquier proveedor: esa es la abstracción del tema anterior, ya hecha por la librería.\n\nLa pieza más importante para un sistema es el **contrato de datos**: con `with_structured_output(MiModeloPydantic)` la cadena devuelve un objeto validado en vez de texto libre, así la capa de arriba trabaja con campos y tipos, no con *regex* sobre prosa. Para **resiliencia**, todo Runnable tiene `with_fallbacks([...])`: si la cadena falla, corre la alternativa. Y `batch` procesa muchas entradas en paralelo del lado del cliente; la documentación aclara que no es lo mismo que la Batch API del proveedor, que es asíncrona y más barata.\n\nCuándo **no** usar LangChain: si tu flujo es una llamada con un *prompt* fijo, el SDK del proveedor directo es más simple y tiene menos dependencias. LangChain rinde cuando combinás varios pasos, proveedores o integraciones, o cuando vas a pasar a LangGraph."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Cadena LCEL, contrato con Pydantic, respaldo y lote",
+      "codigo": "# pip install -U \"langchain[anthropic]\"    Clave en el entorno: ANTHROPIC_API_KEY\nfrom pydantic import BaseModel, Field\nfrom langchain.chat_models import init_chat_model\nfrom langchain_core.prompts import ChatPromptTemplate\nfrom langchain_core.output_parsers import StrOutputParser\n\nmodelo = init_chat_model(\"claude-sonnet-5-5\", temperature=0, timeout=30, max_tokens=500, max_retries=6)\nbarato = init_chat_model(\"claude-haiku-5-5\", temperature=0, timeout=30, max_tokens=500)\n\n# 1) Cadena LCEL: cada pieza es un Runnable y el operador | las encadena\nprompt = ChatPromptTemplate.from_messages([\n    (\"system\", \"Sos el asistente técnico de una bicicletería. Respondé en dos oraciones.\"),\n    (\"human\", \"{pregunta}\"),\n])\ncadena = prompt | modelo | StrOutputParser()\nprint(cadena.invoke({\"pregunta\": \"¿Cada cuánto conviene hacer el service?\"}))\n\n# 2) Contrato de datos: la salida tiene que ser un objeto validado, no prosa\nclass Ticket(BaseModel):\n    categoria: str = Field(description=\"garantia, envio, service u otro\")\n    urgente: bool\n    resumen: str = Field(description=\"una oración\")\n\nclasificador = prompt | modelo.with_structured_output(Ticket)\nt = clasificador.invoke({\"pregunta\": \"Se me partió el cuadro a los 3 meses, ¿lo cubre la garantía?\"})\nprint(t.categoria, t.urgente)\n\n# 3) Resiliencia: si el modelo principal falla, la misma cadena corre con el respaldo\nrobusta = cadena.with_fallbacks([prompt | barato | StrOutputParser()])\n\n# 4) Lote: batch paraleliza del lado del cliente (no es la Batch API del proveedor)\nrespuestas = robusta.batch([{\"pregunta\": p} for p in [\"¿Hacen envíos?\", \"¿Qué cubre la garantía?\"]])",
+      "lenguaje": "python",
+      "pie": "Escrito según la guía de modelos de LangChain (init_chat_model con temperature, timeout, max_tokens y max_retries; with_structured_output con un modelo de Pydantic; batch del lado del cliente) y la interfaz Runnable de langchain-core (operador |, with_fallbacks). No se ejecuta acá: necesita la librería y ANTHROPIC_API_KEY."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "4. RAG con bases vectoriales",
+      "md": "El **RAG** (*retrieval-augmented generation*) le da al modelo información que no tiene: tus manuales, tus políticas, tus tickets. El circuito tiene dos tiempos. En la **ingesta** cortás los documentos en fragmentos (*chunks*), calculás para cada uno un **embedding** (un vector de números que representa su significado, de modo que textos parecidos quedan cerca) y lo guardás en una **base de datos vectorial** junto con metadatos (fuente, fecha, área). En la **consulta** calculás el embedding de la pregunta, buscás los *k* vectores más cercanos y pasás esos chunks al modelo como evidencia, con la instrucción de citarlos y de decir \"no sé\" si no alcanzan.\n\nLa cercanía se mide casi siempre con la **similitud del coseno** (fórmula abajo), que mira la dirección de los vectores y no su largo. El curso usa dos bases. **ChromaDB** corre local, guarda en una carpeta y sirve para desarrollar y para volúmenes chicos; soporta las operaciones de alta, lectura, actualización y baja (CRUD) sobre la colección. **Pinecone Serverless** corre en la nube, escala solo y cobra por uso; ahí importan los **metadatos** para filtrar (\"solo documentos del área legal\") y los *namespaces* para separar clientes.\n\nLas decisiones que más pesan en la calidad no son la marca de la base sino tres perillas: el **tamaño del chunk** (chico: preciso pero sin contexto; grande: con contexto pero caro y ruidoso), el **k** (cuántos chunks traés) y los **filtros por metadatos**. El código de abajo mide el efecto del tamaño del chunk con un ejemplo de juguete. Para el RAG avanzado (búsqueda híbrida, *reranking*) seguí en [RAG avanzado: híbrido, reranking y RAG agéntico](#/leccion/E-016)."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "Similitud del coseno",
+      "tex": "\\cos(\\mathbf{q},\\mathbf{d}) = \\frac{\\mathbf{q}\\cdot\\mathbf{d}}{\\lVert\\mathbf{q}\\rVert\\,\\lVert\\mathbf{d}\\rVert} = \\frac{\\sum_i q_i d_i}{\\sqrt{\\sum_i q_i^2}\\,\\sqrt{\\sum_i d_i^2}}",
+      "pie": "En palabras: multiplicás coordenada por coordenada el vector de la pregunta q y el del documento d, sumás, y dividís por el producto de sus largos. Da 1 si apuntan exactamente en la misma dirección, 0 si son perpendiculares (no comparten nada). Como divide por los largos, un documento largo no gana solo por tener más palabras."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto: coseno contra distancia, a mano",
+      "md": "Pregunta q = (1, 2, 0). Dos documentos: d1 = (2, 1, 0) y d2 = (2, 4, 1). ¿Cuál está más cerca?",
+      "pasos": [
+        "Largos: |q| = √(1 + 4 + 0) = √5 ≈ 2,236; |d1| = √(4 + 1 + 0) = √5 ≈ 2,236; |d2| = √(4 + 16 + 1) = √21 ≈ 4,583.",
+        "Productos punto: q · d1 = 1×2 + 2×1 + 0×0 = 4; q · d2 = 1×2 + 2×4 + 0×1 = 10.",
+        "Cosenos: cos(q, d1) = 4 / (2,236 × 2,236) = 4 / 5 = 0,80; cos(q, d2) = 10 / (2,236 × 4,583) = 10 / 10,247 ≈ 0,976.",
+        "Por coseno gana **d2**: apunta casi en la misma dirección que q, solo que es \"más largo\" (como un documento que habla de lo mismo con más palabras).",
+        "Distancias euclidianas: |q − d1| = |(−1, 1, 0)| = √2 ≈ 1,41; |q − d2| = |(−1, −2, −1)| = √6 ≈ 2,45. Por distancia gana **d1**.",
+        "Conclusión: la métrica cambia el ranking. Usá la que recomienda tu modelo de embeddings (casi siempre coseno, o producto punto con vectores normalizados, que da el mismo orden) y configurá la base vectorial con esa misma métrica al crear el índice."
+      ]
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Mini RAG: el tamaño del chunk contra el recall y el costo de contexto",
+      "codigo": "import re\nfrom sklearn.feature_extraction.text import TfidfVectorizer\nfrom sklearn.metrics.pairwise import cosine_similarity\n\nmanual = {\n \"garantias.md\": \"Garantía: El cuadro tiene garantía de 5 años por defectos de fabricación. \"\n                 \"Los componentes tienen garantía de 1 año. La garantía no cubre golpes ni uso en competencia. \"\n                 \"Para usar la garantía hay que presentar la factura de compra.\",\n \"envios.md\": \"Envíos: El envío a domicilio tarda entre 3 y 5 días hábiles. \"\n              \"El envío es gratis en compras mayores a 50000 pesos. Los envíos al exterior no están disponibles.\",\n \"service.md\": \"Service: El primer service es gratis dentro de los 60 días de la compra. \"\n               \"El service completo incluye ajuste de cambios, frenos y centrado de ruedas. Hay que pedir turno por la web.\",\n}\n\ndef chunkear(texto, oraciones_por_chunk):\n    oraciones = [o.strip() + \".\" for o in re.split(r\"\\.\\s*\", texto) if o.strip()]\n    return [\" \".join(oraciones[i:i + oraciones_por_chunk]) for i in range(0, len(oraciones), oraciones_por_chunk)]\n\n# Preguntas de prueba con la palabra clave que tiene que aparecer en algún chunk recuperado\npruebas = [(\"¿Cuántos años de garantía tiene el cuadro?\", \"5 años\"),\n           (\"¿La garantía cubre golpes?\", \"no cubre golpes\"),\n           (\"¿Cuánto tarda el envío?\", \"3 y 5 días\"),\n           (\"¿Hacen envíos al exterior?\", \"exterior no\"),\n           (\"¿El primer service se paga?\", \"gratis dentro de los 60\"),\n           (\"¿Qué incluye el service completo?\", \"frenos\"),\n           (\"¿Cómo pido el service gratis?\", \"turno por la web\")]\n\ndef evaluar(oraciones_por_chunk, ks=(1, 2, 3)):\n    chunks, fuentes = [], []\n    for fuente, texto in manual.items():\n        for c in chunkear(texto, oraciones_por_chunk):\n            chunks.append(c); fuentes.append(fuente)\n    vec = TfidfVectorizer().fit(chunks)\n    M = vec.transform(chunks)\n    aciertos, palabras = {k: 0 for k in ks}, 0\n    for pregunta, clave in pruebas:\n        orden = cosine_similarity(vec.transform([pregunta]), M)[0].argsort()[::-1]\n        palabras += sum(len(chunks[i].split()) for i in orden[:2])   # contexto con k = 2\n        for k in ks:\n            if any(clave in chunks[i] for i in orden[:k]):\n                aciertos[k] += 1\n    return len(chunks), {k: round(v / len(pruebas), 2) for k, v in aciertos.items()}, palabras / len(pruebas)\n\nfor n in (1, 2, 4):\n    total, recall, pal = evaluar(n)\n    print(f\"{n} oración(es) por chunk -> {total:2d} chunks, recall@1/2/3 = {recall[1]}, {recall[2]}, {recall[3]}; \"\n          f\"palabras en el contexto con k=2: {pal:.1f}\")\n\n# Filtro por metadatos: solo buscar en un documento (lo que en Chroma o Pinecone es un filter)\nchunks = [(f, c) for f, t in manual.items() for c in chunkear(t, 1)]\nsolo = [c for f, c in chunks if f == \"service.md\"]\nvec = TfidfVectorizer().fit(solo)\ns = cosine_similarity(vec.transform([\"¿el service se paga?\"]), vec.transform(solo))[0]\nprint(\"Con filtro fuente=service.md, mejor chunk:\", solo[s.argmax()])",
+      "lenguaje": "python",
+      "pie": "Corre con scikit-learn. Usa TF-IDF en lugar de embeddings neuronales para que sea reproducible sin red, pero el circuito es el mismo: chunkear, vectorizar, ordenar por coseno, tomar k. La pregunta «¿Cómo pido el service gratis?» solo se acierta con chunks grandes: la oración que contesta («Hay que pedir turno por la web») no menciona el service y sola no se encuentra.",
+      "salida": "1 oración(es) por chunk -> 10 chunks, recall@1/2/3 = 0.86, 0.86, 0.86; palabras en el contexto con k=2: 22.3\n2 oración(es) por chunk ->  6 chunks, recall@1/2/3 = 0.86, 0.86, 0.86; palabras en el contexto con k=2: 43.6\n4 oración(es) por chunk ->  3 chunks, recall@1/2/3 = 1.0, 1.0, 1.0; palabras en el contexto con k=2: 64.9\nCon filtro fuente=service.md, mejor chunk: Service: El primer service es gratis dentro de los 60 días de la compra."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Recall@1 y palabras de contexto según el tamaño del chunk",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "1 oración",
+            "2 oraciones",
+            "4 oraciones"
+          ],
+          "datasets": [
+            {
+              "label": "Recall@1 (en %)",
+              "data": [
+                86,
+                86,
+                100
+              ]
+            },
+            {
+              "label": "Palabras en el contexto con k = 2",
+              "data": [
+                22.3,
+                43.6,
+                64.9
+              ]
+            }
+          ]
+        }
+      },
+      "pie": "Datos calculados con el código del bloque anterior (7 preguntas, 3 documentos). Pasar de chunks de 1 a 4 oraciones sube el recall de 86 % a 100 %, pero casi triplica el texto que pagás en cada pedido. Es un ejemplo de juguete: muestra la forma del compromiso, no su tamaño en un corpus real."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "5. Agentes con LangGraph",
+      "md": "Un **agente** decide en un ciclo: el modelo recibe la conversación y las herramientas disponibles, elige una (o contesta), el programa la ejecuta, le devuelve el resultado y el modelo vuelve a decidir. Ese ciclo de pensar, actuar y observar es el patrón **ReAct** (Yao y otros, 2022). **LangGraph** lo hace explícito como un **grafo de estado**:\n\n- El **estado** es un diccionario tipado que comparten todos los nodos. Para la lista de mensajes se usa un **reductor** (`add_messages`) que agrega lo nuevo en vez de reemplazar.\n- Los **nodos** son funciones que reciben el estado y devuelven lo que actualizan: el nodo `llm` llama al modelo con las herramientas atadas (`bind_tools`), el nodo `tools` (un `ToolNode`) ejecuta las llamadas a herramientas que pidió el modelo.\n- Las **aristas condicionales** deciden el camino: `tools_condition` manda a `tools` si el último mensaje pidió una herramienta, o termina si no. Una arista fija de `tools` a `llm` cierra el ciclo.\n- El **checkpointer** guarda el estado por `thread_id`: cada cliente tiene su conversación y el agente la retoma entre pedidos (eso es la memoria persistente de la pre-entrega 5).\n- `recursion_limit` en la configuración corta el ciclo si el agente da demasiadas vueltas: es un tope de seguridad y de costo.\n\nCon el mismo modelo se arman **sistemas multiagente**: un nodo **supervisor** decide a qué agente especializado delegar, y cada especialista puede ser a su vez un subgrafo. En el curso se comparan topologías colaborativas (los agentes comparten un estado y se pasan el turno) y jerárquicas (un supervisor reparte y valida), con el problema de resolver conflictos cuando dos especialistas contestan cosas distintas. La regla práctica de Anthropic en *Building effective agents* vale acá también: si el flujo es fijo, un grafo sin ciclo (un *workflow*) es más barato y predecible que un agente."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Un agente ReAct con dos herramientas y memoria por hilo",
+      "codigo": "# pip install -U langgraph \"langchain[anthropic]\"\nfrom typing import Annotated\nfrom typing_extensions import TypedDict\nfrom langchain.chat_models import init_chat_model\nfrom langchain.tools import tool, ToolNode\nfrom langchain.tools.tool_node import tools_condition\nfrom langgraph.graph import StateGraph, START\nfrom langgraph.graph.message import add_messages\nfrom langgraph.checkpoint.memory import InMemorySaver\n\n@tool\ndef buscar_manual(consulta: str) -> str:\n    \"\"\"Busca en el manual de la bicicletería: garantías, envíos y service.\"\"\"\n    return recuperador_rag(consulta)          # tu capa de RAG (Chroma o Pinecone)\n\n@tool\ndef estado_pedido(numero: str) -> str:\n    \"\"\"Devuelve el estado de envío de un pedido a partir de su número.\"\"\"\n    return consultar_api_pedidos(numero)       # tu integración real\n\nherramientas = [buscar_manual, estado_pedido]\nmodelo = init_chat_model(\"claude-sonnet-5-5\", temperature=0).bind_tools(herramientas)\n\nclass Estado(TypedDict):\n    messages: Annotated[list, add_messages]    # el reductor agrega mensajes en vez de pisarlos\n\ndef llm(estado: Estado):\n    return {\"messages\": [modelo.invoke(estado[\"messages\"])]}\n\ng = StateGraph(Estado)\ng.add_node(\"llm\", llm)\ng.add_node(\"tools\", ToolNode(herramientas))\ng.add_edge(START, \"llm\")\ng.add_conditional_edges(\"llm\", tools_condition, {\"tools\": \"tools\", \"__end__\": \"__end__\"})\ng.add_edge(\"tools\", \"llm\")                     # el ciclo ReAct: pensar, actuar, observar\nagente = g.compile(checkpointer=InMemorySaver())\n\nconfig = {\"configurable\": {\"thread_id\": \"cliente-77\"}, \"recursion_limit\": 10}\nr = agente.invoke({\"messages\": [(\"user\", \"¿Dónde está mi pedido 5531 y qué garantía tiene el cuadro?\")]}, config)\nprint(r[\"messages\"][-1].content)",
+      "lenguaje": "python",
+      "pie": "Escrito según la referencia de LangGraph (StateGraph, ToolNode y tools_condition con add_conditional_edges, tal como muestra su ejemplo) y la guía de modelos de LangChain (bind_tools). recuperador_rag y consultar_api_pedidos son tus capas de abajo. No se ejecuta acá: necesita las librerías y la clave."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "6. Despliegue en producción",
+      "md": "**Desplegar** es poner el sistema detrás de una API estable, con límites, mediciones y un plan para cuando falle. Las piezas del curso:\n\n- **API asíncrona con FastAPI**: los *endpoints* `async def` permiten que un mismo proceso atienda muchos pedidos mientras espera al modelo (que es casi todo el tiempo). Un `/healthz` que no llama al modelo le dice al orquestador de contenedores si el proceso está vivo. El agente se invoca con `ainvoke` y el `thread_id` sale del cliente.\n- **Contenedor**: la imagen de Docker empaqueta código y dependencias fijadas; las claves entran por variables de entorno al correr, nunca en la imagen.\n- **Observabilidad**: trazas por pedido (LangSmith o Arize Phoenix) con cada paso del agente, tokens y latencia. Se mide la latencia en el **percentil 95** (el 5 % más lento), no solo el promedio, porque es la experiencia de los usuarios que se quejan.\n- **Caché y límites**: respuestas cacheadas para preguntas generales repetidas (Redis), un semáforo que limita cuántas llamadas simultáneas hace cada proceso, y respuestas de error claras (503 con mensaje) en vez de colgarse.\n- **Humano en el circuito** para acciones críticas, con `interrupt()` de LangGraph.\n\n**Caso real.** Klarna construyó su asistente de atención con LangGraph como un sistema multiagente controlable que enruta pedidos, y usó LangSmith para probar casos críticos antes de cada versión y para evaluar e iterar *prompts*. Según el caso publicado por LangChain el 12 de febrero de 2025, el asistente llevaba 2,5 millones de conversaciones, hacía el trabajo de unas 700 personas de tiempo completo y bajó un 80 % el tiempo promedio de resolución en nueve meses. La lección de ingeniería: el valor vino tanto del modelo como del circuito de pruebas y trazas alrededor."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "La capa de servicio: FastAPI alrededor del agente",
+      "codigo": "# pip install \"fastapi[standard]\"      Producción: fastapi run --workers 4 main.py\nimport time, logging\nfrom fastapi import FastAPI, HTTPException\nfrom pydantic import BaseModel\n\nfrom mi_sistema import agente          # el grafo compilado de la capa anterior\n\napp = FastAPI(title=\"Asistente de la bicicletería\")\nlog = logging.getLogger(\"asistente\")\n\nclass Pedido(BaseModel):\n    cliente_id: str\n    texto: str\n\n@app.get(\"/healthz\")\nasync def salud():\n    return {\"estado\": \"ok\"}             # no llama al modelo: lo usa el orquestador de contenedores\n\n@app.post(\"/preguntar\")\nasync def preguntar(p: Pedido):\n    t0 = time.perf_counter()\n    config = {\"configurable\": {\"thread_id\": p.cliente_id}, \"recursion_limit\": 10}\n    try:\n        r = await agente.ainvoke({\"messages\": [(\"user\", p.texto)]}, config)\n    except Exception:\n        log.exception(\"fallo del agente\")\n        raise HTTPException(status_code=503, detail=\"El asistente no está disponible, probá en un rato.\")\n    ms = (time.perf_counter() - t0) * 1000\n    log.info(\"cliente=%s latencia_ms=%.0f\", p.cliente_id, ms)   # insumo para el p95\n    return {\"respuesta\": r[\"messages\"][-1].content, \"latencia_ms\": round(ms)}",
+      "lenguaje": "python",
+      "pie": "Escrito según la documentación de FastAPI (endpoints async def, HTTPException, fastapi run con --workers). mi_sistema es tu módulo con el grafo compilado; en producción el checkpointer tiene que ser persistente y compartido entre workers, porque InMemorySaver vive dentro de cada proceso."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes, costo y cuándo no",
+      "md": "**Errores comunes.** (1) Llamar al SDK del proveedor desde todos lados: el día que cambiás de modelo tocás veinte archivos. (2) Reintentos en dos capas a la vez (tu código y el SDK): un pedido puede convertirse en 21 llamadas. (3) Parsear la salida del modelo con expresiones regulares en vez de usar salida estructurada validada. (4) Chunks elegidos \"a ojo\" sin medir recall con preguntas de prueba. (5) Métrica de la base vectorial distinta de la del modelo de embeddings. (6) Agente sin `recursion_limit` ni tope de herramientas: un ciclo que no converge es una factura. (7) `InMemorySaver` en producción con varios *workers*: cada proceso tiene memorias distintas y el usuario \"pierde\" la conversación.\n\n**Costo.** El costo de un sistema por capas se suma de abajo hacia arriba: tokens por llamada × llamadas por pedido (un agente que da 3 vueltas paga 3 veces el *prompt* creciente) + embeddings de la ingesta (una vez) y de cada consulta + la base vectorial + el cómputo del servicio. La tabla de costos de esta lección muestra que elegir el modelo correcto por tarea (uno chico para clasificar, uno grande para redactar) cambia la cuenta en un factor de 20.\n\n**Cuándo no.** Si el sistema es una sola llamada, seis capas son burocracia: alcanza con un módulo y buenas pruebas. Si la información cabe entera en la ventana de contexto y cambia poco, mandarla completa (con caché de *prompt*) puede ser más simple que un RAG. Si la tarea tiene pasos fijos, usá un grafo sin ciclo en vez de un agente."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Proyecto guiado: un sistema de consultas de grado de producción",
+      "md": "Es la versión integrada de las siete pre-entregas del curso y de su entrega final. Partís del código de esta lección y lo convertís en un servicio desplegable sobre los documentos de una empresa real o pública (manuales, políticas, preguntas frecuentes).",
+      "pasos": [
+        "Capa de configuración: un archivo de ajustes que lee modelo, timeouts y claves de variables de entorno y falla al arrancar si falta algo.",
+        "Capa de cliente: la interfaz ProveedorLLM con un adaptador real, uno simulado y la política de reintentos y respaldo en un solo lugar. Escribí 3 pruebas con el simulado (éxito, recuperación, respaldo).",
+        "Capa de orquestación: una cadena LCEL que clasifica cada consulta en un modelo Pydantic (categoría, urgencia, resumen) y otra que redacta la respuesta con citas.",
+        "Capa de recuperación: ingesta de al menos 30 documentos en Chroma (local) con metadatos de fuente; medí recall@3 con 20 preguntas de prueba para dos tamaños de chunk y quedate con el mejor.",
+        "Capa de agente: un grafo de LangGraph con dos herramientas (buscar en la base y una consulta a un sistema simulado), checkpointer y recursion_limit de 10.",
+        "Capa de servicio: FastAPI con /healthz y /preguntar, logs con latencia y tokens por pedido, y una imagen de Docker que arranca con las claves por entorno.",
+        "Medí 50 pedidos: latencia p50 y p95, costo promedio por pedido y porcentaje de respuestas con cita correcta. Pasá a Pinecone si el volumen lo justifica y comparalo."
+      ],
+      "listo": "Está listo cuando cambiar de proveedor de modelo requiere tocar un solo archivo, las pruebas de la capa de cliente corren sin red, el recall@3 medido es al menos 85 %, el agente nunca supera 10 pasos, el servicio responde 503 con mensaje claro si el modelo no está, y tenés el informe con p95, costo por pedido y tasa de citas correctas."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "AI Engineering es ingeniería de software aplicada a un componente que no es determinista. Por eso se construye **en capas con interfaces chicas**: un cliente de LLM propio que absorbe fallas y mide costo, cadenas que devuelven datos validados, una recuperación que se mide con recall, un agente con topes y memoria por hilo, y un servicio observable. Cada capa se prueba sola y se puede cambiar sin romper las demás."
+    }
+  ],
+  "resumen": [
+    "Un sistema de IA se construye **capa por capa** (configuración, cliente, orquestación, recuperación, agente, servicio) y cada capa solo conoce la interfaz de la de abajo.",
+    "La **abstracción de LLMs** concentra timeouts, **reintentos con backoff y jitter**, **respaldo** y registro de **costo**; un pedido de 2.000 + 400 tokens cuesta 0,008 USD en Sonnet 5.5 y 0,0004 en Haiku 5.5.",
+    "**LangChain** orquesta con **LCEL**: Runnables unidos con `|`, `with_structured_output` para contratos de datos y `with_fallbacks` para resiliencia.",
+    "El **RAG** guarda embeddings en una **base vectorial** (Chroma local, Pinecone en la nube) y ordena por **similitud del coseno**; el tamaño del chunk cambia recall y costo.",
+    "**LangGraph** expresa el ciclo **ReAct** como grafo de estado con ToolNode, aristas condicionales, checkpointer por hilo y recursion_limit; en **producción** va detrás de FastAPI con trazas, p95 y límites."
+  ],
+  "glosario": [
+    {
+      "es": "embedding",
+      "en": "embedding",
+      "def": "Vector de números que representa el significado de un texto, de modo que textos parecidos quedan cerca."
+    },
+    {
+      "es": "similitud del coseno",
+      "en": "cosine similarity",
+      "def": "Producto punto de dos vectores dividido por el producto de sus largos; mide si apuntan en la misma dirección."
+    },
+    {
+      "es": "base de datos vectorial",
+      "en": "vector database",
+      "def": "Base que guarda embeddings con metadatos y devuelve rápido los más cercanos a un vector de consulta."
+    },
+    {
+      "es": "react",
+      "en": "ReAct",
+      "def": "Patrón de agente que alterna razonar, llamar a una herramienta y observar el resultado hasta terminar."
+    },
+    {
+      "es": "backoff exponencial",
+      "en": "exponential backoff",
+      "def": "Reintentar esperando cada vez el doble, idealmente con un componente aleatorio (jitter) para no sincronizar clientes."
+    },
+    {
+      "es": "fallback",
+      "en": "fallback",
+      "def": "Pasar a un modelo o proveedor de respaldo cuando el principal falla o se agotan los reintentos."
+    },
+    {
+      "es": "despliegue",
+      "en": "deployment",
+      "def": "Poner el sistema a funcionar para usuarios reales detrás de una API, con configuración, monitoreo y plan ante fallas."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Con los precios de Claude Sonnet 5.5 (2 y 10 USD por millón de tokens), ¿cuánto cuesta un pedido de 2.000 tokens de entrada y 400 de salida?",
+      "opciones": [
+        "0,0024 USD",
+        "0,004 USD",
+        "0,008 USD",
+        "0,024 USD"
+      ],
+      "correcta": 2,
+      "explicacion": "Entrada: 2.000 × 2 / 1.000.000 = 0,004. Salida: 400 × 10 / 1.000.000 = 0,004. Total 0,008 USD; un millón de pedidos, 8.000 USD."
+    },
+    {
+      "pregunta": "q = (1, 2, 0), d1 = (2, 1, 0), d2 = (2, 4, 1). ¿Qué documento elige la similitud del coseno y cuál la distancia euclidiana?",
+      "opciones": [
+        "d1 en ambos casos",
+        "d2 en ambos casos",
+        "Coseno elige d2 (0,976); distancia elige d1 (1,41)",
+        "Coseno elige d1 (0,80); distancia elige d2"
+      ],
+      "correcta": 2,
+      "explicacion": "cos(q, d2) = 10 / (√5 × √21) ≈ 0,976 contra 0,80 de d1; pero |q − d1| = √2 ≈ 1,41 es menor que |q − d2| = √6 ≈ 2,45."
+    },
+    {
+      "pregunta": "Tu capa de cliente reintenta 3 veces y el SDK que usa reintenta 6 veces por su cuenta. En el peor caso, ¿cuántas llamadas puede generar un pedido?",
+      "opciones": [
+        "3",
+        "6",
+        "9",
+        "21"
+      ],
+      "correcta": 3,
+      "explicacion": "Cada uno de tus 3 intentos puede convertirse en 1 + 6 llamadas del SDK: 3 × 7 = 21. Por eso la política de reintentos vive en una sola capa."
+    },
+    {
+      "pregunta": "En el mini RAG de la lección, ¿por qué la pregunta «¿Cómo pido el service gratis?» falla con chunks de una oración?",
+      "opciones": [
+        "Porque TF-IDF no admite acentos",
+        "Porque la oración que responde no menciona el service y sola no se parece a la pregunta",
+        "Porque k = 1 es demasiado grande",
+        "Porque el documento service.md no se indexó"
+      ],
+      "correcta": 1,
+      "explicacion": "«Hay que pedir turno por la web» no comparte palabras clave con la pregunta; solo cuando queda en el mismo chunk que «service» la búsqueda la encuentra."
+    },
+    {
+      "pregunta": "En el grafo de LangGraph de la lección, ¿qué hace tools_condition?",
+      "opciones": [
+        "Ejecuta las herramientas",
+        "Decide si ir al nodo tools (si el modelo pidió una herramienta) o terminar",
+        "Valida la salida contra un esquema",
+        "Guarda el estado por thread_id"
+      ],
+      "correcta": 1,
+      "explicacion": "Es la función de la arista condicional: mira el último mensaje y enruta a tools o a __end__. Las herramientas las ejecuta ToolNode y el estado lo guarda el checkpointer."
+    },
+    {
+      "pregunta": "¿Por qué InMemorySaver es un problema con varios workers de FastAPI?",
+      "opciones": [
+        "Porque es lento",
+        "Porque cada proceso guarda su propia memoria y un cliente puede caer en otro worker que no conoce su conversación",
+        "Porque no soporta thread_id",
+        "Porque borra el estado cada 10 segundos"
+      ],
+      "correcta": 1,
+      "explicacion": "La memoria vive dentro de cada proceso; en producción hace falta un checkpointer persistente y compartido."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Coderhouse, Diplomatura en Inteligencia Artificial (página oficial)",
+      "url": "https://www.coderhouse.com/diplomaturas/inteligencia-artificial"
+    },
+    {
+      "nombre": "Coderhouse: Curso de AI Engineering (temario)",
+      "url": "https://www.coderhouse.com/ar/cursos/ai-engineering"
+    },
+    {
+      "nombre": "Claude: Models overview (modelos y precios)",
+      "url": "https://platform.claude.com/docs/en/about-claude/models/overview"
+    },
+    {
+      "nombre": "LangChain: guía de modelos (init_chat_model, structured output, batch)",
+      "url": "https://docs.langchain.com/oss/python/langchain/models"
+    },
+    {
+      "nombre": "Referencia de LangGraph: tools_condition y ToolNode",
+      "url": "https://reference.langchain.com/python/langgraph.prebuilt/tool_node/tools_condition"
+    },
+    {
+      "nombre": "LangChain: How Klarna's AI assistant redefined customer support (12 de febrero de 2025)",
+      "url": "https://www.langchain.com/blog/customers-klarna"
+    },
+    {
+      "nombre": "Marc Brooker, AWS Architecture Blog: Exponential Backoff And Jitter",
+      "url": "https://aws.amazon.com/blogs/architecture/exponential-backoff-and-jitter/"
+    },
+    {
+      "nombre": "Yao y otros: ReAct, Synergizing Reasoning and Acting in Language Models",
+      "url": "https://arxiv.org/abs/2210.03629"
+    }
+  ],
+  "verificado": "2026-12-16"
+}

@@ -1,0 +1,404 @@
+{
+  "id": "C-0101",
+  "titulo": "La interfaz base: conexión y abstracción de LLMs",
+  "subtitulo": "Módulo 1 de AI Engineering de Coderhouse: asincronía con Python 3.12, un cliente abstracto y configurable con reintentos y respaldo, la evaluación de estados, turnos y latencia, y la pre-entrega 1",
+  "modulo": "Coderhouse · Curso de AI Engineering · Módulo 1",
+  "programa": "coderhouse-ai-engineering",
+  "minutos": 25,
+  "nivel": "intermedio",
+  "objetivos": [
+    "Explicar por qué una aplicación con LLM es un problema de esperas y usar corrutinas, TaskGroup, asyncio.timeout y Semaphore para atender muchas llamadas a la vez.",
+    "Diseñar una capa de abstracción con una interfaz común, adaptadores por proveedor y una respuesta normalizada.",
+    "Configurar un cliente desde variables de entorno validadas al arrancar, con reintentos solo para errores transitorios, espera exponencial con jitter y respaldo.",
+    "Llevar el estado de una conversación turno a turno y calcular cómo crecen sus tokens de entrada.",
+    "Medir tiempo al primer token, velocidad de salida y percentiles, y construir el cliente de la pre-entrega 1."
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla el **Módulo 1** del **Curso de AI Engineering** de **Coderhouse**, titulado «La interfaz base: conexión y abstracción de LLMs». Es el cimiento del curso: antes de cadenas, RAG o agentes, todo sistema con modelos de lenguaje necesita un **cliente**, la pieza de código que le habla al modelo, y ese cliente tiene que aguantar esperas, errores y cambios de proveedor. Al desplegar el módulo en la página oficial del curso aparecen cuatro clases, y la lección las desarrolla en este orden:\n\n1. **Arquitectura asíncrona con Python 3.12**: por qué una aplicación con LLM es un problema de esperas, cómo funcionan el bucle de eventos, las corrutinas, TaskGroup y asyncio.timeout, y qué trajo Python 3.12.\n2. **Abstracción de clientes y configuración robusta**: una interfaz común para cualquier proveedor, configuración por variables de entorno validada al arrancar, reintentos con espera exponencial y jitter, y modelo de respaldo.\n3. **Evaluación: estados, turnos y latencia de LLMs**: la API no guarda estado, cómo crece una conversación turno a turno, los estados de un pedido, y cómo medir el tiempo al primer token, la velocidad y los percentiles.\n4. **Pre-entrega 1: Cliente de LLM robusto y asíncrono**: un proyecto guiado con código base que corre, pasos y criterios de aprobación.\n\nSe apoya en lecciones que ya tenés en Learn, como [Workflows y agentes: cuándo usar cada uno](#/leccion/E-018) y [Memoria en aplicaciones y agentes](#/leccion/E-012); acá se baja todo a la capa más básica: la llamada al modelo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 1. Arquitectura asíncrona con Python 3.12",
+      "md": "Una llamada a un LLM por API tarda entre medio segundo y varios segundos, y casi todo ese tiempo tu programa no hace nada: **espera** que la red traiga la respuesta mientras el modelo genera tokens. A ese tipo de trabajo se lo llama **limitado por entrada y salida** (*I/O-bound*), y el remedio no es más procesador sino **no quedarse parado esperando**.\n\n**Las piezas de asyncio.**\n\n- Una **corrutina** es una función declarada con `async def`. Llamarla no la ejecuta: devuelve un objeto que hay que esperar con `await`.\n- El **bucle de eventos** (*event loop*) es el que reparte el turno. Cuando una corrutina llega a un `await` sobre algo que tarda (la red, un `asyncio.sleep`), le devuelve el control al bucle, que avanza con otra corrutina lista. Todo corre en **un solo hilo**: no hay dos cosas ejecutándose a la vez, hay muchas esperando a la vez.\n- Una **tarea** (*task*) envuelve una corrutina para que el bucle la avance por su cuenta. **asyncio.TaskGroup**, agregado en Python 3.11, es la forma moderna de lanzar varias: las creás dentro de un bloque `async with` y al salir se esperan todas. Según la documentación, la primera vez que una tarea del grupo falla con una excepción, las demás se cancelan y los errores se juntan en un **ExceptionGroup**. Es más seguro que `asyncio.gather`, que por defecto propaga el primer error pero **no cancela** a las demás.\n- **asyncio.timeout(segundos)**, también de 3.11, es un administrador de contexto que corta la espera: si se pasa del tiempo, cancela lo que estaba esperando y lanza `TimeoutError`, que podés atrapar para usar un respaldo.\n- **asyncio.Semaphore(n)** deja pasar como máximo n corrutinas por una sección, por ejemplo para no superar el límite de pedidos por minuto del proveedor.\n\n**Qué agregó Python 3.12.** Las notas oficiales de la versión dicen que asyncio tuvo varias mejoras de rendimiento, con algunos benchmarks un 75 % más rápidos; que se agregó `asyncio.eager_task_factory`, que ejecuta una tarea en el momento de crearla si puede terminar sin esperar, y hace algunos casos de 2 a 5 veces más rápidos; y que `asyncio.current_task()` pasó a C, de 4 a 6 veces más rápida. Para este módulo importan además dos novedades de tipado: la **sintaxis de parámetros de tipo** (PEP 695), que permite escribir una clase genérica como `class Cliente[P]:` sin declarar `TypeVar`, y el decorador **@typing.override** (PEP 698), que le avisa al verificador de tipos si un método que dice reemplazar a otro de la clase base en realidad no reemplaza nada. Las dos se usan en el código base de la pre-entrega.\n\n**La regla de oro.** Dentro de una corrutina nunca llames algo **bloqueante**: el cliente síncrono del modelo, `time.sleep`, `requests.get`. Frena el bucle y, con él, a todos los pedidos. Para eso los SDK traen versiones asíncronas, como `AsyncAnthropic`."
+    },
+    {
+      "tipo": "analogia",
+      "titulo": "El mozo y las diez mesas",
+      "md": "Un mozo atiende diez mesas. Si trabajara «en serie», tomaría el pedido de la mesa 1, se quedaría parado al lado de la cocina hasta que salga el plato, lo llevaría, y recién ahí iría a la mesa 2. La última mesa comería una hora después. Lo que hace en realidad es tomar el pedido, dejar la comanda en la cocina (el `await`) y pasar a la mesa siguiente; cuando un plato está listo, lo lleva. Sigue siendo **un solo mozo** (un solo hilo): no cocina más rápido, solo no pierde tiempo esperando. La cocina es el proveedor del modelo, el mozo es el bucle de eventos, y el límite de platos que la cocina acepta a la vez es el semáforo."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Diez llamadas: en serie, concurrentes y con timeout",
+      "lenguaje": "python",
+      "codigo": "# Diez \"llamadas al LLM\" simuladas: en serie, concurrentes y con TaskGroup + timeout\nimport asyncio\nimport time\n\nLATENCIAS = [0.12, 0.25, 0.08, 0.31, 0.17, 0.22, 0.09, 0.28, 0.14, 0.20]  # segundos (simulados)\n\nasync def llamar_llm(i: int) -> str:\n    await asyncio.sleep(LATENCIAS[i])        # await: el loop atiende otras tareas mientras tanto\n    return f\"respuesta {i}\"\n\nasync def con_limite(i: int, segundos: float) -> str:\n    try:\n        async with asyncio.timeout(segundos):   # Python 3.11+: corta la espera y lanza TimeoutError\n            return await llamar_llm(i)\n    except TimeoutError:\n        return f\"respuesta {i} (respaldo por timeout)\"\n\nasync def main():\n    t0 = time.perf_counter()\n    for i in range(10):\n        await llamar_llm(i)                  # una detrás de otra\n    print(f\"en serie:       {time.perf_counter() - t0:.1f} s  (suma de latencias {sum(LATENCIAS):.2f})\")\n\n    t0 = time.perf_counter()\n    async with asyncio.TaskGroup() as tg:    # Python 3.11+: espera a todas al salir del bloque\n        tareas = [tg.create_task(llamar_llm(i)) for i in range(10)]\n    print(f\"concurrente:    {time.perf_counter() - t0:.1f} s  (la más lenta {max(LATENCIAS):.2f})\")\n\n    t0 = time.perf_counter()\n    async with asyncio.TaskGroup() as tg:\n        tareas = [tg.create_task(con_limite(i, 0.26)) for i in range(10)]\n    print(f\"con timeout:    {time.perf_counter() - t0:.1f} s\")\n    print([t.result() for t in tareas if \"respaldo\" in t.result()])\n\nasyncio.run(main())\n",
+      "salida": "en serie:       1.9 s  (suma de latencias 1.86)\nconcurrente:    0.3 s  (la más lenta 0.31)\ncon timeout:    0.3 s\n['respuesta 3 (respaldo por timeout)', 'respuesta 7 (respaldo por timeout)']",
+      "pie": "Solo biblioteca estándar; el modelo está simulado con asyncio.sleep. Los tiempos son reales de la simulación y pueden variar en una décima según la máquina. En serie el tiempo es la suma de las latencias (1,86 s); concurrente es la más lenta (0,31 s); con un timeout de 0,26 s, las dos llamadas que se pasan se cortan y usan un respaldo, y el total queda en el valor del timeout."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 2. Abstracción de clientes y configuración robusta",
+      "md": "Si tu código llama al SDK de un proveedor en cuarenta lugares, cambiar de modelo, agregar un respaldo o escribir un test sin gastar tokens se vuelve una cirugía. La solución es una **capa de abstracción**: una interfaz chica que todo tu sistema usa, y detrás un **adaptador** por proveedor (el patrón Adapter).\n\n**La interfaz.** En Python se escribe con `typing.Protocol`: declarás el método que todo proveedor debe tener, por ejemplo `async def completar(mensajes) -> (texto, tokens_entrada, tokens_salida)`, y cualquier clase que lo tenga sirve, sin heredar de nada. Arriba de eso va un **cliente robusto** que no sabe de qué proveedor se trata: recibe un principal y un respaldo, aplica timeouts y reintentos, y devuelve siempre la **misma respuesta normalizada** (texto, modelo usado, tokens, intentos, espera). Ganás tres cosas: cambiar de proveedor es cambiar un adaptador; el respaldo es otro adaptador; y en los tests usás un **proveedor simulado** que falla cuando vos querés.\n\n**Configuración robusta.** Modelo, timeout, cantidad de reintentos y claves no van escritos en el código: van en **variables de entorno**, con valores por defecto razonables para lo que no es secreto. La biblioteca pydantic-settings lo resuelve con una clase `BaseSettings`: cada campo se lee de una variable de entorno (sin distinguir mayúsculas por defecto), se puede poner un prefijo común con `env_prefix` y leer un archivo `.env` con `env_file`; según su documentación, las variables de entorno siempre le ganan al archivo `.env`, y si falta un campo obligatorio la validación falla con un error de campo requerido. La idea de fondo es **fallar al arrancar**: si el timeout es negativo o falta la clave, mejor enterarte cuando levanta el servicio que en el primer pedido de un usuario. Las claves de API, siempre por variable de entorno (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`), nunca en el repositorio.\n\n**Qué se reintenta y qué no.** Un error **transitorio** puede salir bien al rato: problemas de conexión, timeouts, 408, 409, 429 (superaste el límite de pedidos) y los 5xx del servidor. Esa es exactamente la lista que el SDK de Python de Anthropic reintenta por defecto, hasta 2 veces, esperando lo que diga el encabezado retry-after o con una espera exponencial corta. Un 400 es un error **tuyo** (pedido mal armado): reintentarlo solo gasta. Ojo con reintentar dos veces sin querer: si tu cliente tiene su propia política, configurá el SDK con `max_retries=0`.\n\n**Espera exponencial con jitter.** Entre intento e intento se espera cada vez más (el doble), con un tope. Si muchos clientes fallan juntos y reintentan exactamente a los mismos tiempos, vuelven a chocar todos juntos. La solución es el **jitter**: esperar un tiempo **al azar** entre cero y el tope de ese intento. Marc Brooker lo midió en el blog de arquitectura de AWS (2015) con una simulación: con 100 clientes compitiendo, agregar jitter redujo la cantidad de llamadas a menos de la mitad, y la variante llamada *Full Jitter* fue la que menos trabajo hizo.\n\n**Respaldo.** Si se agotan los reintentos, se prueba **una vez** con otro modelo o proveedor; si tampoco, se devuelve un error claro en lugar de dejar al usuario esperando."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "El recorrido de un pedido dentro del cliente robusto",
+      "mermaid": "flowchart TD\n  A[\"Pedido de la aplicación\"] --> B[\"Cliente robusto con config validada\"]\n  B --> C[\"Adaptador del proveedor principal con timeout\"]\n  C --> D{\"¿Respondió bien?\"}\n  D -->|sí| R[\"Respuesta normalizada: texto, tokens, intentos\"]\n  D -->|error 400| E[\"Error del pedido: no se reintenta\"]\n  D -->|429, 5xx o timeout| F{\"¿Quedan reintentos?\"}\n  F -->|sí| G[\"Esperar al azar entre 0 y el tope exponencial\"]\n  G --> C\n  F -->|no| H[\"Adaptador del proveedor de respaldo\"]\n  H --> R",
+      "pie": "La aplicación solo conoce el cliente robusto y la respuesta normalizada; qué proveedor contestó y cuántos intentos hizo quedan registrados en la respuesta para medirlos después."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "Espera exponencial con full jitter",
+      "tex": "\\begin{aligned} \\text{tope}_n &= \\min\\left(c,\\; b \\cdot 2^{n}\\right) \\qquad t_n \\sim \\mathcal{U}\\left(0,\\; \\text{tope}_n\\right) \\\\ P(\\text{fallan los } r+1 \\text{ intentos}) &= p^{\\,r+1} \\quad \\text{si las fallas fueran independientes} \\end{aligned}",
+      "pie": "En palabras: antes del reintento número n (contando desde 0) el tope de espera es la espera base b multiplicada por 2 elevado a n, sin pasar del máximo c; la espera real t es un número al azar, con distribución uniforme, entre 0 y ese tope. Si cada intento fallara con probabilidad p de forma independiente, la probabilidad de que fallen el intento original y los r reintentos es p elevado a r más 1. En la práctica las fallas por sobrecarga están correlacionadas (si el proveedor está caído, falla todo), y por eso además hace falta un respaldo."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: cuánto puede esperar un pedido",
+      "md": "Configuración: espera base b = 0,5 s, tope c = 8 s, 3 reintentos, timeout de 20 s por intento. El proveedor devuelve 429 una vez cada diez pedidos.",
+      "pasos": [
+        "Topes de espera de cada reintento: n = 0 da 0,5 × 1 = 0,5 s; n = 1 da 0,5 × 2 = 1 s; n = 2 da 0,5 × 4 = 2 s. Con 3 reintentos no se llega al tope de 8 s.",
+        "Peor caso de espera entre intentos: 0,5 + 1 + 2 = 3,5 s. Con full jitter cada espera es uniforme entre 0 y su tope, así que en promedio se espera la mitad: 1,75 s.",
+        "Peor caso total si los 4 intentos agotan el timeout: 4 × 20 + 3,5 = 83,5 s. Es inaceptable para un chat: el timeout por intento tiene que bajar, por ejemplo a 8 s, que da 4 × 8 + 3,5 = 35,5 s antes de pasar al respaldo.",
+        "Probabilidad de agotar los reintentos si las fallas fueran independientes: 0,1 elevado a 4 = 0,0001, uno cada diez mil pedidos.",
+        "Con 50.000 pedidos por mes, unos 5 llegarían al respaldo. Si el proveedor tiene una caída de 10 minutos, en cambio, todos los pedidos de esos minutos llegan: la independencia no se cumple y el respaldo es lo que salva el servicio.",
+        "Conclusión: los reintentos resuelven fallas sueltas; las caídas se resuelven con timeout corto más respaldo."
+      ]
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Código base de la pre-entrega: interfaz, configuración, reintentos y respaldo",
+      "lenguaje": "python",
+      "codigo": "# Código base de la pre-entrega: cliente de LLM abstracto, configurable y robusto (simulado)\nimport asyncio\nimport os\nimport random\nfrom dataclasses import dataclass\nfrom typing import Protocol, override\n\n@dataclass(frozen=True)\nclass Config:                                   # se valida al arrancar: si algo está mal, falla ya\n    modelo: str\n    timeout_s: float\n    max_reintentos: int\n    espera_base_s: float\n    espera_tope_s: float\n\n    @classmethod\n    def desde_entorno(cls) -> \"Config\":\n        c = cls(modelo=os.environ.get(\"LLM_MODELO\", \"modelo-principal\"),\n                timeout_s=float(os.environ.get(\"LLM_TIMEOUT_S\", \"20\")),\n                max_reintentos=int(os.environ.get(\"LLM_MAX_REINTENTOS\", \"3\")),\n                espera_base_s=float(os.environ.get(\"LLM_ESPERA_BASE_S\", \"0.5\")),\n                espera_tope_s=float(os.environ.get(\"LLM_ESPERA_TOPE_S\", \"8\")))\n        if c.timeout_s <= 0 or c.max_reintentos < 0:\n            raise ValueError(\"configuración inválida\")\n        return c\n\n@dataclass\nclass Respuesta:                                # formato común, venga del proveedor que venga\n    texto: str\n    modelo: str\n    tokens_entrada: int\n    tokens_salida: int\n    intentos: int\n    espera_s: float\n\nclass ErrorTransitorio(Exception): ...          # 429, 5xx, timeouts: vale reintentar\nclass ErrorDelPedido(Exception): ...            # 400: reintentar no sirve\n\nclass ProveedorLLM(Protocol):                   # la interfaz: cualquier proveedor que tenga esto sirve\n    nombre: str\n    async def completar(self, mensajes: list[dict[str, str]]) -> tuple[str, int, int]: ...\n\nclass ProveedorSimulado:\n    def __init__(self, nombre: str, fallas: list[Exception | None]):\n        self.nombre, self.fallas = nombre, fallas\n    async def completar(self, mensajes):\n        await asyncio.sleep(0)                  # en el real, acá está la espera de red\n        falla = self.fallas.pop(0) if self.fallas else None\n        if falla:\n            raise falla\n        entrada = sum(len(m[\"content\"].split()) for m in mensajes) * 2\n        return f\"[{self.nombre}] ok\", entrada, 40\n\nclass ProveedorConEco(ProveedorSimulado):\n    @override                                    # Python 3.12: el verificador de tipos avisa si no pisa nada\n    async def completar(self, mensajes):\n        texto, e, s = await super().completar(mensajes)\n        return texto + \" (eco)\", e, s\n\ndef espera_con_jitter(intento: int, cfg: Config, rng: random.Random) -> float:\n    tope = min(cfg.espera_tope_s, cfg.espera_base_s * 2 ** intento)\n    return rng.uniform(0, tope)                  # \"full jitter\": al azar entre 0 y el tope\n\nclass ClienteRobusto[P: ProveedorLLM]:           # Python 3.12: sintaxis nueva de genéricos (PEP 695)\n    def __init__(self, principal: P, respaldo: P, cfg: Config, semilla: int = 7):\n        self.principal, self.respaldo, self.cfg = principal, respaldo, cfg\n        self.rng = random.Random(semilla)\n\n    async def completar(self, mensajes) -> Respuesta:\n        espera_total = 0.0\n        for intento in range(self.cfg.max_reintentos + 1):\n            try:\n                async with asyncio.timeout(self.cfg.timeout_s):\n                    texto, e, s = await self.principal.completar(mensajes)\n                return Respuesta(texto, self.principal.nombre, e, s, intento + 1, round(espera_total, 2))\n            except ErrorDelPedido:\n                raise                            # no se reintenta: es un error nuestro\n            except (ErrorTransitorio, TimeoutError):\n                if intento < self.cfg.max_reintentos:\n                    espera = espera_con_jitter(intento, self.cfg, self.rng)\n                    espera_total += espera       # en el real: await asyncio.sleep(espera)\n        texto, e, s = await self.respaldo.completar(mensajes)   # se agotaron los reintentos\n        return Respuesta(texto, self.respaldo.nombre, e, s, self.cfg.max_reintentos + 2, round(espera_total, 2))\n\nasync def main():\n    cfg = Config.desde_entorno()\n    print(cfg)\n    mensajes = [{\"role\": \"user\", \"content\": \"qué incluye el service de 20000 km\"}]\n    casos = {\n        \"sin fallas\": [],\n        \"dos 429 y después ok\": [ErrorTransitorio(\"429\"), ErrorTransitorio(\"429\")],\n        \"caído todo el rato\": [ErrorTransitorio(\"529\")] * 4,\n    }\n    for nombre, fallas in casos.items():\n        cliente = ClienteRobusto(ProveedorSimulado(\"principal\", list(fallas)),\n                                 ProveedorConEco(\"respaldo\", []), cfg)\n        r = await cliente.completar(mensajes)\n        print(f\"{nombre:22s} -> {r.texto:24s} intentos={r.intentos} espera={r.espera_s} s tokens={r.tokens_entrada}+{r.tokens_salida}\")\n    try:\n        cliente = ClienteRobusto(ProveedorSimulado(\"principal\", [ErrorDelPedido(\"400\")]),\n                                 ProveedorConEco(\"respaldo\", []), cfg)\n        await cliente.completar(mensajes)\n    except ErrorDelPedido as e:\n        print(\"error 400: no se reintenta ni se usa el respaldo ->\", e)\n\nasyncio.run(main())\n",
+      "salida": "Config(modelo='modelo-principal', timeout_s=20.0, max_reintentos=3, espera_base_s=0.5, espera_tope_s=8.0)\nsin fallas             -> [principal] ok           intentos=1 espera=0.0 s tokens=14+40\ndos 429 y después ok   -> [principal] ok           intentos=3 espera=0.31 s tokens=14+40\ncaído todo el rato     -> [respaldo] ok (eco)      intentos=5 espera=1.61 s tokens=14+40\nerror 400: no se reintenta ni se usa el respaldo -> 400",
+      "pie": "Solo biblioteca estándar y Python 3.12 o superior (usa la sintaxis class ClienteRobusto[P: ProveedorLLM] y typing.override). Los proveedores son simulados y las esperas se suman sin dormir, para que corra al instante; en el cliente real va await asyncio.sleep(espera). La semilla fija hace que la salida se repita. Fijate que con 4 fallas seguidas se agotan los 3 reintentos y contesta el respaldo, y que el 400 no se reintenta."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "El adaptador real: configuración con pydantic-settings y AsyncAnthropic",
+      "lenguaje": "python",
+      "codigo": "# pip install anthropic pydantic-settings\n# En el entorno: ANTHROPIC_API_KEY (la lee el SDK) y, si querés, LLM_MODELO, LLM_TIMEOUT_S...\nimport asyncio\nimport time\n\nimport anthropic\nfrom pydantic_settings import BaseSettings, SettingsConfigDict\n\n\nclass Ajustes(BaseSettings):\n    model_config = SettingsConfigDict(env_prefix=\"LLM_\", env_file=\".env\", env_file_encoding=\"utf-8\")\n    modelo: str = \"claude-sonnet-5-5\"\n    timeout_s: float = 8.0\n    max_tokens: int = 400\n\n\nclass ProveedorAnthropic:\n    nombre = \"anthropic\"\n\n    def __init__(self, ajustes: Ajustes):\n        self.a = ajustes\n        # max_retries=0: los reintentos los maneja el ClienteRobusto, no el SDK\n        self.cliente = anthropic.AsyncAnthropic(timeout=ajustes.timeout_s, max_retries=0)\n\n    async def completar(self, mensajes):\n        r = await self.cliente.messages.create(\n            model=self.a.modelo, max_tokens=self.a.max_tokens, messages=mensajes)\n        texto = \"\".join(b.text for b in r.content if b.type == \"text\")\n        return texto, r.usage.input_tokens, r.usage.output_tokens\n\n    async def completar_en_vivo(self, mensajes):\n        \"\"\"Streaming: mide el tiempo al primer token y el total.\"\"\"\n        t0, ttft, partes = time.perf_counter(), None, []\n        async with self.cliente.messages.stream(\n                model=self.a.modelo, max_tokens=self.a.max_tokens, messages=mensajes) as stream:\n            async for texto in stream.text_stream:\n                if ttft is None:\n                    ttft = time.perf_counter() - t0\n                partes.append(texto)\n            final = await stream.get_final_message()\n        return \"\".join(partes), ttft, time.perf_counter() - t0, final.usage.output_tokens\n\n\nasync def main():\n    p = ProveedorAnthropic(Ajustes())          # si un valor del entorno no valida, falla acá\n    mensajes = [{\"role\": \"user\", \"content\": \"¿Qué incluye el service de 20.000 km? Una frase.\"}]\n    texto, ttft, total, salida = await p.completar_en_vivo(mensajes)\n    print(f\"TTFT {ttft:.2f} s, total {total:.2f} s, {salida / (total - ttft):.0f} tokens/s\")\n    # Segundo turno: la API no guarda estado, se reenvía todo el historial\n    mensajes += [{\"role\": \"assistant\", \"content\": texto},\n                 {\"role\": \"user\", \"content\": \"¿Y el de 40.000?\"}]\n    print(await p.completar(mensajes))\n\nasyncio.run(main())\n",
+      "pie": "No se ejecuta en esta web: necesita los paquetes anthropic y pydantic-settings y la clave en ANTHROPIC_API_KEY. Escrito según la documentación del SDK de Python de Anthropic (AsyncAnthropic, timeout como número de segundos, max_retries, messages.stream asíncrono con text_stream y get_final_message, usage con input_tokens y output_tokens), la de pydantic-settings (BaseSettings con env_prefix y env_file) y la guía de conversaciones de varios turnos. El adaptador cumple la misma interfaz que el proveedor simulado, así que entra directo en el ClienteRobusto. Como el ejemplo solo devuelve texto, alcanza con reenviar el texto como mensaje del asistente; si hubiera bloques de pensamiento o de herramientas, la guía pide reenviar el content sin cambios."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 3. Evaluación: estados, turnos y latencia de LLMs",
+      "md": "**La API no tiene memoria.** La guía de mensajes de Claude lo dice así: por defecto la Messages API no guarda estado, así que en cada pedido se manda **el historial completo**. Para seguir una conversación se agrega la respuesta como mensaje con rol `assistant`, sin cambiarla, y después el nuevo mensaje del `user`. El **estado de la conversación** vive en tu aplicación, y es tu responsabilidad guardarlo, recortarlo y medirlo. Ver [Memoria en aplicaciones y agentes](#/leccion/E-012).\n\n**Turnos y costo.** Un **turno** es una pregunta del usuario y una respuesta del modelo. Como se reenvía todo, los tokens de entrada **crecen en cada turno**: el turno t manda el prompt de sistema más todas las preguntas y respuestas anteriores más la pregunta nueva. La suma sobre toda la conversación crece aproximadamente con el cuadrado de la cantidad de turnos. Dos remedios: una **ventana deslizante** que conserva solo los últimos k turnos (barato, pero el modelo olvida lo viejo) y la **caché de prompts**, que cobra mucho menos la parte repetida del principio.\n\n**Estados de un pedido.** Además del estado de la conversación, cada pedido pasa por estados que conviene registrar: pendiente, en curso, reintentando, completado con respuesta, completado por respaldo o fallido. Y la respuesta misma trae un `stop_reason`: `end_turn` cuando el modelo terminó; `max_tokens` cuando se cortó por el límite, y la guía sugiere subir el límite y volver a pedir porque puede no haber texto; `refusal` cuando el modelo se negó. Un cliente que trata igual un `end_turn` que un `max_tokens` muestra respuestas cortadas como si estuvieran completas.\n\n**Latencia: qué se mide.** La guía de latencia de Claude define el **tiempo al primer token** (TTFT, *time to first token*): lo que tarda en llegar el primer token de la respuesta desde que mandaste el pedido, la medida que importa cuando usás **streaming**, porque es cuando el usuario empieza a leer. Después viene la **velocidad de salida**, en tokens por segundo, y la latencia total. El TTFT crece con el largo de la entrada, y el tiempo de generación con el largo de la salida. Como cualquier latencia de red, se informa en **percentiles** (p50, la mediana, y p95, el valor que solo supera 1 de cada 20 pedidos), nunca solo en promedio. Para bajarla, la misma guía propone, en orden: elegir un modelo más rápido, acortar entrada y salida (con `max_tokens` como límite duro) y usar streaming para mejorar la latencia percibida."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "Latencia de un pedido y tokens de una conversación",
+      "tex": "\\begin{aligned} L &\\approx \\text{TTFT} + \\frac{n_{\\text{salida}}}{v} \\\\ E_t &= S + \\sum_{i=1}^{t-1} \\left(u_i + a_i\\right) + u_t \\qquad E_{\\text{total}} = \\sum_{t=1}^{T} E_t \\end{aligned}",
+      "pie": "En palabras: la latencia total L es, aproximadamente, el tiempo al primer token más la cantidad de tokens de salida dividida por la velocidad v en tokens por segundo. Los tokens de entrada del turno t son el prompt de sistema S, más todas las preguntas u y respuestas a de los turnos anteriores, más la pregunta nueva; el total de la conversación es la suma de todos los turnos. La primera es una aproximación (la velocidad no es constante); la segunda es exacta si medís los tokens con el usage de cada respuesta."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Ejemplo resuelto a mano: cinco turnos con historial completo",
+      "columnas": [
+        "Turno",
+        "Tokens de entrada",
+        "Cuenta",
+        "TTFT supuesto",
+        "Latencia total"
+      ],
+      "filas": [
+        [
+          "1",
+          "1.050",
+          "1.000 + 50",
+          "0,40 + 0,105 = 0,51 s",
+          "0,51 + 150/60 = 3,01 s"
+        ],
+        [
+          "2",
+          "1.250",
+          "1.050 + 150 + 50",
+          "0,40 + 0,125 = 0,53 s",
+          "3,03 s"
+        ],
+        [
+          "3",
+          "1.450",
+          "1.250 + 150 + 50",
+          "0,40 + 0,145 = 0,55 s",
+          "3,05 s"
+        ],
+        [
+          "4",
+          "1.650",
+          "1.450 + 150 + 50",
+          "0,40 + 0,165 = 0,57 s",
+          "3,07 s"
+        ],
+        [
+          "5",
+          "1.850",
+          "1.650 + 150 + 50",
+          "0,40 + 0,185 = 0,59 s",
+          "3,09 s"
+        ],
+        [
+          "Total",
+          "7.250",
+          "suma de la columna",
+          "",
+          ""
+        ]
+      ],
+      "pie": "Supuestos ilustrativos, no mediciones: prompt de sistema de 1.000 tokens, preguntas de 50, respuestas de 150, TTFT de 0,40 s más 0,1 s por cada 1.000 tokens de entrada, y 60 tokens por segundo de salida. Lo que muestra: la latencia casi no cambia, porque la domina la generación de los 150 tokens (2,5 s), pero los tokens de entrada, que se pagan, crecen 200 por turno. Con una ventana de 2 turnos, desde el turno 4 se mandan siempre 1.450 y el total de los cinco turnos baja a 6.650."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Evaluar estados, turnos y latencia con un simulador",
+      "lenguaje": "python",
+      "codigo": "# Estado de una conversación, turnos y latencia (TTFT, tokens/s, p50 y p95), todo simulado\nimport random\nimport statistics\n\nrng = random.Random(3)\nSISTEMA, PREGUNTA, RESPUESTA = 1000, 50, 150      # tokens por bloque (supuestos)\n\nclass Conversacion:\n    \"\"\"La API no guarda estado: el cliente guarda el historial y lo reenvía en cada turno.\"\"\"\n    def __init__(self, ventana: int | None = None):\n        self.mensajes: list[tuple[str, int]] = []  # (rol, tokens)\n        self.ventana = ventana                     # cuántos turnos viejos se conservan\n    def tokens_a_enviar(self) -> int:\n        return SISTEMA + sum(t for _, t in self.mensajes)\n    def turno(self) -> int:\n        self.mensajes.append((\"user\", PREGUNTA))\n        if self.ventana is not None:               # recorta de a pares usuario/asistente\n            while len(self.mensajes) > 2 * self.ventana + 1:\n                del self.mensajes[:2]\n        enviados = self.tokens_a_enviar()\n        self.mensajes.append((\"assistant\", RESPUESTA))\n        return enviados\n\ndef latencia(tokens_entrada: int, tokens_salida: int) -> tuple[float, float]:\n    ttft = 0.40 + 0.0001 * tokens_entrada + rng.expovariate(1 / 0.15)  # cola larga, como en la realidad\n    velocidad = max(20, rng.gauss(60, 8))                               # tokens de salida por segundo\n    return ttft, ttft + tokens_salida / velocidad\n\nfor nombre, conv in ((\"historial completo\", Conversacion()), (\"ventana de 2 turnos\", Conversacion(ventana=2))):\n    enviados = [conv.turno() for _ in range(8)]\n    print(f\"{nombre:20s} tokens por turno: {enviados}  total: {sum(enviados)}\")\n\nestados = {\"completado\": 0, \"reintentado\": 0, \"fallido\": 0}\nttfts, totales = [], []\nfor _ in range(200):\n    ttft, total = latencia(1450, RESPUESTA)\n    estado = rng.choices(list(estados), weights=[95, 4, 1])[0]          # supuesto: 4 % reintenta, 1 % falla\n    estados[estado] += 1\n    if estado != \"fallido\":\n        ttfts.append(ttft); totales.append(total)\n\ndef p(valores, q):\n    return statistics.quantiles(valores, n=100)[q - 1]\n\nprint(\"estados:\", estados)\nprint(f\"TTFT   p50 = {statistics.median(ttfts):.2f} s   p95 = {p(ttfts, 95):.2f} s\")\nprint(f\"total  p50 = {statistics.median(totales):.2f} s   p95 = {p(totales, 95):.2f} s\")\nprint(f\"con streaming el usuario ve texto a los {statistics.median(ttfts):.2f} s en la mitad de los pedidos;\"\n      f\" sin streaming, a los {statistics.median(totales):.2f} s\")\n",
+      "salida": "historial completo   tokens por turno: [1050, 1250, 1450, 1650, 1850, 2050, 2250, 2450]  total: 14000\nventana de 2 turnos  tokens por turno: [1050, 1250, 1450, 1450, 1450, 1450, 1450, 1450]  total: 11000\nestados: {'completado': 189, 'reintentado': 8, 'fallido': 3}\nTTFT   p50 = 0.67 s   p95 = 0.90 s\ntotal  p50 = 3.18 s   p95 = 4.01 s\ncon streaming el usuario ve texto a los 0.67 s en la mitad de los pedidos; sin streaming, a los 3.18 s",
+      "pie": "Solo biblioteca estándar; todo es simulado con una semilla fija, así que la salida se repite. El TTFT tiene una cola exponencial para imitar los pedidos lentos que aparecen en la realidad. Mirá tres cosas: con ocho turnos, la ventana de 2 turnos ahorra 3.000 tokens de entrada (de 14.000 a 11.000); el p95 del TTFT es 0,90 s pero el p95 total es 4,01 s; y con streaming el usuario empieza a leer a los 0,67 s en la mitad de los pedidos en lugar de esperar 3,18 s."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Tokens de entrada por turno: historial completo contra ventana de 2 turnos",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6",
+            "7",
+            "8"
+          ],
+          "datasets": [
+            {
+              "label": "Historial completo",
+              "data": [
+                1050,
+                1250,
+                1450,
+                1650,
+                1850,
+                2050,
+                2250,
+                2450
+              ]
+            },
+            {
+              "label": "Ventana de 2 turnos",
+              "data": [
+                1050,
+                1250,
+                1450,
+                1450,
+                1450,
+                1450,
+                1450,
+                1450
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "beginAtZero": true,
+              "title": {
+                "display": true,
+                "text": "tokens de entrada"
+              }
+            },
+            "x": {
+              "title": {
+                "display": true,
+                "text": "turno"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Calculado con el simulador anterior (prompt de sistema de 1.000 tokens, preguntas de 50 y respuestas de 150, supuestos ilustrativos). Con historial completo cada turno suma 200 tokens; con la ventana, la entrada se estabiliza en 1.450 desde el cuarto turno."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Casos publicados, errores comunes, costo y límites",
+      "md": "**Dos casos con números medidos.** El primero es el ya citado de Marc Brooker en el blog de arquitectura de AWS: en su simulación, con 100 clientes compitiendo, sumar jitter a la espera exponencial redujo las llamadas a menos de la mitad; la espera exponencial sin jitter fue la peor, y entre las variantes con jitter, *Full Jitter* hizo menos trabajo a cambio de tardar un poco más. El segundo es de Anthropic sobre conversaciones de varios turnos: en su artículo sobre caché de prompts, una conversación de 10 turnos con un prompt de sistema largo pasó de unos 10 segundos a unos 2,5 segundos de tiempo al primer token (−75 %) y costó 53 % menos con la caché activada. Es exactamente el problema del tema 3: el historial que se reenvía en cada turno.\n\n**Errores comunes.**\n\n- Llamar al cliente síncrono dentro de `async def`: el programa parece asíncrono pero atiende de a uno.\n- Usar `asyncio.gather` sin `return_exceptions` y creer que un error cancela al resto: las demás siguen corriendo.\n- Reintentar los 400, o reintentar en dos capas (tu cliente y el SDK) y multiplicar los intentos.\n- Esperas fijas o sin jitter: todos los clientes vuelven a chocar al mismo tiempo.\n- Timeout por defecto: el del SDK de Anthropic es de 10 minutos para pedidos sin streaming.\n- Ignorar el `stop_reason` y mostrar como completa una respuesta cortada por `max_tokens`.\n- Medir latencia con el promedio y sin separar TTFT de latencia total.\n- Leer la configuración en cualquier parte del código en lugar de validarla una vez al arrancar.\n\n**Costo.** Cada reintento que llega a responder se paga entero; un respaldo con otro modelo puede costar distinto; y la entrada de una conversación crece con cada turno, así que una charla de 20 turnos sin ventana ni caché paga muchas veces el mismo prompt de sistema. Medí siempre los tokens con el `usage` de cada respuesta.\n\n**Cuándo no hace falta todo esto.** Un script que corre una vez por noche y hace diez llamadas puede ser síncrono y reintentar a mano. La asincronía paga cuando hay **muchos pedidos esperando a la vez**: un servicio web, un procesamiento por lotes, un agente que llama varias herramientas en paralelo. Y para trabajo de cómputo puro (procesar imágenes, entrenar), asyncio no ayuda: hacen falta procesos.\n\n**Para un AI Engineer**, este cliente es la base de todo lo que sigue en el curso: las cadenas, el RAG y los agentes de los próximos módulos son, al final, muchas llamadas a este cliente."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Pre-entrega 1: Cliente de LLM robusto y asíncrono",
+      "md": "Coderhouse publica el título de la pre-entrega; este enunciado es una propuesta que cubre lo que ese título pide. **Qué se pide:** un paquete de Python, por ejemplo cliente_llm, con una interfaz común para proveedores, un adaptador real (Anthropic u otro), un proveedor simulado para tests, configuración validada desde el entorno, reintentos con espera exponencial y jitter, respaldo, streaming con medición de TTFT y un script de evaluación que mida estados, turnos y latencia. Arrancá del código base de esta lección.",
+      "pasos": [
+        "Estructura: config.py (Ajustes con pydantic-settings o un dataclass que lea el entorno y valide), proveedores.py (Protocol, adaptador real y simulado), cliente.py (ClienteRobusto) y evaluar.py.",
+        "Configuración: modelo, timeout, reintentos, espera base y tope desde variables de entorno con prefijo; la clave solo en ANTHROPIC_API_KEY; un valor inválido tiene que frenar el arranque con un mensaje claro.",
+        "Robustez: timeout por intento con asyncio.timeout o el del SDK, reintentos solo para errores transitorios con full jitter, max_retries=0 en el SDK, y respaldo con un segundo modelo.",
+        "Respuesta normalizada: texto, modelo usado, stop_reason, tokens de entrada y salida, intentos, espera y latencia; si el stop_reason es max_tokens, marcala como incompleta.",
+        "Conversación: una clase que guarde el historial, reenvíe todo en cada turno y permita una ventana de k turnos; registrá los tokens de entrada de cada turno.",
+        "Concurrencia: procesá 30 preguntas con TaskGroup y un Semaphore de 5; compará el tiempo total con hacerlo en serie.",
+        "Evaluación: corré 50 pedidos con streaming y reportá p50 y p95 de TTFT y de latencia total, tokens por segundo y la cuenta de pedidos por estado.",
+        "Tests: con el proveedor simulado, probá sin fallas, dos 429 y después éxito, caída total que termina en el respaldo, y un 400 que no se reintenta."
+      ],
+      "listo": "Está aprobado si: los cuatro tests pasan sin red ni claves; cambiar de proveedor es cambiar una línea de configuración; un timeout negativo en el entorno impide arrancar; ningún 400 se reintenta y ningún pedido espera más que el peor caso que calculaste a mano; el procesamiento concurrente de las 30 preguntas tarda claramente menos que en serie; y entregás una tabla con p50 y p95 de TTFT y de latencia total, tokens de entrada por turno con y sin ventana, y la cuenta de estados, con dos frases que expliquen qué ajustarías primero."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Un cliente de LLM serio es **asíncrono, abstracto y medible**. Asíncrono, porque una llamada al modelo es sobre todo espera, y con asyncio, TaskGroup y timeouts tu programa atiende muchas a la vez sin colgarse. Abstracto, porque una interfaz común con adaptadores te deja cambiar de proveedor, agregar un respaldo y testear sin gastar, con la configuración validada al arrancar. Y medible, porque la API no guarda estado: vos llevás la conversación turno a turno, registrás estados y tokens, y medís **TTFT, velocidad y percentiles** para saber si el sistema anda bien."
+    }
+  ],
+  "resumen": [
+    "Una llamada a un LLM es casi toda **espera**: con **asyncio** un solo hilo atiende muchas a la vez; **TaskGroup** y **asyncio.timeout** (desde 3.11) lanzan tareas y cortan esperas, y Python 3.12 sumó mejoras de rendimiento, genéricos con **PEP 695** y **@override**.",
+    "Una **interfaz común** con **adaptadores** por proveedor y una respuesta normalizada permite cambiar de modelo, tener respaldo y testear con un proveedor simulado.",
+    "La **configuración** va en variables de entorno validadas al arrancar; solo se reintentan errores **transitorios** (conexión, timeouts, 408, 409, 429, 5xx) con **espera exponencial y jitter**, y al final hay un **respaldo**.",
+    "La API **no guarda estado**: el cliente reenvía el historial y los tokens de entrada **crecen en cada turno**; una ventana deslizante o la caché de prompts lo controlan.",
+    "La latencia se mide como **TTFT**, velocidad de salida y latencia total, siempre en **percentiles**; el streaming mejora la latencia percibida."
+  ],
+  "glosario": [
+    {
+      "es": "programación asíncrona",
+      "en": "asynchronous programming",
+      "def": "Estilo en el que una función cede el control con await mientras espera una respuesta, para que el programa atienda otras tareas en ese tiempo."
+    },
+    {
+      "es": "bucle de eventos",
+      "en": "event loop",
+      "def": "El componente de asyncio que decide qué corrutina avanza: cuando una espera, le da el turno a otra que esté lista."
+    },
+    {
+      "es": "patrón adaptador",
+      "en": "adapter pattern",
+      "def": "Envolver una API concreta, como el SDK de un proveedor, detrás de una interfaz común que el resto del sistema usa sin conocer el detalle."
+    },
+    {
+      "es": "variable de entorno",
+      "en": "environment variable",
+      "def": "Valor que el sistema operativo le pasa al programa al arrancar; es el lugar para claves y configuración que no van en el código."
+    },
+    {
+      "es": "espera exponencial",
+      "en": "exponential backoff",
+      "def": "Política de reintentos en la que la espera entre intentos se duplica cada vez, con un tope; con jitter, la espera es un valor al azar hasta ese tope."
+    },
+    {
+      "es": "límite de tasa",
+      "en": "rate limit",
+      "def": "Máximo de pedidos o tokens por minuto que un proveedor acepta; al superarlo devuelve el error 429."
+    },
+    {
+      "es": "fallback",
+      "en": "fallback",
+      "def": "Respaldo: cuando el modelo principal no responde, el pedido se manda una vez a otro modelo o proveedor."
+    },
+    {
+      "es": "tiempo al primer token",
+      "en": "time to first token (TTFT)",
+      "def": "Tiempo desde que se manda el pedido hasta que llega el primer token de la respuesta; es lo que espera el usuario antes de empezar a leer con streaming."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Diez llamadas tardan 0,12; 0,25; 0,08; 0,31; 0,17; 0,22; 0,09; 0,28; 0,14 y 0,20 s. ¿Cuánto tardan aproximadamente en serie y con TaskGroup?",
+      "opciones": [
+        "1,86 s y 0,31 s",
+        "1,86 s y 0,19 s",
+        "0,31 s y 1,86 s",
+        "1,86 s en los dos casos, porque hay un solo hilo"
+      ],
+      "correcta": 0,
+      "explicacion": "En serie se suman las latencias (1,86 s). Con TaskGroup todas esperan a la vez en el mismo hilo y el total es la más lenta, 0,31 s. Un solo hilo alcanza porque el tiempo es espera, no cómputo."
+    },
+    {
+      "pregunta": "Con espera base de 0,5 s, tope de 8 s y full jitter, ¿entre qué valores está la espera antes del reintento n = 2?",
+      "opciones": [
+        "Exactamente 2 s",
+        "Entre 0 y 2 s",
+        "Entre 0 y 8 s",
+        "Entre 2 y 4 s"
+      ],
+      "correcta": 1,
+      "explicacion": "El tope es min(8; 0,5 × 2²) = 2 s, y full jitter elige un valor uniforme entre 0 y ese tope."
+    },
+    {
+      "pregunta": "¿Cuál de estos errores NO conviene reintentar?",
+      "opciones": [
+        "429 por límite de tasa",
+        "Un timeout de conexión",
+        "Un 400 por pedido mal armado",
+        "Un 529 por sobrecarga"
+      ],
+      "correcta": 2,
+      "explicacion": "El 400 es un error del pedido: va a fallar igual. Conexión, timeouts, 408, 409, 429 y 5xx son transitorios, y son los que el SDK de Anthropic reintenta por defecto."
+    },
+    {
+      "pregunta": "Prompt de sistema de 1.000 tokens, preguntas de 50 y respuestas de 150. ¿Cuántos tokens de entrada se mandan en el turno 4 con historial completo?",
+      "opciones": [
+        "1.050",
+        "1.200",
+        "1.650",
+        "4.200"
+      ],
+      "correcta": 2,
+      "explicacion": "Se reenvía todo: 1.000 + 3 turnos anteriores × (50 + 150) + 50 de la pregunta nueva = 1.650."
+    },
+    {
+      "pregunta": "En el simulador, el p50 del TTFT es 0,67 s y el p50 de la latencia total es 3,18 s. ¿Qué cambia el streaming?",
+      "opciones": [
+        "Baja la latencia total a 0,67 s",
+        "El usuario empieza a leer a los 0,67 s en la mitad de los pedidos, aunque la respuesta completa siga tardando unos 3,18 s",
+        "Reduce los tokens de salida",
+        "Elimina la necesidad de timeouts"
+      ],
+      "correcta": 1,
+      "explicacion": "El streaming no acelera la generación: muestra los tokens a medida que llegan, así que mejora la latencia percibida, que pasa a ser el TTFT."
+    },
+    {
+      "pregunta": "La respuesta llega con stop_reason igual a max_tokens. ¿Qué hace un cliente bien diseñado?",
+      "opciones": [
+        "La muestra como completa",
+        "La marca como incompleta y, si hace falta, vuelve a pedir con un límite mayor",
+        "La reintenta con espera exponencial porque es un error transitorio",
+        "Cambia al proveedor de respaldo"
+      ],
+      "correcta": 1,
+      "explicacion": "max_tokens significa que la respuesta se cortó por el límite; la guía de mensajes indica subir max_tokens y volver a pedir. No es una falla del proveedor."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Coderhouse: Curso de AI Engineering (temario)",
+      "url": "https://www.coderhouse.com/ar/cursos/ai-engineering"
+    },
+    {
+      "nombre": "Python: What's New In Python 3.12",
+      "url": "https://docs.python.org/3/whatsnew/3.12.html"
+    },
+    {
+      "nombre": "Python: Coroutines and Tasks (asyncio)",
+      "url": "https://docs.python.org/3/library/asyncio-task.html"
+    },
+    {
+      "nombre": "pydantic-settings: Settings Management",
+      "url": "https://pydantic.dev/docs/validation/latest/concepts/pydantic_settings/"
+    },
+    {
+      "nombre": "Claude: SDK de Python (async, timeouts, reintentos, streaming)",
+      "url": "https://platform.claude.com/docs/en/api/sdks/python"
+    },
+    {
+      "nombre": "Claude: Working with the Messages API (turnos y stop_reason)",
+      "url": "https://platform.claude.com/docs/en/build-with-claude/working-with-messages"
+    },
+    {
+      "nombre": "Claude: Reducing latency (TTFT)",
+      "url": "https://platform.claude.com/docs/en/test-and-evaluate/strengthen-guardrails/reduce-latency"
+    },
+    {
+      "nombre": "Marc Brooker, AWS Architecture Blog: Exponential Backoff And Jitter (2015)",
+      "url": "https://aws.amazon.com/blogs/architecture/exponential-backoff-and-jitter/"
+    }
+  ],
+  "verificado": "2026-12-16"
+}
