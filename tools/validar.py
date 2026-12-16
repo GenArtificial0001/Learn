@@ -26,6 +26,39 @@ def cargar(rel):
         return None
 
 
+YOUTUBE_URL = re.compile(r"https://www\.youtube\.com/watch\?v=[A-Za-z0-9_-]{11}")
+
+
+def validar_videos(donde, videos):
+    """Videos de YouTube de una lección (opcional): solo enlaces verificados, sin parámetros extra."""
+    if videos is None:
+        return
+    if not isinstance(videos, list):
+        errores.append(f"{donde}: 'videos' tiene que ser una lista")
+        return
+    if len(videos) > 4:
+        errores.append(f"{donde}: más de 4 videos; elegí los mejores")
+    vistos = set()
+    for v in videos:
+        url = str(v.get("url", ""))
+        if not YOUTUBE_URL.fullmatch(url):
+            errores.append(f"{donde}: video con URL inválida (tiene que ser https://www.youtube.com/watch?v=ID de 11 caracteres, sin nada más): {url}")
+        if url in vistos:
+            errores.append(f"{donde}: video repetido {url}")
+        vistos.add(url)
+        if not str(v.get("titulo", "")).strip():
+            errores.append(f"{donde}: video sin 'titulo' (el título real del video)")
+        if v.get("idioma") not in ("es", "en"):
+            errores.append(f"{donde}: video con 'idioma' distinto de es o en")
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(v.get("verificado", ""))):
+            errores.append(f"{donde}: video sin fecha 'verificado' (AAAA-MM-DD en que se comprobó que existe)")
+        for k in ("vistas", "me_gusta"):
+            if k in v and not (isinstance(v[k], int) and v[k] >= 0):
+                errores.append(f"{donde}: video con '{k}' que no es un número entero (lo mide tools/verificar_videos.py; nunca a mano)")
+        if ("vistas" in v) != ("medido" in v):
+            errores.append(f"{donde}: video con 'vistas' sin 'medido' (o al revés)")
+
+
 def validar_bloque(donde, b):
     if b.get("tipo") not in TIPOS:
         errores.append(f"{donde}: bloque con tipo desconocido {b.get('tipo')}")
@@ -312,6 +345,7 @@ def main():
         for f in L.get("fuentes", []):
             if not str(f.get("url", "")).startswith("https://"):
                 errores.append(f"{i}: fuente sin URL https")
+        validar_videos(i, L.get("videos"))
         tipos = {b.get("tipo") for b in L.get("bloques", [])}
         if not tipos & {"diagrama", "grafico", "interactivo"}:
             avisos.append(f"{i}: no tiene ningún gráfico, diagrama ni interactivo")
@@ -485,7 +519,19 @@ def validar_paginas():
                 errores.append(f"{carpeta}/index.html no está al día con index.html (corré python3 tools/paginas.py)")
 
 
+def validar_candidatos_videos():
+    """Candidatos de videos (los revisa y elige tools/verificar_videos.py): solo URLs limpias de YouTube."""
+    if not os.path.exists(os.path.join(DATA, "videos_candidatos.json")):
+        return
+    cand = cargar("videos_candidatos.json") or {}
+    for lid, lista in cand.get("lecciones", {}).items():
+        for c in lista:
+            if not YOUTUBE_URL.fullmatch(str(c.get("url", ""))):
+                errores.append(f"videos_candidatos.json: {lid} tiene una URL inválida: {c.get('url')}")
+
+
 main()
+validar_candidatos_videos()
 validar_fuentes()
 validar_cambios()
 validar_paginas()

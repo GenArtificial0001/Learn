@@ -10,6 +10,26 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.22.0] - 2026-12-16
+
+### Agregado
+- **Videos de YouTube en las lecciones:** pedido de Jorge para entender mejor cada tema cuando la teoría sola no alcanza. Cada lección puede mostrar hasta 3 videos en "Videos para entenderlo mejor", embebidos en la página: se ve la miniatura y el reproductor (`youtube-nocookie.com`) se carga recién al tocarla, con el enlace "Abrir en YouTube" de respaldo.
+- 305 videos en 122 lecciones, sacados de búsquedas reales en YouTube (ningún id inventado), en español cuando hay buenos. Son provisorios hasta que la elección por cifras los confirme.
+- **Elección por vistas y "me gusta":** por lección se juntan de 4 a 6 candidatos relevantes en `data/videos_candidatos.json` (369 candidatos por ahora). Gana el que suma más vistas y mejor proporción de "me gusta", en español primero. Solo entran los que YouTube deja insertar (comprobado con oEmbed). Las vistas, los "me gusta" y la fecha de la medición quedan guardados en cada video; nunca se escriben a mano.
+- `tools/verificar_videos.py`: comprueba cada video, saca los rotos (borrados, privados o que no se dejan insertar), los cambia por el mejor candidato de reserva y anota en `data/videos_rotos.json` lo que necesita una búsqueda nueva. Si un video anda, se queda el mismo.
+- Acción de GitHub **"Videos"** (`.github/workflows/videos.yml`): revisa los videos los **domingos a las 2:00** (Argentina), elige por cifras cada vez que se suman candidatos y se puede correr a mano. Sube cambios solo si hubo alguno.
+- Rutina de Claude **"Verificar videos de Learn"** los **domingos a las 3:00**: busca reemplazos para lo que la acción no pudo cambiar.
+- `AUTOMATIZACION.md`: qué corre solo, cuándo, qué hace y qué deja registrado.
+- El validador controla el formato de los videos y de los candidatos.
+
+### Cambiado
+- **Proyecto retomado desde esta cuenta de Claude Duet** el 16/12/2026 (la cuenta anterior se quedó sin tokens). Las corridas del 16/12 a las 6, 12 y 17 hs no llegaron a hacerse.
+- **Actualización diaria a las 00:00:** las novedades, la lección del día y el diccionario pasan de tres veces por día (6, 12 y 17 hs) a **una vez por día a las 00:00** (Argentina). La web, el README y `UPDATE.md` ya dicen el horario nuevo.
+
+### Pendiente de Jorge
+- Cambiar en GitHub la rama por defecto del repositorio a `main` (hoy es una rama vieja de la primera versión).
+- Para que las vistas y los "me gusta" se midan de forma confiable, sumar en el repositorio el secreto `YOUTUBE_API_KEY` (una clave de la API de datos de YouTube). Sin él, la acción lee las cifras de la página del video cuando puede, y si no puede las deja vacías.
+
 ## [1.21.0] - 2026-12-16
 
 ### Agregado

@@ -13,7 +13,8 @@ Web didáctica y **auto actualizable** para aprender Inteligencia Artificial en 
 - **Fuentes**: canales de YouTube, podcasts, newsletters, repositorios y comunidades para estar al día con IA, con filtros por formato, idioma y nivel.
 - **Versión y cambios**: el pie muestra la versión y la página Cambios lee `CHANGELOG.md`.
 - **Progreso**: cómo crece la web y cuánto estudiaste vos (guardado en tu navegador).
-- Se actualiza **todos los días a las 6, 12 y 17 hs** (hora de Argentina).
+- **Videos de YouTube** en cada lección, embebidos: se ve la miniatura y el reproductor carga solo al tocarla. Se eligen entre varios candidatos por vistas y "me gusta", y una acción de GitHub los revisa cada domingo.
+- Se actualiza **todos los días a las 00:00** (hora de Argentina). Todas las automatizaciones están en [AUTOMATIZACION.md](AUTOMATIZACION.md).
 
 ## Cómo está armada
 
@@ -38,6 +39,11 @@ data/noticias-archivo.json  novedades con más de 6 meses
 data/diccionario.json    diccionario de conceptos (se marcan solos en el texto)
 data/progreso.json       próximo paso y registro de actualizaciones
 tools/validar.py         valida los datos antes de subir
+tools/verificar_videos.py  revisa los videos de YouTube (oEmbed), mide vistas y me gusta, cambia los rotos
+data/videos_candidatos.json  candidatos de videos por lección (la web no los lee)
+data/videos_rotos.json   resultado de la última revisión de videos
+.github/workflows/videos.yml  acción "Videos": domingos 2:00 de Argentina
+AUTOMATIZACION.md        qué corre solo, cuándo y qué registra
 UPDATE.md                cómo agregar una actualización
 ```
 

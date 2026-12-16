@@ -1,0 +1,295 @@
+"""Verifica y elige los videos de YouTube de las lecciones. Corre en GitHub (acción "Videos"), sin gastar tokens.
+
+Qué hace:
+- Comprueba cada video de cada lección con el oEmbed de YouTube:
+    200 = existe y se puede insertar en la página; 401 = el dueño no deja insertarlo; 400/403/404 = borrado o privado.
+  Los que no se pueden ver o insertar cuentan como ROTOS. Un error de red (429, 5xx, sin conexión) NO cuenta
+  como roto: se deja el video y se vuelve a mirar la semana siguiente.
+- Mide vistas y "me gusta":
+    con la variable YOUTUBE_API_KEY (secreto del repo) usa la API de datos de YouTube (lo más confiable);
+    sin clave, lee la página del video (puede fallar; entonces quedan sin cifra, nunca se inventan).
+- Si un video está roto, lo saca y pone en su lugar el mejor candidato sin usar de data/videos_candidatos.json.
+  Si anda, se queda el mismo ("si está roto buscar otro, si no sigue el mismo").
+- Escribe data/videos_rotos.json: lo que se sacó esta vez, los reemplazos y las lecciones que perdieron videos
+  sin reserva que ande ("necesitan_busqueda"). La rutina de Claude de los domingos lee ese archivo y busca videos nuevos solo para eso.
+
+Modos:
+  python3 tools/verificar_videos.py            revisión semanal (rotos y cifras)
+  python3 tools/verificar_videos.py --elegir   además elige ("licita") los videos de las lecciones que todavía
+                                               no se eligieron por cifras: entre todos sus candidatos que se
+                                               pueden insertar, gana el de más vistas y mejor proporción de
+                                               "me gusta" (ver puntaje()), primero los que están en español.
+Opciones: --solo L-001,L-002 (solo esas lecciones), --sin-red (no consulta nada; para probar el formato).
+"""
+import datetime
+import json
+import math
+import os
+import pathlib
+import re
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+RAIZ = pathlib.Path(__file__).resolve().parent.parent
+DATA = RAIZ / "data"
+LECCIONES = DATA / "lecciones"
+CANDIDATOS = DATA / "videos_candidatos.json"
+ROTOS = DATA / "videos_rotos.json"
+MAX_VIDEOS = 3
+MIN_VISTAS_ES = 1000  # un video en español con menos vistas que esto no pasa adelante de uno en inglés
+URL_OK = re.compile(r"https://www\.youtube\.com/watch\?v=([A-Za-z0-9_-]{11})")
+UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
+HOY = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=-3))).date().isoformat()
+
+
+def leer(p, defecto):
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return defecto
+
+
+def escribir(p, datos):
+    p.write_text(json.dumps(datos, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def pedir(url, cabeceras=None, tiempo=20):
+    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept-Language": "es-AR,es;q=0.9,en;q=0.8", **(cabeceras or {})})
+    try:
+        with urllib.request.urlopen(req, timeout=tiempo) as r:
+            return r.status, r.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        return e.code, ""
+    except Exception:  # noqa: BLE001  (sin red, tiempo agotado...)
+        return None, ""
+
+
+def oembed(vid):
+    """('ok', datos) | ('roto', motivo) | ('incierto', motivo)"""
+    u = "https://www.youtube.com/oembed?format=json&url=" + urllib.parse.quote(f"https://www.youtube.com/watch?v={vid}", safe="")
+    for intento in range(3):
+        cod, txt = pedir(u)
+        if cod == 200:
+            try:
+                return "ok", json.loads(txt)
+            except ValueError:
+                return "incierto", "respuesta rara del oEmbed"
+        if cod == 401:
+            return "roto", "el dueño no deja insertarlo en otras páginas"
+        if cod in (400, 403, 404):
+            return "roto", "borrado o privado"
+        time.sleep(2 * (intento + 1))
+    return "incierto", f"no se pudo consultar (código {cod})"
+
+
+def cifras_api(ids, clave):
+    """{id: (vistas, me_gusta, insertable)} con la API de datos de YouTube."""
+    res = {}
+    for k in range(0, len(ids), 50):
+        q = urllib.parse.urlencode({"part": "statistics,status", "id": ",".join(ids[k:k + 50]), "key": clave})
+        cod, txt = pedir("https://www.googleapis.com/youtube/v3/videos?" + q)
+        if cod != 200:
+            print(f"aviso: la API de YouTube respondió {cod}; sigo sin cifras para este grupo")
+            continue
+        for it in json.loads(txt).get("items", []):
+            st, ss = it.get("statistics", {}), it.get("status", {})
+            vistas = int(st["viewCount"]) if "viewCount" in st else None
+            gusta = int(st["likeCount"]) if "likeCount" in st else None
+            res[it["id"]] = (vistas, gusta, ss.get("embeddable", True) and ss.get("privacyStatus") == "public")
+    return res
+
+
+def _numero(s):
+    s = re.sub(r"[^\d]", "", s or "")
+    return int(s) if s else None
+
+
+def cifras_pagina(vid):
+    """(vistas, me_gusta) leyendo la página del video; None si no aparece."""
+    cod, html = pedir(f"https://www.youtube.com/watch?v={vid}&hl=en", {"Cookie": "CONSENT=YES+1; SOCS=CAI"})
+    if cod != 200 or not html:
+        return None, None
+    m = re.search(r'"videoDetails":\{.*?"viewCount":"(\d+)"', html, re.S)
+    vistas = int(m.group(1)) if m else None
+    gusta = None
+    for pat in (r'"likeCount":"(\d+)"', r'along with ([\d,\.]+) other', r'"label":"([\d,\.]+) likes"', r'"accessibilityText":"like this video along with ([\d,\.]+)'):
+        m = re.search(pat, html)
+        if m:
+            gusta = _numero(m.group(1))
+            break
+    return vistas, gusta
+
+
+def puntaje(v):
+    """Más vistas gana; una buena proporción de "me gusta" suma hasta el doble (así no gana solo lo más viejo)."""
+    vistas, gusta = v.get("vistas"), v.get("me_gusta")
+    if not vistas:
+        return -1.0
+    prop = min((gusta or 0) / vistas, 0.1)  # 10 % o más de "me gusta" es excelente
+    return math.log10(1 + vistas) * (1 + 10 * prop)
+
+
+def clave_orden(v, pos):
+    es = v.get("idioma") == "es" and (v.get("vistas") is None or v["vistas"] >= MIN_VISTAS_ES)
+    return (0 if es else 1, -puntaje(v), pos)
+
+
+def main():
+    args = sys.argv[1:]
+    elegir, sin_red = "--elegir" in args, "--sin-red" in args
+    solo = set()
+    if "--solo" in args:
+        solo = set(args[args.index("--solo") + 1].split(","))
+    clave = os.environ.get("YOUTUBE_API_KEY", "").strip()
+    cand_doc = leer(CANDIDATOS, {"lecciones": {}})
+    cands = cand_doc.setdefault("lecciones", {})
+    descartados = cand_doc.setdefault("descartados", {})
+    rotos_prev = leer(ROTOS, {})
+    rotos, cambios, sin_video, inciertos = [], [], [], 0
+    cache = {}
+
+    def estado(vid):
+        if sin_red:
+            return "ok", {}
+        if vid not in cache:
+            cache[vid] = oembed(vid)
+            time.sleep(0.3)
+        return cache[vid]
+
+    archivos = sorted(p for p in LECCIONES.glob("*.json") if p.name != "indice.json")
+    # cifras de todo lo que se va a mirar, de una vez si hay clave
+    todos = set()
+    for p in archivos:
+        L = leer(p, {})
+        if solo and L.get("id") not in solo:
+            continue
+        for v in L.get("videos", []) + (cands.get(L.get("id"), []) if elegir else []):
+            m = URL_OK.fullmatch(v.get("url", ""))
+            if m:
+                todos.add(m.group(1))
+    api = cifras_api(sorted(todos), clave) if (clave and not sin_red) else {}
+
+    def medir(v):
+        vid = URL_OK.fullmatch(v["url"]).group(1)
+        if sin_red:
+            return
+        if vid in api:
+            vistas, gusta, _ = api[vid]
+        else:
+            vistas, gusta = cifras_pagina(vid)
+            time.sleep(0.5)
+        if vistas is not None:
+            v["vistas"] = vistas
+            v["medido"] = HOY
+        if gusta is not None:
+            v["me_gusta"] = gusta
+
+    for p in archivos:
+        L = leer(p, {})
+        lid = L.get("id")
+        if not lid or (solo and lid not in solo):
+            continue
+        actuales = L.get("videos", [])
+        usados = {v["url"] for v in actuales}
+        malos = set(descartados.get(lid, []))
+        cambio = False
+        # 1) revisar los que están
+        quedan = []
+        for v in actuales:
+            m = URL_OK.fullmatch(v.get("url", ""))
+            est, info = ("roto", "URL inválida") if not m else estado(m.group(1))
+            if m and est == "ok" and api.get(m.group(1), (0, 0, True))[2] is False:
+                est, info = "roto", "privado o no se deja insertar (API)"
+            if est == "roto":
+                rotos.append({"leccion": lid, "tema": v.get("tema", ""), "titulo": v.get("titulo", ""), "url": v.get("url"), "motivo": info})
+                descartados.setdefault(lid, []).append(v.get("url"))
+                malos.add(v.get("url"))
+                cambio = True
+                continue
+            if est == "incierto":
+                inciertos += 1
+            elif isinstance(info, dict) and info.get("author_name") and not v.get("canal"):
+                v["canal"] = info["author_name"]
+                cambio = True
+            quedan.append(v)
+        # 2) elegir ("licitar") si nunca se eligió por cifras, o completar si faltan por roturas
+        nunca_elegida = not any("medido" in v for v in quedan)
+        reserva = [dict(c) for c in cands.get(lid, []) if c.get("url") not in malos]
+        if elegir and nunca_elegida and reserva:
+            pool = {v["url"]: v for v in quedan}
+            for c in reserva:
+                pool.setdefault(c["url"], c)
+            vivos = []
+            for pos, v in enumerate(pool.values()):
+                m = URL_OK.fullmatch(v.get("url", ""))
+                if not m:
+                    continue
+                est, info = estado(m.group(1))
+                if est == "roto" or (m.group(1) in api and api[m.group(1)][2] is False):
+                    malos.add(v["url"])
+                    descartados.setdefault(lid, []).append(v["url"])
+                    continue
+                if isinstance(info, dict) and info.get("author_name"):
+                    v["canal"] = info["author_name"]
+                medir(v)
+                vivos.append((clave_orden(v, pos), v))
+            vivos.sort(key=lambda x: x[0])
+            nuevos = [v for _, v in vivos[:MAX_VIDEOS]]
+            if [v["url"] for v in nuevos] != [v["url"] for v in quedan] or nuevos != quedan:
+                quedan, cambio = nuevos, True
+        else:
+            for v in quedan:
+                antes = (v.get("vistas"), v.get("me_gusta"))
+                medir(v)
+                if (v.get("vistas"), v.get("me_gusta")) != antes:
+                    cambio = True
+            while len(quedan) < MAX_VIDEOS and len(quedan) < len(actuales):
+                libres = [c for c in reserva if c["url"] not in usados and c["url"] not in {v["url"] for v in quedan}]
+                puesto = None
+                for c in libres:
+                    est, info = estado(URL_OK.fullmatch(c["url"]).group(1)) if URL_OK.fullmatch(c.get("url", "")) else ("roto", "")
+                    if est == "ok":
+                        if isinstance(info, dict) and info.get("author_name"):
+                            c["canal"] = info["author_name"]
+                        medir(c)
+                        puesto = c
+                        break
+                    descartados.setdefault(lid, []).append(c["url"])
+                    malos.add(c["url"])
+                if not puesto:
+                    break
+                quedan.append(puesto)
+                cambios.append({"leccion": lid, "puesto": puesto["url"]})
+                cambio = True
+        for v in quedan:
+            v.pop("busqueda", None)
+        if len(quedan) < len(actuales):
+            sin_video.append(lid)  # perdió videos y no había reserva que anduviera: la rutina busca nuevos
+        if cambio:
+            if quedan:
+                L["videos"] = quedan
+            else:
+                L.pop("videos", None)
+            escribir(p, L)
+    for lid in list(descartados):
+        descartados[lid] = sorted(set(descartados[lid]))
+    escribir(CANDIDATOS, cand_doc)
+    nuevo = {
+        "revisado": HOY,
+        "como": "tools/verificar_videos.py (acción de GitHub 'Videos'); oEmbed de YouTube" + (" + API de datos" if clave else " + página del video para las cifras"),
+        "rotos": rotos,
+        "reemplazos": cambios,
+        "necesitan_busqueda": sorted(set(sin_video)),
+        "inciertos": inciertos,
+    }
+    viejo = {k: v for k, v in rotos_prev.items() if k != "revisado"}
+    if {k: v for k, v in nuevo.items() if k != "revisado"} != viejo or not ROTOS.exists():
+        escribir(ROTOS, nuevo)
+    print(f"Rotos: {len(rotos)} · reemplazos: {len(cambios)} · lecciones que necesitan búsqueda: {len(set(sin_video))} · sin respuesta: {inciertos}")
+
+
+if __name__ == "__main__":
+    main()

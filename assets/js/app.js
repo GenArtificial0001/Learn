@@ -4,7 +4,7 @@
 
   const LS_ESTUDIADAS = "learn.estudiadas";   // { "L-001": "2026-12-14", ... }
   const LS_QUIZ = "learn.quiz";               // { "L-001": {aciertos, total, fecha} }
-  const HORAS_ACT = [6, 12, 17];               // hora de Argentina (UTC-3)
+  const HORAS_ACT = [0];                       // una vez por día, a las 00:00 de Argentina (UTC-3), desde el 16/12/2026
 
   const cache = {};
   const charts = [];
@@ -15,6 +15,38 @@
   const md = (s) => (window.marked ? window.marked.parse(String(s ?? "")) : esc(s));
   const mdInline = (s) => (window.marked ? window.marked.parseInline(String(s ?? "")) : esc(s));
   const safeUrl = (u) => (/^https:\/\//i.test(u || "") ? u : "#");
+  // Videos de YouTube de una lección: se muestra la miniatura y el reproductor se carga solo al tocar
+  // (youtube-nocookie, así la lección no baja varios reproductores de golpe en el celular).
+  const idYoutube = (u) => { const m = /^https:\/\/www\.youtube\.com\/watch\?v=([A-Za-z0-9_-]{11})$/.exec(u || ""); return m ? m[1] : ""; };
+  const cifraCorta = (n) => (n >= 1e6 ? (n / 1e6).toLocaleString("es-AR", { maximumFractionDigits: 1 }) + " M" : n >= 1e3 ? Math.round(n / 1e3).toLocaleString("es-AR") + " mil" : String(n));
+  const fichaVideo = (v) => {
+    const id = idYoutube(v.url);
+    if (!id) return "";
+    const datos = [v.canal, Number.isFinite(v.vistas) ? `${cifraCorta(v.vistas)} vistas` : "", Number.isFinite(v.me_gusta) ? `${cifraCorta(v.me_gusta)} me gusta` : "", v.idioma === "en" ? "en inglés" : "en español"].filter(Boolean);
+    return `<figure class="video-ficha" data-yt="${esc(id)}">
+      <button type="button" class="video-play" aria-label="Ver el video: ${esc(v.titulo)}">
+        <img src="https://i.ytimg.com/vi/${esc(id)}/hqdefault.jpg" alt="" loading="lazy" decoding="async" width="480" height="360">
+        <span class="video-boton">${Ico("play")}</span>
+      </button>
+      <figcaption><b>${esc(v.titulo)}</b><span class="small muted">${esc(datos.join(" · "))}</span>${v.tema ? `<span class="small">Para: ${esc(v.tema)}</span>` : ""}<a class="small" href="${esc(safeUrl(v.url))}" target="_blank" rel="noopener noreferrer">Abrir en YouTube</a></figcaption>
+    </figure>`;
+  };
+  // Un toque en la miniatura la cambia por el reproductor (delegado: sirve en cualquier vista).
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest && e.target.closest(".video-play");
+    if (!b) return;
+    const fig = b.closest(".video-ficha");
+    const id = fig && fig.dataset.yt;
+    if (!/^[A-Za-z0-9_-]{11}$/.test(id || "")) return;
+    const f = document.createElement("iframe");
+    f.src = `https://www.youtube-nocookie.com/embed/${id}?autoplay=1&rel=0&playsinline=1`;
+    f.title = b.getAttribute("aria-label") || "Video de YouTube";
+    f.allow = "accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share";
+    f.allowFullscreen = true;
+    f.referrerPolicy = "strict-origin-when-cross-origin";
+    f.className = "video-iframe";
+    b.replaceWith(f);
+  });
   const leer = (k) => { try { return JSON.parse(localStorage.getItem(k)) || {}; } catch (e) { return {}; } };
   const guardar = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* sin almacenamiento */ } };
   const hoyISO = () => new Date().toISOString().slice(0, 10);
@@ -174,11 +206,8 @@
   }
 
   function proximaActualizacion() {
-    // hora actual en Argentina (UTC-3, sin horario de verano)
-    const ahora = new Date(Date.now() - 3 * 3600 * 1000);
-    const h = ahora.getUTCHours() + ahora.getUTCMinutes() / 60;
-    const prox = HORAS_ACT.find((x) => x > h);
-    return prox !== undefined ? `hoy a las ${prox} hs` : `mañana a las ${HORAS_ACT[0]} hs`;
+    // una sola corrida por día, a las 00:00 de Argentina: la próxima siempre es la medianoche que viene
+    return `esta noche a las ${String(HORAS_ACT[0]).padStart(2, "0")}:00`;
   }
 
   function leccionesPublicadas(indice) { return indice.lecciones || []; }
@@ -452,7 +481,7 @@
     app.innerHTML = `
       <section class="hero">
         <canvas class="helice" aria-hidden="true"></canvas>
-        <span class="chip accent">Se actualiza a las 6, 12 y 17 hs · próxima ${esc(proximaActualizacion())}</span>
+        <span class="chip accent">Se actualiza todos los días a las 00:00 · próxima ${esc(proximaActualizacion())}</span>
         <h1>Aprendé Inteligencia Artificial, un paso por día</h1>
         <p class="lead">Lecciones cortas y visuales en español, armadas con los programas de <b>Berkeley, Stanford, MIT, Tokio y Tsinghua</b>, con la Licenciatura en IA de la <b>UTN</b> como referencia local. Y lo último que pasa en IA, explicado y con su fuente.</p>
         <div class="btn-row">
@@ -880,7 +909,7 @@
         ? `<h1>${esc(infoC.leccion.titulo)}</h1><p class="aviso">Esta lección de la carrera todavía no se publicó.</p><p><a href="#/carreras">← Volver a Carreras de AI Engineer</a></p>`
         : infoP
         ? `<h1>${esc(infoP.leccion.titulo)}</h1><p class="aviso">Esta lección práctica ya está en el programa de <b>${esc(infoP.ruta.titulo)}</b> pero todavía no se escribió.</p><p><a href="#/practica">← Volver a Aprendé a usar</a></p>`
-        : `<h1>${esc(info ? info.leccion.titulo : id)}</h1><p class="aviso">Esta lección todavía no se publicó. Se agrega en alguna de las próximas actualizaciones (6, 12 o 17 hs).</p><p><a href="#/temario">← Volver al temario</a></p>`;
+        : `<h1>${esc(info ? info.leccion.titulo : id)}</h1><p class="aviso">Esta lección todavía no se publicó. Se agrega en alguna de las próximas actualizaciones (todos los días a las 00:00).</p><p><a href="#/temario">← Volver al temario</a></p>`;
       return;
     }
     const L = await cargar(`data/lecciones/${meta.archivo || id + ".json"}`);
@@ -919,6 +948,7 @@
         ${L.resumen?.length ? `<div class="bloque-l card"><h3 style="margin-top:0">En resumen</h3><ul>${L.resumen.map((r) => `<li>${mdInline(r)}</li>`).join("")}</ul></div>` : ""}
         ${L.glosario?.length ? `<div class="bloque-l card"><h3 style="margin-top:0">Glosario (español · inglés)</h3><dl class="glosario">${L.glosario.map((g) => `<dt>${esc(g.es)} <span class="en">· ${esc(g.en)}</span></dt><dd>${mdInline(g.def)}</dd>`).join("")}</dl></div>` : ""}
         ${L.quiz?.length ? `<div class="bloque-l card quiz" id="quiz" data-voz="Al final hay un cuestionario para responder en pantalla."><h3 style="margin-top:0">Ponete a prueba</h3></div>` : ""}
+        ${L.videos?.length ? `<div class="bloque-l card videos-l" data-voz="Hay videos de YouTube para entender mejor el tema, que están en pantalla."><h3 style="margin-top:0">${Ico("play")} Videos para entenderlo mejor</h3><p class="small muted no-voz">Cuando la teoría no alcanza, un video ayuda. Tocá uno para verlo acá mismo.</p><div class="videos-grid no-voz">${L.videos.map(fichaVideo).join("")}</div></div>` : ""}
         ${L.fuentes?.length ? `<div class="bloque-l" data-voz="La lección termina con las fuentes para profundizar, que están en pantalla."><h3>Para profundizar (fuentes)</h3><ul>${L.fuentes.map((f) => `<li><a href="${esc(safeUrl(f.url))}" target="_blank" rel="noopener noreferrer">${esc(f.nombre)}</a>${f.nota ? ` · <span class="muted">${esc(f.nota)}</span>` : ""}</li>`).join("")}</ul></div>` : ""}
         <div class="btn-row" style="margin-top:20px">
           <button class="btn ${est[id] ? "secondary" : "ok"}" id="marcar">${est[id] ? "Desmarcar como estudiada" : `${Ico("check")} Marcar como estudiada`}</button>
@@ -1372,7 +1402,7 @@
     app.innerHTML = `
       <h1>Acerca de Learn</h1>
       <div class="card">
-        <p style="margin-top:0"><b>Learn</b> es una web de aprendizaje de Inteligencia Artificial que se actualiza sola tres veces por día (6, 12 y 17 hs, hora de Argentina).</p>
+        <p style="margin-top:0"><b>Learn</b> es una web de aprendizaje de Inteligencia Artificial que se actualiza sola todos los días a las 00:00 (hora de Argentina).</p>
         <h3>De dónde sale el temario</h3>
         <p>La base son los programas públicos de universidades que llevan la delantera en IA, porque la información llega primero ahí. La Licenciatura en Inteligencia Artificial de la UTN (Plan 2026) se usa como referencia local para ordenar los contenidos.</p>
         <ul>${Object.entries(temario.fuentes || {}).map(([k, v]) => `<li><b>${esc(k)}</b>: ${esc(v)}</li>`).join("")}</ul>

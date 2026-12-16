@@ -1,6 +1,6 @@
-# Cómo actualizar la web (guía para la rutina de las 6, 12 y 17 hs)
+# Cómo actualizar la web (guía para la rutina diaria de las 00:00)
 
-Esta guía la sigue la actualización automática que corre **todos los días a las 6, 12 y 17 hs (hora de Argentina, UTC-3)**. Cada corrida agrega novedades y **una** lección, suma al diccionario los conceptos nuevos, marca el progreso, valida y sube los cambios. La web lee todo de `data/` y de `CHANGELOG.md`, así que **una actualización solo edita archivos JSON y agrega una entrada a `CHANGELOG.md`**: no hace falta tocar HTML, CSS ni JS.
+Esta guía la sigue la actualización automática que corre **todos los días a las 00:00 (hora de Argentina, UTC-3)**; hasta el 16/12/2026 corría a las 6, 12 y 17 hs. Todas las automatizaciones (cuándo corren, qué hacen y qué registran) están en [AUTOMATIZACION.md](AUTOMATIZACION.md). Cada corrida agrega novedades y **una** lección, suma al diccionario los conceptos nuevos, marca el progreso, valida y sube los cambios. La web lee todo de `data/` y de `CHANGELOG.md`, así que **una actualización solo edita archivos JSON y agrega una entrada a `CHANGELOG.md`**: no hace falta tocar HTML, CSS ni JS.
 
 Todo el contenido va en **español rioplatense** (voseo), con los términos técnicos también en inglés.
 
@@ -125,6 +125,8 @@ Si una lección necesita un interactivo nuevo, se puede agregar en `assets/js/wi
 - Conectá con lo ya publicado ("lo vimos en L-002") y, si se puede, con una novedad.
 - La base son las universidades de otros países (la información llega primero ahí); la UTN es la referencia local.
 
+**Videos de YouTube.** Cada lección nueva lleva sus videos; ver la sección [Videos de YouTube](#videos-de-youtube-todas-las-corridas) más abajo.
+
 **Publicala en el índice.** Agregá a `data/lecciones/indice.json`:
 
 ```json
@@ -170,6 +172,45 @@ Formato de cada término (en la lista `terminos`; el orden no importa, la web lo
 - `leccion` (opcional): la lección publicada que lo explica a fondo.
 - `ambito` (opcional): `["lecciones"]` o `["noticias"]` si la palabra solo es técnica en ese contexto (por ejemplo, "frontera" en búsqueda vs. "modelo de frontera" en noticias). Sin `ambito`, se marca en los dos.
 - Si cambiás algo, actualizá también `actualizado` (fecha) al principio del archivo.
+
+## Videos de YouTube (todas las corridas)
+
+Regla de Jorge (16/12/2026): *"enlaces de videos de YouTube relacionados con los temas para comprender mucho más cada tema porque a veces la teoría no se entiende"*, embebidos en la página, elegidos por **más vistas y más "me gusta"**, y con los enlaces revisados todas las semanas.
+
+Cómo se ve: cada lección muestra hasta 3 videos en el recuadro "Videos para entenderlo mejor", antes de las fuentes. Se ve la **miniatura**, y el reproductor (de `youtube-nocookie.com`) se carga **recién al tocarla**, así la lección no baja varios reproductores de golpe en el celular. Cada video tiene además "Abrir en YouTube".
+
+**1. Juntar candidatos (lo hace la corrida, con búsquedas).** Por cada lección nueva juntá de **4 a 6 candidatos** en `data/videos_candidatos.json`, en `lecciones["<id>"]`:
+
+```json
+{"titulo": "Título exacto del video", "url": "https://www.youtube.com/watch?v=XXXXXXXXXXX", "idioma": "es", "tema": "qué parte de la lección explica", "verificado": "2026-12-16"}
+```
+
+- **Solo videos que existen y tratan ese tema.** Buscá con una búsqueda web limitada a `youtube.com` y usá la URL y el título **tal como los devuelve el resultado**. El título tiene que mostrar que trata el tema de la lección. **Nunca inventes ni completes un id** (son 11 caracteres; uno mal lleva a otro video).
+- Filtro de relevancia antes que nada: que trate el tema, que no sea clickbait, short, venta de cursos, compilado ni otro tema. Preferí **español** y canales serios (universidades, divulgadores conocidos, laboratorios, documentación oficial); en inglés si no hay buenos en español.
+- La URL va limpia: `https://www.youtube.com/watch?v=` + id, sin `&t=`, `&list=`, `si=` ni nada más (el validador lo controla). Nada de `/shorts/`, listas ni canales.
+- `verificado`: el día en que lo viste en un resultado de búsqueda. **Nunca escribas vistas ni "me gusta" a mano**: los mide el programa.
+- Si no hay ningún candidato bueno, la lección va sin videos: mejor ninguno que uno dudoso.
+
+**2. Poner los provisorios en la lección.** Copiá a la lección (campo `videos`) hasta 3 de esos candidatos, primero los que están en español. Así la lección sale con videos desde el primer momento.
+
+**3. La elección por vistas y "me gusta" (la hace GitHub, sin gastar tokens).** Al subir un cambio en `data/videos_candidatos.json`, la acción **"Videos"** (`.github/workflows/videos.yml`) corre `python3 tools/verificar_videos.py --elegir`, que, para cada lección que todavía no se eligió por cifras:
+
+- comprueba cada candidato con el **oEmbed** de YouTube: 200 = existe y se puede insertar; 401 = el dueño no deja insertarlo; 400/403/404 = borrado o privado. Los que no se pueden insertar **no entran** (y quedan en `descartados`);
+- mide **vistas** y **"me gusta"** (con la API de datos de YouTube si el repo tiene el secreto `YOUTUBE_API_KEY`; si no, leyendo la página del video, que a veces no da la cifra: entonces queda sin cifra, nunca se inventa);
+- ordena: primero los que están en español (con al menos 1.000 vistas), y dentro de cada idioma por **puntaje = log10(1 + vistas) × (1 + 10 × proporción de "me gusta", hasta 10 %)**, así gana lo más visto pero una buena proporción de "me gusta" pesa (no gana solo lo más viejo);
+- deja los 3 mejores en la lección con `vistas`, `me_gusta`, `medido` (fecha de la medición) y `canal` (lo da el oEmbed).
+
+**4. La revisión semanal (domingos).** Ver [AUTOMATIZACION.md](AUTOMATIZACION.md): la acción "Videos" corre los domingos a las 2:00 y la rutina de Claude a las 3:00. Si un video **anda, se queda el mismo**; si está roto, se cambia por el mejor candidato de reserva. Lo que no se pudo reemplazar queda en `data/videos_rotos.json` (`necesitan_busqueda`) y la rutina busca candidatos nuevos solo para eso.
+
+Formato de cada video en la lección (el validador lo controla):
+
+```json
+"videos": [
+  {"titulo": "…", "canal": "…", "url": "https://www.youtube.com/watch?v=XXXXXXXXXXX", "idioma": "es", "tema": "…", "verificado": "2026-12-16", "vistas": 123456, "me_gusta": 4567, "medido": "2026-12-16"}
+]
+```
+
+`canal`, `tema`, `vistas`, `me_gusta` y `medido` son opcionales (`vistas` siempre con `medido`). Sumar `videos` a una lección ya publicada está permitido en cualquier lección (L-, N-, C-, E- y P-), aunque la rutina no toque su contenido.
 
 ## 4. Marcar el progreso
 
@@ -233,7 +274,7 @@ La página `#/fuentes` lista canales, podcasts, newsletters, repositorios y comu
 
 ## Sección práctica "Aprendé a usar" (la rutina no la toca)
 
-La sección `#/practica` enseña a usar herramientas (Claude, ChatGPT, Gemini, Codex, Antigravity, Meta AI, n8n, APIs y desarrollo con agentes). Su programa está en `data/practica.json` (`niveles` y `rutas`, cada ruta con sus `lecciones` `P-001`…`P-066`). El ícono de cada ruta se dibuja con el mapa `RUTA` de `assets/js/iconos.js` (íconos lineales en rojo); el campo `icono` del JSON ya no se muestra, y una ruta nueva sin ícono propio usa uno genérico. En la web no se usan emojis como íconos: para uno nuevo, sumarlo en `assets/js/iconos.js` y usarlo con `Ico("nombre")`. **La rutina de las 6, 12 y 17 hs no escribe ni cambia lecciones prácticas**: se escriben en una tarea aparte, porque cada paso hay que compararlo con la documentación oficial del día.
+La sección `#/practica` enseña a usar herramientas (Claude, ChatGPT, Gemini, Codex, Antigravity, Meta AI, n8n, APIs y desarrollo con agentes). Su programa está en `data/practica.json` (`niveles` y `rutas`, cada ruta con sus `lecciones` `P-001`…`P-066`). El ícono de cada ruta se dibuja con el mapa `RUTA` de `assets/js/iconos.js` (íconos lineales en rojo); el campo `icono` del JSON ya no se muestra, y una ruta nueva sin ícono propio usa uno genérico. En la web no se usan emojis como íconos: para uno nuevo, sumarlo en `assets/js/iconos.js` y usarlo con `Ico("nombre")`. **La rutina diaria no escribe ni cambia lecciones prácticas**: se escriben en una tarea aparte, porque cada paso hay que compararlo con la documentación oficial del día.
 
 Para quien escriba una lección práctica:
 
@@ -248,7 +289,7 @@ Para quien escriba una lección práctica:
 
 ## Sección "Carreras de AI Engineer" (la rutina no la toca)
 
-La página `#/carreras` muestra los 6 perfiles del AI Engineer, el stack actual, la diferencia con el ML Engineer, los temarios de programas de escuelas, universidades y certificaciones, y la carrera propia en módulos con las lecciones `E-001`…`E-039`. Sus datos están en `data/carreras.json` (`diferencia`, `roles`, `stack`, `grupos`, `programas`, `modulos`, `youtube` con ids de `data/fuentes.json`). **La rutina de las 6, 12 y 17 hs no la cambia ni escribe lecciones `E-`**: se revisa en una tarea aparte, abriendo cada página oficial, porque los temarios, precios y nombres de productos cambian seguido.
+La página `#/carreras` muestra los 6 perfiles del AI Engineer, el stack actual, la diferencia con el ML Engineer, los temarios de programas de escuelas, universidades y certificaciones, y la carrera propia en módulos con las lecciones `E-001`…`E-039`. Sus datos están en `data/carreras.json` (`diferencia`, `roles`, `stack`, `grupos`, `programas`, `modulos`, `youtube` con ids de `data/fuentes.json`). **La rutina diaria no la cambia ni escribe lecciones `E-`**: se revisa en una tarea aparte, abriendo cada página oficial, porque los temarios, precios y nombres de productos cambian seguido.
 
 - Las lecciones `E-` usan el formato de las prácticas (con `"verificado"`) y en `data/lecciones/indice.json` van con `"tipo": "carrera"`. El id tiene que existir en los `modulos` de `data/carreras.json`.
 - Cada módulo de cada programa tiene su lección `C-PPMM` (PP = número del programa en `programas`, MM = número del módulo), con `"tipo": "programa"` en el índice. Esa lección desarrolla, en orden, los temas y subtemas oficiales del módulo (`temas` del módulo, leídos en la página oficial), y su primer bloque "Qué ves en este módulo" los lista. Los módulos que todavía no la tienen están en `tools/pendientes_programas.txt`, que solo se achica.
