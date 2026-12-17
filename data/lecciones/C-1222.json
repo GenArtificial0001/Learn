@@ -1,0 +1,492 @@
+{
+  "id": "C-1222",
+  "titulo": "Trabajo práctico 3: Escalado",
+  "subtitulo": "Vas a poder planear un estudio de leyes de escalado con presupuesto fijo, consultar una API de entrenamiento y extrapolar el tamaño y la pérdida de un modelo",
+  "modulo": "Stanford University · CS 336: Language Modeling from Scratch · Módulo 22",
+  "programa": "stanford-cs336",
+  "minutos": 38,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Leer una configuración de Transformer y calcular sus parámetros con y sin embeddings, sus pasos y su costo aproximado en FLOPs",
+    "Explicar cómo la API de entrenamiento del trabajo reserva, cobra y devuelve el presupuesto de experimentos",
+    "Aplicar el método de perfiles IsoFLOP y ajustar leyes de potencias en escala log-log para el tamaño y los datos óptimos",
+    "Predecir la pérdida a escala grande y estimar cuánto se puede equivocar esa predicción",
+    "Diseñar barridos de hiperparámetros y elegir la forma del modelo final con un presupuesto medido en horas de GPU"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla el **módulo 22 del curso CS 336: Language Modeling from Scratch de Stanford University**: el **Trabajo práctico 3 (Escalado)**. No es una clase teórica sino un trabajo práctico, así que acá te explicamos **qué pide el trabajo, cómo funciona la herramienta que te dan y qué conceptos tenés que dominar para hacerlo bien**, sin resolver las consignas del curso: no vas a encontrar el ajuste de los datos del curso ni la configuración ganadora.\n\nEl tema oficial del módulo es uno solo:\n\n1. Estudiar los componentes y ajustar una ley de escalado consultando una API de entrenamiento\n\nLa página del curso lo describe hoy en dos frases: *entender la función de cada componente del Transformer* y *consultar una API de entrenamiento para ajustar una ley de escalado que proyecte cómo escala el modelo*. Las dos partes se desarrollan en orden: primero los componentes (qué perilla mueve cada campo de la configuración y cuántos parámetros tiene un modelo), después la ley de escalado (cómo diseñar corridas con un presupuesto fijo, cómo ajustar y cómo extrapolar).\n\nLa teoría de fondo está en las clases de leyes de escalado del mismo curso (lecciones C-1209 y C-1211). Acá nos enfocamos en llevarla a la práctica con un presupuesto que se gasta y no vuelve."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "El escenario del trabajo: qué te piden y con qué presupuesto",
+      "md": "El enunciado arranca con una ficción: estás a cargo de entrenar el próximo modelo de una empresa inventada, y la corrida grande es tan cara que no podés equivocarte. Traducido a números del trabajo:\n\n- **La corrida final** dura **48 horas de una GPU B200**. Tu meta es elegir el tamaño de modelo y los hiperparámetros que den la **menor pérdida de validación** con ese presupuesto, y además **predecir** qué pérdida va a dar.\n- **El presupuesto para experimentar** es de **12 horas de B200** (el 25 % del de la corrida grande). Con eso tenés que hacer todas las corridas chicas que te sirvan para ajustar la ley. Cuando lo gastás, la API rechaza pedidos nuevos: es un tope duro.\n- **No entrenás vos.** Mandás una configuración a una **API de entrenamiento** (arquitectura, optimizador, tamaño de lote, tokens de entrenamiento, tiempo máximo) y la API corre el entrenamiento real en una B200 y te devuelve las pérdidas de validación.\n\nEl enunciado tiene dos problemas con puntaje:\n\n- **chinchilla_isoflops (5 puntos)**: reproducir el método de los perfiles IsoFLOP de Chinchilla sobre un archivo de corridas **sintéticas** que trae el repositorio, y entregar dos gráficos (tamaño óptimo y cantidad de datos óptima en función del cómputo, extrapolados hasta por lo menos $10^{24}$ FLOPs) con una predicción en una frase cada uno.\n- **scaling_laws (50 puntos)**: construir tu propia ley con la API y elegir la configuración para las 48 horas. Se entrega un informe (`writeup.pdf`) con la metodología completa y reproducible, el código (`code.zip`) y, por la API, la configuración elegida y la pérdida predicha. Parte de la nota sale de **qué tan bien rinde tu modelo** en una tabla de posiciones.\n\nEn el calendario de primavera 2026 el trabajo se publica el miércoles 29 de abril y vence el miércoles 6 de mayo: **una semana**. Cada estudiante tiene 6 días de gracia en total y puede usar hasta 3 por trabajo. Y una regla que conviene leer antes de abrir el editor: el curso permite usar IA para preguntas conceptuales o para consultar documentación de funciones, pero **no para implementar ninguna parte del trabajo**, ni con agentes ni con autocompletado."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "El ciclo del trabajo: planear, gastar, ajustar, extrapolar",
+      "mermaid": "flowchart TD\n  A[\"Leer la configuración base y contar parámetros\"] --> B[\"Planear corridas: presupuestos y tamaños\"]\n  B --> C[\"POST /submit con max_runtime_seconds ajustado\"]\n  C --> D[\"GET /experiment/id hasta completed o failed\"]\n  D --> E{\"¿Completó?\"}\n  E -- sí --> F[\"Guardar la última val_loss y el tiempo usado\"]\n  E -- no --> G[\"Revisar timeout o error y corregir el plan\"]\n  G --> B\n  F --> H{\"¿Alcanza para ajustar?\"}\n  H -- no --> B\n  H -- sí --> I[\"Ajustar leyes: tamaño, datos y pérdida contra cómputo\"]\n  I --> J[\"Extrapolar a 48 horas de B200\"]\n  J --> K[\"POST /final_submission con config y pérdida predicha\"]",
+      "pie": "Flujo armado a partir de los endpoints que documenta el enunciado del trabajo 3 (/budget, /submit, /experiment/{id}, /final_submission)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Estudiar los componentes: qué mueve cada campo de la configuración",
+      "md": "Antes de gastar un segundo de GPU tenés que poder mirar una configuración y saber **qué tamaño de modelo es** y **qué hace cada perilla**. La API recibe dos objetos grandes.\n\n**`architecture_config`, la forma del Transformer.** El modelo es casi el mismo del trabajo práctico 1 (lección C-1220), con algunas diferencias que el repositorio documenta como código de referencia:\n\n- `hidden_size` es el ancho del modelo, $d$. Tiene que ser igual a `num_attention_heads × head_dim`: si pedís 7 cabezas de 64, el ancho es 448.\n- `num_hidden_layers` es la profundidad, $L$, la cantidad de bloques apilados.\n- `intermediate_size` es el ancho interno del MLP de cada bloque. Con un MLP tipo SwiGLU hay tres matrices de $d \\times d_{ff}$.\n- `num_key_value_heads` permite compartir claves y valores entre cabezas (atención con consultas agrupadas): las cabezas de atención tienen que ser múltiplo de este número. Si es igual a las cabezas, es atención multi-cabeza común.\n- `rms_norm_eps` y `rope_theta` son detalles de la normalización RMS y de las posiciones rotatorias (RoPE). Rara vez son la perilla que define el resultado, pero conviene no tocarlos sin motivo.\n- `tie_word_embeddings` decide si la matriz de entrada (de token a vector) y la de salida (de vector a probabilidades) son la misma. Con vocabulario de 32.000 y modelos chicos, esto cambia mucho el conteo de parámetros.\n- `dtype` puede ser `float32` o `bfloat16`; el segundo es más rápido en la B200, y en un trabajo medido en horas de reloj eso es presupuesto.\n\n**`optimizer_config`, cómo aprende.** La API acepta AdamW y SGD, siempre con un programa de tasa de aprendizaje con **calentamiento y decaimiento coseno**: la tasa sube linealmente desde `init_value` durante una fracción `warmup_frac` de los pasos, llega a `peak_value` y baja con forma de coseno hasta `final_lr_frac` veces el pico. El ejemplo del enunciado usa pico $3 \\times 10^{-4}$, calentamiento del 5 %, final al 10 %, decaimiento de pesos 0,01, betas 0,9 y 0,95 y recorte de gradiente en 1,0.\n\n**El resto.** `train_batch_size` (secuencias por paso), `total_train_tokens` (los datos, $D$), `n_evals` (en cuántos tramos se divide el entrenamiento para evaluar), `max_runtime_seconds` (lo que reservás de tu presupuesto) y `model_seed` (la semilla, que **solo** cambia la inicialización: el orden de los datos es siempre el mismo). La longitud de contexto está fija en 512 y la validación usa $2^{18} \\approx 262$ mil tokens; la tabla de posiciones final usa más.\n\n**Contar parámetros.** Para un bloque, la atención tiene las proyecciones de consulta y de salida ($d \\times d$ cada una) y las de clave y valor ($d \\times d_{kv}$ cada una). El MLP SwiGLU tiene $3 \\cdot d \\cdot d_{ff}$. El enunciado te sugiere estimar los **parámetros sin embeddings** con $12 \\, L \\, d^2$. ¿De dónde sale el 12? Con atención común son $4d^2$, y si $d_{ff} = \\tfrac{8}{3}d$, el MLP aporta $3 \\cdot d \\cdot \\tfrac{8}{3}d = 8d^2$. Suman $12d^2$ por capa. Si tu $d_{ff}$ no es exactamente $\\tfrac{8}{3}d$, la fórmula es una aproximación, y conviene saber cuánto se aleja."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Los campos de la API y lo que valida",
+      "columnas": [
+        "Campo",
+        "Qué controla",
+        "Regla o detalle del enunciado"
+      ],
+      "filas": [
+        [
+          "hidden_size, num_attention_heads, head_dim",
+          "Ancho del modelo y cómo se reparte en cabezas",
+          "hidden_size = num_attention_heads × head_dim"
+        ],
+        [
+          "num_hidden_layers",
+          "Profundidad (cantidad de bloques)",
+          "Entra en el conteo 12·L·d²"
+        ],
+        [
+          "intermediate_size",
+          "Ancho interno del MLP",
+          "Con SwiGLU son tres matrices de d × d_ff"
+        ],
+        [
+          "num_key_value_heads",
+          "Cabezas de clave y valor compartidas",
+          "num_attention_heads divisible por num_key_value_heads"
+        ],
+        [
+          "tie_word_embeddings",
+          "Si entrada y salida comparten matriz",
+          "Cambia cuántos parámetros de embedding hay"
+        ],
+        [
+          "dtype",
+          "Precisión numérica",
+          "Solo float32 o bfloat16"
+        ],
+        [
+          "optimizer_config",
+          "AdamW o SGD, tasa pico, calentamiento, decaimiento coseno, betas, recorte",
+          "Programa de calentamiento y coseno siempre"
+        ],
+        [
+          "train_batch_size y total_train_tokens",
+          "Secuencias por paso y datos totales",
+          "total_train_tokens divisible por 512 × train_batch_size"
+        ],
+        [
+          "n_evals",
+          "Cuántas evaluaciones durante el entrenamiento",
+          "La pérdida final es la última de val_losses"
+        ],
+        [
+          "max_runtime_seconds",
+          "Tiempo reservado del presupuesto",
+          "Entre 1 segundo y 12 horas; un timeout se cobra completo"
+        ],
+        [
+          "model_seed",
+          "Inicialización aleatoria",
+          "No cambia el orden de los datos"
+        ]
+      ]
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: validar una configuración y contar sus parámetros",
+      "lenguaje": "python",
+      "codigo": "# Validador y contador de parámetros para configuraciones tipo API (juguete)\nSEQ_LEN = 512\n\ndef validar(cfg):\n    a = cfg[\"architecture_config\"]\n    errores = []\n    if a[\"hidden_size\"] != a[\"num_attention_heads\"] * a[\"head_dim\"]:\n        errores.append(\"hidden_size != num_attention_heads * head_dim\")\n    if a[\"num_attention_heads\"] % a[\"num_key_value_heads\"] != 0:\n        errores.append(\"num_attention_heads no es divisible por num_key_value_heads\")\n    if cfg[\"total_train_tokens\"] % (SEQ_LEN * cfg[\"train_batch_size\"]) != 0:\n        errores.append(\"total_train_tokens no es divisible por 512 * train_batch_size\")\n    return errores\n\ndef contar(cfg):\n    a = cfg[\"architecture_config\"]\n    d, L, ff = a[\"hidden_size\"], a[\"num_hidden_layers\"], a[\"intermediate_size\"]\n    kv = a[\"num_key_value_heads\"] * a[\"head_dim\"]\n    atencion = d * d * 2 + d * kv * 2          # Q y salida: d x d; K y V: d x kv\n    mlp = 3 * d * ff                            # SwiGLU: tres matrices\n    no_emb = L * (atencion + mlp)\n    emb = a[\"vocab_size\"] * d * (1 if a[\"tie_word_embeddings\"] else 2)\n    return no_emb, 12 * L * d * d, emb\n\nbase = {\"architecture_config\": {\"head_dim\": 64, \"hidden_size\": 448, \"intermediate_size\": 1280,\n        \"num_attention_heads\": 7, \"num_hidden_layers\": 9, \"num_key_value_heads\": 7,\n        \"tie_word_embeddings\": False, \"vocab_size\": 32000},\n        \"train_batch_size\": 128, \"total_train_tokens\": 1_048_576}\n\nno_emb, aprox, emb = contar(base)\npasos = base[\"total_train_tokens\"] // (SEQ_LEN * base[\"train_batch_size\"])\nprint(f\"Errores: {validar(base)}\")\nprint(f\"Parámetros sin embeddings (conteo): {no_emb:,}\")\nprint(f\"Aproximación 12*L*d^2:              {aprox:,}\")\nprint(f\"Embeddings de entrada y salida:     {emb:,}\")\nprint(f\"Pasos de optimización: {pasos}\")\nprint(f\"FLOPs de entrenamiento ~ 6*N*D = {6 * no_emb * base['total_train_tokens']:.3e}\")\n\nmalo = {**base, \"train_batch_size\": 96, \"total_train_tokens\": 1_000_000,\n        \"architecture_config\": {**base[\"architecture_config\"], \"hidden_size\": 512}}\nprint(\"Config rota:\", validar(malo))\n",
+      "salida": "Errores: []\nParámetros sin embeddings (conteo): 22,708,224\nAproximación 12*L*d^2:              21,676,032\nEmbeddings de entrada y salida:     28,672,000\nPasos de optimización: 16\nFLOPs de entrenamiento ~ 6*N*D = 1.429e+14\nConfig rota: ['hidden_size != num_attention_heads * head_dim', 'total_train_tokens no es divisible por 512 * train_batch_size']",
+      "pie": "Solo biblioteca estándar. Usa la configuración de ejemplo del enunciado y las reglas de consistencia que el enunciado enumera; la API real valida más cosas. El conteo supone MLP SwiGLU como en el trabajo práctico 1."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Lo que muestra el conteo: los embeddings pesan más de lo que parece",
+      "md": "Mirá la salida del juguete con la configuración de ejemplo del enunciado (9 capas de ancho 448). Los parámetros sin embeddings son **22,7 millones**; la aproximación $12 L d^2$ da **21,7 millones**, un 4,5 % menos porque `intermediate_size` = 1280 es un poco más que $\\tfrac{8}{3} \\cdot 448 \\approx 1195$. Pero los **embeddings** de entrada y salida, sin compartir, suman **28,7 millones**: más que todo el resto del modelo.\n\nEsto no es una curiosidad. Una de las razones por las que los dos estudios clásicos de leyes de escalado (Kaplan y colegas, 2020, y Hoffmann y colegas, 2022, el de Chinchilla) llegaron a conclusiones distintas es justamente **qué parámetros se cuentan**. El trabajo de Porian y colegas (2024) identifica tres factores que explican la diferencia: el **costo de la última capa** (la proyección de salida, que Kaplan dejaba fuera del tamaño y que en modelos chicos es una parte enorme del cómputo), la **duración del calentamiento** (un calentamiento fijo y largo perjudica a los modelos chicos) y el **ajuste del optimizador según la escala** (tasa y tamaño de lote elegidos para cada tamaño, y subir el $\\beta_2$ de AdamW con lotes chicos). Con esas correcciones, el exponente se acerca al de Chinchilla.\n\nPara tu trabajo, la consecuencia práctica es una decisión que tenés que **tomar y justificar en el informe**: si tu eje $N$ son los parámetros sin embeddings (como sugiere el enunciado) o los totales, y cómo contás el cómputo. Elegí una convención, usala en todas las corridas y declarala. Lo que no podés hacer es mezclar.\n\nEl otro dato de la salida: con 128 secuencias de 512 tokens por paso, un millón de tokens ($2^{20}$) son **16 pasos**. Con 16 pasos y un 5 % de calentamiento, el calentamiento dura menos de un paso. Las configuraciones de juguete sirven para probar la API, no para medir nada."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "La API por dentro: cómo se gasta (y se devuelve) el presupuesto",
+      "md": "La API no te cobra lo que estimaste, sino lo que pasó, con reglas que conviene saber de memoria:\n\n- Mientras un experimento está **en cola o corriendo**, reserva su `max_runtime_seconds` completo contra tus 12 horas (43.200 segundos).\n- Cuando **termina o falla**, el presupuesto se recalcula con el tiempo real, recortado a un mínimo de 1 segundo y un máximo de `max_runtime_seconds`. Si reservaste 30 minutos y terminó en 12, te devuelven 18.\n- Si se pasa del tiempo (**timeout**), se cobra completo. La API puede devolverte `partial_val_losses`, pero para el enunciado **no es una corrida completa**.\n- Si mandás **dos veces la misma configuración**, responde 409 y no reserva nada. Si pedís más tiempo del que te queda, responde 400.\n- El estado `running` incluye el tiempo de arranque y las preempciones: un experimento puede figurar corriendo más que su máximo. La cola es compartida con el resto del curso, así que una semana de plazo con la cola llena es menos tiempo del que parece.\n\nDos consecuencias de diseño. Primero, **`max_runtime_seconds` es una apuesta**: si lo ponés muy justo, el timeout te cobra todo y no te da el dato; si lo ponés muy holgado, bloqueás presupuesto que podrías usar en paralelo. La forma sensata es medir: corré primero unas pocas configuraciones chicas, mirá `used_runtime_seconds` y calculá cuántos tokens por segundo procesa cada tamaño. Segundo, **`n_evals` te regala una curva**: cada corrida te devuelve la pérdida en varios puntos del entrenamiento, no solo al final. Ojo con usar esos puntos intermedios como si fueran corridas más cortas: con decaimiento coseno, la tasa a mitad de camino todavía está alta, y la pérdida intermedia es peor que la de una corrida que termina ahí con su propio decaimiento."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Cliente mínimo para la API del trabajo",
+      "lenguaje": "python",
+      "codigo": "# cliente_api.py  -- pip install requests  |  solo funciona desde la red de Stanford (o su VPN)\nimport os, time, requests\n\nAPI = \"http://hyperturing.stanford.edu:8000\"\nHEADERS = {\"X-API-Key\": os.environ[\"CS336_API_KEY\"]}   # nunca escribas la clave en el código\n\ndef presupuesto():\n    r = requests.get(f\"{API}/budget\", headers=HEADERS, timeout=30)\n    r.raise_for_status()\n    return r.json()          # used_seconds, remaining_seconds, total_budget_seconds\n\ndef enviar(config):\n    r = requests.post(f\"{API}/submit\", headers=HEADERS, json=config, timeout=30)\n    if r.status_code == 409:       # misma configuración ya enviada: no reserva de nuevo\n        return None\n    if r.status_code == 400:       # p. ej. max_runtime_seconds supera lo que te queda\n        raise RuntimeError(r.text)\n    r.raise_for_status()\n    return r.json()[\"experiment_id\"]\n\ndef esperar(exp_id, cada=60):\n    while True:\n        exp = requests.get(f\"{API}/experiment/{exp_id}\", headers=HEADERS, timeout=30).json()\n        estado = exp[\"status\"][\"status_type\"]\n        if estado in (\"completed\", \"failed\"):\n            return exp\n        time.sleep(cada)           # \"running\" incluye arranque y preempción\n\ndef perdida_final(exp):\n    st = exp[\"status\"]\n    if st[\"status_type\"] != \"completed\":\n        return None                # un timeout trae partial_val_losses: no es una corrida completa\n    return st[\"val_losses\"][-1]",
+      "pie": "Endpoints, encabezado X-API-Key y códigos 409 y 400 según el enunciado del trabajo 3. Necesita `pip install requests`, una clave del curso y la red de Stanford; no se ejecutó acá. Es solo el transporte: qué configuraciones mandar es el trabajo."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Así se ve un experimento terminado",
+      "lenguaje": "json",
+      "codigo": "{\"experiment_id\": 17,\n \"training_config\": {\"...\": \"la configuración que mandaste\"},\n \"status\": {\"status_type\": \"completed\",\n            \"used_runtime_seconds\": 742.0,\n            \"val_losses\": [7.91, 6.12, 5.40, 5.02, 4.81, 4.70, 4.66, 4.64],\n            \"completed_at\": \"...\"}}",
+      "pie": "Forma de la respuesta de GET /experiment/{id} según el enunciado. Los números son ilustrativos. La pérdida final es la última de val_losses."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "De horas de GPU a FLOPs: el eje que tenés que elegir",
+      "md": "El método clásico mide el presupuesto en **FLOPs**: entrenar un Transformer de $N$ parámetros con $D$ tokens cuesta aproximadamente $C = 6ND$ operaciones de punto flotante (2 por parámetro y token en la pasada hacia adelante, 4 en la de atrás). Pero este trabajo te da el presupuesto en **horas de reloj de una B200**. Esa diferencia es una de las partes más interesantes del trabajo.\n\nLas horas y los FLOPs no son proporcionales para todos los tamaños. Un modelo chico usa mal la GPU: las matrices son angostas, la proporción de tiempo en operaciones que no son multiplicaciones de matrices crece y el arranque pesa más. Un modelo mediano puede aprovecharla bastante mejor. La medida que lo resume es la **utilización de FLOPs del modelo** (MFU, ver la lección C-1202): la fracción del pico teórico de la GPU que tu entrenamiento usa de verdad.\n\nTenés dos caminos, y cualquiera es defendible si lo justificás:\n\n1. **Trabajar en FLOPs** y convertir al final. Ajustás todo con $C = 6ND$ y, para saber cuántos FLOPs entran en 48 horas, medís el rendimiento efectivo (FLOPs por segundo) de modelos parecidos al que vas a elegir. El riesgo es que el rendimiento a la escala grande no sea el que mediste en chico.\n2. **Trabajar directo en segundos**. Tu eje de presupuesto es el tiempo de reloj medido (`used_runtime_seconds`) y tu ley predice la mejor pérdida en función del tiempo. Esto incorpora automáticamente la eficiencia de cada tamaño, pero te obliga a modelar también cómo cambia el rendimiento con el tamaño y con el tamaño de lote.\n\nUn detalle que suele olvidarse: el óptimo de la corrida grande no depende solo de $N$ y $D$. Un modelo **más ancho y menos profundo** puede procesar más tokens por segundo que uno más profundo con los mismos parámetros, y en un presupuesto medido en reloj eso puede pesar. Ese es el sentido de *estudiar los componentes*: no alcanza con saber cuántos parámetros querés, tenés que traducirlos a una forma ($L$, $d$, cabezas, $d_{ff}$) y a un tamaño de lote que la GPU ejecute bien."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: cuentas de cómputo y de presupuesto",
+      "md": "Cuatro cuentas que tenés que poder hacer en papel antes de mandar nada. Las tres primeras usan la configuración de ejemplo del enunciado; la cuarta usa un rendimiento **ilustrativo**, que en tu trabajo tenés que medir.",
+      "pasos": [
+        "Pasos de entrenamiento: cada paso procesa 128 secuencias × 512 tokens = 65.536 tokens. Con 1.048.576 tokens de entrenamiento: 1.048.576 / 65.536 = 16 pasos. Por eso la API exige que los tokens sean divisibles por 512 × tamaño de lote.",
+        "Parámetros sin embeddings: atención por capa 4 × 448² = 802.816; MLP SwiGLU 3 × 448 × 1.280 = 1.720.320; suman 2.523.136 por capa; por 9 capas, 22.708.224. La aproximación 12 × 9 × 448² = 21.676.032.",
+        "Cómputo: C ≈ 6 × N × D = 6 × 22.708.224 × 1.048.576 ≈ 1,43 × 10¹⁴ FLOPs. Coincide con la salida del juguete.",
+        "Presupuesto de experimentos: 12 horas = 43.200 segundos. Si planeás 5 presupuestos de cómputo con 7 tamaños cada uno, son 35 corridas. Si reservás en promedio 20 minutos (1.200 s), bloqueás 42.000 segundos: casi todo. Si las corridas terminan en promedio en 14 minutos, te devuelven 6 × 35 = 210 minutos, unas 3,5 horas para una segunda tanda.",
+        "Conversión ilustrativa a FLOPs: si midieras un rendimiento efectivo de 1 × 10¹⁵ FLOP/s en el tamaño final (número inventado para el ejemplo), 48 horas = 172.800 s darían 1,73 × 10²⁰ FLOPs. Con un rendimiento real distinto, esta cuenta cambia en la misma proporción; por eso hay que medirlo."
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Del método IsoFLOP a tu propia ley de escalado",
+      "md": "El primer problema del trabajo te hace practicar el método de los **perfiles IsoFLOP** del paper de Chinchilla sobre datos sintéticos. La idea, en palabras:\n\n1. Elegís varios presupuestos de cómputo $C_1 < C_2 < \\dots$, todos chicos.\n2. Para **cada** presupuesto entrenás modelos de varios tamaños $N$, y a cada uno le das exactamente los tokens que el presupuesto permite: $D = C / (6N)$. Todas esas corridas gastan lo mismo; solo cambia cómo reparten el gasto entre tamaño y datos.\n3. Graficás pérdida final contra $\\log N$ para un mismo presupuesto. Sale una **U**: si el modelo es muy chico, no le alcanza la capacidad; si es muy grande, le tocan tan pocos tokens que no llega a aprender. El fondo de la U es $N_{opt}(C_i)$.\n4. Con los pares $(C_i, N_{opt}(C_i))$ ajustás una **ley de potencias** $N_{opt} = k \\cdot C^a$. Tomando logaritmos es una recta: $\\log N_{opt} = a \\log C + \\log k$, que se ajusta con mínimos cuadrados. Lo mismo para $D_{opt} = C / (6 N_{opt})$, que sigue $D_{opt} \\propto C^{1-a}$.\n5. Extrapolás la recta al presupuesto grande.\n\nEl paper de Chinchilla ajusta una **parábola** a cada perfil para encontrar el fondo. El enunciado recomienda algo más simple para el primer problema: quedarte con la corrida de menor pérdida de cada presupuesto. Las dos opciones tienen su costo: la mejor corrida está atada a tu grilla de tamaños (si probaste 10M y 18M, el óptimo nunca va a ser 14M); la parábola en $\\log N$ interpola, pero si la U no es simétrica o los extremos están lejos, el vértice se corre.\n\nEn el segundo problema, con la API, **vos** elegís la grilla. Eso cambia todo: cada corrida cuesta, y una U bien centrada vale más que diez puntos en una pendiente. Una estrategia razonable es empezar con una grilla gruesa en un presupuesto chico para ubicar el fondo, y en los presupuestos siguientes concentrar los tamaños alrededor del óptimo que predice la recta provisional. Además del tamaño, necesitás **predecir la pérdida**: con los mínimos de cada perfil, ajustás $L_{min}(C) = E + k \\cdot C^{-g}$, donde $E$ es el piso que ninguna escala supera. El juguete de abajo hace las dos cosas sobre un simulador cuyas constantes son inventadas, así podés comparar contra la respuesta verdadera."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: perfiles IsoFLOP, ajuste en log-log y predicción de pérdida",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\n# \"Verdad oculta\" del simulador: constantes ILUSTRATIVAS, no las del curso ni las de Chinchilla\nE0, A, B, ALFA, BETA = 1.8, 400.0, 400.0, 0.34, 0.28\nrng = np.random.default_rng(0)\n\ndef entrenar(N, D):                      # hace de \"API\": devuelve pérdida con ruido\n    return E0 + A / N**ALFA + B / D**BETA + rng.normal(0, 0.01)\n\npresupuestos = [1e16, 3e16, 1e17, 3e17, 1e18]\npuntos = []\nfor C in presupuestos:\n    Ns = np.logspace(6.5, 9.0, 11)       # 11 tamaños por perfil IsoFLOP\n    Ls = np.array([entrenar(N, C / (6 * N)) for N in Ns])\n    i = int(Ls.argmin())                 # opción 1: la mejor corrida\n    c2, c1, c0 = np.polyfit(np.log10(Ns), Ls, 2)   # opción 2: parábola en log N\n    n_par = 10 ** (-c1 / (2 * c2))\n    puntos.append((C, Ns[i], n_par, Ls[i]))\n    print(f\"C={C:.0e}  mejor corrida N={Ns[i]:.2e} L={Ls[i]:.3f}  vértice parábola N={n_par:.2e}\")\n\nC = np.array([p[0] for p in puntos]); Nopt = np.array([p[2] for p in puntos])\na, logk = np.polyfit(np.log10(C), np.log10(Nopt), 1)   # recta en log-log\nprint(f\"Ajuste: N_opt = {10**logk:.3g} * C^{a:.3f}\")\n\nobjetivo = 1e20\nN_pred = 10**logk * objetivo**a\nD_pred = objetivo / (6 * N_pred)\nNs = np.logspace(7, 11, 4001)            # óptimo verdadero, sin ruido, para comparar\nLv = E0 + A / Ns**ALFA + B / (objetivo / (6 * Ns))**BETA\nN_true = Ns[Lv.argmin()]\nprint(f\"Para C=1e20: N_pred={N_pred:.2e}  D_pred={D_pred:.2e}  tokens/param={D_pred/N_pred:.1f}\")\nprint(f\"Óptimo verdadero del simulador: N={N_true:.2e}  error relativo={(N_pred/N_true-1)*100:.1f}%\")\n\n# Pérdida mínima en función del cómputo: L(C) = E + k*C^(-g); se busca E en una grilla\nLmin = np.array([p[3] for p in puntos])\nmejor = None\nfor E in np.linspace(1.0, Lmin.min() - 0.01, 300):\n    g, logk2 = np.polyfit(np.log10(C), np.log10(Lmin - E), 1)\n    res = np.sum((E + 10**logk2 * C**g - Lmin) ** 2)\n    if mejor is None or res < mejor[0]:\n        mejor = (res, E, g, logk2)\n_, E_fit, g, logk2 = mejor\nprint(f\"Pérdida prevista en C=1e20: {E_fit + 10**logk2 * objetivo**g:.3f}  (verdadera: {Lv.min():.3f})\")\n",
+      "salida": "C=1e+16  mejor corrida N=1.00e+07 L=5.469  vértice parábola N=1.10e+07\nC=3e+16  mejor corrida N=1.78e+07 L=4.882  vértice parábola N=1.73e+07\nC=1e+17  mejor corrida N=3.16e+07 L=4.365  vértice parábola N=3.02e+07\nC=3e+17  mejor corrida N=5.62e+07 L=3.983  vértice parábola N=4.99e+07\nC=1e+18  mejor corrida N=1.00e+08 L=3.613  vértice parábola N=8.91e+07\nAjuste: N_opt = 0.539 * C^0.456\nPara C=1e20: N_pred=7.14e+08  D_pred=2.33e+10  tokens/param=32.7\nÓptimo verdadero del simulador: N=6.56e+08  error relativo=8.9%\nPérdida prevista en C=1e20: 2.760  (verdadera: 2.690)",
+      "pie": "Solo NumPy. El simulador usa una pérdida L = E + A/N^α + B/D^β con constantes ilustrativas inventadas para el ejemplo, no las del curso ni las de un paper; no usa el archivo de datos del trabajo. Sirve para ver el método y sus errores, no para obtener números del trabajo."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Perfiles IsoFLOP del simulador de juguete",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "3M",
+            "6M",
+            "10M",
+            "18M",
+            "32M",
+            "56M",
+            "100M",
+            "178M",
+            "316M",
+            "562M",
+            "1000M"
+          ],
+          "datasets": [
+            {
+              "label": "C = 1e16 FLOPs",
+              "data": [
+                5.712,
+                5.526,
+                5.462,
+                5.515,
+                5.681,
+                5.962,
+                6.364,
+                6.893,
+                7.563,
+                8.389,
+                9.392
+              ]
+            },
+            {
+              "label": "C = 1e17 FLOPs",
+              "data": [
+                5.025,
+                4.719,
+                4.514,
+                4.401,
+                4.373,
+                4.425,
+                4.557,
+                4.771,
+                5.069,
+                5.459,
+                5.95
+              ]
+            },
+            {
+              "label": "C = 1e18 FLOPs",
+              "data": [
+                4.664,
+                4.296,
+                4.017,
+                3.817,
+                3.686,
+                3.618,
+                3.609,
+                3.657,
+                3.761,
+                3.922,
+                4.143
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Parámetros N (escala logarítmica)"
+              }
+            },
+            "y": {
+              "title": {
+                "display": true,
+                "text": "Pérdida final"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Valores calculados sin ruido con la fórmula del juguete (constantes ilustrativas). Fijate cómo el fondo de cada U se corre a la derecha cuando sube el cómputo: eso es lo que ajusta la ley de potencias."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Leer la salida del juguete: dónde se equivoca la extrapolación",
+      "md": "La salida del juguete deja varias lecciones que valen para el trabajo real:\n\n- **La grilla manda.** Con la mejor corrida, los óptimos son siempre puntos de la grilla (1,00e+07; 1,78e+07; 3,16e+07...). La parábola da valores intermedios (1,10e+07; 1,73e+07...), pero en el presupuesto más grande el vértice (8,91e+07) cae por debajo de la mejor corrida (1,00e+08): la U es asimétrica en $\\log N$ y una parábola sobre todo el rango la deforma. Ajustar la parábola solo cerca del fondo suele andar mejor.\n- **Un error chico en el exponente se agranda al extrapolar.** El ajuste dio $a = 0{,}456$. Extrapolando dos órdenes de magnitud, de $10^{18}$ a $10^{20}$, el tamaño predicho quedó 8,9 % por encima del verdadero. Un error de 0,05 en el exponente, a lo largo de 4 órdenes de magnitud, es un factor $10^{0{,}2} \\approx 1{,}6$ en el tamaño.\n- **La pérdida predicha es más difícil que el tamaño.** El juguete predijo 2,760 y la verdadera es 2,690. El piso $E$ y la curvatura están mal determinados con pocos puntos, y una diferencia de 0,07 en pérdida es mucha en una tabla de posiciones. Conviene reportar un intervalo: repetí el ajuste sacando un punto por vez, o con otras semillas, y mirá cuánto se mueve la predicción.\n- **Los tokens por parámetro no son una constante universal.** El juguete predice unos 33 tokens por parámetro en $10^{20}$, no los famosos 20 de Chinchilla. Esa proporción depende de los datos, la arquitectura y el optimizador, y en este trabajo depende además de cómo el reloj de la B200 trata a cada tamaño.\n\nLo que el juguete **no** tiene, y el trabajo sí: ruido de semilla real, corridas que fallan, tasas de aprendizaje que dejan de ser buenas cuando crece el modelo, y un presupuesto en horas en vez de FLOPs."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Los hiperparámetros también escalan",
+      "md": "Una ley de escalado supone que **cada** corrida está bien entrenada. Si en tu grilla usás la misma tasa de aprendizaje para un modelo de 10 millones y para uno de 300 millones, probablemente uno de los dos esté mal ajustado, y tu U va a mezclar el efecto del tamaño con el de la tasa. El enunciado lo dice explícitamente: para elegir los hiperparámetros del modelo final, conviene analizar cómo afectan la pérdida en escalas chicas.\n\nLo que tenés que estudiar, en orden de impacto típico:\n\n- **Tasa de aprendizaje pico.** Suele ser la más sensible. Un barrido chico (3 o 4 valores separados por un factor de 2 o 3) en dos o tres tamaños te dice si la tasa óptima baja cuando el modelo crece y a qué ritmo. El curso menciona el trabajo de Yang y colegas sobre **μP** (*Tensor Programs V*), una forma de parametrizar el modelo para que la tasa óptima se transfiera entre anchos; la lección C-1209 la explica.\n- **Tamaño de lote.** Un lote más grande da más tokens por segundo hasta cierto punto, pero más allá de un tamaño crítico cada token aporta menos al aprendizaje. Con presupuesto en reloj, esto es central.\n- **Calentamiento.** Una fracción fija de los pasos (el 5 % del ejemplo) es distinta en tokens según el tamaño de la corrida. Porian y colegas mostraron que un calentamiento mal escalado sesga el exponente.\n- **Forma del modelo.** Para un $N$ dado hay muchas combinaciones de $L$ y $d$. Dentro de un rango razonable de proporciones la pérdida cambia poco, pero el rendimiento en la GPU puede cambiar bastante.\n\nEl costo de todo esto sale del mismo presupuesto de 12 horas. Por eso el diseño importa: los barridos de hiperparámetros conviene hacerlos en el presupuesto más chico, donde cada corrida es barata, y verificar con pocas corridas en uno mediano que la tendencia se mantiene."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Kaplan, Chinchilla y lo que te pide este trabajo",
+      "columnas": [
+        "Aspecto",
+        "Kaplan y colegas (2020)",
+        "Hoffmann y colegas (2022, Chinchilla)",
+        "Este trabajo práctico"
+      ],
+      "filas": [
+        [
+          "Qué presupuesto fija",
+          "Cómputo en FLOPs",
+          "Cómputo en FLOPs",
+          "Horas de reloj de una B200"
+        ],
+        [
+          "Cómo cuenta N",
+          "Parámetros sin embeddings",
+          "Parámetros totales",
+          "Lo decidís y lo justificás (el enunciado sugiere 12·L·d² para estimar)"
+        ],
+        [
+          "Método principal",
+          "Ajustes de pérdida en función de N, D y C",
+          "Tres enfoques, entre ellos los perfiles IsoFLOP",
+          "IsoFLOP en el primer problema; libre en el segundo"
+        ],
+        [
+          "Conclusión sobre el reparto",
+          "Crecer más en tamaño que en datos",
+          "Crecer tamaño y datos en la misma proporción",
+          "Tenés que estimarla con tus corridas"
+        ],
+        [
+          "Qué se entrega",
+          "Paper",
+          "Paper y el modelo Chinchilla",
+          "Informe reproducible, código, configuración y pérdida predicha"
+        ]
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Caso real: Chinchilla contra Gopher",
+      "md": "El paper que da origen al método del primer problema es *Training Compute-Optimal Large Language Models* (Hoffmann y colegas, DeepMind, 2022). Entrenaron **más de 400 modelos**, de **70 millones a más de 16.000 millones de parámetros**, con **5.000 a 500.000 millones de tokens**. Con esas corridas concluyeron que los modelos grandes de la época estaban subentrenados y que, para usar el cómputo de forma óptima, **cada vez que se duplica el tamaño del modelo también hay que duplicar los tokens**.\n\nPara probarlo entrenaron **Chinchilla**, de **70.000 millones de parámetros**, con el **mismo presupuesto de cómputo** que su modelo anterior **Gopher** (280.000 millones), pero con cuatro veces más datos. Chinchilla superó a Gopher, a GPT-3 (175.000 millones) y a otros modelos más grandes en una amplia gama de tareas, y alcanzó un 67,5 % de exactitud promedio en el benchmark MMLU. Un modelo cuatro veces más chico, además, es mucho más barato de usar en inferencia.\n\nLa lección para tu trabajo es la misma a escala de juguete: el tamaño que *parece* obvio (el más grande que entra en el presupuesto) suele no ser el óptimo, y la única forma de saberlo es medir con corridas chicas y extrapolar con cuidado."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes y cómo evitarlos",
+      "md": "- **Gastar el presupuesto sin plan.** Escribí la lista de corridas con su reserva de tiempo antes de mandar la primera, y revisá `/budget` después de cada tanda.\n- **Reservar tiempo de más o de menos.** Medí el rendimiento con corridas chicas y reservá con un margen razonable sobre lo esperado; un timeout se cobra completo y no te da el dato.\n- **Usar pérdidas parciales como finales.** Con decaimiento coseno, la pérdida intermedia no es la de una corrida más corta. Y un experimento que falló por tiempo no es una corrida completa.\n- **Ajustar en escala lineal.** Las leyes de potencias se ajustan en log-log (o con un ajuste no lineal pesado con cuidado). En escala lineal, los puntos grandes dominan el ajuste.\n- **Extrapolar demasiado lejos.** Cuanto más ancho es el rango de presupuestos que medís, más confiable es la pendiente. Tres presupuestos pegados no alcanzan.\n- **Ignorar el ruido.** La semilla cambia la inicialización y la validación usa $2^{18}$ tokens: diferencias de pérdida muy chicas pueden ser ruido. Repetí alguna corrida con otra semilla para saber cuánto vale tu ruido.\n- **Mezclar convenciones.** Parámetros con o sin embeddings, FLOPs teóricos o segundos medidos: una sola convención en todo el informe.\n- **Olvidar la forma.** La ley te da un $N$; el informe tiene que decir con qué $L$, $d$, cabezas, $d_{ff}$, lote y tasa lo vas a entrenar, y por qué.\n- **Un informe que no se puede reproducir.** El enunciado pide que alguien pueda rehacer tu procedimiento: listá cada corrida, su configuración, su resultado y cada decisión con su motivo."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Práctica con el simulador: tu propio estudio con presupuesto fijo",
+      "md": "Este ejercicio no usa la API del curso ni sus datos: usa el simulador del juguete como si fuera una API, para que practiques el diseño de un estudio de escalado con presupuesto limitado.",
+      "pasos": [
+        "Copiá el juguete y convertí `entrenar(N, D)` en una función que además descuente un costo de un presupuesto global de 3 × 10¹⁹ FLOPs (cada corrida gasta 6·N·D) y que se niegue a correr cuando no queda presupuesto.",
+        "Fijá como objetivo C = 1 × 10²¹ FLOPs y prohibite mirar las constantes del simulador hasta el final.",
+        "Diseñá el estudio en papel: qué presupuestos chicos, cuántos tamaños por presupuesto y en qué rango. Anotá el gasto total previsto antes de correr nada.",
+        "Corré una primera tanda gruesa en el presupuesto más chico, ubicá el fondo de la U y usá esa información para centrar las tandas siguientes.",
+        "Ajustá N_opt contra C en log-log, predecí N y D para el objetivo y predecí la pérdida con L_min(C) = E + k·C^(−g).",
+        "Repetí el ajuste sacando un presupuesto por vez y anotá el rango de predicciones que obtenés.",
+        "Recién al final, calculá el óptimo verdadero del simulador en el objetivo y compará."
+      ],
+      "listo": "Salió bien si: nunca superaste el presupuesto; tu plan escrito coincide con lo que corriste o explicaste por qué cambiaste; el N predicho está dentro del ±30 % del verdadero; la pérdida predicha está a menos de 0,1 de la verdadera; y el rango que obtuviste sacando puntos incluye al valor verdadero o explicás por qué no.",
+      "solucion": "Un diseño que funciona con este simulador: cinco presupuestos espaciados por un factor de 3 (por ejemplo de 10¹⁷ a 10¹⁹), siete tamaños por presupuesto en un rango de un factor 10 alrededor del fondo esperado. El gasto es la suma de los presupuestos por la cantidad de corridas: con 10¹⁷, 3×10¹⁷, 10¹⁸, 3×10¹⁸ y 10¹⁹ son unos 1,44 × 10¹⁹ por tanda de un tamaño, y con siete tamaños unos 10²⁰: **no entra** en 3 × 10¹⁹. Esa es la primera lección del ejercicio: hay que achicar. Por ejemplo, cinco tamaños por presupuesto y el mayor en 3 × 10¹⁸ dan 5 × (10¹⁷ + 3×10¹⁷ + 10¹⁸ + 3×10¹⁸) ≈ 2,2 × 10¹⁹, y queda margen para repetir dos corridas con otra semilla.\n\nCon ese diseño, el exponente sale cerca de 0,45 a 0,46 y la predicción de N para 10²¹ cae típicamente dentro del 15 % del óptimo verdadero; la pérdida, dentro de unas pocas centésimas a una décima. Si te dio mucho peor, lo más probable es que tus perfiles no tuvieran el fondo dentro de la grilla (la mejor corrida estaba en un extremo): en ese caso ese punto no es un óptimo y hay que descartarlo o ampliar la grilla."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Este trabajo es un problema de **decisión con presupuesto**: con 12 horas de experimentos tenés que apostar 48. Para eso tenés que saber leer una configuración (cuántos parámetros, cuánto cómputo, cuánto tarda en la GPU), diseñar perfiles IsoFLOP cuyo fondo caiga dentro de la grilla, ajustar leyes de potencias en log-log y **desconfiar de tu propia extrapolación** midiendo cuánto se mueve. La nota sale de una sola corrida que no vas a ver; lo que controlás es la calidad del razonamiento que la eligió."
+    }
+  ],
+  "resumen": [
+    "El trabajo práctico 3 de CS 336 te da 12 horas de una GPU B200 para experimentar y te pide elegir y predecir el mejor modelo para una corrida de 48 horas.",
+    "No entrenás vos: mandás configuraciones a una API que reserva el tiempo máximo, cobra el tiempo real y cobra completo un timeout.",
+    "Para leer una configuración tenés que contar parámetros: unos 12·L·d² sin embeddings, y en modelos chicos los embeddings pueden pesar más que todo el resto.",
+    "El método IsoFLOP fija el cómputo, varía el tamaño, toma el fondo de cada U y ajusta N_opt ∝ C^a en escala log-log para extrapolar.",
+    "La extrapolación amplifica errores: conviene un rango amplio de presupuestos, hiperparámetros bien ajustados en cada escala y una estimación de cuánto se mueve la predicción.",
+    "El presupuesto en horas de reloj obliga a pensar en la eficiencia de cada tamaño en la GPU, no solo en FLOPs teóricos."
+  ],
+  "glosario": [
+    {
+      "es": "Ley de escalado",
+      "en": "scaling law",
+      "def": "Relación empírica, casi siempre una ley de potencias, entre la pérdida de un modelo y su tamaño, sus datos o su cómputo."
+    },
+    {
+      "es": "Perfil IsoFLOP",
+      "en": "IsoFLOP profile",
+      "def": "Conjunto de corridas con el mismo cómputo y distintos tamaños; su pérdida forma una U cuyo fondo es el tamaño óptimo."
+    },
+    {
+      "es": "Parámetros sin embeddings",
+      "en": "non-embedding parameters",
+      "def": "Parámetros del modelo sin contar las matrices de entrada y salida del vocabulario; para un Transformer se estiman con 12·L·d²."
+    },
+    {
+      "es": "Pérdida de validación",
+      "en": "validation loss",
+      "def": "Entropía cruzada media sobre tokens que el modelo no vio al entrenar; es lo que la API devuelve y lo que se minimiza."
+    },
+    {
+      "es": "Calentamiento de la tasa de aprendizaje",
+      "en": "learning rate warmup",
+      "def": "Tramo inicial en el que la tasa de aprendizaje sube de a poco hasta su pico para estabilizar el entrenamiento."
+    },
+    {
+      "es": "Decaimiento coseno",
+      "en": "cosine decay",
+      "def": "Programa que baja la tasa de aprendizaje desde el pico siguiendo media onda de coseno hasta un valor final."
+    },
+    {
+      "es": "Barrido de hiperparámetros",
+      "en": "hyperparameter sweep",
+      "def": "Serie de corridas que varía un hiperparámetro, como la tasa de aprendizaje, para encontrar su mejor valor."
+    },
+    {
+      "es": "Extrapolación",
+      "en": "extrapolation",
+      "def": "Usar una relación ajustada en un rango para predecir fuera de él; en leyes de escalado, de corridas chicas a una grande."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Reservás 30 minutos para un experimento que termina en 12. ¿Cuánto descuenta de tu presupuesto al final?",
+      "opciones": [
+        "30 minutos, porque es lo que reservaste",
+        "12 minutos: el resto se devuelve al terminar",
+        "Nada, porque terminó antes",
+        "42 minutos: la reserva más lo usado"
+      ],
+      "correcta": 1,
+      "explicacion": "La API reserva el máximo mientras el experimento está en cola o corriendo y, al terminar, recalcula con el **tiempo real** (con un mínimo de 1 segundo y un máximo de lo reservado). Un timeout, en cambio, se cobra completo."
+    },
+    {
+      "pregunta": "Una configuración tiene 9 capas de ancho 448. ¿Qué estima la fórmula 12·L·d² que sugiere el enunciado?",
+      "opciones": [
+        "Unos 21,7 millones de parámetros sin embeddings",
+        "Unos 21,7 millones de parámetros totales con embeddings",
+        "Los FLOPs por token",
+        "La cantidad de pasos de entrenamiento"
+      ],
+      "correcta": 0,
+      "explicacion": "12 × 9 × 448² = 21.676.032 son parámetros **sin embeddings**. Con un vocabulario de 32.000 y embeddings sin compartir se suman otros 28,7 millones."
+    },
+    {
+      "pregunta": "En un perfil IsoFLOP, ¿por qué la pérdida sube cuando el modelo es demasiado grande?",
+      "opciones": [
+        "Porque los modelos grandes se sobreajustan siempre",
+        "Porque con el cómputo fijo le tocan pocos tokens y no llega a aprender",
+        "Porque la API limita el tamaño",
+        "Porque la tasa de aprendizaje es más alta"
+      ],
+      "correcta": 1,
+      "explicacion": "Con $C$ fijo, $D = C/(6N)$: a más parámetros, menos tokens y menos pasos. En el extremo, ni un paso de gradiente entra en el presupuesto."
+    },
+    {
+      "pregunta": "Ajustaste N_opt ∝ C^a y querés predecir a un cómputo 100 veces mayor que tu corrida más grande. ¿Qué conviene hacer?",
+      "opciones": [
+        "Confiar en el ajuste: una recta en log-log no se equivoca",
+        "Ajustar en escala lineal para dar más peso a los puntos grandes",
+        "Medir cuánto se mueve la predicción al sacar puntos o cambiar semillas y reportar un rango",
+        "Usar siempre 20 tokens por parámetro"
+      ],
+      "correcta": 2,
+      "explicacion": "Un error chico en el exponente se amplifica con la distancia de extrapolación. Estimar la sensibilidad del ajuste es parte del informe."
+    },
+    {
+      "pregunta": "Tu presupuesto está en horas de B200 y no en FLOPs. ¿Qué cambia?",
+      "opciones": [
+        "Nada: horas y FLOPs son proporcionales para cualquier modelo",
+        "Tenés que medir cuántos FLOPs por segundo (o tokens por segundo) logra cada tamaño, porque la eficiencia en la GPU varía",
+        "Solo cambia la unidad del gráfico",
+        "Tenés que usar float32 para que sea comparable"
+      ],
+      "correcta": 1,
+      "explicacion": "Modelos de distinto tamaño y forma aprovechan distinto la GPU. Para convertir horas en cómputo, o para ajustar directo en segundos, hay que medir el rendimiento real."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "CS 336: Language Modeling from Scratch (Stanford, primavera 2026)",
+      "url": "https://cs336.stanford.edu"
+    },
+    {
+      "nombre": "Enunciado del trabajo 3: Scaling Laws (repositorio del curso)",
+      "url": "https://github.com/stanford-cs336/assignment3-scaling/blob/main/cs336_assignment3_scaling.pdf"
+    },
+    {
+      "nombre": "Hoffmann y colegas (2022): Training Compute-Optimal Large Language Models",
+      "url": "https://arxiv.org/abs/2203.15556"
+    },
+    {
+      "nombre": "Kaplan y colegas (2020): Scaling Laws for Neural Language Models",
+      "url": "https://arxiv.org/pdf/2001.08361"
+    },
+    {
+      "nombre": "Porian y colegas (2024): Resolving Discrepancies in Compute-Optimal Scaling of Language Models",
+      "url": "https://arxiv.org/pdf/2406.19146"
+    }
+  ],
+  "verificado": "2026-12-16",
+  "videos": [
+    {
+      "titulo": "Chinchilla Explained: Compute-Optimal Massive Language Models",
+      "url": "https://www.youtube.com/watch?v=PZXN7jm9IC0",
+      "idioma": "en",
+      "tema": "El paper de Chinchilla y el reparto óptimo entre tamaño y datos",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "LLM Scaling Laws Explained: Kaplan vs. Chinchilla vs. Inference-Optimal (Why We Over-Train LLMs now)",
+      "url": "https://www.youtube.com/watch?v=Zy23dMqk_Rs",
+      "idioma": "en",
+      "tema": "Por qué Kaplan y Chinchilla llegan a conclusiones distintas",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "Chinchilla Scaling Laws: Training Compute-Optimal LLMs",
+      "url": "https://www.youtube.com/watch?v=6_7pvbbc_Rg",
+      "idioma": "en",
+      "tema": "Perfiles IsoFLOP y modelos óptimos en cómputo",
+      "verificado": "2026-12-16"
+    }
+  ]
+}

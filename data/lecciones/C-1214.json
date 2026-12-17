@@ -1,0 +1,465 @@
+{
+  "id": "C-1214",
+  "titulo": "Datos: filtrado, deduplicación, mezcla y datos sintéticos (13 may)",
+  "subtitulo": "Vas a poder armar un pipeline que convierte un rastreo web en datos de entrenamiento: filtrar por idioma y calidad, deduplicar con MinHash y LSH, elegir la mezcla de fuentes y generar datos sintéticos para post-training",
+  "modulo": "Stanford University · CS 336: Language Modeling from Scratch · Módulo 14",
+  "programa": "stanford-cs336",
+  "minutos": 45,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Explicar por qué convertir HTML y PDF a texto es una decisión de calidad y qué herramientas se usan",
+    "Construir un filtro de calidad como clasificador p(T | x) y aplicar umbrales deterministas o estocásticos",
+    "Calcular similitud de Jaccard, estimarla con MinHash y elegir bandas y filas de LSH para un umbral dado",
+    "Calcular épocas por fuente para una mezcla y aplicar el tope de UniMax y las épocas simuladas",
+    "Describir la receta de datos sintéticos para mid-training y SFT y sus hallazgos principales"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla el **módulo 14 de CS 336: Language Modeling from Scratch**, el curso de Stanford University (primavera 2026, docentes Tatsunori Hashimoto y Percy Liang) que enseña a construir un modelo de lenguaje desde cero. Es la segunda de dos clases sobre datos: la del miércoles 13 de mayo, a cargo de Percy Liang. La clase anterior (11 de mayo) vio de dónde salen los datos: un servicio vivo como GitHub, un volcado o rastreo como GitHub Archive y un dataset procesado como The Stack, con sus cuestiones de términos de uso y derechos de autor.\n\nEl calendario oficial titula la sesión *Data (filtering, deduplication, mixing, synthetic data)* y enlaza el material de la clase, un programa en Python (`lecture_14.py`, \"Lecture 14: Data II\"). Los temas que siguen son las secciones de ese material, traducidas y en el mismo orden:\n\n1. Transformación: de HTML, PDF y repositorios a texto\n2. Filtrado: identificación de idioma, calidad y toxicidad\n3. Deduplicación: duplicados exactos y casi duplicados\n4. Funciones de hash\n5. Deduplicación exacta\n6. Similitud de Jaccard y MinHash\n7. Hashing sensible a la localidad (LSH)\n8. Mezcla de datos\n9. Datos de post-training: mid-training y SFT con datos sintéticos\n\nEl material agrupa los temas 1 a 8 como **el pipeline de datos** (transformación, filtrado, deduplicación y mezcla) y el 9 como **datos para mid-training y SFT**, donde aparecen los datos sintéticos. Los temas 4 a 7 son las subsecciones de la deduplicación.\n\nAclaración: desarrollamos lo que publica el material oficial con explicación propia, cuentas y código que corre. No transcribimos lo que se dijo en el aula. Los ejemplos con productos y textos en castellano son nuestros. Esta clase es la base del **Trabajo práctico 4 (Datos)** del curso."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "El pipeline de datos de punta a punta",
+      "mermaid": "flowchart LR\n  A[\"Volcado crudo: HTML, PDF, repos\"] --> B[\"Transformación a texto\"]\n  B --> C{\"¿Es del idioma buscado?\"}\n  C -- no --> X[\"Descartar\"]\n  C -- sí --> D{\"¿Se parece a los datos objetivo?\"}\n  D -- no --> X\n  D -- sí --> E{\"¿Ya vimos algo casi igual?\"}\n  E -- sí --> X\n  E -- no --> F[\"Fuente limpia\"]\n  F --> G[\"Mezcla de fuentes con pesos p(s)\"]\n  G --> H[\"Preentrenamiento\"]\n  H --> I[\"Mid-training y SFT con datos sintéticos\"]",
+      "pie": "Orden de las etapas según el material oficial de la clase 14 de CS336. El filtrado de toxicidad iría como otra decisión al lado de la de calidad."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "1. Transformación: de HTML, PDF y repositorios a texto",
+      "md": "Un modelo de lenguaje se entrena con texto, pero los datos crudos casi nunca vienen como texto. Vienen como **HTML** (la gran mayoría de la web), como **PDF** (papers de arXiv, informes, manuales) o como **directorios** (repositorios de código con muchos archivos). El primer paso es convertir todo eso en secuencias de caracteres.\n\n**HTML a texto** es la transformación principal. Pensá en una página de un diario: el contenido que te importa es la nota, pero alrededor hay menú, publicidad, enlaces a otras notas, pie de página y avisos de cookies. A todo eso se le dice *boilerplate*. La tarea es sacarlo y quedarte con el contenido. Aparecen dudas enseguida: ¿qué hacés con una tabla? ¿y con una imagen que tiene texto alternativo? Toda transformación a texto es **con pérdida**, porque tenés que *linealizar* una estructura de dos dimensiones (una página con columnas, tablas, recuadros) en una sola fila de palabras.\n\nLas herramientas habituales son reglas escritas a mano: **trafilatura**, **resiliparse**, **jusText** o el navegador de texto **lynx**. El material de la clase remarca que *la precisión importa* y cita el trabajo de DCLM: extraer el texto del HTML con una herramienta mejor que el archivo de texto plano que ya trae Common Crawl (los archivos WET) cambia el rendimiento del modelo entrenado. O sea: la misma web, extraída de dos formas, da modelos distintos.\n\n**PDF a texto** es más difícil. El caso que muestra la clase es **FinePDFs**, de Hugging Face: parten de Common Crawl, vuelven a descargar los PDF que el rastreo había cortado por pesados, aplican **OCR** (reconocimiento de caracteres) con un modelo de visión y lenguaje (RolmOCR) o con la herramienta Docling, y después hacen mucha limpieza y filtrado. El costo es de cómputo: correr un modelo de visión sobre millones de páginas tiene que ser rápido. Y aun así se pierde mucha información de diseño (columnas, fórmulas, tablas).\n\n**Repositorios a texto**: un repositorio es un árbol de archivos. Hay que decidir qué es un documento (¿un archivo?, ¿el repo entero concatenado?), qué archivos sirven (código fuente sí; binarios y archivos generados no) y en qué orden se concatenan.\n\nUn ejemplo de acá: si quisieras armar un corpus con las resoluciones del Boletín Oficial, el HTML de cada norma trae encabezados del sitio, menús y enlaces; los anexos suelen venir en PDF escaneado. La primera decisión de calidad de tu dataset la tomás antes de entrenar nada, cuando elegís el extractor."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "2. Filtrado: identificación de idioma, calidad y toxicidad",
+      "md": "El filtrado tiene un **bloque algorítmico** que se repite en todas sus aplicaciones. Tenés unos pocos **datos objetivo** T (lo que querés: texto en castellano, texto de buena calidad, texto no tóxico) y una montaña de **datos crudos** R. Buscás un subconjunto T' de R que se parezca a T.\n\nEl algoritmo tiene que cumplir dos deseos. Primero, **generalizar** desde T: si solo te quedaras con copias de T no ganarías nada; querés que T' sea distinto de T pero de la misma clase. Segundo, ser **extremadamente rápido**, porque lo vas a correr sobre R, que puede tener miles de millones de documentos. Por eso no se usa un modelo grande para filtrar todo.\n\nEl marco general tiene dos pasos: (1) estimar un modelo con R y T y derivar una **función de puntaje**; (2) quedarte con los ejemplos de R según su puntaje. Hay dos tipos de modelo:\n\n- **Modelo generativo de T**, como KenLM (un modelo de n-gramas muy rápido): `score(x) = p_T(x)`. Un texto que el modelo de T encuentra probable (baja perplejidad) se parece a T.\n- **Clasificador simple**, como fastText (un clasificador lineal sobre palabras y fragmentos de palabras): `score(x) = p(T | x)`, la probabilidad de que x venga de T y no de R.\n\nPara usarlo, te quedás con x si `score(x) >= umbral`, a veces de forma **estocástica** (con una probabilidad que crece con el puntaje) para no perder toda la cola.\n\nNo todos filtran con modelos. C4, Gopher, RefinedWeb, FineWeb y Dolma eligieron a propósito reglas y heurísticas; GPT-3, LLaMA y DCLM usaron filtrado con modelos, y el material dice que esto se está volviendo la norma.\n\n**Identificación de idioma.** El objetivo es encontrar texto de un idioma. Lo usual es un clasificador listo para usar: el de **fastText** reconoce **176 idiomas** y se entrenó con Wikipedia, Tatoeba (un sitio de traducciones) y SETimes (noticias del sudeste de Europa). Viene en dos archivos: `lid.176.bin`, de unos 126 MB, y una versión comprimida `lid.176.ftz` de unos 917 kB. Dolma se queda con las páginas que tienen `p(inglés) >= 0,5`. Un detalle que te importa si trabajás en castellano: textos cortos, mezclados con inglés (\"hacé el deploy en prod\") o en lunfardo engañan a estos clasificadores; conviene mirar ejemplos de la zona del umbral.\n\n**Filtrado de calidad.** Ahí aparecen los casos de la tabla de abajo: cada uno define distinto qué es \"bueno\". GPT-3 usó como positivos muestras de Wikipedia, WebText2 y dos corpus de libros, y como negativos muestras de Common Crawl; LLaMA usó como positivos las páginas **citadas** por Wikipedia. Phi-1 llevó la idea al extremo: le pidió a GPT-4 que puntuara el \"valor educativo\" de 100 mil fragmentos de código y entrenó con eso un clasificador barato.\n\n**Filtrado de toxicidad.** Dolma entrenó clasificadores con el dataset Jigsaw Toxic Comments (2018): comentarios de páginas de discusión de Wikipedia anotados como *toxic, severe_toxic, obscene, threat, insult, identity_hate*. El proyecto original buscaba ayudar a tener mejores discusiones en línea.\n\n**Efectos que dependen de la escala.** No hay un umbral óptimo único. Si vas a entrenar mucho tiempo, querés **más** datos, aunque sean de menor calidad (si no, repetís lo bueno demasiadas veces). Si vas a entrenar poco, querés **menos** datos y de más calidad. El resumen de la clase: el filtrado es crítico, y la receta es **definir cómo se ve lo bueno y extrapolar** a los datos crudos."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Quién define qué es \"bueno\": casos del material de la clase",
+      "columnas": [
+        "Caso",
+        "Positivos (objetivo T)",
+        "Negativos o crudo R",
+        "Modelo y regla"
+      ],
+      "filas": [
+        [
+          "GPT-3",
+          "Muestras de Wikipedia, WebText2, Books1 y Books2",
+          "Muestras de Common Crawl",
+          "Clasificador lineal sobre palabras; se queda estocásticamente según el puntaje"
+        ],
+        [
+          "LLaMA / RedPajama",
+          "Páginas citadas por Wikipedia",
+          "Muestras de Common Crawl",
+          "Se queda con lo que el clasificador marca como positivo"
+        ],
+        [
+          "OpenMathText",
+          "Texto matemático (ProofPile, comandos LaTeX)",
+          "Common Crawl",
+          "Reglas + KenLM (perplejidad < 15.000) + fastText con umbral 0,17 o 0,8"
+        ],
+        [
+          "phi-1",
+          "100 mil fragmentos de The Stack puntuados por GPT-4 por valor educativo",
+          "Subconjunto Python de The Stack",
+          "Bosque aleatorio sobre embeddings de un modelo de código"
+        ],
+        [
+          "Dolma (idioma)",
+          "Clasificador de idioma de fastText",
+          "Todo el rastreo",
+          "Se queda si p(inglés) >= 0,5"
+        ],
+        [
+          "Dolma (toxicidad)",
+          "Comentarios no tóxicos de Jigsaw",
+          "Comentarios tóxicos de Jigsaw",
+          "Clasificador entrenado con las 6 etiquetas de Jigsaw"
+        ]
+      ],
+      "pie": "Datos tomados del material oficial de la clase 14 de CS336 (lecture_14.py) y de la página de identificación de idioma de fastText."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: filtro de calidad con puntaje p(T | x) y la regla estocástica de GPT-3",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\n# Objetivo T: texto \"como queremos\". Crudo R: lo que trae el rastreo web.\nT = [\"la fotosíntesis convierte la energía de la luz en energía química\",\n     \"el teorema de pitágoras relaciona los lados de un triángulo rectángulo\",\n     \"la inflación mide la suba general de los precios de una economía\",\n     \"un algoritmo es una secuencia finita de pasos para resolver un problema\"]\nR = [\"comprá ya oferta imperdible click aquí envío gratis\",\n     \"inicio contacto login carrito ofertas inicio contacto\",\n     \"ganá dinero rápido click aquí oferta oferta\",\n     \"seguinos en redes like compartí click aquí\"]\ncandidatos = [\"la energía química se almacena en la glucosa\",\n              \"oferta imperdible click aquí ganá ya\",\n              \"un triángulo rectángulo tiene un ángulo de noventa grados\",\n              \"inicio login carrito contacto\"]\n\nvocab = sorted({w for t in T + R for w in t.split()})\nidx = {w: i for i, w in enumerate(vocab)}\ndef vec(t):\n    v = np.zeros(len(vocab))\n    for w in t.split():\n        if w in idx:\n            v[idx[w]] += 1\n    return v\n\nX = np.array([vec(t) for t in T + R])\ny = np.array([1] * len(T) + [0] * len(R))\nw, b = np.zeros(len(vocab)), 0.0\nfor _ in range(500):                      # regresión logística por descenso de gradiente\n    p = 1 / (1 + np.exp(-(X @ w + b)))\n    w -= 0.5 * X.T @ (p - y) / len(y)\n    b -= 0.5 * np.mean(p - y)\n\nrng = np.random.default_rng(0)\nfor t in candidatos:\n    score = 1 / (1 + np.exp(-(vec(t) @ w + b)))      # score(x) = p(T | x)\n    # Regla de GPT-3: quedarse con el documento si pareto(9) > 1 - score\n    tasa = np.mean(rng.pareto(9, 10_000) > 1 - score)\n    print(f\"score={score:.2f}  se queda el {tasa:6.1%} de las veces  | {t}\")",
+      "salida": "score=0.91  se queda el  45.6% de las veces  | la energía química se almacena en la glucosa\nscore=0.00  se queda el   0.2% de las veces  | oferta imperdible click aquí ganá ya\nscore=0.97  se queda el  78.9% de las veces  | un triángulo rectángulo tiene un ángulo de noventa grados\nscore=0.03  se queda el   0.3% de las veces  | inicio login carrito contacto",
+      "pie": "Solo NumPy. Es una regresión logística sobre bolsa de palabras, la misma idea que fastText pero sin sus trucos de velocidad. La regla `pareto(9) > 1 - score` es la que el material atribuye a GPT-3. Ejecutado acá con semilla fija."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Leé la salida del filtro",
+      "md": "Fijate en tres cosas. Primero, el clasificador **generaliza**: \"la energía química se almacena en la glucosa\" no está en T, pero comparte palabras con un ejemplo de T y recibe 0,91. Segundo, la regla estocástica de GPT-3 no descarta todo lo que no es perfecto: un documento con puntaje 0,91 sobrevive cerca de la mitad de las veces, y uno de 0,97 casi el 80 %. Eso mantiene algo de diversidad. Tercero, los textos de menú (\"inicio login carrito contacto\") reciben puntaje casi nulo: es el *boilerplate* que se escapó de la transformación, y el filtro lo atrapa.\n\nLa cuenta de la regla: si X sigue una distribución de Pareto (la variante que devuelve NumPy, con parámetro 9), `P(X > t) = (1 + t)^-9`. Con puntaje 0,91, t = 0,09 y `1,09^-9 ≈ 0,46`. Con 0,97, t = 0,03 y `1,03^-9 ≈ 0,77`. Coincide con lo que mide el juguete (45,6 % y 78,9 %, con ruido de muestreo).\n\n**Errores comunes.** (1) Entrenar el clasificador con T demasiado chico o demasiado parecido a sí mismo: termina buscando copias. (2) Fijar un umbral sin mirar ejemplos de la frontera. (3) Olvidar que \"calidad\" es lo que vos definiste: si T es Wikipedia en inglés, vas a castigar la prosa informal, el código y el castellano rioplatense aunque sean útiles. (4) Filtrar tan fuerte que después tenés que repetir los mismos datos muchas épocas, que es el efecto de escala de arriba."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "3. Deduplicación: duplicados exactos y casi duplicados",
+      "md": "Hay dos tipos de duplicados. Los **exactos** aparecen por sitios espejo (el Proyecto Gutenberg publica su lista de sitios espejo) y por *forks* de GitHub. Los **casi duplicados** son el mismo texto con unos pocos tokens distintos: términos de servicio y licencias (la licencia MIT se repite casi igual en una enorme cantidad de repositorios), escritura de plantilla (publicaciones generadas a partir de un modelo de texto) y diferencias mínimas de formato al copiar y pegar.\n\nEl ejemplo de la clase es memorable: una descripción de producto de 61 palabras repetida **61.036 veces** en C4. El trabajo de Lee y colegas (2021), *Deduplicating Training Data Makes Language Models Better*, lo describe como una oración de 61 palabras repetida más de 60.000 veces, y mide por qué importa: más del 1 % de lo que generan sin indicación los modelos entrenados con esos datasets es copia textual del entrenamiento; después de deduplicar, los modelos emiten texto memorizado **diez veces menos** y llegan a la misma precisión o mejor con menos pasos. Además encontraron que el solapamiento entre entrenamiento y prueba afecta a más del 4 % del conjunto de validación de datasets estándar, lo que infla las evaluaciones.\n\nDos ganancias entonces: **entrenás más eficientemente** (menos tokens repetidos) y **evitás memorizar**, lo que ayuda con derechos de autor y privacidad.\n\n**El espacio de diseño** tiene tres preguntas:\n\n1. ¿Qué es un ítem? Una oración, un párrafo, un documento.\n2. ¿Cómo se compara? Igualdad exacta, existencia de un sub-ítem común, fracción de sub-ítems en común.\n3. ¿Qué hacés? Borrar todos, o borrar todos menos uno.\n\n**El desafío clave**: deduplicar es comparar ítems con otros ítems, y comparar todos contra todos es cuadrático. Con mil millones de documentos son unos 5 × 10^17 pares. Necesitás algoritmos de **tiempo lineal**, y la herramienta para eso es el hash."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "4. Funciones de hash",
+      "md": "Una **función de hash** h toma un ítem (un texto de cualquier largo) y devuelve un **valor de hash**, un entero o una cadena mucho más chica que el ítem. Hay **colisión** cuando dos ítems distintos dan el mismo valor: h(x) = h(y) con x ≠ y.\n\nHay un compromiso entre **velocidad** y **resistencia a colisiones**:\n\n- Las **criptográficas** (SHA-256) son resistentes a colisiones, nadie sabe fabricar dos textos con el mismo hash, pero son lentas. Se usan en seguridad y en bitcoin.\n- Las **no criptográficas** (DJB2, MurmurHash, CityHash) no garantizan eso, pero son muy rápidas. Se usan en tablas de hash.\n\nPara deduplicar no hay un adversario fabricando colisiones, así que alcanza con una función rápida. El material usa MurmurHash a través de la biblioteca `mmh3`. En nuestros juguetes usamos `hashlib.blake2b` de la biblioteca estándar de Python, que acepta una **semilla** (el parámetro `salt`): con semillas distintas obtenés funciones de hash distintas, y eso lo vamos a necesitar para MinHash.\n\nUna cuenta para dimensionar: con hashes de 64 bits y mil millones de documentos, la probabilidad de alguna colisión accidental es del orden de n²/2^65, unos 10^18 / 3,7 × 10^19, cerca del 3 %. Con 128 bits es despreciable. Si una colisión te haría borrar un documento bueno, usá hashes más largos."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "5. Deduplicación exacta",
+      "md": "El ejemplo más simple: **ítem** = cadena de texto, **comparación** = igualdad exacta, **acción** = borrar todos menos uno. Se calcula el hash de cada ítem, se agrupan los ítems por hash y se conserva uno de cada grupo.\n\n- A favor: es simple, la semántica es clara y la precisión es alta (si dos hashes largos coinciden, los textos casi seguro son iguales).\n- En contra: no detecta casi duplicados.\n- Escala bien porque está escrito al estilo **MapReduce**: calcular hashes es independiente por documento (mapa) y agrupar por hash es un paso de reducción. Se paraleliza en miles de máquinas.\n\n**El caso C4**: el ítem son tramos de **3 oraciones**, la comparación es exacta y se borran todos menos uno. Advertencia del material: si sacás un tramo de 3 oraciones del medio de un documento, lo que queda puede no ser coherente. La deduplicación también puede romper documentos.\n\nEn el juguete de abajo vas a ver otro límite: \"Zapatillas urbanas…\" y \"zapatillas urbanas…\" (con minúscula) son distintas para un hash exacto. Por eso antes de deduplicar se suele **normalizar**: pasar a minúsculas, unificar espacios, sacar puntuación. Cada normalización es una decisión sobre qué consideras \"lo mismo\"."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "6. Similitud de Jaccard y MinHash",
+      "md": "Para casi duplicados necesitás una **medida de similitud**. Representá cada documento como un **conjunto** de piezas, por ejemplo sus *tejas* (*shingles*): todas las secuencias de k palabras seguidas. La **similitud de Jaccard** de dos conjuntos es\n\n`Jaccard(A, B) = |A ∩ B| / |A ∪ B|`\n\nEl ejemplo del material: A = {1, 2, 3, 4} y B = {1, 2, 3, 5}. Comparten 3 elementos y entre los dos tienen 5 distintos: Jaccard = 3/5 = 0,6. Dos documentos son **casi duplicados** si su Jaccard supera un umbral.\n\nEl desafío algorítmico es encontrarlos en tiempo lineal. La idea es **MinHash**: una función de hash aleatoria h tal que\n\n`Pr[h(A) = h(B)] = Jaccard(A, B)`\n\nFijate qué raro es esto. Normalmente querés que ítems distintos den hashes distintos; acá querés que la probabilidad de colisión **dependa de la similitud**.\n\n**Por qué funciona.** MinHash de un conjunto es el mínimo de h sobre sus elementos: `minhash(S) = min(h(x) para x en S)`. Una función de hash aleatoria induce un **orden aleatorio** de todos los elementos posibles. Mirá cuál es el primer elemento de A ∪ B en ese orden. Cada uno de los 5 elementos tiene la misma probabilidad de ser el primero. Si es 1, 2 o 3 (que están en los dos conjuntos), el primero de A y el primero de B coinciden. Si es 4 o 5, no. Probabilidad de coincidir: 3/5, que es exactamente el Jaccard.\n\nCon una sola función la estimación es muy ruidosa (vale 0 o 1). Con n funciones independientes, la fracción de coincidencias estima el Jaccard con error del orden de 1/√n: con 100 funciones, unos ±0,05. Además, cada documento queda resumido en una **firma** de n números, sin importar su largo."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: deduplicación exacta, Jaccard y MinHash",
+      "lenguaje": "python",
+      "codigo": "import hashlib\n\ndef h(texto, semilla=0):\n    \"\"\"Hash rápido de 64 bits con semilla (blake2b de la biblioteca estándar).\"\"\"\n    d = hashlib.blake2b(texto.encode(\"utf-8\"), digest_size=8,\n                        salt=semilla.to_bytes(16, \"little\"))\n    return int.from_bytes(d.digest(), \"little\")\n\n# --- 1) Deduplicación exacta: ítem = documento, acción = quedarse con uno ---\ndocs = [\n    \"Zapatillas urbanas talle 42, envío gratis a todo el país.\",\n    \"zapatillas urbanas talle 42, envío gratis a todo el país.\",\n    \"Zapatillas urbanas talle 42, envío gratis a todo el país.\",\n    \"Zapatillas urbanas talle 41, envío gratis a todo el país.\",\n    \"Mate de calabaza con virola de alpaca.\",\n]\nvistos, unicos = set(), []\nfor d in docs:\n    clave = h(d)\n    if clave not in vistos:\n        vistos.add(clave)\n        unicos.append(d)\nprint(\"Exacta:\", len(docs), \"->\", len(unicos), \"documentos\")\n\n# --- 2) Jaccard sobre tejas (shingles) de 3 palabras ---\ndef tejas(texto, k=3):\n    p = texto.lower().replace(\",\", \"\").replace(\".\", \"\").split()\n    return {\" \".join(p[i:i + k]) for i in range(len(p) - k + 1)}\n\ndef jaccard(A, B):\n    return len(A & B) / len(A | B)\n\nA, B = tejas(docs[0]), tejas(docs[3])\nprint(\"Tejas de A:\", len(A), \"| compartidas con B:\", len(A & B), \"| unión:\", len(A | B))\nprint(\"Jaccard(A, B) =\", round(jaccard(A, B), 3))\n\n# --- 3) MinHash: Pr[minhash(A) = minhash(B)] = Jaccard(A, B) ---\ndef minhash(S, semilla):\n    return min(h(x, semilla) for x in S)\n\nfor n in (10, 100, 1000):\n    iguales = sum(minhash(A, s) == minhash(B, s) for s in range(n))\n    print(f\"MinHash con {n:4d} funciones: Jaccard estimado = {iguales / n:.3f}\")",
+      "salida": "Exacta: 5 -> 4 documentos\nTejas de A: 8 | compartidas con B: 5 | unión: 11\nJaccard(A, B) = 0.455\nMinHash con   10 funciones: Jaccard estimado = 0.500\nMinHash con  100 funciones: Jaccard estimado = 0.410\nMinHash con 1000 funciones: Jaccard estimado = 0.435",
+      "pie": "Solo biblioteca estándar (hashlib). Las publicaciones son inventadas para el ejemplo. El material oficial usa mmh3.hash con semilla; blake2b con salt cumple el mismo papel."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Leé la salida de MinHash",
+      "md": "La deduplicación exacta pasó de 5 a 4 documentos: borró la copia idéntica, pero no la que empieza con minúscula ni la del talle 41. El documento A tiene 10 palabras, así que tiene 10 − 3 + 1 = 8 tejas de 3 palabras. El documento B cambia una sola palabra (\"42\" por \"41\"), y esa palabra aparece en 3 tejas; por eso comparten 8 − 3 = 5 y la unión tiene 8 + 3 = 11. Jaccard = 5/11 ≈ 0,455.\n\nOjo con la lectura: cambiar **una** palabra bajó la similitud a menos de la mitad, porque con tejas de 3 palabras cada palabra contamina 3 tejas. Con documentos largos el efecto se diluye: en un documento de 500 palabras, cambiar una deja el Jaccard cerca de 0,99. El tamaño de teja (k) es otro parámetro de diseño: k chico hace que textos distintos parezcan parecidos; k grande hace que un cambio chico pese mucho.\n\nLas estimaciones de MinHash (0,500 con 10 funciones, 0,410 con 100, 0,435 con 1.000) rondan el 0,455 verdadero y el error baja a medida que sumás funciones, como predice el 1/√n."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "7. Hashing sensible a la localidad (LSH)",
+      "md": "MinHash te da una colisión con probabilidad igual al Jaccard, pero una colisión sola **no** te dice si Jaccard(A, B) supera el umbral: dos documentos con similitud 0,3 colisionan el 30 % de las veces. Querés algo más tajante: que A y B colisionen **casi siempre** si superan el umbral y **casi nunca** si no. Hay que *afilar* las probabilidades.\n\nLa solución es el **hashing sensible a la localidad** (*locality sensitive hashing*, LSH). Usás n funciones MinHash y las partís en **b bandas** de **r funciones** cada una (n = b · r). Por ejemplo, 12 funciones en 3 bandas de 4:\n\n`h1 h2 h3 h4 | h5 h6 h7 h8 | h9 h10 h11 h12`\n\nLa regla: A y B **colisionan** si en **alguna** banda **todas** sus funciones dan el mismo valor. Es una estructura Y-O: Y dentro de la banda, O entre bandas. La probabilidad, si la similitud es s:\n\n- Una banda fija coincide entera con probabilidad `s^r` (las r funciones tienen que coincidir).\n- Ninguna de las b bandas coincide con probabilidad `(1 − s^r)^b`.\n- Entonces colisionan con probabilidad `P(s) = 1 − (1 − s^r)^b`.\n\nEsa curva tiene forma de **S**: plana cerca de 0 para similitudes bajas, sube de golpe cerca de un umbral y se aplana cerca de 1. El material resume el efecto de los parámetros: **subir r** afila el umbral y lo corre a la derecha (cuesta más coincidir); **subir b** lo corre a la izquierda (es más fácil coincidir). El umbral, donde ocurre la transición, está cerca de `(1/b)^(1/r)`.\n\n¿Por qué es lineal? Porque para cada banda calculás un hash de sus r valores y metés el documento en un balde. Solo comparás documentos que caen en el mismo balde de alguna banda. No hay comparación de todos contra todos.\n\n**El caso real.** Lee y colegas (2021) usaron n = 9.000 funciones, b = 20 bandas y r = 450. El umbral queda en `(1/20)^(1/450) ≈ 0,9934`: solo se juntan documentos casi idénticos. Justo en el umbral, una banda coincide con probabilidad 1/b y la colisión vale `1 − (1 − 1/b)^b`, que tiende a `1 − 1/e ≈ 0,63`."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: la curva S de LSH y por qué no se compara todo contra todo",
+      "lenguaje": "python",
+      "codigo": "def prob_colision(s, b, r):\n    \"\"\"Probabilidad de que dos documentos con Jaccard s caigan juntos en alguna banda.\"\"\"\n    return 1 - (1 - s ** r) ** b\n\nsims = [0.5, 0.6, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95, 0.98]\nprint(\"s     \" + \"  \".join(f\"{s:>5}\" for s in sims))\nfor b, r in [(1, 1), (10, 10), (10, 20), (20, 20)]:\n    fila = \"  \".join(f\"{prob_colision(s, b, r):5.3f}\" for s in sims)\n    print(f\"b={b:<2} r={r:<2} {fila}\")\n\nprint(\"Ejemplo de clase, s=0.8, b=5, r=10:\", round(prob_colision(0.8, 5, 10), 4))\n\n# Configuración de Lee y otros (2021): n = 9000 funciones, b = 20 bandas, r = 450\nb, r = 20, 450\numbral = (1 / b) ** (1 / r)\nprint(\"Umbral aproximado (1/b)^(1/r):\", round(umbral, 4))\nprint(\"Colisión justo en el umbral:\", round(1 - (1 - 1 / b) ** b, 4))\n\n# Por qué no comparar todo contra todo\nn_docs = 10**9\npares = n_docs * (n_docs - 1) // 2\nprint(f\"Pares a comparar con {n_docs:.0e} documentos: {pares:.2e}\")",
+      "salida": "s       0.5    0.6    0.7   0.75    0.8   0.85    0.9   0.95   0.98\nb=1  r=1  0.500  0.600  0.700  0.750  0.800  0.850  0.900  0.950  0.980\nb=10 r=10 0.010  0.059  0.249  0.440  0.679  0.888  0.986  1.000  1.000\nb=10 r=20 0.000  0.000  0.008  0.031  0.109  0.327  0.726  0.988  1.000\nb=20 r=20 0.000  0.001  0.016  0.062  0.207  0.546  0.925  1.000  1.000\nEjemplo de clase, s=0.8, b=5, r=10: 0.4333\nUmbral aproximado (1/b)^(1/r): 0.9934\nColisión justo en el umbral: 0.6415\nPares a comparar con 1e+09 documentos: 5.00e+17",
+      "pie": "Solo Python. Las configuraciones (b=10, r=10), (b=10, r=20) y (b=20, r=20) y el ejemplo s=0,8, b=5, r=10 son los que usa el material oficial; n=9000, b=20, r=450 es el de Lee y otros (2021)."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Probabilidad de colisión con LSH según la similitud de Jaccard",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "0.5",
+            "0.6",
+            "0.7",
+            "0.75",
+            "0.8",
+            "0.85",
+            "0.9",
+            "0.95",
+            "0.98"
+          ],
+          "datasets": [
+            {
+              "label": "Un solo MinHash (b=1, r=1)",
+              "data": [
+                0.5,
+                0.6,
+                0.7,
+                0.75,
+                0.8,
+                0.85,
+                0.9,
+                0.95,
+                0.98
+              ]
+            },
+            {
+              "label": "b=10, r=10",
+              "data": [
+                0.01,
+                0.059,
+                0.249,
+                0.44,
+                0.679,
+                0.888,
+                0.986,
+                1.0,
+                1.0
+              ]
+            },
+            {
+              "label": "b=10, r=20",
+              "data": [
+                0.0,
+                0.0,
+                0.008,
+                0.031,
+                0.109,
+                0.327,
+                0.726,
+                0.988,
+                1.0
+              ]
+            },
+            {
+              "label": "b=20, r=20",
+              "data": [
+                0.0,
+                0.001,
+                0.016,
+                0.062,
+                0.207,
+                0.546,
+                0.925,
+                1.0,
+                1.0
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Similitud de Jaccard s"
+              }
+            },
+            "y": {
+              "title": {
+                "display": true,
+                "text": "Probabilidad de colisión"
+              },
+              "min": 0,
+              "max": 1
+            }
+          }
+        }
+      },
+      "pie": "Valores calculados con P(s) = 1 − (1 − s^r)^b; son la salida del juguete de arriba, redondeada a 3 decimales."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: Jaccard y probabilidad de colisión con LSH",
+      "md": "Dos cuentas para hacer con lápiz. La primera es el Jaccard del ejemplo del material; la segunda, la probabilidad de colisión con b = 5 bandas de r = 10 funciones para dos documentos con similitud 0,8.",
+      "pasos": [
+        "Conjuntos: A = {1, 2, 3, 4} y B = {1, 2, 3, 5}. Intersección: {1, 2, 3}, 3 elementos. Unión: {1, 2, 3, 4, 5}, 5 elementos.",
+        "Jaccard = 3 / 5 = 0,6. Con MinHash, si ordenás al azar los 5 elementos, el primero está en los dos conjuntos con probabilidad 3/5: el MinHash de A y el de B coinciden el 60 % de las veces.",
+        "Ahora LSH con s = 0,8, r = 10. Probabilidad de que una banda coincida entera: 0,8^10. Calculá por cuadrados: 0,8² = 0,64; 0,8⁴ = 0,64² = 0,4096; 0,8⁸ = 0,4096² ≈ 0,1678; 0,8^10 = 0,1678 × 0,64 ≈ 0,1074.",
+        "Probabilidad de que una banda NO coincida: 1 − 0,1074 = 0,8926. Que ninguna de las 5 coincida: 0,8926⁵. Por cuadrados: 0,8926² ≈ 0,7968; 0,8926⁴ ≈ 0,7968² ≈ 0,6349; por 0,8926 da ≈ 0,5667.",
+        "Probabilidad de colisión: 1 − 0,5667 ≈ 0,433. Coincide con la salida del juguete (0,4333).",
+        "Umbral aproximado de esa configuración: (1/5)^(1/10) = 0,2^0,1. Como ln 0,2 ≈ −1,609, dividido 10 da −0,161, y e^−0,161 ≈ 0,85. Tiene sentido: con s = 0,8 estás por debajo del umbral, por eso la colisión es menor que 0,5."
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "8. Mezcla de datos",
+      "md": "Un modelo de lenguaje se entrena con **muchas fuentes**: web general, Wikipedia, código, papers, libros. El visor de tokens del proyecto Marin y el diagrama de las fuentes de The Pile que muestra la clase ilustran esto. La pregunta clave es **qué distribución sobre las fuentes usar**: una mezcla p(s), por ejemplo p = {Wikipedia: 0,3, Common Crawl: 0,5, GitHub: 0,2}.\n\n**Líneas de base:**\n\n- **A ojo** (*vibes*): fijar p(s) por intuición. El material dice que es bastante común.\n- **Uniforme**: p(s) ∝ 1, todas las fuentes pesan igual.\n- **Proporcional**: p(s) ∝ cantidad de tokens de la fuente.\n\nLa intuición dice que hay que **subir el peso** de las fuentes de mejor calidad. Pero hay dos frenos. (1) Querés **diversidad**: literatura, código y papers no son comparables entre sí y los necesitás a todos. (2) Cada fuente es **finita**: si le das mucho peso a una fuente chica, vas a tener que recorrerla varias **épocas**, y repetir mucho lleva a sobreajuste.\n\nEl ejemplo de la clase: una fuente abundante de 10 billones de tokens y una escasa de alta calidad de 10 mil millones. Con la mezcla ingenua 50/50 y un entrenamiento de 1 billón de tokens, la abundante se recorre 0,05 veces y la de alta calidad **50 veces**. Eso sobreajusta.\n\n**UniMax** (Chung y colegas, 2023) viene del mundo multilingüe, donde el problema es balancear idiomas. Antes se usaba algo entre uniforme y proporcional (p(s) ∝ tokens(s)^α con α entre 0 y 1, el muestreo por temperatura). La idea de UniMax: muestrear **uniforme** pero con un **tope duro de C épocas** por fuente, o sea `p(s) · tokens_de_entrenamiento ≤ C · tokens(s)`. El presupuesto que no puede usar una fuente chica se reparte entre las demás.\n\n**Mezcla por regresión** (RegMix, Liu y colegas, 2024, y un trabajo de 2026 que cita la clase): (1) definís una distribución sobre mezclas, por ejemplo una Dirichlet; (2) entrenás muchos modelos chicos con mezclas sorteadas; (3) ajustás una regresión (lineal, árboles con *boosting*) que predice una métrica a partir de la mezcla; (4) elegís la mezcla que la regresión dice que es mejor y la usás en grande. RegMix entrenó 512 modelos de 1 millón de parámetros con 1.000 millones de tokens cada uno, y la mezcla elegida entrenó un modelo de 1.000 millones de parámetros con 25.000 millones de tokens que salió primero entre 64 candidatos; igualó o superó a DoReMi con cerca del 10 % del cómputo. Un hallazgo que va contra la intuición: la web correlacionó más con el rendimiento final que fuentes percibidas como de alta calidad, como Wikipedia.\n\nEl método descansa en dos esperanzas que el material marca explícitamente: que la regresión sea precisa **justo en su mínimo**, y que la mezcla óptima **se traslade** de la escala chica a la grande.\n\n**Un efecto que depende de la escala.** Un modelo chico entrenado con pocos tokens va a preferir mucho peso en la fuente de calidad (por ejemplo 90 %), porque con pocos tokens no llega a repetirla. Si copiás esa mezcla en el modelo grande, repetís la fuente buena decenas de veces y sobreajustás. La solución de **épocas simuladas** (*simulated epoching*): hacer que lo chico se parezca a lo grande, tema que atraviesa todo el curso. Achicás **todas** las fuentes en la misma proporción que el entrenamiento (si la corrida chica es 100 veces más corta, cada fuente queda 100 veces más chica). Así, las mezclas que repiten demasiado se ven mal también en chico, y el óptimo sale más balanceado (en el ejemplo de la clase, de 10/90 pasa a 70/30)."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: épocas por fuente, UniMax y épocas simuladas",
+      "lenguaje": "python",
+      "codigo": "B, T_ = 10**9, 10**12          # mil millones y un billón de tokens\n\n# Ejemplo de clase: una fuente abundante y una escasa de alta calidad\nfuentes = {\"web (baja)\": 10 * T_, \"alta calidad\": 10 * B}\np = {\"web (baja)\": 0.5, \"alta calidad\": 0.5}\nentreno = 1 * T_\nfor s in fuentes:\n    print(f\"{s:13s} épocas = {p[s] * entreno / fuentes[s]:7.2f}\")\n\n# UniMax: reparto uniforme con tope de C épocas por fuente\ndef unimax(tamanos, presupuesto, C):\n    restantes = dict(sorted(tamanos.items(), key=lambda kv: kv[1]))  # de la más chica a la más grande\n    asignado = {}\n    while restantes:\n        cuota = presupuesto / len(restantes)\n        s, n = next(iter(restantes.items()))\n        asignado[s] = min(cuota, C * n)     # nunca más de C épocas\n        presupuesto -= asignado[s]\n        del restantes[s]\n    total = sum(asignado.values())\n    return {s: asignado[s] / total for s in tamanos}\n\ntamanos = {\"web\": 5 * T_, \"código\": 400 * B, \"papers\": 60 * B, \"wiki-es\": 4 * B}\nmezcla = unimax(tamanos, presupuesto=1 * T_, C=4)\nfor s, ps in mezcla.items():\n    print(f\"UniMax {s:7s} p={ps:.3f}  épocas={ps * T_ / tamanos[s]:.2f}\")\n\n# Épocas simuladas: achicar todas las fuentes en la misma proporción que la corrida chica\nchica, grande = 10 * B, 1 * T_\nratio = chica / grande\nprint(\"ratio =\", ratio, \"->\", {s: f\"{n * ratio:.0e}\" for s, n in fuentes.items()})\np_chica = {\"web (baja)\": 0.1, \"alta calidad\": 0.9}\nprint(\"épocas de 'alta calidad' con p=0.9 en la corrida chica real:\",\n      round(0.9 * chica / fuentes[\"alta calidad\"], 2),\n      \"| en la simulada:\", round(0.9 * chica / (fuentes[\"alta calidad\"] * ratio), 1))",
+      "salida": "web (baja)    épocas =    0.05\nalta calidad  épocas =   50.00\nUniMax web     p=0.372  épocas=0.07\nUniMax código  p=0.372  épocas=0.93\nUniMax papers  p=0.240  épocas=4.00\nUniMax wiki-es p=0.016  épocas=4.00\nratio = 0.01 -> {'web (baja)': '1e+11', 'alta calidad': '1e+08'}\népocas de 'alta calidad' con p=0.9 en la corrida chica real: 0.9 | en la simulada: 90.0",
+      "pie": "Solo Python. Las dos primeras fuentes y los tamaños 10B, 1T y 10T son los del material oficial; las cuatro fuentes de UniMax y el tope C = 4 son ilustrativos."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Leé la salida de la mezcla",
+      "md": "La primera parte reproduce la cuenta de la clase: 0,5 × 1 billón / 10 mil millones = **50 épocas** sobre la fuente de calidad.\n\nEn UniMax, con un presupuesto de 1 billón de tokens y 4 fuentes, la cuota uniforme sería 250 mil millones por fuente. La wiki en castellano tiene solo 4 mil millones: con tope de 4 épocas recibe 16 mil millones y no más. Sobran 984 mil millones para tres fuentes, 328 mil millones cada una. Los papers tienen 60 mil millones: tope de 240. Sobran 744 mil millones para dos fuentes, 372 cada una, y ni la web ni el código llegan a su tope. Resultado: dos fuentes chicas topeadas en 4 épocas y dos grandes con el mismo peso.\n\nEn las épocas simuladas, la corrida chica es de 10 mil millones de tokens, 100 veces menos que la grande. Con los tamaños reales, poner 90 % en la fuente de calidad cuesta 0,9 épocas y parece gratis. Con los tamaños achicados 100 veces, la misma mezcla son **90 épocas**: el modelo chico sobreajusta y la regresión aprende que esa mezcla es mala, que es lo que va a pasar en grande."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "9. Datos de post-training: mid-training y SFT con datos sintéticos",
+      "md": "La última parte de la clase cambia de etapa. Para **mid-training** y **SFT** (ajuste fino supervisado) los datos no se sacan de la web filtrada: se **fabrican**. La receta del material tiene tres pasos:\n\n1. Definir un conjunto de **entornos** (por ejemplo: un intérprete de Python, un repositorio con tests).\n2. Definir un conjunto de **tareas o prompts**.\n3. Recolectar respuestas de un **modelo fuerte** (el maestro).\n\n**OpenThoughts** (Guha y colegas, 2025; Hashimoto es coautor) armó 1,2 millones de ejemplos de razonamiento con **QwQ-32B** como maestro. Las preguntas vienen de 27 fuentes humanas y sintéticas (StackExchange, NuminaMath, química, entre otras). Los hallazgos que resume la clase, salidos de más de mil experimentos controlados: muestrear **varias respuestas (16) por prompt** ayuda; **un modelo mejor no es necesariamente mejor maestro** (QwQ-32B enseñó mejor que DeepSeek-R1); **filtrar por respuesta correcta no ayudó**; y unas pocas fuentes chicas de alta calidad rindieron más que fuentes grandes y diversas. El modelo resultante, OpenThoughts3-7B, sacó 53 % en AIME 2025, 51 % en LiveCodeBench y 54 % en GPQA Diamond.\n\n**Código e ingeniería de software.** **SWE-smith** toma un repositorio y usa un modelo de lenguaje para **introducir errores** y así generar tareas: de 128 repositorios de GitHub salen 50 mil tareas. **SWE-rebench** juntó 21 mil tareas interactivas de Python a partir de 3.400 repositorios y 450 mil *pull requests*, usando un modelo para instalar dependencias y evaluar la calidad de cada PR. **SWE-Zero** parte de una observación incómoda: las tareas de software tienen dependencias pesadas, y armar miles de imágenes Docker es una pesadilla de infraestructura. Pero los modelos fuertes resuelven muchas tareas **sin ejecutar nada**, porque tienen un \"modelo del mundo\" interno de la semántica del código. Generaron 300 mil trayectorias de agente sobre 150 mil PR sin ejecución específica del repositorio (sacando los commits futuros para que el agente no haga trampa mirando el historial de git), y 13 mil trayectorias que sí requieren ejecución. Una versión posterior escaló a 12 millones de trayectorias con un modelo muy chico.\n\nEl resumen de la clase: los prompts pueden ser **totalmente sintéticos**, **semisintéticos** (entorno real y tareas sintéticas) o **reales** (PR de GitHub); las respuestas vienen de modelos capaces que además sean buenos maestros; los entornos de código son dolorosos; y hay muchísimo filtrado y detalle. Los datos de post-training **se parecen a las evaluaciones**: por eso la deduplicación contra los conjuntos de prueba es todavía más importante acá."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Costos, límites y un caso real",
+      "md": "**Caso real: phi-1.** El material compara dos modelos de 1.300 millones de parámetros entrenados con código Python. Con el subconjunto Python de The Stack sin filtrar, llegó a **12,19 %** en HumanEval después de 96 mil pasos. Con el subconjunto filtrado por el clasificador entrenado con las notas de GPT-4, llegó a **17,68 %** después de solo 36 mil pasos. Mejor resultado con menos de la mitad de los pasos: eso es lo que compra un buen filtro.\n\n**Costos.**\n\n- Transformación: el OCR con un modelo de visión sobre millones de PDF es caro; por eso FinePDFs insiste en hacerlo rápido.\n- Filtrado: el clasificador corre sobre todo R. Un modelo lineal chico es barato por documento; pasar un modelo grande por cada documento sería prohibitivo. El modelo grande se usa, como en phi-1, para etiquetar una muestra chica.\n- Deduplicación: con LSH el costo es lineal en documentos, pero multiplicado por n funciones MinHash. Con 9.000 funciones por documento, guardar firmas de mil millones de documentos son 9 × 10^12 enteros: hay que pensar memoria y disco.\n- Mezcla: cada punto de la regresión es un entrenamiento chico completo. RegMix usó 512.\n\n**Límites.** Ningún filtro es neutral: el que define T decide qué voces quedan. Un clasificador de toxicidad aprende lo que marcaron sus anotadores, y puede castigar dialectos o menciones de identidad que no son tóxicas: conviene auditarlo con ejemplos propios. Y la deduplicación agresiva puede borrar información legítimamente repetida (una ley citada en miles de fallos). El material cierra con una frase que vale la pena llevarse: buena parte del trabajo con datos es **específico del dominio y consiste en mirar ejemplos**."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: deduplicá y filtrá el catálogo de un marketplace",
+      "md": "Tenés 50 mil publicaciones de un marketplace argentino. Muchos vendedores copian y pegan la misma descripción cambiando solo el talle, el color o el precio. Querés un corpus limpio para entrenar un modelo chico que redacte descripciones.",
+      "pasos": [
+        "Normalizá cada texto: minúsculas, sin puntuación, espacios unificados, precios reemplazados por un marcador (por ejemplo `<precio>`).",
+        "Hacé deduplicación exacta con hash sobre el texto normalizado y contá cuántos documentos quedan.",
+        "Calculá tejas de 3 palabras y firmas MinHash de n = 100 funciones con el código del juguete.",
+        "Elegí b y r con b · r = 100 para que el umbral (1/b)^(1/r) quede cerca de 0,8. Probá (b, r) = (20, 5) y (10, 10) y calculá el umbral de cada uno.",
+        "Agrupá por bandas y, para cada par que colisione, calculá el Jaccard exacto; borrá todos menos uno de cada grupo con Jaccard ≥ 0,8.",
+        "Mirá 20 pares que quedaron justo por debajo de 0,8 y decidí a ojo si eran duplicados. Ajustá k o el umbral."
+      ],
+      "listo": "Está listo si (a) el umbral de tu configuración está entre 0,75 y 0,85, (b) al volver a correr la deduplicación sobre el resultado no se borra nada más, y (c) en tu muestra de 20 pares de frontera podés explicar por qué cada uno quedó o se fue.",
+      "solucion": "**Umbrales**: con (b, r) = (20, 5), (1/20)^(1/5) = 0,05^0,2. ln 0,05 ≈ −3,0; dividido 5 da −0,6; e^−0,6 ≈ 0,55. Demasiado bajo: juntaría publicaciones apenas parecidas. Con (10, 10): 0,1^0,1, ln 0,1 ≈ −2,303, dividido 10 da −0,23, e^−0,23 ≈ 0,79. Esa es la buena.\n\n**Por qué normalizar el precio**: si no, \"remera lisa algodón $12.000\" y \"remera lisa algodón $12.500\" difieren en la teja que contiene el precio y bajan su Jaccard sin razón.\n\n**Por qué calcular el Jaccard exacto después**: LSH es un filtro de candidatos con falsos positivos; el Jaccard exacto sobre los pares candidatos es barato porque son pocos.\n\n**Chequeo de idempotencia**: si al correr de nuevo se borran documentos, tu agrupamiento no fue transitivo (A≈B y B≈C pero A≉C). Resolvelo con componentes conexas: uní todos los pares que superan el umbral y quedate con un representante por componente."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Los datos no se juntan: **se construyen**. Primero convertís el crudo en texto (y eso ya cambia el modelo), después **definís qué es bueno** y extrapolás con un clasificador barato, sacás repeticiones con **hashes que colisionan a propósito** (MinHash y LSH convierten un problema cuadrático en uno lineal) y finalmente elegís **cuánto pesa cada fuente** sin repetir de más lo escaso. Para post-training, en cambio, los datos se fabrican con un maestro, y ahí el arte es elegir buenos prompts y buenos maestros."
+    }
+  ],
+  "resumen": [
+    "Los datos crudos vienen como HTML, PDF o repositorios, y la **transformación a texto** es con pérdida: el extractor que elegís cambia el modelo final.",
+    "El **filtrado** busca en los datos crudos R lo que se parece a unos datos objetivo T, con un modelo rápido que da un puntaje (KenLM o fastText) y un umbral; se usa para idioma, calidad y toxicidad.",
+    "La **deduplicación** exacta usa hashes; para casi duplicados se mide **Jaccard**, se estima con **MinHash** y se busca en tiempo lineal con **LSH**, cuya curva 1 − (1 − s^r)^b tiene un umbral cerca de (1/b)^(1/r).",
+    "La **mezcla de datos** decide el peso de cada fuente; subir lo de calidad obliga a repetirlo, y UniMax (tope de épocas) y las épocas simuladas evitan ese sobreajuste.",
+    "Para **mid-training y SFT** los datos se fabrican: entornos, tareas y respuestas de un modelo maestro, con mucho filtrado; un mejor modelo no siempre es mejor maestro."
+  ],
+  "glosario": [
+    {
+      "es": "Datos objetivo",
+      "en": "target data",
+      "def": "Muestra chica de cómo se ve lo que querés (un idioma, buena calidad, texto no tóxico), que se usa para buscar textos parecidos en los datos crudos."
+    },
+    {
+      "es": "Casi duplicado",
+      "en": "near duplicate",
+      "def": "Par de documentos que son el mismo texto salvo unos pocos tokens; se detecta cuando su similitud de Jaccard supera un umbral."
+    },
+    {
+      "es": "Similitud de Jaccard",
+      "en": "Jaccard similarity",
+      "def": "Tamaño de la intersección dividido el tamaño de la unión de dos conjuntos; vale 1 si son iguales y 0 si no comparten nada."
+    },
+    {
+      "es": "MinHash",
+      "en": "MinHash",
+      "def": "Función de hash aleatoria sobre conjuntos que toma el mínimo hash de sus elementos y colisiona con probabilidad igual al Jaccard."
+    },
+    {
+      "es": "Hashing sensible a la localidad",
+      "en": "locality sensitive hashing (LSH)",
+      "def": "Técnica que agrupa firmas MinHash en b bandas de r funciones para que solo colisionen los documentos con similitud por encima de un umbral."
+    },
+    {
+      "es": "Mezcla de datos",
+      "en": "data mixture",
+      "def": "Distribución de pesos sobre las fuentes de entrenamiento (web, código, papers) que decide cuánto se muestrea de cada una."
+    },
+    {
+      "es": "UniMax",
+      "en": "UniMax",
+      "def": "Método de mezcla que reparte el presupuesto en forma uniforme entre fuentes con un tope de épocas por fuente."
+    },
+    {
+      "es": "Identificación de idioma",
+      "en": "language identification",
+      "def": "Clasificación de un texto según el idioma en que está escrito, usada para quedarse con un idioma en un rastreo web."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Dos documentos tienen similitud de Jaccard 0,3 y usás un solo MinHash. ¿Con qué probabilidad colisionan?",
+      "opciones": [
+        "0",
+        "0,3",
+        "0,7",
+        "1, porque MinHash solo junta casi duplicados"
+      ],
+      "correcta": 1,
+      "explicacion": "MinHash cumple Pr[h(A) = h(B)] = Jaccard(A, B). Por eso hace falta LSH: un solo MinHash junta 30 % de las veces documentos poco parecidos."
+    },
+    {
+      "pregunta": "En LSH subís r (funciones por banda) y dejás b fijo. ¿Qué pasa con la curva de colisión?",
+      "opciones": [
+        "Se corre a la izquierda: es más fácil colisionar",
+        "Se afila y se corre a la derecha: cuesta más colisionar",
+        "No cambia, solo importa n = b · r",
+        "Se vuelve una recta"
+      ],
+      "correcta": 1,
+      "explicacion": "Cada banda exige que coincidan r funciones (s^r), así que subir r baja la probabilidad para similitudes medias y mueve el umbral (1/b)^(1/r) hacia 1."
+    },
+    {
+      "pregunta": "Tenés 10 mil millones de tokens de alta calidad y vas a entrenar con 1 billón. Si les das peso 0,5, ¿cuántas épocas recorrés esa fuente?",
+      "opciones": [
+        "0,5",
+        "5",
+        "50",
+        "500"
+      ],
+      "correcta": 2,
+      "explicacion": "0,5 × 10^12 / 10^10 = 50. Repetir tanto sobreajusta; por eso existen el tope de UniMax y las épocas simuladas."
+    },
+    {
+      "pregunta": "Según el material de la clase, ¿cuál de estos NO fue un hallazgo de OpenThoughts?",
+      "opciones": [
+        "Muestrear varias respuestas por prompt ayuda",
+        "QwQ-32B fue mejor maestro que DeepSeek-R1",
+        "Filtrar por respuesta correcta mejoró mucho los resultados",
+        "Fuentes chicas de alta calidad rindieron más que fuentes grandes y diversas"
+      ],
+      "correcta": 2,
+      "explicacion": "El material dice que el filtrado por respuesta no ayudó. Las otras tres opciones sí son hallazgos que resume la clase."
+    },
+    {
+      "pregunta": "¿Por qué un filtro de calidad tiene que ser extremadamente rápido?",
+      "opciones": [
+        "Porque los datos objetivo T son enormes",
+        "Porque se aplica sobre todos los datos crudos R, que pueden ser miles de millones de documentos",
+        "Porque se vuelve a correr en cada paso de entrenamiento",
+        "Porque fastText no admite GPU"
+      ],
+      "correcta": 1,
+      "explicacion": "T es chico; R es gigante. Un modelo grande puede etiquetar una muestra (como en phi-1), pero el que recorre todo R tiene que ser barato."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Stanford CS336: Language Modeling from Scratch (calendario oficial, primavera 2026)",
+      "url": "https://cs336.stanford.edu"
+    },
+    {
+      "nombre": "CS336, material oficial de la clase 14 (lecture_14.py)",
+      "url": "https://github.com/stanford-cs336/lectures/blob/main/lecture_14.py"
+    },
+    {
+      "nombre": "Lee y otros: Deduplicating Training Data Makes Language Models Better",
+      "url": "https://arxiv.org/abs/2107.06499"
+    },
+    {
+      "nombre": "Liu y otros: RegMix, Data Mixture as Regression for Language Model Pre-training",
+      "url": "https://arxiv.org/abs/2407.01492"
+    },
+    {
+      "nombre": "Chung y otros: UniMax, Fairer and more Effective Language Sampling for Large-Scale Multilingual Pretraining",
+      "url": "https://arxiv.org/abs/2304.09151"
+    },
+    {
+      "nombre": "Guha y otros: OpenThoughts, Data Recipes for Reasoning Models",
+      "url": "https://arxiv.org/abs/2506.04178"
+    },
+    {
+      "nombre": "fastText: Language identification",
+      "url": "https://fasttext.cc/docs/en/language-identification.html"
+    }
+  ],
+  "verificado": "2026-12-16",
+  "videos": [
+    {
+      "titulo": "Min Hashing and Jaccard Similarity",
+      "url": "https://www.youtube.com/watch?v=OENSdmiRMOM",
+      "idioma": "en",
+      "tema": "Similitud de Jaccard y MinHash",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "Data Mining Lecture 7: Locality Sensitive Hashing",
+      "url": "https://www.youtube.com/watch?v=Dsv-h0NywhM",
+      "idioma": "en",
+      "tema": "Hashing sensible a la localidad (LSH)",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "How to Curate Text Data for LLM Pretraining with NVIDIA NeMo Curator",
+      "url": "https://www.youtube.com/watch?v=3N-z1FgWbxw",
+      "idioma": "en",
+      "tema": "Pipeline de curado de datos para preentrenamiento",
+      "verificado": "2026-12-16"
+    }
+  ]
+}

@@ -1,0 +1,420 @@
+{
+  "id": "C-1210",
+  "titulo": "Inferencia (29 abr)",
+  "subtitulo": "Entender por qué generar texto está limitado por la memoria y cómo lo aceleran la caché KV, la cuantización, el muestreo especulativo, el batching continuo y PagedAttention",
+  "modulo": "Stanford University · CS 336: Language Modeling from Scratch · Módulo 10",
+  "programa": "stanford-cs336",
+  "minutos": 51,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Distinguir prefill y generación y calcular la intensidad aritmética de las capas MLP y de atención en cada fase",
+    "Calcular a mano el tamaño de la caché KV, la latencia por token y el throughput de un modelo en una GPU concreta",
+    "Comparar GQA, MLA, atención entre capas y ventana deslizante según cuánta caché ahorran y qué cuestan",
+    "Explicar la cuantización (int8, int4, AWQ) y la poda con destilación como atajos con pérdida",
+    "Demostrar por qué el muestreo especulativo produce muestras exactas del modelo objetivo y estimar su aceleración",
+    "Explicar cómo el batching continuo y PagedAttention aprovechan la GPU con pedidos que llegan y terminan en momentos distintos"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla el **módulo 10 de CS 336: Language Modeling from Scratch**, el curso de Stanford University (primavera 2026, docentes Tatsunori Hashimoto y Percy Liang) que enseña a construir un modelo de lenguaje desde cero. Es la clase **Inference** del miércoles 29 de abril, a cargo de Percy Liang. Ese mismo día vence el Trabajo práctico 2 (Sistemas) y sale el Trabajo práctico 3 (Escalado).\n\nLa clase es una *lecture ejecutable*: un archivo de Python (`lecture_10.py`, en el repositorio oficial `stanford-cs336/lectures`) que se recorre paso a paso. Los temas oficiales salen de las funciones y secciones de ese archivo, en su orden. Lo agrupa en cuatro partes: **entender la carga de trabajo**, **atajos con pérdida**, **atajos sin pérdida pero verificados** y **cargas dinámicas**.\n\n**Temas oficiales de la clase:**\n\n1. Panorama: dónde aparece la inferencia, por qué importa la eficiencia, empresas y motores de servicio, y métricas de latencia y throughput\n2. Repaso del transformer: notación y convenciones del modelo\n3. Repaso de intensidad aritmética: FLOPs y bytes de una multiplicación de matrices, y el límite entre cómputo y memoria en una H100\n4. Intensidad aritmética de la inferencia: caché KV, prefill contra generación, capas MLP y capas de atención\n5. Throughput y latencia: Llama 2 13B con distintos tamaños de lote y el compromiso entre los dos\n6. Reducir el tamaño de la caché KV: GQA, MLA, atención entre capas (CLA), atención local (ventana deslizante) y atención de DeepSeek v4\n7. Cuantización: formatos numéricos (fp32, bf16, fp8, int8, int4), QAT, PTQ/GPTQ y AWQ\n8. Poda de modelos: poda y destilación (enfoque de NVIDIA)\n9. Muestreo especulativo: modelo borrador y modelo objetivo, prueba de que el muestreo es exacto, extensiones Medusa y EAGLE\n10. Batching continuo: planificación por iteración (Orca) y batching selectivo\n11. PagedAttention: fragmentación de la caché KV, bloques, prefijos compartidos y optimizaciones de vLLM\n\nCada tema se desarrolla abajo con explicación propia, cuentas hechas a mano y código que corre. Los números de la H100 (989 billones de FLOP/s en bf16 y 3,35 TB/s de ancho de banda) y la configuración de Llama 2 13B son los que usa la clase; las latencias y throughputs que ves en esta lección los calculamos nosotros con esos datos, y lo decimos cada vez. Antes de seguir conviene tener fresco el módulo de [GPUs y TPUs](#/leccion/C-1205) y el de [alternativas a la atención y MoE](#/leccion/C-1204)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "1. Panorama: por qué la inferencia es el problema caro",
+      "md": "Entrenar un modelo se hace una vez. **Inferir** (usar el modelo ya entrenado para generar texto) se hace cada vez que alguien le escribe a un chatbot, cada vez que corrés una evaluación y, cada vez más, dentro del propio entrenamiento: en aprendizaje por refuerzo el modelo genera miles de respuestas que después se puntúan. La clase lo resume así: la generación es **secuencial** (un token detrás de otro) y está **limitada por la memoria**, así que la eficiencia es el centro del problema. Si un chatbot atiende millones de consultas por día, un 20 % menos de costo por token es plata de verdad.\n\n**Tres métricas**, con las definiciones de la clase:\n\n- **Tiempo al primer token (TTFT)**: cuánto espera el usuario antes de ver algo. Importa en aplicaciones interactivas.\n- **Latencia (segundos por token)**: qué tan rápido aparecen los tokens para **una** consulta. También interactiva.\n- **Throughput (tokens por segundo)**: qué tan rápido salen tokens sumando **muchas** consultas. Importa en procesamiento por lotes, por ejemplo clasificar 2 millones de reclamos de una aseguradora durante la noche.\n\nFijate que latencia y throughput no son inversas una de otra: podés tener throughput altísimo atendiendo 256 pedidos juntos y que cada usuario igual vea el texto salir lento. Esa tensión es el hilo de toda la clase.\n\n**Motores de servicio** que menciona la clase:\n\n- **vLLM**: de Berkeley; introdujo PagedAttention; popular y buena opción por defecto.\n- **SGLang**: de Berkeley; introdujo RadixAttention; bueno para cargas de agentes (muchas llamadas que comparten prefijos).\n- **TensorRT-LLM**: de NVIDIA, muy optimizado para sus GPUs.\n- **llama.cpp**: escrito solo en C++, corre en CPU y en tu máquina.\n\nAdemás de los motores abiertos existen empresas que venden inferencia como servicio (los proveedores de APIs). Todos compiten con las mismas técnicas que vas a ver: achicar la caché, cuantizar, especular y agrupar pedidos con inteligencia."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "2. Repaso del transformer: la notación que vamos a usar",
+      "md": "La clase usa letras fijas para cada dimensión, al estilo `einops` (lo viste en el [módulo 2](#/leccion/C-1202)). Las repetimos porque todas las cuentas dependen de ellas:\n\n- **B**: tamaño del lote (cuántas secuencias procesás juntas).\n- **T**: cantidad de tokens de la consulta que estás procesando ahora; **S**: cantidad de tokens contra los que atendés (el contexto). En el prefill, S = T.\n- **D**: dimensión del modelo (el ancho del vector de cada token).\n- **F**: dimensión oculta del MLP. Convención de la clase: **F = 4D** (Llama usa otro valor, 13.824 para D = 5.120).\n- **N**: cabezas de consulta (*query heads*); **K**: cabezas de clave y valor; **H**: dimensión de cada cabeza. Convención: **D = N·H**.\n- **G**: cuántas cabezas de consulta comparten una cabeza de clave y valor, con **N = K·G**. En la atención clásica K = N y G = 1.\n- **L**: cantidad de capas; **V**: tamaño del vocabulario.\n\nCon esto, cada capa tiene las proyecciones de consulta (D × N·H), clave y valor (D × K·H cada una), la de salida (N·H × D) y el MLP. Llama usa un MLP SwiGLU con **tres** matrices de D × F en lugar de dos, por eso en nuestras cuentas aparece 3·D·F. Si sumás todo para Llama 2 13B (D = 5.120, F = 13.824, N = K = 40, H = 128, L = 40, V = 32.000) te da unos 13.000 millones de parámetros, que es justamente el nombre del modelo. Esa cuenta la hace el código del tema 5."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "3. Repaso de intensidad aritmética: cuándo manda el cómputo y cuándo la memoria",
+      "md": "Una GPU tiene dos recursos: **cuánto calcula** (FLOP/s) y **cuánto trae de memoria** (bytes/s). La **intensidad aritmética** de una operación es FLOPs hechos por byte movido. Si la operación hace pocas cuentas por cada byte que trae, la GPU se queda esperando datos: está **limitada por memoria**. Si hace muchas, está **limitada por cómputo**.\n\nTomemos la multiplicación de una matriz X de B × D por una matriz de pesos W de D × F, en bf16 (2 bytes por número):\n\n- FLOPs: 2·B·D·F (una multiplicación y una suma por cada término).\n- Bytes: leer X (2·B·D), leer W (2·D·F) y escribir el resultado (2·B·F).\n- Intensidad: 2BDF / (2BD + 2DF + 2BF). Si B es mucho más chico que D y F, el término 2DF domina el denominador y la intensidad queda **≈ B**.\n\nLa H100 hace 989 × 10¹² FLOP/s y mueve 3,35 × 10¹² bytes/s: su intensidad propia es 989 / 3,35 ≈ **295**. La conclusión de la clase: **la multiplicación está limitada por cómputo si y solo si B > 295**. Con B = 1 tenés una multiplicación matriz por vector con intensidad 1: la GPU usa menos del 1 % de su capacidad de cálculo. Y la clase remata: *esto es básicamente lo que pasa en la inferencia*.\n\nUna analogía de acá: un depósito con 20 autoelevadores (cómputo) y un solo portón de entrada (memoria). Si cada camión trae un pallet que se acomoda en un segundo, los autoelevadores están parados esperando camiones. Para usarlos tenés que hacer que cada pallet que entra genere mucho trabajo: eso es subir la intensidad. En la inferencia, la forma de hacerlo es **agrupar muchos pedidos** para que cada peso que traés de memoria se use B veces."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "4. Intensidad aritmética de la inferencia: prefill, generación y caché KV",
+      "md": "Generar texto tiene dos fases muy distintas:\n\n- **Prefill (prellenado)**: el modelo procesa toda la consulta de una vez (los T tokens del prompt en paralelo) y produce el primer token. Es como el entrenamiento: matrices grandes, mucho cómputo.\n- **Generación (decodificación)**: el modelo produce un token por paso, cada uno dependiendo del anterior. En cada paso procesa **un** token nuevo por secuencia.\n\n**Por qué hace falta la caché KV.** En la atención, cada token nuevo necesita las claves y los valores de todos los tokens anteriores. Si los recalculás en cada paso, generar T tokens cuesta O(T³) FLOPs, porque cada pasada es O(T²). La solución es guardarlos: la **caché KV** almacena, para cada secuencia (B), cada token (S), cada capa (L) y cada cabeza de clave y valor (K), un vector de dimensión H. Por cada token y en bf16 son **2 · L · K · H · 2 bytes** (el primer 2 es clave más valor).\n\n**La intensidad en cada fase**, según la clase:\n\n| Capa | Prefill | Generación |\n|---|---|---|\n| MLP | B·S | B |\n| Atención | S/2 | menos de 1 |\n\nLeelo así. En el **MLP**, los pesos se comparten entre todas las secuencias: en generación la intensidad es B, así que necesitás **muchos pedidos concurrentes** para pasar el umbral de 295. En la **atención**, cada secuencia tiene **su propia** caché KV: agrupar más secuencias no reutiliza nada, así que la intensidad en generación es menor que 1 sin importar el lote. La clase lo dice sin vueltas: *imposible de mejorar* por esa vía. Lo único que queda es **leer menos bytes**, y de ahí sale el tema 6.\n\nLa página de inferencia del libro *How to Scale Your Model* (que la clase enlaza) da la misma fórmula general: la intensidad de la atención es S·T / (S + T). Con S = T queda T/2 (prefill) y con T = 1 queda casi 1 (generación). También calcula que, para un modelo de 13.000 millones de parámetros con 8.192 tokens de contexto, la caché KV de **una sola** secuencia ocupa 6,7 GB, y que con 4 secuencias ya supera lo que pesan los parámetros (26 GB)."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Las dos fases de la generación y dónde está el cuello de botella",
+      "mermaid": "flowchart LR\n  P[\"Prompt de T tokens\"] --> PF[\"Prefill: todos los tokens en paralelo\"]\n  PF --> KV[(\"Caché KV: 2 · L · K · H valores por token\")]\n  PF --> T1[\"Primer token (define el TTFT)\"]\n  T1 --> G[\"Paso de generación: 1 token por secuencia\"]\n  KV --> G\n  G --> A{\"¿Token de fin o límite?\"}\n  A -- no --> G2[\"Agregar K y V del token nuevo a la caché\"]\n  G2 --> G\n  A -- sí --> F[\"Respuesta completa\"]\n  PF -.->|limitado por cómputo| X1[\"Intensidad MLP = B·S\"]\n  G -.->|limitado por memoria| X2[\"Intensidad MLP = B, atención < 1\"]",
+      "pie": "Esquema propio a partir de la clase 10 de CS336 y de la página de inferencia de How to Scale Your Model."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: cuánto pesa la caché y cuánto tarda un paso",
+      "md": "Hacemos a mano las cuentas de Llama 2 13B con la configuración de la clase: S = 1.024 tokens, L = 40, K = 40, H = 128, bf16, en una H100 de 80 GB. Suponemos, como la clase, que cómputo y comunicación se solapan perfecto y que no hay otros gastos. Fórmulas: caché por token = 2·L·K·H·2 bytes; tiempo de un paso de generación ≈ (bytes de pesos + bytes de caché) / ancho de banda.",
+      "pasos": [
+        "Caché por token: 2 × 40 × 40 × 128 × 2 = 819.200 bytes, unos 0,82 MB. Es el mismo número que el paper de vLLM da para OPT-13B (\"800 KB\" por token), porque tiene la misma forma: 40 capas y 5.120 de ancho.",
+        "Caché por secuencia de 1.024 tokens: 819.200 × 1.024 ≈ 839 MB, es decir 0,84 GB.",
+        "Pesos: unos 13.000 millones de parámetros × 2 bytes = 26 GB. Con B = 1, cada paso tiene que leer 26 + 0,84 ≈ 26,8 GB.",
+        "Tiempo con B = 1: 26,8 × 10⁹ / 3,35 × 10¹² ≈ 0,008 s = 8 ms por token. Throughput: 1 / 0,008 = 125 tokens por segundo.",
+        "¿El cómputo alcanza? Hacen falta 2 × 13 × 10⁹ = 2,6 × 10¹⁰ FLOPs por token; a 989 × 10¹² FLOP/s son 0,026 ms. La GPU calcula 300 veces más rápido de lo que lee: está limitada por memoria.",
+        "Con B = 64: la caché es 64 × 0,84 ≈ 53,7 GB; total 79,7 GB, que entra justo en 80 GB. Paso: 79,7 / 3,35 ≈ 23,8 ms. Throughput: 64 / 0,0238 ≈ 2.690 tokens/s, unas 21 veces más que con B = 1.",
+        "Pero la latencia de cada usuario empeoró: de 8 ms a 23,8 ms por token. Con B = 256 la caché pediría 215 GB y no entra. Ese es el techo que ataca el tema 6."
+      ]
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: latencia, throughput y memoria de Llama 2 13B",
+      "lenguaje": "python",
+      "codigo": "# Cuentas de inferencia para Llama 2 13B en una H100 (supuesto: todo limitado por memoria)\nS, D, F, N, K, H, L, V = 1024, 5120, 13824, 40, 40, 128, 40, 32000\nFLOPS, BW, MEM = 989e12, 3.35e12, 80e9      # H100: FLOP/s bf16, bytes/s, bytes de HBM\nBYTES = 2                                    # bf16\n\ndef parametros(K):\n    atencion = D * N * H + 2 * D * K * H + N * H * D   # Q, K y V, salida\n    mlp = 3 * D * F                                    # SwiGLU: tres matrices\n    return L * (atencion + mlp) + 2 * V * D            # + embedding de entrada y salida\n\nprint(f\"Umbral de la H100: {FLOPS / BW:.0f} FLOPs por byte\")\nfor K in (40, 8):\n    P = parametros(K)\n    print(f\"\\nK = {K} cabezas de clave/valor -> {P / 1e9:.2f} mil millones de parámetros, \"\n          f\"{P * BYTES / 1e9:.1f} GB de pesos\")\n    for B in (1, 64, 256):\n        kv = 2 * B * S * L * K * H * BYTES                 # claves y valores\n        memoria = P * BYTES + kv\n        t_mem = memoria / BW                               # leer pesos + caché en cada paso\n        t_comp = 2 * P * B / FLOPS                         # 2 FLOPs por parámetro y token\n        paso = max(t_mem, t_comp)\n        entra = \"sí\" if memoria <= MEM else \"NO\"\n        print(f\"  B={B:>3}: caché KV {kv / 1e9:6.1f} GB | ¿entra en 80 GB? {entra:2} | \"\n              f\"paso {paso * 1e3:5.1f} ms | {B / paso:7.0f} tokens/s\")\n",
+      "salida": "Umbral de la H100: 295 FLOPs por byte\n\nK = 40 cabezas de clave/valor -> 13.02 mil millones de parámetros, 26.0 GB de pesos\n  B=  1: caché KV    0.8 GB | ¿entra en 80 GB? sí | paso   8.0 ms |     125 tokens/s\n  B= 64: caché KV   53.7 GB | ¿entra en 80 GB? sí | paso  23.8 ms |    2689 tokens/s\n  B=256: caché KV  214.7 GB | ¿entra en 80 GB? NO | paso  71.9 ms |    3562 tokens/s\n\nK = 8 cabezas de clave/valor -> 11.34 mil millones de parámetros, 22.7 GB de pesos\n  B=  1: caché KV    0.2 GB | ¿entra en 80 GB? sí | paso   6.8 ms |     147 tokens/s\n  B= 64: caché KV   10.7 GB | ¿entra en 80 GB? sí | paso  10.0 ms |    6417 tokens/s\n  B=256: caché KV   42.9 GB | ¿entra en 80 GB? sí | paso  19.6 ms |   13068 tokens/s",
+      "pie": "Solo biblioteca estándar. Cálculo propio con la configuración de Llama 2 13B y los números de la H100 que usa la clase. Modelo simplificado: cada paso lee todos los pesos y toda la caché; se ignoran activaciones, kernels y comunicación. El caso K = 8 es la variante con GQA del tema 6."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "5. Throughput y latencia: el compromiso",
+      "md": "La clase corre esta misma cuenta con lotes de 1, 64 y 256 y llega a dos conclusiones. Primero: **lotes más grandes empeoran la latencia y mejoran el throughput**. Segundo: con 256 el modelo **no entra en memoria**, y además las ganancias de throughput se achican. En nuestro juguete lo ves: pasar de 1 a 64 multiplica el throughput por 21, pero pasar de 64 a 256 (si entrara) apenas lo multiplica por 1,3, porque ahora lo que domina la lectura es la caché, que crece con B.\n\n¿Cómo elegís? Depende de la aplicación:\n\n- **Chat interactivo**: ponés un límite de latencia (por ejemplo, que nadie vea menos de 20 tokens por segundo) y metés el lote más grande que lo cumpla.\n- **Procesamiento nocturno**: no importa la latencia; querés el throughput máximo que entre en memoria.\n\nUn truco sencillo que conviene tener en cuenta (no es parte del texto de la clase): **réplicas**. Si tenés varias GPUs, en vez de partir un modelo entre todas podés poner una copia en cada una y repartir los pedidos. No mejora la latencia de un pedido pero multiplica el throughput sin tocar nada del modelo.\n\n**Caso real (de la página de inferencia de How to Scale Your Model):** para Llama 2 13B en 8 chips TPU v5e, el cálculo teórico da 4,98 ms por paso y unos 200 tokens/s con lote 1; con lote 240, 249 ms por paso y unos 963 tokens/s, con una caché de 1.608 GiB. Con una caché 5 veces más chica (GQA) el mismo lote baja a 53 ms por paso y sube a unos 4.529 tokens/s. Es el mismo patrón que nuestro juguete en H100."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Tokens por segundo según el lote, con y sin GQA (H100, Llama 2 13B)",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "Lote 1",
+            "Lote 64",
+            "Lote 256"
+          ],
+          "datasets": [
+            {
+              "label": "Atención multicabeza (K = 40)",
+              "data": [
+                125,
+                2689,
+                3562
+              ]
+            },
+            {
+              "label": "GQA (K = 8)",
+              "data": [
+                147,
+                6417,
+                13068
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "title": {
+                "display": true,
+                "text": "Tokens por segundo (teórico)"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Valores calculados con el juguete de arriba (modelo limitado por memoria, H100 de 3,35 TB/s). Con K = 40 y lote 256 la caché no entra en 80 GB: esa barra es solo teórica. No son mediciones reales."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "6. Reducir el tamaño de la caché KV",
+      "md": "Como la atención en generación está limitada por memoria y agrupar no ayuda, la única salida es **guardar y leer menos**. Son atajos *con pérdida*: cambian el modelo y pueden bajar algo la calidad, así que se deciden antes de entrenar o con un reentrenamiento.\n\n**Atención de consultas agrupadas (GQA).** Idea de la clase: N cabezas de consulta pero solo K cabezas de clave y valor, cada una compartida por N/K consultas. La caché se achica por un factor N/K. La clase prueba con proporción 1 a 5 (K = 8, N = 40) en Llama 2 13B: mejora el throughput, el modelo entra en memoria y se puede subir el lote a 256. Es exactamente nuestro caso K = 8: 42,9 GB de caché en lugar de 214,7 GB.\n\n**Atención latente multicabeza (MLA).** En lugar de guardar claves y valores completos, guarda un vector comprimido **c** de dimensión C y lo proyecta a claves y valores cuando hace falta. Según la clase, DeepSeek v2 pasa de N·H = 16.384 a C = 512. Hay una complicación: los embeddings posicionales RoPE no se llevan bien con la compresión, así que suman 64 dimensiones aparte, en total 576 por token y por capa. Comparado con 2 × 16.384 = 32.768 de la atención clásica (clave más valor), es unas 57 veces menos.\n\n**Atención entre capas (CLA).** Idea de la clase: compartir las claves y valores **entre capas**, igual que GQA los comparte entre cabezas. Si dos capas vecinas usan la misma caché, la memoria se divide por dos.\n\n**Atención local (ventana deslizante).** Cada token atiende solo a los últimos W tokens. La clase destaca que así *la caché KV no depende del largo de la secuencia*: guardás W tokens aunque la charla tenga un millón. El riesgo es la calidad, porque el modelo pierde acceso directo a lo lejano. La solución que indica es **intercalar** capas locales con capas globales (algunas atienden todo, otras solo la ventana). Entre las referencias de esa parte figura Mistral 7B, que usa atención con ventana deslizante.\n\n**Atención de DeepSeek v4.** La clase lo menciona como el caso más reciente: soporta un contexto de un millón de tokens y combina tres mecanismos que nombra como *Compressed Sparse Attention* (CSA), *DeepSeek Sparse Attention* (DSA) y *Heavily Compressed Attention* (HCA). La clase no da más detalle en el texto, así que tampoco lo inventamos acá: lo importante es que la tendencia es combinar compresión (como MLA) con esparcidad (atender solo a una parte).\n\nOjo con un error común: creer que GQA o la ventana deslizante son \"gratis\". Bajan memoria a cambio de capacidad del modelo; por eso los equipos los evalúan con cuidado antes de adoptarlos y casi siempre los fijan en la arquitectura desde el preentrenamiento."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Cuánto guarda cada variante de atención por token y por capa",
+      "columnas": [
+        "Variante",
+        "Qué se guarda",
+        "Números por token y capa",
+        "Costo o límite"
+      ],
+      "filas": [
+        [
+          "Atención multicabeza (MHA)",
+          "Clave y valor de las N cabezas",
+          "2·N·H; en Llama 2 13B, 2 × 40 × 128 = 10.240",
+          "Caché enorme con lotes y contextos largos"
+        ],
+        [
+          "GQA",
+          "Clave y valor de K cabezas compartidas",
+          "2·K·H; con K = 8, 2.048 (5 veces menos)",
+          "Algo de calidad; se fija en la arquitectura"
+        ],
+        [
+          "MLA (DeepSeek v2)",
+          "Un vector comprimido c más la parte de RoPE",
+          "512 + 64 = 576 (contra 32.768 de 2·N·H en ese modelo)",
+          "Proyecciones extra al leer; más complejo"
+        ],
+        [
+          "CLA",
+          "Clave y valor compartidos entre capas vecinas",
+          "La mitad si se comparten de a dos capas",
+          "Capas menos independientes"
+        ],
+        [
+          "Ventana deslizante",
+          "Solo los últimos W tokens",
+          "Igual que MHA o GQA, pero para W tokens como máximo",
+          "No ve lo lejano; se intercala con capas globales"
+        ]
+      ],
+      "pie": "Fórmulas y valores de MLA según la clase 10 de CS336; el resto, cálculo propio con la configuración de Llama 2 13B."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "7. Cuantización: usar menos bits por número",
+      "md": "Idea de la clase: **reducir la precisión de los números**. Si cada peso ocupa la mitad, leer el modelo tarda la mitad, y como la generación está limitada por memoria, eso se traduce casi directo en velocidad. Los formatos, con los comentarios de la clase:\n\n- **fp32** (4 bytes): necesario para parámetros y estados del optimizador durante el entrenamiento.\n- **bf16** (2 bytes): el formato por defecto para inferir.\n- **fp8** (1 byte): rango [−240, 240] en la variante e4m3 de las H100; se puede entrenar con él \"si te animás\".\n- **int8** (1 byte): rango [−128, 127]; menos preciso pero más barato que fp8, y solo para inferencia.\n- **int4** (medio byte): rango [−8, 7]; más barato todavía y menos preciso.\n\nLa cuenta básica es la **cuantización simétrica por absmax**: buscás el valor absoluto máximo de una fila de pesos, lo hacés corresponder con el entero más grande (127 en int8) y dividís todo por esa escala. Guardás enteros más una escala por fila. Al usar el peso, multiplicás el entero por la escala.\n\n**Dos momentos para cuantizar:**\n\n- **QAT** (*quantization-aware training*): simulás el error de cuantización durante el entrenamiento para que el modelo aprenda a tolerarlo. Funciona bien pero exige entrenar a gran escala, y eso es caro.\n- **PTQ** (*post-training quantization*): cuantizás después de entrenar, usando un poco de datos de muestra para fijar las escalas. **GPTQ** es un método PTQ conocido que cuantiza capa por capa corrigiendo el error de cada peso con los que quedan.\n\n**AWQ** (*activation-aware weight quantization*). La observación de la clase: **algunos canales de activación son muy grandes**. Los pesos que multiplican esos canales importan mucho más que el resto, así que AWQ mantiene ese 0,1 a 1 % de pesos con más precisión. El paper muestra que, en vez de mezclar precisiones (incómodo para el hardware), alcanza con **escalar hacia arriba** los canales importantes antes de cuantizar, y que proteger el 1 % de pesos salientes reduce mucho el error. Las escalas salen de estadísticas de activaciones, sin retropropagación. La clase cita el resultado de pasar de fp16 a int3: **4 veces menos memoria y 3,2 veces más velocidad**. El paper informa además más de 3 veces de aceleración con su motor de 4 bits frente a la implementación fp16 de Hugging Face."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: int8, int4 y la idea de AWQ",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\nrng = np.random.default_rng(1)\nW = rng.normal(0, 0.02, size=(256, 256))          # pesos de una capa lineal\nX = rng.normal(0, 1.0, size=(64, 256))             # activaciones de calibración\nX[:, 7] *= 30                                      # un canal de activación muy grande\n\ndef cuantizar(M, bits):\n    \"\"\"Cuantización simétrica por fila (absmax): entero = round(w / escala).\"\"\"\n    qmax = 2 ** (bits - 1) - 1                     # 127 para int8, 7 para int4\n    escala = np.abs(M).max(axis=1, keepdims=True) / qmax\n    return np.clip(np.round(M / escala), -qmax - 1, qmax) * escala\n\nY = X @ W.T\ndef error(Wq):\n    return np.abs(X @ Wq.T - Y).mean() / np.abs(Y).mean()\n\nfor bits in (8, 4):\n    print(f\"int{bits}: error relativo de la salida = {error(cuantizar(W, bits)):.4f}, \"\n          f\"memoria = {W.size * bits / 8 / 1024:.0f} KiB (bf16: {W.size * 2 / 1024:.0f} KiB)\")\n\n# Idea de AWQ: escalar hacia arriba la columna de pesos que multiplica al canal grande\ns = np.ones(256); s[7] = 4.0\nW_awq = cuantizar(W * s, 4) / s                    # se cuantiza W*s y se compensa dividiendo\nprint(f\"int4 con escala en el canal saliente: error = {error(W_awq):.4f}\")\n",
+      "salida": "int8: error relativo de la salida = 0.0073, memoria = 64 KiB (bf16: 128 KiB)\nint4: error relativo de la salida = 0.1290, memoria = 32 KiB (bf16: 128 KiB)\nint4 con escala en el canal saliente: error = 0.0959",
+      "pie": "Solo NumPy. Matriz y activaciones aleatorias (ilustrativas), con un canal de activación 30 veces más grande que el resto. AWQ real busca la escala de cada canal con datos de calibración; acá fijamos una a mano para mostrar el efecto."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "8. Poda de modelos y destilación",
+      "md": "Idea de la clase: **arrancarle partes a un modelo caro para hacerlo más barato... y después arreglarlo**. El enfoque que presenta es el de NVIDIA (Muralidharan y colegas, 2024):\n\n1. Con un conjunto chico de calibración, medir qué **capas**, **cabezas** de atención y **dimensiones ocultas** son importantes (por ejemplo, cuánto cambian las activaciones o la pérdida si las sacás).\n2. Sacar lo que no importa: capas enteras (poda en profundidad) o partes de cada capa (poda en ancho).\n3. **Destilar** el modelo original en el podado: el modelo chico aprende a imitar las probabilidades del grande, no solo las etiquetas.\n\nEl paper muestra que podar y reentrenar con menos del 3 % de los datos originales puede reemplazar entrenar cada tamaño desde cero. Partiendo de un Nemotron de 15.000 millones de parámetros obtienen modelos de 8.000 y 4.000 millones con hasta **40 veces menos tokens** de entrenamiento por modelo, y la familia completa cuesta 1,8 veces menos cómputo. Los modelos resultantes (Minitron) mejoran hasta 16 % en MMLU frente a entrenarlos desde cero.\n\n¿Por qué esto es inferencia? Porque es la forma de llegar a un modelo que se sirve mucho más barato. Un modelo de 4.000 millones de parámetros en bf16 pesa 8 GB: entra en una GPU de consumo, y un paso de generación con lote 1 lee 8 GB en lugar de 30 GB. La diferencia con la cuantización es que acá cambia la **forma** del modelo; con la cuantización cambia la **precisión** de cada número. Se pueden combinar."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "9. Muestreo especulativo: verificar es más barato que generar",
+      "md": "Los atajos anteriores pierden algo de calidad. El muestreo especulativo es distinto: es un atajo **sin pérdida**. La observación de la clase: **verificar es más rápido que generar**. Procesar 4 tokens ya escritos cuesta casi lo mismo que procesar 1, porque es como un pequeño prefill: los pesos se leen una vez para los 4.\n\nEl algoritmo, con la notación de la clase:\n\n1. Un **modelo borrador** p, barato, adivina unos pocos tokens (por ejemplo, 4).\n2. El **modelo objetivo** q, el caro, evalúa esos tokens **en paralelo** en una sola pasada.\n3. Para cada token propuesto x, lo acepta con probabilidad **mín(1, q(x)/p(x))**.\n4. Si rechaza uno, descarta los siguientes y muestrea un token nuevo de la distribución **(q − p)⁺ normalizada** (la parte positiva de la resta).\n5. Si acepta todos, además obtiene gratis un token más del objetivo.\n\n**La propiedad clave**: el resultado es una **muestra exacta del modelo objetivo**. La prueba es corta. Un token x sale por dos caminos: el borrador lo propone y se acepta, con probabilidad p(x)·mín(1, q(x)/p(x)) = mín(p(x), q(x)); o se rechaza algo y se lo elige en la corrección. La probabilidad total de rechazar es 1 − Σ mín(p, q) = Σ (q − p)⁺, y en la corrección x sale con (q(x) − p(x))⁺ / Σ (q − p)⁺. Multiplicando: (q(x) − p(x))⁺. Sumando los dos caminos: mín(p(x), q(x)) + (q(x) − p(x))⁺ = q(x). Siempre.\n\n**Cuánto rinde.** Si α = Σ mín(p, q) es la tasa de aceptación y el borrador propone γ tokens, la cantidad esperada de tokens por pasada del modelo grande es (1 − α^(γ+1)) / (1 − α), la fórmula de Leviathan y colegas (2022). Con α = 0,8 y γ = 4 son 3,36 tokens por pasada. Ese paper informa entre 2 y 3 veces de aceleración en T5-XXL **con salidas idénticas**. Parejas típicas que nombra la clase: objetivo de 70.000 millones con borrador de 8.000 millones, u objetivo de 8.000 millones con borrador de 1.000 millones.\n\n**Extensiones.** **Medusa** evita el segundo modelo: le agrega al modelo grande varias cabezas de decodificación extra que predicen tokens futuros. **EAGLE** hace el borrador a nivel de las representaciones internas del modelo (sus *features*) en lugar de los tokens. Las dos buscan subir α sin pagar un segundo modelo completo.\n\nError común: pensar que con temperatura 0 no hace falta la regla de aceptación. Con decodificación codiciosa la regla se vuelve \"aceptá si coincide con el argmax del objetivo\", pero la idea es la misma: el objetivo siempre tiene la última palabra."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Un paso de muestreo especulativo",
+      "mermaid": "flowchart TD\n  A[\"Contexto actual\"] --> B[\"Borrador p propone gamma tokens: x1 ... x4\"]\n  B --> C[\"Objetivo q evalúa los 4 en una sola pasada\"]\n  C --> D{\"¿Se acepta xi con prob. mín(1, q/p)?\"}\n  D -- sí --> E{\"¿Quedan tokens propuestos?\"}\n  E -- sí --> D\n  E -- no --> F[\"Token extra gratis de q\"]\n  D -- no --> G[\"Descartar el resto y muestrear de (q - p)+ normalizado\"]\n  F --> H[\"Agregar tokens aceptados al contexto\"]\n  G --> H\n  H --> A",
+      "pie": "Esquema propio del algoritmo descrito en la clase 10 de CS336 y en Leviathan y colegas (2022)."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: el muestreo especulativo reproduce exacto al objetivo",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\nrng = np.random.default_rng(0)\nvocab = [\"el\", \"la\", \"un\", \"perro\", \"gato\"]\nq = np.array([0.40, 0.25, 0.15, 0.12, 0.08])   # modelo objetivo (grande, caro)\np = np.array([0.30, 0.35, 0.05, 0.20, 0.10])   # modelo borrador (chico, barato)\n\ndef paso_especulativo():\n    x = rng.choice(5, p=p)                       # el borrador propone\n    if rng.random() < min(1.0, q[x] / p[x]):     # el objetivo acepta con prob. min(1, q/p)\n        return x, True\n    resto = np.maximum(q - p, 0)                 # si rechaza, muestrea de (q - p)+ normalizado\n    return rng.choice(5, p=resto / resto.sum()), False\n\nn = 200_000\nmuestras, aceptadas = zip(*(paso_especulativo() for _ in range(n)))\nfrec = np.bincount(muestras, minlength=5) / n\nprint(\"palabra   q objetivo  frecuencia obtenida\")\nfor w, qi, fi in zip(vocab, q, frec):\n    print(f\"{w:8} {qi:10.3f} {fi:12.3f}\")\nalfa = np.minimum(p, q).sum()\nprint(f\"Tasa de aceptación teórica alfa = {alfa:.2f}, medida = {np.mean(aceptadas):.3f}\")\nfor gamma in (1, 2, 4, 8):\n    esperado = (1 - alfa ** (gamma + 1)) / (1 - alfa)\n    print(f\"gamma={gamma}: tokens por pasada del modelo grande = {esperado:.2f}\")\n",
+      "salida": "palabra   q objetivo  frecuencia obtenida\nel            0.400        0.400\nla            0.250        0.250\nun            0.150        0.150\nperro         0.120        0.120\ngato          0.080        0.079\nTasa de aceptación teórica alfa = 0.80, medida = 0.800\ngamma=1: tokens por pasada del modelo grande = 1.80\ngamma=2: tokens por pasada del modelo grande = 2.44\ngamma=4: tokens por pasada del modelo grande = 3.36\ngamma=8: tokens por pasada del modelo grande = 4.33",
+      "pie": "Solo NumPy. Distribuciones inventadas sobre 5 palabras (ilustrativas). Con 200.000 muestras las frecuencias coinciden con q hasta el tercer decimal, como predice la prueba."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "10. Batching continuo: no esperar al más lento",
+      "md": "Hasta acá supusimos un lote prolijo de B secuencias. En un servicio real, la clase lo describe así: *los pedidos llegan y terminan en momentos distintos, así que tenés un arreglo desparejo*. Si armás un lote y esperás a que terminen todos, el pedido que pidió 8 tokens ocupa su lugar mientras otro escribe 2.000, y el que llegó un segundo tarde espera afuera.\n\nEl paper **Orca** (OSDI 2022) propone dos ideas que la clase presenta:\n\n- **Planificación por iteración**: el planificador corre **una iteración** del modelo (un token por pedido) y vuelve a decidir. Los pedidos que terminaron salen enseguida y los nuevos entran al lote sin esperar a que termine la generación de los demás.\n- **Batching selectivo**: no todas las operaciones toleran secuencias de distinto largo. Las que no dependen de la historia de cada pedido (capas lineales, normalización, activaciones) se aplican a todos los tokens del lote concatenados en un solo tensor. La **atención**, que sí depende de la caché de cada pedido, se calcula por separado para cada secuencia y después se vuelve a juntar.\n\nOrca informa una mejora de throughput de **36,9 veces** frente a FasterTransformer de NVIDIA con GPT-3 175B, al mismo nivel de latencia. Hoy el batching continuo es estándar: vLLM lo lista entre sus funciones junto con el *chunked prefill* (partir prefills largos para que no frenen a los que están generando)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "11. PagedAttention: la memoria virtual llega a la GPU",
+      "md": "El batching continuo deja un problema: la caché KV de cada pedido crece token a token y no sabés de antemano cuánto va a crecer. Si reservás memoria contigua para el largo máximo, la clase lo compara con lo que le pasa a un disco rígido: **fragmentación**. El paper de vLLM midió que en los sistemas anteriores solo entre el **20,4 % y el 38,2 %** de la memoria de la caché guardaba estados de tokens reales.\n\n**La solución**: dividir la caché de cada secuencia en **bloques no contiguos** de tamaño fijo, como las páginas de la memoria virtual de un sistema operativo. Una tabla de bloques traduce \"token 517 de la secuencia 3\" a \"bloque físico 88, posición 5\". Se pide un bloque nuevo solo cuando el anterior se llena, así que el desperdicio por secuencia es, como mucho, un bloque.\n\n**Compartir prefijos.** Con bloques es fácil que varias secuencias apunten al mismo bloque físico. Los casos que da la clase: un **prompt de sistema** común a todos los usuarios, y **varias respuestas muestreadas** para el mismo prompt (como en RL o en *best-of-n*). Si una secuencia tiene que escribir en un bloque compartido, se copia en ese momento: **copiar al escribir** a nivel de bloque, igual que hace el sistema operativo con los procesos.\n\n**Optimizaciones de vLLM**: un kernel que **fusiona** la lectura de bloques con el cálculo de atención, para no pagar el costo de lanzar varios kernels. El resumen de la clase: *usar ideas de sistemas operativos (paginado) para aprovechar la memoria con cargas dinámicas*. El paper informa una mejora de throughput de **2 a 4 veces** frente a los sistemas de su momento, con desperdicio de memoria casi nulo.\n\nLa clase cierra con ideas que vienen: arquitecturas nuevas (atención lineal, modelos de espacio de estados, difusión) que cambian de raíz cuánta memoria necesita la generación."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: paginado de la caché y batching continuo",
+      "lenguaje": "python",
+      "codigo": "import math\n# Paginado de la caché KV: reservar el máximo contra bloques de 16 tokens\nlargos = [37, 512, 90, 1500, 260, 8, 700, 1999]    # tokens finales de 8 pedidos\nMAXIMO, BLOQUE = 2048, 16\nreservado = MAXIMO * len(largos)\nusado = sum(largos)\npaginado = sum(math.ceil(n / BLOQUE) * BLOQUE for n in largos)\nprint(f\"Tokens realmente guardados: {usado}\")\nprint(f\"Reserva contigua de {MAXIMO}: {reservado} lugares -> uso {usado / reservado:.1%}\")\nprint(f\"Bloques de {BLOQUE}: {paginado} lugares -> uso {usado / paginado:.1%}\")\n\n# Batching estático contra continuo: lote de 4 lugares, 8 pedidos que llegan todos en t=0\nsalidas = [37, 512, 90, 1500, 260, 8, 700, 1999]\npasos_estatico = sum(max(salidas[i:i + 4]) for i in range(0, 8, 4))\nlibre = [0] * 4\nfor n in salidas:                                   # cada pedido entra al primer lugar libre\n    k = libre.index(min(libre)); libre[k] += n\npasos_continuo = max(libre)\nutil = lambda pasos: sum(salidas) / (4 * pasos)\nprint(f\"Estático: {pasos_estatico} pasos, ocupación {util(pasos_estatico):.0%}\")\nprint(f\"Continuo: {pasos_continuo} pasos, ocupación {util(pasos_continuo):.0%}\")\n",
+      "salida": "Tokens realmente guardados: 5106\nReserva contigua de 2048: 16384 lugares -> uso 31.2%\nBloques de 16: 5152 lugares -> uso 99.1%\nEstático: 3499 pasos, ocupación 36%\nContinuo: 2296 pasos, ocupación 56%",
+      "pie": "Solo biblioteca estándar. Largos de respuesta inventados (ilustrativos). El batching continuo está simplificado: todos los pedidos llegan juntos y cada uno entra al primer lugar que se libera."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Servir un modelo con vLLM (sin ejecutar acá)",
+      "lenguaje": "python",
+      "codigo": "# pip install vllm   (requiere GPU; la documentación recomienda instalar con uv)\nfrom vllm import LLM, SamplingParams\n\n# Inferencia por lotes: vLLM aplica batching continuo y PagedAttention por su cuenta\nprompts = [\n    \"Resumí en una línea el reclamo: el envío a Rosario llegó con dos cajas rotas.\",\n    \"Clasificá como FACTURA, RECLAMO u OTRO: necesito la factura C de octubre.\",\n    \"Traducí al inglés: el depósito cierra a las 18.\",\n]\nsampling_params = SamplingParams(temperature=0.8, top_p=0.95)\nllm = LLM(model=\"facebook/opt-125m\")\noutputs = llm.generate(prompts, sampling_params)\nfor output in outputs:\n    print(f\"{output.prompt!r} -> {output.outputs[0].text!r}\")\n\n# Como servidor compatible con la API de OpenAI (en una terminal):\n#   vllm serve Qwen/Qwen2.5-1.5B-Instruct\n# y desde otra:\n#   curl http://localhost:8000/v1/completions -H \"Content-Type: application/json\" \\\n#     -d '{\"model\": \"Qwen/Qwen2.5-1.5B-Instruct\", \"prompt\": \"San Francisco is a\", \"max_tokens\": 7, \"temperature\": 0}'",
+      "pie": "Basado en la guía de inicio rápido de vLLM (LLM, SamplingParams, generate y vllm serve). Necesita instalar vllm y una GPU; no se ejecutó acá. Los prompts en español son nuestros."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes y límites",
+      "md": "- **Medir solo throughput.** Un servicio con 13.000 tokens/s puede ser inusable si cada usuario ve 5 tokens por segundo. Medí siempre TTFT, latencia y throughput juntos, y con la distribución real de largos de tus pedidos.\n- **Olvidar la caché en la cuenta de memoria.** \"El modelo pesa 26 GB y la GPU tiene 80\" no alcanza: con 64 secuencias de 1.024 tokens la caché de Llama 2 13B ocupa otros 54 GB.\n- **Cuantizar sin evaluar.** int4 ahorra mucha memoria, pero el error crece mucho más que con int8 (en el juguete, de 0,7 % a 13 %). Siempre comparás en tus tareas, no solo en perplejidad.\n- **Esperar milagros del muestreo especulativo con un borrador malo.** Si α es bajo, el borrador gasta tiempo y casi todo se rechaza. Con α = 0,5 y γ = 4 el promedio es 1,94 tokens por pasada, y hay que restar lo que cuesta el borrador.\n- **Suponer que la ventana deslizante no cambia nada.** Ahorra memoria a costa de no ver lo lejano; por eso se intercala con capas globales.\n- **Confundir velocidad teórica con real.** Nuestras cuentas suponen solapamiento perfecto y cero gastos extra, como la clase. En la práctica hay lanzamiento de kernels, comunicación entre GPUs y colas; los números reales suelen ser bastante menores."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Dimensioná el servicio de un asistente de atención al cliente",
+      "md": "Una empresa de logística de Córdoba quiere servir un modelo propio con la misma forma que Llama 2 13B (L = 40, D = 5.120, H = 128, N = 40) en una H100 de 80 GB, para responder consultas de seguimiento de envíos. Los pedidos tienen en promedio 1.024 tokens de contexto. Quieren saber cuántos usuarios simultáneos aguanta una GPU y qué ganan con GQA y con int8.",
+      "pasos": [
+        "Calculá la caché KV por token y por secuencia de 1.024 tokens con K = 40, en bf16.",
+        "Calculá cuántas secuencias entran en memoria si los pesos ocupan 26 GB (dejá 4 GB libres para activaciones y el motor, o sea 50 GB para la caché).",
+        "Repetí con GQA de K = 8 (usá 22,7 GB de pesos, la cifra del juguete) y con la caché en int8 (1 byte por número) sobre K = 8.",
+        "Para cada caso, estimá el tiempo de un paso con el lote máximo: (bytes de pesos + bytes de caché) / 3,35 × 10¹² bytes/s, y el throughput.",
+        "Decidí qué configuración usarías si el requisito es que cada usuario vea al menos 20 tokens por segundo.",
+        "Modificá el juguete de latencia para verificar tus números."
+      ],
+      "listo": "Está bien si: la caché por token te da 819.200 bytes con K = 40; entran alrededor de 59 secuencias con K = 40, unas 298 con K = 8 y unas 596 con K = 8 en int8 (usando 50 GB para la caché); cada paso queda por debajo de 50 ms para cumplir 20 tokens/s por usuario; y el juguete modificado imprime los mismos números que tu cuenta a mano.",
+      "solucion": "**Caché**: 2 × 40 × 40 × 128 × 2 = 819.200 bytes por token; × 1.024 ≈ 0,839 GB por secuencia.\n\n**K = 40, bf16**: con 50 GB para caché entran 50 / 0,839 ≈ 59 secuencias. Paso: (26 + 59 × 0,839) / 3,35 ≈ (26 + 49,5) / 3,35 ≈ 22,5 ms → unos 44 tokens/s por usuario y 59 / 0,0225 ≈ 2.620 tokens/s en total.\n\n**K = 8, bf16**: caché por secuencia 0,168 GB. Memoria disponible: 80 − 22,7 − 4 ≈ 53,3 GB → unas 317 secuencias (si mantenés el tope de 50 GB, 298). Con 298: paso ≈ (22,7 + 50) / 3,35 ≈ 21,7 ms → 46 tokens/s por usuario y unos 13.700 tokens/s en total.\n\n**K = 8, caché en int8**: 0,084 GB por secuencia → unas 596 secuencias en 50 GB; el paso sigue en ≈ 21,7 ms porque los bytes totales son los mismos, pero atendés el doble de usuarios.\n\nTodas cumplen 20 tokens/s por usuario (paso menor a 50 ms). La mejor es **GQA más caché en int8**, pero solo si la evaluación en consultas reales de seguimiento muestra que la calidad no cae. GQA exige que el modelo haya sido entrenado (o reentrenado) con esa arquitectura; no se activa con una opción."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Generar texto es **leer memoria**: en cada token hay que traer todos los pesos y toda la caché KV, y la GPU pasa la mayor parte del tiempo esperando. Por eso todas las técnicas de la clase atacan los bytes: **agrupar pedidos** para reutilizar los pesos (batching continuo), **guardar menos** caché (GQA, MLA, ventanas), **usar menos bits** (cuantización), **un modelo más chico** (poda y destilación), **verificar varios tokens por lectura** (muestreo especulativo, exacto) y **no desperdiciar memoria** (PagedAttention). Todo es un compromiso entre latencia por usuario y throughput total."
+    }
+  ],
+  "resumen": [
+    "La generación es secuencial y está **limitada por memoria**: en cada token se leen todos los pesos y toda la caché KV.",
+    "En una H100 una multiplicación de matrices está limitada por cómputo solo si el lote supera unos **295**; en generación el MLP tiene intensidad B y la atención menos de 1.",
+    "La **caché KV** ocupa 2·L·K·H números por token; en Llama 2 13B son 819.200 bytes, y con lotes grandes supera a los pesos. GQA, MLA, CLA y ventanas la achican.",
+    "**Cuantizar** (bf16, fp8, int8, int4, AWQ) y **podar con destilación** abaratan el modelo a cambio de algo de calidad.",
+    "El **muestreo especulativo** usa un borrador barato y acepta con mín(1, q/p): es exacto y rinde (1 − α^(γ+1)) / (1 − α) tokens por pasada.",
+    "El **batching continuo** (Orca) y **PagedAttention** (vLLM) manejan pedidos desparejos sin esperar al más lento ni desperdiciar memoria."
+  ],
+  "glosario": [
+    {
+      "es": "Prefill (prellenado)",
+      "en": "prefill",
+      "def": "Fase en la que el modelo procesa todo el prompt en paralelo y produce el primer token; está limitada por cómputo."
+    },
+    {
+      "es": "Caché KV",
+      "en": "KV cache",
+      "def": "Memoria donde se guardan las claves y valores de los tokens ya procesados para no recalcularlos en cada paso."
+    },
+    {
+      "es": "Throughput",
+      "en": "throughput",
+      "def": "Tokens por segundo que produce el servicio sumando todas las consultas."
+    },
+    {
+      "es": "Atención latente multicabeza (MLA)",
+      "en": "multi-head latent attention",
+      "def": "Variante de atención que guarda un vector comprimido por token y lo proyecta a claves y valores al usarlo."
+    },
+    {
+      "es": "Cuantización posterior al entrenamiento (PTQ)",
+      "en": "post-training quantization",
+      "def": "Reducir la precisión de un modelo ya entrenado usando pocos datos de muestra para fijar las escalas."
+    },
+    {
+      "es": "AWQ",
+      "en": "activation-aware weight quantization",
+      "def": "Cuantización de pesos que protege los canales con activaciones grandes escalándolos antes de cuantizar."
+    },
+    {
+      "es": "Muestreo especulativo",
+      "en": "speculative sampling",
+      "def": "Técnica en la que un modelo borrador propone tokens y el modelo grande los verifica en paralelo, con resultado exacto."
+    },
+    {
+      "es": "Planificación por iteración",
+      "en": "iteration-level scheduling",
+      "def": "Decidir qué pedidos entran y salen del lote después de cada token generado, no al final de cada lote."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "En una H100 (989 × 10¹² FLOP/s, 3,35 × 10¹² bytes/s), ¿cuándo está limitada por cómputo una multiplicación de una matriz de B × D por una de D × F con B mucho menor que D y F?",
+      "opciones": [
+        "Siempre, porque la H100 es muy rápida",
+        "Cuando B supera aproximadamente 295",
+        "Cuando B es 1",
+        "Nunca: las multiplicaciones siempre están limitadas por memoria"
+      ],
+      "correcta": 1,
+      "explicacion": "La intensidad es ≈ B y la de la H100 es 989 / 3,35 ≈ **295**; por encima de eso manda el cómputo."
+    },
+    {
+      "pregunta": "¿Por qué agrandar el lote no mejora la intensidad aritmética de la atención durante la generación?",
+      "opciones": [
+        "Porque la atención no tiene multiplicaciones",
+        "Porque cada secuencia tiene su propia caché KV y no se reutiliza entre secuencias",
+        "Porque el softmax es lento",
+        "Porque la atención solo corre en CPU"
+      ],
+      "correcta": 1,
+      "explicacion": "Los pesos del MLP se comparten entre secuencias; la caché KV no. Por eso la atención queda con intensidad **menor que 1** con cualquier lote."
+    },
+    {
+      "pregunta": "Llama 2 13B tiene L = 40, K = 40 y H = 128. ¿Cuánto ocupa su caché KV por token en bf16?",
+      "opciones": [
+        "409.600 bytes",
+        "819.200 bytes",
+        "1.638.400 bytes",
+        "20.480 bytes"
+      ],
+      "correcta": 1,
+      "explicacion": "2 (clave y valor) × 40 × 40 × 128 × 2 bytes = **819.200 bytes**, unos 0,8 MB por token."
+    },
+    {
+      "pregunta": "En el muestreo especulativo, el borrador propone x con p(x) = 0,4 y el objetivo le da q(x) = 0,1. ¿Con qué probabilidad se acepta?",
+      "opciones": [
+        "0,1",
+        "0,25",
+        "0,4",
+        "1"
+      ],
+      "correcta": 1,
+      "explicacion": "Se acepta con mín(1, q/p) = mín(1, 0,1 / 0,4) = **0,25**. Si se rechaza, se muestrea de (q − p)⁺ normalizado."
+    },
+    {
+      "pregunta": "¿Qué problema resuelve PagedAttention?",
+      "opciones": [
+        "Que el modelo tenga demasiados parámetros",
+        "La fragmentación de la memoria de la caché KV cuando no se sabe cuánto va a crecer cada secuencia",
+        "La pérdida de calidad de la cuantización",
+        "Que el prefill sea lento"
+      ],
+      "correcta": 1,
+      "explicacion": "Divide la caché en **bloques no contiguos** como páginas de memoria virtual; además permite compartir prefijos con copia al escribir."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Stanford CS336: Language Modeling from Scratch (calendario oficial, primavera 2026)",
+      "url": "https://cs336.stanford.edu"
+    },
+    {
+      "nombre": "CS336, clase 10 (Inference): lecture_10.py en el repositorio oficial",
+      "url": "https://github.com/stanford-cs336/lectures/blob/main/lecture_10.py"
+    },
+    {
+      "nombre": "How to Scale Your Model: All About Transformer Inference",
+      "url": "https://jax-ml.github.io/scaling-book/inference/"
+    },
+    {
+      "nombre": "Kwon y otros: Efficient Memory Management for Large Language Model Serving with PagedAttention (vLLM)",
+      "url": "https://arxiv.org/pdf/2309.06180.pdf"
+    },
+    {
+      "nombre": "Leviathan, Kalman y Matias: Fast Inference from Transformers via Speculative Decoding",
+      "url": "https://arxiv.org/abs/2211.17192"
+    },
+    {
+      "nombre": "Lin y otros: AWQ, Activation-aware Weight Quantization",
+      "url": "https://arxiv.org/abs/2306.00978"
+    },
+    {
+      "nombre": "Yu y otros: Orca, A Distributed Serving System for Transformer-Based Generative Models (OSDI 22)",
+      "url": "https://www.usenix.org/system/files/osdi22-yu.pdf"
+    },
+    {
+      "nombre": "Muralidharan y otros: Compact Language Models via Pruning and Knowledge Distillation",
+      "url": "https://arxiv.org/abs/2407.14679"
+    }
+  ],
+  "verificado": "2026-12-16",
+  "videos": [
+    {
+      "titulo": "Stanford CS336 2025 l10: In-Depth Analysis of Language Model Inference Efficiency and Generation Me",
+      "url": "https://www.youtube.com/watch?v=ayser0YbelU",
+      "idioma": "en",
+      "tema": "La clase de inferencia de CS336 (edición 2025)",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "KV-Cache & PagedAttention: How vLLM Cuts LLM Serving Costs",
+      "url": "https://www.youtube.com/watch?v=m0JnK3b-Am4",
+      "idioma": "en",
+      "tema": "Caché KV y PagedAttention",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "How To Reduce LLM Decoding Time With KV-Caching!",
+      "url": "https://www.youtube.com/watch?v=sNv5jpAwkcU",
+      "idioma": "en",
+      "tema": "Caché KV en la generación",
+      "verificado": "2026-12-16"
+    }
+  ]
+}

@@ -1,0 +1,402 @@
+{
+  "id": "C-1220",
+  "titulo": "Trabajo práctico 1: Básicos",
+  "subtitulo": "Entender qué pide el TP1 de CS336 y dominar cada pieza: tokenizador BPE, Transformer, AdamW y el bucle de entrenamiento de un modelo chico",
+  "modulo": "Stanford University · CS 336: Language Modeling from Scratch · Módulo 20",
+  "programa": "stanford-cs336",
+  "minutos": 30,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Explicar qué pide cada parte del TP1 de CS336 y cómo se trabaja con su repositorio, sus tests y sus datos",
+    "Describir el entrenamiento de un tokenizador BPE a nivel de bytes y medir su compresión",
+    "Recorrer el flujo de un Transformer pre-norm con RMSNorm, atención causal con RoPE y FFN SwiGLU, cuidando formas y estabilidad numérica",
+    "Escribir las ecuaciones de AdamW, del cronograma coseno con calentamiento y del recorte global de gradientes",
+    "Armar el bucle de entrenamiento con datos en np.memmap, checkpoints que se puedan retomar y decodificación con temperatura y top-p",
+    "Calcular a mano parámetros, memoria y cómputo de un modelo chico antes de pagar GPU"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección acompaña el **Trabajo práctico 1 (Assignment 1: Basics) de CS336: Language Modeling from Scratch**, el curso de Stanford que dictan Tatsunori Hashimoto y Percy Liang (edición primavera 2026). En el calendario oficial se publica el 30 de marzo y vence el 15 de abril, y la página del curso lo describe así: implementar el tokenizador, la arquitectura Transformer y el optimizador, y después entrenar un modelo de lenguaje mínimo.\n\nLos temas oficiales del trabajo, en el orden en que los publicamos:\n\n1. Tokenizador, arquitectura Transformer y optimizador\n2. Entrenar un modelo chico\n\n**Qué es y qué no es esta lección.** Es un trabajo práctico, así que acá no vas a encontrar las consignas resueltas. El curso prohíbe usar herramientas de IA para resolver los problemas directamente y recomienda apagar el autocompletado con IA del editor. Lo que sí hacemos: explicar qué te pide cada parte, qué conceptos tenés que dominar para hacerla y cómo saber si vas bien, con modelos de juguete propios que corren en NumPy y que no son la solución del TP. La consigna completa, con cada problema y su puntaje, está en el PDF del enunciado en el repositorio oficial `stanford-cs336/assignment1-basics`.\n\nConviene haber leído antes las lecciones de las clases que alimentan este TP: tokenización (C-1201), PyTorch y cálculo de recursos (C-1202) y arquitecturas e hiperparámetros (C-1203)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Cómo está armado el trabajo y cómo trabajar sin perderte",
+      "md": "El repositorio del TP trae el esqueleto y los tests. Según su README, el entorno se maneja con **uv**: corrés cualquier archivo con `uv run <archivo>` y uv arma el entorno solo. Los tests se corren con `uv run pytest` y al principio **fallan todos con `NotImplementedError`**. Tu trabajo consiste en implementar tus piezas y conectarlas a los tests completando las funciones de `tests/adapters.py`. El README también te pide crear una carpeta `data` y bajar dos conjuntos de datos: **TinyStories** (archivos de entrenamiento y validación) y una **muestra de OpenWebText** (comprimida, que descomprimís después).\n\nPensalo como una línea de montaje con controles de calidad en cada estación. Cada pieza (el tokenizador, una capa lineal, la normalización, la atención, el optimizador) tiene su test. Si avanzás a la siguiente con una pieza que no pasa, el error aparece tres estaciones más adelante, mezclado con todo lo demás, y perdés una tarde. La regla práctica es **pieza por pieza, test por test**.\n\nSobre el cómputo, la página del curso recomienda **depurar primero en CPU** y usar GPU para las corridas de entrenamiento. Además lista precios de una GPU B200 por hora al 28 de marzo de 2026: Modal US$ 6,25 (con US$ 30 de cómputo gratis por mes), Lambda US$ 6,69, RunPod US$ 4,99 y Nebius US$ 5,50 (US$ 3,05 interrumpible). Hacé la cuenta antes de lanzar: una corrida de dos horas en RunPod son unos US$ 10, y diez corridas de barrido de hiperparámetros son US$ 100. Por eso el orden correcto es: tests en verde en tu notebook, una corrida corta en CPU para ver que la pérdida baja, y recién ahí la GPU.\n\nLa entrega es por Gradescope, se corrige la última entrega antes del vencimiento y se acepta trabajo parcial. Cada estudiante tiene 6 días de gracia en el cuatrimestre, con un máximo de 3 por trabajo."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "El recorrido completo del TP1: del texto crudo a un modelo que escribe",
+      "mermaid": "flowchart TD\n  A[\"Texto crudo: TinyStories u OpenWebText\"] --> B[\"Entrenar el tokenizador BPE: vocabulario y merges\"]\n  B --> C[\"Tokenizar todo el corpus a ids y guardarlo en disco\"]\n  C --> D[\"Cargador de datos: ventanas al azar de largo T\"]\n  D --> E[\"Transformer: embeddings, bloques, norma final, cabeza de salida\"]\n  E --> F[\"Pérdida de entropía cruzada contra el token siguiente\"]\n  F --> G[\"Backward: gradientes\"]\n  G --> H{\"¿La norma del gradiente supera el máximo?\"}\n  H -- sí --> I[\"Recortar el gradiente\"]\n  H -- no --> J[\"AdamW con la tasa del cronograma\"]\n  I --> J\n  J --> K{\"¿Toca guardar o evaluar?\"}\n  K -- sí --> L[\"Checkpoint y pérdida de validación\"]\n  K -- no --> D\n  L --> D\n  J --> M[\"Al final: decodificar texto con temperatura y top-p\"]",
+      "pie": "Elaboración propia a partir de la descripción oficial del TP1 (tokenizador, Transformer, optimizador y entrenamiento) y del README del repositorio. Cada caja es una pieza que se testea por separado."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 1a. El tokenizador: BPE a nivel de bytes",
+      "md": "**La intuición.** Un modelo de lenguaje no ve letras: ve números enteros, los ids de los tokens. El tokenizador decide cómo se corta el texto. Si cortás por caracteres, las secuencias quedan larguísimas y el modelo gasta su contexto en deletrear. Si cortás por palabras enteras, el vocabulario explota y cualquier palabra nueva (un apellido, una marca, \"ARCA\") queda afuera. **BPE** (*byte pair encoding*, codificación por pares de bytes) es el término medio: empieza con unidades mínimas y va pegando las parejas que más se repiten, hasta llegar al tamaño de vocabulario que elegiste.\n\n**A nivel de bytes.** El vocabulario inicial son los **256 valores posibles de un byte**. Como todo texto en UTF-8 es una secuencia de bytes, nada queda afuera: una \"ñ\" son dos bytes, un emoji son cuatro, y el tokenizador siempre puede representarlos aunque nunca los haya visto. Por eso no hace falta un token de \"desconocido\".\n\n**El algoritmo de entrenamiento**, paso a paso:\n\n1. **Pre-tokenización.** Antes de contar pares, cortás el texto en pre-palabras con una expresión regular (en GPT-2, algo que separa palabras con su espacio adelante, números, puntuación y espacios). Los merges nunca cruzan el borde de una pre-palabra: así \"perro.\" no fusiona la \"o\" con el punto. Además te permite contar cada pre-palabra una sola vez y multiplicar por su frecuencia, que es la clave de la velocidad.\n2. **Contar pares adyacentes** dentro de cada pre-palabra, ponderados por cuántas veces aparece.\n3. **Fusionar el par más frecuente** en un símbolo nuevo, registrarlo en la lista de *merges* y agregarlo al vocabulario. Los empates se rompen con una regla fija (por ejemplo, el par lexicográficamente mayor) para que el resultado sea determinista y coincida con el de los tests.\n4. **Repetir** hasta que el vocabulario llegue al tamaño pedido, contando los **tokens especiales** (como `<|endoftext|>`), que se agregan enteros y nunca se parten.\n\n**Codificar y decodificar.** Entrenado el tokenizador, para codificar un texto nuevo pre-tokenizás y aplicás los merges **en el mismo orden en que se aprendieron**. Decodificar es concatenar los bytes de cada id y pasar a texto. Ojo: una secuencia arbitraria de ids puede dar bytes que no son UTF-8 válido, así que al decodificar conviene reemplazar los bytes inválidos en lugar de romper.\n\n**Qué tenés que dominar.** (a) La diferencia entre caracteres Unicode y bytes UTF-8. (b) Por qué la pre-tokenización acelera: en un corpus de millones de palabras hay muchas menos pre-palabras distintas. (c) Que después de cada merge solo cambian los conteos de los pares vecinos al par fusionado: recontar todo en cada paso es correcto pero lentísimo, y en corpus grandes la diferencia es entre minutos y días. (d) Que el tokenizador tiene que poder **procesar archivos que no entran en memoria**, partiéndolos en trozos que terminen en un token especial para no cortar una pre-palabra al medio. (e) La métrica de **compresión**: bytes por token. Más bytes por token significa secuencias más cortas, y por lo tanto más texto por cada paso de entrenamiento."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: entrenar BPE a nivel de bytes sobre una frase",
+      "lenguaje": "python",
+      "codigo": "import re\nfrom collections import Counter\n\ntexto = \"el perro corre. el perro come. la perra corre. el gato come.\"\n\n# 1) Pre-tokenización: cortamos en \"palabras\" (con su espacio adelante) y contamos.\n#    Los merges nunca cruzan el borde de una pre-palabra.\nPAT = re.compile(r\" ?\\w+| ?[^\\w\\s]+|\\s+\")\nfrec = Counter(PAT.findall(texto))\n\n# 2) Cada pre-palabra arranca como una tupla de bytes (vocabulario inicial = 256 bytes).\npalabras = {tuple(bytes([b]) for b in w.encode(\"utf-8\")): n for w, n in frec.items()}\n\ndef contar_pares(palabras):\n    pares = Counter()\n    for simbolos, n in palabras.items():\n        for a, b in zip(simbolos, simbolos[1:]):\n            pares[(a, b)] += n\n    return pares\n\ndef aplicar_merge(palabras, par):\n    nuevo = {}\n    for simbolos, n in palabras.items():\n        s, i = [], 0\n        while i < len(simbolos):\n            if i + 1 < len(simbolos) and (simbolos[i], simbolos[i + 1]) == par:\n                s.append(simbolos[i] + simbolos[i + 1]); i += 2\n            else:\n                s.append(simbolos[i]); i += 1\n        nuevo[tuple(s)] = nuevo.get(tuple(s), 0) + n\n    return nuevo\n\nmerges = []\nfor paso in range(6):\n    pares = contar_pares(palabras)\n    # el par más frecuente; empate -> el lexicográficamente mayor (una regla fija y determinista)\n    mejor = max(pares, key=lambda p: (pares[p], p))\n    merges.append(mejor)\n    palabras = aplicar_merge(palabras, mejor)\n    print(f\"merge {paso + 1}: {mejor[0]!r} + {mejor[1]!r}  (aparece {pares[mejor]} veces)\")\n\ntotal_bytes = len(texto.encode(\"utf-8\"))\ntotal_tokens = sum(len(s) * n for s, n in palabras.items())\nprint(f\"bytes: {total_bytes}  tokens tras 6 merges: {total_tokens}  \"\n      f\"bytes por token: {total_bytes / total_tokens:.2f}\")",
+      "salida": "merge 1: b'r' + b'r'  (aparece 5 veces)\nmerge 2: b'c' + b'o'  (aparece 4 veces)\nmerge 3: b' ' + b'co'  (aparece 4 veces)\nmerge 4: b'p' + b'e'  (aparece 3 veces)\nmerge 5: b'pe' + b'rr'  (aparece 3 veces)\nmerge 6: b'e' + b'l'  (aparece 3 veces)\nbytes: 60  tokens tras 6 merges: 38  bytes por token: 1.58",
+      "pie": "Ejecutado con Python 3 y solo la biblioteca estándar. Es una versión didáctica e ingenua (recuenta todos los pares en cada paso y no maneja tokens especiales): sirve para ver el algoritmo, no para el tamaño del TP. La expresión regular es una simplificación propia, no la de GPT-2."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 1b. La arquitectura Transformer, pieza por pieza",
+      "md": "**La intuición.** Un modelo de lenguaje autorregresivo hace una sola cosa: dado un prefijo de tokens, da una distribución de probabilidad para el **token siguiente**. El Transformer lo logra en tres etapas: convierte cada id en un vector (*embedding*), deja que cada posición mire a las anteriores y mezcle información (atención) y la procese por su cuenta (red feed-forward), muchas veces apiladas, y al final proyecta cada vector a un puntaje por cada token del vocabulario (*logits*).\n\nLa receta que se usa hoy en modelos tipo Llama, y que se ve en la clase de arquitecturas (lección C-1203), tiene estas piezas. La lista exacta de lo que pide el TP está en el enunciado; estas son las que tenés que entender:\n\n- **Capa lineal y embedding.** Una lineal es `x @ W` (en general sin sesgo). El embedding es una tabla de `V × d`: buscar la fila del id. Fijate en la **inicialización**: pesos demasiado grandes hacen que las activaciones crezcan capa tras capa; una normal truncada con desvío chico es lo habitual.\n- **RMSNorm.** Divide cada vector por su raíz media cuadrática y multiplica por una ganancia aprendida: $\\mathrm{RMSNorm}(x) = \\frac{x}{\\sqrt{\\frac{1}{d}\\sum_i x_i^2 + \\varepsilon}} \\odot g$. Es más barata que LayerNorm porque no resta la media. Hacé la cuenta en `float32` aunque el resto vaya en menor precisión: elevar al cuadrado en baja precisión desborda.\n- **Pre-norm.** Cada subcapa se aplica sobre la entrada normalizada y se suma al camino residual: $x \\leftarrow x + \\mathrm{Atención}(\\mathrm{Norm}(x))$ y después $x \\leftarrow x + \\mathrm{FFN}(\\mathrm{Norm}(x))$. El camino residual queda \"limpio\", y eso estabiliza el entrenamiento de modelos profundos.\n- **Atención causal multi-cabeza.** Para cada posición calculás consulta, clave y valor; los puntajes son $QK^\\top/\\sqrt{d_k}$, la **máscara causal** pone $-\\infty$ donde la clave es del futuro, softmax por fila y promedio ponderado de los valores. Con varias cabezas, cada una trabaja sobre un pedazo de $d_k = d/h$ dimensiones y al final se concatenan y se proyectan.\n- **RoPE.** En vez de sumar un vector de posición, se **rota** cada par de coordenadas de $Q$ y $K$ un ángulo proporcional a la posición. El producto $q \\cdot k$ termina dependiendo de la distancia relativa entre las posiciones. Las rotaciones no cambian la norma del vector, cosa que el juguete verifica.\n- **FFN con SwiGLU.** $\\mathrm{FFN}(x) = W_2\\,(\\mathrm{SiLU}(W_1 x) \\odot W_3 x)$, con $\\mathrm{SiLU}(z) = z\\,\\sigma(z)$. Tiene tres matrices en lugar de dos, y por eso el ancho interno $d_{ff}$ suele ser cerca de $\\frac{8}{3}d$ en vez de $4d$, para gastar parecido.\n- **Softmax estable.** $\\mathrm{softmax}(z)_i = e^{z_i - \\max z} / \\sum_j e^{z_j - \\max z}$. Restar el máximo no cambia el resultado y evita que `exp` desborde a infinito.\n\n**La pérdida.** La **entropía cruzada** para un ejemplo es $-\\log p(\\text{token correcto}) = \\mathrm{logsumexp}(z) - z_{\\text{correcto}}$. Calculala así, con logsumexp estable, y nunca como `log(softmax(z))`, que da `-inf` cuando una probabilidad redondea a cero. Hay un control de cordura muy útil: con pesos chicos al azar, los logits son casi iguales y la pérdida inicial tiene que dar cerca de $\\ln V$. Con $V = 10.000$, eso es $\\ln 10.000 \\approx 9{,}21$. Si arrancás con 30, algo está mal en la inicialización o en la escala."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: un bloque Transformer pre-norm en NumPy",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\nrng = np.random.default_rng(0)\nV, T, d, h = 50, 6, 16, 4            # vocabulario, contexto, ancho, cabezas\ndk = d // h\n\ndef rmsnorm(x, g, eps=1e-5):\n    return x / np.sqrt((x ** 2).mean(-1, keepdims=True) + eps) * g\n\ndef softmax(x, axis=-1):\n    x = x - x.max(axis=axis, keepdims=True)      # estabilidad: restar el máximo\n    e = np.exp(x)\n    return e / e.sum(axis=axis, keepdims=True)\n\ndef rope(x, theta=10000.0):\n    # x: (h, T, dk). Rota cada par de coordenadas (2i, 2i+1) un ángulo pos * theta^(-2i/dk)\n    pos = np.arange(x.shape[1])[:, None]\n    ang = pos * theta ** (-np.arange(0, dk, 2) / dk)\n    c, s = np.cos(ang), np.sin(ang)\n    x1, x2 = x[..., 0::2], x[..., 1::2]\n    out = np.empty_like(x)\n    out[..., 0::2], out[..., 1::2] = x1 * c - x2 * s, x1 * s + x2 * c\n    return out\n\ndef silu(x):\n    return x / (1 + np.exp(-x))\n\nW = lambda *s: rng.normal(0, 0.02, s)\nE, Wq, Wk, Wv, Wo = W(V, d), W(d, d), W(d, d), W(d, d), W(d, d)\nW1, W3, W2 = W(d, 4 * d), W(d, 4 * d), W(4 * d, d)\ng1, g2, gf = np.ones(d), np.ones(d), np.ones(d)\nWlm = W(d, V)\n\nids = rng.integers(0, V, T)\nx = E[ids]                                           # (T, d)\n\n# --- bloque pre-norm: x + Atención(Norm(x)) ---\na = rmsnorm(x, g1)\nq = (a @ Wq).reshape(T, h, dk).transpose(1, 0, 2)   # (h, T, dk)\nk = (a @ Wk).reshape(T, h, dk).transpose(1, 0, 2)\nv = (a @ Wv).reshape(T, h, dk).transpose(1, 0, 2)\nq, k = rope(q), rope(k)\nS = q @ k.transpose(0, 2, 1) / np.sqrt(dk)          # (h, T, T)\nmascara = np.triu(np.ones((T, T), bool), k=1)       # True arriba de la diagonal = futuro\nS[:, mascara] = -np.inf\nP = softmax(S)\nx = x + (P @ v).transpose(1, 0, 2).reshape(T, d) @ Wo\n\n# --- x + FFN_SwiGLU(Norm(x)) ---\nb = rmsnorm(x, g2)\nx = x + (silu(b @ W1) * (b @ W3)) @ W2\n\nlogits = rmsnorm(x, gf) @ Wlm                        # (T, V)\n\n# Entropía cruzada estable: log softmax = z - logsumexp(z)\nobjetivo = np.roll(ids, -1)[:-1]                     # cada posición predice el siguiente token\nz = logits[:-1]\nlse = z.max(-1) + np.log(np.exp(z - z.max(-1, keepdims=True)).sum(-1))\nperdida = (lse - z[np.arange(T - 1), objetivo]).mean()\n\nprint(\"forma de los logits:\", logits.shape)\nprint(\"fila 2 de la atención (cabeza 0):\", np.round(P[0, 2], 3))\nprint(f\"pérdida inicial: {perdida:.4f}   ln(V) = {np.log(V):.4f}\")\nprint(\"RoPE conserva normas:\", np.allclose(np.linalg.norm(rope(q), axis=-1), np.linalg.norm(q, axis=-1)))",
+      "salida": "forma de los logits: (6, 50)\nfila 2 de la atención (cabeza 0): [0.336 0.331 0.333 0.    0.    0.   ]\npérdida inicial: 3.8862   ln(V) = 3.9120\nRoPE conserva normas: True",
+      "pie": "Ejecutado con Python 3 y NumPy. Un solo bloque, sin batch, sin backward y con dimensiones mínimas: es un mapa del flujo de datos para entender formas y máscaras, no la implementación del TP (que se hace en PyTorch con sus propios módulos). Fijate en la fila de atención: la posición 2 solo reparte peso entre las posiciones 0, 1 y 2. Y la pérdida inicial queda cerca de ln(50)."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Las piezas del modelo: qué hacen, qué forma tienen y dónde se rompen",
+      "columnas": [
+        "Pieza",
+        "Entrada → salida",
+        "Qué hace",
+        "Error típico"
+      ],
+      "filas": [
+        [
+          "Embedding",
+          "(B, T) ids → (B, T, d)",
+          "Busca la fila de cada id en una tabla V × d",
+          "Usar ids `uint16` sin convertir a enteros largos para indexar"
+        ],
+        [
+          "RMSNorm",
+          "(B, T, d) → (B, T, d)",
+          "Escala cada vector a raíz media cuadrática 1 y multiplica por g",
+          "Hacer la cuenta en baja precisión; olvidar el ε"
+        ],
+        [
+          "Atención causal",
+          "(B, T, d) → (B, T, d)",
+          "Cada posición promedia valores de posiciones ≤ la suya",
+          "Máscara invertida (deja ver el futuro) o dividir por √d en vez de √d_k"
+        ],
+        [
+          "RoPE",
+          "(…, T, d_k) → igual",
+          "Rota pares de coordenadas de Q y K según la posición",
+          "Aplicarlo también a V, o emparejar mal las coordenadas"
+        ],
+        [
+          "FFN SwiGLU",
+          "(B, T, d) → (B, T, d)",
+          "Expande a d_ff, compuerta con SiLU y vuelve a d",
+          "Confundir cuál matriz va dentro del SiLU"
+        ],
+        [
+          "Cabeza de salida",
+          "(B, T, d) → (B, T, V)",
+          "Norma final y proyección a un logit por token",
+          "Olvidar la norma final antes de proyectar"
+        ],
+        [
+          "Entropía cruzada",
+          "(B, T, V) y (B, T) → escalar",
+          "Promedio de logsumexp(z) − z_correcto",
+          "Desplazar mal los objetivos: y tiene que ser x corrido un lugar"
+        ]
+      ],
+      "pie": "Formas con B = tamaño de batch, T = largo de contexto, d = ancho del modelo, V = vocabulario. Elaboración propia."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 1c. El optimizador: de SGD a AdamW, con cronograma y recorte",
+      "md": "**La intuición.** El gradiente te dice hacia dónde sube la pérdida; el optimizador decide cuánto caminar en la dirección contraria. **SGD** camina siempre en proporción al gradiente: $\\theta \\leftarrow \\theta - \\gamma g$. El problema es que en un Transformer distintos parámetros tienen gradientes de escalas muy distintas, y un único paso le queda grande a unos y chico a otros.\n\n**Adam** lleva dos promedios móviles por parámetro: $m$, el promedio del gradiente (la dirección, con inercia), y $v$, el promedio del gradiente al cuadrado (qué tan grande suele ser). El paso es $m/\\sqrt{v}$: cada parámetro recibe un paso normalizado por su propia escala. Como $m$ y $v$ arrancan en cero, en los primeros pasos están sesgados hacia abajo y se corrigen dividiendo por $1-\\beta_1^t$ y $1-\\beta_2^t$.\n\n**AdamW** cambia cómo se aplica la regularización. Con Adam \"clásico\", sumar $\\lambda\\theta$ al gradiente (regularización L2) pasa por la normalización de $\\sqrt{v}$ y termina regularizando distinto a cada parámetro. Loshchilov y Hutter mostraron que para métodos adaptativos L2 y *weight decay* no son equivalentes, y propusieron **desacoplar** el decaimiento: aplicarlo directo sobre los pesos, fuera de la normalización. La documentación de PyTorch lo escribe así, en este orden:\n\n1. $\\theta_t \\leftarrow \\theta_{t-1} - \\gamma\\lambda\\theta_{t-1}$ (decaimiento de pesos)\n2. $m_t \\leftarrow \\beta_1 m_{t-1} + (1-\\beta_1) g_t$ y $v_t \\leftarrow \\beta_2 v_{t-1} + (1-\\beta_2) g_t^2$\n3. $\\hat m_t = m_t/(1-\\beta_1^t)$, $\\hat v_t = v_t/(1-\\beta_2^t)$\n4. $\\theta_t \\leftarrow \\theta_t - \\gamma\\,\\hat m_t/(\\sqrt{\\hat v_t}+\\varepsilon)$\n\nLos valores por defecto de `torch.optim.AdamW` son `lr=1e-3`, `betas=(0.9, 0.999)`, `eps=1e-8` y `weight_decay=1e-2`. En el TP vas a escribir tu propia clase de optimizador (heredando de `torch.optim.Optimizer`) y es buena práctica compararla numéricamente contra la de PyTorch con los mismos hiperparámetros.\n\n**El costo en memoria.** AdamW guarda $m$ y $v$: **dos números más por parámetro**. En `float32` eso es 4 bytes por el peso, 4 por el gradiente y 8 por los dos momentos: 16 bytes por parámetro, sin contar activaciones. Esta cuenta vuelve en el TP2 (lección C-1221) cuando se reparte el estado del optimizador entre GPUs.\n\n**Cronograma de la tasa de aprendizaje.** Arrancar con la tasa máxima desde el paso cero suele ser inestable: los momentos de Adam todavía no tienen información. La receta habitual es **calentamiento lineal** de 0 a $\\gamma_{max}$ durante $T_w$ pasos y después **decaimiento coseno** hasta $\\gamma_{min}$ en el paso $T_c$: $\\gamma_t = \\gamma_{min} + \\tfrac12\\left(1+\\cos\\left(\\pi\\frac{t-T_w}{T_c-T_w}\\right)\\right)(\\gamma_{max}-\\gamma_{min})$, y $\\gamma_{min}$ constante después de $T_c$.\n\n**Recorte de gradientes.** Si un lote raro produce un gradiente enorme, un solo paso puede arruinar horas de entrenamiento. Se calcula la **norma $L_2$ global** juntando los gradientes de todos los parámetros y, si supera un máximo $M$, se multiplican todos por $M/(\\lVert g\\rVert + \\varepsilon)$. La dirección se mantiene; solo se acorta el paso. El error clásico es recortar cada tensor por separado, que cambia la dirección."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Tasa de aprendizaje con calentamiento lineal y decaimiento coseno",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "0",
+            "50",
+            "100",
+            "200",
+            "300",
+            "400",
+            "550",
+            "700",
+            "850",
+            "1000",
+            "1100"
+          ],
+          "datasets": [
+            {
+              "label": "Tasa de aprendizaje (× 10⁻⁴)",
+              "data": [
+                0.0,
+                5.0,
+                10.0,
+                9.729,
+                8.947,
+                7.75,
+                5.5,
+                3.25,
+                1.603,
+                1.0,
+                1.0
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Paso de entrenamiento"
+              }
+            },
+            "y": {
+              "title": {
+                "display": true,
+                "text": "Tasa (× 10⁻⁴)"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Valores calculados con la fórmula de la lección, con parámetros ilustrativos: γ_max = 10⁻³, γ_min = 10⁻⁴, T_w = 100 y T_c = 1.000. Son cuentas, no mediciones."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 2. Entrenar un modelo chico: el bucle, los datos y los experimentos",
+      "md": "Con las piezas listas, la segunda parte del TP es juntarlas y **entrenar de verdad** un modelo chico sobre TinyStories y después sobre la muestra de OpenWebText.\n\n**Por qué TinyStories.** Eldan y Li (2023) armaron un conjunto de cuentos cortos sintéticos, generados con GPT-3.5 y GPT-4, que solo usan palabras que entiende un chico típico de 3 a 4 años. Mostraron que modelos de **menos de 10 millones de parámetros**, o con un solo bloque Transformer, escriben historias fluidas y coherentes de varios párrafos. Para un TP es ideal: con poco cómputo ves un modelo que \"habla\", y si el tuyo no lo logra, el problema es tuyo y no del tamaño. OpenWebText, en cambio, es texto de la web, mucho más variado: la misma arquitectura da una pérdida más alta y textos menos prolijos, y esa comparación es parte de lo que aprendés.\n\n**Datos en disco.** Tokenizás el corpus una sola vez y guardás los ids como un arreglo de enteros. Con un vocabulario de hasta 65.536 tokens alcanza con `uint16`, 2 bytes por token: un corpus de 500 millones de tokens ocupa 1 GB. Para no cargarlo entero en RAM se abre con **`np.memmap`**, que mapea el archivo y lee del disco solo las partes que tocás.\n\n**El cargador de datos.** Cada lote son $B$ posiciones de inicio al azar; para cada una, la entrada $x$ son $T$ tokens y el objetivo $y$ es la misma ventana **corrida un lugar**. Así una sola ventana de largo $T$ da $T$ ejemplos de \"predecí el siguiente\" en paralelo, gracias a la máscara causal.\n\n**El bucle.** Lote → forward → pérdida → `backward` → recorte → paso del optimizador con la tasa del cronograma → poner gradientes en cero. Cada tanto: medir la **pérdida de validación** sobre datos que el modelo no ve al entrenar, registrar todo (pérdida, tasa, norma del gradiente, tiempo) y guardar un **checkpoint**.\n\n**Checkpoint.** Para retomar una corrida cortada no alcanza con guardar los pesos: también va el **estado del optimizador** ($m$, $v$ y el contador de pasos, que la corrección de sesgo necesita) y el **número de iteración**, para que el cronograma siga donde estaba. Un test sencillo: entrenar 20 pasos de corrido tiene que dar lo mismo que entrenar 10, guardar, cargar y entrenar 10 más (con la misma semilla para los lotes).\n\n**Decodificar.** Para generar texto, tomás los logits de la última posición, los dividís por una **temperatura** $\\tau$ (con $\\tau < 1$ la distribución se afila y el texto es más predecible; con $\\tau > 1$ se aplana y es más \"creativo\") y opcionalmente aplicás **top-p** (*nucleus sampling*): te quedás con el conjunto más chico de tokens cuya probabilidad acumulada llega a $p$, renormalizás y muestreás. Parás al generar `<|endoftext|>` o al llegar a un máximo de tokens.\n\n**Experimentos.** La parte más valiosa del TP es mirar curvas. Barrés la tasa de aprendizaje (la que diverge marca el techo; la mejor suele estar cerca de ese borde), probás tamaños de lote y hacés **ablaciones**: sacar RMSNorm, pasar a post-norm, sacar RoPE, cambiar SwiGLU por una FFN con SiLU simple. Cada ablación responde \"¿cuánto aporta esta pieza?\" con un número, no con una opinión. Registrá cada corrida con su configuración: sin eso, a las dos semanas no sabés qué curva era cuál."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: bucle completo con AdamW, cronograma, recorte, checkpoint y muestreo",
+      "lenguaje": "python",
+      "codigo": "import math, pickle\nimport numpy as np\n\nrng = np.random.default_rng(42)\ntexto = (\"en el almacen de la esquina venden pan, leche y yerba. \"\n         \"el pan sale caro, la leche sale barata y la yerba se vende sola. \") * 40\nvocab = sorted(set(texto))\nstoi = {c: i for i, c in enumerate(vocab)}\ndatos = np.array([stoi[c] for c in texto], dtype=np.uint16)   # en el TP: ids en disco + np.memmap\nV = len(vocab)\n\ndef get_batch(datos, B, T):\n    inicio = rng.integers(0, len(datos) - T, B)                # ventanas al azar\n    x = np.stack([datos[i:i + T] for i in inicio]).astype(np.int64)\n    y = np.stack([datos[i + 1:i + T + 1] for i in inicio]).astype(np.int64)\n    return x, y\n\ndef lr_coseno(t, lr_max, lr_min, Tw, Tc):\n    if t < Tw:\n        return lr_max * t / Tw                                 # calentamiento lineal\n    if t <= Tc:\n        return lr_min + 0.5 * (1 + math.cos(math.pi * (t - Tw) / (Tc - Tw))) * (lr_max - lr_min)\n    return lr_min\n\ndef recortar(grads, max_norma, eps=1e-6):\n    norma = math.sqrt(sum(float((g ** 2).sum()) for g in grads))\n    if norma > max_norma:\n        grads = [g * max_norma / (norma + eps) for g in grads]\n    return grads, norma\n\nclass AdamW:\n    def __init__(self, params, b1=0.9, b2=0.95, eps=1e-8, wd=0.1):\n        self.p, self.b1, self.b2, self.eps, self.wd = params, b1, b2, eps, wd\n        self.m = [np.zeros_like(x) for x in params]\n        self.v = [np.zeros_like(x) for x in params]\n        self.t = 0\n    def step(self, grads, lr):\n        self.t += 1\n        for p, g, m, v in zip(self.p, grads, self.m, self.v):\n            p -= lr * self.wd * p                              # decaimiento desacoplado\n            m[:] = self.b1 * m + (1 - self.b1) * g\n            v[:] = self.b2 * v + (1 - self.b2) * g * g\n            mh = m / (1 - self.b1 ** self.t)\n            vh = v / (1 - self.b2 ** self.t)\n            p -= lr * mh / (np.sqrt(vh) + self.eps)\n\nW = rng.normal(0, 0.02, (V, V))      # modelo bigrama: logits del siguiente = fila del actual\nopt = AdamW([W])\nB, T, pasos = 16, 32, 300\nfor t in range(pasos + 1):\n    x, y = get_batch(datos, B, T)\n    z = W[x]                                                   # (B, T, V)\n    z = z - z.max(-1, keepdims=True)\n    p = np.exp(z); p /= p.sum(-1, keepdims=True)\n    perdida = -np.log(p[np.arange(B)[:, None], np.arange(T), y]).mean()\n    dz = p.copy(); dz[np.arange(B)[:, None], np.arange(T), y] -= 1; dz /= B * T\n    gW = np.zeros_like(W); np.add.at(gW, x, dz)\n    (gW,), norma = recortar([gW], max_norma=1.0)\n    lr = lr_coseno(t, 0.1, 0.01, Tw=20, Tc=pasos)\n    opt.step([gW], lr)\n    if t % 75 == 0:\n        print(f\"paso {t:3d}  lr {lr:.4f}  norma grad {norma:.3f}  pérdida {perdida:.3f}\")\n\nckpt = pickle.dumps({\"W\": W, \"m\": opt.m, \"v\": opt.v, \"t\": opt.t, \"iter\": pasos})\nprint(f\"checkpoint: {len(ckpt)} bytes (pesos + estado del optimizador + iteración)\")\n\ndef generar(c, n, temperatura):\n    s = c\n    for _ in range(n):\n        z = W[stoi[s[-1]]] / temperatura\n        q = np.exp(z - z.max()); q /= q.sum()\n        s += vocab[rng.choice(V, p=q)]\n    return s\nprint(\"muestra (temp 0.5):\", repr(generar(\"e\", 40, 0.5)))",
+      "salida": "paso   0  lr 0.0000  norma grad 0.157  pérdida 3.090\npaso  75  lr 0.0917  norma grad 0.034  pérdida 1.341\npaso 150  lr 0.0600  norma grad 0.033  pérdida 1.324\npaso 225  lr 0.0250  norma grad 0.037  pérdida 1.280\npaso 300  lr 0.0100  norma grad 0.022  pérdida 1.302\ncheckpoint: 11878 bytes (pesos + estado del optimizador + iteración)\nmuestra (temp 0.5): 'e pa e y squin sechela ye l e y y la ven '",
+      "pie": "Ejecutado con Python 3 y NumPy. El \"modelo\" es un bigrama de caracteres (una tabla V × V de logits) para que el gradiente se escriba en una línea; el bucle, AdamW, el cronograma, el recorte global, el checkpoint y el muestreo con temperatura son las mismas ideas que vas a escribir en PyTorch. El recorte nunca se activa acá porque la norma queda debajo de 1. Una pérdida de 1,3 nats es lo mejor que puede hacer un bigrama con este texto: para bajar más hace falta contexto, es decir, atención."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: parámetros, memoria y cómputo de un modelo chico",
+      "md": "Antes de lanzar una corrida conviene saber cuánto pesa el modelo y cuántas operaciones vas a pagar. Usamos una configuración de ejemplo (no es la del enunciado): vocabulario $V = 10.000$, ancho $d = 512$, $L = 4$ bloques, $d_{ff} = 1.344$, sin compartir pesos entre embedding y salida. Para el cómputo usamos la aproximación de la clase de recursos: entrenar cuesta unas $6ND$ operaciones de punto flotante, con $N$ parámetros y $D$ tokens.",
+      "pasos": [
+        "Embedding: V × d = 10.000 × 512 = 5.120.000 parámetros. La cabeza de salida tiene el mismo tamaño: otros 5.120.000.",
+        "Atención por bloque: cuatro matrices d × d (Q, K, V y salida) = 4 × 512² = 4 × 262.144 = 1.048.576.",
+        "FFN SwiGLU por bloque: tres matrices de 512 × 1.344 = 3 × 688.128 = 2.064.384. Las dos RMSNorm del bloque suman 2 × 512 = 1.024.",
+        "Por bloque: 1.048.576 + 2.064.384 + 1.024 = 3.113.984. Por cuatro bloques: 12.455.936. Más la norma final (512).",
+        "Total: 5.120.000 × 2 + 12.455.936 + 512 = 22.696.448 parámetros, unos 22,7 millones. Fijate que casi la mitad está en el embedding y la cabeza.",
+        "Memoria de entrenamiento en float32 sin activaciones: 16 bytes por parámetro (peso, gradiente, m y v) × 22.696.448 ≈ 363 MB. Entra holgado en cualquier GPU; lo que manda son las activaciones, que crecen con B × T.",
+        "Tokens: 5.000 pasos con lotes de 32 secuencias de 256 tokens son 32 × 256 × 5.000 = 40.960.000 tokens.",
+        "Cómputo: 6 × 22.696.448 × 40.960.000 ≈ 5,6 × 10¹⁵ operaciones. Si tu GPU sostuviera 100 billones de operaciones por segundo (valor ilustrativo), serían unos 56 segundos; en la práctica, con atención, lecturas de memoria y Python en el medio, tardás bastante más, y esa diferencia es justamente lo que se mide en el TP2."
+      ]
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Comandos de trabajo según el README del repositorio",
+      "lenguaje": "bash",
+      "codigo": "# Dentro del repositorio del TP (clonado desde GitHub)\n# 1) Correr los tests: al principio fallan todos con NotImplementedError\nuv run pytest\n\n# 2) Correr solo los tests de un archivo mientras trabajás en una pieza\nuv run pytest tests/test_tokenizer.py\n\n# 3) Ejecutar tus propios scripts con el mismo entorno\nuv run python mi_entrenamiento.py\n\n# 4) Los datos van en una carpeta data/ (TinyStories y la muestra de OpenWebText);\n#    los enlaces de descarga están en el README del repositorio.\nmkdir -p data",
+      "pie": "`uv run pytest`, `uv run <archivo>`, la carpeta `data` y la conexión de tus funciones en `tests/adapters.py` salen del README del repositorio. El nombre `tests/test_tokenizer.py` y `mi_entrenamiento.py` son ejemplos: mirá los nombres reales en tu copia. No se ejecutó acá."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Comparar tu optimizador contra el de PyTorch (prueba de equivalencia)",
+      "lenguaje": "python",
+      "codigo": "# pip/uv: torch. Compara dos optimizadores sobre el mismo modelo y los mismos datos.\nimport copy\nimport torch\n\ndef comparar(OptimizadorPropio, pasos=10, **hp):\n    torch.manual_seed(0)\n    modelo_a = torch.nn.Linear(8, 4)\n    modelo_b = copy.deepcopy(modelo_a)          # mismos pesos iniciales\n    opt_a = torch.optim.AdamW(modelo_a.parameters(), **hp)\n    opt_b = OptimizadorPropio(modelo_b.parameters(), **hp)\n    for _ in range(pasos):\n        x = torch.randn(16, 8)\n        for modelo, opt in ((modelo_a, opt_a), (modelo_b, opt_b)):\n            opt.zero_grad()\n            modelo(x).pow(2).mean().backward()\n            opt.step()\n    for pa, pb in zip(modelo_a.parameters(), modelo_b.parameters()):\n        torch.testing.assert_close(pa, pb)\n    print(\"iguales después de\", pasos, \"pasos\")\n\n# comparar(MiAdamW, lr=1e-3, betas=(0.9, 0.95), eps=1e-8, weight_decay=0.1)",
+      "pie": "Usa `torch.optim.AdamW`, `torch.testing.assert_close` y la interfaz estándar de optimizadores de PyTorch. `MiAdamW` es tu clase: este código no la escribe por vos, solo te da una forma de comprobarla. Necesita PyTorch instalado; no se ejecutó acá."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes, costos, límites y un caso real",
+      "md": "**Errores que se repiten:**\n\n- **Pérdida inicial lejos de $\\ln V$.** Casi siempre es inicialización (desvíos grandes) o una norma que falta.\n- **La pérdida baja y de golpe se va a `nan`.** Tasa demasiado alta, falta de calentamiento o falta de recorte. Mirá la norma del gradiente en el registro: suele dispararse unos pasos antes.\n- **Validación mucho peor que entrenamiento desde el principio.** Revisá que el objetivo esté corrido un lugar y que la máscara causal no deje ver el futuro: si el modelo ve el token que tiene que predecir, la pérdida de entrenamiento baja casi a cero y genera basura.\n- **El tokenizador tarda horas.** Recontar todos los pares en cada merge. Contá sobre pre-palabras únicas y actualizá solo los pares afectados.\n- **Datos que no entran en RAM.** Usá `np.memmap` y cuidá que el `dtype` al leer sea el mismo que al escribir: leer `uint16` como `int32` da ids sin sentido sin ningún error.\n- **No poder reproducir una corrida.** Fijá semillas y guardá la configuración junto a cada checkpoint.\n\n**Costos y límites.** Con los precios que publica el curso (entre US$ 4,99 y US$ 7,49 la hora de una B200 según el proveedor), lo caro no es una corrida: es la cantidad de corridas. Un barrido de 8 tasas de aprendizaje por 30 minutos cada una son 4 horas, entre US$ 20 y US$ 30. Bajá el costo con corridas cortas para descartar opciones y gastá las largas solo en las candidatas. El límite de fondo: un modelo de pocas decenas de millones de parámetros entrenado unas horas no va a razonar; en TinyStories escribe cuentos coherentes, en OpenWebText frases plausibles que se desarman. El objetivo no es el modelo: es entender cada pieza lo suficiente como para depurarla.\n\n**Caso real: el Transformer original.** El paper *Attention Is All You Need* (Vaswani y otros, 2017) presentó una arquitectura basada solo en atención, sin recurrencia ni convoluciones, y logró 28,4 BLEU en traducción inglés-alemán (WMT 2014) y 41,8 en inglés-francés, este último entrenando 3,5 días en ocho GPUs. La receta que implementás en el TP1 es una evolución de ese modelo: el mismo esqueleto de atención y feed-forward con residuales, con normas antes de cada subcapa en lugar de después, RMSNorm en lugar de LayerNorm, RoPE en lugar de posiciones sumadas, SwiGLU en lugar de ReLU y solo la parte del decodificador."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Práctica propia (no es la consigna del TP): un modelo de caracteres que se puede retomar",
+      "md": "Un ejercicio paralelo al TP para practicar el bucle de entrenamiento sin tocar tu entrega. Vas a entrenar un modelo de caracteres sobre un texto en castellano de dominio público (por ejemplo, el *Martín Fierro*, que podés bajar del Proyecto Gutenberg) y a demostrar que tu checkpoint funciona.",
+      "pasos": [
+        "Bajá el texto, pasalo a minúsculas y armá un vocabulario de caracteres. Guardá los ids como `uint16` en un archivo binario y abrilo con `np.memmap`.",
+        "Partí 90 % para entrenamiento y 10 % para validación, cortando por posición (no al azar), para que la validación sea texto que el modelo nunca vio.",
+        "Partí del juguete del bucle de esta lección y reemplazá el bigrama por un modelo en PyTorch con un solo bloque de atención causal (podés usar `torch.nn` acá, porque este ejercicio no es la entrega).",
+        "Agregá calentamiento de 50 pasos, decaimiento coseno hasta el paso 1.000, recorte global con máximo 1,0 y AdamW con `weight_decay=0.1`.",
+        "Cada 100 pasos registrá pérdida de entrenamiento, pérdida de validación, tasa y norma del gradiente.",
+        "Prueba de checkpoint: corré 200 pasos de corrido y anotá la pérdida final. Después corré 100, guardá, reiniciá el proceso, cargá y corré 100 más con la misma semilla. Compará.",
+        "Generá 200 caracteres con temperatura 0,5 y con 1,2 a partir de \"aquí me pongo a cantar\"."
+      ],
+      "listo": "Está bien si: la pérdida inicial está cerca de ln(cantidad de caracteres del vocabulario); la pérdida de validación baja por debajo de la de un bigrama (calculala con el juguete); la corrida retomada termina con la misma pérdida que la de corrido hasta el cuarto decimal; y la muestra con temperatura 0,5 tiene palabras reales más seguido que la de 1,2.",
+      "solucion": "**Puntos clave de una solución.**\n\n- **Pérdida inicial**: con unos 40 caracteres distintos, tenés que ver alrededor de $\\ln 40 \\approx 3{,}69$.\n- **Checkpoint**: guardá un diccionario con `modelo.state_dict()`, `optimizador.state_dict()`, la iteración y el estado del generador de números al azar que usás para elegir los lotes. Si te olvidás del estado del optimizador, la curva retomada pega un salto en el primer paso, porque $m$ y $v$ vuelven a cero y la corrección de sesgo arranca de nuevo. Si te olvidás de la iteración, el cronograma vuelve a calentar desde cero.\n- **Iguales hasta el cuarto decimal**: con la misma semilla y el estado del generador restaurado, los lotes son los mismos y el resultado coincide; si no coincide, casi siempre falta el estado del generador.\n- **Bigrama de referencia**: corré el juguete de la lección sobre tu mismo texto y anotá su pérdida de validación; ese número depende del texto y es tu piso a superar. Un bloque de atención con contexto de 64 caracteres tiene que quedar claramente debajo, porque ve más que el carácter anterior.\n- **Temperatura**: a 0,5 el modelo repite las sílabas más probables (\"que\", \"de\", \"el\"); a 1,2 aparecen combinaciones raras. Es la misma distribución, más afilada o más plana."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "El TP1 es armar, pieza por pieza y con un test en cada estación, la cadena completa de un modelo de lenguaje: **bytes → tokens BPE → ids en disco → ventanas al azar → Transformer pre-norm → entropía cruzada → recorte → AdamW con cronograma → checkpoint → texto**. Cada eslabón tiene un control de cordura simple (la compresión del tokenizador, la pérdida inicial cerca de $\\ln V$, la norma del gradiente, el retome idéntico del checkpoint). Si los usás, cuando la curva no baja sabés dónde mirar; si no, solo sabés que no anda."
+    }
+  ],
+  "resumen": [
+    "El TP1 de CS336 pide implementar el **tokenizador**, el **Transformer** y el **optimizador** desde cero y entrenar un modelo chico; se trabaja con `uv`, tests que arrancan en `NotImplementedError` y adaptadores en `tests/adapters.py`.",
+    "**BPE a nivel de bytes** parte de 256 bytes y fusiona el par más frecuente dentro de pre-palabras; la eficiencia sale de contar pre-palabras únicas y actualizar solo los pares afectados.",
+    "El modelo es un Transformer **pre-norm** con RMSNorm, atención causal multi-cabeza con **RoPE** y FFN **SwiGLU**; la pérdida es entropía cruzada calculada con logsumexp y al inicio tiene que dar cerca de $\\ln V$.",
+    "**AdamW** desacopla el decaimiento de pesos de la normalización de Adam y cuesta dos números extra por parámetro; se combina con calentamiento y decaimiento coseno y con recorte por norma global.",
+    "Entrenar bien es medir: ids en `np.memmap`, objetivos corridos un lugar, pérdida de validación, checkpoints con estado del optimizador e iteración, y ablaciones que le ponen un número a cada pieza."
+  ],
+  "glosario": [
+    {
+      "es": "BPE a nivel de bytes",
+      "en": "byte-level BPE",
+      "def": "Tokenizador que parte de los 256 bytes posibles y fusiona repetidamente el par adyacente más frecuente."
+    },
+    {
+      "es": "RMSNorm",
+      "en": "root mean square normalization",
+      "def": "Normalización que divide cada vector por su raíz media cuadrática y lo multiplica por una ganancia aprendida."
+    },
+    {
+      "es": "Entropía cruzada",
+      "en": "cross-entropy loss",
+      "def": "Pérdida igual a menos el logaritmo de la probabilidad asignada al token correcto; se calcula como logsumexp(z) menos el logit correcto."
+    },
+    {
+      "es": "AdamW",
+      "en": "AdamW",
+      "def": "Variante de Adam que aplica el decaimiento de pesos directamente sobre los parámetros, separado de la normalización adaptativa."
+    },
+    {
+      "es": "Decaimiento de pesos",
+      "en": "weight decay",
+      "def": "Regularización que achica los pesos en una fracción proporcional a la tasa de aprendizaje en cada paso."
+    },
+    {
+      "es": "Checkpoint de entrenamiento",
+      "en": "training checkpoint",
+      "def": "Archivo con pesos, estado del optimizador e iteración que permite retomar una corrida exactamente donde quedó."
+    },
+    {
+      "es": "Archivo mapeado en memoria",
+      "en": "memory-mapped file",
+      "def": "Archivo que se accede como si fuera un arreglo en memoria, leyendo del disco solo las partes que se usan (np.memmap)."
+    },
+    {
+      "es": "TinyStories",
+      "en": "TinyStories",
+      "def": "Conjunto de cuentos cortos sintéticos con vocabulario infantil, pensado para entrenar y estudiar modelos de lenguaje chicos."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Tu modelo tiene un vocabulario de 10.000 tokens y la pérdida en el primer paso da 28. ¿Qué es lo más probable?",
+      "opciones": [
+        "Está bien: la pérdida inicial siempre es alta",
+        "Un problema de inicialización o de escala: con pesos chicos al azar debería dar cerca de ln(10.000) ≈ 9,2",
+        "El tokenizador tiene pocos merges",
+        "La tasa de aprendizaje es demasiado baja"
+      ],
+      "correcta": 1,
+      "explicacion": "Con logits casi iguales la distribución es casi uniforme y la entropía cruzada es **ln V**. Un valor mucho mayor indica logits enormes: pesos mal inicializados o una norma que falta."
+    },
+    {
+      "pregunta": "¿Por qué el entrenamiento de BPE aplica los merges dentro de pre-palabras y no sobre el texto corrido?",
+      "opciones": [
+        "Porque UTF-8 lo exige",
+        "Para evitar tokens que crucen bordes como palabra y puntuación, y para poder contar cada pre-palabra una sola vez por su frecuencia",
+        "Porque así el vocabulario final es más grande",
+        "Porque los tokens especiales lo necesitan"
+      ],
+      "correcta": 1,
+      "explicacion": "La pre-tokenización evita merges como \"o.\" y además acelera muchísimo: hay pocas pre-palabras distintas comparadas con el total de palabras del corpus."
+    },
+    {
+      "pregunta": "En AdamW, ¿qué diferencia hay con sumar λθ al gradiente en Adam?",
+      "opciones": [
+        "Ninguna, es lo mismo con otro nombre",
+        "AdamW aplica el decaimiento directo sobre los pesos, sin pasar por la división por √v, y así regulariza igual a todos los parámetros",
+        "AdamW no usa el segundo momento",
+        "AdamW solo decae los sesgos"
+      ],
+      "correcta": 1,
+      "explicacion": "Loshchilov y Hutter mostraron que en métodos adaptativos L2 y weight decay **no son equivalentes**; desacoplar el decaimiento es la corrección."
+    },
+    {
+      "pregunta": "Retomás una corrida cargando solo los pesos del modelo. ¿Qué vas a ver?",
+      "opciones": [
+        "Nada distinto",
+        "Un salto en la curva: m y v vuelven a cero y el cronograma vuelve a empezar si no guardaste la iteración",
+        "Que la validación mejora",
+        "Un error de forma de tensores"
+      ],
+      "correcta": 1,
+      "explicacion": "Un checkpoint completo incluye **estado del optimizador e iteración**; sin ellos la continuación no es la misma corrida."
+    },
+    {
+      "pregunta": "Querés recortar gradientes con máximo 1,0. ¿Cuál es la forma correcta?",
+      "opciones": [
+        "Recortar cada tensor de gradiente a norma 1 por separado",
+        "Calcular la norma L2 global de todos los gradientes juntos y, si supera 1, escalar todos por el mismo factor",
+        "Poner a cero los gradientes mayores a 1",
+        "Dividir la tasa de aprendizaje por la norma"
+      ],
+      "correcta": 1,
+      "explicacion": "El recorte por **norma global** conserva la dirección del paso y solo lo acorta; recortar tensor por tensor cambia la dirección."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Stanford CS336: Language Modeling from Scratch (página oficial, primavera 2026)",
+      "url": "https://cs336.stanford.edu"
+    },
+    {
+      "nombre": "README del Assignment 1 (repositorio oficial stanford-cs336/assignment1-basics)",
+      "url": "https://raw.githubusercontent.com/stanford-cs336/assignment1-basics/main/README.md"
+    },
+    {
+      "nombre": "PyTorch: torch.optim.AdamW (algoritmo y valores por defecto)",
+      "url": "https://docs.pytorch.org/docs/2.15/generated/torch.optim.AdamW.html"
+    },
+    {
+      "nombre": "Loshchilov y Hutter: Decoupled Weight Decay Regularization (arXiv 1711.05101)",
+      "url": "https://arxiv.org/abs/1711.05101"
+    },
+    {
+      "nombre": "Eldan y Li: TinyStories (arXiv 2305.07759)",
+      "url": "https://arxiv.org/abs/2305.07759"
+    },
+    {
+      "nombre": "Vaswani y otros: Attention Is All You Need (arXiv 1706.03762)",
+      "url": "https://arxiv.org/abs/1706.03762"
+    }
+  ],
+  "verificado": "2026-12-16",
+  "videos": [
+    {
+      "titulo": "Coding a ChatGPT Like Transformer From Scratch in PyTorch",
+      "url": "https://www.youtube.com/watch?v=C9QSpl5nmrY",
+      "idioma": "en",
+      "tema": "Escribir un Transformer decodificador en PyTorch",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "How to Build an LLM From Scratch in PyTorch",
+      "url": "https://www.youtube.com/watch?v=w0cxRr93G9o",
+      "idioma": "en",
+      "tema": "Armar y entrenar un modelo de lenguaje desde cero",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "Stanford CS336 Language Modeling from Scratch",
+      "url": "https://www.youtube.com/watch?v=SQ3fZ1sAqXI",
+      "idioma": "en",
+      "tema": "Clase grabada del curso CS336 (Stanford)",
+      "verificado": "2026-12-16"
+    }
+  ]
+}

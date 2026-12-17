@@ -1,0 +1,413 @@
+{
+  "id": "C-1221",
+  "titulo": "Trabajo práctico 2: Sistemas",
+  "subtitulo": "Entender qué pide el TP2 de CS336 y dominar sus conceptos: medir y perfilar en GPU, FlashAttention2 en Triton y entrenamiento distribuido que ahorra memoria",
+  "modulo": "Stanford University · CS 336: Language Modeling from Scratch · Módulo 21",
+  "programa": "stanford-cs336",
+  "minutos": 29,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Explicar las tres partes del TP2 de CS336 y cómo se trabaja con su repositorio",
+    "Medir el tiempo de un modelo en GPU sin engañarse: sincronización, calentamiento, repeticiones y separación de fases",
+    "Usar Nsight Systems con rangos NVTX y las fotos de memoria de PyTorch para encontrar dónde se va el tiempo y la memoria",
+    "Explicar FlashAttention2: tiling, softmax en línea, logsumexp y backward por recomputación, y cómo se organiza un kernel de Triton",
+    "Describir la escalera de datos en paralelo (all-reduce ingenuo, aplanado, solapado, por cubetas) y el reparto del estado del optimizador",
+    "Calcular la memoria por GPU con y sin estado del optimizador repartido"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección acompaña el **Trabajo práctico 2 (Assignment 2: Systems) de CS336: Language Modeling from Scratch** de Stanford (edición primavera 2026, docentes Tatsunori Hashimoto y Percy Liang). Según el calendario oficial se publica el 15 de abril y vence el 29 de abril. La página del curso lo resume en tres tareas: perfilar y medir el modelo del TP1, escribir una implementación de FlashAttention2 en Triton y construir una versión del entrenamiento distribuido que ahorre memoria.\n\nLos temas oficiales del trabajo, en el orden en que los publicamos:\n\n1. Medir y perfilar el código\n2. FlashAttention2 en Triton\n3. Versión distribuida que ahorre memoria\n\n**Qué es y qué no es esta lección.** Es un trabajo práctico: no vas a encontrar las consignas resueltas (el curso prohíbe usar IA para resolver los problemas directamente). Explicamos qué pide cada parte, los conceptos que tenés que dominar y cómo comprobar que tu trabajo está bien, con juguetes propios en NumPy que corren sin GPU. El detalle de cada problema y su puntaje está en el PDF del enunciado del repositorio `stanford-cs336/assignment2-systems`.\n\nEste TP se apoya en varias clases: GPUs y TPUs (lección C-1205), kernels y Triton (C-1206), paralelismo (C-1207 y C-1208), y en el modelo que armaste en el TP1 (C-1220)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Cómo está armado el trabajo",
+      "md": "Según el README del repositorio, la carpeta `cs336-basics/` trae **la implementación del TP1 hecha por el equipo docente** (podés reemplazarla por la tuya), y la carpeta `cs336_systems/` arranca casi vacía: ahí escribís el modelo optimizado, el entrenamiento distribuido y la optimización. El entorno se maneja con **uv**: `uv run python` instala las dependencias de `pyproject.toml` y deja importable `cs336_basics`. Para entregar corrés `./test_and_make_submission.sh`, que instala dependencias, corre los tests y arma un `.tar.gz` con los resultados que los correctores pueden volver a ejecutar.\n\nLa diferencia con el TP1 es de actitud. En el TP1 la pregunta era \"¿anda?\". Acá es \"¿**cuánto** tarda, **dónde** se va el tiempo, **cuánta** memoria usa y **por qué**?\". Es trabajo de ingeniería de rendimiento, y la página del curso recomienda justamente usar GPU para la parte de medición: en CPU los números no dicen nada sobre lo que pasa en una GPU.\n\nUna analogía que sirve para todo el TP: un depósito logístico. Medir es poner un cronómetro en cada puesto (recepción, picking, despacho) antes de comprar autoelevadores. FlashAttention es reorganizar el picking para no ir y volver al fondo del depósito por cada caja. Y el entrenamiento distribuido que ahorra memoria es repartir el inventario entre varios depósitos sin que ninguno guarde una copia completa de todo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 1. Medir y perfilar el código",
+      "md": "**La intuición: la GPU trabaja en diferido.** Cuando en PyTorch escribís `y = x @ w` con tensores en la GPU, Python no espera a que la multiplicación termine: **encola** el kernel y sigue. Si cronometrás con un reloj de Python sin más, medís cuánto tardó en encolar, que es casi nada. Por eso, antes de tomar el tiempo de cierre, hay que llamar a **`torch.cuda.synchronize()`**, que bloquea hasta que la GPU termina todo lo pendiente.\n\n**Las reglas de una medición honesta:**\n\n1. **Calentamiento.** Los primeros pasos incluyen trabajo que no se repite: compilación o selección de kernels, reservas de memoria del asignador, cachés frías. Corré unos pasos sin medir.\n2. **Repeticiones y desvío.** Medí varias veces y reportá media y desvío estándar. Si el desvío es grande comparado con la media, algo externo está metiendo ruido (otra tarea en la máquina, ahorro de energía) y la cifra todavía no sirve.\n3. **Separar fases.** Medí por separado el forward, el backward y el paso del optimizador. Suelen dar proporciones conocidas (el backward cuesta del orden del doble que el forward, por eso la regla de $6ND$ del TP1), y un desvío fuerte de eso es una pista.\n4. **Barrer tamaños.** El mismo código se comporta distinto en un modelo chico (dominado por el costo de lanzar kernels y por Python) y en uno grande (dominado por las multiplicaciones de matrices). Una tabla de tiempos por tamaño de modelo y largo de contexto te muestra dónde cambia el régimen.\n\n**Del cronómetro al perfilador.** El cronómetro te dice cuánto tarda el paso entero; el **perfilador** te dice qué kernels corrieron, cuánto tardó cada uno y cuánto tiempo la GPU estuvo esperando. NVIDIA **Nsight Systems** (`nsys`) graba una línea de tiempo de la CPU y la GPU. Para que esa línea de tiempo sea legible, marcás regiones de tu código con **rangos NVTX** (`torch.cuda.nvtx.range(\"atencion\")`): en la vista de `nsys` aparecen como barras con nombre y podés ver, por ejemplo, qué fracción del forward se va en la atención y cuánto en la softmax frente a las multiplicaciones de matrices. Una observación típica: la softmax hace muy pocas operaciones pero tarda mucho más de lo que su cuenta de FLOPs sugiere, porque **lee y escribe la matriz entera de puntajes en la memoria de la GPU**. Ese hallazgo es la motivación del tema 2.\n\n**Precisión mixta.** Con `torch.autocast(device_type=\"cuda\", dtype=torch.bfloat16)` las multiplicaciones de matrices corren en BF16 y aprovechan los núcleos tensoriales, mientras que operaciones sensibles (sumas largas, normalizaciones, la pérdida) quedan en `float32`. Medir con y sin autocast, y mirar qué tipo de dato tiene cada tensor dentro del contexto, es la forma de entender qué se acelera y qué no (ver precisión mixta en la lección C-1202).\n\n**Memoria.** PyTorch puede grabar cada reserva y liberación de memoria de la GPU: `torch.cuda.memory._record_memory_history(max_entries=100000)` empieza a grabar, `torch.cuda.memory._dump_snapshot(\"snap.pickle\")` guarda la foto y `torch.cuda.memory._record_memory_history(enabled=None)` deja de grabar. El archivo se arrastra a la herramienta web `pytorch.org/memory_viz`, que dibuja la memoria activa en el tiempo. En un paso de entrenamiento se ve un patrón clarísimo: la memoria **sube durante el forward** (se guardan activaciones para el backward), **baja durante el backward** (se liberan a medida que se usan) y queda un piso constante de pesos y, después del primer paso, del estado del optimizador. Al pasar el puntero sobre un bloque ves la pila de llamadas que lo reservó."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: un cronómetro honesto (calentamiento, repeticiones, desvío)",
+      "lenguaje": "python",
+      "codigo": "import timeit\nimport statistics\nimport numpy as np\n\ndef medir(fn, calentamiento=3, repeticiones=20):\n    for _ in range(calentamiento):          # pasos que no se cuentan\n        fn()\n    tiempos = []\n    for _ in range(repeticiones):\n        t0 = timeit.default_timer()\n        fn()\n        # En GPU acá va torch.cuda.synchronize(): sin eso medís cuánto tarda\n        # en ENCOLAR el trabajo, no en hacerlo.\n        tiempos.append(timeit.default_timer() - t0)\n    return statistics.mean(tiempos), statistics.stdev(tiempos)\n\nrng = np.random.default_rng(0)\nfor n in (256, 512, 1024):\n    a = rng.standard_normal((n, n), dtype=np.float32)\n    b = rng.standard_normal((n, n), dtype=np.float32)\n    media, desvio = medir(lambda: a @ b)\n    gflops = 2 * n ** 3 / media / 1e9          # una matmul n x n x n hace 2n^3 operaciones\n    print(f\"n={n:5d}  {media * 1e3:8.3f} ms ± {desvio * 1e3:6.3f}  ->  {gflops:7.1f} GFLOP/s\")\n\n# Regla: si el desvío es más del 10 % de la media, la medición no es confiable todavía\nprint(\"Lo que mirás: media, desvío y operaciones por segundo; nunca un solo número.\")",
+      "salida": "n=  256     7.798 ms ±  1.576  ->      4.3 GFLOP/s\nn=  512     0.976 ms ±  1.671  ->    275.1 GFLOP/s\nn= 1024     3.928 ms ±  0.541  ->    546.7 GFLOP/s\nLo que mirás: media, desvío y operaciones por segundo; nunca un solo número.",
+      "pie": "Ejecutado con Python 3 y NumPy en CPU, en una máquina compartida. Los números dependen de la máquina y del momento: en otra corrida de este mismo script los valores salieron varias veces más bajos y con desvíos enormes, que es exactamente el problema que el calentamiento, las repeticiones y el desvío ayudan a detectar. En GPU la estructura es la misma, con torch.cuda.synchronize() antes de cada toma de tiempo."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "La versión para GPU: sincronizar, marcar con NVTX y grabar memoria",
+      "lenguaje": "python",
+      "codigo": "import timeit\nimport torch\n\ndef medir_paso(modelo, x, y, opt, pasos=10, calentamiento=5):\n    def paso():\n        with torch.cuda.nvtx.range(\"forward\"):\n            perdida = torch.nn.functional.cross_entropy(\n                modelo(x).flatten(0, 1), y.flatten())\n        with torch.cuda.nvtx.range(\"backward\"):\n            perdida.backward()\n        with torch.cuda.nvtx.range(\"optimizador\"):\n            opt.step()\n            opt.zero_grad(set_to_none=True)\n\n    for _ in range(calentamiento):\n        paso()\n    torch.cuda.synchronize()\n\n    tiempos = []\n    for _ in range(pasos):\n        t0 = timeit.default_timer()\n        paso()\n        torch.cuda.synchronize()          # esperar a que la GPU termine de verdad\n        tiempos.append(timeit.default_timer() - t0)\n    return tiempos\n\n# Foto de la memoria de algunos pasos\ntorch.cuda.memory._record_memory_history(max_entries=100000)\n# ... correr 3 pasos de entrenamiento ...\ntorch.cuda.memory._dump_snapshot(\"memoria.pickle\")   # abrir en pytorch.org/memory_viz\ntorch.cuda.memory._record_memory_history(enabled=None)",
+      "pie": "Usa `torch.cuda.synchronize`, `torch.cuda.nvtx.range` y la API de fotos de memoria tal como la documenta el blog de PyTorch *Understanding GPU Memory 1*. Es un esqueleto genérico de medición, no la consigna del TP. Necesita PyTorch con una GPU NVIDIA; no se ejecutó acá."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Grabar una línea de tiempo con Nsight Systems",
+      "lenguaje": "bash",
+      "codigo": "# Graba CPU, kernels de CUDA y los rangos NVTX de tu script\nnsys profile -t cuda,nvtx -o perfil_modelo --force-overwrite true \\\n  uv run python medir.py\n\n# Abrí perfil_modelo.nsys-rep en la interfaz gráfica de Nsight Systems\n# y buscá: qué kernels dominan, huecos donde la GPU espera a la CPU,\n# y cuánto ocupa cada rango NVTX (forward, backward, optimizador).",
+      "pie": "Opciones `-t` (qué rastrear), `-o` (archivo de salida) y `--force-overwrite` de la línea de comandos de Nsight Systems. `medir.py` es un nombre de ejemplo. Necesita una GPU NVIDIA con Nsight Systems instalado; no se ejecutó acá."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Errores de medición frecuentes y cómo se notan",
+      "columnas": [
+        "Error",
+        "Qué ves",
+        "Cómo se corrige"
+      ],
+      "filas": [
+        [
+          "No sincronizar",
+          "Tiempos absurdamente bajos que casi no cambian con el tamaño",
+          "torch.cuda.synchronize() antes de cada toma de tiempo"
+        ],
+        [
+          "Sin calentamiento",
+          "El primer paso tarda mucho más que el resto y sube la media",
+          "Descartar los primeros pasos"
+        ],
+        [
+          "Una sola medición",
+          "Números que cambian de una corrida a otra",
+          "Repetir y reportar media y desvío"
+        ],
+        [
+          "Medir con el perfilador prendido",
+          "Todo más lento que con el cronómetro",
+          "Cronometrar sin perfilador; usar el perfilador para ver proporciones"
+        ],
+        [
+          "Comparar modelos distintos con contextos distintos",
+          "Conclusiones que se invierten al cambiar T",
+          "Barrer tamaño de modelo y largo de contexto por separado"
+        ],
+        [
+          "Mirar solo el tiempo",
+          "Un cambio \"más rápido\" que no entra en memoria con lotes reales",
+          "Medir también la memoria máxima (fotos de memoria)"
+        ]
+      ],
+      "pie": "Elaboración propia a partir de la práctica habitual de medición en GPU."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 2. FlashAttention2 en Triton",
+      "md": "**El problema.** La atención estándar calcula $S = QK^\\top/\\sqrt{d}$, que es una matriz de $N \\times N$ por cada cabeza, le aplica softmax y multiplica por $V$. En PyTorch común, cada paso es un kernel distinto que **escribe la matriz entera en la memoria principal de la GPU (HBM) y la vuelve a leer**. Con contextos largos eso es mucha memoria (crece con $N^2$) y, peor, mucho tráfico: la GPU pasa más tiempo moviendo datos que calculando.\n\n**La idea de FlashAttention** (Dao y otros, 2022) es hacer la atención **consciente de la entrada y salida de memoria**: partir $Q$, $K$ y $V$ en bloques (*tiles*) que entran en la memoria rápida del chip (SRAM), hacer todo el cálculo de un bloque ahí y escribir en HBM solo el resultado. La matriz $N \\times N$ **nunca existe entera**. El resultado es **exacto**, no una aproximación.\n\n**El truco que lo hace posible: softmax en línea.** La softmax de una fila necesita el máximo y la suma de toda la fila, pero vos la recorrés de a pedazos. La solución es llevar tres acumuladores por fila: el máximo visto hasta ahora $m$, la suma de exponenciales $\\ell$ (relativa a ese máximo) y la salida sin normalizar $\\mathrm{acc}$. Cuando llega un bloque nuevo de puntajes $s$:\n\n- $m' = \\max(m, \\max s)$\n- $\\ell' = e^{m - m'}\\,\\ell + \\sum e^{s - m'}$\n- $\\mathrm{acc}' = e^{m - m'}\\,\\mathrm{acc} + e^{s - m'}\\,V_{\\text{bloque}}$\n\nEl factor $e^{m - m'}$ **reescala** lo acumulado cuando aparece un máximo nuevo. Al terminar la fila, $O = \\mathrm{acc}/\\ell$. Y se guarda un solo número por fila: el **logsumexp** $L = m + \\log \\ell$.\n\n**Qué mejora FlashAttention-2.** Según el paper de Tri Dao (2023), tres cosas: menos operaciones que no son multiplicaciones de matrices (por ejemplo, normalizar una sola vez al final en lugar de en cada bloque), paralelizar también a lo largo de la secuencia dentro de una misma cabeza (un programa por bloque de consultas, no solo por cabeza) y repartir mejor el trabajo entre los *warps* de cada bloque. Con eso reporta cerca de 2 veces la velocidad de la primera versión y entre 50 % y 73 % del máximo teórico de operaciones por segundo en una A100.\n\n**El backward sin guardar $P$.** Para el gradiente hace falta la matriz de probabilidades $P$, que no se guardó. Se **recalcula** por bloques a partir de $Q$, $K$ y el $L$ guardado: $P = e^{S - L}$. Con eso, las ecuaciones son: $dV = P^\\top dO$, $dP = dO\\,V^\\top$, $D_i = \\sum_j dO_{ij} O_{ij}$, $dS = P \\odot (dP - D)$, $dQ = dS\\,K/\\sqrt{d}$ y $dK = dS^\\top Q/\\sqrt{d}$. Recalcular parece un desperdicio, pero es más barato que leer de HBM una matriz de $N \\times N$. El tutorial oficial de Triton calcula $D$ en un kernel previo (`delta = tl.sum(o * do, axis=1)`).\n\n**La máscara causal, gratis.** Con atención causal, los bloques de claves que están enteros en el futuro del bloque de consultas no se calculan: se saltean. Solo los bloques de la diagonal necesitan máscara elemento por elemento. Eso ahorra casi la mitad del trabajo.\n\n**Cómo se piensa en Triton.** Ya lo viste en la clase de kernels (C-1206): un kernel de Triton es una función de Python decorada con `@triton.jit` que se lanza sobre una **grilla de programas**, y cada programa procesa un bloque. Para la atención, cada programa toma un bloque de consultas de una pareja (lote, cabeza): en el tutorial oficial, `tl.program_id(0)` elige el bloque de consultas y `tl.program_id(1)` el par lote-cabeza. Adentro hay un bucle sobre los bloques de $K$ y $V$ que carga cada bloque, multiplica con `tl.dot`, actualiza $m$, $\\ell$ y $\\mathrm{acc}$, y al final guarda $O$ y $L$. Un detalle de rendimiento del tutorial: multiplica la escala por $1/\\ln 2$ y usa `exp2`, que en la GPU es más barata que `exp`.\n\n**Cómo encararlo.** Primero escribí la versión por bloques **en PyTorch puro** (sin Triton) y compará contra la atención ingenua con `torch.testing.assert_close`. Recién cuando coincide, pasala a Triton: así separás los errores del algoritmo de los errores del kernel. Envolvé todo en una `torch.autograd.Function` con `forward` y `backward` para que PyTorch la use en el entrenamiento."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Un programa de FlashAttention: un bloque de consultas recorre los bloques de claves",
+      "mermaid": "flowchart TD\n  A[\"Cargar bloque Qi en SRAM; m = -inf, l = 0, acc = 0\"] --> B[\"Siguiente bloque Kj, Vj\"]\n  B --> C{\"¿El bloque Kj está entero en el futuro de Qi?\"}\n  C -- sí --> H[\"Saltear el resto: no se calcula\"]\n  C -- no --> D[\"S = Qi Kj^T / raíz de d, con máscara si es diagonal\"]\n  D --> E[\"m nuevo = máx(m, máx de S); reescalar l y acc\"]\n  E --> F[\"l += suma de exp(S - m); acc += exp(S - m) Vj\"]\n  F --> G{\"¿Quedan bloques?\"}\n  G -- sí --> B\n  G -- no --> H\n  H --> I[\"Oi = acc / l y Li = m + log l; escribir en HBM\"]",
+      "pie": "Elaboración propia a partir del algoritmo de FlashAttention-2 y del tutorial oficial de atención fusionada de Triton. La matriz N × N nunca se escribe en la memoria principal."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: softmax en línea con dos bloques",
+      "md": "Una fila con cuatro puntajes $s = (1, 3, 2, 0)$ y valores escalares $v = (10, 20, 30, 40)$. La respuesta exacta es $\\sum_j \\mathrm{softmax}(s)_j v_j$. La calculamos recorriendo dos bloques de dos, como haría un programa de FlashAttention. Usamos $e^{-1} \\approx 0{,}3679$, $e^{-2} \\approx 0{,}1353$ y $e^{-3} \\approx 0{,}0498$.",
+      "pasos": [
+        "Inicio: m = −∞, ℓ = 0, acc = 0.",
+        "Bloque 1, puntajes (1, 3), valores (10, 20). Máximo nuevo m' = 3. Pesos: e^(1−3) = 0,1353 y e^(3−3) = 1. Como m era −∞, el factor de reescala e^(m−m') es 0.",
+        "ℓ = 0,1353 + 1 = 1,1353. acc = 0,1353 × 10 + 1 × 20 = 21,353.",
+        "Bloque 2, puntajes (2, 0), valores (30, 40). El máximo del bloque es 2 < 3: m' = 3 y el factor de reescala es e^0 = 1 (nada que corregir).",
+        "Pesos del bloque: e^(2−3) = 0,3679 y e^(0−3) = 0,0498. ℓ = 1,1353 + 0,3679 + 0,0498 = 1,5530. acc = 21,353 + 0,3679 × 30 + 0,0498 × 40 = 21,353 + 11,037 + 1,992 = 34,382.",
+        "Salida: O = acc / ℓ = 34,382 / 1,5530 ≈ 22,14. Logsumexp: L = m + ln ℓ = 3 + ln 1,5530 ≈ 3 + 0,4402 = 3,4402.",
+        "Control con la cuenta directa: los pesos normalizados son 0,1353/1,5530 = 0,0871; 1/1,5530 = 0,6439; 0,3679/1,5530 = 0,2369; 0,0498/1,5530 = 0,0321. Suma ponderada: 0,871 + 12,878 + 7,107 + 1,284 = 22,14. Coincide, sin haber tenido nunca la fila completa a la vista.",
+        "Si el bloque 2 hubiera traído un 5, el máximo pasaba a 5 y había que multiplicar ℓ y acc por e^(3−5) = 0,1353 antes de sumar: ese es el único caso donde la reescala trabaja."
+      ]
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: atención por bloques con softmax en línea, y el backward por recomputación",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\nrng = np.random.default_rng(0)\nN, d, Bq, Bk = 8, 4, 4, 2                  # 8 posiciones, cabeza de 4, tiles de 4 consultas y 2 claves\nQ, K, V = (rng.standard_normal((N, d)) for _ in range(3))\nesc = 1 / np.sqrt(d)\ncausal = True\n\ndef atencion_ingenua(Q, K, V):\n    S = Q @ K.T * esc\n    if causal:\n        S = np.where(np.tril(np.ones((N, N), bool)), S, -np.inf)\n    L = S.max(1) + np.log(np.exp(S - S.max(1, keepdims=True)).sum(1))   # logsumexp por fila\n    P = np.exp(S - L[:, None])\n    return P @ V, L, P\n\ndef atencion_por_tiles(Q, K, V):\n    O, L = np.zeros((N, d)), np.zeros(N)\n    for i in range(0, N, Bq):                       # un \"programa\" por tile de consultas\n        q = Q[i:i + Bq]\n        m = np.full(Bq, -np.inf)                    # máximo corriente por fila\n        l = np.zeros(Bq)                            # suma corriente de exponenciales\n        acc = np.zeros((Bq, d))                     # salida sin normalizar\n        for j in range(0, N, Bk):\n            if causal and j > i + Bq - 1:           # tile entero en el futuro: ni se calcula\n                break\n            s = q @ K[j:j + Bk].T * esc\n            if causal:\n                filas, cols = np.arange(i, i + Bq)[:, None], np.arange(j, j + Bk)[None, :]\n                s = np.where(cols <= filas, s, -np.inf)\n            m_nuevo = np.maximum(m, s.max(1))\n            p = np.exp(s - m_nuevo[:, None])\n            corr = np.exp(m - m_nuevo)              # reescala lo acumulado con el máximo viejo\n            l = corr * l + p.sum(1)\n            acc = corr[:, None] * acc + p @ V[j:j + Bk]\n            m = m_nuevo\n        O[i:i + Bq] = acc / l[:, None]\n        L[i:i + Bq] = m + np.log(l)                 # lo único extra que se guarda para el backward\n    return O, L\n\nO1, L1, P = atencion_ingenua(Q, K, V)\nO2, L2 = atencion_por_tiles(Q, K, V)\nprint(\"máx |O_ingenua - O_tiles|:\", f\"{np.abs(O1 - O2).max():.2e}\")\nprint(\"máx |L_ingenua - L_tiles|:\", f\"{np.abs(L1 - L2).max():.2e}\")\nprint(\"memoria extra: matriz P =\", P.size, \"números; vector L =\", L2.size, \"números\")\n\n# Backward por recomputación (ecuaciones del paper de FlashAttention-2), comparado con diferencias finitas\ndO = rng.standard_normal((N, d))\nP_rec = np.exp(np.where(np.tril(np.ones((N, N), bool)), Q @ K.T * esc, -np.inf) - L2[:, None])\ndV = P_rec.T @ dO\ndP = dO @ V.T\nD = (dO * O2).sum(1)                                 # D_i = fila i de (dO ∘ O) sumada\ndS = P_rec * (dP - D[:, None])\ndQ = dS @ K * esc\nh = 1e-6\nQp = Q.copy(); Qp[3, 1] += h\nnum = ((atencion_ingenua(Qp, K, V)[0] - O1) * dO).sum() / h\nprint(f\"dQ[3,1] analítico {dQ[3, 1]:.6f}   numérico {num:.6f}\")",
+      "salida": "máx |O_ingenua - O_tiles|: 4.44e-16\nmáx |L_ingenua - L_tiles|: 0.00e+00\nmemoria extra: matriz P = 64 números; vector L = 8 números\ndQ[3,1] analítico -0.360542   numérico -0.360542",
+      "pie": "Ejecutado con Python 3 y NumPy. Es la idea del algoritmo en una sola cabeza, con tamaños mínimos y sin Triton: sirve para entender y verificar la matemática, no es el kernel del TP. La diferencia de 4,44e-16 es error de redondeo de float64. La última línea comprueba una entrada de dQ calculada con las ecuaciones del backward contra una derivada numérica."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Triton en miniatura: logsumexp por fila (no es la atención del TP)",
+      "lenguaje": "python",
+      "codigo": "import torch\nimport triton\nimport triton.language as tl\n\n@triton.jit\ndef logsumexp_filas(x_ptr, out_ptr, n_cols, stride_fila, BLOQUE: tl.constexpr):\n    fila = tl.program_id(0)                          # un programa por fila\n    cols = tl.arange(0, BLOQUE)\n    mascara = cols < n_cols\n    x = tl.load(x_ptr + fila * stride_fila + cols, mask=mascara, other=-float(\"inf\"))\n    m = tl.max(x, axis=0)\n    lse = m + tl.log(tl.sum(tl.exp(x - m), axis=0))\n    tl.store(out_ptr + fila, lse)\n\ndef logsumexp(x: torch.Tensor) -> torch.Tensor:\n    filas, cols = x.shape\n    out = torch.empty(filas, device=x.device, dtype=torch.float32)\n    logsumexp_filas[(filas,)](x, out, cols, x.stride(0),\n                              BLOQUE=triton.next_power_of_2(cols))\n    return out\n\n# x = torch.randn(64, 1000, device=\"cuda\")\n# torch.testing.assert_close(logsumexp(x), torch.logsumexp(x, dim=1))",
+      "pie": "Usa `@triton.jit`, `tl.program_id`, `tl.arange`, `tl.load` con máscara y `other`, `tl.max`, `tl.sum`, `tl.exp`, `tl.log`, `tl.store` y `triton.next_power_of_2`, como en los tutoriales oficiales de Triton. Lo elegimos porque practica la reducción por fila y la máscara de bordes que vas a necesitar, sin resolver la atención. Necesita una GPU compatible con Triton; no se ejecutó acá."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Memoria de la matriz de atención contra el vector logsumexp (una cabeza, float32)",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "1.024",
+            "2.048",
+            "4.096",
+            "8.192",
+            "16.384",
+            "32.768"
+          ],
+          "datasets": [
+            {
+              "label": "Matriz N × N completa (MiB)",
+              "data": [
+                4,
+                16,
+                64,
+                256,
+                1024,
+                4096
+              ]
+            },
+            {
+              "label": "Vector L de FlashAttention (MiB)",
+              "data": [
+                0.00390625,
+                0.0078125,
+                0.015625,
+                0.03125,
+                0.0625,
+                0.125
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Largo de secuencia N"
+              }
+            },
+            "y": {
+              "type": "logarithmic",
+              "title": {
+                "display": true,
+                "text": "MiB (escala logarítmica)"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Valores calculados: N² × 4 bytes para la matriz y N × 4 bytes para L, divididos por 2²⁰. Una cabeza y un elemento del lote; con 32 cabezas y lotes de 8, multiplicá por 256. No son mediciones."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 3. Una versión distribuida que ahorre memoria",
+      "md": "**El punto de partida: datos en paralelo.** Con $W$ GPUs, la forma más simple de entrenar es que cada una (cada *rank*) tenga una **copia completa del modelo** y procese $1/W$ del lote. Después del backward, cada rank tiene gradientes distintos; un **all-reduce** los suma entre todos y cada uno divide por $W$. Como el gradiente de un promedio es el promedio de los gradientes, todos terminan con el gradiente del lote completo y dan el mismo paso. Al arrancar, hay que hacer un **broadcast** de los pesos del rank 0 para que todas las copias empiecen iguales: es lo que hace PyTorch DDP al construirse, según su documentación.\n\n**De lo ingenuo a lo eficiente.** Hay una escalera de mejoras que conviene entender en orden:\n\n1. **Un all-reduce por parámetro, al final del backward.** Correcto pero lento: muchos mensajes chicos, y cada uno paga una latencia fija.\n2. **Aplanar** todos los gradientes en un solo tensor y hacer un único all-reduce. Menos latencia, pero la comunicación sigue empezando recién cuando termina todo el backward.\n3. **Solapar comunicación y cómputo.** El backward produce los gradientes de atrás hacia adelante: los de la última capa están listos mucho antes que los de la primera. Con un *hook* por parámetro (en PyTorch, `register_post_accumulate_grad_hook`) lanzás el all-reduce de ese gradiente **en cuanto está listo**, de forma asíncrona (`async_op=True` devuelve un objeto al que después le hacés `.wait()`), mientras el backward sigue con las capas anteriores.\n4. **Cubetas (*buckets*).** El término medio: agrupar gradientes en cubetas de un tamaño fijo y lanzar el all-reduce de cada cubeta cuando se completa. La documentación de DDP lo describe así: los parámetros se asignan a cubetas en orden aproximadamente inverso al de `model.parameters()`, el tamaño se controla con `bucket_cap_mb`, y cuando todos los gradientes de una cubeta están listos se lanza un all-reduce asíncrono. Todos los ranks tienen que lanzar los all-reduce **en el mismo orden**, o el programa se cuelga.\n\n**Pero eso no ahorra memoria.** Datos en paralelo acelera, pero cada rank guarda todo: pesos, gradientes y estado del optimizador. Con AdamW en `float32` son 16 bytes por parámetro, y la mitad (8 bytes) es el estado del optimizador, que **solo se usa en el paso**. Ahí está la oportunidad.\n\n**Repartir el estado del optimizador.** Es la primera etapa de la familia de ideas de **ZeRO** (Rajbhandari y otros, 2019): cada rank es \"dueño\" de $1/W$ de los parámetros y guarda $m$ y $v$ **solo de su parte**. El paso queda así: (1) all-reduce de gradientes como siempre; (2) cada rank actualiza únicamente sus parámetros con su estado; (3) cada rank **difunde** sus parámetros actualizados a los demás (un broadcast por dueño o un all-gather), y todos vuelven a tener el modelo completo. La memoria por rank pasa de $16N$ a $(4 + 4 + 8/W)N$ bytes. Con $W = 8$ y mil millones de parámetros, de 16 GB a 9 GB por GPU. El costo es comunicación extra para redistribuir parámetros.\n\n**Qué tenés que dominar.** (a) Las operaciones colectivas: all-reduce, broadcast, all-gather, y cuánto mandan (ver C-1207 y C-1208). (b) Que el resultado tiene que ser **numéricamente igual** al entrenamiento en una sola GPU: ese es el test. (c) Cómo repartir parámetros entre ranks para que la carga quede pareja. (d) Cómo medir: tiempo por paso, fracción del tiempo en comunicación y memoria máxima por rank, comparando cada versión contra la anterior.\n\n**Probar sin un clúster.** `torch.distributed` funciona en CPU con el backend `gloo`: lanzás varios procesos con `torch.multiprocessing.spawn` en tu notebook y depurás la lógica sin pagar GPUs. Para las mediciones de verdad se usa el backend `nccl` en GPU."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Solapar el backward con la comunicación por cubetas",
+      "mermaid": "flowchart LR\n  A[\"Backward capa 4: gradientes listos\"] --> B[\"Cubeta 1 completa\"]\n  B --> C[\"All-reduce asíncrono cubeta 1\"]\n  A --> D[\"Backward capas 3 y 2\"]\n  D --> E[\"Cubeta 2 completa\"]\n  E --> F[\"All-reduce asíncrono cubeta 2\"]\n  D --> G[\"Backward capa 1\"]\n  G --> H[\"Cubeta 3 completa\"]\n  H --> I[\"All-reduce asíncrono cubeta 3\"]\n  C --> J[\"Esperar todas las cubetas\"]\n  F --> J\n  I --> J\n  J --> K[\"Paso del optimizador: cada rank actualiza su parte del estado\"]\n  K --> L[\"Difundir parámetros actualizados\"]",
+      "pie": "Elaboración propia a partir de la nota de diseño de DDP de PyTorch (cubetas, hooks y all-reduce asíncrono) y de la idea de repartir el estado del optimizador de ZeRO."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: datos en paralelo y estado del optimizador repartido, simulados",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\nrng = np.random.default_rng(1)\nW_RANKS, n_param, n_ej = 4, 12, 32\nX = rng.standard_normal((n_ej, n_param))\ny = X @ rng.standard_normal(n_param)\ntheta0 = np.zeros(n_param)\n\ndef grad(theta, Xb, yb):                       # regresión lineal, pérdida = media de errores^2\n    return 2 * Xb.T @ (Xb @ theta - yb) / len(yb)\n\n# 1) Datos en paralelo: cada rank ve 1/W del lote; all-reduce = promediar gradientes\ng_total = grad(theta0, X, y)\npartes = np.array_split(np.arange(n_ej), W_RANKS)\ng_ranks = [grad(theta0, X[p], y[p]) for p in partes]\ng_allreduce = sum(g_ranks) / W_RANKS\nprint(\"gradiente promediado == gradiente del lote completo:\", np.allclose(g_total, g_allreduce))\n\n# 2) Estado del optimizador repartido: cada rank guarda m y v solo de su pedazo de parámetros\ndef adam_paso(p, g, m, v, t, lr=0.05, b1=0.9, b2=0.999, eps=1e-8):\n    m[:] = b1 * m + (1 - b1) * g\n    v[:] = b2 * v + (1 - b2) * g * g\n    p -= lr * (m / (1 - b1 ** t)) / (np.sqrt(v / (1 - b2 ** t)) + eps)\n\ntheta_a = theta0.copy(); m_a = np.zeros(n_param); v_a = np.zeros(n_param)\ntheta_b = theta0.copy()\ntrozos = np.array_split(np.arange(n_param), W_RANKS)        # qué parámetros \"son\" de cada rank\nestado = [(np.zeros(len(t)), np.zeros(len(t))) for t in trozos]\nfor t in range(1, 51):\n    adam_paso(theta_a, grad(theta_a, X, y), m_a, v_a, t)    # optimizador completo en cada rank\n    g = grad(theta_b, X, y)                                 # (ya promediado por all-reduce)\n    nuevos = []\n    for r, idx in enumerate(trozos):                        # cada rank actualiza solo lo suyo\n        trozo = theta_b[idx].copy()\n        adam_paso(trozo, g[idx], *estado[r], t)\n        nuevos.append(trozo)\n    theta_b = np.concatenate(nuevos)                        # \"broadcast\"/all-gather de los trozos\nprint(\"mismos parámetros con estado repartido:\", np.allclose(theta_a, theta_b))\n\n# 3) Memoria por rank para un modelo de 1.000 millones de parámetros en float32 (16 bytes/param)\nN = 1_000_000_000\nfor W in (1, 2, 4, 8):\n    sin = 16 * N / 1e9\n    con = (4 + 4 + 8 / W) * N / 1e9                         # pesos y gradientes enteros; m y v repartidos\n    print(f\"W={W}:  sin repartir {sin:5.1f} GB   repartiendo m y v {con:5.1f} GB por rank\")",
+      "salida": "gradiente promediado == gradiente del lote completo: True\nmismos parámetros con estado repartido: True\nW=1:  sin repartir  16.0 GB   repartiendo m y v  16.0 GB por rank\nW=2:  sin repartir  16.0 GB   repartiendo m y v  12.0 GB por rank\nW=4:  sin repartir  16.0 GB   repartiendo m y v  10.0 GB por rank\nW=8:  sin repartir  16.0 GB   repartiendo m y v   9.0 GB por rank",
+      "pie": "Ejecutado con Python 3 y NumPy. Simula los ranks con listas en un solo proceso: comprueba las dos igualdades que tu implementación real tiene que cumplir (promediar gradientes equivale al lote completo; repartir m y v no cambia el resultado) y hace la cuenta de memoria. La cuenta usa 16 bytes por parámetro en float32 e ignora activaciones."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Primer contacto con torch.distributed en CPU (gloo)",
+      "lenguaje": "python",
+      "codigo": "import os\nimport torch\nimport torch.distributed as dist\nimport torch.multiprocessing as mp\n\ndef trabajador(rank, world_size):\n    os.environ[\"MASTER_ADDR\"] = \"localhost\"\n    os.environ[\"MASTER_PORT\"] = \"29500\"\n    dist.init_process_group(\"gloo\", rank=rank, world_size=world_size)\n\n    g = torch.full((3,), float(rank))              # \"gradiente\" distinto en cada rank\n    trabajo = dist.all_reduce(g, op=dist.ReduceOp.SUM, async_op=True)\n    # ... acá podría seguir el backward de otras capas ...\n    trabajo.wait()\n    g /= world_size\n    print(f\"rank {rank}: gradiente promedio {g.tolist()}\")\n\n    p = torch.randn(2) if rank == 0 else torch.empty(2)\n    dist.broadcast(p, src=0)                       # todos terminan con los pesos del rank 0\n    print(f\"rank {rank}: pesos {p.tolist()}\")\n    dist.destroy_process_group()\n\nif __name__ == \"__main__\":\n    mp.spawn(trabajador, args=(4,), nprocs=4, join=True)",
+      "pie": "Usa `init_process_group`, `all_reduce` con `async_op=True` y `.wait()`, `broadcast` y `torch.multiprocessing.spawn` de la API de `torch.distributed`. Con cuatro procesos, el promedio de 0, 1, 2 y 3 es 1,5 en todos los ranks. Necesita PyTorch instalado; no se ejecutó acá."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Costos, límites, errores comunes y casos reales",
+      "md": "**Costos.** La página del curso lista una B200 entre US$ 4,99 y US$ 7,49 la hora según el proveedor (Together exige un mínimo de 8 GPUs). La parte distribuida necesita varias GPUs a la vez: dos B200 durante una hora de pruebas son unos US$ 10 a 15. Por eso conviene depurar toda la lógica con `gloo` en CPU y alquilar GPUs solo para medir. Lo mismo con Triton: escribí y verificá la versión por bloques en PyTorch antes de pagar horas depurando un kernel.\n\n**Límites.** Repartir el estado del optimizador ahorra la mitad de la memoria \"fija\" como mucho: pesos y gradientes siguen enteros en cada rank, y las activaciones no cambian. Para ir más lejos hay que repartir también gradientes y parámetros (las otras etapas de ZeRO, o FSDP), a cambio de más comunicación. Y FlashAttention ahorra memoria de atención y tráfico, pero no reduce las operaciones de la atención, que siguen creciendo con $N^2$.\n\n**Errores comunes:**\n\n- Medir sin `synchronize` y celebrar una aceleración que no existe.\n- En el kernel, olvidar la máscara de bordes cuando $N$ no es múltiplo del tamaño de bloque: lecturas fuera de rango que a veces no fallan y dan números raros.\n- Normalizar por $\\ell$ en cada bloque en lugar de una vez al final: correcto pero más lento (justo una de las cosas que FlashAttention-2 corrige).\n- Guardar $\\ell$ y $m$ por separado y reconstruir mal $L$; o calcular $L$ con `exp2` y recomputar con `exp`: las bases tienen que coincidir.\n- En distribuido, que un rank lance los all-reduce en otro orden o se saltee uno: el programa se queda colgado sin error.\n- Olvidar el broadcast inicial: cada rank arranca con pesos al azar distintos y nunca converge al mismo modelo.\n\n**Casos reales.** FlashAttention (2022) reportó entrenamientos 3 veces más rápidos en GPT-2 con contexto de 1K y 15 % más rápido de punta a punta en BERT-large respecto del récord de MLPerf 1.1. FlashAttention-2 (2023) llegó a 225 TFLOP/s por A100 entrenando modelos tipo GPT, un 72 % de utilización de FLOPs del modelo. Y ZeRO entrenó modelos de más de 100.000 millones de parámetros en 400 GPUs, y sin paralelismo de modelo, modelos de hasta 13.000 millones; con esa tecnología se construyó Turing-NLG, de 17.000 millones de parámetros."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Práctica propia (no es la consigna del TP): medir y verificar atención por bloques en PyTorch",
+      "md": "Un ejercicio paralelo para practicar los tres temas sin tocar tu entrega. Funciona en CPU, y si tenés acceso a una GPU (Colab, Modal), repetilo ahí.",
+      "pasos": [
+        "Escribí `atencion_ingenua(Q, K, V, causal)` en PyTorch y `atencion_por_bloques(Q, K, V, causal, Bq, Bk)` siguiendo el juguete de NumPy de esta lección, con bucles de Python sobre bloques.",
+        "Verificá con `torch.testing.assert_close` para N = 128, 200 (no múltiplo del bloque) y 512, con y sin máscara causal, y que el L de tu versión coincida con `torch.logsumexp` de los puntajes.",
+        "Con el cronómetro honesto de la lección (calentamiento de 3, 20 repeticiones, media y desvío), medí las dos funciones para N = 256, 512, 1024 y 2048 con d = 64.",
+        "Medí la memoria: en GPU con `torch.cuda.max_memory_allocated()` (reseteando con `torch.cuda.reset_peak_memory_stats()` antes de cada caso); en CPU, calculá a mano el tamaño de la matriz N × N.",
+        "Escribí una tabla con N, tiempo de cada versión y memoria máxima, y una conclusión de tres líneas.",
+        "Bonus distribuido: con `torch.multiprocessing.spawn` y backend `gloo`, entrená una regresión lineal en 2 procesos con all-reduce de gradientes y comprobá que los pesos finales coinciden con los de un solo proceso."
+      ],
+      "listo": "Está bien si: las dos versiones coinciden en todos los casos, incluido N = 200; tu tabla muestra media y desvío; la memoria de la versión ingenua crece cuatro veces cuando N se duplica; y en el bonus los pesos de los dos procesos y los del proceso único coinciden con assert_close.",
+      "solucion": "**Qué tenés que ver y por qué.**\n\n- **N = 200 con bloques de 64**: el último bloque tiene 8 filas. Si no recortás los índices (`Q[i:i+Bq]` en PyTorch ya recorta solo, pero tus acumuladores tienen que tener el tamaño real del bloque), aparece un error de forma: arreglalo usando el tamaño real `min(Bq, N - i)`.\n- **Tiempos en Python puro**: tu versión por bloques va a ser **más lenta** que la ingenua, sobre todo en CPU. Es lo esperable: los bucles de Python lanzan muchas operaciones chicas, y `Q @ K.T` de una sola vez usa una multiplicación de matrices optimizada. La ventaja de FlashAttention aparece cuando el bucle corre **dentro** de un kernel (Triton), con los bloques en SRAM. Esa es la conclusión central del ejercicio.\n- **Memoria**: la ingenua guarda N² puntajes: con N = 2048 en float32 son 16 MiB por cabeza; con 1024, 4 MiB. La versión por bloques solo guarda bloques de Bq × Bk y el vector L.\n- **Bonus**: con lotes del mismo tamaño en cada proceso, promediar gradientes da exactamente el gradiente del lote completo, y si los pesos iniciales vienen de un broadcast del rank 0, la trayectoria coincide con la de un solo proceso hasta el redondeo."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "El TP2 enseña que el rendimiento **se mide antes de optimizarse** y que casi siempre el cuello de botella es **mover datos**, no calcular. Medís con sincronización, calentamiento y desvío; el perfilador te muestra que la softmax de la atención gasta tiempo en ir y volver a la memoria; FlashAttention2 lo resuelve haciendo todo por bloques en el chip con softmax en línea y guardando solo el logsumexp; y en distribuido, ahorrás memoria no guardando en cada GPU lo que solo se usa en el paso del optimizador. En los tres casos, la prueba de que está bien es la misma: **el resultado tiene que ser igual al de la versión simple**."
+    }
+  ],
+  "resumen": [
+    "El TP2 de CS336 pide **perfilar y medir** el modelo del TP1, escribir **FlashAttention2 en Triton** y construir un **entrenamiento distribuido que ahorre memoria**.",
+    "La GPU trabaja en diferido: sin `torch.cuda.synchronize()`, calentamiento y repeticiones con desvío, cualquier cronómetro miente; Nsight Systems con rangos NVTX y las fotos de memoria muestran dónde se va el tiempo y la memoria.",
+    "FlashAttention parte la atención en bloques que entran en la SRAM y usa **softmax en línea** (máximo, suma y acumulador por fila) para no escribir nunca la matriz N × N; guarda solo el **logsumexp** y recalcula en el backward.",
+    "Datos en paralelo promedia gradientes con **all-reduce**; solaparlo con el backward mediante hooks y **cubetas** es lo que hace eficiente a DDP.",
+    "Repartir el **estado del optimizador** entre ranks (la primera idea de ZeRO) baja la memoria por GPU de 16N a (8 + 8/W)N bytes, y el resultado tiene que ser idéntico al de una sola GPU."
+  ],
+  "glosario": [
+    {
+      "es": "Sincronización CUDA",
+      "en": "CUDA synchronization",
+      "def": "Esperar a que la GPU termine todo el trabajo encolado; imprescindible antes de tomar un tiempo."
+    },
+    {
+      "es": "Rango NVTX",
+      "en": "NVTX range",
+      "def": "Marca con nombre que se pone en el código para que aparezca como región en la línea de tiempo de Nsight Systems."
+    },
+    {
+      "es": "Foto de memoria",
+      "en": "memory snapshot",
+      "def": "Registro de cada reserva y liberación de memoria de la GPU que PyTorch guarda y se visualiza en el tiempo."
+    },
+    {
+      "es": "Logsumexp",
+      "en": "log-sum-exp",
+      "def": "log de la suma de exponenciales, calculado restando el máximo; FlashAttention lo guarda por fila para el backward."
+    },
+    {
+      "es": "Softmax en línea",
+      "en": "online softmax",
+      "def": "Cálculo de la softmax por bloques llevando un máximo y una suma corrientes que se reescalan."
+    },
+    {
+      "es": "Agrupamiento de gradientes en cubetas",
+      "en": "gradient bucketing",
+      "def": "Juntar gradientes en grupos de tamaño fijo para comunicarlos con un all-reduce por grupo, solapado con el backward."
+    },
+    {
+      "es": "All-reduce",
+      "en": "all-reduce",
+      "def": "Operación colectiva que suma un tensor entre todos los procesos y deja el resultado en cada uno."
+    },
+    {
+      "es": "Reparto del estado del optimizador",
+      "en": "optimizer state sharding",
+      "def": "Cada proceso guarda el estado del optimizador solo de su parte de los parámetros y después difunde los parámetros actualizados."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Medís un forward en GPU con dos llamadas a un reloj de Python y te da 0,05 ms tanto para un modelo chico como para uno 10 veces más grande. ¿Qué pasó?",
+      "opciones": [
+        "La GPU es muy rápida",
+        "No sincronizaste: mediste el tiempo de encolar los kernels, no de ejecutarlos",
+        "Faltó usar precisión mixta",
+        "El modelo grande no se cargó"
+      ],
+      "correcta": 1,
+      "explicacion": "Las llamadas a CUDA son **asíncronas**; sin `torch.cuda.synchronize()` antes de cerrar el cronómetro medís solo el lanzamiento."
+    },
+    {
+      "pregunta": "¿Qué guarda FlashAttention en la memoria principal para poder hacer el backward?",
+      "opciones": [
+        "La matriz de probabilidades P completa",
+        "La salida O y un logsumexp L por fila",
+        "Solo Q, K y V",
+        "Los máximos m de cada bloque"
+      ],
+      "correcta": 1,
+      "explicacion": "Con **O** y **L** alcanza para recomputar P = exp(S − L) por bloques en el backward, sin guardar la matriz N × N."
+    },
+    {
+      "pregunta": "En la softmax en línea, llega un bloque con un máximo mayor al que venías llevando. ¿Qué hacés con ℓ y acc?",
+      "opciones": [
+        "Los ponés en cero",
+        "Los multiplicás por e^(m_viejo − m_nuevo) antes de sumar el bloque",
+        "Los dividís por el máximo nuevo",
+        "Nada, se corrige al final"
+      ],
+      "correcta": 1,
+      "explicacion": "El factor **e^(m − m')** reescala lo acumulado para que todo quede relativo al máximo nuevo."
+    },
+    {
+      "pregunta": "¿Por qué DDP lanza el all-reduce por cubetas durante el backward y no al final?",
+      "opciones": [
+        "Porque al final ya no hay memoria",
+        "Para solapar comunicación con cómputo: los gradientes de las últimas capas están listos antes",
+        "Porque NCCL no permite mensajes grandes",
+        "Para que cada rank use un orden distinto"
+      ],
+      "correcta": 1,
+      "explicacion": "La ventaja de DDP viene de **solapar** los all-reduce con el backward; todos los ranks deben lanzarlos en el mismo orden."
+    },
+    {
+      "pregunta": "Entrenás 1.000 millones de parámetros con AdamW en float32 en 4 GPUs, repartiendo solo el estado del optimizador. ¿Cuánta memoria fija por GPU, sin activaciones?",
+      "opciones": [
+        "16 GB",
+        "10 GB",
+        "4 GB",
+        "8 GB"
+      ],
+      "correcta": 1,
+      "explicacion": "Pesos 4 GB + gradientes 4 GB + estado (8 GB / 4) = **10 GB** por GPU."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Stanford CS336: Language Modeling from Scratch (página oficial, primavera 2026)",
+      "url": "https://cs336.stanford.edu"
+    },
+    {
+      "nombre": "README del Assignment 2 (repositorio oficial stanford-cs336/assignment2-systems)",
+      "url": "https://raw.githubusercontent.com/stanford-cs336/assignment2-systems/main/README.md"
+    },
+    {
+      "nombre": "Tri Dao: FlashAttention-2 (arXiv 2307.08691)",
+      "url": "https://arxiv.org/abs/2307.08691"
+    },
+    {
+      "nombre": "Dao y otros: FlashAttention (arXiv 2205.14135)",
+      "url": "https://arxiv.org/abs/2205.14135"
+    },
+    {
+      "nombre": "Triton: tutorial oficial de atención fusionada (Flash Attention v2)",
+      "url": "https://triton-lang.org/main/getting-started/tutorials/06-fused-attention.html"
+    },
+    {
+      "nombre": "PyTorch: Understanding GPU Memory 1 (fotos de memoria)",
+      "url": "https://pytorch.org/blog/understanding-gpu-memory-1/"
+    },
+    {
+      "nombre": "PyTorch: Distributed Data Parallel, notas de diseño",
+      "url": "https://docs.pytorch.org/docs/2.15/notes/ddp.html"
+    },
+    {
+      "nombre": "Rajbhandari y otros: ZeRO (arXiv 1910.02054)",
+      "url": "https://arxiv.org/abs/1910.02054"
+    }
+  ],
+  "verificado": "2026-12-16",
+  "videos": [
+    {
+      "titulo": "Deriving Flash Attention: The Math, the Hardware, and the Triton Implementation",
+      "url": "https://www.youtube.com/watch?v=qmdh8EDcXhM",
+      "idioma": "en",
+      "tema": "La matemática de FlashAttention y su kernel en Triton",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "Triton Flash Attention From Scratch",
+      "url": "https://www.youtube.com/watch?v=7byqF8Vsf-0",
+      "idioma": "en",
+      "tema": "Escribir FlashAttention en Triton desde cero",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "FlashAttention Explained: How Attention Got Fast",
+      "url": "https://www.youtube.com/watch?v=ttWfaVJFmA8",
+      "idioma": "en",
+      "tema": "Por qué FlashAttention es más rápida: memoria y tiling",
+      "verificado": "2026-12-16"
+    }
+  ]
+}

@@ -1,0 +1,416 @@
+{
+  "id": "C-1211",
+  "titulo": "Leyes de escalado, parte 2 (4 may)",
+  "subtitulo": "Armar una receta de escalado real: muP, tasa WSD, leyes para la tasa de aprendizaje y el lote, y lo que aprendieron MiniCPM, DeepSeek y otros laboratorios",
+  "modulo": "Stanford University · CS 336: Language Modeling from Scratch · Módulo 11",
+  "programa": "stanford-cs336",
+  "minutos": 45,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Explicar por qué la tasa de aprendizaje, el lote y la inicialización son sensibles a la escala y cómo eso afecta a una ley de escalado",
+    "Comparar las recetas de MiniCPM (muP más WSD) y DeepSeek (leyes de tasa y lote más IsoFLOP) y saber qué publica cada una",
+    "Usar la tasa WSD para abaratar un barrido tipo Chinchilla y calcular cuánto ahorra",
+    "Calcular a mano hiperparámetros y reparto de cómputo con las fórmulas publicadas por DeepSeek",
+    "Derivar las reglas de muP para la inicialización y la tasa con Adam, y reconocer cuándo dejan de valer",
+    "Describir qué hace Muon y qué cuidados pide comparar optimizadores a distintas escalas"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla el **módulo 11 de CS 336: Language Modeling from Scratch**, el curso de Stanford University (primavera 2026, docentes Tatsunori Hashimoto y Percy Liang) que enseña a construir un modelo de lenguaje desde cero. Es la segunda clase de leyes de escalado: la del lunes 4 de mayo, a cargo de Tatsunori Hashimoto. El calendario la lista simplemente como *Scaling laws*; las diapositivas oficiales (`lecture_11.pdf`, en el repositorio `stanford-cs336/lectures`) la titulan **Scaling: case study and details**, es decir, *escalado: casos de estudio y detalles*. La primera parte, la del 27 de abril, está en [Leyes de escalado, parte 1](#/leccion/C-1209): si no tenés frescas las leyes de Kaplan, la de Chinchilla y la idea de perfil IsoFLOP, empezá por ahí.\n\nEsta semana corre el **Trabajo práctico 3 (Escalado)**, que salió el 29 de abril y vence el 6 de mayo: ajustar una ley de escalado consultando una API de entrenamiento. Lo que ves acá es justo el oficio que pide ese trabajo.\n\n**Temas oficiales, en el orden de las diapositivas:**\n\n1. Motivación: buenas prácticas para escalar y ajustar hiperparámetros de modelos de lenguaje (¿funciona el enfoque de Chinchilla?, ¿se puede ahorrar cómputo al entrenar y ajustar?, ¿conviene elegir arquitecturas y parametrizaciones que escalen bien?)\n2. Escalado en la práctica: inicialización, optimizadores e hiperparámetros (tasa de aprendizaje y lote) sensibles a la escala\n3. Receta de MiniCPM: muP, tasa de aprendizaje y lote óptimos, tasa de aprendizaje WSD y análisis tipo Chinchilla (métodos 1 y 3)\n4. Receta de DeepSeek: lote y tasa de aprendizaje sin muP, tasa de aprendizaje estilo WSD, análisis IsoFLOP (método 2 de Chinchilla) y predicción de la pérdida final\n5. Otros modelos y recetas recientes: Qwen, Kimi K2, Hunyuan, Llama 3 y MiniMax-01\n6. Escalado de optimizadores: el estudio de StepFun sobre tasa de aprendizaje y lote, problemas de escala de los optimizadores y Muon\n7. Parametrización de máxima actualización (muP) en profundidad: CerebrasGPT, derivación, replicación y a qué es robusta\n8. Resumen: desafíos del escalado en la práctica y posibles soluciones\n\nLas diapositivas muestran muchos gráficos que no reproducimos. Los números que damos salen del texto de las diapositivas o de los papers originales (MiniCPM y DeepSeek LLM, que leímos), y lo aclaramos en cada caso. Las cuentas y el código son propios."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "1. Motivación: de la teoría de Chinchilla a la receta de un laboratorio",
+      "md": "En la parte 1 viste la teoría: la pérdida baja como una ley de potencias con los parámetros y los datos, y con un presupuesto de cómputo fijo hay un tamaño óptimo. Hoy la pregunta es otra: **¿cómo lo hacen de verdad los equipos que entrenan modelos?** La clase abre con tres preguntas:\n\n- **¿Funciona en serio el enfoque de Chinchilla?** Es decir, ¿ajustar curvas en modelos chicos predice bien lo que pasa en uno grande?\n- **¿Se puede ahorrar cómputo al entrenar y al ajustar las leyes?** Un barrido completo cuesta muchísimas corridas.\n- **¿Conviene elegir arquitecturas o parametrizaciones que escalen bien?** O sea, diseñar el modelo para que los hiperparámetros que encontraste en chico sigan sirviendo en grande.\n\nLa clase también recuerda que el último modelo con detalles de escalado que se había visto era de 2022 (Chinchilla). Desde entonces, los laboratorios publicaron recetas mucho más prácticas entre 2024 y 2026, y esta clase las recorre.\n\nPensalo con un ejemplo cotidiano. Una panadería de barrio que quiere pasar de 20 kilos de pan por día a 2.000 no prueba recetas con 2.000 kilos: hace pruebas con 5 kilos, anota cómo cambian el tiempo de levado y la temperatura con la cantidad, y extrapola. Si la receta \"escala bien\" (los tiempos cambian de forma predecible), el salto sale. Si no, se arruina una tanda carísima. Un modelo de lenguaje es igual, pero cada tanda grande cuesta millones de dólares."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "2. Escalado en la práctica: qué cambia cuando el modelo crece",
+      "md": "La clase marca que la **inicialización**, el **optimizador** y varios **hiperparámetros**, sobre todo la **tasa de aprendizaje** y el **tamaño de lote**, pueden ser **sensibles a la escala**: el valor óptimo para un modelo de 50 millones de parámetros no es el óptimo para uno de 50.000 millones. Eso complica el plan de \"probar en chico y extrapolar\", porque si los hiperparámetros cambian con el tamaño, cada punto de tu ley de escalado tiene que estar bien ajustado, o la curva mide la calidad de tu ajuste y no la del modelo.\n\nHay dos estrategias para resolverlo, y las dos aparecen en los casos de estudio:\n\n- **Hacer que no cambien.** Usar una parametrización (como **muP**) en la que la tasa de aprendizaje óptima se mantiene al agrandar el ancho. Es el camino de MiniCPM.\n- **Medir cómo cambian.** Aceptar que cambian, buscar el óptimo en varios tamaños chicos y ajustar una ley de potencias para el lote y la tasa de aprendizaje en función del cómputo. Es el camino de DeepSeek.\n\nEl tercer problema es el **costo de ajustar Chinchilla**: con el método de perfiles IsoFLOP necesitás entrenar muchos modelos desde cero. La clase muestra cómo las dos recetas lo abaratan con una tasa de aprendizaje especial, la **WSD**."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "3. MiniCPM: muP más una receta muy medida",
+      "md": "**MiniCPM** (2024) es una familia de modelos chicos, de 1.000 a 2.500 millones de parámetros, de un grupo de Tsinghua. Según la clase, le ganan a la mayoría de los modelos de 2.000 millones y empatan con varios de 7.000 millones. No es el estado del arte ni siquiera en 2024, pero su paper documenta el escalado con un detalle raro de ver.\n\n**Técnica 1: muP para estabilizar.** Usan muP (lo desarrollamos en el tema 7) con los valores que muestra la clase: `scale_emb = 12`, `scale_depth = 1.4`, `init_std = 0.1` y `lr = 0.01`. La estrategia: inicializar con muP, **fijar la relación de aspecto** (cuánto crece el ancho respecto de la profundidad) y agrandar el modelo entero. La clase nota que el modelo más grande de los experimentos y el modelo final difieren en unas **5 veces**: la extrapolación es corta, lo que la vuelve más confiable.\n\n**Tasa de aprendizaje óptima.** Si muP funciona, la tasa óptima debería quedarse quieta al crecer. El paper informa que se mantiene **alrededor de 0,01** para modelos de 40 a 500 millones de parámetros, diez veces de diferencia, y que un control con 2.100 millones también dio 0,01.\n\n**Lote óptimo.** Entrenan tres tamaños (9, 30 y 170 millones) con distintos lotes y cantidades de datos, y para cada combinación buscan el lote que da la menor pérdida. Después siguen el análisis de Kaplan (2020) y grafican lote óptimo contra pérdida final: sale una tendencia limpia, **el lote crece de forma polinómica a medida que baja la pérdida**. El paper da la fórmula `bs = 1,21 × 10⁹ / L^6,24` (lote en tokens, L la pérdida en C4).\n\n**El problema del costo y la solución WSD.** La clase lo dice así: para ajustar una ley tipo Chinchilla hay que entrenar desde cero, no alcanza con frenar temprano, porque con una tasa de aprendizaje coseno el programa de la tasa depende del largo total. Eso lleva el costo de ajustar la ley de **n a n²**. La salida parcial de MiniCPM es la tasa **WSD** (*warmup, stable, decay*): una subida corta, una meseta larga a tasa constante y un decaimiento final. Para el análisis de Chinchilla, **se puede reanudar desde el final de la meseta** y hacer solo el decaimiento para cada cantidad de datos. En la meseta la pérdida baja más lento, y en el decaimiento cae rápido. El decaimiento es de alrededor del **10 %** del total de tokens (el paper informa que 2,5 % se queda corto).\n\n**El análisis tipo Chinchilla.** Con WSD, buscan la relación óptima entre datos y tamaño. Usan el **método 1** (la envolvente inferior de las curvas de entrenamiento) y el **método 3** (ajuste conjunto de una fórmula L(N, D)); el principal es el 3. Encuentran relaciones datos/modelo **muy altas**: el paper dice que los datos deberían ser **192 veces** el tamaño del modelo en promedio, contra las **20 veces** de Chinchilla. Con el método 1, la clase comenta que los rendimientos decrecientes por agregar datos parecen relativamente bajos."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: coseno contra WSD, y cuánto ahorra WSD en un barrido",
+      "lenguaje": "python",
+      "codigo": "import math\n\ndef coseno(paso, total, pico=1.0, calentamiento=0.01):\n    w = int(total * calentamiento)\n    if paso < w:\n        return pico * paso / w\n    return 0.5 * pico * (1 + math.cos(math.pi * (paso - w) / (total - w)))\n\ndef wsd(paso, total, pico=1.0, calentamiento=0.01, decaimiento=0.10):\n    w, d = int(total * calentamiento), int(total * (1 - decaimiento))\n    if paso < w:\n        return pico * paso / w                       # Warmup: sube lineal\n    if paso < d:\n        return pico                                  # Stable: meseta\n    return pico * 0.5 ** ((paso - d) / (0.25 * (total - d)))  # Decay: exponencial\n\ntotal = 1000\nprint(\"paso   coseno   WSD\")\nfor p in (0, 10, 250, 500, 850, 900, 950, 999):\n    print(f\"{p:4} {coseno(p, total):8.3f} {wsd(p, total):6.3f}\")\n\n# Costo de un barrido tipo Chinchilla: 4 tamaños de modelo x 4 cantidades de datos\ndatos = [1, 2, 4, 8]                                 # en unidades de 'datos'\nmodelos = 4\ncorridas_coseno = modelos * len(datos)               # cada punto (N, D) es una corrida desde cero\ntokens_coseno = modelos * sum(datos)\n# WSD: una corrida larga por modelo y una rama de decaimiento (10 %) por cada D\ntokens_wsd = modelos * (max(datos) + sum(0.10 * d for d in datos))\nprint(f\"\\nCoseno: {corridas_coseno} corridas desde cero, {tokens_coseno} unidades de datos\")\nprint(f\"WSD: {modelos} corridas largas + {modelos * len(datos)} ramas cortas, {tokens_wsd:.0f} unidades de datos\")\nprint(f\"Ahorro: {1 - tokens_wsd / tokens_coseno:.0%}\")\n",
+      "salida": "paso   coseno   WSD\n   0    0.000  0.000\n  10    1.000  1.000\n 250    0.862  1.000\n 500    0.508  1.000\n 850    0.056  1.000\n 900    0.025  1.000\n 950    0.006  0.250\n 999    0.000  0.064\n\nCoseno: 16 corridas desde cero, 60 unidades de datos\nWSD: 4 corridas largas + 16 ramas cortas, 38 unidades de datos\nAhorro: 37%",
+      "pie": "Solo biblioteca estándar. El decaimiento exponencial imita la forma que usa MiniCPM (0,5 elevado a la fracción del decaimiento); el factor 0,25 y el calentamiento del 1 % son elecciones ilustrativas. El conteo del barrido es una cuenta propia: con coseno cada punto (N, D) es una corrida desde cero; con WSD hay una corrida larga por tamaño y una rama corta de decaimiento por cada D."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "4. DeepSeek: sin muP, midiendo cómo cambian lote y tasa",
+      "md": "**DeepSeek LLM** (2024) es otro modelo con un análisis de escalado cuidadoso, con versiones de 7.000 y 67.000 millones de parámetros, entrenadas con un conjunto de 2 billones de tokens. La estrategia es la opuesta a MiniCPM: **no usan muP** y estiman directamente el lote y la tasa óptimos.\n\n**Lote y tasa en función del cómputo.** Hacen corridas chicas con muchas combinaciones y se quedan con los modelos **\"casi óptimos\"**: los que quedan a no más de **0,25 %** de la pérdida mínima. Así no dependen de un solo punto ruidoso: hay una franja de buenos valores. Con esa franja ajustan dos leyes de potencias en función del cómputo C:\n\n- tasa de aprendizaje óptima: **η_opt = 0,3118 · C^(−0,1250)**\n- lote óptimo: **B_opt = 0,2920 · C^(0,3271)**\n\nLa clase marca con honestidad que el ajuste de la tasa \"parece un poco dudoso\": los puntos están bastante dispersos. El del lote es más limpio.\n\n**Tasa estilo WSD.** Para el análisis de Chinchilla usan una tasa escalonada: según el paper, llega al máximo después de 2.000 pasos de calentamiento, baja al 31,6 % del máximo después del 80 % de los tokens y al 10 % después del 90 %. La clase lo resume como dos escalones de decaimiento del 10 % del entrenamiento cada uno, y dice que en general rinde igual que una tasa coseno. La ventaja es la misma de WSD: podés reutilizar la parte anterior a los escalones.\n\n**Reparto modelo y datos: método 2 de Chinchilla.** Hacen un análisis IsoFLOP directo. Un detalle propio: en lugar de C ≈ 6ND usan **C = M·D**, donde M son los FLOPs por token sin contar los embeddings, que incluye el costo de la atención. Los ajustes que publican son **M_opt = 0,1715 · C^0,5243** y **D_opt = 5,8316 · C^0,4757**: un poco más de la mitad del cómputo extra va al modelo. También informan que **cuanto mejor es la calidad de los datos, más del cómputo extra conviene darle al tamaño del modelo**.\n\n**¿Predice bien?** La clase muestra que los modelos de escalado ajustados predicen en general con precisión la pérdida final de los modelos de 7.000 y 67.000 millones. Es la respuesta a la primera pregunta del día: con una receta cuidadosa, sí, el enfoque funciona."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: las fórmulas de DeepSeek y cómo se ajusta una",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\n# Fórmulas publicadas por DeepSeek LLM (2024), C en FLOPs, B en tokens, M en FLOPs por token\neta_opt = lambda C: 0.3118 * C ** -0.1250\nB_opt = lambda C: 0.2920 * C ** 0.3271\nM_opt = lambda C: 0.1715 * C ** 0.5243\nD_opt = lambda C: 5.8316 * C ** 0.4757\n\nprint(\"cómputo C | tasa de aprendizaje | lote (millones de tokens) | M (FLOPs/token) | D (tokens)\")\nfor C in (1e19, 1e21, 1e23, 1e24):\n    print(f\"{C:9.0e} | {eta_opt(C):19.2e} | {B_opt(C) / 1e6:25.2f} | {M_opt(C):15.2e} | {D_opt(C):10.2e}\")\n\n# Cómo se obtiene una fórmula así: ajuste lineal en escala log-log (datos ilustrativos)\nrng = np.random.default_rng(3)\nC_chicos = np.logspace(17, 20, 8)                    # presupuestos de los experimentos chicos\nlr_medidos = eta_opt(C_chicos) * np.exp(rng.normal(0, 0.08, 8))   # óptimos con ruido\npendiente, ordenada = np.polyfit(np.log10(C_chicos), np.log10(lr_medidos), 1)\nprint(f\"\\nAjuste: lr = {10 ** ordenada:.4f} · C^({pendiente:.4f})\")\nprint(f\"Extrapolado a 1e24: {10 ** ordenada * 1e24 ** pendiente:.2e} (fórmula publicada: {eta_opt(1e24):.2e})\")\n\n# MiniCPM: lote óptimo según la pérdida en C4, bs = 1,21e9 / L^6,24\nfor L in (3.5, 3.0, 2.5):\n    print(f\"MiniCPM, pérdida {L}: lote óptimo = {1.21e9 / L ** 6.24 / 1e6:.2f} millones de tokens\")\n",
+      "salida": "cómputo C | tasa de aprendizaje | lote (millones de tokens) | M (FLOPs/token) | D (tokens)\n    1e+19 |            1.31e-03 |                      0.48 |        1.57e+09 |   6.37e+09\n    1e+21 |            7.39e-04 |                      2.16 |        1.76e+10 |   5.69e+10\n    1e+23 |            4.16e-04 |                      9.74 |        1.96e+11 |   5.09e+11\n    1e+24 |            3.12e-04 |                     20.69 |        6.57e+11 |   1.52e+12\n\nAjuste: lr = 0.5577 · C^(-0.1395)\nExtrapolado a 1e24: 2.50e-04 (fórmula publicada: 3.12e-04)\nMiniCPM, pérdida 3.5: lote óptimo = 0.49 millones de tokens\nMiniCPM, pérdida 3.0: lote óptimo = 1.28 millones de tokens\nMiniCPM, pérdida 2.5: lote óptimo = 3.98 millones de tokens",
+      "pie": "Solo NumPy. Las cuatro fórmulas de DeepSeek y la de MiniCPM son las publicadas en sus papers; las tablas son cálculo propio. El ajuste usa datos ilustrativos: óptimos generados con la fórmula de DeepSeek más un 8 % de ruido. Fijate que una pendiente apenas distinta cambia un 20 % el valor extrapolado a 10²⁴ FLOPs."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: hiperparámetros para un presupuesto de 10²¹ FLOPs",
+      "md": "Usamos las fórmulas publicadas por DeepSeek para decidir un entrenamiento con C = 10²¹ FLOPs. Truco para hacerlo sin calculadora: C^a = 10^(21·a). Y como chequeo, M_opt · D_opt tiene que dar C, porque 0,1715 × 5,8316 ≈ 1,000 y 0,5243 + 0,4757 = 1.",
+      "pasos": [
+        "Tasa de aprendizaje: η = 0,3118 × 10^(−0,1250 × 21) = 0,3118 × 10^(−2,625). Como 10^(−0,625) ≈ 0,237, queda 0,3118 × 0,00237 ≈ 0,00074. El juguete da 7,39 × 10⁻⁴.",
+        "Lote: B = 0,2920 × 10^(0,3271 × 21) = 0,2920 × 10^(6,869). Como 10^0,869 ≈ 7,40, queda 0,2920 × 7,40 × 10⁶ ≈ 2,16 millones de tokens.",
+        "Con secuencias de 4.096 tokens, ese lote son 2,16 × 10⁶ / 4.096 ≈ 527 secuencias por paso.",
+        "Modelo: M = 0,1715 × 10^(0,5243 × 21) = 0,1715 × 10^(11,01) ≈ 0,1715 × 1,03 × 10¹¹ ≈ 1,76 × 10¹⁰ FLOPs por token.",
+        "Datos: D = 5,8316 × 10^(0,4757 × 21) = 5,8316 × 10^(9,99) ≈ 5,7 × 10¹⁰ tokens, unos 57.000 millones.",
+        "Chequeo: M × D = 1,76 × 10¹⁰ × 5,7 × 10¹⁰ ≈ 1,0 × 10²¹. Cierra.",
+        "Traducido a parámetros con la regla gruesa M ≈ 6N: N ≈ 1,76 × 10¹⁰ / 6 ≈ 2.900 millones. Datos por parámetro: 5,7 × 10¹⁰ / 2,9 × 10⁹ ≈ 20, justo la relación de Chinchilla.",
+        "Comparalo con MiniCPM, que propone 192 tokens por parámetro: las recetas no coinciden, y dependen de los datos, la arquitectura y el método de ajuste. Por eso cada laboratorio hace su propio barrido."
+      ]
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Lote óptimo según el cómputo (fórmula de DeepSeek LLM)",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "1e19",
+            "1e21",
+            "1e23",
+            "1e24"
+          ],
+          "datasets": [
+            {
+              "label": "Lote óptimo, millones de tokens",
+              "data": [
+                0.48,
+                2.16,
+                9.74,
+                20.69
+              ],
+              "yAxisID": "y"
+            },
+            {
+              "label": "Tasa de aprendizaje óptima × 1.000",
+              "data": [
+                1.31,
+                0.739,
+                0.416,
+                0.312
+              ],
+              "yAxisID": "y1"
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Cómputo de entrenamiento (FLOPs)"
+              }
+            },
+            "y": {
+              "position": "left",
+              "title": {
+                "display": true,
+                "text": "Lote (millones de tokens)"
+              }
+            },
+            "y1": {
+              "position": "right",
+              "grid": {
+                "drawOnChartArea": false
+              },
+              "title": {
+                "display": true,
+                "text": "Tasa × 1.000"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Valores calculados con las fórmulas publicadas por DeepSeek (B_opt = 0,2920 · C^0,3271 y η_opt = 0,3118 · C^−0,1250), con la salida del juguete de arriba. Al crecer el cómputo el lote sube y la tasa baja."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "5. Otros modelos y recetas recientes",
+      "md": "La clase repasa, con menos detalle, lo que publicaron otros laboratorios:\n\n- **Qwen 2.5 y Qwen 3**: ajustes de escalado para el lote y los hiperparámetros, parecido a DeepSeek, aunque la clase aclara que dan muy pocos detalles.\n- **Kimi K2**: como muchos papers recientes de modelos de mezcla de expertos (MoE), usa una **ley de escalado de esparcidad** para elegir qué fracción de expertos activar.\n- **Hunyuan** (2024): otra vez análisis IsoFLOP, pero para MoE, midiendo parámetros **activos**. La relación óptima que encuentran es **96 a 1** (tokens por parámetro activo).\n- **Llama 3** (2024): IsoFLOP con relación **39 a 1**, y además una ley que conecta el cómputo con el rendimiento en tareas, no solo con la pérdida (lo viste en la parte 1).\n- **MiniMax-01** (2025): leyes de escalado para **decidir la arquitectura** y el método 1 de Chinchilla.\n\nLa diapositiva de resumen ordena todo en recetas:\n\n- **Receta DeepSeek**: suponer que la mayoría de los hiperparámetros del transformer no cambian con la escala; hacer un análisis de escalado del lote y la tasa; hacer IsoFLOP para el tamaño, con una tasa lineal por tramos para que el análisis de Chinchilla sea barato.\n- **Receta MiniCPM**: usar muP para que el transformer y la tasa sean invariantes a la escala; usar una tasa lineal por tramos para obtener muestras para el método 3 de Chinchilla (ajuste de curvas).\n- **Recientes y con menos detalle**: Qwen (lote y tasa), Kimi K2 (escalado de MoE), Llama 3 y Hunyuan (solo IsoFLOP), MiniMax (elección de arquitectura).\n\nFijate en un dato que se repite: las relaciones de tokens por parámetro **suben**. Chinchilla decía 20, Llama 3 encuentra 39, Hunyuan 96 y MiniCPM 192. Una explicación razonable (no de la clase) es que con mejores datos y arquitecturas, y pensando en que después el modelo se usa muchísimo, conviene un modelo más chico entrenado más tiempo, que sale más barato al inferir (lo viste en [Inferencia](#/leccion/C-1210))."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Las recetas lado a lado",
+      "columnas": [
+        "Modelo",
+        "Tasa y lote",
+        "Reparto modelo y datos",
+        "Dato publicado"
+      ],
+      "filas": [
+        [
+          "MiniCPM (2024)",
+          "muP: tasa fija en 0,01; lote ajustado contra la pérdida",
+          "WSD + métodos 1 y 3 de Chinchilla",
+          "192 tokens por parámetro"
+        ],
+        [
+          "DeepSeek LLM (2024)",
+          "Sin muP: leyes de potencias de lote y tasa contra el cómputo",
+          "WSD escalonado + IsoFLOP (método 2)",
+          "M_opt ∝ C^0,5243, D_opt ∝ C^0,4757"
+        ],
+        [
+          "Qwen 2.5 y 3",
+          "Ajustes de lote e hiperparámetros",
+          "Pocos detalles publicados",
+          "Sin cifras en la clase"
+        ],
+        [
+          "Kimi K2",
+          "Muon a escala",
+          "Ley de escalado de esparcidad (MoE)",
+          "Sin cifras en la clase"
+        ],
+        [
+          "Hunyuan (2024)",
+          "Sin detalle",
+          "IsoFLOP con parámetros activos de MoE",
+          "96 tokens por parámetro activo"
+        ],
+        [
+          "Llama 3 (2024)",
+          "Sin detalle",
+          "IsoFLOP + cómputo contra rendimiento en tareas",
+          "39 tokens por parámetro"
+        ],
+        [
+          "MiniMax-01 (2025)",
+          "Sin detalle",
+          "Leyes de escalado de arquitectura + método 1",
+          "Sin cifras en la clase"
+        ]
+      ],
+      "pie": "Resumen propio de las diapositivas de la clase 11 de CS336; las cifras de MiniCPM y DeepSeek también figuran en sus papers."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Cómo se arma una receta de escalado",
+      "mermaid": "flowchart TD\n  A[\"Presupuesto final de cómputo\"] --> B{\"¿Usás muP?\"}\n  B -- sí --> C[\"Buscar la tasa en un modelo chico y mantenerla\"]\n  B -- no --> D[\"Barrer lote y tasa en varios cómputos chicos\"]\n  D --> E[\"Ajustar leyes: lote y tasa en función de C\"]\n  C --> F[\"Entrenar con WSD: meseta larga\"]\n  E --> F\n  F --> G[\"Ramas cortas de decaimiento para cada cantidad de datos\"]\n  G --> H[\"IsoFLOP o ajuste conjunto L(N, D)\"]\n  H --> I[\"Tamaño y tokens óptimos\"]\n  I --> J[\"Predecir la pérdida final y entrenar el modelo grande\"]",
+      "pie": "Esquema propio que combina las recetas de MiniCPM (rama sí) y DeepSeek (rama no) según la clase 11 de CS336."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "6. Escalado de optimizadores: StepFun, problemas de escala y Muon",
+      "md": "**El estudio de StepFun.** La clase presenta un estudio de leyes de escalado a gran escala de StepFun con una pregunta central: **¿cómo fijás la tasa de aprendizaje y el lote a medida que escalás?** (el enfoque de DeepSeek y Qwen). Primero hay que decidir qué variables y qué forma funcional usar, y hay distintas visiones: el **lote crítico** como función de la pérdida (la visión de OpenAI) o una **ley de potencias del cómputo** (la de DeepSeek). El enfoque de StepFun es puramente empírico: **barrer en grilla** el espacio, entrenando modelos para mapear los hiperparámetros, como DeepSeek. Tres observaciones:\n\n1. **La pérdida en función del lote y la tasa es convexa**: en preentrenamiento, el mínimo se identifica limpio.\n2. **Tendencias de escala**: en un escalado conjunto tipo Chinchilla, **el lote depende sobre todo de la cantidad de datos**. También encuentran una tasa óptima más alta con más datos para un tamaño fijo, pero la clase advierte que eso es probablemente más frágil si se cambia a WSD, y cita un paper de InternLM sobre leyes de escalado (Zhou y colegas, 2026).\n3. **Robustez** (con signo de pregunta en la diapositiva): las tendencias parecen generalizar a MoE y a otros conjuntos de datos.\n\n**Optimizadores y escala.** La optimización es central y engañosa, por la dependencia de la escala. La clase marca problemas concretos:\n\n- **El ajuste de hiperparámetros suele estar mal hecho** al comparar optimizadores: optimizadores distintos pueden necesitar hiperparámetros distintos, y probablemente escalan distinto. Comparar un optimizador nuevo bien ajustado contra AdamW mal ajustado no prueba nada.\n- **Dependencia fuerte de la escala**: una nota general para quien desarrolla algoritmos, *siempre revisar el escalado respecto del cómputo y de la relación de Chinchilla*, porque suelen ser factores de confusión importantes.\n- **Establecer el escalado no es trivial**: a veces un escalado que se ve bien explota en el siguiente tamaño. El ejemplo que muestra (de un blog de William Held sobre el proyecto Delphi) usa *Cautious AdamC* con la tasa escalada según la raíz cuadrada del lote, y se arregló con una parametrización, un escalado y cambios de optimizador más cuidadosos.\n\n**Muon.** Es un optimizador para parámetros **con forma de matriz**. Toma la matriz de actualización (el momento) B = U·S·Vᵀ y, con iteraciones de **Newton-Schulz**, la **ortogonaliza** de forma aproximada: la reemplaza por U·Vᵀ. Así todas las direcciones de la actualización tienen el mismo tamaño, en lugar de que unas pocas dominen. La clase muestra resultados de la *NanoGPT speedrun* (muy chica), de un estudio de escalado y de Kimi K2, y concluye que las ganancias de escalado son difíciles de medir, pero que Muon claramente funciona a escala. El juguete de abajo usa la iteración cúbica clásica de Newton-Schulz; Muon usa una versión con coeficientes ajustados para converger en menos pasos."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: ortogonalizar con Newton-Schulz, el corazón de Muon",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\ndef newton_schulz(G, pasos=12):\n    \"\"\"Aproxima U V^T (la 'parte ortogonal' de G = U S V^T) sin calcular la SVD.\"\"\"\n    X = G / np.linalg.norm(G)            # normalizar: todos los valores singulares quedan <= 1\n    for _ in range(pasos):\n        X = 1.5 * X - 0.5 * X @ X.T @ X  # iteración cúbica: empuja cada valor singular hacia 1\n    return X\n\nrng = np.random.default_rng(7)\nG = rng.normal(size=(6, 4)) @ np.diag([10, 3, 1, 0.3])   # 'momento' con direcciones muy desparejas\nprint(\"Valores singulares del gradiente:   \", np.round(np.linalg.svd(G, compute_uv=False), 3))\nO = newton_schulz(G)\nprint(\"Valores singulares tras Newton-Schulz:\", np.round(np.linalg.svd(O, compute_uv=False), 3))\nU, S, Vt = np.linalg.svd(G, full_matrices=False)\nprint(\"Distancia a U V^T exacto:\", round(float(np.linalg.norm(O - U @ Vt)), 4))\n",
+      "salida": "Valores singulares del gradiente:    [23.968  4.354  1.292  0.329]\nValores singulares tras Newton-Schulz: [1.   1.   1.   0.97]\nDistancia a U V^T exacto: 0.0304",
+      "pie": "Solo NumPy. Iteración cúbica X ← 1,5·X − 0,5·X·Xᵀ·X, que lleva los valores singulares a 1 si arrancan entre 0 y √3; por eso primero se normaliza. Los valores chicos (0,3 sobre 24) son los que más tardan en llegar."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "7. muP en profundidad: qué promete, de dónde sale y cuándo falla",
+      "md": "La **parametrización de máxima actualización** (muP) promete algo muy atractivo: **ajustar los hiperparámetros una sola vez en chico** y que sigan siendo óptimos al agrandar el ancho. La clase pregunta: ¿cómo funciona y funciona en la práctica?\n\n**CerebrasGPT.** Modelos de 100 millones a 13.000 millones de parámetros entrenados con la receta de Chinchilla. El hallazgo central que muestra la clase: **usar muP hace el escalado más estable**.\n\n**Las dos condiciones.** muP parte de dos exigencias sobre una red de ancho n:\n\n- **A1**: las activaciones al inicializar tienen que quedar en **Θ(1)** por coordenada, no crecer ni achicarse con n.\n- **A2**: después de **un paso** de gradiente, el **cambio** de las activaciones también tiene que ser **Θ(1)**.\n\nSi cada coordenada es Θ(1), la norma del vector es Θ(√n). Θ significa \"del mismo orden\": no importa la constante, importa cómo escala con n.\n\n**Derivación de A1 (inicialización).** Tomá una red lineal profunda, h_l = W_l · h_(l−1), con W_l de tamaño n_l × n_(l−1) y entradas normales de desvío σ. La norma de operador de una matriz así se concentra en σ·(√n_(l−1) + √n_l). Si elegís **σ = Θ((1/√n_(l−1)) · mín(1, √(n_l/n_(l−1))))**, por inducción la norma de h_l queda en √n_l, o sea coordenadas Θ(1). En capas ocultas cuadradas (n_l = n_(l−1)) eso es el clásico 1/√n.\n\n**Derivación de A2 (tasa de aprendizaje).** Con SGD, la actualización de una capa lineal es de rango uno: ΔW_l = −η_l · ∇h_l ℓ · h_(l−1)ᵀ. Entonces ΔW_l · h_(l−1) tiene norma ‖ΔW_l‖ · √n_(l−1), y para que sea √n_l hace falta ‖ΔW_l‖ = Θ(√(n_l/n_(l−1))). Si además pedís que el cambio de la pérdida sea Θ(1), sale que con SGD **η_l = Θ(n_l / n_(l−1))**. Con **Adam** el razonamiento cambia, porque Adam normaliza el gradiente: cada entrada del paso es del orden de η, así que ΔW·h suma n_(l−1) términos del mismo signo y crece como η·n_(l−1). Para que sea Θ(1), **η_l = Θ(1/n_(l−1))**.\n\n**Resumen (\"muP para bebés\", como lo llama la clase).** muP controla las activaciones y sus cambios a través de W y ΔW:\n\n| | muP | Parametrización estándar (SP) |\n|---|---|---|\n| Desvío de la inicialización | Θ((1/√n_(l−1)) · mín(1, √(n_l/n_(l−1)))) | 1/√n_(l−1) |\n| Tasa con Adam | 1/n_(l−1) | Θ(1), la misma para todos |\n\nLas diferencias: **la tasa cambia con el ancho cuando usás Adam**, y la inicialización difiere cuando la capa sale más angosta de lo que entra (n_l < n_(l−1)). La versión completa de muP da reglas aparte para el embedding, los parámetros de atención, las matrices del MLP y la capa lineal final antes del softmax.\n\n**¿Funciona? La replicación.** La pregunta 1 de la clase es si, al escalar el ancho, la tasa óptima queda constante. Los modelos modernos tienen muchas piezas que se apartan de la teoría: activaciones SwiGLU y ReLU al cuadrado, lotes grandes y chicos, variaciones de inicialización (como atención en cero), ganancias de RMSNorm, optimizadores exóticos (Lion), regularizadores. ¿Cuáles rompen muP? Lo que muestra la clase:\n\n- **Ganancias aprendibles de RMSNorm**: **rompen** muP. Pero se pueden sacar con poca pérdida de rendimiento.\n- **Optimizadores exóticos** basados solo en el signo del gradiente, como Lion: la pregunta es si la tasa transfiere, y es otro de los casos problemáticos que señala.\n- **Decaimiento de pesos fuerte** (0,1): **quizás el único fallo significativo** de muP.\n\n**¿Sirve?** Al menos en parte. La conclusión de la clase: muP en general parece útil, porque la parametrización estándar es bastante más inestable, y la evidencia actual sugiere que con muP la inicialización y la parametrización son más fáciles de ajustar."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: por qué con Adam la tasa tiene que bajar como 1/ancho",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\nrng = np.random.default_rng(0)\nprint(\"ancho | init 1/sqrt(n): rms(W h) | Adam lr fijo: rms(dW h) | Adam lr = 0,01·256/n: rms(dW h)\")\nfor n in (256, 1024, 4096):\n    h = rng.normal(0, 1, n)                        # activación de entrada, coordenadas Θ(1)\n    W_sp = rng.normal(0, 1 / np.sqrt(n), (n, n))   # init 1/sqrt(fan_in): en una capa oculta cuadrada SP y muP coinciden\n    g = rng.normal(0, 1, n)                        # gradiente que llega a la salida\n    # Adam normaliza cada entrada del gradiente: el paso es ~ lr · signo(g h^T)\n    paso = np.sign(np.outer(g, h))\n    dW_fijo = 0.01 * paso\n    dW_mup = (0.01 * 256 / n) * paso\n    rms = lambda v: np.sqrt(np.mean(v ** 2))\n    print(f\"{n:5} | {rms(W_sp @ h):24.2f} | \"\n          f\"{rms(dW_fijo @ h):22.2f} | {rms(dW_mup @ h):29.2f}\")\n",
+      "salida": "ancho | init 1/sqrt(n): rms(W h) | Adam lr fijo: rms(dW h) | Adam lr = 0,01·256/n: rms(dW h)\n  256 |                     1.00 |                   2.09 |                          2.09\n 1024 |                     1.00 |                   8.22 |                          2.06\n 4096 |                     1.00 |                  32.93 |                          2.06",
+      "pie": "Solo NumPy. Simulamos el paso de Adam como tasa por el signo del gradiente (rango uno). Con la inicialización 1/√n las activaciones quedan en 1 para cualquier ancho (condición A1); con tasa fija, el cambio de las activaciones crece proporcional al ancho, y con tasa 0,01·256/n queda constante (condición A2)."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "muP a mano en PyTorch: grupos de parámetros con tasa escalada (sin ejecutar acá)",
+      "lenguaje": "python",
+      "codigo": "# pip install torch  -- esquema simplificado, no la implementación completa de muP\nimport torch\nimport torch.nn as nn\n\nANCHO_BASE, TASA_BASE = 256, 0.01      # hallados con un barrido en el modelo chico\n\ndef armar(ancho, capas=4, vocab=32000):\n    emb = nn.Embedding(vocab, ancho)\n    ocultas = nn.ModuleList(nn.Linear(ancho, ancho, bias=False) for _ in range(capas))\n    salida = nn.Linear(ancho, vocab, bias=False)\n    for capa in ocultas:                       # A1: desvío 1/sqrt(fan_in)\n        nn.init.normal_(capa.weight, std=ancho ** -0.5)\n    nn.init.zeros_(salida.weight)              # opción que usan algunas implementaciones de muP\n    return emb, ocultas, salida\n\ndef optimizador(ancho, emb, ocultas, salida):\n    m = ancho / ANCHO_BASE                     # multiplicador de ancho\n    grupos = [\n        {\"params\": emb.parameters(), \"lr\": TASA_BASE},             # el embedding no se escala\n        {\"params\": ocultas.parameters(), \"lr\": TASA_BASE / m},     # A2 con Adam: tasa ~ 1/ancho\n        {\"params\": salida.parameters(), \"lr\": TASA_BASE / m},\n    ]\n    return torch.optim.AdamW(grupos, weight_decay=0.0)   # ojo: decaimiento fuerte rompe muP\n\nemb, ocultas, salida = armar(4096)\nopt = optimizador(4096, emb, ocultas, salida)\nprint([g[\"lr\"] for g in opt.param_groups])   # [0.01, 0.000625, 0.000625]",
+      "pie": "Usa solo API estándar de PyTorch (nn.Linear, nn.init, torch.optim.AdamW con grupos de parámetros). Es un esquema didáctico: muP completo tiene además multiplicadores en la salida y en la atención. Requiere instalar torch; no se ejecutó acá."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "8. Resumen de la clase: el escalado en el mundo real",
+      "md": "La clase cierra con tres desafíos y tres respuestas posibles.\n\n**Desafíos del escalado en la práctica:**\n\n1. Fijar los hiperparámetros de la **arquitectura** (ancho y demás).\n2. Fijar los hiperparámetros del **optimizador** (tasa de aprendizaje y lote).\n3. Pagar el **cómputo** que necesita el gran barrido de Chinchilla.\n\n**Algunas soluciones:**\n\n1. **Suponer estabilidad** (o usar muP para forzarla).\n2. **Buscar la tasa y el lote óptimos en escala chica**, y o bien mantenerlos fijos, o bien predecir cómo escalan.\n3. **Usar programas de tasa alternativos** (tipo WSD) para abaratar el barrido.\n\n**Errores comunes y límites:**\n\n- **Comparar sin ajustar.** Un cambio de arquitectura u optimizador que \"gana\" en un solo tamaño, con hiperparámetros sin reajustar, no dice nada sobre la escala grande.\n- **Extrapolar demasiado lejos.** MiniCPM se queda en un factor de unas 5 veces entre su experimento más grande y su modelo. Con 1.000 veces, un error chico en la pendiente se vuelve enorme (en el juguete de DeepSeek, un 20 % con apenas 4 órdenes de magnitud).\n- **Copiar la relación de otro.** 20, 39, 96 o 192 tokens por parámetro dependen de los datos y del método de ajuste: no son constantes universales.\n- **Creer que muP es mágico.** Las ganancias de RMSNorm, los optimizadores de signo y el decaimiento fuerte lo rompen. Hay que verificar la transferencia en tu propia arquitectura.\n- **Confundir el óptimo de entrenamiento con el de uso.** Las leyes dicen el reparto óptimo para **entrenar** con un presupuesto; si el modelo se va a servir millones de veces, conviene uno más chico entrenado con más datos."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Planificá el escalado de un modelo propio con un presupuesto fijo",
+      "md": "Un equipo de una universidad argentina tiene acceso a un clúster por un tiempo que equivale a **10²¹ FLOPs** para preentrenar un modelo en español rioplatense. Quieren una receta como las de la clase, sin gastar más del 15 % del presupuesto en experimentos chicos.",
+      "pasos": [
+        "Con las fórmulas de DeepSeek, calculá tasa de aprendizaje, lote, FLOPs por token y tokens para C = 10²¹ (podés usar el juguete).",
+        "Convertí M a parámetros con M ≈ 6N y calculá los tokens por parámetro. Compará con Chinchilla (20) y MiniCPM (192).",
+        "Proponé un barrido de 3 tamaños chicos de modelo con WSD: elegí una meseta de largo D_max y ramas de decaimiento del 10 % para 3 cantidades de datos. Calculá el costo con C ≈ 6ND y verificá que no pase el 15 %.",
+        "Elegí entre la estrategia muP (fijar la tasa en el chico) y la de DeepSeek (ajustar leyes de tasa y lote) y justificá en dos líneas.",
+        "Escribí qué tres cosas verificarías antes de lanzar la corrida grande."
+      ],
+      "listo": "Está bien si: la tasa te da alrededor de 7,4 × 10⁻⁴, el lote unos 2,2 millones de tokens, M unos 1,8 × 10¹⁰ FLOPs por token, D unos 5,7 × 10¹⁰ tokens y unos 20 tokens por parámetro; tu barrido cuesta menos de 1,5 × 10²⁰ FLOPs contando las ramas de decaimiento; y tu lista de verificaciones incluye extrapolación corta, transferencia de la tasa y que la ley prediga bien la pérdida de un modelo intermedio.",
+      "solucion": "**Paso 1**: η ≈ 7,39 × 10⁻⁴; B ≈ 2,16 millones de tokens; M ≈ 1,76 × 10¹⁰; D ≈ 5,69 × 10¹⁰ (salida del juguete).\n\n**Paso 2**: N ≈ 1,76 × 10¹⁰ / 6 ≈ 2,9 × 10⁹ parámetros; 5,69 × 10¹⁰ / 2,9 × 10⁹ ≈ 19,6 tokens por parámetro, casi lo de Chinchilla y lejos de MiniCPM.\n\n**Paso 3** (una solución posible): tamaños de 100, 300 y 600 millones de parámetros; meseta de 6 × 10⁹ tokens y ramas de decaimiento para 1,5; 3 y 6 × 10⁹ tokens. Tokens por tamaño: 6 × 10⁹ + 0,1 × (1,5 + 3 + 6) × 10⁹ = 7,05 × 10⁹. Costo: 6 × (0,1 + 0,3 + 0,6) × 10⁹ × 7,05 × 10⁹ ≈ 4,2 × 10¹⁹ FLOPs, un 4,2 % del presupuesto. Entra con margen para un barrido de tasa y lote en el más chico.\n\n**Paso 4**: con poco presupuesto y una arquitectura propia, muP tiene la ventaja de que el barrido de tasa se hace una sola vez en el modelo de 100 millones; a cambio, hay que sacar las ganancias de RMSNorm y no usar decaimiento fuerte. La estrategia de DeepSeek necesita barrer tasa y lote en varios cómputos, lo que se come más del presupuesto de experimentos.\n\n**Paso 5**: (a) que el modelo final no esté a más de unas 5 veces del experimento más grande, o sumar uno intermedio; (b) que la tasa óptima realmente se mantenga entre 100 y 600 millones; (c) entrenar un modelo intermedio (por ejemplo de 1.000 millones con WSD) y comprobar que la ley predice su pérdida antes de lanzar el grande."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Las leyes de escalado funcionan, pero **solo si cada punto de la curva está bien ajustado**. Las recetas modernas resuelven eso de dos formas: **hacer que los hiperparámetros no cambien** con el tamaño (muP, como MiniCPM) o **medir cómo cambian** y ajustar leyes para la tasa y el lote (como DeepSeek y StepFun). Y abaratan el barrido de Chinchilla con una tasa **WSD**, que permite reutilizar una corrida larga y ramificar decaimientos cortos. Todo lo demás (Muon, MoE, relaciones de 20 a 192 tokens por parámetro) se decide con el mismo método: experimentos chicos, ajuste honesto y una extrapolación corta."
+    }
+  ],
+  "resumen": [
+    "La **tasa de aprendizaje**, el **lote** y la **inicialización** cambian con la escala, así que cada punto de una ley de escalado tiene que estar bien ajustado.",
+    "**MiniCPM** fija la tasa con **muP** (se mantiene en 0,01), ajusta el lote contra la pérdida y encuentra 192 tokens por parámetro con WSD y los métodos 1 y 3 de Chinchilla.",
+    "**DeepSeek** no usa muP: ajusta η_opt = 0,3118 · C^−0,125 y B_opt = 0,2920 · C^0,3271 y reparte el cómputo con IsoFLOP usando C = M·D.",
+    "La tasa **WSD** (calentamiento, meseta y decaimiento de un 10 %) permite reutilizar una corrida larga y bajar el costo del barrido de n² a n corridas.",
+    "Otros laboratorios (Qwen, Kimi K2, Hunyuan, Llama 3, MiniMax) usan variantes; las relaciones de tokens por parámetro van de 20 a 192.",
+    "**muP** pide activaciones y cambios Θ(1); con Adam la tasa baja como 1/ancho. Falla con ganancias de RMSNorm y decaimiento de pesos fuerte."
+  ],
+  "glosario": [
+    {
+      "es": "Tasa de aprendizaje WSD",
+      "en": "warmup-stable-decay schedule",
+      "def": "Programa de tasa con calentamiento corto, meseta constante larga y decaimiento final, que permite ramificar varias longitudes de entrenamiento desde una corrida."
+    },
+    {
+      "es": "Tamaño de lote crítico",
+      "en": "critical batch size",
+      "def": "Lote a partir del cual agrandarlo deja de acelerar el entrenamiento en proporción; según OpenAI depende de la pérdida."
+    },
+    {
+      "es": "Parametrización estándar (SP)",
+      "en": "standard parametrization",
+      "def": "Inicialización con desvío 1/√fan_in y una misma tasa de aprendizaje para todas las capas, sin escalar con el ancho."
+    },
+    {
+      "es": "Muon",
+      "en": "Muon optimizer",
+      "def": "Optimizador para parámetros matriciales que ortogonaliza la actualización con iteraciones de Newton-Schulz."
+    },
+    {
+      "es": "Iteración de Newton-Schulz",
+      "en": "Newton-Schulz iteration",
+      "def": "Método iterativo que aproxima la parte ortogonal U·Vᵀ de una matriz sin calcular su descomposición en valores singulares."
+    },
+    {
+      "es": "Decaimiento de pesos",
+      "en": "weight decay",
+      "def": "Regularización que encoge los pesos en cada paso; en valores fuertes rompe la transferencia de muP."
+    },
+    {
+      "es": "Tokens por parámetro",
+      "en": "tokens per parameter",
+      "def": "Cociente entre los tokens de entrenamiento y los parámetros del modelo; Chinchilla propone unos 20."
+    },
+    {
+      "es": "muP",
+      "en": "maximal update parametrization",
+      "def": "Parametrización que escala inicialización y tasas con el ancho para que los hiperparámetros óptimos se mantengan."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "¿Por qué la tasa coseno encarece ajustar una ley tipo Chinchilla y cómo lo resuelve WSD?",
+      "opciones": [
+        "Porque el coseno es inestable; WSD usa una tasa más baja",
+        "Porque con coseno el programa depende del largo total y cada cantidad de datos exige una corrida desde cero; con WSD se ramifica el decaimiento desde la meseta",
+        "Porque el coseno necesita más memoria",
+        "No lo encarece: son equivalentes"
+      ],
+      "correcta": 1,
+      "explicacion": "Con coseno no podés frenar temprano: cada D es una corrida nueva (costo n²). WSD permite **reanudar desde el final de la meseta** y hacer solo el decaimiento de cada D."
+    },
+    {
+      "pregunta": "Con la fórmula de DeepSeek B_opt = 0,2920 · C^0,3271, si el cómputo se multiplica por 100, ¿por cuánto se multiplica el lote óptimo?",
+      "opciones": [
+        "Por 100",
+        "Por unas 4,5",
+        "Por unas 32",
+        "No cambia"
+      ],
+      "correcta": 1,
+      "explicacion": "100^0,3271 = 10^0,654 ≈ **4,5**. En el juguete: de 2,16 millones (10²¹) a 9,74 millones (10²³)."
+    },
+    {
+      "pregunta": "Según la derivación de muP, si usás Adam y duplicás el ancho de las capas ocultas, ¿qué hacés con su tasa de aprendizaje?",
+      "opciones": [
+        "La duplicás",
+        "La dejás igual",
+        "La dividís por dos",
+        "La dividís por cuatro"
+      ],
+      "correcta": 2,
+      "explicacion": "Con Adam, η_l = Θ(1/n_(l−1)): el cambio de activaciones crece como η·n, así que para mantenerlo **la tasa baja a la mitad**."
+    },
+    {
+      "pregunta": "¿Cuál de estos elementos señala la clase como probablemente el único fallo significativo de muP?",
+      "opciones": [
+        "Las activaciones SwiGLU",
+        "Los lotes grandes",
+        "El decaimiento de pesos fuerte (0,1)",
+        "La atención inicializada en cero"
+      ],
+      "correcta": 2,
+      "explicacion": "La replicación muestra que el **decaimiento de pesos fuerte** es quizás el único fallo significativo; las ganancias de RMSNorm también lo rompen, pero se pueden quitar."
+    },
+    {
+      "pregunta": "¿Qué hace Muon con la matriz de actualización B = U·S·Vᵀ?",
+      "opciones": [
+        "La reemplaza aproximadamente por U·Vᵀ con iteraciones de Newton-Schulz",
+        "La divide por la raíz de su segundo momento como Adam",
+        "Le aplica el signo entrada por entrada",
+        "La comprime a rango uno"
+      ],
+      "correcta": 0,
+      "explicacion": "Muon **ortogonaliza** la actualización: todos los valores singulares quedan cerca de 1, y ninguna dirección domina."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Stanford CS336: Language Modeling from Scratch (calendario oficial, primavera 2026)",
+      "url": "https://cs336.stanford.edu"
+    },
+    {
+      "nombre": "CS336, clase 11 (Scaling: case study and details): diapositivas lecture_11.pdf",
+      "url": "https://github.com/stanford-cs336/lectures/blob/main/lecture_11.pdf"
+    },
+    {
+      "nombre": "Hu y otros: MiniCPM, Unveiling the Potential of Small Language Models with Scalable Training Strategies",
+      "url": "https://arxiv.org/html/2404.06395v1"
+    },
+    {
+      "nombre": "DeepSeek-AI: DeepSeek LLM, Scaling Open-Source Language Models with Longtermism",
+      "url": "https://arxiv.org/html/2401.02954v1"
+    },
+    {
+      "nombre": "Repositorio oficial de clases de CS336 (stanford-cs336/lectures)",
+      "url": "https://github.com/stanford-cs336/lectures"
+    }
+  ],
+  "verificado": "2026-12-16",
+  "videos": [
+    {
+      "titulo": "Scaling Laws in Practice: How DeepSeek Predicted a 67B Model Before Training (Stanford CS336 Lec 11)",
+      "url": "https://www.youtube.com/watch?v=BwJZXBR4k6I",
+      "idioma": "en",
+      "tema": "La receta de escalado de DeepSeek según la clase 11 de CS336",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "Predictable Scale: Part I -- Optimal Hyperparameter Scaling Law in Large Language Model Pretraining",
+      "url": "https://www.youtube.com/watch?v=biQwm05-FDM",
+      "idioma": "en",
+      "tema": "Leyes de escalado de tasa de aprendizaje y lote",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "Scaling Hyperparameters across Width, Depth, and Batch",
+      "url": "https://www.youtube.com/watch?v=yqWBZuErKvE",
+      "idioma": "en",
+      "tema": "Transferir hiperparámetros al escalar ancho, profundidad y lote",
+      "verificado": "2026-12-16"
+    }
+  ]
+}

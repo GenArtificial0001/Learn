@@ -1,0 +1,472 @@
+{
+  "id": "C-1223",
+  "titulo": "Trabajo práctico 4: Datos",
+  "subtitulo": "Vas a poder diseñar y evaluar una tubería que convierte volcados de Common Crawl en datos de preentrenamiento, con filtros y deduplicación",
+  "modulo": "Stanford University · CS 336: Language Modeling from Scratch · Módulo 23",
+  "programa": "stanford-cs336",
+  "minutos": 41,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Describir los formatos WARC, WAT y WET de Common Crawl y los problemas de extraer texto y detectar la codificación",
+    "Explicar cómo se calibran los filtros de idioma, información personal, contenido dañino y calidad, y qué errores introducen",
+    "Aplicar a mano las reglas de calidad de Gopher y razonar sobre un clasificador de calidad entrenado con referencias de Wikipedia",
+    "Explicar la deduplicación exacta por líneas y la difusa con MinHash y LSH, y elegir bandas según un umbral de similitud",
+    "Planificar el procesamiento en paralelo, la tokenización y el entrenamiento que miden el efecto de los datos"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla el **módulo 23 del curso CS 336: Language Modeling from Scratch de Stanford University**: el **Trabajo práctico 4 (Datos)**. Es un trabajo práctico, así que acá explicamos **qué pide cada parte, con qué herramientas y qué conceptos tenés que dominar** para hacerlo, sin resolver las consignas: no vas a encontrar las funciones que pasan los tests ni el filtro ganador. Los ejemplos que corren usan datos y casos propios (por ejemplo, un CUIT argentino en lugar de los correos y teléfonos que pide el trabajo).\n\nEl tema oficial del módulo es uno solo:\n\n1. Convertir volcados crudos de Common Crawl en datos de preentrenamiento, con filtrado y deduplicación\n\nLa página del curso lo describe con dos frases: *convertir volcados crudos de Common Crawl en datos de preentrenamiento utilizables* y *hacer filtrado y deduplicación para mejorar el rendimiento del modelo*. Seguimos el orden del enunciado: mirar los datos, extraer texto de HTML, identificar idioma, enmascarar datos personales, detectar contenido dañino, reglas de calidad, clasificador de calidad, deduplicación exacta y difusa, y finalmente armar un conjunto de datos, tokenizarlo y entrenar un modelo con él.\n\nLas clases de datos del mismo curso dan el marco teórico (lecciones C-1213 y C-1214); acá lo bajamos a la práctica."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "El trabajo: qué implementás, qué corrés y qué entregás",
+      "md": "El enunciado (versión de primavera 2026) lo resume en tres cosas para implementar y una para correr:\n\n- **Implementar**: convertir el HTML de Common Crawl a texto; filtrar el texto con varios métodos (idioma, contenido dañino, información personal, calidad); deduplicar.\n- **Correr**: entrenar modelos de lenguaje con distintos conjuntos de datos para ver el efecto de cada decisión.\n\nEl repositorio trae tres carpetas: `cs336_basics/` con el modelo del trabajo 1 ya optimizado y un script de entrenamiento distribuido; `cs336_data/`, donde va tu código; y `tests/`, con pruebas que llaman a funciones adaptadoras de `tests/adapters.py`. Tu implementación tiene que pasar la suite original. Se entrega `writeup.pdf` con las respuestas escritas y `code.zip`.\n\nLos problemas y su puntaje: mirar Common Crawl (4), de HTML a texto (3), identificación de idioma (6), información personal (3), contenido dañino (6), reglas de calidad de Gopher (3), clasificador de calidad (15), deduplicación exacta por líneas (3), MinHash con LSH (8), filtrar datos para el modelo (6), inspeccionar lo filtrado (4), tokenizar (2) y entrenar (8). Suman 71 puntos, y fijate dónde está el peso: **el clasificador de calidad vale más que cualquier otra parte**.\n\nEl objetivo final es concreto y medible: con tus filtros, construir datos tales que un modelo con forma de GPT-2 small entrenado con ellos tenga la **menor perplejidad posible en el subconjunto C4 100 domains del benchmark Paloma**. No podés tocar el modelo ni el entrenamiento: lo único que compite son los datos. Podés usar los datos de validación de Paloma para construir filtros o clasificadores, pero **está prohibido copiarlos** a tus datos de entrenamiento.\n\nEn el calendario de 2026 se publica el miércoles 6 de mayo y vence el miércoles 20 de mayo. Igual que en el resto del curso, se permite usar IA para dudas conceptuales y documentación, pero no para implementar ninguna parte."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "La tubería del trabajo, de WARC a modelo entrenado",
+      "mermaid": "flowchart TD\n  A[\"WARC: HTML crudo de Common Crawl\"] --> B[\"Extraer texto y detectar codificación\"]\n  B --> C{\"¿Idioma objetivo con confianza suficiente?\"}\n  C -- no --> X[\"Descartar\"]\n  C -- sí --> D[\"Enmascarar correos, teléfonos e IP\"]\n  D --> E{\"¿Contenido NSFW o tóxico?\"}\n  E -- sí --> X\n  E -- no --> F{\"¿Pasa las reglas de Gopher?\"}\n  F -- no --> X\n  F -- sí --> G{\"¿Clasificador de calidad lo aprueba?\"}\n  G -- no --> X\n  G -- sí --> H[\"Deduplicación exacta por líneas\"]\n  H --> I[\"Deduplicación difusa con MinHash y LSH\"]\n  I --> J[\"Tokenizar con GPT-2 y agregar fin de documento\"]\n  J --> K[\"Entrenar y medir perplejidad en Paloma C4 100\"]",
+      "pie": "Orden de las secciones del enunciado del trabajo 4. En la sección final el orden y la combinación de filtros los decidís vos."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Mirar los datos: Common Crawl y los formatos WARC, WAT y WET",
+      "md": "**Common Crawl** es una organización sin fines de lucro que rastrea la web y publica los resultados gratis desde 2007. Su sitio habla hoy de más de 300.000 millones de páginas y de 3.000 a 5.000 millones de páginas nuevas por mes (el enunciado cita otra cifra de la misma página en otro momento: \"más de 250.000 millones de páginas en 17 años\"; el número crece con cada rastreo). Casi nadie que entrena modelos arma su propio rastreador: parten de estos volcados.\n\nCada rastreo se publica en tres formatos:\n\n- **WARC** (*Web ARChive*): lo crudo. Cada registro tiene la URL, metadatos de la descarga (fecha, IP del servidor, encabezados HTTP) y el contenido tal cual llegó, casi siempre HTML.\n- **WAT** (*Web Archive Transformation*): metadatos derivados en JSON, como los enlaces de cada página y su título.\n- **WET** (*Web Extracted Text*): el texto plano que Common Crawl ya extrajo del HTML.\n\nEl primer problema no pide código: pide **mirar**. Abrir el WARC, ver la primera página, comparar con su WET, anotar 25 documentos (idioma, dominio, tipo de página) y contar cuántos hacen falta para encontrar uno que considerarías de buena calidad. Parece un trámite, pero es la parte que más enseña: vas a ver menús, avisos de cookies, listados de productos, páginas en decenas de idiomas, spam y contenido que preferirías no leer (el enunciado lo advierte y te autoriza a saltearlo). Esa intuición es la que después convierte en umbrales y reglas.\n\nUna pregunta del problema merece atención: **qué es un buen ejemplo depende de para qué**. El listado de precios de un almacén es basura para un modelo de conversación general, pero puede ser oro para un modelo que tiene que entender catálogos de comercios argentinos."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Explorar un WARC y un WET desde la terminal",
+      "lenguaje": "bash",
+      "codigo": "# Mirar un WARC y su WET (copias del curso en /shared-data/CC/)\nzcat /shared-data/CC/example.warc.gz | less            # HTML crudo con encabezados HTTP\nzcat /shared-data/CC/example.warc.wet.gz | less        # texto ya extraído por Common Crawl\n\n# Contar registros y ver de qué sitios vienen (ideas para explorar, no para entregar)\nzcat /shared-data/CC/example.warc.wet.gz | grep -c '^WARC-Type: conversion'\nzcat /shared-data/CC/example.warc.wet.gz | grep '^WARC-Target-URI' | head -25",
+      "pie": "Las dos primeras líneas son las del enunciado. Las otras dos son ideas de exploración: cuentan registros de texto (en WET, el tipo de registro es conversion) y muestran las URL. No se ejecutó acá porque los archivos están en el servidor del curso."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "De HTML a texto: codificación y contenido principal",
+      "md": "El texto de una página no está escrito en ningún lado como tal: está mezclado con etiquetas, menús, pies de página, scripts y estilos. Un extractor busca contenido visible (párrafos, títulos), pero lo visible incluye también *Ingresar | Registrarse | Ofertas*, las categorías del menú y el aviso de derechos reservados. En una página de preguntas y respuestas, lo valioso es la pregunta y las respuestas; el resto se repite idéntico en millones de páginas.\n\nHay un problema todavía más básico: **la codificación**. El HTML llega como bytes, y para tener texto hay que saber cómo interpretarlos. El enunciado cita que alrededor del 98 % de la web usa UTF-8, pero en un volcado de miles de millones de páginas el resto son muchas: un sitio viejo en Windows-1252 o Latin-1 rompe la decodificación UTF-8 justo en la ñ y en las tildes. Un extractor robusto prueba UTF-8 y, si falla, **detecta** la codificación en vez de rendirse o de reemplazar caracteres a ciegas.\n\nEl trabajo pide usar **Resiliparse**, una colección de herramientas para procesar archivos web que incluye extracción de contenido principal y detección de codificación, y sugiere **FastWARC** (paquete `fastwarc`) para recorrer los registros. También te pide comparar tu extracción con el WET oficial y decidir cuál es mejor. El juguete de abajo no usa esas bibliotecas: con la biblioteca estándar muestra las dos ideas (codificación con alternativa y descarte de partes que no son contenido) sobre una página inventada de un almacén."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: decodificar bytes y quedarse con el contenido",
+      "lenguaje": "python",
+      "codigo": "# De bytes de HTML a texto: detectar codificación y descartar lo que no es contenido\nfrom html.parser import HTMLParser\n\nclass Extractor(HTMLParser):\n    IGNORAR = {\"script\", \"style\", \"nav\", \"footer\", \"header\"}\n    def __init__(self):\n        super().__init__()\n        self.pila, self.partes = [], []\n    def handle_starttag(self, tag, attrs):\n        self.pila.append(tag)\n    def handle_endtag(self, tag):\n        while self.pila and self.pila.pop() != tag:\n            pass\n    def handle_data(self, data):\n        if not any(t in self.IGNORAR for t in self.pila) and data.strip():\n            self.partes.append(data.strip())\n\ndef decodificar(crudo: bytes) -> tuple[str, str]:\n    for cod in (\"utf-8\", \"cp1252\"):          # primero UTF-8; si falla, una alternativa\n        try:\n            return crudo.decode(cod), cod\n        except UnicodeDecodeError:\n            pass\n    return crudo.decode(\"utf-8\", errors=\"replace\"), \"utf-8 con reemplazos\"\n\nhtml = \"\"\"<html><head><style>p{color:red}</style></head><body>\n<header>Inicio | Ofertas | Ingresar</header>\n<nav>Categorías: Yerba, Galletitas, Lácteos</nav>\n<p>La yerba subió en el año. Señalamos los precios de diciembre.</p>\n<script>track('visita')</script>\n<footer>© 2026 Almacén Don Tito - Todos los derechos reservados</footer>\n</body></html>\"\"\"\n\nfor crudo in (html.encode(\"utf-8\"), html.encode(\"cp1252\")):\n    texto, cod = decodificar(crudo)\n    ex = Extractor(); ex.feed(texto)\n    print(f\"[{cod}] {' / '.join(ex.partes)}\")\n\nprint(\"Sin filtrar etiquetas:\", len(html.split()), \"palabras; contenido:\", len(\" \".join(ex.partes).split()))\n",
+      "salida": "[utf-8] La yerba subió en el año. Señalamos los precios de diciembre.\n[cp1252] La yerba subió en el año. Señalamos los precios de diciembre.\nSin filtrar etiquetas: 33 palabras; contenido: 11",
+      "pie": "Solo biblioteca estándar (html.parser). No es la función del trabajo, que pide Resiliparse: muestra la idea con una página inventada. La segunda línea parte de los mismos bytes codificados en cp1252, donde la ñ no es UTF-8 válido."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Identificación de idioma",
+      "md": "La web está escrita en miles de idiomas, y entrenar un modelo multilingüe que los aproveche bien es caro. Por eso muchos conjuntos derivados de Common Crawl se quedan con un idioma o pocos. Para decidir, se usa un clasificador de idioma: el trabajo usa el modelo preentrenado de **fastText** `lid.176.bin`, que reconoce 176 idiomas (pesa 126 MB; hay una versión comprimida de 917 kB, un poco menos precisa).\n\nEl clasificador devuelve una etiqueta y una **confianza** entre 0 y 1. El filtro es un umbral: te quedás con los documentos cuya confianza para el idioma objetivo supera cierto valor. Ahí aparece el dilema de siempre entre **precisión** (lo que dejás pasar, ¿es realmente del idioma?) y **recall** (de lo que es del idioma, ¿cuánto dejás pasar?). En la sección final del trabajo, los archivos de partida ya vienen filtrados por inglés con una confianza mínima del 70 %.\n\nLo que puede salir mal, y que el enunciado te pide pensar:\n\n- **Textos cortos o mezclados.** Una página con una frase en castellano y un menú en inglés, o un foro donde se escribe en *spanglish*, confunden al clasificador.\n- **Variedades y lenguas cercanas.** Castellano y portugués, o el castellano rioplatense con voseo y lunfardo, pueden recibir confianzas más bajas que el castellano \"de manual\". Un umbral alto termina descartando justo las variedades menos representadas.\n- **Código y tablas.** Un fragmento de código o una tabla de números no tiene un idioma claro.\n\nLa consecuencia aguas abajo es silenciosa: el modelo final rinde peor en los grupos que el filtro castigó, y nadie lo nota si no mide por grupo. En un producto real, la mitigación es revisar a mano muestras por idioma y por variedad, y medir el rendimiento por separado."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Información personal: enmascarar sin romper el texto",
+      "md": "La web está llena de datos que permiten identificar o contactar a una persona: correos, teléfonos, direcciones IP. Un modelo que los memoriza puede repetirlos. La práctica común es **enmascararlos**: reemplazarlos por una marca fija. El trabajo pide tres funciones que reemplazan correos por `|||EMAIL_ADDRESS|||`, teléfonos (al menos los formatos comunes de Estados Unidos) por `|||PHONE_NUMBER|||` y direcciones IPv4 por `|||IP_ADDRESS|||`, devolviendo el texto nuevo y cuántos reemplazos hizo.\n\nLa herramienta son las **expresiones regulares**, y el problema real es el equilibrio entre dos errores:\n\n- **Falsos negativos**: datos que no detectás porque están escritos de otra forma (\"juan arroba gmail punto com\", un teléfono con espacios raros).\n- **Falsos positivos**: cosas que parecen datos y no lo son. Un número de versión `1.2.3.4` tiene forma de IP; un número de pedido puede tener forma de teléfono.\n\nLa forma de bajar los falsos positivos es **usar la estructura del dato**, no solo su forma. El juguete lo muestra con un dato que no está en el trabajo: el **CUIT/CUIL** argentino, que tiene un prefijo de tipo y un **dígito verificador** calculado con pesos fijos. Solo con la expresión regular, un número de pedido con forma de CUIT se enmascara por error; con el dígito verificador, no. Ojo: el dígito verificador descarta la mayoría de los números al azar, no todos (más o menos uno de cada once pasaría igual).\n\nY un efecto aguas abajo que el enunciado te pide anticipar: si millones de documentos tienen `|||EMAIL_ADDRESS|||` donde había un correo, **el modelo aprende a escribir esa marca**. Un asistente que contesta \"escribinos a |||EMAIL_ADDRESS|||\" es un síntoma de este filtro aplicado sin pensar. Hay mitigaciones posibles: reemplazar por datos falsos con formato realista, o eliminar la marca antes de tokenizar."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: enmascarar CUIT con y sin dígito verificador",
+      "lenguaje": "python",
+      "codigo": "# Enmascarar un dato personal argentino (CUIT/CUIL) y medir falsos positivos\nimport re\n\nPESOS = [5, 4, 3, 2, 7, 6, 5, 4, 3, 2]\nPATRON = re.compile(r\"\\b(\\d{2})[-. ]?(\\d{8})[-. ]?(\\d)\\b\")\n\ndef digito_ok(once: str) -> bool:\n    s = sum(int(d) * p for d, p in zip(once[:10], PESOS))\n    v = 11 - s % 11\n    v = 0 if v == 11 else v\n    return v != 10 and v == int(once[10])\n\ndef enmascarar(texto: str, validar: bool):\n    n = 0\n    def reemplazo(m):\n        nonlocal n\n        once = \"\".join(m.groups())\n        if m.group(1) not in {\"20\", \"23\", \"24\", \"27\", \"30\", \"33\", \"34\"}:\n            return m.group(0)                      # no empieza como un CUIT\n        if validar and not digito_ok(once):\n            return m.group(0)                      # dígito verificador no cierra\n        n += 1\n        return \"|||CUIT|||\"\n    return PATRON.sub(reemplazo, texto), n\n\ntextos = [\n    \"Facturar a CUIT 20-12345678-6, condición responsable inscripto.\",\n    \"Mi CUIL es 27 23456789 1 por si lo necesitás.\",\n    \"Pedido 30-99887766-1 despachado desde el depósito.\",   # número de pedido, no CUIT\n    \"Código de barras 2077123456781 en la góndola 4.\",\n]\nfor validar in (False, True):\n    total = 0\n    print(\"Con dígito verificador:\" if validar else \"Solo con la expresión regular:\")\n    for t in textos:\n        nuevo, n = enmascarar(t, validar)\n        total += n\n        print(\"  \", nuevo)\n    print(\"   enmascarados:\", total)\n",
+      "salida": "Solo con la expresión regular:\n   Facturar a CUIT |||CUIT|||, condición responsable inscripto.\n   Mi CUIL es |||CUIT||| por si lo necesitás.\n   Pedido |||CUIT||| despachado desde el depósito.\n   Código de barras 2077123456781 en la góndola 4.\n   enmascarados: 3\nCon dígito verificador:\n   Facturar a CUIT |||CUIT|||, condición responsable inscripto.\n   Mi CUIL es |||CUIT||| por si lo necesitás.\n   Pedido 30-99887766-1 despachado desde el depósito.\n   Código de barras 2077123456781 en la góndola 4.\n   enmascarados: 2",
+      "pie": "Solo biblioteca estándar. Números de CUIT inventados para el ejemplo. Es un caso distinto de los del trabajo (correo, teléfono, IP) para mostrar la técnica sin resolver la consigna."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Contenido dañino: NSFW y lenguaje tóxico",
+      "md": "Aun después de filtrar idioma, queda mucho texto que no querés que el modelo repita. El enunciado separa dos categorías amplias: **NSFW** (pornografía, insultos y otro contenido perturbador) y **lenguaje tóxico** (\"grosero, irrespetuoso o irrazonable, del tipo que hace que alguien abandone una discusión\"). Para detectarlos usa dos clasificadores fastText publicados por el proyecto **Dolma**, entrenados con los comentarios de Wikipedia etiquetados del conjunto Jigsaw Toxic Comments.\n\nCada clasificador devuelve una etiqueta y una confianza, y otra vez la decisión es el umbral. El trabajo te pide correrlos sobre texto real, comparar 20 ejemplos con tu propio juicio, estimar qué fracción del corpus es dañina y proponer umbrales.\n\nLo que conviene tener en la cabeza:\n\n- **El dominio de entrenamiento importa.** Un clasificador entrenado con comentarios de Wikipedia en inglés puede fallar con jerga, otros dialectos o textos largos que no se parecen a un comentario.\n- **Los sesgos se heredan.** Los clasificadores de toxicidad tienden a marcar como tóxicos textos que mencionan identidades (religión, orientación, origen) aunque el texto no sea agresivo. Filtrar con ellos puede borrar del corpus justamente a las comunidades que hablan de sí mismas, y el modelo resultante sabe menos sobre ellas.\n- **Borrar no es lo único.** Un umbral muy agresivo saca también textos médicos, educación sexual o noticias sobre violencia. Para algunos usos conviene marcar en vez de borrar.\n\nLos tests del repositorio para esta parte son, en palabras del enunciado, solo un control de cordura: pasar los tests no prueba que el clasificador sea preciso."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Reglas de calidad de Gopher",
+      "md": "Sacado lo que no está en el idioma y lo dañino, todavía queda mucho texto de baja calidad: páginas con muro de pago, páginas de enlaces rotos, formularios de ingreso o contacto, páginas cuyo contenido eran fotos o videos y se perdió al extraer el texto. El paper de **Gopher** (Rae y colegas, DeepMind, 2021, el modelo de 280.000 millones de parámetros) describe un conjunto de reglas simples que atrapan muchos de esos casos.\n\nEl trabajo pide implementar un subconjunto. Un documento se descarta si:\n\n- tiene **menos de 50 o más de 100.000 palabras**;\n- la **longitud media de palabra** está fuera del rango de **3 a 10 caracteres**;\n- más del **30 % de sus líneas terminan en puntos suspensivos** (\"...\");\n- menos del **80 % de las palabras tienen al menos un carácter alfabético**.\n\n¿Por qué cada una? Muy pocas palabras suele ser una página vacía o un menú; demasiadas, un volcado de datos. Una longitud media muy baja delata listas de símbolos o tablas; muy alta, cadenas codificadas o URLs pegadas. Muchas líneas con \"...\" son listados de titulares truncados o resultados de buscador. Y si menos del 80 % de las \"palabras\" tienen letras, el documento es mayormente números, precios o código.\n\nSon reglas **sintácticas**: no entienden el contenido, y eso es su virtud (son baratas, transparentes y fáciles de auditar) y su límite (una página de spam bien redactada pasa todas). El enunciado sugiere `nltk.word_tokenize` para separar palabras, aunque no lo exige; cómo tokenices cambia los conteos, así que vale la pena revisar casos en el límite."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: reglas de Gopher y cuentas de tokens",
+      "md": "Primero aplicamos las cuatro reglas a tres documentos descritos por sus conteos (inventados para el ejemplo), sin código. Después, dos cuentas de la última parte del trabajo que conviene verificar en papel.",
+      "pasos": [
+        "Documento 1: un aviso de \"Página no encontrada\" con 40 palabras. Falla la primera regla (menos de 50 palabras). Se descarta sin mirar nada más.",
+        "Documento 2: un listado de titulares con 120 palabras, 380 letras en total y 12 líneas, de las cuales 5 terminan en \"...\". Longitud media: 380 / 120 = 3,17, dentro de 3 a 10. Líneas con puntos suspensivos: 5 / 12 = 41,7 %, más del 30 %. Se descarta por la tercera regla.",
+        "Documento 3: una lista de precios con 200 palabras, de las cuales 150 tienen alguna letra (el resto son montos como \"$1.250\" o \"x2\"). Proporción: 150 / 200 = 75 %, menos del 80 %. Se descarta por la cuarta regla, aunque pase las otras tres.",
+        "Tokens de la corrida final: 8 GPU × 128 secuencias por GPU × 512 tokens × 16.384 pasos = 8.589.934.592 tokens, es decir 2³³ ≈ 8,6 mil millones, como dice el enunciado.",
+        "Por qué uint16: el tokenizador de GPT-2 tiene 50.257 tokens, menos que 2¹⁶ = 65.536, así que cada identificador entra en 2 bytes. Un conjunto filtrado de 3.000 millones de tokens (número ilustrativo) ocupa 3 × 10⁹ × 2 = 6 GB, y el entrenamiento, que muestrea 8,6 mil millones de tokens, lo recorrería unas 8,6 / 3 ≈ 2,9 veces."
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Clasificador de calidad: aprender qué es un buen texto",
+      "md": "Las reglas de Gopher atrapan lo obviamente malo. Para ir más allá, el trabajo te pide entrenar un **clasificador de calidad**, el problema que más puntos vale. La idea viene de la recuperación de información: las páginas buenas tienden a enlazar a páginas buenas (es la intuición de PageRank). OpenAI la usó para armar WebText, el conjunto de GPT-2, quedándose con páginas enlazadas desde comentarios de Reddit con un mínimo de *karma*. Otra fuente de enlaces confiables es Wikipedia: las referencias externas de sus artículos suelen apuntar a sitios serios.\n\nEl problema de usar solo esas fuentes es el tamaño: el enunciado compara OpenWebText (40 GB) con The Pile, más de 20 veces más grande. La salida es **aprender de ellas**:\n\n1. **Positivos**: páginas enlazadas desde Wikipedia. El curso deja un archivo con las URL externas de la Wikipedia en inglés de mayo de 2026, y pide que **submuestrees** y descargues su contenido (con `wget` en formato WARC).\n2. **Negativos**: páginas al azar de Common Crawl.\n3. Entrenás un clasificador fastText que separa unos de otros y devuelve una **puntuación de calidad**.\n4. Usás esa puntuación con un umbral sobre todo el rastreo.\n\nLas decisiones que definen el resultado son tuyas: cuántos positivos, cómo limpiarlos (el enunciado recuerda que las páginas enlazadas también pueden traer basura, y sugiere aplicarles tus filtros anteriores), qué negativos, qué umbral. Un riesgo conocido es que el clasificador aprenda **el estilo de los positivos** más que su calidad: si todos tus positivos son artículos periodísticos en inglés formal, vas a descartar recetas, foros técnicos o manuales perfectamente útiles.\n\nY un recurso permitido que conviene pensar con cuidado: como el objetivo final es la perplejidad en Paloma C4 100 domains, el enunciado permite usar esa validación para **construir** clasificadores o filtros (por ejemplo, como positivos de referencia), pero nunca copiarla al entrenamiento."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Deduplicación exacta por líneas",
+      "md": "La web se repite muchísimo. Hay duplicados completos (archivos espejados, páginas de error idénticas de un mismo servidor), pero la mayor parte de la repetición es **por partes**: cada pregunta de un foro es distinta, pero el encabezado, el menú y el pie son idénticos en todas.\n\nLa deduplicación exacta por líneas ataca justamente eso. En una primera pasada por todo el corpus contás cuántas veces aparece cada línea. En una segunda pasada reescribís cada documento conservando solo las líneas que aparecen **una sola vez** en todo el corpus. Lo que queda, en los casos simples, es el contenido propio de cada página.\n\nEl truco de memoria que pide el enunciado: en vez de guardar cada línea como clave del contador, guardás un **hash** de la línea. Así cada clave ocupa un tamaño fijo, sin importar si la línea tiene 10 caracteres o 10.000. Con un hash de 64 bits la probabilidad de que dos líneas distintas choquen es despreciable para corpus de este tamaño.\n\nFijate en el efecto colateral: la regla borra **todas** las copias de una línea repetida, incluida la primera. Una línea legítima que aparece en muchos documentos (\"Muchas gracias por leer.\", una línea de código muy común, un verso citado) desaparece de todos lados. Para menús y pies de página es lo que querés; para contenido real puede dejar documentos con huecos. Es otra decisión para revisar con ejemplos y comentar en el informe."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Deduplicación difusa con MinHash y LSH",
+      "md": "La deduplicación exacta no ve casi duplicados. El ejemplo del enunciado es perfecto: miles de proyectos de software tienen la misma licencia MIT, cambiando solo el año y el nombre del autor. No son idénticas, pero son el mismo texto.\n\n**La medida.** Cada documento se representa como el conjunto de sus **n-gramas de palabras** (por ejemplo, tríos de palabras consecutivas). La similitud entre dos documentos es la **similitud de Jaccard** de esos conjuntos: tamaño de la intersección dividido el tamaño de la unión. Compararlo todo contra todo es imposible con miles de millones de documentos, y guardar los conjuntos ocupa más que los documentos.\n\n**MinHash, para la memoria.** Elegís $k$ funciones de hash distintas (la misma familia con distintas semillas). Para cada función, el **minhash** del documento es el menor hash entre todos sus n-gramas. La **firma** es el vector de los $k$ minhashes. La propiedad clave: para una función al azar, la probabilidad de que dos conjuntos tengan el mismo minhash es exactamente su similitud de Jaccard. Entonces la fracción de posiciones iguales en dos firmas **estima** la similitud. Con $k$ = 100 alcanza con 100 números por documento.\n\n**LSH, para no comparar todo contra todo.** El *hashing sensible a la localidad* corta la firma en $b$ bandas de $r$ minhashes ($k = b \\cdot r$). Dos documentos que coinciden en **todos** los minhashes de **alguna** banda caen en el mismo balde y quedan como **candidatos**. Si su similitud es $s$, la probabilidad de coincidir en una banda es $s^r$, y la de ser candidatos es $1 - (1 - s^r)^b$. Esa curva tiene forma de S, con el salto cerca de $(1/b)^{1/r}$. Más bandas cortas suben el recall (más candidatos) y bajan la precisión; menos bandas largas, al revés.\n\n**Después.** A los candidatos les calculás el Jaccard **real** y marcás como duplicados los que superan el umbral. Como la relación de duplicado se encadena (A parecido a B, B parecido a C), agrupás en clusters y conservás un documento al azar por cluster. Para aumentar el recall, el enunciado pide **normalizar** antes: minúsculas, sin puntuación, espacios normalizados, sin tildes y con normalización Unicode NFD, siguiendo a RefinedWeb.\n\nEl juguete muestra solo la medida, la firma y la curva, con dos licencias inventadas en castellano. No arma baldes, clusters ni archivos: eso es el problema del trabajo."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: Jaccard real, Jaccard estimado y la curva de las bandas",
+      "lenguaje": "python",
+      "codigo": "# Similitud de Jaccard, firmas MinHash y la curva de bandas de LSH (juguete)\nimport hashlib, re, unicodedata\n\ndef normalizar(t):\n    t = unicodedata.normalize(\"NFD\", t.lower())\n    t = \"\".join(c for c in t if unicodedata.category(c) != \"Mn\")   # saca tildes\n    t = re.sub(r\"[^\\w\\s]\", \" \", t)\n    return re.sub(r\"\\s+\", \" \", t).strip()\n\ndef ngramas(t, n=3):\n    p = normalizar(t).split()\n    return {\" \".join(p[i:i + n]) for i in range(len(p) - n + 1)}\n\ndef jaccard(a, b):\n    return len(a & b) / len(a | b)\n\ndef h(semilla, s):\n    return int.from_bytes(hashlib.blake2b(f\"{semilla}|{s}\".encode(), digest_size=8).digest(), \"big\")\n\ndef firma(conj, k):\n    return [min(h(i, s) for s in conj) for i in range(k)]\n\nbase = (\"Se concede permiso, sin cargo, a cualquier persona que obtenga una copia de este \"\n        \"programa para usarlo, copiarlo, modificarlo y distribuirlo sin restricciones, \"\n        \"siempre que se incluya este aviso en todas las copias.\")\ndocs = {\n    \"A\": \"Copyright 2024 Juan Pérez. \" + base,\n    \"B\": \"Copyright 2026 Lucía Gómez. \" + base.replace(\"sin restricciones\", \"sin restricción alguna\"),\n    \"C\": \"La yerba subió en el año y los almacenes de barrio ajustaron sus precios de diciembre.\",\n}\ng = {k: ngramas(v) for k, v in docs.items()}\nfor x, y in [(\"A\", \"B\"), (\"A\", \"C\")]:\n    j = jaccard(g[x], g[y])\n    for k in (16, 128):\n        fx, fy = firma(g[x], k), firma(g[y], k)\n        est = sum(a == b for a, b in zip(fx, fy)) / k\n        print(f\"{x}-{y}: Jaccard real={j:.3f}  estimado con k={k:3d} -> {est:.3f}\")\n\nprint(\"Probabilidad de ser candidato, k=100 hashes:\")\nfor b, r in [(50, 2), (20, 5), (10, 10)]:\n    fila = \"  \".join(f\"s={s:.1f}:{1 - (1 - s**r)**b:.3f}\" for s in (0.3, 0.5, 0.7, 0.8, 0.9))\n    print(f\"  b={b:2d} r={r:2d} umbral~{(1 / b)**(1 / r):.2f}  {fila}\")\n",
+      "salida": "A-B: Jaccard real=0.651  estimado con k= 16 -> 0.688\nA-B: Jaccard real=0.651  estimado con k=128 -> 0.680\nA-C: Jaccard real=0.000  estimado con k= 16 -> 0.000\nA-C: Jaccard real=0.000  estimado con k=128 -> 0.000\nProbabilidad de ser candidato, k=100 hashes:\n  b=50 r= 2 umbral~0.14  s=0.3:0.991  s=0.5:1.000  s=0.7:1.000  s=0.8:1.000  s=0.9:1.000\n  b=20 r= 5 umbral~0.55  s=0.3:0.047  s=0.5:0.470  s=0.7:0.975  s=0.8:1.000  s=0.9:1.000\n  b=10 r=10 umbral~0.79  s=0.3:0.000  s=0.5:0.010  s=0.7:0.249  s=0.8:0.679  s=0.9:0.986",
+      "pie": "Solo biblioteca estándar (hashlib con semillas como familia de funciones de hash). Documentos inventados. Las probabilidades se calculan con la fórmula 1 − (1 − s^r)^b."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Probabilidad de ser candidatos según la similitud, con 100 minhashes",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "0",
+            "0,1",
+            "0,2",
+            "0,3",
+            "0,4",
+            "0,5",
+            "0,6",
+            "0,7",
+            "0,8",
+            "0,9",
+            "1"
+          ],
+          "datasets": [
+            {
+              "label": "50 bandas de 2",
+              "data": [
+                0.0,
+                0.395,
+                0.87,
+                0.991,
+                1.0,
+                1.0,
+                1.0,
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ]
+            },
+            {
+              "label": "20 bandas de 5",
+              "data": [
+                0.0,
+                0.0,
+                0.006,
+                0.047,
+                0.186,
+                0.47,
+                0.802,
+                0.975,
+                1.0,
+                1.0,
+                1.0
+              ]
+            },
+            {
+              "label": "10 bandas de 10",
+              "data": [
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.001,
+                0.01,
+                0.059,
+                0.249,
+                0.679,
+                0.986,
+                1.0
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Similitud de Jaccard entre dos documentos"
+              }
+            },
+            "y": {
+              "title": {
+                "display": true,
+                "text": "Probabilidad de ser candidatos"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Valores calculados con 1 − (1 − s^r)^b. Elegir b y r es elegir dónde cae el salto de la S, que tiene que quedar un poco por debajo de tu umbral de Jaccard."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Leer la salida: qué dice el juguete sobre la deduplicación",
+      "md": "Las dos licencias inventadas comparten casi todo el texto, pero cambian el año, el autor y una frase. Su Jaccard real sobre tríos de palabras es 0,651, no 1: los cambios rompen todos los tríos que los atraviesan. Las firmas estiman 0,688 con 16 hashes y 0,680 con 128. El estimador es ruidoso con pocos hashes y, aun con más, no tiene por qué dar el valor exacto: es una estimación por muestreo.\n\nLa tabla de probabilidades es la parte para pensar. Con 50 bandas de 2, hasta documentos con similitud 0,3 son candidatos casi siempre: vas a calcular muchísimos Jaccard reales para nada. Con 10 bandas de 10, documentos con similitud 0,7 son candidatos solo una de cada cuatro veces: vas a dejar pasar casi duplicados. Si tu umbral de Jaccard es, por ejemplo, 0,8, te conviene una configuración cuyo salto quede algo por debajo, para no perder recall, y dejar que la verificación con el Jaccard real se encargue de la precisión.\n\nTambién importa el tamaño de los n-gramas: con palabras sueltas, dos textos cualesquiera en castellano comparten \"de\", \"la\" y \"que\", y la similitud se infla; con n-gramas largos, un cambio chico rompe muchos y la similitud cae. Y la normalización hace que \"Pérez\" y \"perez\" cuenten igual."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Cada filtro, qué saca y en qué se equivoca",
+      "columnas": [
+        "Paso",
+        "Qué saca o cambia",
+        "Error típico",
+        "Cómo calibrarlo"
+      ],
+      "filas": [
+        [
+          "Extracción de texto",
+          "Etiquetas, scripts, menús",
+          "Deja menús y avisos; rompe codificaciones",
+          "Comparar con el WET en muestras"
+        ],
+        [
+          "Identificación de idioma",
+          "Documentos en otros idiomas",
+          "Castiga textos cortos, mezclados y variedades",
+          "Revisar 20 ejemplos y elegir el umbral"
+        ],
+        [
+          "Información personal",
+          "Correos, teléfonos, IP",
+          "Versiones con forma de IP; el modelo aprende la marca",
+          "Buscar falsos positivos y negativos a mano"
+        ],
+        [
+          "NSFW y toxicidad",
+          "Contenido dañino",
+          "Sesgo contra menciones de identidades",
+          "Comparar con tu juicio y medir la fracción descartada"
+        ],
+        [
+          "Reglas de Gopher",
+          "Páginas vacías, listados, tablas",
+          "Spam bien redactado pasa",
+          "Mirar casos que difieren de tu juicio"
+        ],
+        [
+          "Clasificador de calidad",
+          "Texto que no se parece a los positivos",
+          "Aprende el estilo, no la calidad",
+          "Precisión y recall en un conjunto revisado"
+        ],
+        [
+          "Deduplicación exacta",
+          "Líneas repetidas en el corpus",
+          "Borra líneas legítimas comunes",
+          "Revisar documentos que quedaron con huecos"
+        ],
+        [
+          "MinHash con LSH",
+          "Casi duplicados",
+          "Bandas mal elegidas: pierde recall o explota el costo",
+          "Ubicar el salto de la S cerca del umbral"
+        ]
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Armar el conjunto, tokenizar y entrenar",
+      "md": "La última sección junta todo. Partís de archivos WET que ya vienen filtrados por inglés y tenés que producir datos que minimicen la perplejidad en **Paloma C4 100 domains**: muestras de los 100 dominios más comunes del conjunto C4. Ese objetivo es una pista en sí mismo: te conviene datos que se parezcan a esa distribución de la web, no necesariamente los más \"cultos\".\n\n**Procesar en paralelo.** El enunciado habla de originalmente 2.500 archivos WET: procesarlos en serie es inviable. Te muestra cómo repartir archivos entre procesos con `concurrent.futures.ProcessPoolExecutor` (un archivo por tarea y una barra de progreso con `tqdm`) y, para escalar a más máquinas, `.map(...)` de Modal. Te pide además **reportar cuántos documentos deja pasar cada filtro**, y estimar cuánto tardarías en filtrar **un volcado completo** de Common Crawl. Esa estimación es una regla de tres con tu tiempo medido, pero tiene trampa: no todas las etapas escalan igual. La deduplicación difusa compara entre archivos y no se paraleliza tan fácil como un filtro que mira cada documento por separado.\n\n**Inspeccionar.** Antes de entrenar, el trabajo te hace mirar cinco documentos que quedaron y cinco que descartaste, y justificar cada caso. Esta iteración es donde más se aprende: casi siempre aparece un filtro que borra algo valioso o deja pasar algo que no.\n\n**Tokenizar.** Con el tokenizador de GPT-2 de `transformers`, agregando el token de fin de documento `<|endoftext|>` después de cada documento, y guardando todo como un arreglo `np.uint16` con `tofile`, que es lo que lee el script de entrenamiento.\n\n**Entrenar.** Un modelo con forma de GPT-2 small de unos 430 millones de parámetros, en 8 GPU B200 con paralelismo de datos, lote de 128 por GPU y 16.384 pasos: unos 8,6 mil millones de tokens y alrededor de dos horas, según el enunciado. No se toca el modelo ni el script: el único margen de mejora son tus datos. Se entrega la mejor pérdida de validación, la curva de aprendizaje y qué hiciste."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Caso real: cómo lo hacen los conjuntos abiertos",
+      "md": "Lo que hacés en este trabajo es una versión chica de lo que hacen los equipos que publican conjuntos de preentrenamiento. **Dolma** (Soldaini y colegas, 2024), de donde salen los clasificadores de toxicidad y NSFW que usa el trabajo, es un corpus abierto de **tres billones de tokens** en inglés, armado con una mezcla de contenido web, artículos científicos, código, libros de dominio público, redes sociales y material enciclopédico. Su paper documenta cada etapa de la tubería (extracción, idioma, calidad, contenido, deduplicación) para que otros puedan estudiar el efecto de cada decisión.\n\nLas **reglas de Gopher** que implementás vienen del paper de DeepMind sobre ese modelo, que entrenó desde decenas de millones hasta 280.000 millones de parámetros; su apéndice describe el conjunto completo de filtros de calidad, del que el trabajo pide un subconjunto. Y la normalización previa a MinHash sigue lo que hizo **RefinedWeb**, el conjunto de Falcon, que mostró que con filtrado y deduplicación cuidadosos la web sola alcanza para entrenar modelos competitivos.\n\nEl patrón común es el mismo que el del trabajo: muchos filtros simples encadenados, cada uno medido, y decisiones que se justifican mirando ejemplos."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes",
+      "md": "- **No mirar los datos.** Elegir umbrales sin haber leído ejemplos es adivinar. El trabajo te obliga a mirar 20 o 25 documentos en cada etapa por algo.\n- **Filtros en un orden caro.** Si corrés el clasificador de calidad antes que la regla de longitud, gastás cómputo en documentos que ibas a descartar igual. Lo barato va primero.\n- **Contaminar la evaluación.** Usar Paloma para guiar filtros está permitido; que un documento de Paloma termine en tu entrenamiento, no. Si tus positivos vienen de esa validación, revisá que no se cuelen.\n- **Olvidar el fin de documento.** Sin `<|endoftext|>` entre documentos, el modelo aprende a pegar el final de uno con el principio de otro.\n- **Medir solo el total.** Sin el conteo por filtro no podés saber qué etapa te está costando más datos ni cuál mejora la perplejidad.\n- **Creer que pasar los tests es suficiente.** Los tests de contenido dañino y de calidad son controles de cordura, no medidas de precisión."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Práctica propia: una mini tubería sobre textos en castellano",
+      "md": "Este ejercicio no usa los datos ni las funciones del curso. Vas a armar una tubería chica sobre textos que juntes vos, para practicar las decisiones que el trabajo te va a pedir justificar.",
+      "pasos": [
+        "Juntá 30 textos en castellano copiando páginas variadas: noticias, recetas, fichas de productos de un comercio, un foro, una página de error, dos licencias de software casi iguales y un par de páginas en portugués. Guardá cada uno en un archivo.",
+        "Anotá a mano, para cada texto, si lo usarías para entrenar un asistente general y por qué. Esa es tu referencia.",
+        "Implementá tres filtros propios: longitud mínima en palabras, proporción de palabras con letras, y un detector de idioma casero que cuente palabras vacías frecuentes del castellano (de, la, que, el, en, y, los).",
+        "Corré los filtros en orden y reportá cuántos textos deja pasar cada uno.",
+        "Agregá una deduplicación difusa usando el juguete de MinHash: calculá el Jaccard estimado entre todos los pares (con 30 textos son 435 pares, se puede) y marcá los que superen 0,8.",
+        "Compará la salida de tu tubería con tu referencia manual: contá aciertos, textos buenos descartados y textos malos que pasaron."
+      ],
+      "listo": "Salió bien si: tu reporte muestra cuántos textos saca cada filtro; las dos licencias son el par más parecido de todo el corpus y, con el tamaño de n-grama y el umbral que elegiste, quedan marcadas como casi duplicadas sin arrastrar otros pares; las páginas en portugués caen en el filtro de idioma o explicás por qué no; y podés señalar al menos un texto bueno que tu tubería descartó y el filtro responsable.",
+      "solucion": "Con un umbral de longitud de 50 palabras suelen caer la página de error y algunas fichas de producto cortas. La proporción de palabras con letras castiga a las fichas con muchos precios y medidas: ahí vas a ver el primer conflicto, porque una ficha puede ser útil para un asistente de compras.\n\nEl detector casero de idioma funciona razonablemente con textos largos, pero el portugués comparte palabras como \"de\", \"que\" y \"e\"; si solo contás palabras compartidas, una página en portugués puede pasar. La solución típica es contar también palabras exclusivas (por ejemplo \"el\", \"los\", \"y\" del castellano contra \"o\", \"os\", \"não\" del portugués) y exigir una diferencia mínima.\n\nEn la deduplicación, las dos licencias deberían dar un Jaccard estimado alto (el juguete dio alrededor de 0,68 con tríos de palabras: si querés que superen 0,8, probá con pares de palabras o con licencias más largas, que diluyen las diferencias). Ese ajuste es exactamente la discusión entre tamaño de n-grama y umbral que el trabajo te va a pedir. Un resultado típico es acertar en 22 a 26 de los 30 textos; lo valioso es la lista de errores con su filtro responsable."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Convertir Common Crawl en datos de preentrenamiento es **una cadena de decisiones con errores medibles**: extraer el contenido, quedarse con el idioma, enmascarar lo personal, sacar lo dañino y lo pobre, y eliminar lo repetido exacto y casi exacto con MinHash y LSH. Cada filtro tiene un umbral que cambia precisión por recall, y cada uno puede borrar algo valioso en silencio. En este trabajo el modelo está fijo: **lo único que mejora la perplejidad son tus datos**, y la forma de mejorarlos es contar qué saca cada etapa y mirar los ejemplos."
+    }
+  ],
+  "resumen": [
+    "El trabajo práctico 4 de CS 336 pide convertir volcados crudos de Common Crawl en datos de preentrenamiento y medir su efecto entrenando un modelo fijo.",
+    "La tubería extrae texto del HTML, identifica idioma, enmascara información personal, saca contenido dañino y aplica reglas y un clasificador de calidad.",
+    "Cada filtro es un umbral que cambia precisión por recall, y puede borrar en silencio variedades del idioma, comunidades o contenido útil.",
+    "La deduplicación exacta por líneas saca menús y pies repetidos; la difusa usa firmas MinHash y bandas LSH para encontrar casi duplicados sin comparar todo contra todo.",
+    "El objetivo es la menor perplejidad en Paloma C4 100 domains sin tocar el modelo y sin copiar la validación al entrenamiento.",
+    "El clasificador de calidad es la parte con más puntaje y la que más depende de elegir bien positivos, negativos y umbral."
+  ],
+  "glosario": [
+    {
+      "es": "Extracción del contenido principal",
+      "en": "main content extraction",
+      "def": "Convertir el HTML de una página en texto quedándose con el contenido y descartando menús, pies y scripts."
+    },
+    {
+      "es": "fastText",
+      "en": "fastText",
+      "def": "Biblioteca de clasificadores de texto rápidos; su modelo lid.176 identifica 176 idiomas."
+    },
+    {
+      "es": "Enmascaramiento de PII",
+      "en": "PII masking",
+      "def": "Reemplazar datos personales como correos, teléfonos o IP por una marca fija antes de entrenar."
+    },
+    {
+      "es": "Filtros de calidad de Gopher",
+      "en": "Gopher quality filters",
+      "def": "Reglas simples sobre longitud, palabras y líneas para descartar texto web de baja calidad."
+    },
+    {
+      "es": "Clasificador de calidad",
+      "en": "quality classifier",
+      "def": "Modelo que puntúa qué tan parecido es un texto a ejemplos de referencia considerados buenos."
+    },
+    {
+      "es": "Deduplicación exacta por líneas",
+      "en": "exact line deduplication",
+      "def": "Quitar de cada documento las líneas que aparecen más de una vez en todo el corpus."
+    },
+    {
+      "es": "MinHash",
+      "en": "MinHash",
+      "def": "Firma de un conjunto formada por los mínimos de varias funciones de hash; estima la similitud de Jaccard."
+    },
+    {
+      "es": "Hashing sensible a la localidad",
+      "en": "locality-sensitive hashing",
+      "def": "Técnica que agrupa en baldes los elementos parecidos para no comparar todos los pares."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Querés el texto plano de una página tal como lo extrajo Common Crawl. ¿Qué formato abrís?",
+      "opciones": [
+        "WARC",
+        "WAT",
+        "WET",
+        "Cualquiera, son lo mismo"
+      ],
+      "correcta": 2,
+      "explicacion": "**WET** trae el texto extraído. WARC trae el contenido crudo con metadatos de la descarga y WAT, metadatos derivados en JSON."
+    },
+    {
+      "pregunta": "Un documento tiene 120 palabras y 5 de sus 12 líneas terminan en \"...\". ¿Qué hace el subconjunto de reglas de Gopher del trabajo?",
+      "opciones": [
+        "Lo deja pasar, porque tiene más de 50 palabras",
+        "Lo descarta, porque más del 30 % de las líneas terminan en puntos suspensivos",
+        "Lo descarta, porque tiene menos de 100.000 palabras",
+        "Depende del clasificador de idioma"
+      ],
+      "correcta": 1,
+      "explicacion": "5 / 12 = 41,7 %, más que el 30 % que permite la regla. Alcanza con fallar una regla para descartarlo."
+    },
+    {
+      "pregunta": "Dos documentos tienen firmas MinHash de 4 valores: [1, 2, 3, 2] y [5, 2, 3, 4]. ¿Qué similitud de Jaccard estiman?",
+      "opciones": [
+        "0,25",
+        "0,5",
+        "0,75",
+        "1"
+      ],
+      "correcta": 1,
+      "explicacion": "Coinciden 2 de 4 posiciones (la segunda y la tercera), así que la estimación es 2/4 = 0,5. Es el ejemplo del propio enunciado."
+    },
+    {
+      "pregunta": "Con 100 minhashes pasás de 10 bandas de 10 a 50 bandas de 2. ¿Qué pasa?",
+      "opciones": [
+        "Sube el recall y baja la precisión: muchos más pares son candidatos",
+        "Baja el recall y sube la precisión",
+        "No cambia nada, porque k sigue siendo 100",
+        "Se vuelve deduplicación exacta"
+      ],
+      "correcta": 0,
+      "explicacion": "La probabilidad de ser candidatos es 1 − (1 − s^r)^b. Con más bandas cortas la S se corre a la izquierda: hasta pares con similitud 0,3 son casi siempre candidatos."
+    },
+    {
+      "pregunta": "Enmascarás todos los correos con |||EMAIL_ADDRESS||| y entrenás. ¿Qué efecto indeseado es esperable?",
+      "opciones": [
+        "El modelo no puede tokenizar la marca",
+        "El modelo aprende a escribir la marca donde iría un correo",
+        "El modelo deja de ver texto en inglés",
+        "Ninguno: la marca se ignora al entrenar"
+      ],
+      "correcta": 1,
+      "explicacion": "La marca aparece en millones de documentos y el modelo la aprende como cualquier otra secuencia. Por eso el enunciado pide pensar mitigaciones."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "CS 336: Language Modeling from Scratch (Stanford, primavera 2026)",
+      "url": "https://cs336.stanford.edu"
+    },
+    {
+      "nombre": "Enunciado del trabajo 4: Filtering Language Modeling Data (repositorio del curso)",
+      "url": "https://github.com/stanford-cs336/assignment4-data/blob/main/cs336_assignment4_data.pdf"
+    },
+    {
+      "nombre": "Common Crawl",
+      "url": "https://commoncrawl.org/"
+    },
+    {
+      "nombre": "fastText: Language identification",
+      "url": "https://fasttext.cc/docs/en/language-identification.html"
+    },
+    {
+      "nombre": "ChatNoir Resiliparse (documentación)",
+      "url": "https://resiliparse.chatnoir.eu/en/stable/index.html"
+    },
+    {
+      "nombre": "Rae y colegas (2021): Scaling Language Models: Methods, Analysis & Insights from Training Gopher",
+      "url": "https://arxiv.org/abs/2112.11446"
+    },
+    {
+      "nombre": "Soldaini y colegas (2024): Dolma, an Open Corpus of Three Trillion Tokens",
+      "url": "https://arxiv.org/abs/2402.00159"
+    }
+  ],
+  "verificado": "2026-12-16",
+  "videos": [
+    {
+      "titulo": "Recap of FineWeb Creation Process: Extraction, Cleaning, Deduplication, and Filtering",
+      "url": "https://www.youtube.com/watch?v=vB9pHTZKoGQ",
+      "idioma": "en",
+      "tema": "Extracción, limpieza, deduplicación y filtrado de datos web",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "Min Hashing and Jaccard Similarity",
+      "url": "https://www.youtube.com/watch?v=OENSdmiRMOM",
+      "idioma": "en",
+      "tema": "Similitud de Jaccard y firmas MinHash",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "Locality Sensitive Hashing (LSH) for Search with Shingling + MinHashing (Python)",
+      "url": "https://www.youtube.com/watch?v=e_SBq3s20M8",
+      "idioma": "en",
+      "tema": "Bandas de LSH sobre firmas MinHash",
+      "verificado": "2026-12-16"
+    }
+  ]
+}

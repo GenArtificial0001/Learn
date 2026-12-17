@@ -143,8 +143,38 @@ def clave_orden(v, pos):
     return (0 if es else 1, -puntaje(v), pos)
 
 
+def diagnostico_api(vid):
+    """Prueba la clave YOUTUBE_API_KEY con un video y muestra el resultado (nunca imprime la clave)."""
+    clave = os.environ.get("YOUTUBE_API_KEY", "").strip()
+    if not clave:
+        print("API: no hay clave YOUTUBE_API_KEY en esta corrida")
+        return
+    q = urllib.parse.urlencode({"part": "statistics,status", "id": vid, "key": clave})
+    req = urllib.request.Request("https://www.googleapis.com/youtube/v3/videos?" + q, headers={"User-Agent": UA})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            cod, txt = r.status, r.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        cod, txt = e.code, e.read().decode("utf-8", "replace")
+    except Exception as e:  # noqa: BLE001
+        print("API: no se pudo consultar:", type(e).__name__)
+        return
+    try:
+        d = json.loads(txt)
+    except ValueError:
+        d = {}
+    if cod == 200:
+        it = (d.get("items") or [{}])[0]
+        print("API: anda (código 200). Cifras de", vid, "=", it.get("statistics"))
+    else:
+        err = d.get("error", {})
+        motivos = [x.get("reason") for x in err.get("errors", [])]
+        print("API: error", cod, "-", err.get("message", "")[:200].replace(clave, "***"), motivos)
+
+
 def diagnostico(vid):
     """Muestra qué devuelve YouTube al pedir la página del video (para ver por qué no salen las cifras)."""
+    diagnostico_api(vid)
     for url in (f"https://www.youtube.com/watch?v={vid}&hl=en", f"https://m.youtube.com/watch?v={vid}&hl=en"):
         cod, html = pedir(url, {"Cookie": "CONSENT=YES+1; SOCS=CAI"})
         html = html or ""
@@ -243,7 +273,8 @@ def main():
                 cambio = True
             quedan.append(v)
         # 2) elegir ("licitar") si nunca se eligió por cifras, o completar si faltan por roturas
-        nunca_elegida = not L.get("videos_elegidos")
+        # con la clave de la API se vuelve a elegir lo que se eligió sin "me gusta" (solo una vez por lección)
+        nunca_elegida = not L.get("videos_elegidos") or (bool(api) and L.get("elegidos_con") != "api")
         reserva = [dict(c) for c in cands.get(lid, []) if c.get("url") not in malos]
         if elegir and nunca_elegida and reserva:
             pool = {v["url"]: v for v in quedan}
@@ -269,6 +300,8 @@ def main():
                 quedan, cambio = nuevos, True
             if any("medido" in v for v in nuevos):  # solo cuenta como elegida si hubo cifras para comparar
                 L["videos_elegidos"] = HOY
+                if any(URL_OK.fullmatch(v["url"]).group(1) in api for v in nuevos):
+                    L["elegidos_con"] = "api"
                 cambio = True
         else:
             for v in quedan:

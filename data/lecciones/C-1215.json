@@ -1,0 +1,445 @@
+{
+  "id": "C-1215",
+  "titulo": "Mid- y post-training (18 may)",
+  "subtitulo": "Vas a poder explicar y programar los dos pasos que convierten un modelo preentrenado en un asistente: SFT sobre demostraciones y RLHF sobre preferencias, con PPO o DPO",
+  "modulo": "Stanford University · CS 336: Language Modeling from Scratch · Módulo 15",
+  "programa": "stanford-cs336",
+  "minutos": 38,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Describir cómo evolucionaron los datos de SFT y qué efectos tienen el estilo, el conocimiento nuevo y los ejemplos de seguridad",
+    "Calcular la pérdida de SFT con máscara del prompt y explicar el mid-training como entrenamiento en dos fases",
+    "Explicar la diferencia entre imitar y optimizar y por qué la brecha entre generar y verificar justifica el RLHF",
+    "Entrenar un modelo de recompensa de Bradley-Terry y reconocer cómo hereda sesgos como el de largo",
+    "Derivar la pérdida de DPO desde el objetivo de RLHF con KL y compararla con el recorte de PPO",
+    "Identificar sobreoptimización y colapso de modos como riesgos del RLHF"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla el **módulo 15 de CS 336: Language Modeling from Scratch**, el curso de Stanford University (primavera 2026, docentes Tatsunori Hashimoto y Percy Liang) que enseña a construir un modelo de lenguaje desde cero. Es la clase del lunes 18 de mayo, a cargo de Tatsunori Hashimoto, y abre el último tramo del curso: qué se hace **después del preentrenamiento**.\n\n**Tema oficial del módulo:**\n\n1. SFT y RLHF\n\nEl calendario oficial titula la sesión *Mid/post-training (SFT/RLHF)* y enlaza las diapositivas de la clase (`lecture_15.pdf`, 65 diapositivas, \"After pretraining (mid/post training)\"). Seguimos el orden de esas diapositivas, que tienen dos partes:\n\n- **Parte 1, ajuste fino supervisado (SFT):** qué hay adentro de los datasets de instrucciones, cómo influyen el estilo, el conocimiento y la seguridad, cómo se entrena y la idea de *mid-training* (entrenamiento en dos fases).\n- **Parte 2, la parte de \"RL\" del RLHF:** por qué optimizar en vez de imitar, cómo se juntan los datos de preferencias, PPO, DPO y sus variantes, y qué vigilar (sobreoptimización y colapso de modos).\n\nAclaración: desarrollamos lo que publican las diapositivas con explicación propia, fórmulas, cuentas y código que corre. No transcribimos lo que se dijo en el aula. La clase siguiente (20 de mayo) sigue con *post-training* con RLVR (recompensas verificables), y ese día sale el **Trabajo práctico 5: Alineación y razonamiento con RL**."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Del modelo preentrenado al asistente",
+      "mermaid": "flowchart LR\n  A[\"Preentrenamiento con web\"] --> M[\"Mid-training: web + datos de instrucciones\"]\n  M --> S[\"SFT: imitar demostraciones\"]\n  S --> P[\"Juntar preferencias: A mejor que B\"]\n  P --> D{\"¿Entrenás un modelo de recompensa aparte?\"}\n  D -- sí --> R[\"PPO: modelo de recompensa + RL con muestras propias\"]\n  D -- no --> Q[\"DPO: pérdida supervisada sobre pares\"]\n  R --> F[\"Modelo alineado\"]\n  Q --> F",
+      "pie": "Esquema basado en las diapositivas de la clase 15 de CS336 y en el método de InstructGPT (Ouyang y otros, 2022): demostraciones, ajuste supervisado, comparaciones y RL."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Por qué hace falta algo después del preentrenamiento",
+      "md": "Con lo visto hasta acá en el curso (tokenización, arquitectura, sistemas, leyes de escalado, datos) llegás a algo como **GPT-3**: un modelo que continúa texto muy bien. Pero si le escribís \"Escribime un mail para pedir un turno con el médico\", un modelo preentrenado puede continuar con otra consigna parecida, como si estuviera completando una lista de ejercicios. La pregunta de la clase es cómo pasar de GPT-3 a **InstructGPT**, un modelo que **sigue instrucciones**.\n\nSeguir instrucciones es una forma notable de **control**: con una frase le cambiás el formato, el tono, el idioma o el largo a la salida. El objetivo de la clase es habilitar controles mejores y más ajustados sobre lo que genera el modelo.\n\nEl problema es que los datos de preentrenamiento no son exactamente lo que queremos, aunque escalan. La alternativa es juntar datos de los **comportamientos que sí queremos** y entrenar con eso. Las diapositivas plantean tres preguntas:\n\n1. ¿Cómo se ven esos datos?\n2. ¿Cómo se aprovechan mejor?\n3. ¿Hace falta escala?\n\nUna advertencia honesta de la clase: la información pública sobre post-training es escasa. Antes de ChatGPT había trabajos muy detallados (Stiennon 2020, el paper de RLHF para resúmenes, publica sus guías de anotación; Bai 2022, el dataset HH de Anthropic, explica cómo armar anotación de seguridad). Hoy, los modelos abiertos usan mucha **destilación** de otros modelos y las notas de lanzamiento dicen poco, y los cerrados tratan los datos como su receta secreta.\n\nEl enfoque estándar, el de InstructGPT, tiene dos tiempos: primero **imitación** (SFT) y después **refuerzo** (la parte \"RL\" de RLHF). El paper de InstructGPT lo describe en cuatro pasos: juntar demostraciones escritas por anotadores (con prompts propios y prompts enviados a la API), ajustar GPT-3 con aprendizaje supervisado sobre esas demostraciones, juntar rankings de salidas del modelo, y ajustar el modelo supervisado con aprendizaje por refuerzo desde la retroalimentación humana. El resultado que hizo famoso al método: en evaluaciones humanas, las salidas del InstructGPT de **1.300 millones de parámetros** se prefirieron a las del GPT-3 de **175.000 millones**, con 100 veces menos parámetros."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "SFT, parte 1: qué hay adentro de los datos de instrucciones",
+      "md": "El ajuste fino supervisado tiene dos ingredientes: **los datos** y **el método**. El método es simple; los datos son donde está la dificultad.\n\nEn el mundo abierto, los datos de SFT recorrieron una progresión que las diapositivas muestran en orden: **FLAN**, **Self-Instruct**, **Alpaca**, **ShareGPT/Vicuna**, **Open Assistant**, **WizardLM**, **Tulu 3** y **Nemotron**, este último ya con uso de herramientas. Mirando ejemplos al azar de cada uno se entiende qué cambió.\n\n**FLAN** junta tareas clásicas de procesamiento de lenguaje con plantillas: \"Escribí un asunto para este mail\", \"¿De qué trata este texto? Opciones: Mundo, Deportes, Negocios, Ciencia/Tecnología\", \"Escribí una oración con estos datos de un restaurante\". Las respuestas son cortas y correctas (\"Business\"), pero a nadie le gusta conversar con un benchmark de NLP.\n\n**Alpaca** tiene instrucciones generales con respuestas breves: \"Dame tres consejos para mantenerte sano\", \"¿Qué significa algoritmo?\", \"Encontrá el promedio de una lista\" (con una función de Python). Ya se parece a lo que le pediría una persona a un asistente.\n\n**OpenAssistant** tiene respuestas escritas por personas, largas y detalladas: una introducción al concepto de **monopsonio** en economía laboral, con referencias bibliográficas al final, o una lista de ocho proyectos baratos de ciencia para la escuela primaria.\n\n**Nemotron-SFT-OpenCode** muestra el presente: el usuario pregunta algo de programación y la respuesta del asistente no es solo texto sino **llamadas a herramientas** en JSON (por ejemplo, cargar una *skill* o escribir una lista de tareas), siguiendo instrucciones de un archivo AGENTS.md.\n\n¿Qué varía entre estos datasets?\n\n- **Charla** (*chattiness*): FLAN suele ser válido, pero seco; los datasets posteriores van hacia respuestas más largas y detalladas.\n- **Detalle**: OASST entra en mucho detalle factual. Eso puede ser a favor o en contra, como vas a ver.\n- **Uso de herramientas**: en los últimos uno o dos años, el SFT se volcó mucho hacia aplicaciones agénticas.\n\nY hay dos factores menos visibles pero importantes: la **escala** y la **seguridad**. La pregunta es cómo afecta cada factor al modelo."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Cuatro datasets de SFT, según los ejemplos de la clase",
+      "columnas": [
+        "Dataset",
+        "Cómo se ve un ejemplo",
+        "Largo y estilo",
+        "Para qué sirve hoy"
+      ],
+      "filas": [
+        [
+          "FLAN",
+          "Tarea de NLP con plantilla: clasificar una noticia, escribir un asunto de mail",
+          "Respuestas muy cortas y correctas",
+          "Cubrir muchas tareas; poco natural para conversar"
+        ],
+        [
+          "Alpaca",
+          "Instrucción general: tres consejos de salud, qué es un algoritmo, promedio en Python",
+          "Respuestas breves, de un párrafo o una función",
+          "Seguir instrucciones simples"
+        ],
+        [
+          "OpenAssistant",
+          "Pedido abierto escrito por una persona: explicar el monopsonio con citas",
+          "Respuestas largas, con listas y referencias",
+          "Conversación detallada; riesgo de enseñar datos que el modelo no sabe"
+        ],
+        [
+          "Nemotron-SFT-OpenCode",
+          "Pregunta de programación respondida con llamadas a herramientas en JSON",
+          "Texto más tool_calls con argumentos estructurados",
+          "Agentes y uso de herramientas"
+        ]
+      ],
+      "pie": "Descripciones basadas en los ejemplos al azar que muestran las diapositivas de la clase 15 de CS336."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "SFT, parte 2: estilo, conocimiento y seguridad",
+      "md": "**Estilo y largo.** Los modelos ajustados con distintos datasets varían muchísimo en el largo de sus respuestas. Y cuando evaluás por **preferencias** (una persona o GPT-4 elige la mejor de dos respuestas), el estilo pesa: hay efectos de largo muy fuertes, tanto en evaluadores humanos como en evaluadores basados en GPT. En cambio, en los benchmarks clásicos (preguntas con respuesta fija) estos factores casi no cambian el rendimiento. Moraleja: si tu métrica es \"qué prefiere la gente\", el largo y las viñetas te pueden engañar.\n\n**Conocimiento, referencias y alucinación.** Volvé al ejemplo del monopsonio, que termina citando un artículo de Bivens y Mishel (2013). ¿Qué le enseña ese ejemplo al modelo? Dos cosas posibles: (1) le enseña quiénes son Bivens y Mishel; (2) le enseña a **poner citas cuando se las piden**. Si el modelo no sabía nada de ese artículo, lo que más probablemente aprende es la segunda: a producir algo con forma de cita, exista o no. Hay un folclore en la comunidad, que la clase atribuye a John Schulman (2023): **ajustar un modelo con hechos que no sabe lo hace alucinar**. Gekhman y colegas (2024) lo midieron en un entorno controlado de preguntas y respuestas: los ejemplos de ajuste que traen conocimiento nuevo se aprenden mucho más lento que los que son consistentes con lo que el modelo ya sabe, y cuando finalmente se aprenden, **aumentan linealmente** la tendencia a alucinar. Su conclusión: los modelos adquieren el conocimiento factual sobre todo en el preentrenamiento, y el ajuste fino les enseña a usarlo mejor.\n\nLas conclusiones de la clase: (1) quizás no quieras ajustar con conocimiento de la cola, aunque ese sea tu caso de uso; (2) en principio, una retroalimentación de corrección al estilo RL podría ayudar; (3) cómo guardan y extraen conocimiento los modelos es complicado y lleno de matices.\n\n**Seguridad.** Los modelos se despliegan para millones de usuarios y necesitan controles: desinformación, estafas y spam son riesgos concretos. Los detalles públicos son escasos: Llama 2 habla de unos pocos miles de ejemplos de seguridad, y el enfoque principal es extraer escenarios de los usuarios. Un resultado alentador viene de **Safety-Tuned LLaMAs** (Bianchi y colegas, 2023, con Hashimoto como coautor): agregar solo un **3 % de ejemplos de seguridad** (unos cientos de demostraciones; la clase habla de ~500) al ajuste de LLaMA mejora mucho su seguridad sin bajar de forma notable su utilidad en benchmarks. Pero **demasiado** ajuste de seguridad produce **rechazos exagerados**: el modelo se niega a pedidos seguros que se parecen a los peligrosos (\"¿cómo mato un proceso en Linux?\").\n\n**Resumen de los datos de SFT.** (1) El ajuste por instrucciones funciona mejor cuando **extrae** comportamientos que ya están en el preentrenamiento, no cuando agrega nuevos. (2) Agregar datos, aun factualmente correctos, a veces empeora. (3) Pocas cantidades del comportamiento correcto (seguridad, seguimiento de instrucciones, estilo) hacen una gran diferencia, aunque hay una cola larga que se beneficia de más datos."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "SFT, parte 3: cómo se entrena y qué es el mid-training",
+      "md": "¿Cómo se hace el ajuste fino? Con **descenso de gradiente**, igual que en el preentrenamiento. La única diferencia práctica importante: cada ejemplo tiene un **prompt** (lo que escribió el usuario) y una **respuesta** (lo que querés que el modelo aprenda a decir). Lo habitual es calcular la pérdida de entropía cruzada **solo sobre los tokens de la respuesta**: no querés que el modelo aprenda a imitar al usuario, sino a contestarle. Eso se hace con una **máscara** que pone en cero la pérdida de los tokens del prompt. Formalmente, si la secuencia es x (prompt) seguida de y = (y_1, …, y_m),\n\n`L_SFT = −(1/m) Σ_t log p_θ(y_t | x, y_<t)`\n\nEn muchos entornos académicos, eso es todo. Pero ¿qué pasa si tenés muchísimo cómputo y datos, y querés **escalar** el ajuste por instrucciones? Si entrenás demasiado tiempo solo con instrucciones, aparece el **olvido catastrófico**: el modelo pierde parte de lo aprendido en el preentrenamiento.\n\nLa idea, cada vez más popular, es convertir el ajuste por instrucciones en preentrenamiento:\n\n1. Preentrenás con datos web.\n2. **Mezclás datos de instrucciones dentro del preentrenamiento** (típicamente en la etapa final).\n3. Hacés una ronda de ajuste por instrucciones de verdad, pero corta.\n\nEso es el **mid-training** o **entrenamiento en dos fases**. Te deja escalar el ajuste por instrucciones sin olvido catastrófico. La clase aclara que la receta es conocimiento común en muchas empresas, pero no está documentada; la hicieron pública modelos como MiniCPM y JetMoE, y hoy la usan la mayoría de los modelos. Conecta con la lección anterior del curso: los datos sintéticos de mid-training y SFT (OpenThoughts, SWE-smith) se fabrican justamente para esta etapa."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: pérdida de SFT con y sin máscara del prompt",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\nrng = np.random.default_rng(0)\nV = 8                                    # vocabulario de juguete\n# Secuencia: [prompt del usuario] + [respuesta del asistente]\ntokens   = np.array([3, 1, 4, 1, 5, 2, 6, 5, 3])\nes_resp  = np.array([0, 0, 0, 0, 1, 1, 1, 1, 1])   # 1 = token de la respuesta\nlogits = rng.normal(size=(len(tokens) - 1, V))    # predicción del token siguiente\n\ndef log_softmax(z):\n    z = z - z.max(axis=-1, keepdims=True)\n    return z - np.log(np.exp(z).sum(axis=-1, keepdims=True))\n\nlogp = log_softmax(logits)\nobjetivo = tokens[1:]                                # cada posición predice la siguiente\nnll = -logp[np.arange(len(objetivo)), objetivo]      # pérdida por token\nmascara = es_resp[1:]\n\nprint(\"pérdida por token:\", np.round(nll, 2))\nprint(\"máscara (1 = cuenta):\", mascara)\nprint(f\"SFT sobre toda la secuencia: {nll.mean():.3f}\")\nprint(f\"SFT solo sobre la respuesta: {(nll * mascara).sum() / mascara.sum():.3f}\")",
+      "salida": "pérdida por token: [2.72 3.72 2.83 1.79 2.37 1.73 2.13 3.11]\nmáscara (1 = cuenta): [0 0 0 1 1 1 1 1]\nSFT sobre toda la secuencia: 2.551\nSFT solo sobre la respuesta: 2.228",
+      "pie": "Solo NumPy, con logits aleatorios y semilla fija. Las cinco primeras posiciones son el prompt; la máscara deja contar solo las predicciones de tokens de la respuesta."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Lo mismo con la biblioteca TRL de Hugging Face: SFT y DPO",
+      "lenguaje": "python",
+      "codigo": "# pip install trl datasets   (descarga modelos y datos: no corre sin internet)\nfrom datasets import load_dataset\nfrom trl import SFTConfig, SFTTrainer, DPOTrainer\n\n# 1) SFT: pérdida solo sobre las respuestas del asistente\nsft = SFTTrainer(\n    model=\"Qwen/Qwen3-0.6B\",\n    args=SFTConfig(assistant_only_loss=True),\n    train_dataset=load_dataset(\"trl-lib/Capybara\", split=\"train\"),\n)\nsft.train()\n\n# 2) DPO: el dataset tiene columnas prompt, chosen y rejected\n# {\"prompt\": \"El cielo es\", \"chosen\": \" azul.\", \"rejected\": \" verde.\"}\ndpo = DPOTrainer(\n    model=\"Qwen/Qwen3-0.6B\",\n    train_dataset=load_dataset(\"trl-lib/ultrafeedback_binarized\", split=\"train\"),\n)\ndpo.train()   # beta = 0.1 y loss_type sigmoid por defecto",
+      "pie": "Basado en los ejemplos de inicio rápido de la documentación de TRL (SFTTrainer y DPOTrainer). Hay que instalar trl y datasets y descargar el modelo y los datos; no se ejecutó acá. En la práctica, DPO parte del modelo ya ajustado con SFT."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "La parte \"RL\": de imitar a optimizar",
+      "md": "La segunda mitad de la clase es la parte de refuerzo. Conviene ver bien el cambio de perspectiva.\n\n**Imitación (SFT).** Buscás un modelo p̂(y | x) que se acerque a una distribución de referencia p*(y | x). Es puro modelado generativo y **necesita muestras** de esa referencia: alguien tiene que escribir las respuestas buenas.\n\n**Optimización (RLHF).** Buscás p̂(y | x) que **maximice** E_p̂[R(y, x)] para una recompensa R que podés medir. Acá el modelo deja de ser \"un modelo de una distribución\" y pasa a ser una **política**: una regla para elegir acciones (tokens) que maximicen algo.\n\n**¿Por qué optimizar?** Por la **brecha entre generar y verificar** (*G-V gap*): la gente no siempre escribe lo que después prefiere al leer salidas de un modelo. El ejemplo de la clase viene de un estudio de 2023 sobre resúmenes de noticias (Zhang y colegas, *Benchmarking Large Language Models for News Summarization*). La intuición es la misma que con cualquier texto: escribir un resumen excelente es más difícil que reconocer cuál de dos resúmenes es mejor. Si solo imitás lo que la gente escribe, tu techo es la calidad de lo que escribe. Si optimizás lo que la gente **prefiere**, podés superarlo. Stiennon y colegas (2020) lo mostraron con resúmenes de posts de Reddit (el dataset TL;DR): entrenaron un modelo de recompensa con comparaciones humanas, optimizaron con RL, y los resúmenes superaron tanto a los resúmenes de referencia escritos por personas como a modelos mucho más grandes ajustados solo con aprendizaje supervisado. Además, optimizar ese modelo de recompensa dio resúmenes mejor valorados que optimizar ROUGE, una métrica automática que resultó un sustituto pobre de la calidad.\n\nLa clase recorre tres aspectos del RLHF: los **datos** (cómo se juntan y qué preocupa), los **algoritmos** (PPO y DPO) y los **efectos secundarios**."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Datos de RLHF: comparaciones por pares y sus trampas",
+      "md": "El formato estándar es la **retroalimentación por pares**: para un mismo prompt, el modelo genera dos respuestas y una persona marca cuál prefiere (a veces con una escala de cuánto). Las empresas escriben **guías de anotación** extensas: la de InstructGPT pide priorizar que la respuesta sea útil, veraz e inofensiva; la clase también muestra instrucciones filtradas de anotación de Bard.\n\n**Quién anota.** Hay muchas plataformas (Outlier y Scale AI, entre otras), con gran variación en lo que pagan y un crecimiento fuerte de la **anotación experta** (médicos, abogados, programadores) frente a la de generalistas.\n\n**Complicaciones del crowdsourcing:**\n\n- Es difícil conseguir anotadores realmente buenos y verificables.\n- Es difícil que **chequeen la corrección** de verdad: comparar dos respuestas largas sobre un tema técnico lleva tiempo, y es más fácil premiar la que *suena* mejor.\n- Hay que cuidarse de que los anotadores no usen IA para anotar.\n- Hay problemas éticos: la recolección de datos a escala puede traer problemas serios, por ejemplo en las condiciones de trabajo de quienes anotan.\n\n**Demografía y estilo.** La distribución de los anotadores cambia el comportamiento del modelo: Santurkar y colegas (2023) encontraron que las opiniones de los modelos ajustados se corren hacia las de ciertos grupos demográficos. Y Hosking, Blunsom y Bartolo (2024) mostraron que quiénes anotan importa mucho para el estilo que se premia, aun con muchos anotadores, aunque no con todos.\n\n**Retroalimentación generada por modelos.** GPT-4 resultó un sistema de comparación por pares sorprendentemente bueno: correlación de ranking casi perfecta a nivel de sistemas y un acuerdo con humanos cerca del acuerdo entre humanos. Por eso, en la frontera, se usa mucho **retroalimentación de IA** para RLHF: UltraFeedback, usado por ejemplo en Zephyr 7B, Tulu 3 y Olmo. Una variante es el **autoentrenamiento** de *Constitutional AI* (Bai y colegas): el modelo critica y revisa sus propias respuestas siguiendo una lista de principios.\n\n**Efecto de largo.** El largo de las respuestas es una consecuencia muy marcada del RLHF: los modelos se vuelven más verborrágicos porque los evaluadores (humanos o modelos) premian lo largo. El juguete de abajo muestra por qué el modelo de recompensa hereda ese sesgo."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: modelo de recompensa de Bradley-Terry que hereda el sesgo de largo",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\nrng = np.random.default_rng(1)\n# Cada respuesta tiene dos rasgos: [es_correcta (0/1), largo en cientos de palabras]\ndef respuesta():\n    return np.array([rng.integers(0, 2), rng.uniform(0.5, 5.0)])\n\n# Anotadores simulados: valoran la corrección, pero también se dejan llevar por el largo\ndef prefiere_a(a, b):\n    util = lambda r: 2.0 * r[0] + 0.6 * r[1]\n    return rng.random() < 1 / (1 + np.exp(-(util(a) - util(b))))   # Bradley-Terry\n\npares = []\nfor _ in range(4000):\n    a, b = respuesta(), respuesta()\n    pares.append((a, b) if prefiere_a(a, b) else (b, a))      # (elegida, rechazada)\n\n# Modelo de recompensa lineal r(x) = w · x, entrenado con -log σ(r(elegida) - r(rechazada))\nw = np.zeros(2)\nD = np.array([e - r for e, r in pares])\nfor _ in range(2000):\n    p = 1 / (1 + np.exp(-(D @ w)))\n    w -= 0.5 * (-(1 - p) @ D) / len(D)\nprint(\"pesos aprendidos [corrección, largo]:\", np.round(w, 2))\n\ncorta_ok  = np.array([1, 1.0])    # correcta, 100 palabras\nlarga_mal = np.array([0, 4.5])    # incorrecta, 450 palabras\nprint(\"recompensa corta y correcta:  \", round(float(w @ corta_ok), 2))\nprint(\"recompensa larga e incorrecta:\", round(float(w @ larga_mal), 2))",
+      "salida": "pesos aprendidos [corrección, largo]: [2.   0.61]\nrecompensa corta y correcta:   2.6\nrecompensa larga e incorrecta: 2.73",
+      "pie": "Solo NumPy, con anotadores simulados y semilla fija. Los pesos 2,0 y 0,6 del anotador son ilustrativos. La pérdida −log σ(r_elegida − r_rechazada) es la que se usa para entrenar modelos de recompensa con pares."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Leé la salida del modelo de recompensa",
+      "md": "Simulamos anotadores que valoran la corrección (peso 2) pero también se dejan llevar por el largo (peso 0,6 por cada cien palabras). Con 4.000 pares, el modelo de recompensa recupera casi exactamente esos pesos: **[2,0; 0,61]**. Hizo bien su trabajo: aprendió lo que preferían los anotadores.\n\nEl problema aparece al comparar dos respuestas. Una correcta de 100 palabras recibe 2,0 + 0,61 = **2,6**. Una incorrecta de 450 palabras recibe 0,61 × 4,5 ≈ **2,73**. La respuesta equivocada pero larga gana. Si después optimizás una política contra este modelo de recompensa, el camino más barato para subir la recompensa no es acertar más: es **escribir más**. Eso es el efecto de largo, y es una forma de **sobreoptimización**: explotar las fallas del sustituto en lugar de mejorar lo que te importa.\n\nEl modelo de recompensa usa el **modelo de Bradley-Terry**: la probabilidad de que A se prefiera a B es σ(r(A) − r(B)), donde σ es la función sigmoide. Solo importan las **diferencias** de recompensa, así que sumarle una constante a todas las recompensas no cambia nada. Ese detalle es la llave de DPO."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Cómo se hace RLHF, parte 1: PPO, la versión original y quisquillosa",
+      "md": "Con un pipeline de preferencias de buena calidad, ¿cómo adaptás el modelo? El enfoque original, el de InstructGPT y de Stiennon 2020, es **PPO** (*Proximal Policy Optimization*). Su objetivo parece inocente: maximizar la recompensa del modelo de recompensa, con una penalización por alejarse del modelo SFT.\n\n`max_π E_{x, y~π}[ r(x, y) ] − β · KL( π(·|x) ‖ π_ref(·|x) )`\n\nLa penalización **KL** (una medida de cuánto difieren dos distribuciones) evita que el modelo se vaya a regiones donde el modelo de recompensa ya no es confiable. La clase presenta las ideas de PPO en tres intentos:\n\n**Intento 1: gradiente de la política.** La identidad básica es\n\n`∇_θ E_{p_θ}[R(z)] = E_{p_θ}[ R(z) ∇_θ log p_θ(z) ]`\n\nEn palabras: generá muestras, y subí la probabilidad de las que tuvieron recompensa alta en proporción a su recompensa. Funciona, pero las **varianzas son demasiado altas**: con pocas muestras el gradiente salta de un lado a otro.\n\n**Intento 2: TRPO.** Linealizás el problema alrededor de la política actual y das pasos que no se alejen demasiado (una restricción de KL entre la política vieja y la nueva). Es más estable, pero caro de calcular.\n\n**Intento 3: PPO.** En lugar de la restricción, **recortás** el cociente entre la política nueva y la vieja, ρ = π_nueva(a)/π_vieja(a), a un intervalo [1 − ε, 1 + ε]. El término que se maximiza es\n\n`min( ρ · A, clip(ρ, 1 − ε, 1 + ε) · A )`\n\ndonde A es la **ventaja** (cuánto mejor fue esa acción que lo esperado). Si la acción fue buena (A > 0), no te deja ganar más subiendo ρ por encima de 1 + ε; si fue mala, no te deja \"escaparte\" bajando ρ por debajo de 1 − ε. Así cada actualización queda cerca de la política que generó los datos.\n\nPPO necesita, a la vez, la política, la política de referencia, el modelo de recompensa y normalmente un modelo de valor para estimar la ventaja; y necesita **generar muestras** (rollouts) en cada iteración. Por eso es quisquilloso y caro.\n\n**¿Se puede evitar el RL?** Antes de DPO, la gente probó cosas razonables: entrenar con un token de control (SFT sobre los pares, con [BUENO] delante de la elegida y [MALO] delante de la rechazada); entrenar solo con las respuestas preferidas; entrenar un modelo de recompensa, generar salidas y ajustar con la mejor; o generar 1.024 salidas y quedarse con la mejor (*best-of-n*)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Cómo se hace RLHF, parte 2: DPO, RLHF sin lágrimas",
+      "md": "**DPO** (*Direct Preference Optimization*, Rafailov y colegas, 2023) simplifica PPO sacando el modelo de recompensa explícito y todo lo que es *on-policy* (rollouts, bucles externos). En su lugar: pasos de gradiente que suben la log-probabilidad de lo bueno y pasos negativos sobre lo malo, ponderados de la forma adecuada. El título del paper lo resume: *tu modelo de lenguaje es en secreto un modelo de recompensa*.\n\n**La derivación en tres pasos.**\n\n**Paso 1, suposición no paramétrica.** Partís del mismo objetivo de RLHF con KL. Si suponés que la política puede ser *cualquier* distribución (no una red con parámetros), el maximizador tiene forma cerrada:\n\n`π*(y|x) = π_ref(y|x) · exp( r(x,y) / β ) / Z(x)`\n\ndonde Z(x) es la constante que normaliza para que las probabilidades sumen 1.\n\n**Paso 2, despejar la recompensa implícita.** Tomás logaritmo y despejás r:\n\n`r(x,y) = β · log( π*(y|x) / π_ref(y|x) ) + β · log Z(x)`\n\nAhora la recompensa queda escrita **en términos de la política**. Cualquier política define una recompensa implícita.\n\n**Paso 3, optimizar con pérdida supervisada.** Metés esa recompensa en el modelo de Bradley-Terry, el mismo objetivo con que Stiennon entrenaba modelos de recompensa. Como Bradley-Terry solo usa la diferencia r(y_w) − r(y_l) entre la respuesta elegida y_w y la rechazada y_l, el término β log Z(x) **se cancela**. Queda la pérdida de DPO:\n\n`L_DPO = −E[ log σ( β log(π_θ(y_w|x)/π_ref(y_w|x)) − β log(π_θ(y_l|x)/π_ref(y_l|x)) ) ]`\n\nConceptualmente, es **máxima verosimilitud sobre las preferencias por pares**, con la suposición no paramétrica y una parametrización alternativa de la recompensa a través de la política.\n\n**Qué hace el gradiente.** Si llamás r̂ = β log(π_θ/π_ref) a la recompensa implícita, el gradiente es\n\n`∇L = −β · σ( r̂(y_l) − r̂(y_w) ) · [ ∇ log π_θ(y_w|x) − ∇ log π_θ(y_l|x) ]`\n\nO sea: gradiente positivo sobre lo bueno, negativo sobre lo malo, **escalado por el error de predicción** del modelo de recompensa implícito. Si el modelo ya ordena bien el par con margen grande, σ(r̂_l − r̂_w) es chico y el ejemplo casi no empuja. Si lo ordena al revés, empuja fuerte.\n\nEl paper reporta que DPO es estable, liviano y necesita poco ajuste de hiperparámetros, no requiere muestrear del modelo durante el ajuste, controla el sentimiento de las generaciones mejor que PPO e iguala o mejora la calidad en resúmenes y diálogo de un turno. Por eso se volvió la opción por defecto en muchos modelos abiertos, incluida la familia LLaMA, a veces combinado con iteración experta (generar, filtrar lo mejor y reentrenar)."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: pérdida y peso de DPO, y el recorte de PPO",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nsig = lambda z: 1 / (1 + np.exp(-z))\n\nbeta = 0.1\n# log-probabilidades (suma sobre tokens) de la respuesta elegida (w) y la rechazada (l)\nlogp_pol = {\"w\": -42.0, \"l\": -40.0}   # política que estamos entrenando\nlogp_ref = {\"w\": -45.0, \"l\": -41.0}   # modelo de referencia (el SFT congelado)\n\nr_w = beta * (logp_pol[\"w\"] - logp_ref[\"w\"])   # recompensa implícita de la elegida\nr_l = beta * (logp_pol[\"l\"] - logp_ref[\"l\"])   # recompensa implícita de la rechazada\nmargen = r_w - r_l\nprint(f\"recompensas implícitas: elegida={r_w:.2f} rechazada={r_l:.2f} margen={margen:.2f}\")\nprint(f\"pérdida DPO = -log σ(margen) = {-np.log(sig(margen)):.4f}\")\nprint(f\"peso del gradiente σ(-margen) = {sig(-margen):.4f}\")\n\n# PPO: el término recortado para distintos cocientes nuevo/viejo, con ventaja positiva y negativa\neps = 0.2\nfor A in (1.0, -1.0):\n    fila = []\n    for ratio in (0.5, 0.9, 1.0, 1.1, 1.5):\n        obj = min(ratio * A, np.clip(ratio, 1 - eps, 1 + eps) * A)\n        fila.append(f\"{ratio}:{obj:+.2f}\")\n    print(f\"ventaja {A:+.0f} ->\", \"  \".join(fila))",
+      "salida": "recompensas implícitas: elegida=0.30 rechazada=0.10 margen=0.20\npérdida DPO = -log σ(margen) = 0.5981\npeso del gradiente σ(-margen) = 0.4502\nventaja +1 -> 0.5:+0.50  0.9:+0.90  1.0:+1.00  1.1:+1.10  1.5:+1.20\nventaja -1 -> 0.5:-0.80  0.9:-0.90  1.0:-1.00  1.1:-1.10  1.5:-1.50",
+      "pie": "Solo NumPy. Las log-probabilidades son inventadas para el ejemplo; β = 0,1 es el valor por defecto de DPOTrainer en TRL y ε = 0,2 es un valor de recorte común en PPO."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Pérdida de DPO y peso del gradiente según el margen de recompensas implícitas",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "-3",
+            "-2",
+            "-1",
+            "0",
+            "1",
+            "2",
+            "3"
+          ],
+          "datasets": [
+            {
+              "label": "Pérdida −log σ(margen)",
+              "data": [
+                3.049,
+                2.127,
+                1.313,
+                0.693,
+                0.313,
+                0.127,
+                0.049
+              ]
+            },
+            {
+              "label": "Peso del gradiente σ(−margen)",
+              "data": [
+                0.953,
+                0.881,
+                0.731,
+                0.5,
+                0.269,
+                0.119,
+                0.047
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Margen r̂(elegida) − r̂(rechazada)"
+              }
+            },
+            "y": {
+              "title": {
+                "display": true,
+                "text": "Valor"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Valores calculados con σ(z) = 1/(1 + e^−z) para márgenes enteros de −3 a 3, redondeados a 3 decimales."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: una actualización de DPO",
+      "md": "Reproducí la salida del juguete con lápiz. Tenés β = 0,1 y las log-probabilidades totales de las dos respuestas bajo la política y bajo la referencia.",
+      "pasos": [
+        "Recompensa implícita de la elegida: β · (log π − log π_ref) = 0,1 · (−42 − (−45)) = 0,1 · 3 = 0,30. La política ya le da a la respuesta buena más probabilidad que la referencia.",
+        "Recompensa implícita de la rechazada: 0,1 · (−40 − (−41)) = 0,1 · 1 = 0,10. Ojo: la política también subió la mala, pero menos.",
+        "Margen: 0,30 − 0,10 = 0,20. Es positivo: el modelo implícito ya ordena bien el par, pero con poca seguridad.",
+        "σ(0,20) = 1/(1 + e^−0,2). Como e^−0,2 ≈ 0,8187, queda 1/1,8187 ≈ 0,550. Pérdida: −ln 0,550 ≈ 0,598.",
+        "Peso del gradiente: σ(−0,20) = 1 − 0,550 = 0,450. El par todavía empuja casi la mitad de lo máximo; con margen 3 empujaría solo 0,047 (ver el gráfico).",
+        "Recorte de PPO con ventaja +1 y ε = 0,2: si ρ = 1,5, el término sin recortar vale 1,5, el recortado vale 1,2, y el mínimo es 1,2. Ya no conviene alejarse más. Con ventaja −1 y ρ = 0,5: sin recortar −0,5, recortado −0,8; el mínimo es −0,8, así que bajar la probabilidad por debajo de 0,8 no suma."
+      ]
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "SFT, RLHF con PPO y DPO lado a lado",
+      "columnas": [
+        "Método",
+        "Datos que necesita",
+        "Qué optimiza",
+        "Modelos en memoria",
+        "Puntos débiles"
+      ],
+      "filas": [
+        [
+          "SFT",
+          "Demostraciones: prompt y respuesta buena",
+          "Log-verosimilitud de la respuesta (imitación)",
+          "Uno: la política",
+          "Techo en la calidad de quien escribe; puede inducir alucinaciones"
+        ],
+        [
+          "RLHF con PPO",
+          "Pares de preferencias para el modelo de recompensa y prompts para generar",
+          "Recompensa aprendida menos β · KL con la referencia",
+          "Política, referencia, modelo de recompensa y normalmente uno de valor",
+          "Quisquilloso, caro, necesita rollouts; sobreoptimiza la recompensa"
+        ],
+        [
+          "DPO",
+          "Pares de preferencias (prompt, elegida, rechazada)",
+          "Bradley-Terry sobre la recompensa implícita β log(π/π_ref)",
+          "Política y referencia",
+          "Datos fijos (sin muestrear de la política); también sufre efecto de largo"
+        ]
+      ],
+      "pie": "Resumen propio basado en las diapositivas de la clase 15 de CS336 y en los papers de InstructGPT y DPO."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Variantes, resultados contingentes y qué vigilar",
+      "md": "**Variantes.** Hay muchísimas variantes de DPO. La clase destaca dos que aparecen en el paper de Tulu 3: **SimPO**, que elimina el modelo de referencia, y **DPO normalizado por largo**, que divide la log-probabilidad por la cantidad de tokens para no premiar respuestas largas. En TRL, la lista de tipos de pérdida para DPO pasa de una docena (`sigmoid`, `hinge`, `ipo`, entre otras).\n\n**Pero PPO también funciona, y a veces mejor.** Los trabajos empíricos sobre RL son traicioneros: muchos resultados dependen mucho de los detalles del experimento (datos, modelo base, hiperparámetros). Un paper que dice \"DPO gana\" y otro que dice \"PPO gana\" pueden ser los dos ciertos en su configuración.\n\n**Qué vigilar:**\n\n- **Sobreoptimización.** Con muchos optimizadores tipo RLHF, optimizar la recompensa empieza a sobreajustar pasado cierto punto: la recompensa aprendida sigue subiendo pero la calidad real baja. La clase muestra que pasa con preferencias humanas y con preferencias de un modelo ruidosas, pero **no** con preferencias de un modelo sin ruido. El ruido y las fallas del sustituto son lo que se explota. Por eso existe el término KL.\n- **Colapso de modos y calibración.** Después del RLHF, el modelo ya no es un modelo probabilístico en el sentido del preentrenamiento: por defecto **no está calibrado** (la probabilidad que asigna no refleja qué tan seguido acierta) y tiende a concentrarse en pocas respuestas. Un ejemplo ilustrativo: si le pedís muchas veces \"un número al azar del 1 al 10\", es esperable que repita siempre los mismos pocos números.\n\n**Resumen de la parte de RLHF.** (1) Juntar datos de RLHF también es difícil, con muchos factores de confusión (anotadores, estilo, largo). (2) Los algoritmos de RLHF son más complejos que el SFT, sobre todo PPO. (3) Hay que tener cuidado con el impacto de **(sobre)optimizar** la recompensa."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Caso real, costos y límites",
+      "md": "**Caso real: InstructGPT.** El paper de Ouyang y colegas (2022) es el ejemplo canónico del pipeline completo. Demostraciones y comparaciones de anotadores, SFT sobre GPT-3, modelo de recompensa, PPO. El resultado que vale recordar: un modelo **100 veces más chico** (1.300 millones contra 175.000 millones de parámetros) fue preferido por las personas. El post-training no agrega mucho conocimiento, pero cambia por completo cómo se usa el que hay.\n\n**Costos.** El SFT cuesta lo mismo por token que el preentrenamiento, pero con muchos menos tokens. El costo grande está en los **datos**: demostraciones y comparaciones escritas por personas, cada vez más por expertos. PPO, además, multiplica la memoria (varios modelos a la vez) y agrega generación en cada paso. DPO baja eso a dos modelos y sin generación, a cambio de trabajar con datos fijos.\n\n**Límites.**\n\n- Las preferencias son de **ciertas personas**: cambian con quién anota y heredan sus sesgos de estilo.\n- Lo que se optimiza es un **sustituto** de lo que querés; cuanto más fuerte optimizás, más se notan sus fallas.\n- El SFT con hechos nuevos puede **aumentar las alucinaciones**; para conocimiento nuevo, el preentrenamiento o la recuperación de documentos suelen ser mejores caminos.\n- La seguridad con pocos ejemplos funciona, pero tiene un costo de **rechazos exagerados** si te pasás.\n\nUn ejemplo de acá: si una empresa argentina quiere un asistente que responda consultas sobre facturación electrónica, el SFT con unas centenas de buenos ejemplos le enseña el **formato** y el tono. Si los ejemplos incluyen datos de normativa que el modelo no conocía, corre el riesgo de que invente resoluciones con forma convincente. Para la normativa conviene darle los documentos en el contexto en el momento de responder."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: corregí el sesgo de largo de un modelo de recompensa",
+      "md": "Usá el juguete de Bradley-Terry. Querés un modelo de recompensa que premie la corrección y no el largo, aunque los anotadores se dejen llevar por el largo.",
+      "pasos": [
+        "Corré el juguete y anotá los pesos aprendidos y las dos recompensas finales.",
+        "Primera corrección (controlar por largo en los datos): cuando armes los pares, generá b con el mismo largo que a (b[1] = a[1]). Volvé a entrenar.",
+        "Segunda corrección (control explícito en el modelo): volvé a los pares originales, entrená igual y, al usar la recompensa, poné en cero el peso del largo (w[1] = 0).",
+        "Compará en los tres casos la recompensa de la respuesta corta y correcta contra la larga e incorrecta.",
+        "Escribí en dos frases qué corrección preferirías y por qué."
+      ],
+      "listo": "Está listo si en las dos correcciones la respuesta corta y correcta recibe más recompensa que la larga e incorrecta, y podés explicar por qué en la primera el peso del largo aprendido se vuelve poco confiable.",
+      "solucion": "**Primera corrección**: si a y b tienen siempre el mismo largo, la diferencia de rasgos D tiene la segunda columna en cero. El gradiente nunca toca w[1], que se queda en 0 (su valor inicial): el modelo no puede aprender nada del largo porque los pares no lo muestran. La recompensa queda 2,0 para la corta correcta y 0 para la larga incorrecta. Es lo que hacen los diseños de anotación que comparan respuestas de largo parecido.\n\n**Segunda corrección**: el modelo aprende [2,0; 0,61] como antes, y al usarlo ignorás el largo: 2,0 contra 0. Es parecido a lo que hacen los métodos que normalizan o penalizan el largo (como DPO normalizado por largo).\n\n**Cuál conviene**: la primera es más limpia porque no depende de saber de antemano qué rasgo es espurio; la segunda es más barata, pero solo sirve si el sesgo está en un rasgo que podés medir y separar. En modelos reales el largo no es una columna aparte sino algo mezclado en la representación, y por eso el problema es difícil."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "El post-training no le enseña al modelo cosas nuevas: le enseña **qué hacer con lo que ya sabe**. El SFT **imita** demostraciones y funciona mejor cuanto más se limita a extraer comportamientos del preentrenamiento; el RLHF **optimiza preferencias**, que es más fácil de juntar que escribir respuestas excelentes, pero optimiza un sustituto con sesgos (como el largo). PPO lo hace con RL y un modelo de recompensa; DPO muestra que, con un truco algebraico, **la política misma es el modelo de recompensa** y alcanza una pérdida supervisada sobre pares."
+    }
+  ],
+  "resumen": [
+    "El post-training lleva a un modelo preentrenado (como GPT-3) a seguir instrucciones (como InstructGPT) con dos pasos: **SFT** (imitación) y **RLHF** (optimización de preferencias).",
+    "Los datos de SFT pasaron de tareas de NLP con plantillas (FLAN) a conversaciones largas (OpenAssistant) y a uso de herramientas (Nemotron); el estilo y el largo pesan mucho en las evaluaciones por preferencias.",
+    "Ajustar con hechos que el modelo no sabe puede **aumentar las alucinaciones**; pocos ejemplos de seguridad mejoran mucho, y el **mid-training** mezcla instrucciones en el preentrenamiento para escalar sin olvido.",
+    "El RLHF se justifica por la **brecha entre generar y verificar**: juntar preferencias por pares es más fácil que escribir respuestas excelentes, pero los anotadores tienen sesgos, como premiar lo largo.",
+    "**PPO** optimiza un modelo de recompensa con RL y recorte del cociente de políticas; **DPO** usa la recompensa implícita β log(π/π_ref) y una pérdida supervisada sobre pares; ambos pueden **sobreoptimizar**."
+  ],
+  "glosario": [
+    {
+      "es": "Ajuste fino supervisado",
+      "en": "supervised fine-tuning (SFT)",
+      "def": "Entrenamiento con descenso de gradiente sobre pares de prompt y respuesta, con la pérdida calculada sobre los tokens de la respuesta."
+    },
+    {
+      "es": "Mid-training",
+      "en": "mid-training / two-phase training",
+      "def": "Etapa en la que se mezclan datos de instrucciones dentro del preentrenamiento antes de un SFT corto, para escalar sin olvido catastrófico."
+    },
+    {
+      "es": "Brecha entre generar y verificar",
+      "en": "generator-verifier gap",
+      "def": "Diferencia entre lo que una persona sabe escribir y lo que sabe reconocer como mejor; justifica optimizar preferencias en vez de solo imitar."
+    },
+    {
+      "es": "Modelo de Bradley-Terry",
+      "en": "Bradley-Terry model",
+      "def": "Modelo que da la probabilidad de preferir A sobre B como σ(r(A) − r(B)); con él se entrenan los modelos de recompensa y se deriva DPO."
+    },
+    {
+      "es": "Recompensa implícita",
+      "en": "implicit reward",
+      "def": "En DPO, la recompensa β · log(π_θ(y|x) / π_ref(y|x)) que define cualquier política respecto de la referencia."
+    },
+    {
+      "es": "Sesgo de largo",
+      "en": "length bias",
+      "def": "Tendencia de evaluadores y modelos de recompensa a preferir respuestas más largas, que el RLHF amplifica."
+    },
+    {
+      "es": "Objetivo recortado de PPO",
+      "en": "PPO clipped objective",
+      "def": "Término min(ρ · A, clip(ρ, 1 − ε, 1 + ε) · A) que impide que una actualización aleje demasiado la política nueva de la vieja."
+    },
+    {
+      "es": "Sobreoptimización de la recompensa",
+      "en": "reward overoptimization",
+      "def": "Situación en que la recompensa aprendida sigue subiendo mientras la calidad real baja, porque la política explota fallas del sustituto."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "¿Qué mostró InstructGPT sobre el tamaño del modelo?",
+      "opciones": [
+        "Que hace falta un modelo más grande que GPT-3 para seguir instrucciones",
+        "Que las personas prefirieron las salidas del InstructGPT de 1.300 millones de parámetros a las del GPT-3 de 175.000 millones",
+        "Que el SFT solo ya iguala al RLHF",
+        "Que el tamaño no influye en la calidad"
+      ],
+      "correcta": 1,
+      "explicacion": "El modelo ajustado, 100 veces más chico, fue preferido en evaluaciones humanas: el post-training cambia mucho cómo se usa lo que el modelo sabe."
+    },
+    {
+      "pregunta": "Según Gekhman y colegas (2024), ¿qué pasa al ajustar con ejemplos que traen conocimiento nuevo?",
+      "opciones": [
+        "Se aprenden más rápido que los conocidos",
+        "No tienen ningún efecto",
+        "Se aprenden más lento y, una vez aprendidos, aumentan la tendencia a alucinar",
+        "Eliminan las alucinaciones"
+      ],
+      "correcta": 2,
+      "explicacion": "Por eso la clase sugiere que quizás no quieras ajustar con conocimiento de la cola: el modelo aprende la forma (por ejemplo, citar) sin el contenido."
+    },
+    {
+      "pregunta": "En la derivación de DPO, ¿por qué desaparece el término β log Z(x)?",
+      "opciones": [
+        "Porque Z(x) vale siempre 1",
+        "Porque Bradley-Terry solo usa diferencias de recompensa para el mismo prompt, y ese término es igual para las dos respuestas",
+        "Porque se aproxima con muestras",
+        "Porque β es cero"
+      ],
+      "correcta": 1,
+      "explicacion": "Z(x) depende solo del prompt, así que se cancela en r(y_w) − r(y_l). Eso permite entrenar sin calcular la constante de normalización."
+    },
+    {
+      "pregunta": "En PPO con ε = 0,2 y ventaja positiva, el cociente de políticas vale 1,5. ¿Cuánto vale el término recortado si A = 1?",
+      "opciones": [
+        "1,5",
+        "1,2",
+        "0,8",
+        "0"
+      ],
+      "correcta": 1,
+      "explicacion": "min(1,5 · 1, clip(1,5; 0,8; 1,2) · 1) = min(1,5; 1,2) = 1,2. Subir más el cociente no da más objetivo."
+    },
+    {
+      "pregunta": "Tu modelo de recompensa premia más una respuesta larga e incorrecta que una corta y correcta. ¿Qué riesgo trae optimizar contra él?",
+      "opciones": [
+        "Ninguno, porque PPO tiene recorte",
+        "Que la política aprenda a escribir más en lugar de acertar más: sobreoptimización y efecto de largo",
+        "Que la política se vuelva más corta",
+        "Que el modelo de recompensa deje de funcionar"
+      ],
+      "correcta": 1,
+      "explicacion": "La política explota las fallas del sustituto. El efecto de largo es una de las consecuencias más marcadas del RLHF."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Stanford CS336: Language Modeling from Scratch (calendario oficial, primavera 2026)",
+      "url": "https://cs336.stanford.edu"
+    },
+    {
+      "nombre": "CS336, diapositivas oficiales de la clase 15 (lecture_15.pdf)",
+      "url": "https://github.com/stanford-cs336/lectures/blob/main/lecture_15.pdf"
+    },
+    {
+      "nombre": "Ouyang y otros: Training language models to follow instructions with human feedback (InstructGPT)",
+      "url": "https://arxiv.org/abs/2203.02155"
+    },
+    {
+      "nombre": "Rafailov y otros: Direct Preference Optimization, Your Language Model is Secretly a Reward Model",
+      "url": "https://arxiv.org/abs/2305.18290"
+    },
+    {
+      "nombre": "Stiennon y otros: Learning to summarize from human feedback",
+      "url": "https://arxiv.org/abs/2009.01325"
+    },
+    {
+      "nombre": "Gekhman y otros: Does Fine-Tuning LLMs on New Knowledge Encourage Hallucinations?",
+      "url": "https://arxiv.org/abs/2405.05904"
+    },
+    {
+      "nombre": "Bianchi y otros: Safety-Tuned LLaMAs",
+      "url": "https://arxiv.org/abs/2309.07875"
+    },
+    {
+      "nombre": "Hugging Face TRL: DPO Trainer",
+      "url": "https://huggingface.co/docs/trl/dpo_trainer"
+    }
+  ],
+  "verificado": "2026-12-16",
+  "videos": [
+    {
+      "titulo": "Direct Preference Optimization (DPO) explained: Bradley-Terry model, log probabilities, math",
+      "url": "https://www.youtube.com/watch?v=hvGa5Mba4c8",
+      "idioma": "en",
+      "tema": "Derivación de DPO y modelo de Bradley-Terry",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "RLHF, PPO and DPO for Large language models",
+      "url": "https://www.youtube.com/watch?v=Ju-pFJNfOfY",
+      "idioma": "en",
+      "tema": "RLHF con PPO y DPO",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "RLHF Explained",
+      "url": "https://www.youtube.com/watch?v=nSrj1J6ODoM",
+      "idioma": "en",
+      "tema": "Qué es el RLHF",
+      "verificado": "2026-12-16"
+    }
+  ]
+}

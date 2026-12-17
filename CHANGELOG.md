@@ -10,6 +10,24 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.28.0] - 2026-12-16
+
+### Agregado
+- **16 lecciones nuevas de módulos de programas**:
+  - Stanford CS 336: C-1210 (Inferencia), C-1211 (Leyes de escalado, parte 2), C-1212 (Evaluación), C-1213 (Datos: fuentes), C-1214 (Datos: filtrado, deduplicación y mezcla), C-1215 (Mid- y post-training), C-1216 (Post-training con RLVR), C-1217 (Alineación y multimodalidad), C-1218 y C-1219 (charlas invitadas de Daniel Selsam y Dan Fu) y C-1220 a C-1224 (Trabajos prácticos 1 a 5).
+  - Stanford CME 295: C-1301 (Transformers).
+  - Donde la página oficial solo publica el título, los temas salen del código o las diapositivas oficiales de la clase. Las charlas invitadas no reconstruyen lo que se dijo: desarrollan los trabajos públicos de cada invitado y lo aclaran al principio. Los trabajos prácticos explican qué pide cada uno y qué hay que saber, sin resolver las consignas.
+  - Cada lección trae 3 videos de YouTube (en inglés: las búsquedas en español no dieron nada que sirva).
+- 82 conceptos nuevos en el diccionario (1.558 en total).
+- Suben los 177 candidatos de videos de 1.27.1 y 87 nuevos de esta tanda a `data/videos_candidatos.json`, para que la acción "Videos" los revise y elija.
+
+### Cambiado
+- La acción "Videos" ahora usa la clave `YOUTUBE_API_KEY` también en el diagnóstico manual, que muestra si la API anda o el error exacto (sin mostrar la clave).
+- Con la clave cargada, `tools/verificar_videos.py` vuelve a elegir una vez las lecciones que se habían elegido solo por vistas, ahora con vistas y "me gusta" de la API, y las marca con `elegidos_con: "api"`.
+
+### Pendiente
+- Quedan 103 módulos de programas por escribir en `tools/pendientes_programas.txt`.
+
 ## [1.27.1] - 2026-12-16
 
 ### Agregado

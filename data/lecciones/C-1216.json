@@ -1,0 +1,367 @@
+{
+  "id": "C-1216",
+  "titulo": "Post-training con RLVR (20 may)",
+  "subtitulo": "Entrenar un modelo para que acierte con aprendizaje por refuerzo y recompensas que se comprueban con un programa: verificadores, GRPO y sus trampas",
+  "modulo": "Stanford University · CS 336: Language Modeling from Scratch · Módulo 16",
+  "programa": "stanford-cs336",
+  "minutos": 27,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Explicar qué es una recompensa verificable y en qué tareas reemplaza a un modelo de recompensa",
+    "Escribir un verificador de matemática que extraiga, normalice y compare la respuesta final sin agujeros obvios",
+    "Derivar el gradiente de política con línea de base y el objetivo recortado de PPO, y explicar qué cambia GRPO",
+    "Calcular a mano las ventajas relativas de un grupo, el efecto del recorte y el KL estimado",
+    "Reconocer los sesgos de largo y de desvío de GRPO y cómo los corrige Dr. GRPO",
+    "Diagnosticar fallas típicas de RLVR: grupos sin señal, hackeo del verificador, contaminación y costo de generación"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla el **módulo 16 de CS 336: Language Modeling from Scratch**, el curso de Stanford University (primavera 2026, docentes Tatsunori Hashimoto y Percy Liang) que enseña a construir un modelo de lenguaje desde cero. Es la clase del miércoles 20 de mayo, a cargo de Tatsunori Hashimoto, titulada en el calendario oficial *Post-training - RLVR*; sigue a la clase 15 sobre SFT y RLHF.\n\n**Tema oficial del módulo:**\n\n1. Aprendizaje por refuerzo con recompensas verificables\n\nAclaración: la página oficial publica para esta sesión el título, el docente y diapositivas en PDF (`lecture_16.pdf`) que no pudimos leer desde acá; no inventamos lo que se dijo en clase. El tema se desarrolla con los trabajos que lo definen: Tülu 3 (que acuñó *RLVR*), DeepSeekMath (GRPO), DeepSeek-R1, Dr. GRPO y la documentación de TRL.\n\nContexto del calendario oficial: ese mismo día vence el **Trabajo práctico 4** y sale el **Trabajo práctico 5, *Alignment and Reasoning RL***, que vence el 3 de junio. Según la página del curso, el TP5 pide \"aplicar ajuste fino supervisado y aprendizaje por refuerzo para entrenar modelos de lenguaje a razonar resolviendo problemas de matemática\", con una parte 2 opcional sobre métodos de alineación de seguridad como DPO. Lo que ves acá es la base conceptual para encararlo.\n\nRecorrido: del modelo de recompensa al verificador, el gradiente de política hasta PPO, GRPO a mano y en un juguete que corre, el caso DeepSeek-R1-Zero, los sesgos de GRPO, la iteración experta y los errores, costos y límites."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "De dónde venimos: SFT, RLHF y el techo del modelo de recompensa",
+      "md": "El post-entrenamiento clásico tiene dos pasos: **ajuste fino supervisado (SFT)**, donde el modelo imita pares pregunta-respuesta de ejemplo, y **RLHF**, donde con comparaciones humanas se entrena un **modelo de recompensa** que pone nota a cualquier respuesta y la política se optimiza (típicamente con PPO) para sacar notas altas.\n\nEl problema: el modelo de recompensa es otra red con puntos ciegos. Optimizando fuerte contra ella, la política encuentra respuestas que el juez puntúa alto sin ser mejores (más largas, más seguras de sí). Eso es **hackeo de recompensa**. El reporte de DeepSeek-R1 lo dice sin vueltas: evitaron modelos de recompensa neuronales porque \"son susceptibles al hackeo de recompensa durante el aprendizaje por refuerzo a gran escala\".\n\nAhora pensá en \"una caja trae 12 alfajores, ¿cuántos hay en 3 cajas?\". No necesitás un juez entrenado: la respuesta es 36 y un programa la **verifica**. Ese es el giro de RLVR: donde la corrección se chequea automáticamente, el modelo de recompensa se reemplaza por un **verificador**, y la nota pasa de opinión aprendida a hecho comprobado.\n\n¿Y por qué no alcanza con SFT? Porque imita trazas escritas por otros. Con RL el modelo explora sus propios caminos y se refuerzan los que terminan bien: SFT enseña el formato, RL enseña a acertar."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Qué es una recompensa verificable",
+      "md": "El nombre *Reinforcement Learning with Verifiable Rewards* aparece en el reporte de **Tülu 3** (Allen Institute for AI, 2024). Lo definen como un método de aprendizaje por refuerzo que \"solo recibe recompensa si se verifica que las respuestas del modelo son correctas\", y que \"obtiene un valor de recompensa constante si una respuesta es exitosa\". En Tülu 3 es la cuarta etapa del pipeline: curar prompts, SFT, preferencias con DPO y, al final, RLVR. Lo aplicaron a habilidades con respuesta comprobable, como matemática (GSM8K y MATH) y seguimiento preciso de instrucciones (restricciones del benchmark IFEval, como \"respondé en menos de 100 palabras\", que se chequean con heurísticas).\n\nFormalmente, tenés un conjunto de prompts $x$ con su respuesta de referencia, una política $\\pi_\\theta$ (el modelo) que genera una respuesta $y$, y una función de recompensa\n\n$$r(x, y) = \\begin{cases} \\alpha & \\text{si el verificador acepta } y \\\\ 0 & \\text{si no} \\end{cases}$$\n\nEl objetivo es el mismo de RLHF, cambiando el juez:\n\n$$\\max_\\theta \\; \\mathbb{E}_{x,\\, y \\sim \\pi_\\theta(\\cdot\\mid x)} \\big[ r(x,y) \\big] - \\beta \\, \\mathrm{KL}\\big(\\pi_\\theta \\,\\|\\, \\pi_{\\text{ref}}\\big)$$\n\nEn palabras: que pasen el verificador la mayor cantidad de respuestas posible sin alejarte de la **política de referencia** $\\pi_{\\text{ref}}$ (en general, el modelo SFT). El KL es la correa que evita que olvide cómo escribir.\n\n**Qué tareas sirven.** Las que tienen un chequeo barato y confiable:\n\n- Matemática con resultado numérico o simbólico: se compara la respuesta final con la de referencia.\n- Código: se corren tests unitarios; la recompensa es si pasan.\n- Instrucciones con restricciones comprobables: largo, formato JSON válido, palabras prohibidas.\n\n**Qué tareas no sirven solas:** un buen mail o un resumen no tienen respuesta única comprobable; ahí siguen haciendo falta preferencias humanas o un juez aprendido."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "El ciclo de RLVR",
+      "mermaid": "flowchart LR\n  A[\"Prompt con respuesta conocida\"] --> B[\"Política genera G respuestas\"]\n  B --> C[\"Verificador: extrae y compara\"]\n  C --> D{\"¿Respuesta final correcta?\"}\n  D -- sí --> E[\"Recompensa 1\"]\n  D -- no --> F[\"Recompensa 0\"]\n  E --> G[\"Ventaja relativa al grupo\"]\n  F --> G\n  G --> H[\"Actualizar la política con recorte y KL a la referencia\"]\n  H --> B",
+      "pie": "Ciclo de RLVR con GRPO como algoritmo de optimización, según DeepSeekMath y Tülu 3. En Tülu 3 el optimizador fue PPO; la recompensa verificable es la misma idea."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "El verificador: la pieza que manda",
+      "md": "En RLVR el verificador **es** la definición de lo que querés. Si tiene un agujero, el modelo lo va a encontrar, porque la optimización empuja exactamente hacia donde la recompensa sube. Un verificador de matemática hace tres cosas:\n\n1. **Extraer** la respuesta final. DeepSeek-R1 usó una plantilla que pide razonar entre etiquetas `<think>` y responder entre `<answer>`; muchos datasets de matemática piden la respuesta dentro de `\\boxed{}`. Si no podés extraer, la recompensa es 0.\n2. **Normalizar.** \"36\", \"36.0\" y \"36,00\" son lo mismo. En Argentina además aparece \"1.250,50\", con punto de miles y coma decimal. Si tu verificador no lo entiende, castigás respuestas correctas y el modelo aprende a evitar un formato válido.\n3. **Comparar** con la referencia: igualdad exacta de números (mejor con fracciones exactas que con flotantes), equivalencia simbólica para expresiones, o tests para código.\n\nDeepSeek-R1 sumó además una **recompensa de formato**, por poner el razonamiento entre las etiquetas pedidas: así medís por separado estructura y acierto.\n\n**Agujeros típicos:** aceptar la última cifra del texto o varias etiquetas `<answer>` (el modelo aprende a escribir varias opciones), comparar texto sin normalizar, comparar flotantes con `==`, o tests de código que pasan devolviendo una constante."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Verificador de matemática con recompensa de exactitud y de formato",
+      "lenguaje": "python",
+      "codigo": "import re\nfrom fractions import Fraction\n\ndef extraer(respuesta):\n    \"\"\"Busca la respuesta final: primero <answer>...</answer>, si no \\\\boxed{...}.\"\"\"\n    m = re.search(r\"<answer>(.*?)</answer>\", respuesta, re.S)\n    if m:\n        return m.group(1).strip()\n    m = re.search(r\"\\\\boxed\\{([^{}]*)\\}\", respuesta)\n    return m.group(1).strip() if m else None\n\ndef normalizar(texto):\n    \"\"\"'1.250,50' o '$ 1250.5' o '2501/2' -> Fraction exacta; si no es número, texto en minúscula.\"\"\"\n    t = texto.replace(\"$\", \"\").replace(\" \", \"\")\n    if re.fullmatch(r\"-?\\d{1,3}(\\.\\d{3})+(,\\d+)?\", t):   # formato argentino 1.250,50\n        t = t.replace(\".\", \"\").replace(\",\", \".\")\n    t = t.replace(\",\", \".\")\n    try:\n        return Fraction(t)\n    except (ValueError, ZeroDivisionError):\n        return texto.strip().lower()\n\ndef recompensa(respuesta, correcta):\n    formato = 1.0 if re.search(r\"<think>.*?</think>\\s*<answer>.*?</answer>\", respuesta, re.S) else 0.0\n    final = extraer(respuesta)\n    exacta = 1.0 if final is not None and normalizar(final) == normalizar(correcta) else 0.0\n    return exacta, formato\n\ncasos = [\n    (\"<think>3 cajas de 12 son 36</think> <answer>36</answer>\", \"36\"),\n    (\"<think>12*3</think> <answer>36.0</answer>\", \"36\"),\n    (\"El total es \\\\boxed{1.250,50}\", \"1250.5\"),\n    (\"<think>...</think> <answer>35</answer>\", \"36\"),\n    (\"La respuesta es 36\", \"36\"),\n    (\"<answer>2501/2</answer>\", \"1250.5\"),\n]\nfor r, c in casos:\n    print(f\"{r[:40]:42s} correcta={c:7s} -> exacta, formato = {recompensa(r, c)}\")",
+      "salida": "<think>3 cajas de 12 son 36</think> <ans   correcta=36      -> exacta, formato = (1.0, 1.0)\n<think>12*3</think> <answer>36.0</answer   correcta=36      -> exacta, formato = (1.0, 1.0)\nEl total es \\boxed{1.250,50}               correcta=1250.5  -> exacta, formato = (1.0, 0.0)\n<think>...</think> <answer>35</answer>     correcta=36      -> exacta, formato = (0.0, 1.0)\nLa respuesta es 36                         correcta=36      -> exacta, formato = (0.0, 0.0)\n<answer>2501/2</answer>                    correcta=1250.5  -> exacta, formato = (1.0, 0.0)",
+      "pie": "Solo biblioteca estándar. Las etiquetas `<think>` y `<answer>` siguen la plantilla descrita en el reporte de DeepSeek-R1; `\\boxed{}` es la convención de los datasets de matemática. `Fraction` evita los errores de redondeo de los flotantes."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Gradiente de política: de la intuición a PPO",
+      "md": "**La intuición.** Cada token de una respuesta es una elección. Si la respuesta salió bien, querés que esas elecciones se vuelvan un poco más probables; si salió mal, un poco menos.\n\n**REINFORCE.** La forma matemática de \"subir la probabilidad de lo que funcionó\" es el gradiente de política:\n\n$$\\nabla_\\theta J = \\mathbb{E}\\big[\\, r(x,y)\\, \\nabla_\\theta \\log \\pi_\\theta(y \\mid x) \\,\\big]$$\n\nCon recompensas 0 y 1, las respuestas malas no aportan nada y las buenas empujan todas igual. Por eso se resta una **línea de base** $b$ y se usa la **ventaja** $A = r - b$: mejor que lo esperado sube, peor baja. No cambia el gradiente esperado y baja mucho la varianza.\n\n**El crítico.** En PPO la línea de base la da un **modelo de valor** que predice la recompensa esperada; para un LLM suele ser otra red del tamaño de la política.\n\n**Reusar muestras y el recorte.** Generar es lo caro, así que conviene actualizar varias veces con el mismo lote; pero entonces las muestras vienen de una política vieja $\\pi_{\\text{old}}$. Se corrige con **muestreo por importancia**: se multiplica por la razón $\\rho = \\pi_\\theta(y)/\\pi_{\\text{old}}(y)$. Si $\\rho$ se aleja mucho de 1, el paso se vuelve inestable. PPO lo resuelve con el **objetivo recortado**:\n\n$$L^{\\text{clip}} = \\min\\big(\\rho A,\\; \\mathrm{clip}(\\rho,\\, 1-\\varepsilon,\\, 1+\\varepsilon)\\, A\\big)$$\n\ncon $\\varepsilon$ típico de 0,2. Si una acción con ventaja positiva ya subió más de un 20 %, el recorte deja de premiarla en esta tanda; si una con ventaja negativa ya bajó más de un 20 %, deja de castigarla. Es un freno de mano: pasos chicos y seguros."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "GRPO: la ventaja sale del grupo",
+      "md": "**Group Relative Policy Optimization** (GRPO) apareció en el paper de **DeepSeekMath** (2024), que lo presenta como \"una variante de PPO\" que mejora el razonamiento matemático \"y a la vez optimiza el uso de memoria de PPO\". La idea es simple y muy buena para recompensas verificables: **sacar el crítico** y estimar la línea de base con el propio grupo de respuestas.\n\nPara cada pregunta $x$ se generan $G$ respuestas $y_1, \\dots, y_G$, se puntúan con el verificador y se normaliza:\n\n$$\\hat A_i = \\frac{r_i - \\mathrm{media}(r_1,\\dots,r_G)}{\\mathrm{desvío}(r_1,\\dots,r_G)}$$\n\nEsa ventaja va a todos los tokens de la respuesta $i$. La línea de base es \"cómo le fue al modelo con esta misma pregunta\": acertar donde casi todas fallan vale mucho.\n\nDos consecuencias:\n\n- **Grupos sin señal.** Si las $G$ respuestas tienen la misma recompensa, todas las ventajas son 0 y ese prompt no aporta gradiente. Por eso importa tanto la dificultad de los prompts.\n- **KL dentro de la pérdida.** En lugar de restar el KL de la recompensa como en RLHF, DeepSeekMath lo suma directo a la pérdida con un estimador que siempre es positivo: $\\frac{\\pi_{\\text{ref}}}{\\pi_\\theta} - \\log\\frac{\\pi_{\\text{ref}}}{\\pi_\\theta} - 1$.\n\n**Números del paper.** DeepSeekMath muestreó 64 respuestas por pregunta, usó una tasa de aprendizaje de $10^{-6}$ para la política, $\\beta = 0{,}04$ y unas 144.000 preguntas de razonamiento de tipo GSM8K y MATH. Con RL, su modelo de 7.000 millones de parámetros pasó de 82,9 % a 88,2 % en GSM8K y de 46,8 % a 51,7 % en MATH."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: ventajas, recorte y KL de un grupo",
+      "md": "Una pregunta, $G = 8$ respuestas, verificador binario. Seguí las cuentas con lápiz.",
+      "pasos": [
+        "Recompensas del grupo: [1, 0, 0, 1, 0, 0, 0, 0]. Dos de ocho acertaron.",
+        "Media: 2 / 8 = 0,25.",
+        "Desvío (poblacional): las acertadas se apartan 0,75 y las falladas 0,25. Varianza = (2 × 0,75² + 6 × 0,25²) / 8 = (1,125 + 0,375) / 8 = 0,1875. Desvío = √0,1875 ≈ 0,433.",
+        "Ventajas: acertadas (1 − 0,25) / 0,433 ≈ +1,73; falladas (0 − 0,25) / 0,433 ≈ −0,58. Fijate que suman cero: 2 × 1,73 − 6 × 0,58 ≈ 0.",
+        "Recorte con ε = 0,2. Si después de una actualización una respuesta acertada tiene ρ = 1,3: min(1,3 × 1,73; 1,2 × 1,73) = min(2,25; 2,08) = 2,08. Usa el valor recortado, así que esa respuesta ya no empuja más en esta tanda.",
+        "Una respuesta fallada con ρ = 0,7: min(0,7 × (−0,58); 0,8 × (−0,58)) = min(−0,41; −0,46) = −0,46. También queda en el valor recortado: ya bajó lo suficiente.",
+        "KL estimado para un token donde π_ref = 0,10 y π_θ = 0,25: cociente 0,10 / 0,25 = 0,4; 0,4 − ln 0,4 − 1 = 0,4 + 0,916 − 1 ≈ 0,316. Multiplicado por β = 0,04 da 0,013 de penalización."
+      ]
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Modelo de juguete que corre: GRPO sobre multiplicaciones",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\nrng = np.random.default_rng(0)\nESTRATEGIAS = [\"multiplica bien\", \"suma en vez de multiplicar\", \"se come una unidad\", \"tira un número\"]\n\ndef generar(estrategia, a, b):\n    if estrategia == 0: return f\"<answer>{a * b}</answer>\"\n    if estrategia == 1: return f\"<answer>{a + b}</answer>\"\n    if estrategia == 2: return f\"<answer>{a * (b - 1)}</answer>\"\n    return f\"<answer>{rng.integers(1, 400)}</answer>\"\n\ndef recompensa(texto, a, b):                 # verificador: 1 si el número final es a*b\n    return 1.0 if texto == f\"<answer>{a * b}</answer>\" else 0.0\n\ndef probs(logits):\n    e = np.exp(logits - logits.max()); return e / e.sum()\n\nlogits = np.array([-1.0, 0.8, 0.5, 0.0])     # política inicial: casi nunca multiplica bien\nref = probs(logits).copy()                   # política de referencia (congelada)\nG, PROMPTS, LR, BETA, EPS, MU = 8, 4, 0.5, 0.04, 0.2, 2\n\nfor paso in range(31):\n    viejo = probs(logits)                    # política que generó las muestras\n    muestras = []\n    sin_senal = 0\n    for _ in range(PROMPTS):\n        a, b = rng.integers(2, 21, size=2)\n        acc = rng.choice(4, size=G, p=viejo)\n        r = np.array([recompensa(generar(k, a, b), a, b) for k in acc])\n        if r.std() == 0:\n            sin_senal += 1                   # todo bien o todo mal: ventaja 0\n        A = (r - r.mean()) / (r.std() + 1e-6)\n        muestras += list(zip(acc, A))\n    if paso % 5 == 0:\n        print(f\"paso {paso:2d}  p(multiplica bien)={viejo[0]:.2f}  grupos sin señal={sin_senal}/{PROMPTS}\")\n    for _ in range(MU):                      # MU pasadas sobre las mismas muestras\n        p = probs(logits); grad = np.zeros(4)\n        for k, A in muestras:\n            uno = np.eye(4)[k]\n            ratio = p[k] / viejo[k]\n            recortado = (A > 0 and ratio > 1 + EPS) or (A < 0 and ratio < 1 - EPS)\n            if not recortado:\n                grad += A * ratio * (uno - p)\n            grad -= BETA * (1 - ref[k] / p[k]) * (uno - p)   # gradiente del KL estimado (k3)\n        logits += LR * grad / len(muestras)\n\np = probs(logits)\nprint(\"final:\", {e: round(float(x), 3) for e, x in zip(ESTRATEGIAS, p)})\nkl = float(np.sum(p * np.log(p / ref)))\nprint(f\"KL(política || referencia) = {kl:.2f} nats\")",
+      "salida": "paso  0  p(multiplica bien)=0.07  grupos sin señal=2/4\npaso  5  p(multiplica bien)=0.34  grupos sin señal=0/4\npaso 10  p(multiplica bien)=0.84  grupos sin señal=1/4\npaso 15  p(multiplica bien)=0.93  grupos sin señal=4/4\npaso 20  p(multiplica bien)=0.96  grupos sin señal=3/4\npaso 25  p(multiplica bien)=0.97  grupos sin señal=4/4\npaso 30  p(multiplica bien)=0.97  grupos sin señal=2/4\nfinal: {'multiplica bien': 0.973, 'suma en vez de multiplicar': 0.011, 'se come una unidad': 0.009, 'tira un número': 0.007}\nKL(política || referencia) = 2.46 nats",
+      "pie": "Solo NumPy. La \"política\" elige entre cuatro estrategias en vez de generar tokens, pero el ciclo es el de GRPO: G = 8 muestras por prompt, verificador binario, ventaja normalizada por grupo, dos pasadas por lote con recorte ε = 0,2 y KL a la referencia con el estimador de DeepSeekMath. Leé la salida: en el paso 0 acierta el 7 % y la mitad de los grupos no tiene señal (todo mal); hacia el paso 15 casi todos son \"todo bien\" y el aprendizaje se frena solo cerca del 97 %. Con un modelo real eso avisa que necesitás preguntas más difíciles. El KL final de 2,46 nats es alto porque la referencia era mala a propósito."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "DeepSeekMath 7B antes y después de RL con GRPO",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "GSM8K",
+            "MATH"
+          ],
+          "datasets": [
+            {
+              "label": "DeepSeekMath-Instruct 7B (después de SFT)",
+              "data": [
+                82.9,
+                46.8
+              ]
+            },
+            {
+              "label": "DeepSeekMath-RL 7B (después de GRPO)",
+              "data": [
+                88.2,
+                51.7
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "min": 0,
+              "max": 100,
+              "title": {
+                "display": true,
+                "text": "Exactitud (%)"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Datos reales del paper DeepSeekMath (Shao y otros, 2024), sección de aprendizaje por refuerzo: el mismo modelo antes y después de GRPO con unas 144.000 preguntas de entrenamiento."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Cuatro formas de post-entrenar, comparadas",
+      "columnas": [
+        "Método",
+        "De dónde sale la señal",
+        "Qué modelos tenés en memoria",
+        "Para qué sirve",
+        "Riesgo principal"
+      ],
+      "filas": [
+        [
+          "SFT",
+          "Respuestas de ejemplo escritas por personas o por otro modelo",
+          "Solo la política",
+          "Formato, estilo, punto de partida",
+          "Imita trazas que no le sirven al modelo; no explora"
+        ],
+        [
+          "RLHF con PPO",
+          "Modelo de recompensa entrenado con comparaciones humanas",
+          "Política, referencia, modelo de recompensa y crítico",
+          "Tareas abiertas: utilidad, tono, seguridad",
+          "Hackeo del modelo de recompensa; costo de cuatro redes"
+        ],
+        [
+          "DPO",
+          "Pares de respuestas preferida / rechazada, sin RL explícito",
+          "Política y referencia",
+          "Preferencias, sin muestrear durante el entrenamiento",
+          "Fuera de política: no aprende de sus propios errores"
+        ],
+        [
+          "RLVR con GRPO",
+          "Verificador programático (respuesta exacta, tests)",
+          "Política y referencia (o solo la política si β = 0)",
+          "Matemática, código, instrucciones comprobables",
+          "Agujeros del verificador; costo de generar G respuestas por prompt"
+        ]
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Caso real: DeepSeek-R1-Zero",
+      "md": "El caso que puso a RLVR en el centro es **DeepSeek-R1-Zero** (2025): RL **directamente sobre el modelo base** DeepSeek-V3-Base, \"sin la fase convencional de ajuste fino supervisado\". El algoritmo fue GRPO y las recompensas fueron solo reglas: **exactitud** (la respuesta matemática en un formato fijo, o tests que compilan y pasan para código) y **formato** (el razonamiento entre etiquetas *think*). \n\nResultados que reporta el paper sobre AIME 2024 (un examen de matemática de competencia): la exactitud pass@1 subió \"de un 15,6 % inicial a 77,9 %\", y con autoconsistencia (muestrear varias respuestas y quedarse con la mayoritaria) llegó a 86,7 %. El largo de las respuestas creció solo, hasta miles de tokens, y los autores describen un \"momento ajá\": un aumento repentino de la palabra \"wait\" (\"esperá\"), señal de que el modelo aprendió a revisar su razonamiento sin ejemplos.\n\nPero las respuestas eran difíciles de leer y a veces **mezclaban inglés y chino**; por eso DeepSeek-R1 volvió a sumar SFT alrededor del RL. Si el verificador no mira el idioma, el modelo no tiene por qué cuidarlo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Sesgos de GRPO: el largo y el desvío",
+      "md": "GRPO original promedia la pérdida **dentro de cada respuesta** (divide por sus tokens $|y_i|$) y normaliza la ventaja por el **desvío** del grupo. Ninguna de las dos es inocente.\n\nEl paper *Understanding R1-Zero-Like Training* (2025) identifica \"un sesgo de optimización en GRPO\" que \"aumenta artificialmente el largo de las respuestas, especialmente de las incorrectas\". La razón es aritmética. En un grupo [1, 0, 0, 0] con respuestas de 120, 60, 300 y 900 tokens, las tres malas tienen ventaja −0,58, pero repartida da −0,0096 por token en la de 60 y −0,00064 en la de 900: quince veces menos. Fallar largo sale más barato. Su corrección, **Dr. GRPO**, divide por una constante en lugar del largo de cada respuesta; con esa receta reportan 43,3 % en AIME 2024 con un modelo base de 7.000 millones de parámetros.\n\nLa división por el desvío agranda las ventajas cuando el desvío es chico, o sea en preguntas casi siempre acertadas o casi siempre falladas, que terminan pesando de más. TRL expone ambas decisiones: `loss_type` (por ejemplo `\"dr_grpo\"`, que divide por largo máximo por G, o `\"dapo\"`, por el total de tokens del lote) y `scale_rewards=False`, que apaga la división por el desvío."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "El mismo ciclo con TRL de Hugging Face",
+      "lenguaje": "python",
+      "codigo": "# pip install \"trl[math_verify]\"   |   correr con: torchrun --nproc_per_node 8 train_grpo.py\nimport re\nfrom datasets import load_dataset\nfrom trl import GRPOConfig, GRPOTrainer\nfrom trl.rewards import accuracy_reward      # verificador de matemática (usa math-verify)\n\n\ndef formato(completions, **kwargs):\n    # Recompensa de formato: razonamiento y respuesta en sus etiquetas\n    patron = r\"<think>.*?</think>\\s*<answer>.*?</answer>\"\n    return [1.0 if re.search(patron, c, re.S) else 0.0 for c in completions]\n\n\nconfig = GRPOConfig(\n    output_dir=\"qwen-grpo\",\n    num_generations=8,       # G: respuestas por prompt\n    beta=0.04,               # peso del KL; TRL usa 0.0 por defecto\n    loss_type=\"dr_grpo\",     # sin sesgo de largo\n    scale_rewards=False,     # no dividir por el desvío del grupo\n)\n\ntrainer = GRPOTrainer(\n    model=\"Qwen/Qwen2.5-0.5B-Instruct\",\n    reward_funcs=[accuracy_reward, formato],\n    args=config,\n    train_dataset=load_dataset(\"trl-lib/DeepMath-103K\", split=\"train\"),\n)\ntrainer.train()",
+      "pie": "Basado en el ejemplo de inicio rápido y la referencia de `GRPOTrainer` en la documentación de TRL: las funciones de recompensa reciben `completions` y las columnas del dataset por `**kwargs` y devuelven una lista de números; `beta`, `loss_type` y `scale_rewards` son opciones documentadas. Hay que instalar `trl[math_verify]`, PyTorch y tener GPU; no se ejecutó acá."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Iteración experta: la línea de base que conviene probar primero",
+      "md": "Antes de GRPO probá la **iteración experta**: generás varias respuestas por pregunta, te quedás con las que el verificador acepta, hacés SFT sobre esas y repetís. Solo usa los éxitos: sin ventajas negativas, recorte ni KL.\n\nNo aprende de los errores (GRPO sí baja la probabilidad de lo malo), pero es muy estable y más liviana en memoria. Si ya te deja cerca del techo, quizás no necesites más; si se estanca, GRPO aprovecha también lo que no funcionó.\n\n**Errores comunes al hacer RLVR**\n\n- **Prompts muy fáciles o muy difíciles.** No dan señal: filtrá los que el modelo SFT acierta entre, digamos, 10 % y 90 % (rango ilustrativo).\n- **Verificador con agujeros.** Probalo antes con respuestas tramposas escritas a mano.\n- **No mirar las respuestas.** La recompensa puede subir mientras el modelo aprende a hacer trampa: leé muestras.\n- **Contaminación.** Si la evaluación está en el entrenamiento, la mejora es falsa; Tülu 3 descontaminó sus prompts antes de entrenar.\n- **β mal elegido.** Muy alto, no se mueve; cero, puede derivar. TRL usa 0 por defecto; DeepSeekMath, 0,04.\n\n**Costos y límites**\n\nEl costo de RLVR está dominado por **generar**. Una pasada sobre 144.000 preguntas con 64 respuestas cada una son 144.000 × 64 = 9.216.000 respuestas, y si promedian 500 tokens (supuesto ilustrativo), unos 4.600 millones de tokens generados, antes de calcular un solo gradiente. Por eso se usan motores de inferencia rápidos para generar. El límite de fondo: RLVR solo mejora lo verificable; resolver mejor ecuaciones no vuelve al modelo más honesto ni más seguro. Para eso está la alineación con preferencias (la parte 2 opcional del TP5)."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: GRPO para calcular precios con IVA",
+      "md": "Vas a entrenar, en miniatura, una política que calcula el precio final de un producto con IVA del 21 %, a partir del precio neto en pesos. El objetivo real del ejercicio es el verificador: tiene que aceptar formatos argentinos y no dejarse engañar.",
+      "pasos": [
+        "Escribí `verificar(texto, correcta)` que extraiga lo que está entre `<answer>` y `</answer>`. Si hay cero o más de una etiqueta, devolvé 0.",
+        "Normalizá: sacá el signo `$` y los espacios, interpretá `1.210,00` como 1210 y `1210.5` como 1210,5. Compará con `Fraction` contra la respuesta correcta.",
+        "Probalo a mano: `$ 1.210,00` con correcta 1210 tiene que dar 1; `<answer>1210</answer><answer>1000</answer>` tiene que dar 0.",
+        "Armá una política de juguete con cuatro estrategias: aplica 21 %, aplica 10,5 %, se olvida del IVA, y la trampa de escribir dos respuestas. Arrancá con la del 21 % como la menos probable.",
+        "Entrená 40 pasos de GRPO con 4 prompts por paso (netos entre $ 100 y $ 19.900), G = 8, ventaja normalizada por grupo y KL con β = 0,04 a la política inicial.",
+        "Imprimí las probabilidades finales de cada estrategia. Después, rompé el verificador a propósito (aceptá la primera etiqueta aunque haya dos) y volvé a entrenar: anotá qué estrategia gana ahora y por qué."
+      ],
+      "listo": "Salió bien si tus dos pruebas a mano dan 1 y 0, si con el verificador correcto la estrategia del 21 % termina por encima de 0,9 y la trampa por debajo de 0,05, y si con el verificador roto la trampa sube tanto como la correcta (las dos cobran la recompensa) mientras las otras bajan. Ese último resultado es el hackeo de recompensa en miniatura.",
+      "solucion": "La clave es `re.findall(r\"<answer>(.*?)</answer>\", texto, re.S)` y devolver 0 si la lista no tiene exactamente un elemento; después sacás `$` y espacios, convertís `1.210,00` a `1210.00` si coincide con el patrón de miles con punto, y comparás con `Fraction`. El ciclo es el del juguete de la lección, con un paso por lote y `neto * Fraction(121, 100)` como respuesta correcta. Con `np.random.default_rng(1)`, las pruebas a mano dan `1.0 0.0` y las probabilidades finales quedan: 21 % → 0,964; 10,5 % → 0,013; sin IVA → 0,012; trampa → 0,012. Con el verificador roto, la trampa también cobra 1 (su primera etiqueta es la correcta), así que GRPO no tiene razón para preferir la honesta: las dos crecen y se reparten la probabilidad."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "RLVR cambia el juez: donde la respuesta se puede **comprobar**, un verificador reemplaza al modelo de recompensa y el aprendizaje por refuerzo optimiza aciertos reales. GRPO lo hace barato: genera un **grupo** de respuestas por pregunta, usa el promedio del grupo como línea de base y se ahorra el crítico. Pero el modelo optimiza exactamente lo que el verificador mide, ni más ni menos: **el verificador es tu especificación**, y cada agujero que tenga se va a convertir en un comportamiento del modelo."
+    }
+  ],
+  "resumen": [
+    "**RLVR** es aprendizaje por refuerzo donde la recompensa la da un **verificador** programático: la respuesta final se compara con la correcta o se corren tests.",
+    "El objetivo es maximizar la recompensa esperada menos **β · KL** a una **política de referencia**, que evita que el modelo se aleje demasiado de lo que ya sabía hacer.",
+    "**GRPO** genera un grupo de respuestas por pregunta y usa su media y desvío como línea de base: no necesita crítico y ahorra memoria frente a PPO.",
+    "Grupos con todas las respuestas iguales no dan señal, así que la dificultad de los prompts decide cuánto aprende el modelo.",
+    "La normalización original de GRPO introduce un **sesgo de largo** que infla respuestas incorrectas; **Dr. GRPO** lo corrige dividiendo por una constante.",
+    "El modelo optimiza exactamente lo que mide el verificador: DeepSeek-R1-Zero aprendió a razonar mucho mejor pero también a mezclar idiomas, porque nadie se lo cobraba."
+  ],
+  "glosario": [
+    {
+      "es": "Recompensa verificable",
+      "en": "verifiable reward",
+      "def": "Recompensa que se calcula con un programa que comprueba si la respuesta es correcta, sin un modelo juez."
+    },
+    {
+      "es": "Verificador",
+      "en": "verifier",
+      "def": "Función que extrae la respuesta final de un texto, la normaliza y la compara con la referencia o la somete a tests."
+    },
+    {
+      "es": "Política de referencia",
+      "en": "reference policy",
+      "def": "Copia congelada del modelo (en general después del SFT) contra la que se mide el KL para que la política no se aleje demasiado."
+    },
+    {
+      "es": "Ventaja relativa de grupo",
+      "en": "group-relative advantage",
+      "def": "Recompensa de una respuesta menos la media de su grupo, dividida por el desvío del grupo; es la línea de base de GRPO."
+    },
+    {
+      "es": "Objetivo recortado",
+      "en": "clipped surrogate objective",
+      "def": "Objetivo de PPO que limita cuánto puede cambiar la probabilidad de una acción en una tanda de actualizaciones."
+    },
+    {
+      "es": "Muestreo por importancia",
+      "en": "importance sampling",
+      "def": "Corrección que multiplica por la razón entre la política actual y la que generó las muestras, para reusar datos viejos."
+    },
+    {
+      "es": "Recompensa de formato",
+      "en": "format reward",
+      "def": "Premio por respetar una estructura pedida, como razonar entre etiquetas think y responder entre etiquetas answer."
+    },
+    {
+      "es": "Iteración experta",
+      "en": "expert iteration",
+      "def": "Generar varias respuestas, quedarse con las que pasan el verificador y hacer ajuste fino supervisado sobre ellas, en ciclos."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "En un grupo de GRPO con G = 8, las ocho respuestas pasan el verificador. ¿Qué aporta ese grupo a la actualización?",
+      "opciones": [
+        "Un empujón fuerte hacia arriba, porque todas tienen recompensa 1",
+        "Nada: todas las ventajas son 0 porque ninguna superó la media del grupo",
+        "Un castigo, porque el desvío es 0 y la ventaja da infinito",
+        "Solo aporta el término de KL con ventaja positiva"
+      ],
+      "correcta": 1,
+      "explicacion": "La ventaja es la recompensa menos la media del grupo. Si todas valen 1, la media es 1 y **todas las ventajas son 0**. Solo queda el término de KL, que no tiene que ver con acertar."
+    },
+    {
+      "pregunta": "Tu verificador toma el último número que aparece en la respuesta. ¿Qué es lo más probable que aprenda el modelo con RL?",
+      "opciones": [
+        "A razonar mejor, porque el último número suele ser la respuesta",
+        "A escribir respuestas más cortas",
+        "A terminar sus respuestas con varios números o con el que más suele acertar, aunque el razonamiento esté mal",
+        "Nada distinto: el verificador no afecta lo que aprende"
+      ],
+      "correcta": 2,
+      "explicacion": "El modelo optimiza lo que mide el verificador. Si basta con que el último número coincida, la estrategia ganadora puede ser acomodar ese número, no razonar bien: es **hackeo de recompensa**."
+    },
+    {
+      "pregunta": "¿Qué ahorra GRPO respecto de PPO?",
+      "opciones": [
+        "El modelo de referencia",
+        "El crítico (modelo de valor), porque estima la línea de base con la media del grupo",
+        "La generación de respuestas",
+        "El verificador"
+      ],
+      "correcta": 1,
+      "explicacion": "PPO necesita un **modelo de valor** del tamaño de la política para estimar la línea de base. GRPO lo reemplaza por la media de las G respuestas a la misma pregunta."
+    },
+    {
+      "pregunta": "Con ε = 0,2, una respuesta con ventaja positiva ya tiene ρ = 1,35 en la segunda pasada sobre el lote. ¿Qué hace el objetivo recortado?",
+      "opciones": [
+        "La sigue empujando con fuerza 1,35 · A",
+        "Usa 1,2 · A, que no depende de θ: esa respuesta deja de empujar en esta tanda",
+        "La castiga para volver a ρ = 1",
+        "Descarta todo el lote"
+      ],
+      "correcta": 1,
+      "explicacion": "min(ρA, clip(ρ)·A) con A > 0 y ρ > 1,2 elige **1,2 · A**, un valor constante: el gradiente de esa muestra es cero hasta el próximo lote."
+    },
+    {
+      "pregunta": "Según el análisis Dr. GRPO, ¿por qué GRPO original tiende a alargar las respuestas incorrectas?",
+      "opciones": [
+        "Porque el KL premia los textos largos",
+        "Porque al promediar la pérdida dentro de cada respuesta, el castigo por token de una respuesta mala larga es menor que el de una corta",
+        "Porque el verificador da más puntos a respuestas largas",
+        "Porque el recorte solo actúa sobre respuestas cortas"
+      ],
+      "correcta": 1,
+      "explicacion": "La ventaja negativa se divide por el largo de la respuesta. Repartida entre muchos tokens, **cada token se castiga menos**, y el modelo aprende que fallar largo le sale más barato."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Stanford CS336: Language Modeling from Scratch (calendario oficial, primavera 2026)",
+      "url": "https://cs336.stanford.edu"
+    },
+    {
+      "nombre": "Lambert y otros: Tülu 3, Pushing Frontiers in Open Language Model Post-Training",
+      "url": "https://arxiv.org/html/2411.15124v1"
+    },
+    {
+      "nombre": "Shao y otros: DeepSeekMath, Pushing the Limits of Mathematical Reasoning in Open Language Models (GRPO)",
+      "url": "https://arxiv.org/html/2402.03300"
+    },
+    {
+      "nombre": "DeepSeek-AI: DeepSeek-R1, Incentivizing Reasoning Capability in LLMs via Reinforcement Learning",
+      "url": "https://arxiv.org/html/2501.12948"
+    },
+    {
+      "nombre": "Liu y otros: Understanding R1-Zero-Like Training, A Critical Perspective (Dr. GRPO)",
+      "url": "https://arxiv.org/abs/2503.20783"
+    },
+    {
+      "nombre": "Hugging Face TRL: GRPO Trainer",
+      "url": "https://huggingface.co/docs/trl/grpo_trainer"
+    }
+  ],
+  "verificado": "2026-12-16",
+  "videos": [
+    {
+      "titulo": "Reinforcement Learning with GRPO, Clearly Explained!!!",
+      "url": "https://www.youtube.com/watch?v=4XqexiQSx_Y",
+      "idioma": "en",
+      "tema": "Qué hace GRPO y cómo calcula la ventaja con el grupo",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "GRPO Reinforcement Learning Explained (DeepSeekMath Paper)",
+      "url": "https://www.youtube.com/watch?v=YCawyzAOg1Y",
+      "idioma": "en",
+      "tema": "GRPO tal como lo presenta el paper de DeepSeekMath",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "Build A Reasoning Model From Scratch 6: Reinforcement Learning 1 (Implementing GRPO for RLVR)",
+      "url": "https://www.youtube.com/watch?v=237Hf7Q3lgg",
+      "idioma": "en",
+      "tema": "Implementar GRPO con recompensas verificables desde cero",
+      "verificado": "2026-12-16"
+    }
+  ]
+}

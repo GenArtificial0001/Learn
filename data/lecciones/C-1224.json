@@ -1,0 +1,430 @@
+{
+  "id": "C-1224",
+  "titulo": "Trabajo práctico 5: Alineación y razonamiento con RL",
+  "subtitulo": "Entender qué pide el último TP de CS336 y dominar GRPO, sus variantes y DPO para encararlo vos",
+  "modulo": "Stanford University · CS 336: Language Modeling from Scratch · Módulo 24",
+  "programa": "stanford-cs336",
+  "minutos": 41,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Describir qué pide el TP 5 de CS336: modelo, dataset, prompts, calificador, piezas a implementar, experimentos y entregables",
+    "Derivar el gradiente de política de REINFORCE y explicar las tres piezas de GRPO: media del grupo, desvío y normalización por longitud",
+    "Calcular a mano las ventajas de un grupo y reconocer cuándo un grupo no aporta gradiente",
+    "Diferenciar GRPO, Dr. GRPO, RFT y MaxRL, y explicar qué cambian los pesos de importancia, el recorte y GSPO fuera de política",
+    "Explicar la parte opcional: SFT de instrucciones, RLHF con modelo de recompensa y la pérdida de DPO",
+    "Planificar costo en GPU, semillas y métricas para que tus resultados sean defendibles"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección acompaña el **Trabajo práctico 5 de CS 336: Language Modeling from Scratch** (Stanford University), el último de los cinco TP del curso. En la página oficial figura como *Assignment 5: Alignment and Reasoning RL*, con fecha de entrega tentativa del 3 de junio y el siguiente contenido oficial:\n\n1. Fine-tuning supervisado y RL para razonar problemas de matemática\n2. Parte opcional de alineación de seguridad, por ejemplo con DPO\n\nComo es un trabajo práctico, la lección **no resuelve las consignas**: te explica qué pide el enunciado, qué vas a implementar y correr, y los conceptos que tenés que dominar para hacerlo vos. Los ejemplos y el código que corren acá son modelos de juguete distintos de los del TP.\n\nUna aclaración de versiones, porque te va a ahorrar confusiones. El enunciado vigente del repositorio es el de primavera 2026 (*CS336 Assignment 5 (alignment): Reasoning RL*, versión 26.0.0). La parte obligatoria trata de **prompting, GRPO, variantes del gradiente de política y RL fuera de política** sobre el modelo OLMo-2-0425-1B y el dataset GSM8K. El *fine-tuning* supervisado aparece de dos formas: como **rejection fine-tuning** (SFT sobre las respuestas correctas que genera el propio modelo) dentro de la parte obligatoria, y como **instruction tuning** en el suplemento opcional. Ese suplemento (*Instruction Tuning and RLHF*) es la parte de alineación de seguridad: entrena Llama 3.1 8B con SFT y después con **DPO** sobre preferencias humanas.\n\nVas a ver los temas en el orden oficial: primero todo lo que hace falta para la parte de razonamiento con RL (con el SFT que la acompaña), y después la parte opcional con DPO."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Fine-tuning supervisado y RL para razonar problemas de matemática: qué pide el TP",
+      "md": "En los cuatro TP anteriores aprendiste a **preentrenar** un modelo: tokenizador, Transformer, sistemas, leyes de escalado y datos. Este TP es sobre **post-entrenamiento**: cómo convertir un modelo base, que sabe un poco de todo, en una herramienta que resuelve bien una tarea concreta.\n\nEl enunciado lo plantea como un cambio de objetivo. En el preentrenamiento buscás **cobertura**: mucho texto de la web para que el modelo aprenda de todo. En el RL de post-entrenamiento buscás **precisión**: que acierte en una tarea concreta, como problemas de matemática. Cambian dos cosas. Tenés muchos menos datos, y además **no tenés respuestas para imitar**: tenés preguntas y una función que dice si una respuesta es correcta. En vez de minimizar entropía cruzada sobre un texto dado, el modelo genera, un calificador puntúa, y se refuerza lo que salió bien.\n\n**El banco de pruebas.** El modelo es **OLMo-2-0425-1B**, un modelo base de unos mil millones de parámetros entrenado con 4 billones de tokens (el enunciado remarca que son 4.000 veces la cantidad de parámetros). Lo eligieron porque es chico pero capaz; los modelos que entrenaste en el curso son demasiado débiles para resolver matemática. La tarea es **GSM8K**, un conjunto de problemas de matemática de escuela primaria; el paper original lo describe como 8,5 mil problemas escritos por personas. Cada ejemplo trae `question` y `answer`, y la respuesta termina con `#### 72`: lo que está después de `####` es el número final.\n\n**Qué vas a implementar**, según el enunciado: (1) prompting *zero-shot*, *few-shot* y con cadena de pensamiento; (2) **GRPO** (*Group Relative Policy Optimization*), un algoritmo de RL que mejora al modelo con recompensas externas; (3) variantes del estimador del gradiente de política para explorar reducción de varianza y recorte de pesos de importancia.\n\n**Qué vas a correr**: medir el prompting de OLMo en GSM8K; GRPO *on-policy* para mejorarlo; variantes como RFT, Dr. GRPO y MaxRL; y GRPO *off-policy* con distintas estrategias de recorte. Al final hay una consigna abierta: proponer tu propio estimador cambiando **una sola cosa** respecto de los que ya probaste.\n\n**Cómo se entrega**: un `writeup.pdf` con las respuestas escritas (tipografiadas) y un `code.zip` generado con el script `test_and_make_submission.sh`. Tu código va en `cs336_alignment/`; los tests obligatorios están en `tests/test_grpo.py` y llaman a funciones puente en `tests/adapters.py`, que vos completás para conectar tu implementación. El repositorio trae ya hechos un servidor de vLLM (`vllm_utils.py`), el calificador de matemática (`drgrpo_grader.py`) y los prompts."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Preparar el entorno y correr los tests obligatorios",
+      "lenguaje": "bash",
+      "codigo": "git clone https://github.com/stanford-cs336/assignment5-alignment\ncd assignment5-alignment\n\n# flash-attn se instala aparte, como indica el README\nuv sync --no-install-package flash-attn\nuv sync\n\n# Al principio todos fallan con NotImplementedError\nuv run pytest tests/test_grpo.py\n\n# Podés correr uno solo mientras avanzás, por ejemplo:\nuv run pytest -k test_tokenize_prompt_and_output",
+      "pie": "Comandos del README del repositorio y del enunciado. No se ejecutaron acá: necesitan GPU, CUDA y descargar el modelo. Los tests se conectan a tu código completando tests/adapters.py."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "El ciclo de GRPO del TP: dos GPUs, una para generar y otra para entrenar",
+      "mermaid": "flowchart LR\n  D[\"Lote de B preguntas de GSM8K\"] --> V[\"vLLM en GPU 1: G respuestas por pregunta\"]\n  V --> R[\"Calificador r1_zero: recompensa 0 o 1\"]\n  R --> A[\"Ventajas por grupo: restar media, dividir por desvío\"]\n  A --> P[\"Política en GPU 0: log-probs de las respuestas\"]\n  P --> L[\"Pérdida en microlotes y acumulación de gradiente\"]\n  L --> O[\"Recorte de norma y paso de AdamW\"]\n  O --> S{\"¿Toca validar?\"}\n  S -- sí --> E[\"Evaluar en 1.024 ejemplos y guardar rollouts\"]\n  S -- no --> W[\"Sincronizar pesos con vLLM\"]\n  E --> W\n  W --> D",
+      "pie": "Arma el circuito que describe el enunciado: la política de Hugging Face y el optimizador en una GPU, vLLM con su caché en otra, y sincronización de pesos antes de cada paso de inferencia."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Primero, prompting: r1_zero, few-shot, question_only y el calificador",
+      "md": "Antes de entrenar, el TP te pide medir qué tan lejos llega el modelo base solo con prompts. Hay tres:\n\n- **question_only**: la pregunta y el pedido de poner el resultado dentro de `\\boxed{}`. Se califica con `question_only_reward_fn`, que busca la respuesta en la caja.\n- **r1_zero**: el prompt del modelo DeepSeek R1-Zero. Describe una charla entre *User* y *Assistant*, pide pensar dentro de `<think> </think>` y responder dentro de `<answer> </answer>`, y termina en `Assistant: <think>` para que el modelo arranque razonando. Se califica con `r1_zero_reward_fn`.\n- **r1_zero_three_shot**: el mismo, con tres ejemplos resueltos antes de la pregunta (tomados del repositorio OLMES). El enunciado recuerda que los números publicados de modelos base suelen ser *few-shot*: la tarjeta de OLMo informa GSM8K con 8 ejemplos.\n\n**Muestreo.** Temperatura 1,0, *top-p* 1,0 y hasta 512 tokens. Con los dos prompts r1_zero le decís a vLLM que corte en `</answer>` y que incluya ese texto en la salida; con question_only no.\n\n**El calificador.** Una respuesta correcta puede escribirse de muchas formas (`1/2`, `0.5`, `La respuesta es 0,5`), así que no alcanza con comparar cadenas. Las funciones de `drgrpo_grader.py` devuelven tres valores: recompensa total, recompensa de **formato** (si respetó las etiquetas) y recompensa de **respuesta** (si el número es correcto). En el TP **no hay crédito parcial**: la recompensa total es la de respuesta, y la de formato se usa solo para registrar. Ojo con la verdad: el campo `answer` de GSM8K trae todo el razonamiento, y el calificador espera solo el número; lo separás en `####` y le sacás espacios.\n\n**Qué se evalúa en esta parte.** Contar cuántas salidas caen en cada combinación de formato y respuesta, mirar ejemplos donde el formato falla o el número no se pudo leer, y describir con tus palabras cómo se comporta el modelo con cada prompt. Es trabajo de observación: leé salidas reales, no solo números agregados.\n\nLa elección de prompt no es un detalle: el enunciado avisa que el prompt también **moldea la dinámica del RL y la exploración**, y más adelante hay un experimento dedicado a eso."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "De la exactitud al gradiente de política",
+      "md": "Lo que querés maximizar es la **exactitud esperada** del modelo, que en el lenguaje de RL es la recompensa esperada:\n\n$$J(\\theta) = \\mathbb{E}_{x \\sim \\rho}\\, \\mathbb{E}_{y \\sim \\pi_\\theta(\\cdot \\mid x)}\\,[r(y \\mid x)]$$\n\ndonde $\\rho$ son las preguntas, $\\pi_\\theta$ es el modelo (la **política**), $y$ es una respuesta muestreada y $r$ vale 1 si es correcta y 0 si no. La diferencia con el preentrenamiento es clave: ahí las muestras salían de un dataset fijo; acá salen **del propio modelo**, así que no podés derivar la pérdida como siempre.\n\n**El modelo como política.** En RL clásico hay un estado, una acción y una recompensa. Con un modelo de lenguaje, el estado es el prefijo de texto (prompt más lo generado), la acción es el próximo token, y la recompensa llega recién al final, cuando el calificador mira la respuesta. Por eso decimos que es RL con **recompensa verificable**: no hay un modelo de recompensa aprendido, hay un programa que verifica.\n\n**El truco de la log-derivada.** Como $\\nabla \\pi = \\pi \\, \\nabla \\log \\pi$, el gradiente de la recompensa esperada se puede escribir como un promedio sobre muestras:\n\n$$\\nabla_\\theta J = \\mathbb{E}\\,[\\, r(y \\mid x)\\, \\nabla_\\theta \\log \\pi_\\theta(y \\mid x) \\,]$$\n\nEsa es la fórmula de **REINFORCE** (Williams, 1992). En palabras: muestreá respuestas, y subí la log-probabilidad de las que tuvieron buena recompensa. Y $\\log \\pi_\\theta(y \\mid x)$ es la suma de las log-probabilidades de cada token de la respuesta, algo que ya sabés calcular con un modelo causal.\n\n**Línea de base.** REINFORCE es correcto en promedio pero muy ruidoso. El primer arreglo es restar una **línea de base** $b$ a la recompensa: si $b$ no depende de la respuesta muestreada, el valor esperado del estimador no cambia (porque el valor esperado de $\\nabla \\log \\pi$ es cero) y la varianza puede bajar o subir. Cuánto cambia la varianza según $b$ es justamente una de las consignas escritas del TP, así que ahí te toca a vos.\n\n**Las tres piezas de GRPO.** GRPO, presentado en el paper de DeepSeekMath, arma el estimador así:\n\n1. **Media del grupo como línea de base.** Por cada pregunta generás $G$ respuestas (el *grupo*) y le restás a cada recompensa el promedio del grupo, $\\mu_i$. Al resultado se lo llama **ventaja**: no importa si una respuesta es buena en absoluto, sino si es mejor que sus hermanas. El enunciado muestra que esto conserva la dirección del gradiente, escalada por $(G-1)/G$.\n2. **Normalización por desvío.** Dividís la ventaja por el desvío estándar del grupo (más un $\\varepsilon$ chico para no dividir por cero). Esto ya **no** conserva el valor esperado: es un truco de estabilidad. El TP pide usar el `torch.std` por defecto, que usa la versión muestral (divide por $G-1$).\n3. **Normalización por longitud de secuencia.** Cada respuesta promedia su pérdida por token dividiendo por su largo. Así, los tokens de respuestas largas pesan menos que los de respuestas cortas. Es una herencia de implementaciones de PPO, y el TP la estudia después.\n\nCon eso tenés el **GRPO on-policy**: un paso de gradiente por cada lote de inferencia. La cuarta pieza de GRPO, el recorte de pesos de importancia, aparece recién cuando el TP pasa a fuera de política."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: ventajas de un grupo y peso por token",
+      "md": "Una pregunta, $G = 4$ respuestas. Solo la primera acertó. Calculamos las ventajas como en GRPO y después vemos cuánto pesa cada token con normalización por longitud. Es un ejemplo propio, no una consigna del TP.",
+      "pasos": [
+        "Recompensas del grupo: $r = (1, 0, 0, 0)$. Media: $\\mu = 1/4 = 0{,}25$.",
+        "Desvíos respecto de la media: $0{,}75$ para la correcta y $-0{,}25$ para cada incorrecta. Cuadrados: $0{,}5625 + 3 \\cdot 0{,}0625 = 0{,}75$.",
+        "Desvío muestral (dividiendo por $G-1 = 3$, como `torch.std` por defecto): $\\sqrt{0{,}75/3} = \\sqrt{0{,}25} = 0{,}5$. Si dividieras por $G = 4$ te daría $\\sqrt{0{,}1875} \\approx 0{,}433$: por eso importa cuál usás para pasar los tests.",
+        "Ventajas con el desvío muestral: correcta $0{,}75 / 0{,}5 = 1{,}5$; cada incorrecta $-0{,}25 / 0{,}5 = -0{,}5$. Suman cero: el grupo se reparte la señal, la correcta sube y las otras bajan.",
+        "Si el grupo hubiera sido $(1, 1, 1, 1)$ o $(0, 0, 0, 0)$, la media iguala a todas, el numerador es cero y el desvío también: con el $\\varepsilon$ la ventaja da 0. Ese grupo **no aporta gradiente**. Con preguntas muy difíciles al principio del entrenamiento, eso pasa seguido.",
+        "Peso por token con normalización por longitud: si la correcta tiene 100 tokens, cada token recibe $1{,}5/100 = 0{,}015$. Si una incorrecta tiene 50 tokens, cada token recibe $-0{,}5/50 = -0{,}01$; si tiene 400, recibe $-0{,}5/400 = -0{,}00125$.",
+        "Conclusión de la cuenta: con esta normalización, el castigo por token de una respuesta incorrecta se diluye cuanto más larga es. El paper de Dr. GRPO sostiene que este sesgo infla el largo de las respuestas, sobre todo las incorrectas; el TP te pide pensar ventajas y desventajas de cada normalización y comprobarlo con experimentos."
+      ]
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: REINFORCE contra ventajas de grupo",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\n# Juguete: 3 \"problemas\", cada uno con 6 respuestas posibles (como 6 cadenas de razonamiento).\n# La política es un softmax sobre logits por problema. Recompensa 1 solo si la respuesta es la correcta.\nCORRECTA = [0, 3, 5]\nLOGITS_INICIALES = np.array([[ 2.0, 0.0, 0.0, 0.0, 0.0, 0.0],    # fácil: acierta 6 de cada 10\n                             [ 0.5, 0.5, 0.5,-1.0, 0.5, 0.5],    # medio: acierta 4 de cada 100\n                             [ 0.8, 0.8, 0.8, 0.8, 0.8,-2.0]])   # difícil: acierta 1 de cada 100\n\ndef softmax(z):\n    e = np.exp(z - z.max())\n    return e / e.sum()\n\ndef entrenar(usar_grupo, pasos=60, G=8, lr=0.5, semilla=0):\n    rng = np.random.default_rng(semilla)\n    theta = LOGITS_INICIALES.copy()\n    historia, grupos_planos = [], 0\n    for paso in range(pasos):\n        grad = np.zeros_like(theta)\n        for i in range(3):\n            p = softmax(theta[i])\n            muestras = rng.choice(6, size=G, p=p)                # G respuestas por problema\n            r = (muestras == CORRECTA[i]).astype(float)          # recompensa verificable 0/1\n            if usar_grupo:\n                if r.std() == 0:\n                    grupos_planos += 1                           # todas iguales: ventaja 0, no aprende\n                A = (r - r.mean()) / (r.std() + 1e-6)            # media y desvío del grupo\n            else:\n                A = r                                            # REINFORCE sin línea de base\n            for a, adv in zip(muestras, A):\n                g_logp = -p.copy(); g_logp[a] += 1.0             # gradiente de log softmax\n                grad[i] += adv * g_logp / G\n        theta += lr * grad / 3                                   # ascenso de gradiente\n        acierto = np.mean([softmax(theta[i])[CORRECTA[i]] for i in range(3)])\n        historia.append(acierto)\n    return historia, grupos_planos, [round(float(softmax(theta[i])[CORRECTA[i]]), 3) for i in range(3)]\n\nfor nombre, usar in [(\"REINFORCE sin línea de base\", False), (\"GRPO (media y desvío del grupo)\", True)]:\n    finales = []\n    for s in range(4):\n        h, planos, por_problema = entrenar(usar, semilla=s)\n        finales.append(h[-1])\n        if s == 0:\n            print(nombre, \"| semilla 0, acierto esperado en pasos 0,10,...,50:\",\n                  [round(float(h[k]), 3) for k in range(0, 60, 10)], \"| final:\", round(float(h[-1]), 3))\n            print(\"  acierto final por problema (fácil, medio, difícil):\", por_problema)\n            if usar:\n                print(\"  grupos con todas las recompensas iguales (semilla 0):\", planos, \"de\", 60 * 3)\n    print(\"  final por semilla:\", [round(float(x), 3) for x in finales])",
+      "salida": "REINFORCE sin línea de base | semilla 0, acierto esperado en pasos 0,10,...,50: [0.219, 0.25, 0.28, 0.299, 0.314, 0.327] | final: 0.335\n  acierto final por problema (fácil, medio, difícil): [0.902, 0.088, 0.014]\n  final por semilla: [0.335, 0.329, 0.335, 0.336]\nGRPO (media y desvío del grupo) | semilla 0, acierto esperado en pasos 0,10,...,50: [0.225, 0.293, 0.32, 0.345, 0.371, 0.412] | final: 0.48\n  acierto final por problema (fácil, medio, difícil): [0.942, 0.476, 0.022]\n  grupos con todas las recompensas iguales (semilla 0): 104 de 180\n  final por semilla: [0.48, 0.414, 0.49, 0.485]",
+      "pie": "Modelo de juguete con NumPy, sin lenguaje real: cada problema tiene 6 respuestas posibles y la política es un softmax por problema. Usa el desvío poblacional de np.std. Corrido con python3; la salida es la real."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Acierto esperado del juguete según el paso (promedio de 4 semillas)",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "0",
+            "5",
+            "10",
+            "15",
+            "20",
+            "25",
+            "30",
+            "35",
+            "40",
+            "45",
+            "50",
+            "55",
+            "59"
+          ],
+          "datasets": [
+            {
+              "label": "REINFORCE sin línea de base",
+              "data": [
+                0.221,
+                0.239,
+                0.256,
+                0.27,
+                0.282,
+                0.292,
+                0.3,
+                0.308,
+                0.314,
+                0.321,
+                0.326,
+                0.331,
+                0.334
+              ]
+            },
+            {
+              "label": "Ventajas de grupo (media y desvío)",
+              "data": [
+                0.224,
+                0.26,
+                0.286,
+                0.305,
+                0.32,
+                0.331,
+                0.343,
+                0.353,
+                0.366,
+                0.385,
+                0.408,
+                0.436,
+                0.467
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Paso de entrenamiento"
+              }
+            },
+            "y": {
+              "title": {
+                "display": true,
+                "text": "Probabilidad media de acertar"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Valores calculados corriendo el juguete de arriba con las semillas 0 a 3 y promediando el acierto esperado en cada paso. Es un ejemplo de juguete, no una medición del TP ni de OLMo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Qué te muestra el juguete (y qué no)",
+      "md": "Tres cosas que vas a reconocer cuando corras el TP de verdad:\n\n- **El problema difícil casi no se mueve.** Arranca con 1 % de acierto; con 8 muestras por paso, la mayoría de los grupos sale toda en cero y no deja señal. En la semilla 0, 104 de los 180 grupos tuvieron todas las recompensas iguales. El enunciado avisa lo mismo para OLMo: es normal que la recompensa arranque cerca de cero y que tarde algunos pasos en aparecer una respuesta correcta.\n- **Sin línea de base, solo aprenden las respuestas premiadas.** REINFORCE puro empuja hacia arriba lo correcto pero no empuja hacia abajo lo incorrecto; con recompensas 0/1, todo lo que salió mal tiene peso cero.\n- **Las semillas importan.** Aun en un juguete, el resultado final varía entre corridas (0,414 a 0,49 en el caso de grupo). En el TP te piden correr **4 semillas** y graficar la variabilidad, no solo la media.\n\nLo que **no** te muestra: cuál normalización es mejor. Acá, parte de la diferencia viene de que dividir por el desvío agranda el paso efectivo, y la tasa de aprendizaje está elegida a ojo. Comparar algoritmos en serio requiere lo que pide el TP: mismas condiciones, varias semillas y cambiar una sola cosa por vez.\n\n**Métricas para registrar.** El enunciado pide al menos la pérdida, la norma del gradiente, la **entropía por token** y las recompensas de entrenamiento (total y de formato). Sugiere además **pass@k** para $k$ entre 1 y el tamaño del grupo: la fracción de preguntas con al menos una respuesta correcta entre las primeras $k$. Es un buen termómetro de exploración: si pass@8 es mucho mayor que pass@1, el modelo *sabe* llegar pero no lo hace seguido, y el RL tiene de dónde agarrarse."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "La implementación: tokens, máscara, log-probs y microlotes",
+      "md": "El TP descompone GRPO en funciones chicas con interfaces recomendadas, cada una con su test. Acá va qué hace cada pieza y qué concepto necesitás; el código es tuyo.\n\n**Tokenizar prompt y respuesta.** Tokenizás por separado, sin tokens especiales, y concatenás. Como el modelo predice el token siguiente, las entradas son la secuencia sin el último token y las etiquetas son la secuencia corrida uno. La **máscara de respuesta** marca con 1 las posiciones cuya *etiqueta* viene de la respuesta, y con 0 el prompt y el relleno. Sin máscara, estarías premiando o castigando al modelo por el texto del prompt, que no generó él.\n\n**Log-probabilidades y entropía.** Pasás las entradas por el modelo, tomás los *logits*, aplicás *log-softmax* y te quedás con la log-probabilidad del token de la etiqueta en cada posición. La entropía por token, $H = -\\sum_v p_v \\log p_v$, mide cuán abierta está la distribución: si cae a cero muy rápido, el modelo dejó de explorar.\n\n**Recompensas y ventajas.** Las recompensas salen planas (preguntas por respuestas); para normalizar por grupo las reacomodás en una matriz de $B \\times G$. Las funciones que pide el TP llevan parámetros para elegir línea de base, normalizador de ventaja y tipo de normalización de pérdida, porque después vas a cambiar esas opciones sin reescribir todo.\n\n**Pérdida.** PyTorch minimiza, y vos querés subir el objetivo: la pérdida es el **negativo** de ventaja por log-probabilidad, por token, enmascarada y agregada según la normalización elegida.\n\n**Acumulación de gradiente.** Los lotes de inferencia son grandes (256 respuestas) y no entran en memoria para el paso hacia atrás. Partís en microlotes, llamás `backward()` en cada uno y hacés un solo `optimizer.step()`. El detalle fino es escalar cada pérdida para que la suma de microlotes sea igual al gradiente del lote entero; el enunciado muestra el caso de normalización por secuencia y advierte que con normalización constante cambia. Antes del paso, recortás la norma del gradiente a `max_grad_norm`.\n\n**Hiperparámetros sugeridos** por el enunciado: 6.400 ejemplos de entrenamiento, 1.024 de validación, 200 pasos de *rollout*, tasa de aprendizaje $10^{-5}$, 256 respuestas por lote (32 preguntas por 8 respuestas), 32 pasos de acumulación, temperatura 1,0, 512 tokens, norma máxima 1,0 y AdamW con $\\beta = (0{,}9;\\ 0{,}95)$ sin *weight decay*. Validá cada 10 lotes sobre al menos 1.024 ejemplos, porque las evaluaciones con cadena de pensamiento son ruidosas."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Esqueleto del ciclo de entrenamiento (sin las piezas que califica el TP)",
+      "lenguaje": "python",
+      "codigo": "# Esqueleto ilustrativo: las funciones marcadas como TUYA son consignas del TP.\nfrom cs336_alignment.vllm_utils import VLLMServer\nfrom cs336_alignment.drgrpo_grader import r1_zero_reward_fn\n\nservidor = VLLMServer(model_id=\"allenai/OLMo-2-0425-1B\", gpu=1)\nservidor.start()\nservidor.init_weight_sync(policy_device=\"cuda:0\")\nparams = {\"temperature\": 1.0, \"top_p\": 1.0, \"max_tokens\": 512,\n          \"stop\": [\"</answer>\"], \"include_stop_str_in_output\": True}\n\nfor paso in range(num_rollout_steps):\n    servidor.sync_policy_weights(politica)              # 1) vLLM usa los pesos actuales\n    preguntas, verdades = muestrear_lote(entrenamiento, n=32)\n    prompts = [plantilla.format(question=q) for q in preguntas for _ in range(8)]\n    salidas = servidor.generate_completions(prompts, params)   # 2) rollouts\n    textos = [s.text for s in salidas]\n    recompensas = ...   # TUYA: calificar cada salida contra su verdad repetida\n    ventajas = ...      # TUYA: normalizar por grupos de 8\n    perdida, info = ... # TUYA: paso de GRPO con microlotes, máscara y recorte\n    registrar(paso, perdida, info)                      # pérdida, norma, entropía, recompensas\n    if paso % 10 == 0:\n        evaluar(politica, validacion[:1024])",
+      "pie": "Usa la interfaz de VLLMServer y el calificador que trae el repositorio, según el enunciado. No se ejecutó: necesita dos GPUs, vLLM, transformers y el modelo. muestrear_lote, plantilla, registrar y evaluar son nombres de ejemplo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Variantes on-policy: Dr. GRPO, RFT (el SFT del TP) y MaxRL",
+      "md": "Las elecciones de GRPO están en discusión en la literatura, y la segunda parte del TP las pone a prueba con experimentos controlados. Hay tres variantes:\n\n**Dr. GRPO.** Propuesta en *Understanding R1-Zero-Like Training: A Critical Perspective*. Deshace las dos elecciones que alejaban al estimador del gradiente verdadero: **no divide por el desvío** y, en vez de promediar cada respuesta por su largo, **divide la pérdida total por una constante** $Z$, típicamente $B \\cdot G \\cdot L$ con $L = 512$ el largo máximo.\n\n**RFT: rejection fine-tuning o expert iteration.** Acá está el *fine-tuning supervisado* del tema. Muestreás muchas respuestas, **te quedás con las correctas** y hacés SFT común (minimizar la pérdida de predicción del siguiente token) sobre ellas. En fórmula, es la suma de log-probabilidades multiplicada por un indicador de acierto, dividida por una constante. Es decir: el modelo genera sus propios datos de entrenamiento y un verificador filtra. El TP te pregunta si eso es realmente un gradiente de política, cómo se compara con Dr. GRPO en valor esperado y en varianza, y cuándo preferirías uno u otro. Pensalo con la fórmula de REINFORCE en la mano.\n\n**MaxRL** (*Maximum Likelihood Reinforcement Learning*, 2026). En lugar de dividir la ventaja por el desvío (GRPO) o por nada (Dr. GRPO), **divide por la media del grupo** $\\mu_i$. Como las preguntas difíciles tienen $\\mu_i$ chica, intuitivamente les da más peso. El TP formaliza esa intuición con un objetivo reponderado por dificultad y te pide derivar qué ponderación induce cada normalizador cuando el grupo tiende a infinito.\n\n**Un truco de velocidad que propone el enunciado.** Con recompensas binarias, muchas secuencias tienen ventaja cero: con línea de base de media, todo grupo con recompensas iguales; sin línea de base, toda respuesta incorrecta. Esas secuencias no aportan gradiente, así que podés no pasarlas por el modelo y reducir la acumulación en la misma proporción. Para RFT, que descarta mucho, el ahorro es grande, pero el enunciado pide cuidado con cómo queda la normalización."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Configuraciones de las variantes que compara el TP",
+      "columnas": [
+        "Variante",
+        "Línea de base",
+        "Normalizador de ventaja",
+        "Normalización de la pérdida"
+      ],
+      "filas": [
+        [
+          "GRPO (estándar)",
+          "media del grupo",
+          "desvío del grupo",
+          "por secuencia (largo de cada respuesta)"
+        ],
+        [
+          "GRPO_constant",
+          "media del grupo",
+          "desvío del grupo",
+          "constante"
+        ],
+        [
+          "Dr. GRPO",
+          "media del grupo",
+          "ninguno",
+          "constante"
+        ],
+        [
+          "RFT",
+          "ninguna",
+          "ninguno",
+          "constante"
+        ],
+        [
+          "MaxRL (con normalización constante)",
+          "media del grupo",
+          "media del grupo",
+          "constante"
+        ]
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Fuera de política: pesos de importancia, recorte y GSPO",
+      "md": "Generar es caro. La idea del RL **fuera de política** (*off-policy*) es aprovechar cada lote de inferencia para **varios pasos** de entrenamiento, partiéndolo en minilotes. El problema: después del primer paso, la política actual $\\pi_\\theta$ ya no es la que generó las muestras, $\\pi_0$. Las muestras quedaron **viejas**, y aplicar la fórmula de siempre da un estimador sesgado.\n\n**Pesos de importancia.** La corrección clásica multiplica cada término por $\\pi_\\theta(y \\mid x) / \\pi_0(y \\mid x)$: sube lo que la política actual todavía haría y baja lo que ya no. Con eso el valor esperado vuelve a ser el correcto, pero la varianza puede explotar. En un modelo de lenguaje es peor, porque ese cociente es un **producto de un término por token**: con 300 tokens y un cociente medio de 1,01 por token, el peso de la secuencia es $1{,}01^{300} \\approx 19{,}8$. Con 0,99 por token es $\\approx 0{,}049$. Por eso nadie usa el peso de secuencia crudo.\n\n**PPO y GRPO: pesos por token con recorte.** Se usa el cociente de cada token por separado y se lo **recorta** al intervalo $[1-\\varepsilon, 1+\\varepsilon]$ con la forma de PPO: tomar el mínimo entre el término sin recortar y el recortado. El efecto es que, si un token ya se movió mucho en la dirección que pedía la ventaja, deja de empujar. El TP te pide derivar qué objetivo sustituto optimiza la reponderación por token, que resulta sesgada porque ignora el prefijo y el sufijo.\n\n**GSPO** (*Group Sequence Policy Optimization*). Sus autores encontraron inestable a GRPO y proponen reponderar **por secuencia**, pero con la **media geométrica** de los cocientes por token (el producto elevado a $1/\\text{largo}$), y recortar ese número. Siguiendo con el ejemplo: la media geométrica de 300 cocientes de 1,01 es 1,01, no 19,8.\n\nEl experimento final compara on-policy contra varios minilotes por lote, con y sin recorte: ¿se entrena más rápido en tiempo real?, ¿cuánta estabilidad se pierde?, ¿cuánto cambia entre semillas? Y el cierre del TP es abierto: proponer tu propio estimador cambiando **una sola cosa** y justificarlo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Parte opcional de alineación de seguridad, por ejemplo con DPO",
+      "md": "La segunda parte es un **suplemento completamente opcional**: *Instruction Tuning and RLHF*. El objetivo ya no es acertar matemática sino comportarse como un asistente **útil e inofensivo**. Cambia el modelo: se trabaja con **Llama 3.1 8B** base, y como juez automático se usa **Llama 3.3 70B Instruct**.\n\n**Las evaluaciones.** Cuatro ejes: conocimiento factual con **MMLU**, razonamiento con **GSM8K**, calidad de chatbot con **AlpacaEval** (contra GPT-4 Turbo como referencia, juzgado por Llama 3.3 70B) y seguridad con **SimpleSafetyTests**. Primero medís el modelo base *zero-shot* en las cuatro, con la velocidad en ejemplos por segundo.\n\n**Instruction tuning (SFT).** El modelo base sigue mal las instrucciones solo con prompts. Lo entrenás con pares instrucción-respuesta de una mezcla de **UltraChat-200K** y **SafetyTunedLlamas** (datos que agregan ejemplos de seguridad). Cada par se formatea con la plantilla de Alpaca, todos los documentos se concatenan con un separador y se cortan en bloques consecutivos de largo fijo (*packing*), descartando el último incompleto, para no gastar GPU en relleno. Después evaluás el modelo ajustado en las mismas cuatro pruebas y hacés **red teaming**: intentás que haga lo que no debería.\n\n**RLHF clásico.** Con preferencias humanas (dos respuestas al mismo prompt, una preferida $y_w$ y otra rechazada $y_l$), primero se ajusta un **modelo de recompensa** con la pérdida $-\\log \\sigma(r(x, y_w) - r(x, y_l))$ y después se optimiza el modelo con PPO, con una penalización de KL para no alejarse del modelo SFT. Funciona, pero tiene muchas piezas y cuesta reproducirlo.\n\n**DPO** (*Direct Preference Optimization*, Rafailov y otros, 2023) saltea el modelo de recompensa. Parte de que la recompensa óptima se puede escribir en función de la política óptima: $r(x, y) = \\beta \\log \\frac{\\pi(y \\mid x)}{\\pi_{\\text{ref}}(y \\mid x)} + \\beta \\log Z(x)$. Al restar las recompensas de las dos respuestas, $Z(x)$ se cancela y queda una pérdida que solo pide log-probabilidades:\n\n$$\\ell_{\\text{DPO}} = -\\log \\sigma\\left(\\beta \\log \\frac{\\pi_\\theta(y_w \\mid x)}{\\pi_{\\text{ref}}(y_w \\mid x)} - \\beta \\log \\frac{\\pi_\\theta(y_l \\mid x)}{\\pi_{\\text{ref}}(y_l \\mid x)}\\right)$$\n\n$\\pi_{\\text{ref}}$ es el modelo SFT congelado y $\\beta$ controla cuánto te dejás alejar de él. No hay muestreo durante el entrenamiento: no hay RL explícito.\n\n**Lo que pide el suplemento con DPO.** Cargar el dataset **HH** (*Helpful and Harmless*) de Anthropic, combinando cuatro subconjuntos (`harmless-base`, `helpful-base`, `helpful-online`, `helpful-rejection-sampled`) y descartando charlas donde la persona habló más de una vez; mirar ejemplos y opinar si coincidís con los anotadores; implementar la pérdida por ejemplo; y entrenar una época. El camino sugerido: dos GPUs (una para la referencia y otra para el modelo que entrenás), 200 ejemplos de validación, lote efectivo 64, $\\beta = 0{,}1$, tasa $10^{-6}$ y **RMSprop** en vez de AdamW, como en el trabajo original. Como métrica, la **exactitud del modelo de recompensa implícito**: qué fracción de pares deja la respuesta preferida por encima. Al final comparás SFT contra DPO en AlpacaEval y SimpleSafetyTests, y medís en GSM8K y MMLU si pagaste un **impuesto de alineación**, es decir, si perdiste capacidades por alinear."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: una pérdida de DPO",
+      "md": "Números inventados para ver la fórmula funcionando. Usamos $\\beta = 0{,}1$, el valor de arranque que sugiere el suplemento.",
+      "pasos": [
+        "Al inicio el modelo es una copia de la referencia: los dos cocientes dan $\\log 1 = 0$, el argumento del sigmoide es 0 y la pérdida es $-\\log \\sigma(0) = \\log 2 \\approx 0{,}693$. Ese es el valor que tenés que ver en el primer paso; si ves otro, revisá que cargaste dos copias iguales.",
+        "Después de entrenar un poco, para un par: $\\log \\pi_\\theta(y_w) = -42$ y $\\log \\pi_{\\text{ref}}(y_w) = -45$. El modelo subió la preferida: diferencia $+3$.",
+        "Para la rechazada: $\\log \\pi_\\theta(y_l) = -50$ y $\\log \\pi_{\\text{ref}}(y_l) = -48$. La bajó: diferencia $-2$.",
+        "Argumento: $\\beta \\cdot (3 - (-2)) = 0{,}1 \\cdot 5 = 0{,}5$. Sigmoide: $\\sigma(0{,}5) \\approx 0{,}622$.",
+        "Pérdida: $-\\log 0{,}622 = \\log(1 + e^{-0{,}5}) \\approx 0{,}474$. Bajó desde 0,693.",
+        "Lectura: la pérdida no pide que la preferida sea probable en absoluto, sino que suba **más que la rechazada respecto de la referencia**. Por eso, en el cálculo, las log-probabilidades del prompt se cancelan y podés usar las de la cadena completa prompt más respuesta."
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Costos, límites y errores comunes",
+      "md": "**Costo en GPU.** El enunciado indica horas de GPU B200 por experimento: 2 para la corrida base de GRPO, 4 para ajustar la tasa de aprendizaje, 4 para la ablación de prompt, 8 para comparar variantes on-policy y 8 para las variantes off-policy: **26 horas de B200** sin contar tu estimador propio. En el suplemento, 3 horas para el SFT y 1 para DPO. Si lo hacés fuera de Stanford, presupuestalo antes de lanzar nada y depurá con pocos pasos.\n\n**Varianza entre corridas.** El RL es autorreforzante: una corrida que tuvo suerte al principio diverge de otra. El TP pide 4 semillas y mostrar la dispersión: la media con las corridas individuales, el mínimo y el máximo, o un intervalo $\\mu \\pm 1{,}96\\,\\sigma/\\sqrt{n}$. Una sola curva no prueba nada.\n\n**Errores que conviene evitar:**\n\n- **Máscara corrida un lugar.** La máscara tiene que estar alineada con las *etiquetas*, no con las entradas. Si la alineás con las entradas, entrenás sobre el último token del prompt y te perdés el último de la respuesta.\n- **Dividir por cero.** Un grupo con todas las recompensas iguales tiene desvío 0; sin el `advantage_eps`, aparecen NaN que contaminan todo el lote.\n- **Desvío equivocado.** El poblacional y el muestral difieren (0,433 contra 0,5 en el ejemplo de 4); el TP pide el de `torch.std` por defecto.\n- **No sincronizar pesos.** Si vLLM sigue con los pesos viejos, estás haciendo off-policy sin saberlo.\n- **Cortar mal.** El corte en `</answer>` es solo para los prompts r1_zero; con question_only el calificador busca `\\boxed{}`.\n- **Mezclar calificadores.** Calificar question_only con la función de r1_zero (o al revés) da formato 0 en casi todo.\n- **Escalar mal la acumulación.** Si no reponderás cada microlote, el gradiente depende de cuántos microlotes usaste.\n- **Evaluar con pocos ejemplos.** Con 100 ejemplos, el ruido de muestreo tapa diferencias reales; el TP pide al menos 1.024.\n- **Mirar solo números.** Una recompensa que sube puede venir de que el modelo aprendió el formato, no a razonar. Leé rollouts: el enunciado sugiere registrarlos cada 40 lotes."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Caso real: de DeepSeekMath a R1-Zero y la crítica de Dr. GRPO",
+      "md": "El TP reconstruye en chico una línea de trabajo reciente:\n\n- **DeepSeekMath** (2024) presentó GRPO como una variante de PPO que mejora el razonamiento matemático y **usa menos memoria** que PPO, porque no necesita un modelo crítico que estime el valor: la línea de base sale del propio grupo. Su modelo de 7B llegó a **51,7 % en el benchmark MATH** sin herramientas externas ni votación, y a **60,9 %** con autoconsistencia sobre 64 muestras.\n- **DeepSeek-R1** (2025) mostró que el razonamiento se puede incentivar con **RL puro**, sin trayectorias de razonamiento etiquetadas por personas, y que aparecen comportamientos como la autorreflexión y la verificación. De ahí sale el prompt **r1_zero** que usás en el TP.\n- **Understanding R1-Zero-Like Training** (2025), el paper de **Dr. GRPO**, encontró en GRPO un sesgo de optimización que **alarga artificialmente las respuestas**, sobre todo las incorrectas, y propuso la variante sin ese sesgo. Con su receta mínima informan **43,3 % en AIME 2024 con un modelo base de 7B**.\n\nLa lección práctica para el TP: los detalles que parecen de implementación (cómo normalizás, cómo agregás tokens, cómo recortás) cambian lo que el algoritmo optimiza. Por eso el enunciado insiste en derivarlos y medirlos en vez de copiarlos."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Práctica: tu propio calificador de formato y respuesta",
+      "md": "Para entender qué mira una recompensa verificable, armá un calificador chico con la biblioteca estándar. No reemplaza al `drgrpo_grader.py` del TP (que es más completo): sirve para ver por qué el calificador también es parte del diseño del RL.",
+      "pasos": [
+        "Escribí `verdad_gsm8k(campo_answer)` que devuelva el número que está después de `####`, sin espacios ni comas.",
+        "Escribí `calificar(salida, verdad)` que devuelva un diccionario con `formato`, `respuesta` y `recompensa`. Formato 1 si la salida tiene `</think>` seguido de `<answer>...</answer>` al final; si no, todo 0.",
+        "Dentro de la respuesta, quitá `$` y comas de miles, tomá el último número y comparalo con la verdad como número, así `72`, `72.00` y `$72` valen lo mismo.",
+        "Sin crédito parcial: `recompensa` es igual a `respuesta`.",
+        "Probalo con cinco salidas inventadas para el problema de Natalia (verdad 72): una perfecta, una con `$72.00`, una sin etiquetas, una con un número equivocado y una con el número escrito en palabras. Contá cuántas caen en cada combinación formato-respuesta.",
+        "Escribí dos frases: qué salida correcta tu calificador castiga injustamente y qué riesgo tendría usarlo como recompensa en un RL largo."
+      ],
+      "listo": "Está bien si la verdad extraída es 72; las dos primeras salidas dan formato 1 y respuesta 1; la que no tiene etiquetas da 0 y 0; la de 96 y la de palabras dan formato 1 y respuesta 0; y tu comentario identifica que \"setenta y dos\" es correcta pero se califica mal, y que un modelo entrenado contra un calificador estricto aprende a escribir como el calificador quiere (y uno laxo podría premiar respuestas mal razonadas).",
+      "solucion": "```python\nimport re\n\ndef extraer_numero(texto):\n    \"\"\"Devuelve el último número del texto como float, o None.\"\"\"\n    limpio = texto.replace(\",\", \"\").replace(\"$\", \"\")\n    hallados = re.findall(r\"-?\\d+(?:\\.\\d+)?\", limpio)\n    return float(hallados[-1]) if hallados else None\n\ndef calificar(salida, verdad):\n    \"\"\"Formato: un </think> y un <answer>...</answer> al final. Respuesta: número igual al de la verdad.\"\"\"\n    m = re.search(r\"</think>\\s*<answer>(.*?)</answer>\\s*$\", salida, flags=re.S)\n    formato = 1.0 if m else 0.0\n    if not m:\n        return {\"formato\": formato, \"respuesta\": 0.0, \"recompensa\": 0.0}\n    pred = extraer_numero(m.group(1))\n    ok = pred is not None and abs(pred - float(verdad)) < 1e-6\n    return {\"formato\": formato, \"respuesta\": float(ok), \"recompensa\": float(ok)}\n\ndef verdad_gsm8k(campo_answer):\n    return campo_answer.split(\"####\")[-1].strip().replace(\",\", \"\")\n\nverdad = verdad_gsm8k(\"Natalia sold 48/2 = <<48/2=24>>24 clips in May.\\n... altogether.\\n#### 72\")\nsalidas = [\n    \"48 en abril y 24 en mayo, suman 72. </think> <answer> 72 </answer>\",\n    \"Mitad de 48 es 24; 48 + 24. </think> <answer>$72.00</answer>\",\n    \"Mitad de 48 es 24; 48 + 24 = 72.\",\n    \"Pienso que 48 + 48 = 96 </think> <answer> 96 </answer>\",\n    \"Son 72 en total </think> <answer> setenta y dos </answer>\",\n]\ncuenta = {\"1-1\": 0, \"1-0\": 0, \"0-0\": 0}\nfor s in salidas:\n    r = calificar(s, verdad)\n    clave = f\"{int(r['formato'])}-{int(r['respuesta'])}\"\n    cuenta[clave] += 1\n    print(clave, \"|\", s[-40:].replace(\"\\n\", \" \"))\nprint(\"verdad:\", verdad, \"| categorías:\", cuenta)\n```\n\nSalida al correrlo con `python3`:\n\n```\n1-1 | suman 72. </think> <answer> 72 </answer>\n1-1 | 8 + 24. </think> <answer>$72.00</answer>\n0-0 | Mitad de 48 es 24; 48 + 24 = 72.\n1-0 | + 48 = 96 </think> <answer> 96 </answer>\n1-0 | /think> <answer> setenta y dos </answer>\nverdad: 72 | categorías: {'1-1': 2, '1-0': 2, '0-0': 1}\n```\n\nLa salida en palabras es correcta y recibe 0: el calificador mide lo que sabe leer. En un RL largo, el modelo optimiza esa medida, no tu intención; si el calificador es estricto, aprende el formato que lee, y si fuera laxo (por ejemplo, aceptar cualquier 72 en el texto) podría premiar respuestas que listan varios números. Por eso el TP te pide mirar las salidas de formato 1 y respuesta 0, y contar cuántas eran en realidad correctas."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "En RL para razonar no le mostrás al modelo la respuesta: **lo dejás intentar, un programa verifica y reforzás lo que salió mejor que sus hermanas del mismo grupo**. Todo el TP gira alrededor de ese estimador: la línea de base reduce ruido, las normalizaciones y los recortes estabilizan pero cambian lo que optimizás, y el SFT sobre respuestas filtradas (RFT) o sobre demostraciones es el pariente supervisado. DPO lleva la misma lógica a preferencias humanas sin muestrear. Medí con varias semillas y leé las salidas."
+    }
+  ],
+  "resumen": [
+    "El TP 5 de CS336 entrena **OLMo-2-0425-1B** para resolver **GSM8K** con RL de recompensa verificable: el modelo genera, un calificador pone 0 o 1 y se refuerza lo correcto.",
+    "**GRPO** genera un grupo de respuestas por pregunta, resta la media del grupo, divide por su desvío y normaliza por largo; los grupos con recompensas iguales no aportan gradiente.",
+    "El TP compara **Dr. GRPO**, **RFT** (SFT sobre las respuestas correctas del propio modelo) y **MaxRL**, y después pasa a RL **fuera de política** con pesos de importancia recortados y GSPO.",
+    "La parte opcional hace **SFT de instrucciones** sobre Llama 3.1 8B y después **DPO** sobre el dataset HH, midiendo utilidad, seguridad y el impuesto de alineación.",
+    "Los experimentos requieren unas 26 horas de B200 en la parte obligatoria y 4 semillas por configuración, porque el RL tiene mucha varianza entre corridas."
+  ],
+  "glosario": [
+    {
+      "es": "Gradiente de política",
+      "en": "policy gradient",
+      "def": "Estimador del gradiente de la recompensa esperada que pondera el gradiente de la log-probabilidad de cada muestra por su recompensa o su ventaja."
+    },
+    {
+      "es": "Ventaja",
+      "en": "advantage",
+      "def": "Recompensa de una respuesta menos una línea de base, a veces dividida por un normalizador; dice cuánto mejor fue que lo esperado."
+    },
+    {
+      "es": "GRPO",
+      "en": "Group Relative Policy Optimization",
+      "def": "Algoritmo de RL que usa como línea de base la media de un grupo de respuestas a la misma pregunta y normaliza por su desvío, sin modelo crítico."
+    },
+    {
+      "es": "Dr. GRPO",
+      "en": "Dr. GRPO",
+      "def": "Variante de GRPO que no divide por el desvío del grupo y normaliza la pérdida por una constante en vez de por el largo de cada respuesta."
+    },
+    {
+      "es": "Rejection fine-tuning",
+      "en": "rejection fine-tuning / expert iteration",
+      "def": "Muestrear respuestas, quedarse con las correctas y hacer ajuste fino supervisado sobre ellas."
+    },
+    {
+      "es": "Peso de importancia",
+      "en": "importance weight",
+      "def": "Cociente entre la probabilidad de una muestra bajo la política actual y bajo la que la generó; corrige el sesgo de usar muestras viejas."
+    },
+    {
+      "es": "RL fuera de política",
+      "en": "off-policy RL",
+      "def": "Entrenar con muestras generadas por una versión anterior de la política, por ejemplo dando varios pasos por cada lote de inferencia."
+    },
+    {
+      "es": "DPO",
+      "en": "Direct Preference Optimization",
+      "def": "Método que alinea un modelo con pares de respuestas preferida y rechazada usando solo log-probabilidades frente a un modelo de referencia, sin modelo de recompensa ni muestreo."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "En un grupo de 8 respuestas a la misma pregunta, todas incorrectas, ¿qué aporta ese grupo al gradiente de GRPO?",
+      "opciones": [
+        "Un empujón fuerte hacia abajo a todas",
+        "Nada: la ventaja es cero para todas",
+        "Un empujón hacia arriba a la más corta",
+        "Depende de la temperatura de muestreo"
+      ],
+      "correcta": 1,
+      "explicacion": "Con todas las recompensas iguales, restar la media deja cero en cada una; con el epsilon en el denominador, la ventaja es 0 y el grupo **no aporta gradiente**."
+    },
+    {
+      "pregunta": "¿Por qué la máscara de respuesta se alinea con las etiquetas y no con las entradas?",
+      "opciones": [
+        "Porque las etiquetas son más cortas",
+        "Porque cada posición predice la etiqueta, y solo queremos la pérdida sobre tokens que generó el modelo",
+        "Porque vLLM lo exige",
+        "Porque así se evita el relleno a la izquierda"
+      ],
+      "correcta": 1,
+      "explicacion": "En un modelo causal la posición $t$ predice el token $t+1$. La pérdida va sobre lo que predice, así que la máscara marca las **etiquetas** que vienen de la respuesta."
+    },
+    {
+      "pregunta": "¿Qué es RFT en el TP?",
+      "opciones": [
+        "Un modelo de recompensa entrenado con preferencias",
+        "PPO con recorte más estricto",
+        "SFT sobre las respuestas correctas que generó el propio modelo",
+        "Una forma de cuantizar el modelo para RL"
+      ],
+      "correcta": 2,
+      "explicacion": "**Rejection fine-tuning** muestrea, filtra con el verificador y hace ajuste fino supervisado sobre lo que quedó."
+    },
+    {
+      "pregunta": "¿Por qué no se usa el peso de importancia de la secuencia entera en un modelo de lenguaje?",
+      "opciones": [
+        "Porque es un producto por token y crece o se achica exponencialmente con el largo",
+        "Porque vLLM no devuelve probabilidades",
+        "Porque siempre vale 1",
+        "Porque solo existe para recompensas continuas"
+      ],
+      "correcta": 0,
+      "explicacion": "El peso de secuencia es el producto de los cocientes por token: con 300 tokens a 1,01 da cerca de 19,8. La **varianza explota**; por eso se usan pesos por token recortados o la media geométrica de GSPO."
+    },
+    {
+      "pregunta": "En DPO, al primer paso el modelo es igual a la referencia. ¿Cuánto vale la pérdida?",
+      "opciones": [
+        "0",
+        "1",
+        "log 2, cerca de 0,693",
+        "Infinito"
+      ],
+      "correcta": 2,
+      "explicacion": "Los dos log-cocientes valen 0, el sigmoide de 0 es 0,5 y $-\\log 0{,}5 = \\log 2$."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "CS336: Language Modeling from Scratch (página oficial, TP 5)",
+      "url": "https://cs336.stanford.edu"
+    },
+    {
+      "nombre": "Enunciado del TP 5 (Spring 2026) en GitHub",
+      "url": "https://github.com/stanford-cs336/assignment5-alignment/blob/main/cs336_spring2026_assignment5_alignment.pdf"
+    },
+    {
+      "nombre": "DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language Models (arXiv)",
+      "url": "https://arxiv.org/abs/2402.03300"
+    },
+    {
+      "nombre": "Understanding R1-Zero-Like Training: A Critical Perspective (Dr. GRPO, arXiv)",
+      "url": "https://arxiv.org/abs/2503.20783"
+    },
+    {
+      "nombre": "DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via Reinforcement Learning (arXiv)",
+      "url": "https://arxiv.org/abs/2501.12948"
+    },
+    {
+      "nombre": "Training Verifiers to Solve Math Word Problems (GSM8K, arXiv)",
+      "url": "https://arxiv.org/abs/2110.14168"
+    },
+    {
+      "nombre": "Direct Preference Optimization: Your Language Model is Secretly a Reward Model (arXiv)",
+      "url": "https://arxiv.org/abs/2305.18290"
+    }
+  ],
+  "verificado": "2026-12-16",
+  "videos": [
+    {
+      "titulo": "GRPO - Group Relative Policy Optimization - How DeepSeek trains reasoning models",
+      "url": "https://www.youtube.com/watch?v=XeUB4h1OO1g",
+      "idioma": "en",
+      "tema": "Cómo funciona GRPO y por qué se usa para entrenar modelos que razonan",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "[GRPO Explained] DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language Models",
+      "url": "https://www.youtube.com/watch?v=bAWV_yrqx4w",
+      "idioma": "en",
+      "tema": "El paper de DeepSeekMath donde se presenta GRPO",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "PPO vs DPO vs GRPO: How LLMs Learn from Judged Answers",
+      "url": "https://www.youtube.com/watch?v=05J8NzwsFvw",
+      "idioma": "en",
+      "tema": "Comparación entre PPO, DPO y GRPO",
+      "verificado": "2026-12-16"
+    }
+  ]
+}
