@@ -2,20 +2,20 @@
 
 Este archivo es para retomar el proyecto sin contexto previo, sea una persona o una IA. Dice qué es Learn, cómo está hoy, qué se decidió y por qué, qué falta decidir y qué sigue. Se actualiza con cada subida a `main`, igual que [CHANGELOG.md](CHANGELOG.md).
 
-**Última actualización:** 17/12/2026 06:50 (Argentina) · versión 1.33.3
+**Última actualización:** 17/12/2026 07:00 (Argentina) · versión 1.33.4
 
 ## Cómo retomar (leé esto primero)
 
 Esta sección se actualiza al terminar cada paso, aunque sea chico, y se sube a `main` en el momento.
 
-**Último commit de trabajo:** el de la versión 1.33.3 ("harness: AGENTS.md, specs y decisiones"). Antes: `143b5d5` (1.33.2) y `edbae65` (1.33.1). Confirmalo con `git log --oneline -3`.
+**Último commit de trabajo:** el de la versión 1.33.4 (criterio del contador). Antes: `744bc0c` (1.33.3, harness) y `143b5d5` (1.33.2). Confirmalo con `git log --oneline -3`.
 
 **Si es tu primera vez acá:** leé [AGENTS.md](AGENTS.md) antes de tocar nada.
 
 **Qué se estaba haciendo y en qué paso exacto:**
 - La Certificación está **frenada a propósito** esperando que el responsable de Learn apruebe el alcance (pregunta 1 de "Preguntas abiertas"). No escribas preguntas de examen ni el PDF hasta tener ese sí.
 - Los módulos de programas van por **C-2103** (Microsoft AI-103, módulo 3). El próximo es **C-2104**. Quedan 39, listados en `tools/pendientes_programas.txt` (el primero de la lista es el próximo).
-- Al subir la 1.33.3 corre la acción "Videos" para elegir los videos de C-1803 a C-2103 (la corrida anterior falló por un candidato en portugués, ya sacado). Si falla de nuevo, el log de la pestaña Actions dice en qué lección.
+- Al subir la 1.33.3 corrió la acción "Videos" para elegir los videos de C-1803 a C-2103 (la corrida anterior falló por un candidato en portugués, ya sacado). Si falla de nuevo, el log de la pestaña Actions dice en qué lección.
 - No hay ningún archivo a medio editar: todo lo hecho está subido.
 
 **Siguiente paso concreto:**
@@ -85,8 +85,7 @@ Antes de subir cualquier cambio: `python3 tools/validar.py` tiene que terminar e
 ## Preguntas abiertas
 
 1. **Alcance de la Certificación.** Propuesta: 31 cursos (bloques A, B y C del temario, la Carrera, la Práctica y los 26 programas); examen de módulo armado solo con las preguntas de sus lecciones; examen final de 20 preguntas por curso (10 sorteadas de las lecciones y 10 nuevas integradoras, 310 en total); aprobación con 70 %. Los 6 programas con módulos pendientes no se pueden certificar hasta completarlos.
-2. **Criterio del contador.** En maestrías se usa el costo total publicado; en materias sueltas de Stanford, la tarifa oficial por unidad; en suscripciones, el precio anual de lista. Las maestrías hacen la mayor parte del total.
-3. **Cómo figura la firma** en la Certificación (nombre y título profesional): lo define el firmante.
+2. **Cómo figura la firma** en la Certificación (nombre y título profesional): lo define el firmante.
 
 ## Próximos pasos
 

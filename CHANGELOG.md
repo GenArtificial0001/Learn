@@ -10,6 +10,11 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.33.4] - 2026-12-17
+
+### Cambiado
+- **Dinero ahorrado**: queda decidido que el total suma todos los programas de Carreras, maestrías y licenciaturas incluidas. El texto de la página Progreso ahora lo dice así y aclara que esos programas dan títulos oficiales o certificados propios, y que Learn no da títulos oficiales. Registrado en docs/decisiones/0011.
+
 ## [1.33.3] - 2026-12-17
 
 ### Agregado

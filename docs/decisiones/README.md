@@ -9,8 +9,9 @@ Un archivo por decisión, numerado en orden. Cada uno dice el contexto, la decis
 | [0003](0003-actualizacion-diaria-00.md) | Una actualización diaria a las 00:00 | 16/12/2026 | Vigente |
 | [0004](0004-pausa-de-subidas.md) | Pausa de subidas de 23:45 a 00:30 | 16/12/2026 | Vigente |
 | [0005](0005-rutina-avisa-sesion-ejecuta.md) | La rutina de las 00:00 avisa y la actualización la hace una sesión | 17/12/2026 | Vigente |
-| [0006](0006-contador-dinero-ahorrado.md) | Contador "Dinero ahorrado" con precios oficiales | 17/12/2026 | Vigente (criterio a confirmar) |
+| [0006](0006-contador-dinero-ahorrado.md) | Contador "Dinero ahorrado" con precios oficiales | 17/12/2026 | Vigente (criterio cerrado por la 0011) |
 | [0007](0007-precio-de-learn-se-resta.md) | El precio de Learn se resta del ahorro | 17/12/2026 | Vigente |
 | [0008](0008-certificacion-propia.md) | Certificación propia de Learn, no un título | 17/12/2026 | Vigente |
 | [0009](0009-empresa-emisora-vacia.md) | Empresa emisora en blanco hasta que exista | 17/12/2026 | Vigente |
 | [0010](0010-harness-para-retomar.md) | Harness para retomar con cualquier IA | 17/12/2026 | Vigente |
+| [0011](0011-contador-suma-todo.md) | El contador suma todos los programas, maestrías incluidas | 17/12/2026 | Vigente |

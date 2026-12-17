@@ -9,7 +9,7 @@ Si una spec tiene preguntas pendientes, también figuran en "Preguntas abiertas"
 | [Actualización diaria](actualizacion-diaria.md) | Hecha (corre con una limitación) | 17/12/2026 |
 | [Videos de YouTube](videos.md) | Hecha | 17/12/2026 |
 | [Módulos de programas](modulos-programas.md) | En curso | 17/12/2026 |
-| [Contador "Dinero ahorrado"](contador-ahorro.md) | Hecha (criterio a confirmar) | 17/12/2026 |
+| [Contador "Dinero ahorrado"](contador-ahorro.md) | Hecha | 17/12/2026 |
 | [Certificación y exámenes](certificacion.md) | Propuesta | 17/12/2026 |
 | [Verificación de certificaciones](verificacion.md) | Propuesta | 17/12/2026 |
 | [Cuentas, progreso por persona y base de datos](cuentas-y-base-de-datos.md) | Objetivo, sin diseño | 17/12/2026 |

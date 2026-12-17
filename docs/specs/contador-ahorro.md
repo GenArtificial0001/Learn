@@ -1,8 +1,8 @@
 # Contador "Dinero ahorrado"
 
-- **Estado:** Hecha · el criterio de cuenta de cada programa está a confirmar
+- **Estado:** Hecha
 - **Desde:** 17/12/2026 (1.33.0) · **Última revisión:** 17/12/2026
-- **Decisiones:** [0006](../decisiones/0006-contador-dinero-ahorrado.md), [0007](../decisiones/0007-precio-de-learn-se-resta.md)
+- **Decisiones:** [0006](../decisiones/0006-contador-dinero-ahorrado.md), [0007](../decisiones/0007-precio-de-learn-se-resta.md), [0011](../decisiones/0011-contador-suma-todo.md)
 
 ## Qué hace
 
@@ -28,10 +28,11 @@ Los domingos la acción "Videos" corre `tools/actualizar_precios.py`: actualiza 
 
 26 programas: 21 con precio, 5 sin precio publicado (Digital House, ITBA, Henry, Berkeley y Microsoft AI-103). Total: ARS 461.193.910, con el dólar a 1.645.
 
-## Pendiente (no decidir sin el responsable de Learn)
+## Criterio de cuenta (decidido)
 
-- **Criterio de cuenta.** Hoy: maestrías por costo total publicado; materias sueltas de Stanford por tarifa oficial por unidad; suscripciones por precio anual de lista. Las maestrías hacen la mayor parte del total. Falta confirmar que ese criterio es el que se quiere mostrar.
+Se suman todos los programas de Carreras, maestrías y licenciaturas incluidas ([0011](../decisiones/0011-contador-suma-todo.md)). Maestrías por costo total publicado; materias sueltas de Stanford por tarifa oficial por unidad; suscripciones por precio anual de lista. El texto de la página Progreso aclara que suma todos los programas de referencia, maestrías incluidas, que esos programas dan títulos oficiales o certificados propios y que Learn no da títulos oficiales.
 
 ## Registro de estado
 
-- 17/12/2026: implementado en la 1.33.0. Hecha, con el criterio a confirmar.
+- 17/12/2026: implementado en la 1.33.0, con el criterio a confirmar.
+- 17/12/2026: criterio decidido, se suma todo (1.33.4). Hecha.

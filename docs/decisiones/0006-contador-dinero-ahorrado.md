@@ -1,7 +1,7 @@
 # 0006 · Contador "Dinero ahorrado" con precios oficiales
 
 - **Fecha:** 17/12/2026
-- **Estado:** Vigente. El criterio de cómo se cuenta cada programa está a confirmar (ver STATUS.md, preguntas abiertas).
+- **Estado:** Vigente. El criterio de cuenta lo cerró la [0011](0011-contador-suma-todo.md): se suman todos los programas, maestrías incluidas.
 
 **Contexto.** El responsable de Learn quiere mostrar cuánta plata se ahorra quien estudia con Learn en vez de inscribirse en cada programa.
 
