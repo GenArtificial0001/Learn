@@ -10,6 +10,15 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.33.2] - 2026-12-17
+
+### Agregado
+- **STATUS.md**: el estado de Learn para retomarlo sin contexto previo, con otra IA o a mano. Arriba dice el último commit, en qué paso exacto quedó el trabajo, el siguiente paso, los comandos y qué depende de la sesión de Claude actual (la actualización diaria de las 00:00). Se actualiza al terminar cada paso.
+- **tools/modulos/**: el kit para seguir escribiendo los 39 módulos de programas pendientes con el mismo formato (instrucciones, armado de la carpeta de trabajo e integración al repo).
+
+### Cambiado
+- AUTOMATIZACION.md y UPDATE.md explican que hoy la rutina de las 00:00 solo avisa y que la actualización la hace la sesión de Claude que lleva el proyecto; con otra IA, hay que hacerla a mano. También suman la revisión semanal de precios y dólar.
+
 ## [1.33.1] - 2026-12-17
 
 ### Cambiado

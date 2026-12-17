@@ -1,6 +1,6 @@
 # Cómo actualizar la web (guía para la rutina diaria de las 00:00)
 
-Esta guía la sigue la actualización automática que corre **todos los días a las 00:00 (hora de Argentina, UTC-3)**; hasta el 16/12/2026 corría a las 6, 12 y 17 hs. Todas las automatizaciones (cuándo corren, qué hacen y qué registran) están en [AUTOMATIZACION.md](AUTOMATIZACION.md). Cada corrida agrega novedades y **una** lección, suma al diccionario los conceptos nuevos, marca el progreso, valida y sube los cambios. La web lee todo de `data/` y de `CHANGELOG.md`, así que **una actualización solo edita archivos JSON y agrega una entrada a `CHANGELOG.md`**: no hace falta tocar HTML, CSS ni JS.
+Esta guía la sigue la actualización automática que corre **todos los días a las 00:00 (hora de Argentina, UTC-3)**; hasta el 16/12/2026 corría a las 6, 12 y 17 hs. Todas las automatizaciones (cuándo corren, qué hacen y qué registran) están en [AUTOMATIZACION.md](AUTOMATIZACION.md), y el estado del proyecto y cómo retomarlo, en [STATUS.md](STATUS.md). Hoy la rutina solo avisa a las 00:00 y esta guía la ejecuta la sesión de Claude que lleva el proyecto; si cambiás de IA, seguila a mano. Cada corrida agrega novedades y **una** lección, suma al diccionario los conceptos nuevos, marca el progreso, valida y sube los cambios. La web lee todo de `data/` y de `CHANGELOG.md`, así que **una actualización solo edita archivos JSON y agrega una entrada a `CHANGELOG.md`**: no hace falta tocar HTML, CSS ni JS.
 
 Todo el contenido va en **español rioplatense** (voseo), con los términos técnicos también en inglés.
 

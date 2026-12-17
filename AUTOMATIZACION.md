@@ -1,11 +1,12 @@
 # Automatizaciones de Learn
 
-Todo lo que se actualiza solo, cuándo corre, qué hace y dónde queda registrado. Los horarios son de Argentina (UTC-3). Última revisión: 16/12/2026.
+Todo lo que se actualiza solo, cuándo corre, qué hace y dónde queda registrado. Los horarios son de Argentina (UTC-3). Última revisión: 17/12/2026. Para retomar el proyecto desde cero, empezá por [STATUS.md](STATUS.md).
 
 | Qué | Cuándo | Quién la corre |
 |---|---|---|
-| Actualización diaria | Todos los días a las 00:00 | Rutina de Claude "Actualización diaria de Learn" |
+| Actualización diaria | Todos los días a las 00:00 | La rutina de Claude avisa; la hace la sesión de Claude que lleva el proyecto (o a mano) |
 | Revisión y elección de videos | Domingos a las 2:00, al sumar candidatos, o a mano | Acción de GitHub "Videos" |
+| Revisión de precios y dólar | Domingos a las 2:00, o a mano | Acción de GitHub "Videos" |
 | Verificación semanal de videos | Domingos a las 3:00 | Rutina de Claude "Verificar videos de Learn" |
 | Publicación de la web | Con cada cambio en `main` | GitHub Pages |
 
@@ -14,6 +15,7 @@ Todo lo que se actualiza solo, cuándo corre, qué hace y dónde queda registrad
 - **Qué hace:** sigue [UPDATE.md](UPDATE.md) al pie de la letra: busca novedades de IA, escribe la lección del día (temario o novedad), suma sus videos candidatos, agrega términos al diccionario, marca el progreso, sube la versión, valida con `tools/validar.py` y sube a `main`.
 - **Qué registra:** `data/novedades.json`, la lección nueva en `data/lecciones/` y `data/indice.json`, `data/diccionario.json`, `data/progreso.json`, `data/videos_candidatos.json` y una entrada nueva en [CHANGELOG.md](CHANGELOG.md).
 - **Avisos:** escribe en el chat de Claude Duet solo si algo falla.
+- **Cómo corre desde el 17/12/2026:** la rutina programada no tiene permiso para subir a este repositorio, así que a las 00:00 solo deja el aviso "Learn: hora de la actualización diaria" en el chat, y la sesión de Claude que lleva el proyecto hace la actualización completa y la sube. **Si el proyecto pasa a otra IA o a otra cuenta, esto no corre solo**: hay que hacerlo a mano siguiendo UPDATE.md.
 - Hasta el 16/12/2026 corría tres veces por día (6, 12 y 17 hs).
 
 ## 2. Acción de GitHub "Videos"
@@ -25,11 +27,14 @@ Archivo: [`.github/workflows/videos.yml`](.github/workflows/videos.yml). Corre e
 - **Qué registra:** los videos de cada lección (con `vistas`, `me_gusta` y `medido`), `descartados` en `data/videos_candidatos.json`, y `data/videos_rotos.json` con la fecha, los rotos, los reemplazos, lo que necesita búsqueda nueva y lo que no se pudo comprobar (eso no se toca). Hace un commit "Videos: revisión automática FECHA" solo si cambió algo.
 - **Para cifras confiables:** el secreto `YOUTUBE_API_KEY` del repositorio. Sin él, las lee de la página del video cuando puede; nunca inventa una cifra.
 
+- **Domingos, misma corrida: precios y dólar.** `python3 tools/actualizar_precios.py` trae el dólar oficial vendedor de DolarApi y entra a la página oficial de cada programa con precio: si el monto sigue publicado, actualiza la fecha de consulta; si no aparece, lo marca "a revisar". Nunca cambia un monto solo. Registra en `data/carreras.json` y `data/precios_revision.json`.
+
 ## 3. Verificación semanal de videos (domingos 3:00)
 
 - **Qué hace:** lee `data/videos_rotos.json` que dejó la acción una hora antes. Para cada lección en `necesitan_busqueda`, busca de 4 a 6 candidatos nuevos y verificados y los suma a `data/videos_candidatos.json`; al subirlos, la acción "Videos" elige el mejor por vistas y "me gusta".
 - **Qué registra:** los candidatos nuevos y una entrada en CHANGELOG.md si cambió algo.
 - **Avisos:** escribe en el chat solo si hubo cambios o fallas.
+- Ojo: corre como rutina de Claude, con el mismo límite que la diaria (no puede subir a `main` por sí sola). Si hace falta, la búsqueda de candidatos nuevos se hace a mano.
 
 ## 4. Publicación (GitHub Pages)
 
