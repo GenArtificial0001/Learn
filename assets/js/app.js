@@ -183,17 +183,49 @@
     const hechas = [...ids].filter((id) => est[id]).length;
     return { hechas, total: ids.size, pct: ids.size ? (100 * hechas) / ids.size : 0 };
   }
+  // ---------- dinero ahorrado: suma de los precios oficiales de los programas de Carreras ----------
+  // Precio de inscripción publicado por cada institución, pasado a pesos con el dólar oficial guardado en carreras.json.
+  function costoProgramas(carreras) {
+    const cot = (carreras && carreras.cotizacion) || null;
+    const filas = [], sin = [];
+    let total = 0;
+    const fechas = [];
+    ((carreras && carreras.programas) || []).forEach((p) => {
+      const k = p.costo;
+      if (!k || k.sin_precio || typeof k.monto !== "number") { sin.push(p); return; }
+      const ars = k.moneda === "USD" ? (cot ? k.monto * cot.usd_ars : null) : k.monto;
+      if (ars === null) { sin.push(p); return; }
+      total += ars;
+      if (k.consultado) fechas.push(k.consultado);
+      filas.push({ p, k, ars });
+    });
+    fechas.sort();
+    // precio de Learn (carreras.json → precio_learn, hoy 0): se resta de la suma para comparar
+    const pl = (carreras && carreras.precio_learn) || { monto: 0, moneda: "ARS" };
+    const learn = pl.moneda === "USD" ? (cot ? pl.monto * cot.usd_ars : 0) : (pl.monto || 0);
+    const neto = Math.max(0, total - learn);
+    return { total, learn, neto, filas, sin, cot, desde: fechas[0] || "", hasta: fechas[fechas.length - 1] || "" };
+  }
+  const pesos = (n) => "$" + Math.round(n).toLocaleString("es-AR");
+
   async function pintarBarraCurso() {
     if (!barraCurso) return;
     try {
       const { temario, practica, carreras } = await datos();
       const { hechas, total, pct } = avanceCurso(temario, practica, carreras);
       if (!total) return;
+      const costo = costoProgramas(carreras);
+      const ahorro = costo.neto * Math.min(100, pct) / 100;
+      const elA = barraCurso.querySelector(".bc-ahorro");
+      if (elA) {
+        elA.hidden = !costo.total;
+        elA.innerHTML = `Dinero ahorrado: <b>${pesos(ahorro)}</b>`;
+      }
       const txt = (hechas && pct < 10 ? pct.toFixed(1).replace(".", ",") : String(Math.round(pct))) + "%"; // con poco avance, un decimal: 0,6%
       barraCurso.querySelector(".bc-pct").textContent = txt;
       barraCurso.querySelector(".bc-det").innerHTML = `del curso · ${hechas} de ${total}<span class="bc-largo"> lecciones estudiadas</span>`;
       barraCurso.querySelector(".bc-relleno").style.width = Math.min(100, pct) + "%";
-      barraCurso.setAttribute("aria-label", `Tu avance en el curso: ${txt}, ${hechas} de ${total} lecciones estudiadas. Abrir Progreso`);
+      barraCurso.setAttribute("aria-label", `Tu avance en el curso: ${txt}, ${hechas} de ${total} lecciones estudiadas${costo.total ? ", dinero ahorrado " + pesos(ahorro) : ""}. Abrir Progreso`);
       barraCurso.title = "Ver tu progreso";
       barraCurso.hidden = false;
       medirBarraCurso();
@@ -1178,6 +1210,21 @@
     const quizzes = Object.entries(qz).filter(([id]) => pub.some((l) => l.id === id));
     const acierto = quizzes.length ? Math.round(100 * quizzes.reduce((a, [, v]) => a + v.aciertos, 0) / quizzes.reduce((a, [, v]) => a + v.total, 0)) : null;
     const acts = progreso.actualizaciones || [];
+    const costo = costoProgramas(carreras);
+    const pctCurso = avanceCurso(temario, practica, carreras).pct;
+    const ahorro = costo.neto * Math.min(100, pctCurso) / 100;
+    const tarjetaAhorro = costo.total ? `<div class="card ahorro" style="margin-top:16px" id="ahorro">
+        <h3 style="margin-top:0">Dinero ahorrado</h3>
+        <p class="ahorro-num"><b>${pesos(ahorro)}</b> <span class="muted">de ${pesos(costo.neto)}</span></p>
+        <p class="small muted">Es tu avance en el curso (${(pctCurso < 10 && pctCurso > 0 ? pctCurso.toFixed(1).replace(".", ",") : Math.round(pctCurso))}%) por lo que cuesta inscribirse en los programas que sigue Learn (${pesos(costo.total)})${costo.learn ? `, menos el precio de Learn (${pesos(costo.learn)})` : ", menos el precio de Learn, que hoy es gratis"}. Es un valor de referencia, comparado con el precio de inscripción de esos cursos. Las universidades de la lista dan títulos oficiales y las escuelas y empresas dan sus propios certificados; Learn no da títulos oficiales ni reemplaza esos títulos o certificados.</p>
+        <details><summary>Ver los precios, sus fuentes y la cotización</summary>
+        <div class="tabla-wrap"><table class="tabla"><thead><tr><th>Programa</th><th>Precio oficial</th><th>En pesos</th><th>Consultado</th></tr></thead><tbody>
+        ${costo.filas.map(({ p, k, ars }) => `<tr><td>${esc(p.institucion)} · ${esc(p.nombre)}</td><td><a href="${esc(k.fuente)}" target="_blank" rel="noopener">${k.moneda === "USD" ? "US$" + k.monto.toLocaleString("es-AR") : pesos(k.monto)}</a>${k.detalle ? `<br><span class="small muted">${esc(k.detalle)}</span>` : ""}</td><td>${pesos(ars)}</td><td>${esc(k.consultado || "")}${k.revisar ? `<br><span class="small muted">a revisar</span>` : ""}</td></tr>`).join("")}
+        </tbody></table></div>
+        ${costo.cot ? `<p class="small">Los precios en dólares se pasan a pesos con el ${esc(costo.cot.tipo)} del ${esc(fechaLarga(costo.cot.fecha))}: ${pesos(costo.cot.usd_ars)} por dólar (<a href="${esc(costo.cot.fuente)}" target="_blank" rel="noopener">fuente</a>).</p>` : ""}
+        ${costo.sin.length ? `<p class="small">Sin precio publicado, no se suman: ${costo.sin.map((p) => esc(p.institucion + " · " + p.nombre)).join("; ")}.</p>` : ""}
+        <p class="small muted" style="margin-bottom:0">Precios consultados entre el ${esc(fechaLarga(costo.desde))} y el ${esc(fechaLarga(costo.hasta))}. Se revisan todos los domingos.</p>
+        </details></div>` : "";
 
     app.innerHTML = `
       <h1>Progreso y avances</h1>
@@ -1188,6 +1235,7 @@
         <div class="card stat"><div class="num">${nEst}/${pub.length}</div><div class="label">estudiadas por vos</div></div>
         <div class="card stat"><div class="num">${acierto === null ? "–" : acierto + "%"}</div><div class="label">aciertos en cuestionarios</div></div>
       </div>
+      ${tarjetaAhorro}
       <div class="grid cols-2" style="margin-top:16px">
         <div class="card"><h3 style="margin-top:0">La web crece</h3><div style="position:relative;height:260px"><canvas id="ch-crec"></canvas></div></div>
         <div class="card"><h3 style="margin-top:0">Tu avance</h3><div style="position:relative;height:260px"><canvas id="ch-yo"></canvas></div></div>

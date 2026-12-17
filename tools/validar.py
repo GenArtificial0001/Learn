@@ -213,6 +213,32 @@ def validar_carreras():
         if p.get("grupo") not in grupos:
             errores.append(f"carreras.json programa {p.get('id')}: grupo desconocido {p.get('grupo')}")
         https("programa " + str(p.get("id")), p.get("url"))
+        # precio oficial para el contador "Dinero ahorrado": con monto, moneda, fuente y fecha, o marcado sin precio
+        k = p.get("costo")
+        donde = f"carreras.json programa {p.get('id')} costo"
+        if not isinstance(k, dict):
+            errores.append(f"{donde}: falta (usá sin_precio: true si la institución no lo publica)")
+        elif k.get("sin_precio"):
+            if not k.get("nota"):
+                errores.append(f"{donde}: sin precio necesita una 'nota' con qué páginas se revisaron")
+        else:
+            if not isinstance(k.get("monto"), (int, float)) or isinstance(k.get("monto"), bool) or k["monto"] < 0:
+                errores.append(f"{donde}: 'monto' tiene que ser un número mayor o igual a 0")
+            if k.get("moneda") not in ("ARS", "USD"):
+                errores.append(f"{donde}: moneda desconocida {k.get('moneda')} (ARS o USD)")
+            https(donde, k.get("fuente"))
+            if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(k.get("consultado", ""))):
+                errores.append(f"{donde}: falta 'consultado' (AAAA-MM-DD)")
+    pl = c.get("precio_learn")
+    if not isinstance(pl, dict) or not isinstance(pl.get("monto"), (int, float)) or pl["monto"] < 0 or pl.get("moneda") not in ("ARS", "USD"):
+        errores.append("carreras.json: falta 'precio_learn' con monto (0 si es gratis) y moneda ARS o USD")
+    if any((p.get("costo") or {}).get("moneda") == "USD" for p in c.get("programas", [])):
+        q = c.get("cotizacion") or {}
+        if not isinstance(q.get("usd_ars"), (int, float)) or q.get("usd_ars", 0) <= 0:
+            errores.append("carreras.json cotizacion: falta 'usd_ars' (pesos por dólar)")
+        https("cotizacion", q.get("fuente"))
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(q.get("fecha", ""))):
+            errores.append("carreras.json cotizacion: falta 'fecha' (AAAA-MM-DD)")
     for m in c.get("modulos", []):
         for l in m.get("lecciones", []):
             i = l.get("id", "")

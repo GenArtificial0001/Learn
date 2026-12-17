@@ -10,6 +10,18 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.33.0] - 2026-12-17
+
+### Agregado
+- **Dinero ahorrado**: la barra de avance de abajo muestra cuánta plata te ahorrás según tu avance, y la página **Progreso** trae el detalle. La cuenta es tu porcentaje de avance por la suma de lo que cuesta inscribirse en los programas que sigue Learn, menos el precio de Learn (hoy gratis).
+  - Cada programa de Carreras tiene su precio oficial de inscripción, con la página de donde sale y la fecha en que se consultó. 21 de los 26 tienen precio; Digital House, ITBA, Henry, Berkeley y Microsoft AI-103 no lo publican y no se suman.
+  - En Stanford, CMU MS AIE, JHU y las suscripciones (Platzi, Coursera, DeepLearning.AI) el precio es una cuenta con datos oficiales (unidades por tarifa, materias por precio, meses por cuota), y el detalle la muestra.
+  - Los precios en dólares se pasan a pesos con el dólar oficial vendedor (DolarApi), con su fecha.
+  - El precio de Learn está en un solo lugar (`precio_learn` en data/carreras.json). Cuando Learn cobre, se carga ahí y el contador lo resta solo.
+  - El texto aclara que es un valor de referencia: las universidades dan títulos oficiales y las escuelas sus propios certificados; Learn no da títulos oficiales.
+- El pie de la web dice que Learn es una marca de Futur@.
+- **Revisión semanal de precios**: los domingos, la acción "Videos" actualiza el dólar, confirma en cada página oficial que el precio sigue publicado y marca "a revisar" los que ya no aparecen. Nunca cambia un monto sola. El resumen queda en data/precios_revision.json.
+
 ## [1.32.0] - 2026-12-17
 
 ### Agregado
