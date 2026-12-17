@@ -1,0 +1,376 @@
+{
+  "id": "C-1206",
+  "titulo": "Kernels y Triton",
+  "subtitulo": "Entender por qué una operación es lenta en la GPU y escribir kernels fusionados en Triton que lean la memoria una sola vez",
+  "modulo": "Stanford University · CS 336: Language Modeling from Scratch · Módulo 6",
+  "programa": "stanford-cs336",
+  "minutos": 33,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Explicar qué es un kernel de GPU y distinguir operaciones limitadas por memoria de operaciones limitadas por cómputo con la intensidad aritmética",
+    "Escribir kernels de Triton con grilla, program_id, bloques y máscaras, y lanzarlos desde PyTorch",
+    "Aplicar fusión de kernels para reducir los viajes a la memoria global, con el softmax como caso",
+    "Usar tiling y el softmax online para entender cómo funciona FlashAttention",
+    "Medir, perfilar y verificar un kernel propio contra una referencia antes de darlo por bueno"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla la **clase 6 de CS 336: Language Modeling from Scratch** (Stanford, primavera 2026), dictada por Percy Liang el miércoles 15 de abril. En el cronograma oficial la fila de esa clase publica esto:\n\n1. Kernels, Triton\n2. Se publica el Assignment 2 (sistemas)\n\nEse mismo día vence el Assignment 1. La página no publica lecturas ni descripción para esta clase, y el material de la clase está en un visor interactivo que no pudimos leer. Por eso **no reconstruimos lo que se dijo en el aula**: la lección desarrolla el tema del título (qué es un kernel de GPU, por qué conviene escribir los propios y cómo se hace con Triton) a partir de la documentación oficial de Triton, de PyTorch y del paper de FlashAttention, y cierra con qué es el Assignment 2 y cómo prepararte para un trabajo práctico de sistemas.\n\nVenís de la clase 5 (GPUs y TPUs). Acá bajamos un nivel: de entender el hardware a escribir el código que corre en él."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Kernels: qué son y por qué importan",
+      "md": "Cuando en PyTorch escribís `y = torch.relu(x * 2 + 1)`, parece una sola operación. En la GPU no lo es: cada operación (`*`, `+`, `relu`) dispara un **kernel**, que es una función que corre en la GPU sobre muchos datos a la vez. El intérprete de Python, en la CPU, va encolando kernels; la GPU los ejecuta uno detrás de otro.\n\n**Lo intuitivo.** Pensá en un depósito con una playa de picking chica al lado de las estanterías (la memoria rápida) y un depósito grande a 20 cuadras (la memoria lenta). Si para cada tarea traés la mercadería del depósito grande, la procesás y la devolvés, el camión se lleva casi todo el tiempo. Si traés una vez, hacés todas las tareas en la playa y devolvés una vez, terminás mucho antes, aunque el trabajo de los operarios sea el mismo.\n\n**Lo formal.** Una GPU de NVIDIA tiene varios niveles de memoria:\n\n- **Memoria global o HBM**: grande (decenas de gigabytes), es donde viven los tensores de PyTorch. Es lenta comparada con el cómputo.\n- **Memoria compartida (SRAM) y caché L1** dentro de cada **SM** (*streaming multiprocessor*, la unidad de cómputo de la GPU): muy rápida pero chica, del orden de cientos de kilobytes por SM.\n- **Registros** de cada hilo: lo más rápido de todo.\n\nUn kernel típico hace tres cosas: **carga** datos de HBM, **calcula** con ellos en registros o SRAM y **guarda** el resultado en HBM. Para la mayoría de las operaciones de un transformer que no son multiplicaciones de matrices (sumas, activaciones, normalizaciones, softmax), el tiempo se va en mover bytes, no en hacer cuentas. Se dice que esas operaciones están **limitadas por memoria** (*memory-bound*). Las multiplicaciones grandes de matrices, en cambio, hacen muchas cuentas por cada byte y quedan **limitadas por cómputo** (*compute-bound*).\n\nLa medida que separa un caso del otro es la **intensidad aritmética**: FLOPs hechos por byte movido de la memoria lenta. Si una GPU ilustrativa hace 100 TFLOP/s y mueve 2 TB/s, el punto de quiebre está en 100 / 2 = 50 FLOP por byte. Una operación con intensidad menor a 50 nunca va a usar todo el cómputo de esa GPU: espera a la memoria.\n\nDe acá salen las dos ideas que ordenan todo el módulo:\n\n1. **Fusión de kernels**: juntar varias operaciones en un solo kernel para leer una vez y escribir una vez.\n2. **Tiling** (trabajo por bloques o teselas): partir un problema grande en bloques que entren en la memoria rápida y reutilizar cada bloque cargado tantas veces como se pueda."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Sin fusión y con fusión: los viajes a la memoria global",
+      "mermaid": "flowchart LR\n  subgraph S[\"Sin fusión: 3 kernels\"]\n    A1[\"HBM: x\"] --> K1[\"Kernel mul\"] --> B1[\"HBM: t1\"] --> K2[\"Kernel add\"] --> B2[\"HBM: t2\"] --> K3[\"Kernel relu\"] --> B3[\"HBM: y\"]\n  end\n  subgraph F[\"Con fusión: 1 kernel\"]\n    A2[\"HBM: x\"] --> KF[\"Kernel fusionado: mul, add y relu en registros\"] --> B4[\"HBM: y\"]\n  end",
+      "pie": "Cada flecha que entra o sale de HBM es un viaje a la memoria lenta. Sin fusión hay seis (tres lecturas y tres escrituras); con fusión, dos. El conteo de bytes lo hace el modelo de juguete más abajo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "El modelo de programación: grilla, programas y bloques",
+      "md": "Escribir kernels en **CUDA**, el lenguaje de NVIDIA, te obliga a pensar hilo por hilo: miles de hilos agrupados en *warps* de 32 que ejecutan la misma instrucción, organizados en bloques de hilos que se reparten entre los SM. Vos decidís qué carga cada hilo, cuándo sincronizar, cómo usar la memoria compartida y cómo evitar conflictos. Es potente y muy fácil de hacer mal.\n\n**Triton** propone otro nivel de abstracción. Es un lenguaje y compilador de código abierto, que se escribe en Python, donde la unidad no es el hilo sino el **programa**: una instancia del kernel que procesa un **bloque** de datos completo. Vos escribís operaciones sobre bloques (cargar un vector de 1.024 elementos, sumarlo, guardarlo) y el compilador decide cómo repartir eso entre hilos, cómo usar la memoria compartida y cómo vectorizar los accesos.\n\nLas piezas, tal como aparecen en el tutorial oficial de suma de vectores:\n\n- `@triton.jit` marca la función como kernel. Se compila la primera vez que la llamás (compilación *just in time*).\n- La **grilla** (*launch grid*) dice cuántos programas lanzar. Para un vector de `n` elementos y bloques de `BLOCK_SIZE`, son `triton.cdiv(n, BLOCK_SIZE)` programas, es decir, la división redondeada hacia arriba.\n- `tl.program_id(axis=0)` le dice a cada programa qué número es. Con eso calcula qué parte de los datos le toca.\n- `tl.arange(0, BLOCK_SIZE)` arma el vector de posiciones del bloque. `BLOCK_SIZE` es `tl.constexpr`: una constante de compilación, porque se usa como forma de un tensor.\n- La **máscara** (`offsets < n_elements`) protege el último bloque, que puede pasarse del final del vector.\n- `tl.load` trae el bloque de la memoria global y `tl.store` lo escribe de vuelta, ambos respetando la máscara.\n\nUn detalle que el tutorial remarca: el lanzamiento es **asíncrono**. La función de Python vuelve enseguida y la GPU sigue trabajando; si medís tiempos sin sincronizar, medís cuánto tarda en encolar, no en calcular."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "El primer kernel de Triton: suma de vectores",
+      "lenguaje": "python",
+      "codigo": "# pip install torch triton   (necesita una GPU compatible)\nimport torch\nimport triton\nimport triton.language as tl\n\n\n@triton.jit\ndef add_kernel(x_ptr, y_ptr, output_ptr, n_elements, BLOCK_SIZE: tl.constexpr):\n    pid = tl.program_id(axis=0)               # qué programa soy en la grilla 1D\n    block_start = pid * BLOCK_SIZE\n    offsets = block_start + tl.arange(0, BLOCK_SIZE)\n    mask = offsets < n_elements                 # el último bloque puede pasarse\n    x = tl.load(x_ptr + offsets, mask=mask)     # HBM -> registros\n    y = tl.load(y_ptr + offsets, mask=mask)\n    tl.store(output_ptr + offsets, x + y, mask=mask)  # registros -> HBM\n\n\ndef add(x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:\n    output = torch.empty_like(x)                # la salida se reserva antes\n    n_elements = output.numel()\n    grid = lambda meta: (triton.cdiv(n_elements, meta[\"BLOCK_SIZE\"]),)\n    add_kernel[grid](x, y, output, n_elements, BLOCK_SIZE=1024)\n    return output                               # ojo: la GPU puede seguir calculando\n\n\nx = torch.rand(98_432, device=\"cuda\")\ny = torch.rand(98_432, device=\"cuda\")\ntorch.testing.assert_close(add(x, y), x + y)\nprint(\"ok\")",
+      "pie": "Adaptado del tutorial oficial «Vector Addition» de Triton. Hay que instalar torch y triton y tener una GPU compatible; no se ejecutó acá. Los tensores de PyTorch se pasan como punteros a su primer elemento."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Un modelo de juguete del modelo de programación",
+      "md": "Como acá no hay GPU, el siguiente programa imita con NumPy lo que hace Triton: lanza una grilla de programas (en fila, no en paralelo), cada uno con su bloque y su máscara. Además cuenta los bytes que se leen y escriben de una \"HBM\" simulada para comparar `relu(x * 2 + 1)` en tres kernels contra un kernel fusionado. Fijate que el resultado es idéntico y lo único que cambia es el tráfico de memoria, y con él la intensidad aritmética."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: grilla con máscara y conteo de bytes con y sin fusión",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\n# --- Emulamos el modelo de Triton: una \"grilla\" de programas, cada uno procesa un bloque ---\ndef lanzar(kernel, n_programas, *args, **meta):\n    for pid in range(n_programas):          # en la GPU corren en paralelo; acá, en fila\n        kernel(pid, *args, **meta)\n\ndef cdiv(a, b):\n    return (a + b - 1) // b\n\ndef add_kernel(pid, x, y, out, n, BLOCK_SIZE):\n    offsets = pid * BLOCK_SIZE + np.arange(BLOCK_SIZE)\n    mask = offsets < n                      # el último bloque se pasa del final\n    idx = offsets[mask]\n    out[idx] = x[idx] + y[idx]\n\nn, BLOCK = 1000, 256\nx = np.arange(n, dtype=np.float32)\ny = np.ones(n, dtype=np.float32)\nout = np.empty_like(x)\ngrid = cdiv(n, BLOCK)\nlanzar(add_kernel, grid, x, y, out, n, BLOCK_SIZE=BLOCK)\nprint(\"programas lanzados:\", grid, \"| elementos enmascarados en el último:\", grid * BLOCK - n)\nprint(\"igual a x + y:\", np.array_equal(out, x + y))\n\n# --- Contamos bytes leídos y escritos de la memoria global (HBM) ---\nclass HBM:\n    def __init__(self): self.leidos = 0; self.escritos = 0\n    def leer(self, a):  self.leidos += a.nbytes; return a.copy()\n    def escribir(self, a): self.escritos += a.nbytes; return a.copy()\n\ndef sin_fusion(x, mem):\n    # y = relu(x * 2 + 1): tres kernels separados, cada uno ida y vuelta a HBM\n    t1 = mem.escribir(mem.leer(x) * 2)\n    t2 = mem.escribir(mem.leer(t1) + 1)\n    return mem.escribir(np.maximum(mem.leer(t2), 0))\n\ndef con_fusion(x, mem):\n    # un solo kernel: lee x una vez, hace todo \"en registros\" y escribe una vez\n    v = mem.leer(x)\n    return mem.escribir(np.maximum(v * 2 + 1, 0))\n\nx = np.random.default_rng(0).standard_normal(1_000_000).astype(np.float32)\nfor nombre, f in [(\"sin fusión\", sin_fusion), (\"con fusión\", con_fusion)]:\n    m = HBM(); r = f(x, m)\n    total = m.leidos + m.escritos\n    flops = 3 * x.size                      # multiplicación, suma y máximo por elemento\n    print(f\"{nombre:11s} bytes movidos = {total/1e6:5.1f} MB | intensidad = {flops/total:.3f} FLOP/byte\")\nprint(\"mismo resultado:\", np.allclose(sin_fusion(x, HBM()), con_fusion(x, HBM())))",
+      "salida": "programas lanzados: 4 | elementos enmascarados en el último: 24\nigual a x + y: True\nsin fusión  bytes movidos =  24.0 MB | intensidad = 0.125 FLOP/byte\ncon fusión  bytes movidos =   8.0 MB | intensidad = 0.375 FLOP/byte\nmismo resultado: True",
+      "pie": "Corre solo con NumPy. Con un millón de float32 (4 MB), sin fusión se leen y escriben 3 veces 8 MB; con fusión, una vez. La intensidad se triplica porque los FLOPs no cambian y los bytes caen a un tercio."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Fusión de kernels: el caso del softmax",
+      "md": "El segundo tutorial oficial de Triton toma el **softmax por filas**, una operación que en un modelo de lenguaje aparece en cada capa de atención. Para una matriz de M filas y N columnas, el softmax estable es: restar el máximo de cada fila, exponenciar, sumar y dividir.\n\nSi lo escribís en PyTorch con operaciones sueltas, cada paso es un kernel y cada kernel vuelve a la memoria global. El tutorial cuenta que esa versión ingenua lee **5MN + 2M** elementos de la DRAM y escribe **3MN + 2M**. Un kernel fusionado que lee la fila una vez, hace todo en el chip y escribe una vez mueve **2MN**. La aceleración teórica es (8MN + 4M) / 2MN, cerca de **4 veces**.\n\nEl kernel fusionado tiene dos decisiones de diseño:\n\n- **Una fila entera por bloque.** `BLOCK_SIZE` es la siguiente potencia de dos mayor o igual a N (`triton.next_power_of_2`), porque `tl.arange` necesita una potencia de dos. Las columnas sobrantes se enmascaran.\n- **Relleno con menos infinito.** Al cargar con máscara, las posiciones fuera de rango se rellenan con `-inf`: así no afectan el máximo y su exponencial da 0, que no afecta la suma.\n\nEl resultado medido en el tutorial: en la GPU de la prueba, con 4.096 filas, el kernel de Triton llega a unos 1.411 GB/s contra unos 338 GB/s del softmax ingenuo, y también le gana a `torch.softmax` por un margen chico (unos 1.313 GB/s). El tutorial aclara que la versión de PyTorch es más general: funciona con tensores de cualquier forma."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Softmax fusionado en Triton: una fila por programa",
+      "lenguaje": "python",
+      "codigo": "# pip install torch triton   (necesita una GPU compatible)\nimport torch\nimport triton\nimport triton.language as tl\n\n\n@triton.jit\ndef softmax_kernel(out_ptr, in_ptr, in_stride, out_stride, n_cols, BLOCK_SIZE: tl.constexpr):\n    fila = tl.program_id(0)                       # un programa por fila\n    cols = tl.arange(0, BLOCK_SIZE)\n    mask = cols < n_cols\n    x = tl.load(in_ptr + fila * in_stride + cols, mask=mask, other=-float(\"inf\"))\n    x = x - tl.max(x, axis=0)                     # estabilidad numérica\n    num = tl.exp(x)\n    den = tl.sum(num, axis=0)\n    tl.store(out_ptr + fila * out_stride + cols, num / den, mask=mask)\n\n\ndef softmax(x: torch.Tensor) -> torch.Tensor:\n    n_rows, n_cols = x.shape\n    BLOCK_SIZE = triton.next_power_of_2(n_cols)\n    y = torch.empty_like(x)\n    softmax_kernel[(n_rows,)](y, x, x.stride(0), y.stride(0), n_cols, BLOCK_SIZE=BLOCK_SIZE)\n    return y\n\n\nx = torch.randn(1823, 781, device=\"cuda\")\ntorch.testing.assert_close(softmax(x), torch.softmax(x, dim=1))\nms = triton.testing.do_bench(lambda: softmax(x))   # mide con calentamiento y sincronización\nprint(f\"{ms:.3f} ms\")",
+      "pie": "Versión simplificada del kernel del tutorial «Fused Softmax» de Triton (el original reparte varias filas por programa según los recursos de la GPU). Hay que instalar torch y triton y tener GPU; no se ejecutó acá."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tiling: reutilizar lo que ya trajiste",
+      "md": "La fusión ayuda cuando cada dato se usa una vez. En una **multiplicación de matrices** C = A · B de n × n, cada número de A se usa n veces (una por cada columna de B). Si cada producto trajera sus dos números de la memoria global, harías 2n³ lecturas para 2n³ FLOPs: un FLOP por número traído, intensidad pésima.\n\nEl **tiling** parte C en bloques de T × T. Para calcular un bloque, el programa trae un bloque de A y uno de B a la memoria rápida, multiplica, acumula, y pasa al siguiente par de bloques a lo largo de la dimensión interna. Cada número traído se usa T veces. Las lecturas bajan a 2n³ / T y la intensidad sube a T FLOPs por número.\n\nEl límite es el tamaño de la memoria rápida: tres bloques de T × T (el de A, el de B y el acumulador) tienen que entrar en SRAM y registros. Por eso los kernels de matmul eligen T entre unas pocas decenas y algo más de cien, y por eso Triton trae **autotuning** (`triton.autotune`): probás varias configuraciones de tamaño de bloque y el compilador se queda con la más rápida para cada forma de entrada.\n\nEl juguete que sigue hace la multiplicación por bloques con NumPy y cuenta los números traídos de la memoria lenta para distintos T."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: matmul por tiles y números traídos",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\ndef matmul_por_tiles(A, B, T):\n    \"\"\"C = A @ B por bloques T x T. Cuenta cuántos números se traen de la memoria lenta.\"\"\"\n    n = A.shape[0]\n    C = np.zeros((n, n), dtype=A.dtype)\n    traidos = 0\n    for i in range(0, n, T):\n        for j in range(0, n, T):\n            acc = np.zeros((T, T), dtype=A.dtype)     # vive en la memoria rápida\n            for k in range(0, n, T):\n                a = A[i:i+T, k:k+T]; b = B[k:k+T, j:j+T]\n                traidos += a.size + b.size            # carga de dos tiles\n                acc += a @ b                          # 2*T^3 FLOPs sobre datos ya cargados\n            C[i:i+T, j:j+T] = acc\n    return C, traidos\n\nrng = np.random.default_rng(0)\nn = 256\nA = rng.standard_normal((n, n)).astype(np.float32)\nB = rng.standard_normal((n, n)).astype(np.float32)\nflops = 2 * n**3\nprint(f\"n = {n}, FLOPs = {flops:,}\")\nfor T in (1, 8, 32, 128):\n    if T == 1:\n        traidos = 2 * n**3          # sin reutilizar: cada producto trae sus dos números\n        ok = True\n    else:\n        C, traidos = matmul_por_tiles(A, B, T)\n        ok = np.allclose(C, A @ B, atol=1e-3)\n    print(f\"tile {T:3d}: números traídos = {traidos:>11,} | FLOP por número traído = {flops/traidos:6.1f} | correcto: {ok}\")",
+      "salida": "n = 256, FLOPs = 33,554,432\ntile   1: números traídos =  33,554,432 | FLOP por número traído =    1.0 | correcto: True\ntile   8: números traídos =   4,194,304 | FLOP por número traído =    8.0 | correcto: True\ntile  32: números traídos =   1,048,576 | FLOP por número traído =   32.0 | correcto: True\ntile 128: números traídos =     262,144 | FLOP por número traído =  128.0 | correcto: True",
+      "pie": "Corre solo con NumPy. Con T = 1 no se ejecuta el bucle (sería lentísimo en Python): se usa la cuenta 2n³ directamente. Para los otros T, el resultado se compara con A @ B."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Modelo roofline de una GPU ilustrativa",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "0,125",
+            "0,375",
+            "1",
+            "4",
+            "16",
+            "50",
+            "128",
+            "512"
+          ],
+          "datasets": [
+            {
+              "label": "TFLOP/s alcanzables = mín(100, 2 × intensidad)",
+              "data": [
+                0.25,
+                0.75,
+                2,
+                8,
+                32,
+                100,
+                100,
+                100
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Intensidad aritmética (FLOP por byte)"
+              }
+            },
+            "y": {
+              "title": {
+                "display": true,
+                "text": "TFLOP/s"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Valores calculados con una GPU ilustrativa de 100 TFLOP/s de pico y 2 TB/s de memoria: rendimiento = mínimo entre el pico y ancho de banda por intensidad. Los dos primeros puntos son el relu sin y con fusión del juguete; el quiebre está en 50 FLOP/byte. No es una GPU real."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Del softmax a FlashAttention: el softmax por bloques",
+      "md": "El softmax fusionado tiene un límite: la fila entera tiene que entrar en un bloque. En la atención de un transformer, la matriz de puntajes tiene una fila por token y una columna por token; con contextos largos, materializarla completa en HBM cuesta memoria y tiempo cuadráticos en la longitud.\n\nLa salida es el **softmax online**: recorrer la fila por bloques llevando dos números acumulados, el máximo visto hasta ahora (m) y la suma de exponenciales (s). Cuando aparece un máximo nuevo, la suma anterior se reescala multiplicándola por exp(m_viejo − m_nuevo). Al final, m y s son exactamente los del softmax completo.\n\n**FlashAttention** (Dao, Fu, Ermon, Rudra y Ré, 2022) combina esa idea con tiling: carga bloques de Q, K y V en SRAM, calcula los puntajes del bloque, actualiza m, s y la salida acumulada, y nunca escribe la matriz de atención completa en HBM. Los autores la llaman atención exacta \"consciente de la entrada y salida\" (*IO-aware*): da el mismo resultado que la atención estándar, con menos accesos a HBM. El juguete que sigue verifica que el softmax por bloques da lo mismo que el directo."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: softmax online por bloques",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\ndef softmax(x):\n    e = np.exp(x - x.max())\n    return e / e.sum()\n\ndef softmax_online(x, bloque):\n    \"\"\"Recorre la fila por bloques llevando el máximo (m) y la suma (s) acumulados.\"\"\"\n    m, s = -np.inf, 0.0\n    for i in range(0, x.size, bloque):\n        b = x[i:i+bloque]\n        m_nuevo = max(m, b.max())\n        s = s * np.exp(m - m_nuevo) + np.exp(b - m_nuevo).sum()   # reescala lo anterior\n        m = m_nuevo\n    return np.exp(x - m) / s          # segunda pasada: normalizar\n\nx = np.array([2.0, 1.0, 0.5, 3.0, -1.0, 4.0, 0.0, 2.5])\nprint(\"exacto :\", np.round(softmax(x), 4))\nprint(\"online :\", np.round(softmax_online(x, bloque=3), 4))\ngrande = np.random.default_rng(1).standard_normal(100_000) * 50\nprint(\"diferencia máxima con 100.000 valores:\", float(np.abs(softmax(grande) - softmax_online(grande, 4096)).max()))\nwith np.errstate(over=\"ignore\"):\n    print(\"ingenuo sin restar el máximo:\", np.exp(np.array([1000.0])).item())",
+      "salida": "exacto : [0.0739 0.0272 0.0165 0.2009 0.0037 0.546  0.01   0.1218]\nonline : [0.0739 0.0272 0.0165 0.2009 0.0037 0.546  0.01   0.1218]\ndiferencia máxima con 100.000 valores: 0.0\ningenuo sin restar el máximo: inf",
+      "pie": "Corre solo con NumPy. La última línea muestra por qué se resta el máximo: exp(1000) se desborda a infinito en punto flotante."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: cuánto ahorra el softmax fusionado",
+      "md": "Tomamos las fórmulas de tráfico del tutorial de Triton y una GPU ilustrativa de 2 TB/s. Matriz de M = 4.096 filas por N = 4.096 columnas en float32 (4 bytes por número).",
+      "pasos": [
+        "MN = 4.096 × 4.096 = 16.777.216 elementos. La matriz ocupa 16.777.216 × 4 = 67,1 MB.",
+        "Versión ingenua: lee 5MN + 2M y escribe 3MN + 2M. Total 8MN + 4M = 134.217.728 + 16.384 = 134.234.112 elementos.",
+        "En bytes: 134.234.112 × 4 = 536.936.448 bytes, unos 537 MB.",
+        "Versión fusionada: lee la matriz una vez y escribe una vez, 2MN = 33.554.432 elementos, es decir 134.217.728 bytes, unos 134 MB.",
+        "Cociente: 536.936.448 / 134.217.728 ≈ 4,0005. Es el \"cerca de 4 veces\" del tutorial; los 4M extra son despreciables frente a 8MN.",
+        "Tiempo mínimo a 2 TB/s: 536.936.448 / 2 × 10¹² ≈ 268 µs la ingenua y 134.217.728 / 2 × 10¹² ≈ 67 µs la fusionada.",
+        "Intensidad de una matmul de 4.096 × 4.096 en fp16: FLOPs = 2n³ ≈ 1,37 × 10¹¹; bytes mínimos = 3n² × 2 ≈ 100,7 MB; intensidad = n / 3 ≈ 1.365 FLOP/byte. Muy por encima del quiebre de 50: esa matmul está limitada por cómputo, el softmax por memoria."
+      ]
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Cuatro maneras de llegar a la GPU",
+      "columnas": [
+        "Opción",
+        "Qué escribís",
+        "Ventaja",
+        "Costo o límite"
+      ],
+      "filas": [
+        [
+          "PyTorch sin compilar (eager)",
+          "Operaciones de tensores; cada una lanza su kernel",
+          "Simple, general, fácil de depurar",
+          "Sin fusión: cada operación vuelve a HBM"
+        ],
+        [
+          "torch.compile",
+          "El mismo código de PyTorch con una línea más",
+          "Fusiona automáticamente; en GPU genera kernels de Triton",
+          "Tiempo de compilación; no siempre encuentra la mejor fusión"
+        ],
+        [
+          "Triton",
+          "Kernels en Python sobre bloques",
+          "Control de la fusión y el tiling sin manejar hilos uno por uno",
+          "Tenés que pensar en memoria, máscaras y tamaños de bloque"
+        ],
+        [
+          "CUDA C++",
+          "Kernels hilo por hilo",
+          "Control total del hardware",
+          "Mucho más código y más formas de equivocarte"
+        ]
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Medir antes de optimizar: perfilado y benchmark",
+      "md": "Escribir un kernel propio tiene sentido solo si sabés que esa operación es el cuello de botella. El orden de trabajo es: **medir, perfilar, escribir, verificar, volver a medir**.\n\n- **Medir bien.** Como los kernels son asíncronos, para cronometrar tenés que sincronizar (`torch.cuda.synchronize()`) antes de tomar el tiempo final. Además, la primera llamada incluye la compilación del kernel: hacé corridas de calentamiento y promediá varias repeticiones. `triton.testing.do_bench` hace las dos cosas.\n- **Perfilar.** El perfilador de PyTorch (`torch.profiler`) muestra qué kernels corren y cuánto tarda cada uno. Las herramientas de NVIDIA, Nsight Systems (`nsys`) para la línea de tiempo y Nsight Compute (`ncu`) para el detalle de un kernel, muestran si un kernel está limitado por memoria o por cómputo.\n- **Ver qué genera el compilador.** Con `torch.compile`, la variable de entorno `TORCH_LOGS=output_code` imprime el código de Triton que genera. Es una manera excelente de aprender: escribís PyTorch y leés el kernel fusionado.\n- **Depurar sin GPU.** `TRITON_INTERPRET=1` ejecuta los kernels de Triton en un intérprete en la CPU: lento, pero te deja poner `print` y encontrar errores de índices."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Comandos para medir, perfilar y depurar",
+      "lenguaje": "bash",
+      "codigo": "# Ver el código Triton que genera torch.compile para tu modelo\nTORCH_LOGS=output_code python entrenar.py 2> kernels_generados.txt\n\n# Correr un kernel de Triton en la CPU para depurar índices y máscaras\nTRITON_INTERPRET=1 python test_softmax.py\n\n# Línea de tiempo de toda la corrida (CPU, lanzamientos y kernels)\nnsys profile -o perfil_softmax python bench_softmax.py\n\n# Detalle de los kernels: ancho de banda, ocupación, cuello de botella\nncu --set full -o detalle_softmax python bench_softmax.py",
+      "pie": "Requiere PyTorch, Triton y, para nsys y ncu, las herramientas Nsight de NVIDIA con una GPU de NVIDIA. No se ejecutó acá; los nombres de archivo son ejemplos."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes, costos y límites",
+      "md": "**Errores comunes**\n\n- **Olvidar la máscara.** Si n no es múltiplo de `BLOCK_SIZE`, el último programa lee y escribe fuera del tensor. A veces no falla: corrompe memoria en silencio.\n- **Relleno equivocado.** En un softmax, rellenar con 0 en vez de `-inf` mete exp(0) = 1 en la suma por cada columna sobrante.\n- **Cronometrar sin sincronizar** o incluir la primera llamada, que compila. El kernel parece mil veces más rápido o más lento de lo que es.\n- **Acumular en precisión baja.** Sumar miles de valores en fp16 pierde dígitos; lo usual es cargar en fp16 o bf16 y acumular en fp32 (`.to(tl.float32)`).\n- **Asumir que el tensor es contiguo.** Si la entrada viene transpuesta, el paso entre filas (`stride`) no es N. Pasá siempre el stride al kernel.\n- **Optimizar lo que no pesa.** Un kernel 3 veces más rápido en una operación que es el 2 % del tiempo total ahorra menos del 2 %.\n\n**Costos y límites**\n\n- Cada kernel propio es código que mantener y testear contra la versión de referencia en cada cambio de forma, tipo de dato y hardware.\n- La configuración óptima (tamaño de bloque, cantidad de *warps*) depende de la GPU; lo que vuela en una puede ser mediocre en otra. El autotuning ayuda, pero suma tiempo de compilación.\n- Triton cubre muy bien operaciones por bloques (elementwise, reducciones, normalizaciones, matmul, atención). Para controlar detalles finos del hardware, CUDA sigue dando más control.\n- Antes de escribir un kernel, probá `torch.compile`: muchas fusiones simples salen solas."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Caso real: FlashAttention y los números del tutorial de Triton",
+      "md": "**FlashAttention.** El paper (Dao y otros, 2022) reporta que entrenar con su atención IO-aware fue **un 15 % más rápido de punta a punta en BERT-large** (longitud 512) frente al récord de MLPerf 1.1, **unas 3 veces más rápido en GPT-2** con longitud 1K, y **unas 2,4 veces** en el benchmark Long-Range Arena (longitudes de 1K a 4K). No cambió el modelo ni el resultado de la atención: cambió cuántas veces se va a la memoria lenta. Además, al no materializar la matriz de atención, pudo entrenar con contextos más largos.\n\n**Suma de vectores.** En el benchmark del tutorial oficial, para vectores chicos (de 4.096 a 65.536 elementos) tanto Triton como PyTorch rinden solo unos 8 a 128 GB/s: domina el costo fijo de lanzar el kernel. Con vectores grandes, ambos llegan a una meseta de unos 1.680 GB/s, cerca del límite de memoria de la GPU usada. Moraleja doble: un kernel simple bien escrito en Triton empata a PyTorch, y para operaciones diminutas el costo de lanzamiento pesa más que el kernel, otro argumento para fusionar."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Se publica el Assignment 2 (sistemas)",
+      "md": "El mismo día de esta clase vence el Assignment 1 (\"Trabajo práctico 1: Básicos\" en el programa) y se publica el **Assignment 2**, que el programa del curso llama \"Trabajo práctico 2: Sistemas\". Está en el repositorio público `stanford-cs336/assignment2-systems` de GitHub, con el enunciado en `cs336_assignment2_systems.pdf`; el repositorio se describe como la versión para estudiantes del Assignment 2 de CS336. Acá no pudimos leer el texto del enunciado, así que no detallamos sus consignas: leelo en el repositorio.\n\nQue se publique después de esta clase no es casual: un trabajo práctico de sistemas te pide que tu modelo corra más rápido o con menos memoria sin cambiar lo que calcula. Para cualquier trabajo así, esta rutina te ahorra días:\n\n1. **Una referencia lenta y correcta.** Antes de optimizar, tené la versión en PyTorch puro de cada operación. Es tu oráculo.\n2. **Tests de igualdad** con `torch.testing.assert_close` en varias formas: múltiplos del bloque y no múltiplos, una sola fila, valores grandes y negativos, fp32 y precisión mixta.\n3. **Un script de benchmark** reproducible, con calentamiento, sincronización y varias repeticiones, que guarde forma, tipo de dato, GPU y tiempo.\n4. **Un perfil** antes de tocar nada, para elegir qué optimizar, y otro después, para confirmar que mejoraste lo que creías.\n5. **Gradientes.** Si tu kernel reemplaza una operación del entrenamiento, también necesita su paso hacia atrás. En PyTorch eso se arma con `torch.autograd.Function`, con un método `forward` y un `backward`, y se testea comparando gradientes con la referencia.\n\nLas clases 7 y 8 (paralelismo) completan la parte de sistemas del curso: después de hacer rápida una GPU, toca repartir el trabajo entre varias."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Kernel de RMSNorm fusionado en Triton",
+      "md": "RMSNorm normaliza cada fila x de largo N como y = x / √(media(x²) + ε) · g, donde g es un vector de pesos aprendidos. En PyTorch eager son varios kernels (cuadrado, media, suma, raíz, división, producto). Vas a escribir uno solo.",
+      "pasos": [
+        "Escribí la referencia en PyTorch: `x / torch.sqrt((x * x).mean(dim=-1, keepdim=True) + eps) * g`.",
+        "Escribí `rmsnorm_kernel` con un programa por fila: cargá la fila con máscara (relleno 0), convertila a fp32, calculá la suma de cuadrados con `tl.sum`, dividí por N (no por `BLOCK_SIZE`), sumá ε, sacá la raíz, normalizá, multiplicá por g y guardá.",
+        "Escribí la función que lanza el kernel con una grilla de `(n_filas,)` y `BLOCK_SIZE = triton.next_power_of_2(N)`.",
+        "Testeá con `torch.testing.assert_close` en formas (4, 512), (1823, 781) y (1, 3); probá también con `TRITON_INTERPRET=1` si no tenés GPU.",
+        "Medí con `triton.testing.do_bench` tu kernel, la referencia eager y la referencia con `torch.compile`, para N = 4.096 y 8.192 filas.",
+        "Calculá el ancho de banda efectivo: bytes = (lectura de x + escritura de y + lectura de g) / tiempo, y compará con el ancho de banda de tu GPU."
+      ],
+      "listo": "Salió bien si: los tests pasan en las tres formas, incluida (1, 3), que no es potencia de dos; dividir por BLOCK_SIZE en vez de N hace fallar el test (probalo a propósito); tu kernel es más rápido que la referencia eager; y el ancho de banda efectivo es una fracción alta del de tu GPU, porque la operación está limitada por memoria. Si torch.compile empata con tu kernel, también es un buen resultado: aprendiste qué fusiona solo.",
+      "solucion": "```python\nimport torch, triton\nimport triton.language as tl\n\n@triton.jit\ndef rmsnorm_kernel(x_ptr, g_ptr, y_ptr, stride, n_cols, eps, BLOCK_SIZE: tl.constexpr):\n    fila = tl.program_id(0)\n    cols = tl.arange(0, BLOCK_SIZE)\n    mask = cols < n_cols\n    x = tl.load(x_ptr + fila * stride + cols, mask=mask, other=0.0).to(tl.float32)\n    g = tl.load(g_ptr + cols, mask=mask, other=0.0).to(tl.float32)\n    rms = tl.sqrt(tl.sum(x * x, axis=0) / n_cols + eps)   # dividir por n_cols, no por BLOCK_SIZE\n    tl.store(y_ptr + fila * stride + cols, x / rms * g, mask=mask)\n\ndef rmsnorm(x, g, eps=1e-5):\n    x = x.contiguous()\n    n_rows, n_cols = x.shape\n    y = torch.empty_like(x)\n    rmsnorm_kernel[(n_rows,)](x, g, y, x.stride(0), n_cols, eps,\n                              BLOCK_SIZE=triton.next_power_of_2(n_cols))\n    return y\n\nfor forma in [(4, 512), (1823, 781), (1, 3)]:\n    x = torch.randn(forma, device=\"cuda\"); g = torch.randn(forma[1], device=\"cuda\")\n    ref = x / torch.sqrt((x * x).mean(dim=-1, keepdim=True) + 1e-5) * g\n    torch.testing.assert_close(rmsnorm(x, g), ref)\n```\n\nEl relleno con 0 es correcto acá porque los ceros no suman nada a la suma de cuadrados; lo que importa es dividir por la cantidad real de columnas. La conversión a fp32 evita perder precisión si x viene en bf16. Si trabajás en bf16, agregá una conversión explícita del resultado al tipo de la salida antes de `tl.store` y relajá las tolerancias del test."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "En una GPU, la mayoría de las operaciones de un transformer no esperan a las cuentas: **esperan a la memoria**. Un kernel bueno trae los datos de HBM una vez, hace todo lo posible en registros y SRAM y escribe una vez (**fusión**), y cuando un dato se usa muchas veces lo reutiliza por bloques (**tiling**). Triton te deja expresar esas dos ideas en Python, pensando en bloques y no en hilos. La regla de trabajo es siempre la misma: medí, perfilá, escribí contra una referencia y volvé a medir."
+    }
+  ],
+  "resumen": [
+    "Un **kernel** es una función que corre en la GPU; en PyTorch sin compilar, cada operación lanza el suyo y cada uno lee y escribe la memoria global (HBM).",
+    "La **intensidad aritmética** (FLOPs por byte movido) dice si una operación está limitada por memoria o por cómputo; casi todo lo que no es matmul está limitado por memoria.",
+    "**Fusionar** kernels evita viajes a HBM: el softmax fusionado mueve cerca de 4 veces menos datos que la versión ingenua.",
+    "**Tiling** reutiliza cada bloque cargado en memoria rápida; en una matmul por bloques T × T, cada número traído se usa T veces.",
+    "**Triton** expresa kernels en Python sobre bloques (grilla, program_id, máscaras, tl.load y tl.store) y deja al compilador el detalle de los hilos.",
+    "El **softmax online** con tiling es la base de **FlashAttention**, que da la atención exacta con menos accesos a memoria."
+  ],
+  "glosario": [
+    {
+      "es": "Kernel de GPU",
+      "en": "GPU kernel",
+      "def": "Función que se lanza desde la CPU y corre en la GPU sobre muchos datos en paralelo."
+    },
+    {
+      "es": "Triton",
+      "en": "Triton",
+      "def": "Lenguaje y compilador de código abierto para escribir kernels de GPU en Python pensando en bloques de datos."
+    },
+    {
+      "es": "Fusión de kernels",
+      "en": "kernel fusion",
+      "def": "Juntar varias operaciones en un solo kernel para leer y escribir la memoria global una vez."
+    },
+    {
+      "es": "Tiling",
+      "en": "tiling",
+      "def": "Partir un cálculo en bloques que entran en la memoria rápida y reutilizar cada bloque cargado."
+    },
+    {
+      "es": "Memoria global (HBM)",
+      "en": "high bandwidth memory",
+      "def": "Memoria grande de la GPU donde viven los tensores; mucho más lenta que la SRAM y los registros."
+    },
+    {
+      "es": "Intensidad aritmética",
+      "en": "arithmetic intensity",
+      "def": "FLOPs hechos por byte movido de la memoria lenta; decide si una operación está limitada por memoria o por cómputo."
+    },
+    {
+      "es": "FlashAttention",
+      "en": "FlashAttention",
+      "def": "Algoritmo de atención exacta que usa tiling y softmax online para no escribir la matriz de atención en HBM."
+    },
+    {
+      "es": "Máscara",
+      "en": "mask",
+      "def": "Vector de booleanos que evita leer o escribir fuera de los límites de un tensor en un bloque."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Una GPU hace 100 TFLOP/s y mueve 2 TB/s. Una operación hace 3 FLOPs por cada 8 bytes que mueve. ¿Qué la limita?",
+      "opciones": [
+        "El cómputo, porque 3 FLOPs es mucho",
+        "La memoria: su intensidad (0,375) está muy por debajo del quiebre de 50",
+        "Ninguno: está balanceada",
+        "El costo de compilar el kernel"
+      ],
+      "correcta": 1,
+      "explicacion": "El quiebre es 100 / 2 = 50 FLOP/byte. Con 0,375 FLOP/byte la operación espera a la memoria: rinde como mucho 2 × 0,375 = 0,75 TFLOP/s."
+    },
+    {
+      "pregunta": "En el kernel de suma de vectores, ¿para qué sirve `mask = offsets < n_elements`?",
+      "opciones": [
+        "Para que el kernel sea más rápido",
+        "Para que el último bloque no lea ni escriba fuera del vector cuando n no es múltiplo de BLOCK_SIZE",
+        "Para elegir qué programa corre primero",
+        "Para convertir los datos a fp32"
+      ],
+      "correcta": 1,
+      "explicacion": "La grilla redondea hacia arriba, así que el último programa puede tener posiciones fuera de rango. La máscara las excluye de tl.load y tl.store."
+    },
+    {
+      "pregunta": "Al cargar una fila para un softmax fusionado con máscara, ¿con qué conviene rellenar las posiciones fuera de rango?",
+      "opciones": [
+        "Con 0",
+        "Con 1",
+        "Con menos infinito",
+        "Con el promedio de la fila"
+      ],
+      "correcta": 2,
+      "explicacion": "Con -inf no cambian el máximo y su exponencial es 0, así que no suman nada al denominador. Con 0 cada posición sobrante sumaría exp(0 − máximo)."
+    },
+    {
+      "pregunta": "En una matmul por bloques de T × T, ¿qué pasa con las lecturas de memoria lenta al pasar de T = 8 a T = 32?",
+      "opciones": [
+        "No cambian",
+        "Se dividen por 4, porque cada número traído se usa T veces",
+        "Se multiplican por 4",
+        "Se dividen por 16"
+      ],
+      "correcta": 1,
+      "explicacion": "Las lecturas son 2n³ / T. Pasar de 8 a 32 las divide por 4, como muestra la salida del juguete (4.194.304 contra 1.048.576)."
+    },
+    {
+      "pregunta": "Medís tu kernel con time.time() antes y después de llamarlo una sola vez y da 0,02 ms. ¿Qué está mal?",
+      "opciones": [
+        "Nada, Triton es así de rápido",
+        "Falta sincronizar la GPU y descartar la primera llamada, que compila; medís el encolado, no el cálculo",
+        "Hay que medir en la CPU con TRITON_INTERPRET",
+        "time.time() no funciona con GPUs"
+      ],
+      "correcta": 1,
+      "explicacion": "El lanzamiento es asíncrono: sin sincronizar medís cuánto tarda en encolar. La primera llamada además incluye la compilación. triton.testing.do_bench resuelve ambas cosas."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Stanford CS336: Language Modeling from Scratch (cronograma, primavera 2026)",
+      "url": "https://cs336.stanford.edu"
+    },
+    {
+      "nombre": "Triton: tutorial Vector Addition",
+      "url": "https://triton-lang.org/main/getting-started/tutorials/01-vector-add.html"
+    },
+    {
+      "nombre": "Triton: tutorial Fused Softmax",
+      "url": "https://triton-lang.org/main/getting-started/tutorials/02-fused-softmax.html"
+    },
+    {
+      "nombre": "Dao y otros (2022): FlashAttention, Fast and Memory-Efficient Exact Attention with IO-Awareness",
+      "url": "https://arxiv.org/abs/2205.14135"
+    },
+    {
+      "nombre": "CS336: enunciado del Assignment 2 (sistemas) en GitHub",
+      "url": "https://github.com/stanford-cs336/assignment2-systems/blob/main/cs336_assignment2_systems.pdf"
+    }
+  ],
+  "verificado": "2026-12-16",
+  "videos": []
+}

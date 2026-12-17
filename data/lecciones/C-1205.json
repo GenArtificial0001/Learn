@@ -1,0 +1,445 @@
+{
+  "id": "C-1205",
+  "titulo": "GPUs y TPUs (13 abr)",
+  "subtitulo": "Vas a poder razonar con el modelo roofline si una operación está limitada por memoria o por cómputo, y entender los trucos que hacen rápido a un kernel, hasta FlashAttention",
+  "modulo": "Stanford University · CS 336: Language Modeling from Scratch · Módulo 5",
+  "programa": "stanford-cs336",
+  "minutos": 27,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Explicar en qué se diferencia una GPU de una CPU y describir SM, warps, bloques, hilos y la jerarquía de memoria",
+    "Comparar GPUs y TPUs por su estructura: SM y Tensor Cores contra TensorCores con MXU sistólica",
+    "Calcular la intensidad aritmética de una operación y ubicarla en el modelo roofline de una GPU concreta",
+    "Aplicar los trucos de rendimiento: evitar divergencia, baja precisión, fusión, recomputación, coalescencia y tiling",
+    "Explicar las caídas de rendimiento por cuantización de tiles y de ondas, y elegir dimensiones amigables",
+    "Reconstruir el forward de FlashAttention con tiling, fusión y softmax en línea"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla el **módulo 5 de CS336: Language Modeling from Scratch** de Stanford (edición primavera 2026): la clase del lunes 13 de abril, *GPUs, TPUs*, dictada por Tatsunori Hashimoto. La página oficial del curso publica el título de la clase y enlaza sus diapositivas (`lecture_05.pdf` en el repositorio `stanford-cs336/lectures`). La clase se ordena en tres partes y sus objetivos declarados son **hacer que CUDA y las GPUs dejen de parecer magia**, entender **cuándo una GPU se vuelve lenta** y **cómo se escriben algoritmos rápidos**. Los temas de abajo son las secciones de esas diapositivas, traducidas y en el mismo orden:\n\n**GPUs por dentro**\n\n1. Parte 1: las GPUs en profundidad: cómo funcionan y sus partes importantes\n2. El cómputo da rendimiento predecible: del escalado de Dennard al escalado paralelo\n3. En qué se diferencia una GPU de una CPU\n4. Anatomía de una GPU: unidades de ejecución y memoria\n5. Modelo de ejecución y de memoria: hilos, bloques y warps\n6. ¿Y las TPUs?\n7. Las GPUs como multiplicadoras rápidas de matrices: Tensor Cores\n8. El cómputo escala más rápido que la memoria\n\n**Rendimiento**\n\n9. Parte 2: entender el rendimiento de una GPU: el modelo roofline\n10. Divergencia de control\n11. Truco 1: cómputo en baja precisión\n12. Truco 2: fusión de operadores\n13. Truco 3: recomputación\n14. Truco 4: coalescencia de memoria y DRAM\n15. Truco 5: tiling\n16. Juntándolo todo: el misterio de las matrices (tiling y cuantización de ondas)\n\n**FlashAttention**\n\n17. Parte 3: usar lo aprendido para entender FlashAttention\n\nLa explicación, las cuentas y el código son propios; las cifras de hardware vienen de las fuentes citadas al pie de cada bloque. Este módulo es la base del 6 (kernels y Triton) y del trabajo práctico 2 (Sistemas), donde vas a escribir tu propio kernel de FlashAttention."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Parte 1. Del escalado de Dennard al escalado paralelo",
+      "md": "¿Por qué un curso de modelos de lenguaje dedica una clase entera al hardware? Porque en estos modelos **más cómputo trae mejoras predecibles**: las leyes de escalado (Kaplan y otros, que se ven en los módulos 9 y 11) muestran que la pérdida baja de forma regular cuando aumentás el cómputo. Entonces, hardware más rápido, mejor aprovechado y mejor paralelizado alcanza, por sí solo, para mover la frontera. La clase lo dice sin vueltas: **no hay escalado de LLM sin escalado de GPU**.\n\n¿De dónde sale ese cómputo? Entre los años 80 y los 2000 lo daba el **escalado de Dennard**: al achicar los transistores, cada generación de procesadores corría más rápido con la misma potencia por área, y tu programa en serie se aceleraba solo. Eso se agotó: los transistores siguen achicándose, pero la frecuencia ya no sube. El camino que siguió funcionando es el **paralelo**: muchas unidades haciendo lo mismo a la vez. La clase cita una presentación de Bill Dally (NVIDIA) en Hot Chips según la cual el rendimiento de las GPUs para estas cargas creció **más de 1.000 veces en 10 años**. La consecuencia para vos: el código rápido es el que **aprovecha el paralelismo** y, como vamos a ver, el que **no espera a la memoria**."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "En qué se diferencia una GPU de una CPU",
+      "md": "Una **CPU** está diseñada para que **pocos hilos terminen rápido**: tiene pocos núcleos, cada uno con mucha lógica de control, predicción de saltos y cachés grandes. Optimiza **latencia**: que cada tarea individual termine lo antes posible. Es como un buen cocinero que hace un plato complicado de principio a fin.\n\nUna **GPU** está diseñada para que **muchísimos hilos procesen mucho dato en total**: tiene miles de unidades aritméticas chiquitas (ALUs) y muy poco espacio dedicado a control y a manejar ramificaciones. Optimiza **rendimiento total** (*throughput*): no importa si un hilo tarda, importa cuántos datos procesás por segundo. Es una cocina industrial con cien ayudantes que cortan cebolla al mismo tiempo, todos siguiendo la misma receta.\n\nPara el entrenamiento de un modelo esto encaja perfecto: multiplicar matrices es hacer la misma cuenta (multiplicar y sumar) sobre millones de números independientes."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Anatomía de una GPU: unidades de ejecución y memoria",
+      "md": "**Unidades de ejecución.** Una GPU tiene muchos **SM** (*streaming multiprocessors*). Cada SM ejecuta de forma independiente **bloques** de trabajo, y adentro tiene muchos **SP** (*streaming processors*) que ejecutan **hilos** en paralelo. Para tener una escala: una H100 tiene **132 SM** y una B200, **148**, según la guía *How to Scale Your Model* de Google DeepMind.\n\n**Memoria.** La regla general es: **cuanto más cerca del SM, más rápida y más chica**.\n\n- **Registros**: de cada hilo, lo más rápido que hay.\n- **Memoria compartida (SMEM) y caché L1**: adentro de cada SM. En la H100 son 256 kB por SM, que el programador puede usar como memoria compartida controlada a mano.\n- **Caché L2**: en el mismo chip, compartida por todos los SM; unos 50 MB en la H100.\n- **Memoria global (HBM, una DRAM)**: chips de memoria al lado del procesador. En la H100 son 80 GB con unos 3,35 TB/s de ancho de banda. Es la que ves en `nvidia-smi` y la que se llena cuando aparece *CUDA out of memory*.\n\nLa clase resume el compromiso así: la SRAM (memoria compartida y cachés) es del orden de **100 veces más cara** por byte, pero unas **8 veces más rápida** que la DRAM de la memoria global. Por eso hay poca. Todo lo que sigue en la lección es, en el fondo, **cómo usar bien esa poca memoria rápida**."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Una GPU por dentro: ejecución y jerarquía de memoria",
+      "mermaid": "flowchart TB\n  G[\"GPU: 132 SM en una H100\"] --> SM[\"Un SM: ejecuta bloques\"]\n  SM --> W[\"Warps de 32 hilos con la misma instrucción\"]\n  W --> R[\"Registros de cada hilo: lo más rápido\"]\n  SM --> SH[\"Memoria compartida y L1: 256 kB por SM\"]\n  SH --> L2[\"Caché L2 del chip: unos 50 MB\"]\n  L2 --> HBM[\"Memoria global HBM: 80 GB, unos 3,35 TB/s\"]",
+      "pie": "Cifras de la H100 según el capítulo GPUs de How to Scale Your Model. Hacia abajo la memoria es más grande y más lenta; la información que pasa entre bloques tiene que ir por la memoria global."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Modelo de ejecución y de memoria: hilos, bloques y warps",
+      "md": "Hay tres actores:\n\n- **Hilos** (*threads*): hacen el trabajo. Todos ejecutan **las mismas instrucciones** con datos distintos. A eso se le llama **SIMT** (*single instruction, multiple threads*).\n- **Bloques**: grupos de hilos. Cada bloque corre en **un** SM y tiene su propia memoria compartida.\n- **Warps**: los hilos se ejecutan siempre de a **32 consecutivos**, en un *warp*. Es la unidad real de ejecución: los 32 avanzan juntos, instrucción por instrucción.\n\nY el modelo de memoria: cada hilo accede a sus registros y a la memoria compartida **de su bloque**. Si dos bloques necesitan intercambiar información, tienen que escribirla y leerla de la **memoria global**, que es lenta. Esto es clave para diseñar algoritmos: conviene repartir el trabajo para que cada bloque se arregle con lo suyo.\n\n**Fortalezas del modelo**: escala fácil (más SM, más bloques en paralelo, sin cambiar el programa), es relativamente fácil de programar porque escribís el código de **un** hilo, y los hilos son livianos: se pueden detener y reanudar barato, lo que permite tapar la espera a memoria de un warp ejecutando otro."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "¿Y las TPUs?",
+      "md": "Las **TPUs** de Google son circuitos diseñados específicamente para aprendizaje automático. A grandes rasgos, la clase dice que GPUs, TPUs y otros aceleradores se parecen: **control liviano, una unidad de multiplicación de matrices rápida y grande, y memoria rápida**. Las diferencias están en las proporciones:\n\n- Una GPU tiene **muchos** SM (más de 100); una TPU tiene **pocos** núcleos grandes: según *How to Scale Your Model*, como mucho **2 TensorCores** por chip, con un rendimiento de matmul similar.\n- La unidad de matrices de la TPU, la **MXU**, es un **arreglo sistólico de 128 × 128**, según la documentación de Google Cloud: los datos «fluyen» por una grilla de multiplicadores y cada celda acumula su parte. El compilador parte las matmuls en bloques que encajen; si una matriz no llena la MXU, la rellena con ceros y se desperdicia cómputo.\n- La TPU **no tiene warps**, solo bloques. Eso la hace excelente para matmuls y peor para operaciones que no son matmul.\n- El código se compila con **XLA**. Google recomienda TPUs para modelos dominados por matmuls que entrenan semanas o meses, y las desaconseja para cargas con **muchas ramificaciones** o muchas operaciones elemento a elemento.\n- Otra diferencia grande es **cómo se conectan los chips entre sí**, que se ve en la clase de paralelismo (módulos 7 y 8)."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "GPU H100 y TPU v5p, lado a lado",
+      "columnas": [
+        "Aspecto",
+        "GPU H100",
+        "TPU v5p"
+      ],
+      "filas": [
+        [
+          "Núcleos de cómputo independientes",
+          "132 SM",
+          "2 TensorCores"
+        ],
+        [
+          "Unidades de matrices",
+          "528 Tensor Cores",
+          "8 MXU (arreglos sistólicos de 128 × 128)"
+        ],
+        [
+          "Memoria rápida en el chip",
+          "32 MB de SMEM sumando todos los SM",
+          "128 MB de VMEM"
+        ],
+        [
+          "Unidad de ejecución",
+          "Warps de 32 hilos (SIMT)",
+          "Sin warps: bloques y una gran unidad vectorial"
+        ],
+        [
+          "Rinde peor en",
+          "Código con divergencia dentro del warp",
+          "Ramificaciones frecuentes y mucha operación elemento a elemento"
+        ]
+      ],
+      "pie": "Cifras de la tabla comparativa del capítulo GPUs de How to Scale Your Model; el tamaño 128 × 128 de la MXU y las recomendaciones de uso, de la introducción a TPUs de Google Cloud."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Las GPUs como multiplicadoras de matrices y el muro de la memoria",
+      "md": "**Tensor Cores.** Al principio las GPUs eran para gráficos: los investigadores «engañaban» a los *shaders* programables para hacer multiplicaciones de matrices. Desde las series Volta y Turing, NVIDIA agregó **Tensor Cores**: circuitos especializados que multiplican bloques chicos de matrices en una sola operación. Resultado: **las matmuls son más de 10 veces más rápidas que cualquier otra operación de punto flotante**. En la H100, según la guía de Google DeepMind, son unos 990 TFLOP/s en bf16 con Tensor Cores contra solo 66 TFLOP/s de los núcleos CUDA comunes; en la A100, según Horace He, 312 TFLOP/s contra 19,5 para lo que no es matmul. Moraleja de diseño: **un modelo rápido es uno que pasa casi todo su tiempo en matmuls**.\n\n**El cómputo escala más rápido que la memoria.** Los FLOPs de cada generación crecen mucho más rápido que el ancho de banda de memoria (el famoso *memory wall*). Hacer cuentas es barato; **traer los números** es lo caro. El cuello de botella dejó de ser calcular y pasó a ser **alimentar** a las unidades de cómputo.\n\nResumen de la parte 1: las GPUs son masivamente paralelas (la misma instrucción en muchos trabajadores), el cómputo (sobre todo las matmuls) escaló más rápido que la memoria, y para que algo vaya rápido **hay que respetar la jerarquía de memoria**."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Parte 2. El modelo roofline",
+      "md": "Incluso algo tan simple como multiplicar dos matrices cuadradas tiene un rendimiento raro: si graficás TFLOP/s contra el tamaño, ves subidas, bajadas y serruchos. Para entenderlo, la herramienta es el **modelo roofline** (techo).\n\nLa idea intuitiva: una operación tiene que **traer datos** y **hacer cuentas**. Va a tardar lo que tarde la más lenta de las dos. La cantidad que decide cuál manda es la **intensidad aritmética**: FLOPs por byte movido desde memoria.\n\n$$ t \\approx \\max\\Big(\\frac{\\text{FLOPs}}{\\text{FLOP/s pico}},\\ \\frac{\\text{bytes}}{\\text{ancho de banda}}\\Big) $$\n\nSi la intensidad es baja, estás **limitado por memoria**: el rendimiento sube en línea recta con la intensidad (es la parte inclinada del techo). Si es alta, estás **limitado por cómputo** y llegás al pico (la parte plana). El punto donde se juntan es la **intensidad de cresta**: en la H100, $990 \\times 10^{12} / 3{,}35 \\times 10^{12} \\approx 295$ FLOP por byte en bf16. Una operación con menos de 295 FLOP por byte deja la GPU esperando datos.\n\nPara una matmul $M \\times K$ por $K \\times N$ en bf16 (2 bytes por número): FLOPs $= 2MNK$, bytes $\\approx 2(MK + KN + MN)$. Para matrices cuadradas de lado $n$, la intensidad es $n/3$: crece con el tamaño. Para una **matriz por vector** ($M = 1$) es cerca de 1 FLOP por byte: siempre limitada por memoria. Esto explica por qué la **generación token a token** de un LLM es cara: con lote 1, cada paso es básicamente matriz por vector.\n\nHorace He suma un tercer régimen: el **overhead** (tiempo de Python, del framework y de lanzar kernels), que no crece con el tamaño del problema. Si duplicás los datos y el tiempo casi no cambia, estás limitado por overhead.\n\nLa pregunta guía de esta parte: **¿cómo evitamos estar limitados por memoria?** La clase da seis respuestas."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Roofline de una H100 en bf16",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "1",
+            "10",
+            "50",
+            "100",
+            "200",
+            "296",
+            "500",
+            "1000",
+            "3000"
+          ],
+          "datasets": [
+            {
+              "label": "TFLOP/s alcanzables = mín(990; 3,35 × intensidad)",
+              "data": [
+                3.4,
+                33.5,
+                167.5,
+                335.0,
+                670.0,
+                990.0,
+                990.0,
+                990.0,
+                990.0
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Intensidad aritmética (FLOP por byte)"
+              }
+            },
+            "y": {
+              "title": {
+                "display": true,
+                "text": "TFLOP/s"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Calculado con 990 TFLOP/s y 3,35 TB/s, cifras de la H100 del capítulo GPUs de How to Scale Your Model. Es el techo teórico: el rendimiento real queda por debajo."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: roofline, ReLU, cuantización de ondas y lecturas con tiling",
+      "lenguaje": "python",
+      "codigo": "import math\n\n# GPU de referencia (cifras de la guía \"How to Scale Your Model\", capítulo GPUs)\nH100_FLOPS = 990e12          # bf16 en Tensor Cores, FLOP/s\nH100_BW = 3.35e12            # HBM, bytes/s\ncresta = H100_FLOPS / H100_BW\nprint(f\"H100: intensidad de cresta = {cresta:.0f} FLOP/byte\")\n\ndef matmul(M, N, K, bytes_por_num=2):\n    flops = 2 * M * N * K\n    bytes_ = bytes_por_num * (M * K + K * N + M * N)   # leer A y B, escribir C una vez\n    ai = flops / bytes_\n    t = max(flops / H100_FLOPS, bytes_ / H100_BW)     # roofline: manda el más lento\n    limite = \"cómputo\" if ai > cresta else \"memoria\"\n    return ai, t, limite\n\nfor M, N, K in [(1, 8192, 8192), (128, 8192, 8192), (8192, 8192, 8192)]:\n    ai, t, lim = matmul(M, N, K)\n    uso = (2 * M * N * K / t) / H100_FLOPS\n    print(f\"{M:>5} x {N} x {K}: {ai:7.1f} FLOP/byte -> limitado por {lim:8s} | {t*1e6:8.1f} us | {uso:5.1%} del pico\")\n\n# ReLU elemento a elemento: 1 lectura + 1 escritura por cada FLOP\nfor nombre, b in [(\"fp32\", 4), (\"fp16\", 2)]:\n    print(f\"ReLU en {nombre}: {2*b} bytes por FLOP\")\n\n# Cuantización de ondas: tiles de 256 x 128 en una A100 con 108 SMs\nSMS = 108\nfor n in [1792, 1793]:\n    tiles = math.ceil(n / 256) * math.ceil(n / 128)\n    ondas = math.ceil(tiles / SMS)\n    print(f\"matriz {n}x{n}: {tiles} tiles -> {ondas} onda(s); última onda usa {tiles - (ondas-1)*SMS} de {SMS} SMs\")\n\n# Tiling: lecturas de memoria global de una matmul N x N (en números leídos)\nN = 4096\nfor T in [1, 16, 32, 64]:\n    lecturas = 2 * N**3 / T\n    print(f\"tile T={T:>2}: {lecturas/1e9:8.2f} mil millones de lecturas globales\")",
+      "salida": "H100: intensidad de cresta = 296 FLOP/byte\n    1 x 8192 x 8192:     1.0 FLOP/byte -> limitado por memoria  |     40.1 us |  0.3% del pico\n  128 x 8192 x 8192:   124.1 FLOP/byte -> limitado por memoria  |     41.3 us | 42.0% del pico\n 8192 x 8192 x 8192:  2730.7 FLOP/byte -> limitado por cómputo  |   1110.6 us | 100.0% del pico\nReLU en fp32: 8 bytes por FLOP\nReLU en fp16: 4 bytes por FLOP\nmatriz 1792x1792: 98 tiles -> 1 onda(s); última onda usa 98 de 108 SMs\nmatriz 1793x1793: 120 tiles -> 2 onda(s); última onda usa 12 de 108 SMs\ntile T= 1:   137.44 mil millones de lecturas globales\ntile T=16:     8.59 mil millones de lecturas globales\ntile T=32:     4.29 mil millones de lecturas globales\ntile T=64:     2.15 mil millones de lecturas globales",
+      "pie": "Solo biblioteca estándar. Las intensidades de 124,1 y 2730,7 FLOP por byte coinciden con los ejemplos de la guía de rendimiento de matmuls de NVIDIA (8192 × 128 × 8192 y 8192³). Los tiempos son el techo teórico del roofline, no mediciones."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Divergencia de control y truco 1: baja precisión",
+      "md": "**Divergencia de control** (no es un problema de memoria, pero conviene sacarlo del medio). Como los 32 hilos de un warp ejecutan **la misma instrucción**, un `if` donde algunos hilos van por un lado y otros por el otro obliga al warp a ejecutar **las dos ramas una después de la otra**, con la mitad de los hilos apagados en cada una. Los condicionales funcionan, pero pueden duplicar el tiempo. Por eso los kernels rápidos prefieren máscaras y cuentas sin ramas.\n\n**Truco 1: baja precisión.** Si cada número ocupa menos bits, hay menos bits para mover. Ejemplo de la clase, un ReLU $x = \\max(0, x)$ sobre un vector: por cada elemento hay 1 lectura, 1 escritura y 1 FLOP. En float32 (4 bytes) son **8 bytes por FLOP**; en float16 (2 bytes), **4 bytes por FLOP**. La intensidad aritmética se duplica sin tocar el algoritmo. Y los Tensor Cores además multiplican más rápido en baja precisión: según *How to Scale Your Model*, H100 y B200 tienen exactamente el doble de FLOPs en fp8 que en bf16 (lo que también duplica la intensidad de cresta, a unos 590 FLOP por byte).\n\n**La frontera.** En **FP8** hay dos formatos con compromisos distintos (más exponente o más mantisa). **MXFP8**, de la generación Blackwell, usa **muchos factores de escala**: uno por cada bloque de 32 valores, y el factor en sí está en un formato de 8 bits solo de exponente (E8M0). Como hay tantas escalas, los valores pueden usar E4M3 (más mantisa). Un detalle práctico que remarca la clase: **las transpuestas dejan de ser triviales**, porque los bloques de escala van en una dirección; al transponer hay que cuantizar de nuevo. En entrenamientos reales con MXFP8, no todos los pesos van en MXFP8. Más allá está **FP4**: con 4 bits hay solo 16 patrones posibles, así que la clase literalmente muestra la lista de todos los valores representables, y en el esquema que presenta se usa un factor de escala por cada 16 valores, en E4M3."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Truco 2: fusión de operadores y truco 3: recomputación",
+      "md": "**Fusión de operadores.** La analogía de la clase (tomada de Horace He): la GPU es una **fábrica** y la memoria global es el **depósito**. Cada operación es un viaje: traer del depósito, procesar, devolver al depósito. Si tenés que hacer cinco operaciones seguidas sobre el mismo tensor, ir y volver cinco veces es absurdo. **Fusionar** es hacer las cinco en un solo viaje: un único kernel que lee una vez, hace todo en registros y escribe una vez.\n\nEjemplo: calcular $\\sin^2 x + \\cos^2 x$ de forma ingenua en PyTorch lanza **5 kernels** (seno, cuadrado, coseno, cuadrado, suma), cada uno leyendo y escribiendo el tensor entero en memoria global. Fusionado es **1 kernel**. Las fusiones «fáciles» como esta (operaciones punto a punto encadenadas) las hacen automáticamente compiladores como `torch.compile`. Horace He da un número para tener en la cabeza: en la A100, una operación unaria sigue limitada por memoria hasta que le hacés **del orden de cien operaciones** por elemento. O sea: fusionar una cadena de operaciones punto a punto es casi gratis en cómputo.\n\n**Recomputación.** En el *backward* necesitás las activaciones del *forward*. Lo normal es guardarlas en memoria global y releerlas. La clase toma el ejemplo de **tres sigmoides apiladas**: guardar y recuperar las activaciones intermedias implica **8 lecturas o escrituras** de memoria, con una intensidad aritmética muy baja. La alternativa: **tirar las activaciones intermedias y recalcularlas** en el backward a partir de la entrada. Gastás cómputo (que sobra) para ahorrar accesos a memoria (que faltan), y en el ejemplo te quedan **5/8 de los accesos**. Es la misma idea que el *activation checkpointing*, pero acá el objetivo no es solo ahorrar memoria sino también **tiempo**."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Fusión con torch.compile y recomputación con checkpoint (PyTorch en GPU)",
+      "lenguaje": "python",
+      "codigo": "# fusion.py  -- pip install torch ; requiere GPU NVIDIA con CUDA (no se ejecutó acá)\nimport torch\nfrom torch.utils.checkpoint import checkpoint\n\nx = torch.randn(64 * 1024 * 1024, device=\"cuda\")      # 64 M de floats = 256 MB\n\n\ndef sin2_cos2(x):\n    return x.sin() ** 2 + x.cos() ** 2                   # 5 operaciones punto a punto\n\n\nfusionada = torch.compile(sin2_cos2)                     # el compilador las junta en un kernel\n\n\ndef medir(f, reps=50):\n    f(x); torch.cuda.synchronize()                       # calentar (y compilar)\n    ini, fin = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)\n    ini.record()\n    for _ in range(reps):\n        f(x)\n    fin.record(); torch.cuda.synchronize()\n    return ini.elapsed_time(fin) / reps                  # milisegundos\n\n\nprint(f\"sin fusionar: {medir(sin2_cos2):.2f} ms | fusionada: {medir(fusionada):.2f} ms\")\n\n# Recomputación: no guardar activaciones intermedias, recalcularlas en el backward\ncapa = torch.nn.Sequential(torch.nn.Sigmoid(), torch.nn.Sigmoid(), torch.nn.Sigmoid())\nh = torch.randn(4096, 4096, device=\"cuda\", requires_grad=True)\ny = checkpoint(capa, h, use_reentrant=False)             # guarda solo la entrada\ny.sum().backward()",
+      "pie": "Necesita `pip install torch` y una GPU NVIDIA con CUDA; no se ejecutó acá, así que no hay salida ni tiempos. `torch.compile` y `torch.utils.checkpoint.checkpoint` son las APIs de PyTorch para fusión automática y recomputación; cuánto mejora depende de la GPU."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Truco 4: coalescencia de memoria y DRAM",
+      "md": "La DRAM de la memoria global se lee en **modo ráfaga** (*burst*): cuando pedís un byte, el hardware te trae un bloque de bytes consecutivos. La razón es física: copiar una fila de celdas al amplificador de lectura es lento, así que, ya que está, te da varios bytes vecinos de una.\n\nAhora juntalo con los warps. Los 32 hilos de un warp piden memoria **al mismo tiempo**. Si todas esas direcciones caen dentro de la **misma ráfaga**, el hardware las resuelve con un solo acceso: los accesos están **coalescidos** (*coalesced*). Si cada hilo pide algo lejos del otro, son 32 accesos separados y aprovechás una fracción mínima de cada ráfaga.\n\nEl caso típico es la matmul con matrices guardadas **por filas** (*row-major*, como en C y en PyTorch por defecto). Si cada hilo recorre **una fila distinta**, en cada paso los 32 hilos leen elementos que están separados por todo el largo de una fila: **no** coalescido. Si en cambio hilos consecutivos leen **columnas consecutivas de la misma fila**, leen direcciones contiguas: coalescido. Mismo resultado matemático, tiempos muy distintos. Regla práctica: **que el índice del hilo se mueva sobre la dimensión contigua en memoria**."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Truco 5: tiling",
+      "md": "El truco grande. **Tiling** (teselado) es agrupar y ordenar el trabajo de los hilos para **minimizar los accesos a memoria global**.\n\nMirá la matmul $P = MN$ ingenua: cada elemento de la salida lee una fila entera de $M$ y una columna entera de $N$ desde memoria global. Los mismos números se leen una y otra vez (el elemento $M_{0,0}$ lo usan todos los elementos de la primera fila de $P$), y encima, como vimos, las lecturas de la columna no están coalescidas.\n\nCon tiling, **cortás las matrices en baldosas** de $T \\times T$ y calculás en fases: (1) cargás la baldosa $M_{0,0}$ y la $N_{0,0}$ en memoria compartida; (2) calculás las sumas parciales de la baldosa de salida; (3) cargás las siguientes baldosas a lo largo de la dimensión interna; (4) seguís hasta terminar. Las lecturas repetidas ahora van a **memoria compartida**, no a global, y la carga de cada baldosa se puede hacer con accesos coalescidos.\n\nLa cuenta: sin tiling, cada número de entrada se lee $N$ veces de memoria global. Con tiling, se lee $N/T$ veces de global y $T$ veces dentro de la baldosa (en memoria rápida). **Reducís los accesos globales en un factor $T$.** El juguete de abajo lo cuenta: con matrices de 64 × 64, pasar de $T = 1$ a $T = 32$ baja las lecturas globales de 524.288 a 16.384, exactamente 32 veces.\n\n**Complicaciones.** El tamaño de baldosa depende de que el acceso sea coalescido, de cuánta memoria compartida hay por SM y de que divida bien a las dimensiones. Si la matriz no es múltiplo del tile, quedan baldosas casi vacías que igual ocupan un bloque entero: **cuantización de tiles**. NVIDIA da un ejemplo con tiles de 256 × 128: con $N = 136$ en lugar de 128, la segunda columna de tiles tiene solo 8/128 = 6,25 % de datos útiles. Y está la **alineación**: las lecturas son rápidas si las ráfagas coinciden con el inicio de las filas; con dimensiones «raras» hay que **rellenar** (*padding*). La guía de NVIDIA recomienda, para FP16, dimensiones múltiplo de 8 (y de 64 en la A100) para el mejor rendimiento de los Tensor Cores."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: matmul por tiles, softmax en línea y FlashAttention en NumPy",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\nrng = np.random.default_rng(0)\n\n# 1) Matmul por tiles: contamos cuántos números se traen de la memoria \"global\"\ndef matmul_tiles(A, B, T):\n    n = A.shape[0]; C = np.zeros((n, n)); lecturas = 0\n    for i in range(0, n, T):\n        for j in range(0, n, T):\n            acc = np.zeros((T, T))                    # vive en \"memoria compartida\"\n            for k in range(0, n, T):\n                a = A[i:i+T, k:k+T]; b = B[k:k+T, j:j+T]\n                lecturas += a.size + b.size           # carga de un tile de A y uno de B\n                acc += a @ b\n            C[i:i+T, j:j+T] = acc\n    return C, lecturas\n\nn = 64\nA = rng.normal(size=(n, n)); B = rng.normal(size=(n, n))\nfor T in [1, 8, 32]:\n    C, lect = matmul_tiles(A, B, T)\n    print(f\"T={T:>2}: correcta={np.allclose(C, A @ B)} lecturas globales={lect:,}\")\n\n# 2) Softmax en línea: un solo recorrido, con máximo y suma que se corrigen\ndef softmax_en_linea(x, bloque=4):\n    m, s = -np.inf, 0.0\n    for i in range(0, len(x), bloque):\n        xb = x[i:i+bloque]\n        m_nuevo = max(m, xb.max())\n        s = s * np.exp(m - m_nuevo) + np.exp(xb - m_nuevo).sum()   # reescala lo acumulado\n        m = m_nuevo\n    return np.exp(x - m) / s\n\nx = rng.normal(size=10) * 5\nref = np.exp(x - x.max()) / np.exp(x - x.max()).sum()\nprint(\"softmax en línea == softmax estándar ->\", np.allclose(softmax_en_linea(x), ref))\n\n# 3) Forward de FlashAttention: atención exacta por bloques, sin armar la matriz n x n\ndef atencion(Q, K, V):\n    S = Q @ K.T / np.sqrt(Q.shape[1])\n    P = np.exp(S - S.max(1, keepdims=True)); P /= P.sum(1, keepdims=True)\n    return P @ V\n\ndef flash(Q, K, V, Bq=16, Bk=16):\n    n, d = Q.shape; O = np.zeros_like(Q)\n    for i in range(0, n, Bq):\n        q = Q[i:i+Bq]\n        m = np.full(len(q), -np.inf); l = np.zeros(len(q)); o = np.zeros((len(q), d))\n        for j in range(0, n, Bk):\n            s = q @ K[j:j+Bk].T / np.sqrt(d)                    # bloque de puntajes\n            m_n = np.maximum(m, s.max(1))\n            p = np.exp(s - m_n[:, None])                        # exponencial fusionada\n            corr = np.exp(m - m_n)\n            l = l * corr + p.sum(1)\n            o = o * corr[:, None] + p @ V[j:j+Bk]\n            m = m_n\n        O[i:i+Bq] = o / l[:, None]\n    return O\n\nn, d = 128, 32\nQ, K, V = (rng.normal(size=(n, d)) for _ in range(3))\ndif = np.abs(flash(Q, K, V) - atencion(Q, K, V)).max()\nprint(f\"FlashAttention (numpy) vs estándar: diferencia máxima {dif:.1e}\")\nprint(f\"memoria intermedia: estándar {n*n:,} números | por bloques {16*16:,} números\")",
+      "salida": "T= 1: correcta=True lecturas globales=524,288\nT= 8: correcta=True lecturas globales=65,536\nT=32: correcta=True lecturas globales=16,384\nsoftmax en línea == softmax estándar -> True\nFlashAttention (numpy) vs estándar: diferencia máxima 5.0e-16\nmemoria intermedia: estándar 16,384 números | por bloques 256 números",
+      "pie": "Solo NumPy. No simula una GPU: cuenta cuántos números se cargarían de memoria global en cada esquema y verifica que los algoritmos por bloques dan el mismo resultado que los estándar."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Juntándolo todo: el misterio de las matrices",
+      "md": "La clase retoma el gráfico del artículo de Horace He *What shapes do matrix multiplications like?*: TFLOP/s de una matmul cuadrada según su tamaño. ¿Por qué las matrices más grandes van más rápido, y por qué hay serruchos?\n\n**Primera parte, el tiling y la alineación.** Ya tenemos casi todo: la intensidad aritmética crece con el tamaño ($n/3$ para cuadradas), y cuando el tamaño es múltiplo de los tiles y está alineado con las ráfagas, todo encaja. Con tamaños que no son múltiplo de potencias de 2 aparecen las bajadas: tiles a medio llenar y accesos desalineados.\n\n**Segunda parte, la cuantización de ondas** (*wave quantization*). Hay un salto brusco entre $n = 1.792$ y $n = 1.793$. Con tiles de 256 × 128, una matriz de 1.792 tiene $\\lceil 1792/256 \\rceil \\times \\lceil 1792/128 \\rceil = 7 \\times 14 = 98$ tiles. Con 1.793 pasa a $8 \\times 15 = 120$. Una **A100 tiene 108 SM**: 98 tiles entran en una sola **onda** (todos los bloques a la vez); 120 no, y hacen falta **dos ondas**, la segunda con solo 12 tiles y 96 SM ociosos. Agregaste una fila y casi duplicaste el tiempo. NVIDIA documenta el mismo fenómeno: con 117 tiles en una A100, la onda de cola usa solo 9/108 = 8,33 % de los SM.\n\n**Resumen de la parte 2**: reducí los accesos a memoria (coalescencia, fusión), mové lo que se reusa a memoria compartida (tiling) y cambiá memoria por cómputo o precisión (cuantización, recomputación). Y elegí tamaños amigables: múltiplos de potencias de 2 y, si podés, que la cantidad de tiles llene ondas completas."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: ¿memoria o cómputo?",
+      "md": "Vamos a decidir, sin computadora, si tres operaciones están limitadas por memoria o por cómputo en una H100 (990 TFLOP/s en bf16, 3,35 TB/s, cresta de unos 295 FLOP por byte).",
+      "pasos": [
+        "Matmul cuadrada de lado 4.096 en bf16. FLOPs: $2 \\cdot 4096^3 \\approx 1{,}37 \\times 10^{11}$. Bytes: tres matrices de $4096^2$ números a 2 bytes, $6 \\cdot 4096^2 \\approx 1{,}01 \\times 10^{8}$.",
+        "Intensidad: $1{,}37 \\times 10^{11} / 1{,}01 \\times 10^{8} \\approx 1.365$ FLOP por byte, que es $4096/3$. Mucho más que 295: **limitada por cómputo**.",
+        "Tiempos del techo: cómputo $1{,}37 \\times 10^{11} / 990 \\times 10^{12} \\approx 139$ µs; memoria $1{,}01 \\times 10^{8} / 3{,}35 \\times 10^{12} \\approx 30$ µs. Manda el cómputo: unos 139 µs.",
+        "Matriz por vector de 4.096 (un paso de generación con lote 1): FLOPs $2 \\cdot 4096^2 \\approx 3{,}36 \\times 10^{7}$; bytes $\\approx 2 \\cdot 4096^2 \\approx 3{,}36 \\times 10^{7}$. Intensidad cercana a 1: **limitada por memoria**, 295 veces por debajo de la cresta.",
+        "Tiempos: cómputo $0{,}034$ µs, memoria unos $10$ µs. La GPU usa alrededor del 0,3 % de su pico. Por eso en inferencia se agrupan pedidos de varios usuarios: con lote 128 la intensidad sube a unos 124 FLOP por byte (la salida del juguete).",
+        "ReLU sobre 100 millones de números en fp32: 1 FLOP por elemento contra 8 bytes; intensidad 1/8. Pasando a fp16 queda en 1/4: el tiempo (limitado por memoria) se reduce a la mitad.",
+        "Cuantización de ondas: matriz de 1.793 con tiles de 256 × 128 da $8 \\times 15 = 120$ tiles; con 108 SM son 2 ondas. Rellenar a 1.792 (o sea, achicar una fila y procesarla aparte, o elegir dimensiones múltiplo del tile) vuelve a 98 tiles en 1 onda."
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Parte 3. FlashAttention, desarmado",
+      "md": "FlashAttention (Dao y otros, 2022) acelera muchísimo la atención **sin aproximarla**: el resultado es exacto. Según el resumen del paper, da cerca de un 15 % de mejora de punta a punta en BERT-large (secuencias de 512) frente al récord de MLPerf 1.1, unas 3 veces en GPT-2 (largo 1K) y unas 2,4 veces en Long-Range Arena. Con lo que vimos, ya podés entender cómo.\n\n**El problema.** La atención son tres matmuls ($QK^\\top$, después por $V$) con una **softmax en el medio**. La implementación estándar escribe la matriz de puntajes $S = QK^\\top$, de $n \\times n$, en memoria global; la lee para la softmax; escribe la matriz de probabilidades $P$; la vuelve a leer para multiplicar por $V$. Con $n$ grande, eso es muchísima memoria y muchísimo tráfico, todo de baja intensidad. El paper lo llama ser **consciente de la entrada y salida** (*IO-aware*): contar los accesos entre HBM y SRAM, no solo los FLOPs.\n\n**Tiling, parte 1.** La figura 1 del paper, dice la clase, es *literalmente* tiling de la matmul: se cargan en SRAM bloques de $Q$, $K$ y $V$ y se calculan los puntajes por bloques. El obstáculo es la softmax: para normalizar una fila necesitás su máximo y la suma de exponenciales de **toda** la fila, y por bloques solo ves un pedazo.\n\n**Tiling, parte 2: softmax en línea.** El truco viene de Milakov y Gimelshein (2018), que lo propusieron para hacer la softmax con menos accesos a memoria (hasta 1,3 veces más rápida según su resumen, y hasta 5 veces fusionada con top-k). Llevás un **máximo parcial** $m$ y una **suma parcial** $\\ell$. Cuando llega un bloque nuevo con máximo $m'$, actualizás $\\ell \\leftarrow \\ell \\cdot e^{m - m'} + \\sum e^{x - m'}$: reescalás lo acumulado al nuevo máximo. Es una suma telescópica: al final queda exactamente la softmax, recorriendo los datos una sola vez. Lo mismo hacés con la salida parcial $o$.\n\n**Todo junto, el forward:** (1) puntajes $S$ calculados por bloques en SRAM; (2) la exponencial **fusionada** en el mismo kernel; (3) la softmax por bloques con la suma telescópica; (4) solo se escribe a HBM la salida final $O$, de $n \\times d$. La matriz $n \\times n$ **nunca** pasa por la memoria global. Y el backward, que la clase no desarrolla, aplica **recomputación**: en lugar de guardar $P$, la recalcula bloque por bloque. Tiling, fusión, softmax en línea y recomputación: los trucos de la parte 2, aplicados a la operación más importante del Transformer."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "El forward de FlashAttention por bloques",
+      "mermaid": "flowchart TB\n  A[\"Bloque de Q cargado en SRAM\"] --> B[\"Cargar el siguiente bloque de K y V\"]\n  B --> C[\"Puntajes del bloque: Q por K transpuesta\"]\n  C --> D[\"Actualizar máximo y suma parcial: softmax en línea\"]\n  D --> E[\"Reescalar y acumular la salida parcial\"]\n  E --> F{\"¿Quedan bloques de K y V?\"}\n  F -- sí --> B\n  F -- no --> G[\"Dividir por la suma y escribir O en HBM\"]",
+      "pie": "Esquema basado en la descripción de la clase 5 de CS336 y en el paper de FlashAttention. Es lo que hace la función flash del juguete de NumPy."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Los trucos de rendimiento, de un vistazo",
+      "columnas": [
+        "Truco",
+        "Qué ataca",
+        "Ejemplo de la clase",
+        "Lo hace por vos"
+      ],
+      "filas": [
+        [
+          "Evitar divergencia",
+          "Hilos de un warp ociosos en ramas distintas",
+          "Un if dentro del warp ejecuta las dos ramas",
+          "Nadie: lo cuidás al escribir el kernel"
+        ],
+        [
+          "Baja precisión",
+          "Bytes por número",
+          "ReLU: 8 bytes por FLOP en fp32, 4 en fp16",
+          "Precisión mixta, FP8 y MXFP8 en Tensor Cores"
+        ],
+        [
+          "Fusión de operadores",
+          "Viajes a memoria global entre operaciones",
+          "sin² + cos²: de 5 kernels a 1",
+          "torch.compile para lo punto a punto"
+        ],
+        [
+          "Recomputación",
+          "Guardar y releer activaciones",
+          "Tres sigmoides: 5/8 de los accesos",
+          "Activation checkpointing"
+        ],
+        [
+          "Coalescencia",
+          "Ráfagas de DRAM desaprovechadas",
+          "Hilos que recorren filas en row-major",
+          "Diseño del kernel y del layout"
+        ],
+        [
+          "Tiling",
+          "Lecturas repetidas de memoria global",
+          "Matmul: accesos divididos por T",
+          "cuBLAS, Triton, kernels de FlashAttention"
+        ]
+      ],
+      "pie": "Síntesis de la parte 2 de la clase 5 de CS336."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes, costos y límites",
+      "md": "- **Mirar solo FLOPs.** Dos implementaciones con los mismos FLOPs pueden tardar 10 veces distinto si una mueve más bytes. Antes de optimizar, calculá la intensidad aritmética y ubicá la operación en el roofline.\n- **Comparar contra el pico de la hoja de datos.** El pico de Tensor Cores solo vale para matmuls en la precisión indicada. Una normalización o una activación corren en los núcleos comunes, muy por debajo.\n- **Usar dimensiones raras.** Un tamaño de vocabulario impar o una dimensión oculta que no es múltiplo de 64 puede costar tiles a medio llenar y accesos desalineados; rellenar hasta un múltiplo cómodo suele ser gratis en calidad y no en tiempo.\n- **Medir mal.** Las llamadas a la GPU son asíncronas: sin `torch.cuda.synchronize()` medís cuánto tardó en *encolarse* el trabajo, no en hacerse. Y la primera llamada incluye compilación y calentamiento.\n- **Confundir memoria con velocidad.** Que un modelo entre en la GPU no significa que vaya rápido; la generación con lote 1 está limitada por el ancho de banda, no por los FLOPs.\n- **Bajar la precisión sin cuidado.** FP8 y FP4 necesitan factores de escala; sin ellos, los valores chicos se van a cero y los grandes saturan. Por eso los formatos MX usan una escala por bloque.\n\nUn apunte de costos: si una GPU te sale una cantidad fija por hora, la utilización **es** tu precio. Correr al 40 % del pico significa pagar 2,5 veces más por el mismo entrenamiento. Por eso los equipos dedican tanto esfuerzo a estos trucos."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Diagnosticá y acelerá tres operaciones",
+      "md": "Vas a usar el roofline como herramienta de diagnóstico antes de escribir una sola línea de CUDA, y a comprobar en NumPy dos de los algoritmos de la clase.",
+      "pasos": [
+        "Para una GPU con 312 TFLOP/s en matmul y 1,5 TB/s de memoria (la A100 según Horace He), calculá la intensidad de cresta.",
+        "Calculá la intensidad aritmética en bf16 de: (a) una matmul de 2.048 × 2.048 por 2.048 × 2.048; (b) una matmul de 16 × 4.096 por 4.096 × 4.096; (c) una suma elemento a elemento de dos vectores de 10 millones.",
+        "Decidí para cada una si está limitada por memoria o por cómputo, y estimá el tiempo mínimo con la fórmula del roofline.",
+        "Calculá cuántas ondas necesita una matmul de 2.304 × 1.664 con tiles de 256 × 128 en una GPU de 108 SM, y qué fracción de los SM usa la última onda.",
+        "Modificá la función `flash` del juguete para que también devuelva cuántos números de K y V se leyeron en total, y compará con los que leería la versión estándar si escribiera y releyera la matriz n × n.",
+        "Cambiá `Bq` y `Bk` a 8 y a 32 y comprobá que la diferencia máxima con la atención estándar sigue por debajo de 1e-12."
+      ],
+      "listo": "Salió bien si: la cresta te da unos 208 FLOP por byte; (a) da unos 683 FLOP por byte y queda limitada por cómputo; (b) queda en el orden de 16 FLOP por byte, limitada por memoria; (c) da 1/6 de FLOP por byte, limitada por memoria; la matmul del paso 4 necesita 2 ondas y la última usa 9 de 108 SM (8,33 %), igual que el ejemplo de NVIDIA; y FlashAttention en NumPy sigue coincidiendo con la estándar para todos los tamaños de bloque.",
+      "solucion": "**Cresta:** $312 \\times 10^{12} / 1{,}5 \\times 10^{12} = 208$ FLOP por byte.\n\n**(a)** $2 \\cdot 2048^3 / (2 \\cdot 3 \\cdot 2048^2) = 2048/3 \\approx 683$: cómputo. Tiempo $\\approx 1{,}72 \\times 10^{10} / 312 \\times 10^{12} \\approx 55$ µs.\n\n**(b)** FLOPs $= 2 \\cdot 16 \\cdot 4096 \\cdot 4096 \\approx 5{,}37 \\times 10^{8}$; bytes $= 2(16 \\cdot 4096 + 4096^2 + 16 \\cdot 4096) \\approx 3{,}38 \\times 10^{7}$; intensidad $\\approx 15{,}9$: memoria. Tiempo $\\approx 3{,}38 \\times 10^{7} / 1{,}5 \\times 10^{12} \\approx 22{,}5$ µs.\n\n**(c)** 1 FLOP por elemento; 3 números de 2 bytes (dos lecturas y una escritura) = 6 bytes: intensidad 1/6. Tiempo $\\approx 6 \\times 10^{7} / 1{,}5 \\times 10^{12} = 40$ µs.\n\n**Ondas:** $\\lceil 2304/256 \\rceil \\times \\lceil 1664/128 \\rceil = 9 \\times 13 = 117$ tiles; $\\lceil 117/108 \\rceil = 2$ ondas; la segunda tiene 9 tiles: 9/108 = 8,33 %.\n\n**Lecturas en `flash`:** agregá `leidos = 0` al principio y `leidos += K[j:j+Bk].size + V[j:j+Bk].size` dentro del bucle interno. Con n = 128, d = 32 y Bq = 16 hay 8 bloques de Q y cada uno recorre K y V enteros: $8 \\cdot 2 \\cdot 128 \\cdot 32 = 65.536$ números. La versión estándar, además de leer K y V, escribe y relee $S$ y $P$ de $128 \\times 128$: unas $4 \\cdot 16.384 = 65.536$ lecturas y escrituras extra solo de intermedios, que crecen con $n^2$ mientras las de K y V crecen con $n \\cdot d \\cdot n/B_q$."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Una GPU es una fábrica enorme con un depósito lento al lado. Calcular es barato, sobre todo si es una matmul en Tensor Cores y en baja precisión; **traer los datos** es lo caro. El modelo roofline te dice cuál de las dos cosas te limita, y los trucos (baja precisión, fusión, recomputación, coalescencia y, sobre todo, **tiling**) apuntan a lo mismo: **mover menos bytes por cada FLOP**. FlashAttention es la prueba: la misma atención exacta, mucho más rápida, solo por no escribir nunca la matriz $n \\times n$ en memoria global."
+    }
+  ],
+  "resumen": [
+    "El progreso de los LLM depende del cómputo y, desde que se agotó el escalado de Dennard, ese cómputo viene del paralelismo de las GPUs.",
+    "Una GPU tiene muchos SM que ejecutan bloques de hilos en warps de 32 (SIMT); la memoria va de registros y memoria compartida (rápida y chica) a la HBM global (grande y lenta); las TPUs tienen pocos núcleos con MXU sistólicas de 128 × 128.",
+    "Los Tensor Cores hacen que las matmuls sean más de 10 veces más rápidas que el resto, pero el cómputo escala más rápido que la memoria: el cuello de botella es mover datos.",
+    "El **modelo roofline** compara la intensidad aritmética con la cresta de la GPU (unos 295 FLOP por byte en una H100 en bf16) para saber si estás limitado por memoria o por cómputo.",
+    "Los trucos son evitar divergencia, bajar la precisión (FP8, MXFP8, FP4), fusionar operadores, recomputar, coalescer accesos y hacer **tiling**; las dimensiones raras causan cuantización de tiles y de ondas.",
+    "**FlashAttention** combina tiling, fusión, softmax en línea y recomputación para calcular la atención exacta sin escribir la matriz n × n en memoria global."
+  ],
+  "glosario": [
+    {
+      "es": "Multiprocesador de streaming (SM)",
+      "en": "streaming multiprocessor",
+      "def": "Unidad de una GPU que ejecuta bloques de hilos de forma independiente, con su propia memoria compartida."
+    },
+    {
+      "es": "Warp",
+      "en": "warp",
+      "def": "Grupo de 32 hilos consecutivos que ejecutan la misma instrucción a la vez en una GPU NVIDIA."
+    },
+    {
+      "es": "Tensor Core",
+      "en": "Tensor Core",
+      "def": "Circuito de la GPU especializado en multiplicar bloques de matrices, mucho más rápido que las operaciones comunes."
+    },
+    {
+      "es": "Cuantización de ondas",
+      "en": "wave quantization",
+      "def": "Pérdida de rendimiento cuando la cantidad de tiles no llena una cantidad entera de rondas de SM y la última onda queda casi vacía."
+    },
+    {
+      "es": "Fusión de operadores",
+      "en": "operator fusion",
+      "def": "Juntar varias operaciones en un solo kernel para leer y escribir memoria global una sola vez."
+    },
+    {
+      "es": "Coalescencia de memoria",
+      "en": "memory coalescing",
+      "def": "Que los hilos de un warp lean direcciones dentro de la misma ráfaga de DRAM, para resolverlas con un solo acceso."
+    },
+    {
+      "es": "Tiling",
+      "en": "tiling",
+      "def": "Partir una operación en baldosas que se cargan en memoria compartida y se reusan, reduciendo los accesos globales."
+    },
+    {
+      "es": "Softmax en línea",
+      "en": "online softmax",
+      "def": "Cálculo de la softmax por bloques que lleva un máximo y una suma parciales y reescala lo acumulado."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Una matmul en bf16 tiene 120 FLOP por byte y la GPU tiene una cresta de 295 FLOP por byte. ¿Qué la limita?",
+      "opciones": [
+        "El cómputo",
+        "El ancho de banda de memoria",
+        "El overhead de Python",
+        "La divergencia de control"
+      ],
+      "correcta": 1,
+      "explicacion": "Por debajo de la cresta, el techo es ancho de banda × intensidad: está **limitada por memoria**."
+    },
+    {
+      "pregunta": "¿Qué pasa si en un warp la mitad de los hilos entra a un if y la otra mitad al else?",
+      "opciones": [
+        "Cada mitad corre en un SM distinto",
+        "El warp ejecuta las dos ramas una después de otra con la mitad de los hilos inactivos",
+        "La GPU descarta la rama más corta",
+        "Se vuelve un acceso coalescido"
+      ],
+      "correcta": 1,
+      "explicacion": "En SIMT los 32 hilos comparten instrucción: con **divergencia**, se ejecutan ambas ramas en serie."
+    },
+    {
+      "pregunta": "Con tiles de 256 × 128 y una A100 de 108 SM, ¿por qué una matmul de 1.793 puede tardar casi el doble que una de 1.792?",
+      "opciones": [
+        "Porque 1.793 es primo",
+        "Porque pasa de 98 a 120 tiles y necesita una segunda onda casi vacía",
+        "Porque deja de usar Tensor Cores",
+        "Porque supera la memoria compartida"
+      ],
+      "correcta": 1,
+      "explicacion": "Es **cuantización de ondas**: 7 × 14 = 98 tiles entran en una onda; 8 × 15 = 120 requieren dos."
+    },
+    {
+      "pregunta": "Con tiling de lado T, ¿cuánto se reducen las lecturas de memoria global de una matmul respecto de la versión ingenua?",
+      "opciones": [
+        "Nada",
+        "En un factor T",
+        "En un factor T²",
+        "En un factor N"
+      ],
+      "correcta": 1,
+      "explicacion": "Cada entrada se lee N/T veces de global en lugar de N: un factor **T**."
+    },
+    {
+      "pregunta": "¿Qué permite a FlashAttention calcular la softmax sin tener la fila entera de puntajes?",
+      "opciones": [
+        "Aproximar la softmax con una función lineal",
+        "Llevar un máximo y una suma parciales y reescalar lo acumulado con cada bloque",
+        "Guardar la matriz n × n en la caché L2",
+        "Usar FP4"
+      ],
+      "correcta": 1,
+      "explicacion": "Es la **softmax en línea** de Milakov y Gimelshein: una suma telescópica que da el resultado exacto."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Stanford CS336: Language Modeling from Scratch (página oficial, cronograma)",
+      "url": "https://cs336.stanford.edu"
+    },
+    {
+      "nombre": "CS336, clase 5: GPUs (diapositivas)",
+      "url": "https://github.com/stanford-cs336/lectures/blob/main/lecture_05.pdf"
+    },
+    {
+      "nombre": "How to Scale Your Model: How to Think About GPUs",
+      "url": "https://jax-ml.github.io/scaling-book/gpus/"
+    },
+    {
+      "nombre": "NVIDIA: Matrix Multiplication Background User's Guide",
+      "url": "https://docs.nvidia.com/deeplearning/performance/dl-performance-matrix-multiplication/index.html"
+    },
+    {
+      "nombre": "Google Cloud: Introduction to Cloud TPU",
+      "url": "https://docs.cloud.google.com/tpu/docs/intro-to-tpu"
+    },
+    {
+      "nombre": "Horace He: Making Deep Learning Go Brrrr From First Principles",
+      "url": "https://horace.io/brrr_intro.html"
+    },
+    {
+      "nombre": "Dao y otros: FlashAttention",
+      "url": "https://arxiv.org/abs/2205.14135"
+    },
+    {
+      "nombre": "Milakov y Gimelshein: Online normalizer calculation for softmax",
+      "url": "https://arxiv.org/abs/1805.02867"
+    }
+  ],
+  "verificado": "2026-12-16",
+  "videos": []
+}

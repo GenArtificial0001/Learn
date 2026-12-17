@@ -10,6 +10,19 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.27.0] - 2026-12-16
+
+### Agregado
+- **16 lecciones nuevas de módulos de programas**:
+  - Stanford CS 224G: C-1114 (Estrategia de datos y memoria para agentes), C-1115 (Sprint 3 y evaluación de seguridad), C-1116 (Taller de voz en tiempo real), C-1117 (Seguridad, ética y guardrails), C-1118 (Cómo hacer un buen pitch), C-1119 (Cómo evalúan los inversores) y C-1120 (Demo Day y entregas finales).
+  - Stanford CS 336: C-1201 (Panorama y tokenización), C-1202 (PyTorch, einops y cálculo de recursos), C-1203 (Arquitecturas e hiperparámetros), C-1204 (Alternativas a la atención y MoE), C-1205 (GPUs y TPUs), C-1206 (Kernels y Triton), C-1207 y C-1208 (Paralelismo) y C-1209 (Leyes de escalado).
+  - Donde la página oficial solo publica el título, los temas salen de las diapositivas o del código oficial de la clase, y la lección lo aclara; nunca reconstruye lo dicho en clase.
+- 85 conceptos nuevos en el diccionario (1.476 en total).
+
+### Pendiente
+- Estas 16 lecciones también salieron **sin videos** (cupo de búsquedas agotado); se completan en la próxima pasada de videos, junto con las de 1.26.0.
+- Quedan 119 módulos de programas por escribir en `tools/pendientes_programas.txt`.
+
 ## [1.26.0] - 2026-12-16
 
 ### Agregado

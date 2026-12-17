@@ -1,0 +1,415 @@
+{
+  "id": "C-1202",
+  "titulo": "PyTorch (einops) y cálculo de recursos (1 abr)",
+  "subtitulo": "Contar FLOPs, bytes e intensidad aritmética para estimar cuánto tarda y cuánta memoria pide entrenar un modelo de lenguaje",
+  "modulo": "Stanford University · CS 336: Language Modeling from Scratch · Módulo 2",
+  "programa": "stanford-cs336",
+  "minutos": 42,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Calcular la memoria de un tensor según su forma y su tipo de dato (fp32, fp16, bf16, fp8) y explicar por qué se entrena con precisión mixta",
+    "Escribir operaciones de tensores con einsum, reduce y rearrange y contar sus FLOPs",
+    "Calcular los FLOPs de una multiplicación de matrices y la MFU de una GPU a partir de su pico",
+    "Decidir si una operación está limitada por memoria o por cómputo usando la intensidad aritmética y el gráfico roofline",
+    "Estimar el costo de entrenar con la regla de 6 × datos × parámetros y el presupuesto de memoria con Adam",
+    "Usar acumulación de gradientes y checkpointing de activaciones para entrenar con menos memoria"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla el **módulo 2 de CS 336: Language Modeling from Scratch**, el curso de Stanford University que dictan Percy Liang y Tatsunori Hashimoto. En el calendario oficial es la clase 2 (miércoles 1 de abril), a cargo de Percy Liang, y se titula *PyTorch (einops), resource accounting*. No es una clase de \"magia de machine learning\": es una clase de **contabilidad de recursos**. Antes de entrenar un modelo de lenguaje tenés que saber cuánto cómputo y cuánta memoria va a costar cada operación.\n\n**Tema oficial del módulo**\n\n1. FLOPs, memoria e intensidad aritmética\n\nPara desarrollarlo seguimos el mismo recorrido que el código de la clase publicado por el curso: tensores y tipos de datos (cuánta memoria ocupa cada número), einops (cómo escribir operaciones de tensores sin perderte en los ejes), FLOPs y MFU (cuánto cómputo hace cada operación y qué fracción del pico de la GPU aprovechás), intensidad aritmética y gráfico *roofline* (si una operación está limitada por la memoria o por el cómputo), la regla de **6 × datos × parámetros** para un paso de entrenamiento, la memoria del optimizador y dos trucos para ahorrar memoria: acumulación de gradientes y *checkpointing* de activaciones.\n\nNivel: avanzado. Asume que sabés Python y álgebra lineal (multiplicar matrices). Los ejemplos con PyTorch no se ejecutan acá; todo lo demás corre con NumPy y te mostramos la salida real."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Por qué contar recursos: la pregunta del curso",
+      "md": "La pregunta que organiza todo CS 336 es: **¿cuál es el mejor modelo que podés entrenar con recursos fijos?** Recursos fijos quiere decir una cantidad de GPUs, una cantidad de memoria por GPU y una cantidad de días. Si no sabés estimar cuánto consume cada pieza, no podés optimizar nada: ni el tamaño del modelo, ni el tamaño del lote, ni el tipo de dato.\n\nLa clase arranca con dos preguntas de servilleta que conviene saber resolver en un minuto:\n\n1. ¿Cuánto tardás en entrenar un modelo de **70.000 millones de parámetros** (70B) con **15 billones de tokens** (15T) en **1024 GPUs H100**?\n2. ¿Cuál es el modelo más grande que podés entrenar en **8 H100** usando el optimizador **AdamW**?\n\nPara contestarlas necesitás tres números y dos reglas. Los números: el pico de cómputo de una H100 (unos 989 billones de operaciones por segundo en bf16 sin dispersión, la mitad de los 1979 que figuran con dispersión), su memoria (80 GB) y qué fracción del pico lográs de verdad (la **MFU**, que en la práctica ronda 0,5 en un buen entrenamiento). Las reglas: un paso de entrenamiento cuesta **6 FLOPs por parámetro por token**, y entrenar con AdamW en precisión mixta ocupa **12 bytes por parámetro** sin contar activaciones. Al final de la lección vas a poder justificar cada uno de esos números.\n\nUna aclaración de vocabulario que la propia clase marca como \"terriblemente confusa\": **FLOPs** (con s minúscula) es una *cantidad* de operaciones de punto flotante, como sumas o multiplicaciones. **FLOP/s** (a veces escrito FLOPS) es una *velocidad*: operaciones por segundo, la que figura en la hoja de datos de una GPU. Un entrenamiento \"cuesta\" FLOPs; una GPU \"hace\" FLOP/s. Para dimensionar: según los números que cita la clase, entrenar GPT-3 en 2020 costó 3,14 × 10²³ FLOPs, y se especula que GPT-4 costó unos 2 × 10²⁵."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Las dos preguntas de servilleta, resueltas",
+      "lenguaje": "python",
+      "codigo": "# Cuentas de servilleta: tiempo de entrenamiento y modelo más grande que entra\nPICO_H100 = 1979e12 / 2      # FLOP/s densos en bf16 (la hoja de datos da 1979 con dispersión)\nMFU = 0.5                    # fracción del pico que logramos de verdad\n\n# 1) ¿Cuánto tarda entrenar 70B parámetros con 15T tokens en 1024 H100?\nflops_totales = 6 * 70e9 * 15e12\nflops_por_dia = PICO_H100 * MFU * 1024 * 60 * 60 * 24\nprint(f\"FLOPs totales: {flops_totales:.2e}\")\nprint(f\"FLOPs por día del clúster: {flops_por_dia:.2e}\")\nprint(f\"Días: {flops_totales / flops_por_dia:.0f}\")\n\n# 2) ¿Qué modelo entra en 8 H100 de 80 GB con AdamW?\nbytes_por_parametro = 2 + 2 + (4 + 4)   # pesos bf16, gradientes bf16, dos momentos fp32\nparametros = 8 * 80e9 / bytes_por_parametro\nprint(f\"Bytes por parámetro: {bytes_por_parametro}\")\nprint(f\"Parámetros como máximo (sin activaciones): {parametros / 1e9:.1f} mil millones\")\n\n# 3) Control con GPT-3: 175B parámetros y, como supuesto, 300B tokens\nprint(f\"GPT-3 estimado: {6 * 175e9 * 300e9:.2e} FLOPs\")",
+      "salida": "FLOPs totales: 6.30e+24\nFLOPs por día del clúster: 4.38e+22\nDías: 144\nBytes por parámetro: 12\nParámetros como máximo (sin activaciones): 53.3 mil millones\nGPT-3 estimado: 3.15e+23 FLOPs",
+      "pie": "Solo biblioteca estándar. Mismas cuentas que la función motivating_questions del código de la clase 2. Los 300.000 millones de tokens de GPT-3 son un supuesto para el control (no se verificaron en esta lección); el resultado coincide con los 3,14 × 10²³ FLOPs que cita la clase."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Memoria: todo es un tensor, y cada número pesa según su tipo",
+      "md": "En un entrenamiento, **todo** vive en tensores: los datos, los parámetros, los gradientes, el estado del optimizador y las activaciones (los resultados intermedios de cada capa). Un tensor tiene un **rango**, que es su cantidad de ejes: un vector es rango 1, una matriz rango 2. En un transformer vas a ver tensores de rango 4, por ejemplo `(lote, secuencia, cabezas, dimensión_por_cabeza)`.\n\nLa memoria que ocupa un tensor depende de dos cosas: **cuántos valores tiene** y **cuántos bytes ocupa cada valor**. Una matriz de 4 × 8 en float32 son 32 valores × 4 bytes = 128 bytes. Una sola matriz de la capa *feedforward* de GPT-3 tiene 4 × 12.288 × 12.288 valores: en fp32 son unos 2,3 GB.\n\nLos tipos que importan:\n\n- **fp32** (float32, precisión simple): 4 bytes, 1 bit de signo, 8 de exponente y 23 de mantisa. Es el valor por defecto de PyTorch. En computación científica es el piso; en deep learning podés ser bastante más \"desprolijo\".\n- **fp16** (float16, media precisión): 2 bytes, 5 bits de exponente y 10 de mantisa. Ahorra la mitad de memoria, pero su **rango dinámico** es chico: un número como 10⁻⁸ se vuelve 0 (*underflow*). Si eso le pasa a un gradiente, el entrenamiento se vuelve inestable.\n- **bf16** (*brain floating point*, creado en Google Brain en 2018): 2 bytes, pero con **8 bits de exponente como fp32** y solo 7 de mantisa. Tiene el rango de fp32 con la memoria de fp16; lo que pierde es resolución, y eso importa menos en deep learning.\n- **fp8**: estandarizado en 2022 por las cargas de machine learning. La H100 soporta dos variantes: **E4M3** (rango de −448 a 448) y **E5M2** (de −57.344 a 57.344).\n- **fp4**: en 2025 NVIDIA presentó **NVFP4**, con solo 4 bits por valor (los valores posibles son −6, −4, −3, −2, −1,5, −1, −0,5, 0, 0,5, 1, 1,5, 2, 3, 4 y 6) y un factor de escala aparte por bloque, que le devuelve rango dinámico. Según la clase, Nemotron 3 Super se entrenó en NVFP4.\n\nEl código que sigue emula bf16 con NumPy (que no lo trae) quedándose con los 16 bits altos de un float32, y te muestra las tres cosas que tenés que recordar: la memoria se reduce a la mitad, fp16 se come los números chiquitos y bf16 no, y **bf16 no sirve para acumular pasos chiquitos**: si al peso 1,0 le sumás 0,001 mil veces en bf16, nunca se mueve, porque 1,001 se redondea a 1,0."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: memoria, rango y resolución de fp32, fp16 y bf16",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\ndef a_bf16(x):\n    \"\"\"Emula bfloat16: se queda con los 16 bits altos de un float32 (redondeo al par más cercano).\"\"\"\n    b = np.asarray(x, dtype=np.float32).view(np.uint32).astype(np.uint64)\n    b = (b + 0x7FFF + ((b >> 16) & 1)) & 0xFFFF0000\n    return b.astype(np.uint32).view(np.float32)\n\n# Memoria = cantidad de valores x bytes por valor\nfor tipo in (np.float32, np.float16):\n    x = np.zeros((4, 8), dtype=tipo)\n    print(f\"{np.dtype(tipo).name}: {x.size} valores x {x.itemsize} bytes = {x.nbytes} bytes\")\n\n# Una matriz de la capa feedforward de GPT-3: (4 x 12288) x 12288 valores en fp32\nvalores = 12288 * 4 * 12288\nprint(f\"Matriz FFN de GPT-3 en fp32: {valores * 4 / 2**30:.2f} GiB; en bf16: {valores * 2 / 2**30:.2f} GiB\")\n\n# Rango dinámico: un gradiente chiquito\ng = 1e-8\nprint(\"1e-8 en fp16 ->\", np.float16(g))\nprint(\"1e-8 en bf16 ->\", a_bf16(g))\n# Resolución: bf16 tiene 7 bits de mantisa, fp16 tiene 10\nprint(\"1 + 1/200 en fp16 ->\", np.float16(1 + 1/200))\nprint(\"1 + 1/200 en bf16 ->\", a_bf16(1 + 1/200))\n# Acumular muchos pasos chicos en baja precisión se 'traba'\npeso16, peso32 = a_bf16(1.0), np.float32(1.0)\nfor _ in range(1000):\n    peso16 = a_bf16(peso16 + np.float32(1e-3))\n    peso32 = peso32 + np.float32(1e-3)\nprint(f\"Sumar 1000 veces 0.001 a 1.0 -> bf16: {float(peso16):.4f}  fp32: {float(peso32):.4f}\")",
+      "salida": "float32: 32 valores x 4 bytes = 128 bytes\nfloat16: 32 valores x 2 bytes = 64 bytes\nMatriz FFN de GPT-3 en fp32: 2.25 GiB; en bf16: 1.12 GiB\n1e-8 en fp16 -> 0.0\n1e-8 en bf16 -> 1.0011718e-08\n1 + 1/200 en fp16 -> 1.005\n1 + 1/200 en bf16 -> 1.0078125\nSumar 1000 veces 0.001 a 1.0 -> bf16: 1.0000  fp32: 2.0000",
+      "pie": "NumPy 2.5 en este entorno. bf16 se emula truncando un float32 con redondeo al par más cercano; el resultado coincide con la conversión real de PyTorch para estos valores. Las cifras en GiB usan 2³⁰ bytes, por eso 2,25 GiB son los mismos 2,4 × 10⁹ bytes que la clase redondea como 2,3 GB."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Tipos de dato de punto flotante en entrenamiento",
+      "columnas": [
+        "Tipo",
+        "Bytes por valor",
+        "Exponente / mantisa",
+        "Rango y uso típico"
+      ],
+      "filas": [
+        [
+          "fp32 (float32)",
+          "4",
+          "8 / 23",
+          "Rango amplio y buena resolución. Estado del optimizador y copia maestra de pesos"
+        ],
+        [
+          "fp16 (float16)",
+          "2",
+          "5 / 10",
+          "Rango chico: 1e-8 se vuelve 0. Necesita escalado de la pérdida para entrenar"
+        ],
+        [
+          "bf16 (bfloat16)",
+          "2",
+          "8 / 7",
+          "Mismo rango que fp32, menos resolución. Pesos, activaciones y gradientes en precisión mixta"
+        ],
+        [
+          "fp8 E4M3",
+          "1",
+          "4 / 3",
+          "Rango de −448 a 448. Multiplicaciones de matrices en H100 con bibliotecas especiales"
+        ],
+        [
+          "fp8 E5M2",
+          "1",
+          "5 / 2",
+          "Rango de −57.344 a 57.344. Más rango, menos precisión"
+        ],
+        [
+          "NVFP4",
+          "0,5 (más escala por bloque)",
+          "15 valores posibles",
+          "De −6 a 6 con escala por bloque. Entrenamiento e inferencia de muy baja precisión"
+        ]
+      ],
+      "pie": "Bytes, rangos de fp8 y valores de NVFP4 según el código de la clase 2 de CS 336. Los bits de exponente y mantisa son los de los formatos estándar."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Precisión mixta y tensores en la GPU",
+      "md": "Entonces, ¿con qué tipo entrenás? La clase lo resume así: entrenar todo en fp32 funciona pero gasta mucha memoria; entrenar todo en fp16, o incluso en bf16, es riesgoso y puede volverse inestable. La solución es el **entrenamiento con precisión mixta**, propuesto en el paper *Mixed Precision Training* (Micikevicius y otros, ICLR 2018): mantener una **copia maestra de los pesos en fp32** donde se acumulan las actualizaciones, hacer las cuentas pesadas en media precisión y, si usás fp16, **escalar la pérdida** para que los gradientes chicos no se pierdan. Los autores reportan que así la memoria baja casi a la mitad.\n\nLa receta práctica de la clase: **bf16 para parámetros, activaciones y gradientes; fp32 para el estado del optimizador**. El estado del optimizador es un promedio que se acumula durante miles de pasos; ya viste en el juguete que en bf16 los incrementos chicos desaparecen. PyTorch trae una biblioteca de precisión mixta automática (AMP): dentro de un bloque `torch.autocast`, convierte a bf16 lo que es seguro (multiplicaciones de matrices) y deja en fp32 lo delicado (exponenciales, como la de un softmax).\n\nOtro detalle de memoria: por defecto, un tensor de PyTorch vive en la **memoria de la CPU**. Para aprovechar el paralelismo de la GPU tenés que moverlo a la memoria de la GPU con `x.to(\"cuda\")`, o crearlo directamente ahí. Mover datos entre CPU y GPU es lento comparado con calcular, así que conviene crear los tensores donde se van a usar. Y en la GPU hay otra jerarquía (la memoria grande HBM y las memorias chicas y rápidas del chip) que va a aparecer enseguida con la intensidad aritmética."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Lo mismo en PyTorch: tipos, GPU y autocast",
+      "lenguaje": "python",
+      "codigo": "# pip install torch   (no se ejecutó acá: este entorno no tiene PyTorch ni GPU)\nimport torch\n\nx = torch.zeros(4, 8)                      # float32 por defecto, en CPU\nassert x.dtype == torch.float32 and x.element_size() == 4\nprint(x.numel() * x.element_size())        # 128 bytes\n\nprint(torch.tensor([1e-8], dtype=torch.float16))   # underflow: 0\nprint(torch.tensor([1e-8], dtype=torch.bfloat16))  # sobrevive\n\ndispositivo = \"cuda\" if torch.cuda.is_available() else \"cpu\"\nx = x.to(dispositivo)                      # mover a la GPU\nwith torch.device(dispositivo):            # o crearlo ahí directamente\n    y = torch.zeros(32, 32)\n\n# Precisión mixta automática: matmuls en bf16, operaciones delicadas en fp32\nmodelo = torch.nn.Linear(1024, 1024, bias=False).to(dispositivo)\nwith torch.autocast(device_type=dispositivo, dtype=torch.bfloat16):\n    salida = modelo(torch.randn(8, 1024, device=dispositivo))\nprint(salida.dtype)                        # torch.bfloat16 dentro del bloque",
+      "pie": "Basado en tensors_memory y tensors_on_gpus del código de la clase 2. Requiere instalar PyTorch; no se ejecutó en este entorno. El juguete de NumPy de arriba muestra la misma idea con salida real."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "einops: operaciones de tensores con ejes que tienen nombre",
+      "md": "Antes de contar FLOPs, la clase presenta una herramienta para no equivocarte con los ejes. En PyTorch tradicional escribís `z = x @ y.transpose(-2, -1)` y tenés que acordarte de qué era el eje −2 y cuál el −1. Con un tensor de rango 4 eso es una fuente constante de errores silenciosos: el código corre, las formas cierran por casualidad y el resultado está mal.\n\n**einops** es una biblioteca para manipular tensores donde **los ejes tienen nombre**. Está inspirada en la notación de suma de Einstein (1916). Tiene cuatro operaciones que vas a usar todo el tiempo:\n\n- **einsum**: multiplicación de matrices generalizada \"con buena contabilidad\". Escribís `einsum(x, y, \"batch seq1 hidden, batch seq2 hidden -> batch seq1 seq2\")`. Regla de oro: **los ejes que no aparecen a la derecha de la flecha se suman**. Acá `hidden` desaparece, así que se suma: es un producto punto entre cada par de posiciones. Con `...` representás cualquier cantidad de ejes de lote.\n- **reduce**: reduce un tensor con una operación (sum, mean, max, min). `reduce(x, \"... hidden -> ...\", \"sum\")` equivale a `x.sum(dim=-1)` pero dice qué eje sumás.\n- **rearrange**: reordena, parte o junta ejes sin cambiar la cantidad de elementos. Los paréntesis indican ejes compuestos: `rearrange(x, \"... (heads hidden1) -> ... heads hidden1\", heads=2)` parte un eje de largo 8 en 2 cabezas de 4. El orden dentro del paréntesis importa: el eje de la izquierda es el \"más significativo\".\n- **repeat**: agrega ejes nuevos o repite los que hay.\n\nEl caso típico en un transformer: las proyecciones de atención devuelven un eje `total_hidden` que en realidad es `cabezas × dim_por_cabeza`. Con rearrange lo partís, operás por cabeza con einsum y volvés a juntar. Y einops te ayuda con los FLOPs: **una contracción einsum cuesta 2 × el producto de los tamaños de todas las letras que aparecen**, una multiplicación y una suma por cada combinación."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: einsum con NumPy y conteo de FLOPs",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\nrng = np.random.default_rng(0)\nlote, sec, oculto = 2, 3, 4\nx = rng.standard_normal((lote, sec, oculto))\ny = rng.standard_normal((lote, sec, oculto))\n\n# Forma tradicional: ¿qué eran -2 y -1?\nz_viejo = x @ y.transpose(0, 2, 1)\n# Con nombres (letras) para cada eje: lo que no aparece a la derecha se suma\nz_nuevo = np.einsum(\"bih,bjh->bij\", x, y)\nprint(\"forma:\", z_nuevo.shape, \"iguales:\", np.allclose(z_viejo, z_nuevo))\n\n# Partir un eje 'total' en (cabezas, dim_cabeza), operar y volver a juntar\ncabezas, dim = 2, 4\nh = rng.standard_normal((sec, cabezas * dim))        # sec x total_hidden\nw = rng.standard_normal((dim, dim))                   # hidden1 x hidden2\nh4 = h.reshape(sec, cabezas, dim)                     # rearrange \"... (heads hidden1) -> ... heads hidden1\"\nout = np.einsum(\"shd,de->she\", h4, w).reshape(sec, cabezas * dim)\nprint(\"forma de salida:\", out.shape)\n\n# FLOPs de un einsum: 2 x (producto de los tamaños de TODAS las letras)\nprint(\"FLOPs de bih,bjh->bij:\", 2 * lote * sec * sec * oculto)",
+      "salida": "forma: (2, 3, 3) iguales: True\nforma de salida: (3, 8)\nFLOPs de bih,bjh->bij: 144",
+      "pie": "NumPy trae np.einsum con letras en lugar de nombres; la idea es la misma. En einops escribirías einsum(x, y, \"batch seq1 hidden, batch seq2 hidden -> batch seq1 seq2\") y rearrange(h, \"s (heads d) -> s heads d\", heads=2), como en el código de la clase. einops no está instalado acá (pip install einops)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "FLOPs de una multiplicación de matrices y MFU",
+      "md": "**FLOPs de un matmul.** Si `x` es de B × D y `w` es de D × K, el resultado `y = x @ w` tiene B × K elementos, y cada uno es un producto punto de largo D: D multiplicaciones y D − 1 sumas, que redondeamos a D. Total: **2 × B × D × K FLOPs**, una multiplicación y una suma por cada trío (i, j, k). Esta fórmula es la base de todo lo demás, porque en un transformer las multiplicaciones de matrices son casi todos los FLOPs.\n\n**FLOP/s reales.** Podés cronometrar la operación y dividir: FLOPs / segundos. Eso es lo que lográs de verdad. Del otro lado está lo prometido: la hoja de datos de la GPU. Ojo con dos trampas. Primero, **el pico depende del tipo de dato**: una H100 da mucho más en bf16 que en fp32. Segundo, el número grande de la hoja de datos (1979 teraFLOP/s) es **con dispersión** (*sparsity*), un modo especial que casi nunca aplica a entrenar; el pico denso es la mitad, unos 989,5 teraFLOP/s.\n\n**MFU** (*Model FLOPs Utilization*, utilización de FLOPs del modelo) es el cociente: **FLOP/s reales / FLOP/s prometidos**, ignorando comunicación y otros gastos. La clase da una referencia práctica: **una MFU de 0,5 o más ya es bastante buena**. ¿Por qué no se acerca a 1? Porque calcular no es lo único que hace la GPU: también tiene que **traer los datos de la memoria**. Eso nos lleva al centro del tema."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Intensidad aritmética: ¿te frena la memoria o el cómputo?",
+      "md": "Para calcular algo, el acelerador hace tres cosas: (1) trae las entradas desde la memoria, (2) calcula, (3) devuelve las salidas a la memoria. El tiempo depende de dos velocidades: la del cómputo (FLOP/s) y el **ancho de banda de memoria** (bytes/s). En una H100, según el código de la clase, son 989,5 × 10¹² FLOP/s y 3,35 × 10¹² bytes/s.\n\nSi suponés que mover y calcular se solapan perfectamente, el tiempo total es el **máximo** de los dos tiempos. Si el tiempo de mover datos es mayor, la operación está **limitada por la memoria** (*memory-bound*); si el de calcular es mayor, está **limitada por el cómputo** (*compute-bound*).\n\nHay una forma más elegante de verlo con dos cocientes:\n\n- **Intensidad del acelerador**: cuánto trabajo puede hacer la GPU por cada byte que trae. H100: 989,5 / 3,35 ≈ **295 FLOPs por byte**.\n- **Intensidad aritmética** de una operación: cuánto trabajo hace de verdad por cada byte que mueve. FLOPs / bytes.\n\nSi la intensidad aritmética es **menor** que la del acelerador, estás limitado por la memoria: la GPU espera datos con los brazos cruzados. Si es **mayor**, estás limitado por el cómputo y podés saturar la GPU. Y de acá sale una cota de la MFU: **MFU ≤ mín(1, intensidad aritmética / intensidad del acelerador)**.\n\nRecorramos los ejemplos de la clase, todos en bf16 (2 bytes por valor):\n\n- **ReLU** sobre n valores: lee n y escribe n (4n bytes), hace n comparaciones. Intensidad 1/4. Ultra limitada por memoria.\n- **GeLU**: mismos bytes, pero unos 20 FLOPs por valor (la tangente hiperbólica se aproxima con polinomios). Intensidad 5. **Sigue** limitada por memoria. Conclusión sorprendente: aislada, ReLU no es más rápida que GeLU, porque las dos tardan lo que tarda mover los datos.\n- **Producto punto** de dos vectores: intensidad 1/2. Memoria.\n- **Matriz por vector** de 1024: intensidad cerca de 1. Memoria. Esto es lo que pasa en la **inferencia**, generando token por token, y por eso la inferencia está limitada por la memoria.\n- **Matriz por matriz** de 1024 × 1024: lee y escribe 3 × 2n² bytes pero hace unos 2n³ FLOPs. Intensidad ≈ n/3 ≈ 341. **Por fin, limitada por el cómputo.** Mientras las matrices sean grandes, saturás la GPU. Entrenar transformers es, sobre todo, multiplicar matrices grandes.\n\nLa regla que se lleva la clase: **las multiplicaciones de matrices están limitadas por el cómputo; las operaciones elemento a elemento, por la memoria.** Por eso más adelante el curso fusiona operaciones (*kernels* y Triton, clase 6): para no ir y volver de la memoria en cada paso."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: intensidad aritmética con los números de una H100",
+      "lenguaje": "python",
+      "codigo": "# Intensidad aritmética = FLOPs / bytes movidos, comparada con la de una H100\nPICO = 1979e12 / 2          # FLOP/s densos bf16\nBW = 3.35e12                # bytes/s de memoria HBM\nACEL = PICO / BW\nprint(f\"Intensidad del acelerador H100: {ACEL:.0f} FLOPs por byte\\n\")\n\nn = 1024\ncasos = {\n    # nombre: (flops, bytes) con bf16 = 2 bytes por valor\n    \"ReLU (n=1M)\":          (n * n,           2 * n * n + 2 * n * n),\n    \"GeLU (n=1M)\":          (20 * n * n,      2 * n * n + 2 * n * n),\n    \"Producto punto (1M)\":  (2 * n * n - 1,   2 * n * n + 2 * n * n + 2),\n    \"Matriz x vector 1024\": (n * (2 * n - 1), 2 * n + 2 * n * n + 2 * n),\n    \"Matriz x matriz 1024\": (n * n * (2 * n - 1), 3 * 2 * n * n),\n}\nfor nombre, (f, b) in casos.items():\n    i = f / b\n    t_mem, t_calc = b / BW, f / PICO\n    cuello = \"memoria\" if i < ACEL else \"cómputo\"\n    mfu = min(1, i / ACEL)\n    print(f\"{nombre:22s} intensidad={i:8.2f}  limita: {cuello:8s}  MFU máx={mfu:6.1%}\\n{'':22s} \"\n          f\"t_mem={t_mem*1e9:6.0f} ns  t_calc={t_calc*1e9:6.1f} ns\")",
+      "salida": "Intensidad del acelerador H100: 295 FLOPs por byte\n\nReLU (n=1M)            intensidad=    0.25  limita: memoria   MFU máx=  0.1%\n                       t_mem=  1252 ns  t_calc=   1.1 ns\nGeLU (n=1M)            intensidad=    5.00  limita: memoria   MFU máx=  1.7%\n                       t_mem=  1252 ns  t_calc=  21.2 ns\nProducto punto (1M)    intensidad=    0.50  limita: memoria   MFU máx=  0.2%\n                       t_mem=  1252 ns  t_calc=   2.1 ns\nMatriz x vector 1024   intensidad=    1.00  limita: memoria   MFU máx=  0.3%\n                       t_mem=   627 ns  t_calc=   2.1 ns\nMatriz x matriz 1024   intensidad=  341.17  limita: cómputo   MFU máx=100.0%\n                       t_mem=  1878 ns  t_calc=2169.2 ns",
+      "pie": "Solo biblioteca estándar. FLOPs y bytes de cada caso tal como los cuenta el código de la clase 2 (funciones arithmetic_intensity_*). t_mem y t_calc son tiempos teóricos con el pico denso y el ancho de banda de la H100, no mediciones."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Cómo diagnosticar una operación",
+      "mermaid": "flowchart TD\n  A[\"Operación: contá FLOPs y bytes leídos y escritos\"] --> B[\"Intensidad aritmética = FLOPs / bytes\"]\n  B --> C{\"¿Supera la intensidad del acelerador? (H100: 295)\"}\n  C -- sí --> D[\"Limitada por cómputo: la MFU puede acercarse a 1\"]\n  C -- no --> E[\"Limitada por memoria: MFU máxima = intensidad / 295\"]\n  E --> F[\"Subí la intensidad: lotes más grandes, fusionar operaciones, menos bytes por valor\"]\n  D --> G[\"Optimizá el cálculo: tipo de dato con más FLOP/s, mejores kernels\"]",
+      "pie": "Resumen propio de la sección de intensidad aritmética y roofline de la clase 2."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Gráfico roofline de una H100 en bf16",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "0,25",
+            "1",
+            "5",
+            "30",
+            "100",
+            "295",
+            "341",
+            "1000"
+          ],
+          "datasets": [
+            {
+              "label": "FLOP/s alcanzables (teraFLOP/s)",
+              "data": [
+                0.84,
+                3.35,
+                16.75,
+                100.5,
+                335.0,
+                988.25,
+                989.5,
+                989.5
+              ]
+            },
+            {
+              "label": "Pico denso bf16 (teraFLOP/s)",
+              "data": [
+                989.5,
+                989.5,
+                989.5,
+                989.5,
+                989.5,
+                989.5,
+                989.5,
+                989.5
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Intensidad aritmética (FLOPs por byte)"
+              }
+            },
+            "y": {
+              "title": {
+                "display": true,
+                "text": "teraFLOP/s"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Valores calculados: FLOP/s alcanzables = mín(989,5, intensidad × 3,35) teraFLOP/s, con el pico denso y el ancho de banda de la H100 que usa la clase. 0,25 es ReLU, 1 matriz por vector, 5 GeLU, 341 matmul de 1024. El codo en 295 es la intensidad del acelerador. Eje x no lineal."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: matmul de 1024 y el entrenamiento de 70B",
+      "md": "Dos cuentas para hacer sin computadora. La primera confirma la última fila del juguete; la segunda, la primera pregunta de servilleta. La fórmula de tiempo es $t = \\frac{6 N D}{\\text{GPUs} \\cdot \\text{pico} \\cdot \\text{MFU}}$, con N parámetros y D tokens: el cómputo total dividido por el cómputo que el clúster entrega por segundo.",
+      "pasos": [
+        "Matmul de dos matrices de 1024 × 1024 en bf16. Bytes: leer x (2 × 1024² ≈ 2,1 millones), leer w (otros 2,1 millones), escribir y (otros 2,1 millones): 6 × 1024² ≈ 6,29 millones de bytes.",
+        "FLOPs: 1024² productos punto de largo 1024, cada uno con 2 × 1024 − 1 = 2047 operaciones: 1024² × 2047 ≈ 2.146 millones de FLOPs.",
+        "Intensidad: 2.146 / 6,29 ≈ 341 FLOPs por byte. Atajo: 2n³ / 6n² = n/3 = 341.",
+        "Comparación: 341 > 295, así que está limitada por el cómputo. Si la matriz fuera de 512, n/3 ≈ 171 < 295: con matrices más chicas pasás a estar limitado por la memoria.",
+        "Ahora el entrenamiento: 6 × 70 × 10⁹ × 15 × 10¹² = 6,3 × 10²⁴ FLOPs.",
+        "Cómputo útil del clúster por día: 989,5 × 10¹² × 0,5 × 1024 × 86.400 ≈ 4,38 × 10²² FLOPs.",
+        "Días: 6,3 × 10²⁴ / 4,38 × 10²² ≈ 144 días, casi cinco meses. Con MFU 0,4 serían 180; cada punto de MFU vale semanas de clúster."
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "De adelante para atrás: por qué entrenar cuesta 6 × datos × parámetros",
+      "md": "Hasta acá contamos la **pasada hacia adelante**. Entrenar requiere además la **pasada hacia atrás**, que calcula gradientes. La clase lo cuenta con una red de dos capas lineales, `h1 = x @ w1` y `h2 = h1 @ w2`, con B puntos de datos y matrices de D × D.\n\nMirá la segunda capa. Hacia adelante cuesta 2 × B × D × D FLOPs. Hacia atrás tenés que calcular **dos** gradientes: el de los pesos (`dL/dw2 = h1ᵀ · dL/dh2`) y el de la entrada (`dL/dh1 = dL/dh2 · w2ᵀ`), para seguir propagando hacia la capa anterior. Cada uno es otro matmul del mismo tamaño, así que la pasada hacia atrás cuesta **el doble** que la de adelante.\n\nSumando sobre todas las capas, con P parámetros y B datos:\n\n- Adelante: **2 × B × P** FLOPs.\n- Atrás: **4 × B × P** FLOPs.\n- Total: **6 × B × P** FLOPs por paso de entrenamiento.\n\nLa regla es exacta para redes de capas lineales (MLP) y, según la clase, una buena aproximación para transformers cuando el contexto es corto; con contextos largos, la atención agrega términos que crecen con el largo de la secuencia. Para contar un transformer completo hay más detalle, y el Trabajo práctico 1 del curso te pide hacerlo.\n\nEl juguete de abajo hace la pasada hacia atrás a mano con NumPy, cuenta cada matmul y confirma el 2, el 4 y el 6. Al final mide cuántos FLOP/s logra la CPU de este entorno en un matmul de 1024: esa es la parte \"real\" del cociente de la MFU."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: contar FLOPs de adelante y de atrás",
+      "lenguaje": "python",
+      "codigo": "import time\nimport numpy as np\n\nrng = np.random.default_rng(0)\nB, D = 1024, 256                      # puntos de datos y dimensión\nx = rng.standard_normal((B, D)).astype(np.float32)\nw1 = rng.standard_normal((D, D)).astype(np.float32) * 0.05\nw2 = rng.standard_normal((D, D)).astype(np.float32) * 0.05\nflops = {\"adelante\": 0, \"atras\": 0}\n\ndef matmul(a, b, fase):\n    flops[fase] += 2 * a.shape[0] * a.shape[1] * b.shape[1]\n    return a @ b\n\n# Pasada hacia adelante: dos capas lineales\nh1 = matmul(x, w1, \"adelante\")\nh2 = matmul(h1, w2, \"adelante\")\nloss = h2.mean() ** 2\n# Pasada hacia atrás (a mano): para cada capa, gradiente de pesos y de la entrada\ng_h2 = np.full_like(h2, 2 * h2.mean() / h2.size)\ng_w2 = matmul(h1.T, g_h2, \"atras\")      # dL/dw2\ng_h1 = matmul(g_h2, w2.T, \"atras\")      # dL/dh1\ng_w1 = matmul(x.T, g_h1, \"atras\")       # dL/dw1\ng_x = matmul(g_h1, w1.T, \"atras\")       # dL/dx (en la primera capa se puede saltear)\n\nP = w1.size + w2.size\nprint(f\"parámetros P = {P:,}   datos B = {B}\")\nprint(f\"adelante: {flops['adelante']:,} = {flops['adelante'] / (B * P):.0f} x B x P\")\nprint(f\"atrás:    {flops['atras']:,} = {flops['atras'] / (B * P):.0f} x B x P\")\nprint(f\"total:    {sum(flops.values()) / (B * P):.0f} x B x P\")\n\n# FLOP/s reales de esta máquina para una multiplicación grande\nn = 1024\na = rng.standard_normal((n, n)).astype(np.float32)\nb = rng.standard_normal((n, n)).astype(np.float32)\na @ b                                   # calentamiento\nreps = 10\nt0 = time.perf_counter()\nfor _ in range(reps):\n    a @ b\nt = (time.perf_counter() - t0) / reps\nprint(f\"matmul {n}x{n} fp32 en CPU: {t * 1e3:.1f} ms -> {2 * n**3 / t / 1e9:.1f} GFLOP/s\")",
+      "salida": "parámetros P = 131,072   datos B = 1024\nadelante: 268,435,456 = 2 x B x P\natrás:    536,870,912 = 4 x B x P\ntotal:    6 x B x P\nmatmul 1024x1024 fp32 en CPU: 3.8 ms -> 569.4 GFLOP/s",
+      "pie": "Solo NumPy. La última línea es una medición en la CPU del entorno donde se generó esta lección y va a cambiar en tu máquina. El gradiente de la entrada de la primera capa no hace falta en la práctica; acá se calcula para mostrar el conteo completo de 4 × B × P."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Memoria del entrenamiento: pesos, gradientes, optimizador y activaciones",
+      "md": "Ahora la otra mitad de la contabilidad. Durante un paso de entrenamiento conviven cuatro cosas en la memoria:\n\n1. **Parámetros** en bf16: 2 bytes por parámetro.\n2. **Gradientes** en bf16: 2 bytes por parámetro.\n3. **Estado del optimizador** en fp32, por estabilidad, porque acumula promedios durante muchos pasos. Depende del optimizador. La clase repasa la familia: *momentum* es SGD más un promedio exponencial del gradiente; **AdaGrad** es SGD dividido por el promedio de los gradientes al cuadrado (4 bytes por parámetro para ese segundo momento); RMSProp es AdaGrad con promedio exponencial; **Adam** es RMSProp más momentum, y guarda primer y segundo momento: **8 bytes por parámetro**. AdamW es Adam con *weight decay* separado, y guarda lo mismo.\n4. **Activaciones**: lo que cada capa calculó hacia adelante y la pasada hacia atrás necesita. En bf16, para una red de L capas de ancho D con lote B, son 2 × B × D × L bytes. **No dependen de los parámetros sino del lote y del largo de secuencia.**\n\nCon Adam: 2 + 2 + 8 = **12 bytes por parámetro** más activaciones. De ahí sale la segunda pregunta de servilleta: 8 GPUs × 80 GB / 12 ≈ **53.000 millones de parámetros** como máximo, y es una cota superior porque ignora las activaciones. (Muchas implementaciones guardan además una copia maestra fp32 de los pesos, 4 bytes más; con eso serían 16 bytes por parámetro y el tope bajaría a unos 40.000 millones.)\n\n**Acumulación de gradientes.** Los lotes grandes estabilizan el entrenamiento, pero la memoria de activaciones crece con el lote y te podés quedar sin memoria. La salida: partís el lote en **micro-lotes**, calculás el gradiente de cada uno, los vas **acumulando sin ponerlos a cero**, y recién después de lote/micro-lote pasadas actualizás los parámetros y ponés los gradientes a cero. Mismo resultado matemático, menos activaciones vivas a la vez; pagás con más pasadas en serie.\n\n**Checkpointing de activaciones** (también *gradient checkpointing* o rematerialización). Para entrenar tenés que guardar las activaciones de todas las capas; para inferencia, solo la de la capa actual. La idea: en la pasada hacia adelante guardás solo algunas (los *checkpoints*) y en la de atrás **recalculás** las que faltan desde el último checkpoint. Es cambiar memoria por cómputo. Si guardás todas, memoria O(L) sin recálculo; si no guardás ninguna, memoria O(1) pero recálculo O(L²); si guardás **cada √L capas**, memoria O(√L) y recálculo O(L), que en la práctica es más o menos una pasada hacia adelante extra."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: presupuesto de memoria, micro-lotes y checkpointing",
+      "lenguaje": "python",
+      "codigo": "import math\n# Memoria de entrenamiento por componente (red de L capas lineales de D x D, sin sesgos)\ndef memoria(P, B, D, L, bytes_opt=8):\n    return {\n        \"pesos (bf16)\": 2 * P,\n        \"gradientes (bf16)\": 2 * P,\n        \"estado del optimizador (fp32)\": bytes_opt * P,\n        \"activaciones (bf16)\": 2 * B * D * L,\n    }\n\nD, L = 1024, 16\nP = D * D * L\nfor B in (64, 4096):\n    m = memoria(P, B, D, L)\n    tot = sum(m.values())\n    print(f\"B={B}: \" + \", \".join(f\"{k} {v / 2**20:.0f} MiB\" for k, v in m.items()) + f\" | total {tot / 2**20:.0f} MiB\")\n\n# Acumulación de gradientes: mismo lote efectivo, menos activaciones a la vez\nB, micro = 4096, 256\nprint(f\"\\nLote 4096 en micro-lotes de {micro}: {B // micro} pasadas por paso; \"\n      f\"activaciones {2 * micro * D * L / 2**20:.0f} MiB en vez de {2 * B * D * L / 2**20:.0f} MiB\")\n\n# Checkpointing de activaciones: guardar cada k capas\nL = 64\nfor nombre, guardadas, recomputo in [\n    (\"guardar todo\", L, 0),\n    (\"guardar cada sqrt(L)\", 2 * int(math.sqrt(L)), L),   # sqrt(L) checkpoints + un tramo vivo\n    (\"no guardar nada\", 1, L * (L - 1) // 2),\n]:\n    print(f\"L={L} {nombre:22s} capas de activaciones en memoria ~{guardadas:3d}  capas recalculadas ~{recomputo}\")",
+      "salida": "B=64: pesos (bf16) 32 MiB, gradientes (bf16) 32 MiB, estado del optimizador (fp32) 128 MiB, activaciones (bf16) 2 MiB | total 194 MiB\nB=4096: pesos (bf16) 32 MiB, gradientes (bf16) 32 MiB, estado del optimizador (fp32) 128 MiB, activaciones (bf16) 128 MiB | total 320 MiB\n\nLote 4096 en micro-lotes de 256: 16 pasadas por paso; activaciones 8 MiB en vez de 128 MiB\nL=64 guardar todo           capas de activaciones en memoria ~ 64  capas recalculadas ~0\nL=64 guardar cada sqrt(L)   capas de activaciones en memoria ~ 16  capas recalculadas ~64\nL=64 no guardar nada        capas de activaciones en memoria ~  1  capas recalculadas ~2016",
+      "pie": "Solo biblioteca estándar. Mismo modelo de memoria que la función optimizer de la clase 2 (bf16 para pesos, gradientes y activaciones; fp32 para el estado de Adam). Las cifras de checkpointing son aproximadas: muestran el orden de magnitud O(L), O(√L) y O(L²)."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Los dos trucos en PyTorch",
+      "lenguaje": "python",
+      "codigo": "# pip install torch   (no se ejecutó acá)\nimport torch\nfrom torch.utils.checkpoint import checkpoint\n\n# --- Acumulación de gradientes: lote efectivo 4096 con micro-lotes de 256 ---\npasos_acum = 4096 // 256\noptimizador.zero_grad()\nfor i, (x, y) in enumerate(cargador_micro_lotes):\n    perdida = criterio(modelo(x), y) / pasos_acum   # promediar sobre el lote grande\n    perdida.backward()                              # suma al .grad existente\n    if (i + 1) % pasos_acum == 0:\n        optimizador.step()\n        optimizador.zero_grad()\n\n# --- Checkpointing de activaciones: recalcular cada capa en la pasada hacia atrás ---\nclass RedConCheckpoints(torch.nn.Module):\n    def __init__(self, capas):\n        super().__init__()\n        self.capas = torch.nn.ModuleList(capas)\n    def forward(self, x):\n        for capa in self.capas:\n            x = checkpoint(capa, x, use_reentrant=False)\n        return x",
+      "pie": "El patrón de checkpointing (torch.utils.checkpoint.checkpoint aplicado capa por capa) sigue a DeepNetworkCheckpointed del código de la clase 2. modelo, criterio, optimizador y cargador_micro_lotes son nombres de ejemplo. Requiere PyTorch; no se ejecutó en este entorno."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes, límites y un caso real",
+      "md": "**Errores comunes al hacer la contabilidad:**\n\n- **Confundir FLOPs con FLOP/s.** Uno es una cantidad, el otro una velocidad. Si dividís mal, te equivocás por un factor de 86.400 (segundos en un día) o peor.\n- **Usar el pico con dispersión.** Si tomás 1979 teraFLOP/s en vez de 989,5, tu estimación de tiempo sale a la mitad y tu MFU calculada, al doble.\n- **Usar el pico del tipo de dato equivocado.** La H100 promete mucho menos en fp32 que en bf16; la MFU siempre se calcula contra el pico del tipo que realmente usás.\n- **Olvidarte del estado del optimizador.** Con Adam, los momentos ocupan el doble que pesos y gradientes juntos. Un modelo \"de 7B en bf16\" pesa 14 GB para inferencia, pero necesita al menos 84 GB para entrenar con Adam, sin activaciones.\n- **Olvidarte de las activaciones.** Escalan con el lote y con el largo de secuencia, no con los parámetros. Por eso el mismo modelo entra con lote 8 y explota con lote 64.\n- **Mezclar GB y GiB.** 80 GB de una H100 son 80 × 10⁹ bytes, unos 74,5 GiB.\n- **Pensar que una activación \"más barata\" acelera.** ReLU contra GeLU: las dos están limitadas por memoria y tardan lo mismo aisladas.\n\n**Límites del modelo de servilleta.** La regla 6 × B × P ignora la atención en contextos largos; la MFU supone que mover y calcular se solapan perfectamente; y en entrenamientos distribuidos aparece un tercer recurso, la **comunicación entre GPUs**, que el curso ve en las clases de paralelismo. Son estimaciones de orden de magnitud: sirven para decidir, no para facturar.\n\n**Caso real.** La propia clase 2 abre con una noticia: el proyecto Marin terminó una corrida de 10²³ FLOPs y su resultado coincidió con lo que habían pronosticado. Es exactamente el uso de esta contabilidad: antes de gastar el clúster, estimás FLOPs, tiempo y memoria, y después comparás. Para dimensionar, 10²³ FLOPs es el orden de magnitud de GPT-3 (3,14 × 10²³ según la clase). Y a escala de Argentina: si tu equipo tiene 8 H100 durante dos semanas, la clase calcula 8 × 2 semanas × 989,5 teraFLOP/s ≈ 9,6 × 10²¹ FLOPs al pico; con MFU 0,5, unos 4,8 × 10²¹. Con la regla 6ND, eso alcanza, por ejemplo, para un modelo de 1.000 millones de parámetros con unos 800.000 millones de tokens. Esa cuenta, hecha antes de alquilar las GPUs, es la diferencia entre un proyecto que termina y uno que se queda a mitad de camino."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: presupuesto de un modelo de 1.300 millones de parámetros",
+      "md": "Una empresa de logística de Rosario quiere entrenar desde cero un modelo de lenguaje chico, de **1.300 millones de parámetros** (1,3B), con **26.000 millones de tokens** de texto propio (remitos, reclamos, manuales). Tiene acceso a **4 GPUs H100 de 80 GB** y entrena con AdamW en precisión mixta (bf16 + estado fp32). Hacé la contabilidad antes de alquilar nada.",
+      "pasos": [
+        "Calculá los FLOPs totales del entrenamiento con la regla 6 × N × D.",
+        "Calculá cuántos días tarda con las 4 GPUs, con pico denso de 989,5 teraFLOP/s y MFU 0,4.",
+        "Calculá la memoria de pesos, gradientes y estado del optimizador con 12 bytes por parámetro. ¿Entra en una sola GPU?",
+        "Las activaciones medidas son 1,5 GB por secuencia de 2048 tokens. ¿Cuántas secuencias entran por GPU en lo que queda de los 80 GB, dejando 10 GB de margen?",
+        "Si querés un lote efectivo de 256 secuencias repartido entre las 4 GPUs, ¿cuántos pasos de acumulación de gradientes necesitás por GPU?",
+        "Calculá la intensidad aritmética de una matriz por vector de 2048 × 2048 en bf16 y decí si la inferencia de este modelo token por token va a estar limitada por memoria o por cómputo."
+      ],
+      "listo": "Está bien si: los FLOPs dan alrededor de 2 × 10²⁰; el tiempo da entre 1 y 2 días; la memoria fija da 15,6 GB y entra en una GPU; las secuencias por GPU dan 36; la acumulación da 2 pasos; y la intensidad de la matriz por vector da cerca de 1, muy por debajo de 295, o sea limitada por memoria.",
+      "solucion": "1. FLOPs = 6 × 1,3 × 10⁹ × 26 × 10⁹ = **2,03 × 10²⁰**.\n2. Cómputo útil por segundo: 4 × 989,5 × 10¹² × 0,4 = 1,58 × 10¹⁵ FLOP/s. Tiempo: 2,03 × 10²⁰ / 1,58 × 10¹⁵ ≈ 128.000 s ≈ **35,6 horas, unos 1,5 días**.\n3. 12 × 1,3 × 10⁹ = **15,6 GB**. Entra holgado en una GPU de 80 GB (sin paralelismo de modelo; cada GPU tiene su copia y se reparten los datos).\n4. Quedan 80 − 15,6 − 10 = 54,4 GB; 54,4 / 1,5 = 36,3, o sea **36 secuencias** por GPU.\n5. Lote por GPU: 256 / 4 = 64 secuencias. Con micro-lotes de hasta 36, necesitás **2 pasos de acumulación** (por ejemplo, 2 micro-lotes de 32).\n6. Bytes: 2 × 2048 (vector) + 2 × 2048² (matriz) + 2 × 2048 (salida) ≈ 8,4 millones. FLOPs: 2048 × (2 × 2048 − 1) ≈ 8,4 millones. Intensidad ≈ **1**, muy por debajo de 295: la generación token por token está **limitada por memoria**, como dice la clase. Para mejorarla, se agrupan muchas consultas en un lote."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Entrenar un modelo es un problema de **presupuesto**. El cómputo se cuenta en FLOPs: **2 × B × D × K** por matmul y **6 × datos × parámetros** por paso de entrenamiento. La memoria se cuenta en bytes: **12 bytes por parámetro** con Adam en precisión mixta, más activaciones que crecen con el lote. Y entre los dos está la **intensidad aritmética**: si una operación hace menos de unos 295 FLOPs por byte en una H100, la GPU espera a la memoria. Las multiplicaciones de matrices grandes saturan el cómputo; las operaciones elemento a elemento y la inferencia token por token, la memoria. Antes de escribir una línea de entrenamiento, hacé la cuenta de servilleta."
+    }
+  ],
+  "resumen": [
+    "Todo en un entrenamiento es un tensor, y su memoria es **cantidad de valores × bytes por valor**: 4 en fp32, 2 en fp16 y bf16, 1 en fp8.",
+    "**bf16** tiene el rango de fp32 con la mitad de memoria; la receta es bf16 para pesos, activaciones y gradientes y **fp32 para el estado del optimizador**.",
+    "**einops** nombra los ejes: en einsum, los ejes que no aparecen en la salida se suman, y una contracción cuesta 2 × el producto de los tamaños.",
+    "Un matmul cuesta **2 × B × D × K** FLOPs; un paso de entrenamiento, **6 × datos × parámetros**; la **MFU** es FLOP/s reales sobre prometidos, y 0,5 ya es buena.",
+    "Si la **intensidad aritmética** (FLOPs por byte) está por debajo de la del acelerador (unos 295 en una H100), la operación está limitada por memoria: los matmuls grandes no, las operaciones elemento a elemento y la inferencia sí.",
+    "Con Adam, el entrenamiento pide **12 bytes por parámetro** más activaciones; la **acumulación de gradientes** y el **checkpointing** cambian tiempo o cómputo por memoria."
+  ],
+  "glosario": [
+    {
+      "es": "FLOPs",
+      "en": "floating-point operations",
+      "def": "Cantidad de operaciones de punto flotante (sumas, multiplicaciones) que hace un cálculo. No confundir con FLOP/s, que es una velocidad."
+    },
+    {
+      "es": "Utilización de FLOPs del modelo (MFU)",
+      "en": "model FLOPs utilization",
+      "def": "Cociente entre los FLOP/s que lográs de verdad y los que promete la GPU para ese tipo de dato."
+    },
+    {
+      "es": "Intensidad aritmética",
+      "en": "arithmetic intensity",
+      "def": "FLOPs que hace una operación por cada byte que mueve desde y hacia la memoria."
+    },
+    {
+      "es": "bfloat16",
+      "en": "brain floating point (bf16)",
+      "def": "Formato de 16 bits con 8 bits de exponente como fp32 y 7 de mantisa: mismo rango que fp32, menos resolución."
+    },
+    {
+      "es": "Entrenamiento con precisión mixta",
+      "en": "mixed precision training",
+      "def": "Entrenar con cálculos en 16 bits y una copia en fp32 de lo que se acumula (pesos maestros, estado del optimizador)."
+    },
+    {
+      "es": "einops",
+      "en": "einops",
+      "def": "Biblioteca para operar tensores con ejes que tienen nombre: einsum, reduce, rearrange y repeat."
+    },
+    {
+      "es": "Acumulación de gradientes",
+      "en": "gradient accumulation",
+      "def": "Sumar los gradientes de varios micro-lotes antes de actualizar, para simular un lote grande con poca memoria."
+    },
+    {
+      "es": "Checkpointing de activaciones",
+      "en": "activation checkpointing",
+      "def": "Guardar solo algunas activaciones en la pasada hacia adelante y recalcular las demás en la de atrás: cambia memoria por cómputo."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Una H100 promete 1979 teraFLOP/s en la hoja de datos. Tu entrenamiento denso en bf16 logra 450 teraFLOP/s. ¿Cuál es la MFU correcta?",
+      "opciones": [
+        "Alrededor de 0,23",
+        "Alrededor de 0,45",
+        "Alrededor de 0,91",
+        "No se puede calcular sin saber el ancho de banda"
+      ],
+      "correcta": 1,
+      "explicacion": "Los 1979 son con dispersión; el pico denso es la mitad, 989,5. MFU = 450 / 989,5 ≈ **0,45**. Usar 1979 subestima la MFU a la mitad."
+    },
+    {
+      "pregunta": "¿Por qué, aislada, una GeLU no tarda más que una ReLU en una GPU?",
+      "opciones": [
+        "Porque la GPU tiene una instrucción especial para GeLU",
+        "Porque las dos están limitadas por memoria: tardan lo que tarda mover los datos",
+        "Porque GeLU hace menos FLOPs que ReLU",
+        "Porque PyTorch convierte GeLU en ReLU"
+      ],
+      "correcta": 1,
+      "explicacion": "GeLU hace unos 20 FLOPs por valor y ReLU 1, pero las dos mueven 4 bytes por valor en bf16. Con intensidades de 5 y 0,25, muy por debajo de 295, el tiempo lo pone la **memoria**."
+    },
+    {
+      "pregunta": "Un modelo de 7.000 millones de parámetros se entrena con Adam en precisión mixta (bf16 + estado fp32). ¿Cuánta memoria piden pesos, gradientes y optimizador, sin activaciones?",
+      "opciones": [
+        "14 GB",
+        "28 GB",
+        "56 GB",
+        "84 GB"
+      ],
+      "correcta": 3,
+      "explicacion": "2 (pesos) + 2 (gradientes) + 8 (dos momentos en fp32) = 12 bytes por parámetro; 12 × 7 × 10⁹ = **84 GB**. Los 14 GB son solo los pesos, lo que pide la inferencia."
+    },
+    {
+      "pregunta": "Con einsum(x, y, \"batch seq1 hidden, batch seq2 hidden -> batch seq1 seq2\"), con batch=8, seq1=seq2=512 y hidden=64, ¿cuántos FLOPs hace?",
+      "opciones": [
+        "8 × 512 × 512",
+        "2 × 8 × 512 × 512 × 64",
+        "2 × 8 × 512 × 64",
+        "8 × 512 × 512 × 64 × 64"
+      ],
+      "correcta": 1,
+      "explicacion": "hidden no aparece en la salida, así que se suma. Cada combinación de las cuatro letras es una multiplicación y una suma: **2 × 8 × 512 × 512 × 64** ≈ 268 millones."
+    },
+    {
+      "pregunta": "Tu modelo entra en memoria con lote 16 pero querés entrenar con lote efectivo 128 sin comprar más GPUs. ¿Qué hacés primero?",
+      "opciones": [
+        "Pasar el estado del optimizador a bf16",
+        "Acumular gradientes de 8 micro-lotes de 16 antes de cada actualización",
+        "Bajar la tasa de aprendizaje",
+        "Sacar la pasada hacia atrás de la primera capa"
+      ],
+      "correcta": 1,
+      "explicacion": "La **acumulación de gradientes** da el mismo gradiente que un lote de 128 con las activaciones de 16 en memoria. Pasar el optimizador a bf16 pierde los incrementos chicos, como mostró el juguete."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "CS 336: Language Modeling from Scratch (Stanford, calendario oficial)",
+      "url": "https://cs336.stanford.edu"
+    },
+    {
+      "nombre": "Código de la clase 2: lecture_02.py (repositorio oficial del curso)",
+      "url": "https://github.com/stanford-cs336/lectures/blob/main/lecture_02.py"
+    },
+    {
+      "nombre": "Repositorio de clases de CS 336 (Spring 2026)",
+      "url": "https://github.com/stanford-cs336/lectures"
+    },
+    {
+      "nombre": "Micikevicius y otros: Mixed Precision Training (arXiv 1710.03740)",
+      "url": "https://arxiv.org/abs/1710.03740"
+    },
+    {
+      "nombre": "einops: Basics (tutorial oficial)",
+      "url": "https://einops.rocks/1-einops-basics/"
+    }
+  ],
+  "verificado": "2026-12-16",
+  "videos": []
+}

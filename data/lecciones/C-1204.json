@@ -1,0 +1,505 @@
+{
+  "id": "C-1204",
+  "titulo": "Alternativas a la atención y mezcla de expertos (MoE) (8 abr)",
+  "subtitulo": "Vas a poder explicar y calcular cómo la atención lineal, Mamba-2, Gated DeltaNet y los MoE bajan el costo de un modelo de lenguaje, y armar un router top-k con balanceo",
+  "modulo": "Stanford University · CS 336: Language Modeling from Scratch · Módulo 4",
+  "programa": "stanford-cs336",
+  "minutos": 30,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Calcular cuánto cuesta la atención completa contra la atención lineal y explicar la dualidad entre su forma paralela y su forma recurrente",
+    "Distinguir atención lineal, RetNet, Mamba-2 y Gated DeltaNet por cómo actualizan y borran su estado",
+    "Justificar por qué los modelos actuales son híbridos o usan atención dispersa, y qué se pierde con el estado fijo",
+    "Explicar qué es un MoE, la diferencia entre parámetros totales y activos, y las variantes de enrutamiento y de tamaño de expertos",
+    "Calcular a mano la pérdida de balanceo de Switch Transformer y describir el balanceo con sesgo de DeepSeek-V3, la z-loss y el descarte por capacidad",
+    "Recorrer la arquitectura DeepSeek v1 a v3, incluidos MLA y MTP"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla el **módulo 4 de CS336: Language Modeling from Scratch** de Stanford (edición primavera 2026): la clase del miércoles 8 de abril, *Attention alternatives and mixture of experts*, dictada por Tatsunori Hashimoto. La página oficial del curso solo publica el título de la clase y enlaza sus diapositivas (`lecture_04.pdf` en el repositorio `stanford-cs336/lectures`). Los temas de abajo son las secciones de esas diapositivas, traducidas y en el mismo orden. Lo que sigue es explicación propia de cada tema, con cuentas, código que corre y datos de los papers; no es una transcripción de la clase.\n\n**Parte 1: alternativas a la atención**\n\n1. Alternativas a la atención: el costo de la atención crece con contextos largos\n2. El kit básico: combinar atención local y global, e ingeniería de sistemas\n3. Atención lineal y su forma recurrente\n4. De la atención lineal a Mamba-2\n5. Gated DeltaNet (y variantes)\n6. Rendimiento de los modelos híbridos\n7. Alternativa a los híbridos: atención dispersa (DeepSeek Sparse Attention)\n\n**Parte 2: mezcla de expertos (MoE)**\n\n8. Mezcla de expertos: qué es un MoE\n9. Por qué los MoE se volvieron populares y por qué no lo fueron antes\n10. MoE, qué varía: función de enrutamiento, tamaño de los expertos y objetivos de entrenamiento\n11. Cómo se entrenan los MoE: RL, perturbaciones estocásticas y pérdidas de balanceo heurísticas\n12. Entrenar MoE: el lado de sistemas\n13. Problemas de los MoE: estocasticidad, estabilidad y fine-tuning\n14. Otros métodos de entrenamiento: upcycling\n15. La arquitectura DeepSeek MoE v1, v2 y v3 (con MLA y MTP)\n\nAntes de empezar conviene tener fresco el módulo 3 (arquitecturas e hiperparámetros): cómo es un bloque Transformer, qué hace la FFN y qué es la caché KV. Acá vamos a tocar justamente esas dos piezas: la **atención** (para que no cueste cuadrático) y la **FFN** (para tener muchos más parámetros sin pagar más cómputo por token)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "1. El costo de la atención crece con contextos largos",
+      "md": "Arranquemos por lo intuitivo. En la atención cada token mira a **todos** los anteriores. Si el texto tiene 1.000 tokens, hay del orden de un millón de pares (token, token) para comparar; si tiene 100.000, son diez mil millones. Duplicar el contexto **cuadruplica** el trabajo de la atención. Las capas de la FFN, en cambio, procesan cada token por separado: duplicar el contexto duplica su trabajo.\n\nFormalmente, con $Q, K \\in \\mathbb{R}^{n \\times d_k}$ y $V \\in \\mathbb{R}^{n \\times d_v}$, la atención es $\\mathrm{Attn}(Q,K,V) = \\rho(QK^\\top)V$, donde $\\rho$ es la softmax (con máscara causal). Calcular $QK^\\top$ cuesta del orden de $n^2 d_k$ operaciones y multiplicar por $V$ otras $n^2 d_v$. Con contextos cortos manda la FFN; a partir de cierto largo, manda la atención.\n\nY hay un segundo costo que en producción duele más: la **caché KV**. Para generar el token $n+1$ guardás las claves y valores de los $n$ anteriores en cada capa. Esa memoria crece linealmente con el contexto y con la cantidad de usuarios simultáneos, y es la que limita cuántos pedidos entran en una GPU. La pregunta del módulo es: **¿cómo controlamos estos costos cuando el contexto se hace muy largo?**"
+    },
+    {
+      "tipo": "texto",
+      "titulo": "2. El kit básico: atención local más global, e ingeniería de sistemas",
+      "md": "Antes de cambiar la matemática, hay dos herramientas de uso diario.\n\n**Combinar atención local y global.** En una capa *local* (de ventana deslizante) cada token mira solo los últimos $w$ tokens, por ejemplo 4.096. El costo pasa a $n \\cdot w$ en lugar de $n^2$, y la caché KV de esa capa queda acotada a $w$ posiciones. El problema obvio es que un token no ve lo que pasó hace 50.000 posiciones. La solución práctica es **intercalar**: varias capas locales y, cada tanto, una capa global que mira todo. La información lejana entra por las capas globales y las locales se encargan del detalle cercano.\n\n**Ingeniería de sistemas.** Kernels como FlashAttention (lo vemos en el módulo 5, GPUs y TPUs) no cambian la cuenta $n^2$, pero evitan escribir la matriz $n \\times n$ en la memoria lenta, y eso hace que la atención exacta sea mucho más barata en la práctica. A esto se suman la caché KV compartida entre cabezas (GQA, del módulo 3) y la cuantización de la caché.\n\nEste kit da ganancias de un factor modesto. La diapositiva lo cierra con la pregunta que ordena el resto de la parte 1: **¿y si queremos ganancias más radicales?** Para eso hay que cambiar la operación misma."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "3. Atención lineal y su forma recurrente",
+      "md": "Mirá la fórmula sin la softmax, es decir, con $\\rho$ igual a la identidad: $QK^\\top V$. La multiplicación de matrices es asociativa, así que podemos poner los paréntesis donde queramos:\n\n$$ (QK^\\top)V = Q(K^\\top V) $$\n\nParece un truco tonto, y la diapositiva lo dice así: *muy tonto, pero sorprendentemente importante*. El lado izquierdo arma una matriz de $n \\times n$: cuesta $n^2 d_k + n^2 d_v$. El lado derecho arma primero $K^\\top V$, que es de $d_k \\times d_v$ y **no depende de $n$**: cuesta $2 n d_k d_v$. Con $d = 128$ y $n = 32.768$, pasás de unos $2{,}7 \\times 10^{11}$ a unos $1{,}1 \\times 10^{9}$ productos: 256 veces menos, y la diferencia crece con $n$. La idea viene de Shen y otros (2018) y de Katharopoulos y otros (2020), que reemplazaron la softmax por un producto de *features* de un kernel y titularon el paper *Transformers are RNNs*: reportan hasta 4.000 veces más velocidad al generar secuencias muy largas.\n\nLo mejor no es solo el costo lineal: es que **se parece a una red recurrente**. Con máscara causal, el token $t$ solo suma pares hasta $t$, así que podés llevar un estado acumulado:\n\n$$ S_t = S_{t-1} + k_t v_t^\\top, \\qquad y_t = q_t^\\top S_t $$\n\n$S_t$ es una matriz de $d_k \\times d_v$, de tamaño fijo. Esto es una **dualidad**: para **entrenar** usás la forma paralela (cuadrática pero muy eficiente en GPU, porque son matmuls grandes); para **generar** usás la forma serial, que procesa un token por vez con memoria constante, sin caché KV que crezca. Si además multiplicás $S_{t-1}$ por un factor fijo $\\gamma < 1$ (el estado se va olvidando), obtenés **RetNet**.\n\nEl costo de la simplificación es expresividad: la softmax hace que cada token elija con fuerza a quién mirar; la suma lineal mezcla todo con el mismo peso y el estado, de tamaño fijo, se va saturando. Por eso nadie usa atención lineal pura: se la mejora con compuertas (temas 4 y 5) y se la combina con algunas capas de atención completa (tema 6). El caso real que muestra la clase es **MiniMax M1** (y MiniMax-Text-01): un híbrido de **7 capas lineales por cada capa de atención completa**, con buen rendimiento general y costo que escala linealmente con el contexto."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: las dos formas de la atención lineal, la compuerta y la regla delta",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\nrng = np.random.default_rng(0)\nn, d = 6, 4                      # 6 tokens, dimension 4\nQ = rng.normal(size=(n, d)); K = rng.normal(size=(n, d)); V = rng.normal(size=(n, d))\n\n# 1) Atención lineal causal, forma paralela (cuadrática): (Q K^T con máscara) V\nmask = np.tril(np.ones((n, n)))\ny_par = ((Q @ K.T) * mask) @ V\n\n# 2) La misma cuenta en forma recurrente: S_t = S_{t-1} + k_t v_t^T ; y_t = q_t^T S_t\nS = np.zeros((d, d)); y_rec = []\nfor t in range(n):\n    S = S + np.outer(K[t], V[t])\n    y_rec.append(Q[t] @ S)\ny_rec = np.array(y_rec)\nprint(\"lineal: paralela == recurrente ->\", np.allclose(y_par, y_rec))\n\n# 3) Con compuerta de olvido (estilo Mamba-2): S_t = g_t S_{t-1} + k_t v_t^T\ng = 1 / (1 + np.exp(-rng.normal(size=n)))     # g_t en (0,1), depende del token\nS = np.zeros((d, d)); y_gate = []\nfor t in range(n):\n    S = g[t] * S + np.outer(K[t], V[t]); y_gate.append(Q[t] @ S)\n# forma paralela equivalente: peso del par (t, s) = producto de g entre s+1 y t\nW = np.zeros((n, n))\nfor t in range(n):\n    for s in range(t + 1):\n        W[t, s] = np.prod(g[s + 1:t + 1])\ny_gate_par = ((Q @ K.T) * W) @ V\nprint(\"con compuerta: paralela == recurrente ->\", np.allclose(np.array(y_gate), y_gate_par))\n\n# 4) Regla delta con compuerta (Gated DeltaNet): borra lo que había en la dirección de k_t\ndef gated_delta(keys, vals, gammas, betas):\n    S = np.zeros((keys.shape[1], vals.shape[1]))\n    for k, v, gm, b in zip(keys, vals, gammas, betas):\n        k = k / np.linalg.norm(k)\n        S = gm * (np.eye(len(k)) - b * np.outer(k, k)) @ S + b * np.outer(k, v)\n    return S\nk1 = np.array([1.0, 0, 0, 0])\nv_viejo = np.array([5.0, 0, 0, 0]); v_nuevo = np.array([0, 7.0, 0, 0])\nS_suma = np.outer(k1, v_viejo) + np.outer(k1, v_nuevo)        # atención lineal: acumula\nS_delta = gated_delta(np.array([k1, k1]), np.array([v_viejo, v_nuevo]), [1, 1], [1, 1])\nprint(\"lectura con k1, suma pura :\", k1 @ S_suma)\nprint(\"lectura con k1, regla delta:\", k1 @ S_delta)\n\n# 5) Memoria de inferencia: caché KV crece con n; el estado S no\nfor L in [1_000, 32_000, 1_000_000]:\n    kv = 2 * L * d                    # números guardados por cabeza en la caché KV\n    print(f\"n={L:>9,}: caché KV {kv:>12,} números | estado lineal {d*d} números\")",
+      "salida": "lineal: paralela == recurrente -> True\ncon compuerta: paralela == recurrente -> True\nlectura con k1, suma pura : [5. 7. 0. 0.]\nlectura con k1, regla delta: [0. 7. 0. 0.]\nn=    1,000: caché KV        8,000 números | estado lineal 16 números\nn=   32,000: caché KV      256,000 números | estado lineal 16 números\nn=1,000,000: caché KV    8,000,000 números | estado lineal 16 números",
+      "pie": "Solo NumPy. Comprueba la dualidad paralela/recurrente con y sin compuerta, muestra que la regla delta reemplaza el valor viejo en lugar de sumarlo, y compara cuánto ocupa la caché KV contra el estado fijo de una cabeza con d = 4."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "4. De la atención lineal a Mamba-2",
+      "md": "La atención lineal suma todo para siempre: un dato del token 3 pesa igual en el token 10.000. Lo natural es dejar que el modelo **decida cuánto olvidar** en cada paso. Mamba-2 generaliza la recurrencia con un peso por posición:\n\n$$ S_t = \\gamma_t S_{t-1} + k_t v_t^\\top, \\qquad y_t = q_t^\\top S_t + v_t^\\top D, \\qquad \\gamma_t = f(x_t) $$\n\nLa diferencia con RetNet es que $\\gamma_t$ **depende del token** $x_t$: ante un punto y aparte o un cambio de tema, el modelo puede bajar $\\gamma_t$ y vaciar la memoria; en medio de una lista, mantenerla. El término $v_t^\\top D$ es un atajo directo del token actual a la salida. La diapositiva lo resume en una frase: *gating is good*, las compuertas hacen más expresiva a la atención lineal.\n\nLo importante para ingeniería es que se conserva la dualidad. Los $\\gamma_t$ se calculan en paralelo para toda la secuencia, y la forma paralela pasa a ser $(QK^\\top \\odot W)V$, donde $W_{ts}$ es el producto de los $\\gamma$ entre $s+1$ y $t$: una máscara causal con decaimiento. El juguete de arriba lo comprueba numéricamente. Dao y Gu formalizaron esto en el paper de Mamba-2, *Transformers are SSMs*, con el marco de **dualidad de espacio de estados (SSD)**: los modelos de espacio de estados y ciertas variantes de atención son descomposiciones distintas de una misma familia de matrices. Según el resumen del paper, la capa central de Mamba-2 es entre 2 y 8 veces más rápida que la de Mamba y sigue siendo competitiva con Transformers en modelado de lenguaje.\n\nCaso real de la clase: **Nemotron 3** de NVIDIA es un híbrido de capas Mamba y capas de atención, en una proporción de aproximadamente 3 a 1, con rendimiento comparable o mejor que modelos similares."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "5. Gated DeltaNet (y variantes)",
+      "md": "Mamba-2 puede olvidar, pero solo **todo junto**: $\\gamma_t$ achica la matriz entera. Imaginá que el estado guarda «la capital es Córdoba» y después llega «perdón, la capital es Buenos Aires». Con la suma, el estado queda con las dos respuestas superpuestas. Lo que querés es **borrar lo que estaba guardado bajo esa misma clave** y escribir lo nuevo. Eso es la **regla delta**, una idea vieja del aprendizaje en línea. Gated DeltaNet la combina con la compuerta:\n\n$$ S_t = \\gamma_t (I - \\beta_t k_t k_t^\\top) S_{t-1} + \\beta_t k_t v_t^\\top, \\qquad y_t = q_t^\\top S_t $$\n\nLeelo por partes. $(I - \\beta_t k_t k_t^\\top)$ **borra** del estado lo que había en la dirección de la clave actual (con $k_t$ normalizada y $\\beta_t = 1$, la borra entera). $\\beta_t k_t v_t^\\top$ escribe el valor nuevo con intensidad $\\beta_t$. Y si $\\beta_t = 0$, el token no escribe nada: es una compuerta de «no hacer nada». En el juguete, con la suma pura la lectura con $k_1$ da `[5, 7, 0, 0]` (viejo más nuevo); con la regla delta da `[0, 7, 0, 0]` (solo el nuevo).\n\nEl paper de Yang, Kautz y Hatamizadeh lo resume así: la compuerta permite **borrar rápido** la memoria y la regla delta permite **actualizaciones dirigidas**; juntas superan a Mamba-2 y a DeltaNet en modelado de lenguaje, recuperación en contexto y contexto largo, y los híbridos con ventana deslizante o con Mamba-2 mejoran todavía más. La clase menciona el parentesco con los *fast weight programmers* y con *test-time training*: el estado $S_t$ es como una pequeña matriz de pesos que se entrena mientras leés.\n\nCaso real: los **Qwen** más nuevos (Qwen Next y Qwen 3.5, según la clase) son híbridos de 3 capas Gated DeltaNet por cada capa de atención, con rendimiento razonable y buenas características de inferencia."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Un bloque híbrido típico: varias capas lineales y una de atención completa",
+      "mermaid": "flowchart TB\n  X[\"Tokens de entrada\"] --> L1[\"Capa lineal con compuerta: estado fijo\"]\n  L1 --> L2[\"Capa lineal con compuerta: estado fijo\"]\n  L2 --> L3[\"Capa lineal con compuerta: estado fijo\"]\n  L3 --> A[\"Capa de atención completa: caché KV\"]\n  A --> M{\"¿Quedan bloques?\"}\n  M -- sí --> L1\n  M -- no --> Y[\"Predicción del siguiente token\"]",
+      "pie": "Proporción 3 a 1 como en Qwen Next o Nemotron 3 según la clase; MiniMax usa 7 a 1. Solo las capas de atención completa guardan caché KV que crece con el contexto."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "6. Rendimiento de los híbridos y 7. Atención dispersa (DSA)",
+      "md": "**Rendimiento de los híbridos.** La pregunta práctica es qué proporción de capas de atención completa hace falta. La clase es honesta: *no hay muchos experimentos controlados*, pero hay evidencia de que con proporciones chicas de atención completa (una de cada cuatro, una de cada ocho) la pérdida queda tan baja como en el modelo todo atención. La intuición: las capas lineales resumen bien el contexto general, y las pocas capas completas hacen lo que el estado fijo no puede, que es **recuperar un dato exacto** de muy atrás (un número de teléfono, una cláusula de un contrato). Ganás memoria y velocidad en inferencia porque la caché KV es de 1/4 o 1/8 de capas.\n\n**Alternativa a los híbridos: atención dispersa.** En vez de cambiar la operación, seguís usando softmax, pero cada token atiende solo a **algunos** tokens anteriores, los que importan. El problema es cómo saber cuáles sin calcular todos los puntajes. La propuesta de DeepSeek (**DeepSeek Sparse Attention**, DSA, usada en DeepSeek v3.2 y en GLM-5 según la clase) es agregar un **indexador** muy liviano que puntúa rápido todos los tokens previos y elige los $k$ mejores; la atención completa se hace solo sobre esos. Como el indexador es barato, la ganancia es grande. Y algo muy práctico: se puede **adaptar después**. Preentrenás denso con contexto corto, y en la etapa de extensión de contexto agregás el indexador y lo entrenás. No hace falta rehacer el preentrenamiento.\n\n**Límites a tener en cuenta.** Los modelos lineales e híbridos rinden menos en tareas de copiar o recuperar textualmente datos lejanos; los kernels son más nuevos y menos maduros que los de atención; y casi toda la evidencia publicada viene de los propios equipos que lanzan los modelos. Por eso conviene evaluarlos en tu tarea antes de adoptarlos."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Productos de la atención según el largo del contexto (d = 128)",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "1.024",
+            "4.096",
+            "16.384",
+            "65.536",
+            "262.144"
+          ],
+          "datasets": [
+            {
+              "label": "Atención completa: 2·n²·d (miles de millones)",
+              "data": [
+                0.27,
+                4.29,
+                68.72,
+                1099.51,
+                17592.19
+              ]
+            },
+            {
+              "label": "Atención lineal: 2·n·d² (miles de millones)",
+              "data": [
+                0.03,
+                0.13,
+                0.54,
+                2.15,
+                8.59
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "type": "logarithmic",
+              "title": {
+                "display": true,
+                "text": "Multiplicaciones (miles de millones, escala log)"
+              }
+            },
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Tokens de contexto"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Valores calculados con las fórmulas de la clase (n²d_k + n²d_v contra 2n·d_v·d_k) con d_k = d_v = 128, por cabeza y por capa. El cociente es n/d: 8 veces con 1.024 tokens y 2.048 veces con 262.144."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "8. Mezcla de expertos: qué es un MoE",
+      "md": "Pasamos a la segunda pieza del bloque Transformer: la FFN, que tiene la mayor parte de los parámetros. Un **MoE (mixture of experts)** reemplaza **una** FFN grande por **muchas** FFN (los *expertos*) más una pequeña capa **selectora** (el *router*). Para cada token, el router elige unos pocos expertos, digamos 2 de 64, y solo esos se calculan. La salida es la suma de sus salidas, ponderada por los puntajes del router.\n\nLa consecuencia es la clave de todo el tema: **podés aumentar la cantidad de expertos sin aumentar los FLOPs por token**. Un modelo con 64 expertos tiene 64 veces los parámetros de FFN, pero cada token paga solo por los $k$ que usa. Por eso los MoE se describen con dos números: **parámetros totales** y **parámetros activos**. DeepSeek-V3 tiene 671.000 millones totales y 37.000 millones activos por token: usa un 5,5 % de sus parámetros en cada paso.\n\nUna analogía de acá: un hospital con muchos especialistas y una guardia que hace el triaje. Cada paciente ve a uno o dos especialistas, no a todos. El hospital «sabe» mucho más que un médico clínico solo, y cada consulta cuesta más o menos lo mismo. Ojo con la analogía, eso sí: los expertos de un MoE **no** se especializan en temas humanos como «medicina» o «derecho»; se reparten patrones que aprenden solos, muchas veces sintácticos o de tokens.\n\nLo típico es poner el MoE **en lugar de la FFN** de cada bloque. Hay trabajos que hacen MoE de las cabezas de atención (ModuleFormer, JetMoE), pero son menos comunes."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Una capa MoE: router, top-k y suma ponderada",
+      "mermaid": "flowchart LR\n  T[\"Token x\"] --> R[\"Router: puntajes para E expertos\"]\n  R --> K{\"¿Está entre los k mejores?\"}\n  K -- sí --> E1[\"Experto elegido: FFN\"]\n  K -- no --> N[\"No se calcula\"]\n  T --> S[\"Expertos compartidos: siempre activos\"]\n  E1 --> SUM[\"Suma ponderada por el puntaje\"]\n  S --> SUM\n  SUM --> Y[\"Salida de la capa\"]",
+      "pie": "Esquema general de enrutamiento top-k por token. Los expertos compartidos aparecen en DeepSeek y Qwen, no en todos los MoE."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "9. Por qué los MoE se volvieron populares y por qué no lo fueron antes",
+      "md": "La clase da cuatro razones a favor:\n\n1. **Mismo FLOP, más parámetros, mejor modelo.** Con el cómputo por token fijo, agregar expertos baja la pérdida. Lo muestra el paper de Switch Transformer (Fedus, Zoph y Shazeer, 2022): según su resumen, sus modelos sobre T5-Base y T5-Large preentrenan hasta 7 veces más rápido con los mismos recursos, y llegaron a un billón de parámetros.\n2. **Se entrenan más rápido.** OLMoE muestra curvas donde el MoE llega a la misma pérdida con menos cómputo que el denso.\n3. **Compiten muy bien contra los densos equivalentes** en los benchmarks.\n4. **Se paralelizan en muchos dispositivos**: cada experto puede vivir en una GPU distinta.\n\nEl resultado es que hoy la mayoría de los modelos abiertos de mejor rendimiento son MoE, tanto occidentales (Mixtral, DBRX, Llama 4, OLMoE) como chinos (Qwen, DeepSeek, MiniMax). Los grupos chinos, además, publicaron mucho trabajo en MoE chicos y ablaciones útiles.\n\n¿Por qué tardaron tanto, si la idea es vieja? Dos razones. **La infraestructura es compleja**: las ventajas aparecen sobre todo cuando entrenás en muchos nodos, y hay que mover tokens entre GPUs según lo que decide el router. Y **los objetivos de entrenamiento son heurísticos y a veces inestables** (Zoph y otros, 2022): elegir expertos es una decisión discreta que no tiene gradiente, y hay que parchearlo con pérdidas auxiliares. Los temas 11 a 13 son sobre esos parches."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "10. Qué varía entre MoE: enrutamiento, tamaño de los expertos y objetivos",
+      "md": "**Función de enrutamiento.** Casi todo se reduce a «elegir los top-k». Hay tres familias: el **token elige expertos** (cada token se queda con sus $k$ mejores), el **experto elige tokens** (cada experto toma sus $C$ tokens preferidos del lote: balancea perfecto, pero un token puede quedar sin ningún experto y no sirve bien para generar un token por vez) y el **enrutamiento global** que resuelve un problema de optimización, como una asignación lineal (Clark y otros, 2022). Hay variantes más raras: aprender las rutas con RL (Bengio, 2013, ya casi no se usa) o rutear con un **hash** fijo del token, que sirve como línea de base. En la práctica, casi todos los MoE grandes usan **token elige top-k**: Switch Transformer con $k=1$; GShard, Grok y Mixtral con $k=2$; Qwen y DBRX con $k=4$.\n\nEl detalle del cálculo: el router es básicamente una regresión logística, $s_{i,t} = \\mathrm{softmax}_i(u_t^\\top e_i)$, donde $u_t$ es el token y $e_i$ un vector por experto. Hay dos escuelas sobre **cuándo** hacer la softmax: DeepSeek v1-v2 (y también Grok y Qwen) la hacen **antes** del top-k y usan esos puntajes como pesos; Mixtral, DBRX y DeepSeek v3 la hacen **después**, renormalizando entre los elegidos para que los pesos sumen 1.\n\n**Tamaño de los expertos.** La innovación de DeepSeek (y Qwen, tomada de DeepSpeed-MoE) fue usar **muchos expertos chicos** (*fine-grained*: cortar cada FFN en 4, 8 o 14 pedazos y activar más pedazos) y **algunos expertos compartidos** que se activan siempre y aprenden lo común. Las ablaciones de DeepSeek muestran que más expertos y los compartidos ayudan; las de OLMoE muestran ganancias por los expertos de grano fino pero **ninguna** por los compartidos. No hay consenso cerrado, y la tabla de abajo lo refleja.\n\n**Objetivos de entrenamiento.** Además de la pérdida de lenguaje, casi todos agregan pérdidas de balanceo y, a veces, una z-loss. Las vemos ahora."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Configuración de expertos en MoE conocidos",
+      "columnas": [
+        "Modelo",
+        "Expertos ruteados",
+        "Activos por token",
+        "Compartidos",
+        "Tamaño relativo del experto"
+      ],
+      "filas": [
+        [
+          "GShard",
+          "2048",
+          "2",
+          "0",
+          "1"
+        ],
+        [
+          "Switch Transformer",
+          "64",
+          "1",
+          "0",
+          "1"
+        ],
+        [
+          "ST-MoE",
+          "64",
+          "2",
+          "0",
+          "1"
+        ],
+        [
+          "Mixtral",
+          "8",
+          "2",
+          "0",
+          "1"
+        ],
+        [
+          "DBRX",
+          "16",
+          "4",
+          "0",
+          "1"
+        ],
+        [
+          "Grok",
+          "8",
+          "2",
+          "0",
+          "1"
+        ],
+        [
+          "DeepSeek v1",
+          "64",
+          "6",
+          "2",
+          "1/4"
+        ],
+        [
+          "Qwen 1.5",
+          "60",
+          "4",
+          "4",
+          "1/8"
+        ],
+        [
+          "DeepSeek v3",
+          "256",
+          "8",
+          "1",
+          "1/14"
+        ],
+        [
+          "OLMoE",
+          "64",
+          "8",
+          "0",
+          "1/8"
+        ],
+        [
+          "MiniMax",
+          "32",
+          "2",
+          "0",
+          "~1/4"
+        ],
+        [
+          "Llama 4 (Maverick)",
+          "128",
+          "1",
+          "1",
+          "1/2"
+        ]
+      ],
+      "pie": "Tabla de la diapositiva «Expert routing setups for recent MoEs» de la clase 4 de CS336. La última columna es el tamaño de cada experto respecto de la FFN densa equivalente."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "11. Cómo se entrenan los MoE: RL, ruido y pérdidas de balanceo",
+      "md": "El problema de fondo: para que el MoE sea eficiente, **necesitás** que las decisiones sean dispersas (solo $k$ expertos). Pero elegir el top-k es una función escalonada: no tiene gradiente útil. ¿Cómo aprende el router a qué experto mandar cada token? Hay tres respuestas.\n\n**1. Aprendizaje por refuerzo.** Tratás la elección como una acción y la optimizás con REINFORCE. Funciona (Clark y otros, 2020), y conceptualmente es «la solución correcta», pero la varianza de los gradientes y la complejidad hacen que no sea claramente mejor. Casi nadie la usa.\n\n**2. Perturbaciones estocásticas.** Shazeer y otros (2017) suman ruido gaussiano a los puntajes antes del top-k. Así cada experto ve tokens un poco variados y se vuelve más robusto, y la softmax enseña a ordenar los $k$ candidatos. Switch Transformer usó un *jitter* multiplicativo uniforme con el mismo fin; Zoph y otros (2022) lo sacaron después.\n\n**3. Pérdidas de balanceo heurísticas.** La que gana en la práctica. Hay un problema de sistemas además del de aprendizaje: si el router manda casi todo al experto 0, ese experto (y su GPU) se satura y los demás quedan ociosos, y además el modelo desperdicia parámetros. La pérdida de Switch Transformer es\n\n$$ \\mathcal{L}_{bal} = \\alpha N \\sum_{i=1}^{N} f_i P_i $$\n\ndonde $N$ es la cantidad de expertos, $f_i$ la **fracción de tokens** cuyo experto principal es $i$ y $P_i$ la **probabilidad media** que el router le asigna a $i$. Con todo parejo, $f_i = P_i = 1/N$ y la pérdida vale exactamente $\\alpha$. La derivada respecto de $p_i(x)$ es $\\frac{\\alpha N}{T^2}\\sum_x \\mathbb{1}[\\arg\\max p(x) = i]$: **cuanto más se usa un experto, más fuerte se empuja hacia abajo su probabilidad**. $f_i$ no tiene gradiente, pero hace de peso.\n\nDeepSeek v1-v2 usan esta misma pérdida **por experto** y otra **por dispositivo** (la misma cuenta, agregada por GPU, para balancear el trabajo de cada máquina). DeepSeek v3 propone un cambio: un **sesgo por experto** que se suma al puntaje solo para elegir (no para ponderar) y se ajusta en línea: si un experto viene sobrecargado, se le baja el sesgo; si viene ocioso, se le sube. Lo llaman balanceo **sin pérdida auxiliar**, aunque la clase aclara que no es del todo sin pérdida: v3 conserva una pequeña pérdida de balanceo por secuencia. ¿Y si sacás el balanceo? Lo habitual es que el router colapse hacia pocos expertos: los que ganan al principio reciben más tokens, aprenden más y ganan todavía más."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: router top-k, pérdida de balanceo, capacidad, sesgo en línea y z-loss",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\nrng = np.random.default_rng(1)\nT, d, E, k = 512, 16, 8, 2            # tokens, dimensión, expertos, expertos activos\nX = rng.normal(size=(T, d))\nW_r = rng.normal(size=(d, E)) * 0.3\nW_r[:, 0] += 0.6                      # router sesgado: el experto 0 \"gusta\" más\n\ndef softmax(z):\n    z = z - z.max(axis=-1, keepdims=True)\n    e = np.exp(z); return e / e.sum(axis=-1, keepdims=True)\n\ndef rutear(X, W, sesgo=None):\n    logits = X @ W\n    p = softmax(logits)\n    puntaje = p if sesgo is None else p + sesgo      # el sesgo solo elige, no pondera\n    top = np.argsort(-puntaje, axis=1)[:, :k]\n    return logits, p, top\n\ndef perdida_switch(p, top, alpha=0.01):\n    # f_i: fracción de tokens cuyo experto 1 es i ; P_i: probabilidad media del router\n    f = np.bincount(top[:, 0], minlength=E) / len(p)\n    P = p.mean(axis=0)\n    return alpha * E * np.sum(f * P), f\n\ndef z_loss(logits):\n    lse = np.log(np.exp(logits).sum(axis=1))\n    return np.mean(lse ** 2)\n\nlogits, p, top = rutear(X, W_r)\ncarga = np.bincount(top.ravel(), minlength=E)\nL, f = perdida_switch(p, top)\nprint(\"carga por experto (sin balancear):\", carga.tolist(), f\"máx/media = {carga.max()/carga.mean():.2f}\")\nprint(f\"pérdida de balanceo = {L:.4f} (mínimo ideal con alpha=0.01: {0.01:.4f})\")\nprint(f\"z-loss del router = {z_loss(logits):.3f}\")\n\n# Capacidad: cada experto acepta como mucho C = factor * T*k/E tokens; el resto se descarta\nC = int(1.25 * T * k / E)\ncaidos = np.maximum(carga - C, 0).sum()\nprint(f\"capacidad por experto = {C}; asignaciones descartadas = {caidos} de {T*k}\")\n\n# Balanceo \"sin pérdida auxiliar\" (idea de DeepSeek-V3): sesgo por experto, ajuste en línea\nsesgo = np.zeros(E); paso = 0.01\nfor _ in range(300):\n    _, p_b, top_b = rutear(X, W_r, sesgo)\n    c = np.bincount(top_b.ravel(), minlength=E)\n    sesgo -= paso * np.sign(c - c.mean())         # sobrecargado: baja; ocioso: sube\nprint(\"carga con sesgo ajustado:        \", c.tolist(), f\"máx/media = {c.max()/c.mean():.2f}\")\n\n# Parámetros totales vs activos de una capa MoE (FFN con d_ff = 4d)\nd_m, d_ff = 4096, 4 * 4096\npor_experto = 2 * d_m * d_ff\nfor E_, k_ in [(1, 1), (8, 2), (64, 8)]:\n    print(f\"E={E_:>2}, k={k_}: totales {E_*por_experto/1e6:>8.0f} M | activos {k_*por_experto/1e6:>5.0f} M\")",
+      "salida": "carga por experto (sin balancear): [204, 138, 114, 104, 95, 140, 116, 113] máx/media = 1.59\npérdida de balanceo = 0.0129 (mínimo ideal con alpha=0.01: 0.0100)\nz-loss del router = 9.533\ncapacidad por experto = 160; asignaciones descartadas = 44 de 1024\ncarga con sesgo ajustado:         [129, 136, 122, 134, 104, 135, 120, 144] máx/media = 1.12\nE= 1, k=1: totales      134 M | activos   134 M\nE= 8, k=2: totales     1074 M | activos   268 M\nE=64, k=8: totales     8590 M | activos  1074 M",
+      "pie": "Solo NumPy. El router está sesgado a propósito hacia el experto 0. El ajuste del sesgo imita la idea de DeepSeek-V3 con una regla de signo simple; no es su implementación exacta. Los conteos de parámetros suponen FFN de dos matrices con d_ff = 4·d_model."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: la pérdida de balanceo y el ahorro de la atención lineal",
+      "md": "Dos cuentas para hacer con lápiz. La primera muestra cómo la pérdida de Switch detecta el desbalance; la segunda pone números al truco de la asociatividad.",
+      "pasos": [
+        "Tenés 4 expertos, $\\alpha = 0{,}01$ y un lote de 8 tokens. El experto principal de cada token sale: 4 tokens al experto 1, 2 al experto 2, 1 al 3 y 1 al 4. Entonces $f = (0{,}5;\\ 0{,}25;\\ 0{,}125;\\ 0{,}125)$.",
+        "Promediando las probabilidades del router sobre los 8 tokens obtenés $P = (0{,}40;\\ 0{,}25;\\ 0{,}20;\\ 0{,}15)$. Fijate que suman 1.",
+        "Producto término a término: $0{,}5 \\cdot 0{,}40 = 0{,}2$; $0{,}25 \\cdot 0{,}25 = 0{,}0625$; $0{,}125 \\cdot 0{,}20 = 0{,}025$; $0{,}125 \\cdot 0{,}15 = 0{,}01875$. Suma: $0{,}30625$.",
+        "Pérdida: $\\alpha N \\sum f_i P_i = 0{,}01 \\cdot 4 \\cdot 0{,}30625 = 0{,}01225$.",
+        "Caso parejo: $f_i = P_i = 0{,}25$, suma $= 4 \\cdot 0{,}0625 = 0{,}25$ y pérdida $= 0{,}04 \\cdot 0{,}25 = 0{,}01 = \\alpha$. El desbalance agregó un 22,5 % a la pérdida auxiliar, y el gradiente empuja sobre todo al experto 1, que es el que tiene $f$ más alto.",
+        "Ahora la atención. Con $n = 32.768$ tokens y $d_k = d_v = 128$: la forma cuadrática cuesta $2 n^2 d = 2 \\cdot 32.768^2 \\cdot 128 \\approx 2{,}75 \\times 10^{11}$ productos.",
+        "La forma lineal cuesta $2 n d^2 = 2 \\cdot 32.768 \\cdot 128^2 \\approx 1{,}07 \\times 10^{9}$. El cociente es $n / d = 32.768 / 128 = 256$.",
+        "Y la memoria de inferencia: la caché KV de esa cabeza guarda $2 \\cdot n \\cdot d = 8{,}4$ millones de números; el estado lineal guarda $d^2 = 16.384$, siempre. Con 1.000.000 de tokens la caché crece 30 veces y el estado no se mueve."
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "12. Entrenar MoE: el lado de sistemas",
+      "md": "Los MoE se paralelizan bien porque **cada FFN entra en un dispositivo**. Eso habilita un tipo extra de paralelismo, el **paralelismo de expertos**: la GPU 0 tiene los expertos 0 a 7, la GPU 1 los 8 a 15, y así. El flujo en cada capa MoE es: el router decide; un **all-to-all** manda cada token a la GPU de su experto; cada GPU calcula; otro all-to-all devuelve los resultados. Los módulos 7 y 8 (paralelismo) entran en detalle; acá importa que esa comunicación es el costo nuevo que no existe en un modelo denso.\n\nEl ruteo trae otra complicación: cada experto recibe una cantidad **variable** de tokens. Las implementaciones clásicas fijan una **capacidad** por experto (por ejemplo, 1,25 veces el reparto parejo) y rellenan con ceros a los que reciben menos y **descartan** los tokens que sobran (en el juguete, 44 de 1.024 asignaciones). Bibliotecas modernas como **MegaBlocks**, usada en muchos MoE abiertos, reformulan el cálculo como multiplicaciones de matrices dispersas por bloques, sin descartar ni rellenar.\n\nLa clase muestra también una idea de Nemotron 3 para bajar el costo de comunicación: **proyectar las activaciones a una dimensión menor** antes de mandarlas a los expertos, así viajan menos bytes por token.\n\nUn costo que conviene tener claro: un MoE ahorra **cómputo**, no **memoria**. Los 671.000 millones de parámetros de DeepSeek-V3 tienen que estar cargados en algún lado aunque cada token use 37.000 millones. Para servirlo en una sola máquina eso es un problema; para un proveedor con muchas GPUs y mucho tráfico, es justamente donde el MoE brilla."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "13. Problemas de los MoE: estocasticidad, estabilidad y fine-tuning",
+      "md": "**Estocasticidad extra.** Un detalle simpático de la clase: ¿por qué un MoE puede darte respuestas distintas para el mismo pedido, incluso con temperatura cero? Porque el **descarte de tokens por capacidad se decide a nivel de lote**. Si tu pedido comparte lote con otros, los tokens de los demás pueden llenar el experto que querías y **tu** token queda afuera. Las consultas de otras personas cambian tu salida.\n\n**Estabilidad.** Los routers son propensos a explotar numéricamente: los logits crecen, la softmax se satura y la pérdida pega saltos. La solución estándar (Zoph y otros, 2022) es doble: calcular el router en **float32** aunque el resto del modelo vaya en bfloat16, y sumar una **z-loss** que castiga logits grandes:\n\n$$ \\mathcal{L}_z = \\frac{1}{B}\\sum_{j=1}^{B}\\Big(\\log \\sum_{i=1}^{N} e^{x_{ij}}\\Big)^2 $$\n\nEs el cuadrado del log-suma-exp de los logits de cada token: si los logits se inflan, la pérdida sube. La clase muestra que sin z-loss aparecen picos de pérdida durante el entrenamiento.\n\n**Fine-tuning.** Los MoE dispersos se **sobreajustan** con datasets chicos: tienen muchísimos parámetros y cada experto ve una fracción de los datos. Zoph y otros proponen ajustar solo las capas que **no** son MoE (las FFN densas y la atención) y congelar los expertos. DeepSeek elige el otro camino: usar muchos datos, 1,4 millones de ejemplos de SFT."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "14. Otros métodos de entrenamiento: upcycling",
+      "md": "¿Hace falta entrenar un MoE desde cero? El **upcycling** propone partir de un modelo denso ya entrenado: copiás su FFN en cada uno de los $E$ expertos, agregás un router inicializado al azar (o con un poco de ruido para romper la simetría) y seguís entrenando. Al principio todos los expertos son idénticos y el modelo se comporta como el denso; con el entrenamiento se van diferenciando.\n\nDos casos de la clase:\n\n- **MiniCPM-MoE**: parte del modelo MiniCPM, con 8 expertos y top-2 (unos 4.000 millones de parámetros activos). Es un MoE simple y muestra mejoras sobre el modelo base después de unos 520.000 millones de tokens de entrenamiento.\n- **Qwen MoE**: inicializado desde Qwen 1.8B, con 60 expertos, top-4 y 4 expertos compartidos. La arquitectura es parecida a DeepSeekMoE y fue uno de los primeros éxitos **confirmados** de upcycling.\n\nLa ventaja es económica: reaprovechás un preentrenamiento caro. El límite es que heredás las decisiones del modelo denso (tamaño, tokenizador, datos) y que los expertos arrancan correlacionados."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "15. La arquitectura DeepSeek MoE, de v1 a v3 (con MLA y MTP)",
+      "md": "La clase cierra recorriendo la familia DeepSeek, que junta casi todo lo anterior.\n\n- **v1 (16.000 millones totales, 2.800 millones activos):** 2 expertos compartidos más 64 expertos de grano fino (cada uno de 1/4 del tamaño de una FFN); top-k estándar; pérdidas auxiliares de balanceo por experto y por dispositivo.\n- **v2 (236.000 millones totales, 21.000 millones activos):** 2 compartidos más 160 de grano fino (1/10), 6 activos. Novedades: **ruteo top-M por dispositivo** (primero elegís a cuántas GPUs como máximo puede ir un token, después los expertos dentro de esas GPUs, para acotar la comunicación) y una **pérdida de balanceo de comunicación**, que equilibra tanto lo que entra como lo que sale de cada dispositivo.\n- **v3 (671.000 millones totales, 37.000 millones activos):** 1 compartido más 256 ruteados, 8 activos. Novedades: puntajes con **sigmoide** normalizados entre los elegidos, top-k combinado con top-M, y balanceo sin pérdida auxiliar más una pérdida chica por secuencia. Según el resumen de su informe técnico, se preentrenó con 14,8 billones de tokens y el entrenamiento completo usó 2,788 millones de horas de GPU H800.\n\nPara llegar a v3 hacen falta dos piezas más que no son MoE:\n\n**MLA (multi-head latent attention).** La idea: expresar $Q$, $K$ y $V$ como funciones de una activación **latente de dimensión baja** $c_t^{KV}$. En la caché KV guardás solo $c_t^{KV}$, que es mucho más chico que las claves y valores de todas las cabezas. Además, la matriz que reconstruye las claves ($W^{UK}$) se puede **fusionar** con la proyección de $Q$, así que ni siquiera hace falta reconstruirlas. El problema es RoPE: la rotación depende de la posición y se mete en el medio del producto ($\\langle h W^Q R_q, R_k W^{UK} c_t^{KV}\\rangle$), lo que impide la fusión. La solución es agregar **unas pocas dimensiones de clave no latentes** que sí se rotan. (También comprimen las consultas, para ahorrar memoria durante el entrenamiento.)\n\n**MTP (multi-token prediction).** Módulos chicos y livianos que, además del siguiente token, predicen los que siguen. En la práctica DeepSeek-V3 predice **un** token extra. Sirve como señal de entrenamiento adicional y para decodificación especulativa, en la línea de EAGLE."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "DeepSeek: parámetros totales contra activos por token",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "DeepSeek MoE v1",
+            "DeepSeek v2",
+            "DeepSeek v3"
+          ],
+          "datasets": [
+            {
+              "label": "Totales (miles de millones)",
+              "data": [
+                16,
+                236,
+                671
+              ]
+            },
+            {
+              "label": "Activos por token (miles de millones)",
+              "data": [
+                2.8,
+                21,
+                37
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "title": {
+                "display": true,
+                "text": "Miles de millones de parámetros"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Datos de las diapositivas de la clase 4 de CS336; los de v3 coinciden con el resumen del informe técnico de DeepSeek-V3 en arXiv. La fracción activa baja de 17,5 % en v1 a 8,9 % en v2 y 5,5 % en v3."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Una capa MoE en PyTorch: router en float32, top-k, expertos compartidos, balanceo y z-loss",
+      "lenguaje": "python",
+      "codigo": "# moe.py  -- pip install torch   (no se ejecutó acá)\nimport torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\n\nclass Experto(nn.Module):\n    def __init__(self, d_model: int, d_ff: int):\n        super().__init__()\n        self.up = nn.Linear(d_model, d_ff, bias=False)\n        self.down = nn.Linear(d_ff, d_model, bias=False)\n\n    def forward(self, x):\n        return self.down(F.silu(self.up(x)))\n\n\nclass CapaMoE(nn.Module):\n    \"\"\"Reemplaza la FFN densa: E expertos, k activos por token, más expertos compartidos.\"\"\"\n\n    def __init__(self, d_model=512, d_ff=1024, E=16, k=2, compartidos=1, alpha=0.01):\n        super().__init__()\n        self.E, self.k, self.alpha = E, k, alpha\n        self.router = nn.Linear(d_model, E, bias=False)\n        self.expertos = nn.ModuleList(Experto(d_model, d_ff) for _ in range(E))\n        self.fijos = nn.ModuleList(Experto(d_model, d_ff) for _ in range(compartidos))\n\n    def forward(self, x):                       # x: (tokens, d_model)\n        logits = self.router(x).float()         # router en float32: más estable\n        p = logits.softmax(dim=-1)\n        peso, idx = p.topk(self.k, dim=-1)      # top-k por token\n        peso = peso / peso.sum(dim=-1, keepdim=True)\n\n        y = sum(f(x) for f in self.fijos)       # expertos compartidos: siempre encendidos\n        for e in range(self.E):                 # versión clara, no rápida\n            fila, pos = (idx == e).nonzero(as_tuple=True)\n            if fila.numel():\n                y = y.index_add(0, fila, peso[fila, pos, None].to(x.dtype) * self.expertos[e](x[fila]))\n\n        # pérdida de balanceo estilo Switch: alpha * E * sum(f_i * P_i)\n        f_i = F.one_hot(idx[:, 0], self.E).float().mean(dim=0)\n        P_i = p.mean(dim=0)\n        aux = self.alpha * self.E * (f_i * P_i).sum()\n        z = torch.logsumexp(logits, dim=-1).pow(2).mean()   # z-loss del router\n        return y, aux, z\n\n\ncapa = CapaMoE()\nx = torch.randn(64, 512)\ny, aux, z = capa(x)\nprint(y.shape, float(aux), float(z))",
+      "pie": "Necesita `pip install torch`; no se ejecutó acá. Es una versión didáctica: recorre los expertos con un for y no descarta tokens por capacidad. Las implementaciones de producción agrupan los tokens por experto y usan matmuls por bloques (como MegaBlocks) y comunicación all-to-all."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes y costos que conviene tener presentes",
+      "md": "- **Confundir parámetros activos con memoria.** Un MoE hipotético de 50.000 millones totales y 12.000 millones activos calcula como uno de 12.000 millones, pero ocupa como uno de 50.000 millones (números ilustrativos). Si lo querés correr en tu GPU, la cuenta que importa es la de totales.\n- **Olvidarse el balanceo.** Sin pérdida auxiliar ni sesgo, el router colapsa en pocos expertos y el resto son parámetros muertos.\n- **Router en bfloat16.** Los logits del router son la parte más frágil numéricamente; dejalo en float32 y sumá z-loss si ves picos.\n- **Comparar mal.** Un MoE contra un denso se compara a **igual cómputo** (FLOPs por token) o a **igual memoria**, y el resultado cambia según cuál elijas.\n- **Creer que la atención lineal resuelve todo.** Con estado fijo, el modelo no puede recordar textualmente un número arbitrario de datos. Por eso los modelos que funcionan son híbridos.\n- **Medir solo pérdida.** Un híbrido con la misma pérdida puede fallar en recuperar un dato puntual de muy atrás; evaluá con tareas de búsqueda en contexto largo (por ejemplo, encontrar una cláusula en un contrato de 200 páginas)."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Tu propio MoE de juguete: medí balance y descartes",
+      "md": "Vas a armar con NumPy una capa MoE mínima y comprobar tres cosas de la clase: que la pérdida de balanceo vale $\\alpha$ cuando todo está parejo, que el desbalance aumenta los descartes por capacidad y que un sesgo por experto lo corrige.",
+      "pasos": [
+        "Generá 1.024 tokens aleatorios de dimensión 32 y un router lineal con 16 expertos. Sumale 0,8 a la columna del experto 3 para sesgarlo.",
+        "Implementá top-2 por token con softmax antes del top-k.",
+        "Calculá $f_i$ (fracción de tokens cuyo primer experto es $i$), $P_i$ (probabilidad media) y $\\mathcal{L}_{bal} = \\alpha N \\sum f_i P_i$ con $\\alpha = 0{,}01$.",
+        "Fijá la capacidad en $C = 1{,}25 \\cdot T k / E$ y contá cuántas asignaciones se descartan.",
+        "Agregá un sesgo por experto que se sume al puntaje solo para elegir, y actualizalo 200 veces con `sesgo -= 0.01 * sign(carga - carga.mean())`.",
+        "Repetí los pasos 3 y 4 con el sesgo final y compará."
+      ],
+      "listo": "Salió bien si: con un router de pesos cero (todas las probabilidades iguales a 1/16) la pérdida da exactamente 0,01, porque con $P_i$ uniforme la suma vale $1/16$ sea cual sea $f$: eso muestra que la pérdida solo empuja cuando el router además prefiere a alguien; con el router sesgado la pérdida es mayor que 0,01 y el experto 3 supera la capacidad; después de ajustar el sesgo, la relación entre la carga máxima y la media baja claramente (en el juguete de la lección pasó de 1,59 a 1,12) y los descartes caen.",
+      "solucion": "```python\nimport numpy as np\nrng = np.random.default_rng(0)\nT, d, E, k, a = 1024, 32, 16, 2, 0.01\nX = rng.normal(size=(T, d)); W = rng.normal(size=(d, E)) * 0.3; W[:, 3] += 0.8\n\ndef sm(z):\n    z = z - z.max(1, keepdims=True); e = np.exp(z); return e / e.sum(1, keepdims=True)\n\ndef paso(sesgo):\n    p = sm(X @ W); top = np.argsort(-(p + sesgo), 1)[:, :k]\n    f = np.bincount(top[:, 0], minlength=E) / T\n    carga = np.bincount(top.ravel(), minlength=E)\n    C = int(1.25 * T * k / E)\n    return a * E * (f * p.mean(0)).sum(), carga, np.maximum(carga - C, 0).sum()\n\nsesgo = np.zeros(E)\nprint(paso(sesgo)[0], paso(sesgo)[2])\nfor _ in range(200):\n    _, c, _ = paso(sesgo); sesgo -= 0.01 * np.sign(c - c.mean())\nL, c, caidos = paso(sesgo)\nprint(L, c.max() / c.mean(), caidos)\n```\n\nLa pérdida que imprime al final puede seguir algo por encima de 0,01: el sesgo cambia **qué experto se elige**, pero no las probabilidades $P_i$ del router. Por eso DeepSeek-V3 combina el sesgo con una pequeña pérdida por secuencia."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Las dos piezas caras del Transformer tienen su alternativa. En la **atención**, reordenar $Q(K^\\top V)$ convierte una cuenta cuadrática en una recurrencia con **estado fijo**; con compuertas (Mamba-2) y borrado dirigido (Gated DeltaNet) se vuelve útil, y unas pocas capas de atención completa (híbridos 3 a 1 o 7 a 1) o un indexador disperso recuperan lo que el estado olvida. En la **FFN**, un MoE separa **parámetros totales** de **cómputo por token**: muchos expertos, un router top-k y trucos de balanceo y estabilidad para que la decisión discreta se pueda entrenar. Ninguna de las dos cosas es gratis: una paga en recuperación exacta, la otra en memoria y comunicación."
+    }
+  ],
+  "resumen": [
+    "La atención cuesta del orden de $n^2 d$ y su caché KV crece con el contexto; el kit básico (atención local más global, kernels como FlashAttention) ayuda pero no cambia la cuenta.",
+    "Reordenar $QK^\\top V$ como $Q(K^\\top V)$ da **atención lineal**: costo $2nd^2$ y una forma recurrente $S_t = S_{t-1} + k_t v_t^\\top$ con estado fijo, que se entrena en paralelo y se ejecuta en serie.",
+    "**Mamba-2** agrega una compuerta $\\gamma_t$ que depende del token y **Gated DeltaNet** agrega el borrado dirigido de la regla delta; los modelos de producción los combinan con pocas capas de atención completa (MiniMax 7 a 1, Qwen Next y Nemotron 3 alrededor de 3 a 1) o usan atención dispersa con indexador (DSA).",
+    "Un **MoE** reemplaza la FFN por muchos expertos y un router top-k: más parámetros sin más FLOPs por token; DeepSeek-V3 activa 37.000 de sus 671.000 millones.",
+    "Como el top-k no tiene gradiente, se entrena con **pérdidas de balanceo** ($\\alpha N \\sum f_i P_i$), sesgos por experto, router en float32 y **z-loss**; en sistemas hay que resolver all-to-all, capacidad y descarte de tokens.",
+    "El upcycling reaprovecha un modelo denso, y DeepSeek v3 junta expertos finos y compartidos, ruteo limitado por dispositivo, MLA para achicar la caché KV y MTP."
+  ],
+  "glosario": [
+    {
+      "es": "Atención lineal",
+      "en": "linear attention",
+      "def": "Atención sin softmax que, reordenando los productos como Q(KᵀV), cuesta lineal en el largo y se puede ejecutar como una recurrencia con estado fijo."
+    },
+    {
+      "es": "Mamba-2",
+      "en": "Mamba-2",
+      "def": "Capa recurrente con compuerta de olvido que depende del token; se entrena en forma paralela gracias a la dualidad de espacio de estados (SSD)."
+    },
+    {
+      "es": "Gated DeltaNet",
+      "en": "Gated DeltaNet",
+      "def": "Capa recurrente que combina compuerta de olvido con la regla delta: borra del estado lo guardado bajo la clave actual antes de escribir el valor nuevo."
+    },
+    {
+      "es": "Modelo híbrido",
+      "en": "hybrid model",
+      "def": "Modelo que intercala capas lineales o de espacio de estados con algunas capas de atención completa."
+    },
+    {
+      "es": "Mezcla de expertos",
+      "en": "mixture of experts (MoE)",
+      "def": "Capa con muchas FFN (expertos) y un router que activa solo k por token; separa parámetros totales de cómputo por token."
+    },
+    {
+      "es": "Pérdida de balanceo",
+      "en": "load balancing loss",
+      "def": "Pérdida auxiliar, como α·N·Σ fᵢPᵢ, que castiga que el router concentre los tokens en pocos expertos."
+    },
+    {
+      "es": "Expertos compartidos",
+      "en": "shared experts",
+      "def": "Expertos que se activan para todos los tokens, además de los ruteados; los usan DeepSeek y Qwen."
+    },
+    {
+      "es": "Upcycling",
+      "en": "sparse upcycling",
+      "def": "Inicializar un MoE copiando la FFN de un modelo denso ya entrenado en cada experto y seguir entrenando."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Con n = 65.536 tokens y d = 128, ¿cuántas veces menos productos hace la atención lineal que la completa, según las fórmulas de la clase?",
+      "opciones": [
+        "128",
+        "256",
+        "512",
+        "65.536"
+      ],
+      "correcta": 2,
+      "explicacion": "El cociente entre 2n²d y 2nd² es n/d = 65.536 / 128 = **512**."
+    },
+    {
+      "pregunta": "¿Qué agrega Gated DeltaNet respecto de Mamba-2?",
+      "opciones": [
+        "Una softmax sobre el estado",
+        "Borrar del estado lo guardado en la dirección de la clave actual antes de escribir",
+        "Una caché KV que crece con el contexto",
+        "Expertos compartidos"
+      ],
+      "correcta": 1,
+      "explicacion": "El factor (I − βₜkₜkₜᵀ) **borra de forma dirigida** lo que estaba guardado bajo la clave kₜ; Mamba-2 solo puede achicar el estado entero con γₜ."
+    },
+    {
+      "pregunta": "Un MoE tiene 64 expertos, activa 8 por token y cada experto es 1/8 de la FFN densa. Comparado con el denso, ¿qué pasa con los FLOPs de la FFN por token?",
+      "opciones": [
+        "Se multiplican por 64",
+        "Se multiplican por 8",
+        "Quedan más o menos iguales",
+        "Se dividen por 8"
+      ],
+      "correcta": 2,
+      "explicacion": "8 expertos de 1/8 de tamaño suman **lo mismo** que una FFN densa: los parámetros totales crecen 8 veces, el cómputo por token no (sin contar el router)."
+    },
+    {
+      "pregunta": "Con 4 expertos, α = 0,01 y reparto perfectamente parejo, ¿cuánto vale la pérdida de balanceo de Switch Transformer?",
+      "opciones": [
+        "0",
+        "0,0025",
+        "0,01",
+        "0,04"
+      ],
+      "correcta": 2,
+      "explicacion": "Con fᵢ = Pᵢ = 1/4: α·N·Σ fᵢPᵢ = 0,01 · 4 · 4 · (1/16) = **0,01 = α**."
+    },
+    {
+      "pregunta": "¿Por qué un MoE puede responder distinto al mismo pedido con temperatura cero?",
+      "opciones": [
+        "Porque el router usa ruido gaussiano en inferencia",
+        "Porque el descarte por capacidad se decide por lote y los tokens de otros pedidos pueden ocupar tu experto",
+        "Porque MLA comprime la caché",
+        "Porque la z-loss cambia los pesos"
+      ],
+      "correcta": 1,
+      "explicacion": "La capacidad de cada experto se reparte **por lote**: lo que piden otros usuarios puede hacer que tu token se descarte."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Stanford CS336: Language Modeling from Scratch (página oficial, cronograma)",
+      "url": "https://cs336.stanford.edu"
+    },
+    {
+      "nombre": "CS336, clase 4: Attention alternatives and mixture of experts (diapositivas)",
+      "url": "https://github.com/stanford-cs336/lectures/blob/main/lecture_04.pdf"
+    },
+    {
+      "nombre": "Katharopoulos y otros: Transformers are RNNs (atención lineal)",
+      "url": "https://arxiv.org/abs/2006.16236"
+    },
+    {
+      "nombre": "Dao y Gu: Transformers are SSMs (Mamba-2)",
+      "url": "https://arxiv.org/abs/2405.21060"
+    },
+    {
+      "nombre": "Yang, Kautz y Hatamizadeh: Gated Delta Networks",
+      "url": "https://arxiv.org/abs/2412.06464"
+    },
+    {
+      "nombre": "Fedus, Zoph y Shazeer: Switch Transformers",
+      "url": "https://arxiv.org/abs/2101.03961"
+    },
+    {
+      "nombre": "DeepSeek-AI: DeepSeek-V3 Technical Report",
+      "url": "https://arxiv.org/abs/2412.19437"
+    }
+  ],
+  "verificado": "2026-12-16",
+  "videos": []
+}

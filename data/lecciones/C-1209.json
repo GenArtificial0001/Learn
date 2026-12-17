@@ -1,0 +1,384 @@
+{
+  "id": "C-1209",
+  "titulo": "Leyes de escalado, parte 1 (27 abr)",
+  "subtitulo": "Predecir la pérdida de un modelo grande con experimentos chicos y repartir un presupuesto de cómputo entre parámetros y datos",
+  "modulo": "Stanford University · CS 336: Language Modeling from Scratch · Módulo 9",
+  "programa": "stanford-cs336",
+  "minutos": 28,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Reconocer una ley de potencias en un gráfico log-log y ajustarla con mínimos cuadrados",
+    "Usar las leyes de Kaplan y la regla C ≈ 6ND para estimar pérdida, costo y tiempo de un entrenamiento",
+    "Explicar los perfiles IsoFLOP de Chinchilla y por qué parámetros y tokens deben crecer al mismo ritmo",
+    "Explicar por qué Kaplan y Chinchilla llegaron a exponentes distintos y qué cuestionó el intento de réplica",
+    "Seguir cómo Llama 3 usó leyes de escalado para elegir tamaño y predecir desempeño en tareas",
+    "Describir cómo μP permite ajustar hiperparámetros en un modelo chico y transferirlos a uno grande"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla el **módulo 9 de CS 336: Language Modeling from Scratch**, el curso de Stanford University (primavera 2026, docentes Tatsunori Hashimoto y Percy Liang) que enseña a construir un modelo de lenguaje desde cero. Es la primera de dos clases sobre leyes de escalado: esta es la del lunes 27 de abril y la segunda, la del lunes 4 de mayo.\n\n**Tema oficial publicado por el curso:**\n\n1. Leyes de escalado (Scaling laws), clase del lunes 27 de abril a cargo de Tatsunori Hashimoto\n\nAclaración importante: la página oficial publica para esta sesión **solo el título** (\"Scaling laws\"), el nombre del docente y un enlace a las diapositivas en PDF (`lecture_09.pdf` en el repositorio `stanford-cs336/lectures`), que no pudimos leer desde acá. No transcribimos ni inventamos lo que se dijo en clase. La lección desarrolla el tema con los trabajos que lo fundaron y lo usan: Hestness y colegas (2017), Kaplan y colegas (2020), Hoffmann y colegas (Chinchilla, 2022), el intento de réplica de Chinchilla (2024), μP (2022) y el reporte técnico de Llama 3 (2024).\n\nContexto del calendario oficial: el **Trabajo práctico 3 (Escalado)** sale el 29 de abril, dos días después de esta clase, y vence el 6 de mayo. Lo que ves acá es la base para hacerlo.\n\nVas a recorrer, en este orden: qué es una ley de escalado y por qué sirve, cómo se ajusta una, las leyes de Kaplan, el giro de Chinchilla con los perfiles IsoFLOP, por qué no coinciden, cómo se usa todo esto para decidir un entrenamiento real (Llama 3) y cómo se escalan los hiperparámetros."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Leyes de escalado: predecir lo grande con experimentos chicos",
+      "md": "Imaginá que tenés presupuesto para **un** entrenamiento grande, de esos que cuestan meses de miles de GPUs. No podés probar diez tamaños de modelo y quedarte con el mejor. Lo que sí podés es entrenar muchos modelos chicos, baratos, y mirar cómo cambia la pérdida a medida que crecen. Si ese cambio sigue una regla simple, la extrapolás y elegís el entrenamiento grande **antes** de gastar la plata. Eso es una **ley de escalado**: una fórmula que predice el desempeño de un modelo a partir de cuánto lo agrandás.\n\nLa forma que aparece una y otra vez es una **ley de potencias**: L = a · x^(−b), donde L es la pérdida (la entropía cruzada en datos de validación), x es lo que agrandás (parámetros, datos o cómputo) y b es el exponente. Si tomás logaritmo de los dos lados queda log L = log a − b · log x: **una recta en un gráfico log-log**. Esa es la prueba visual. Si tus puntos forman una recta en escala logarítmica, tenés una ley de potencias, y la pendiente es el exponente.\n\nUna consecuencia práctica: con una ley de potencias, **cada vez que multiplicás x por 10, la pérdida se multiplica por el mismo factor** 10^(−b). No importa si pasás de 1 a 10 millones o de 1.000 a 10.000 millones. Por eso la mejora parece frenarse en escala lineal (cada salto cuesta diez veces más) aunque en escala logarítmica la tendencia sea perfectamente pareja.\n\nEl antecedente moderno es **Deep Learning Scaling is Predictable, Empirically** (Hestness y colegas, Baidu, 2017). Midieron traducción automática, modelado de lenguaje, procesamiento de imágenes y reconocimiento de voz, y encontraron leyes de potencias en el error de generalización en todos los dominios. Dos observaciones suyas siguen vigentes: las mejoras de arquitectura **corren la curva pero no parecen cambiar el exponente**, y el tamaño del modelo que conviene crece **más lento que lineal** con los datos.\n\nOjo con un detalle: una ley de potencias pura dice que la pérdida baja a cero si agrandás para siempre. Eso no puede ser, porque el texto tiene una incertidumbre propia (nadie predice perfecto la próxima palabra). Por eso las versiones más completas agregan una constante E, la **pérdida irreducible**: L = E + a · x^(−b)."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: ajustar una ley de potencias y extrapolar",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\n# Datos sintéticos: 6 modelos chicos cuya pérdida sigue una ley de potencias con ruido\nrng = np.random.default_rng(42)\nN = np.array([1e6, 3e6, 1e7, 3e7, 1e8, 3e8])          # parámetros (sin embeddings)\nL = (8.8e13 / N) ** 0.076 * np.exp(rng.normal(0, 0.01, N.size))   # ley de Kaplan + 1 % de ruido\n\n# En escala log-log una ley de potencias es una recta: log L = b*log N + c\nb, c = np.polyfit(np.log10(N), np.log10(L), 1)\nprint(f\"Pendiente ajustada: {b:.4f}  (exponente verdadero: -0.076)\")\n\nfor n in (1e9, 1e10, 1e11):\n    pred = 10 ** (c + b * np.log10(n))\n    real = (8.8e13 / n) ** 0.076\n    print(f\"N = {n:.0e}: predicción {pred:.3f}  vs  ley verdadera {real:.3f}\")\n\n# Cuánto baja la pérdida por cada 10x de parámetros\nprint(f\"Factor por cada 10x: {10 ** b:.3f}\")",
+      "salida": "Pendiente ajustada: -0.0786  (exponente verdadero: -0.076)\nN = 1e+09: predicción 2.341  vs  ley verdadera 2.376\nN = 1e+10: predicción 1.954  vs  ley verdadera 1.994\nN = 1e+11: predicción 1.630  vs  ley verdadera 1.674\nFactor por cada 10x: 0.834",
+      "pie": "Solo NumPy. Los datos son sintéticos: salen de la ley L(N) de Kaplan con 1 % de ruido, para ver cuánto se equivoca la extrapolación. Con seis modelos de hasta 300 millones, la predicción a 100.000 millones se desvía menos de 3 %. Con datos reales los errores suelen ser mayores."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Kaplan y colegas (2020): parámetros, datos y cómputo",
+      "md": "El trabajo que instaló el tema en modelos de lenguaje es **Scaling Laws for Neural Language Models** (Kaplan y colegas, OpenAI, 2020). Entrenaron transformers de muchos tamaños y encontraron que la pérdida sigue leyes de potencias en tres variables, a lo largo de más de siete órdenes de magnitud:\n\n- **Parámetros**: L(N) = (N_c / N)^α_N, con α_N ≈ 0,076 y N_c ≈ 8,8 × 10¹³. N cuenta solo los parámetros **sin embeddings** (sin las tablas de vocabulario y posición).\n- **Datos**: L(D) = (D_c / D)^α_D, con α_D ≈ 0,095 y D_c ≈ 5,4 × 10¹³ tokens.\n- **Cómputo**: L(C_min) = (C_c / C_min)^α_C, con α_C ≈ 0,050 y C_c ≈ 3,1 × 10⁸ petaFLOP-días.\n\nCada ley vale cuando las otras dos variables no son el cuello de botella. Las constantes N_c y D_c dependen del vocabulario y la tokenización, así que no tienen un significado universal: lo que se transfiere es la forma y, con cuidado, el exponente.\n\nDos herramientas de ese paper se usan en todos lados. La primera: **C ≈ 6ND**. Entrenar cuesta unas 6 operaciones por parámetro y por token: 2 en el forward (una multiplicación y una suma por peso) y unas 4 en el backward. La segunda: **la forma del modelo importa poco**. Dentro de un rango amplio, cambiar ancho y profundidad manteniendo N casi no mueve la pérdida. Lo que manda es cuántos parámetros hay, no cómo están acomodados.\n\nY la conclusión que más influyó: si tenés un presupuesto de cómputo fijo, **conviene un modelo muy grande entrenado con relativamente pocos datos, frenado bastante antes de converger**. Kaplan estimó que, al crecer el cómputo, N óptimo crece como C^0,73 y los datos solo como C^0,27. Con 10 veces más cómputo, el modelo debía crecer unas 5,4 veces y los datos apenas 1,9 veces. Los modelos gigantes de esos años fueron en esa dirección: Gopher, por ejemplo, tenía 280.000 millones de parámetros y se entrenó con 300.000 millones de tokens, apenas uno por parámetro."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: cuánto baja la pérdida y cuánto cuesta",
+      "md": "Usamos la ley de parámetros de Kaplan, $L(N) = (N_c/N)^{\\alpha_N}$ con $N_c = 8{,}8 \\times 10^{13}$ y $\\alpha_N = 0{,}076$, y la regla de costo $C \\approx 6ND$. En palabras: la pérdida depende de qué tan lejos estás de una constante de referencia, elevada a un exponente chico; y el costo es seis veces parámetros por tokens.",
+      "pasos": [
+        "Modelo de 1.000 millones de parámetros sin embeddings: N_c / N = 8,8 × 10¹³ / 10⁹ = 88.000.",
+        "ln(88.000) ≈ 11,385. Multiplicado por 0,076 da 0,865. e^0,865 ≈ 2,376. Pérdida predicha: 2,376 nats por token.",
+        "Diez veces más grande (10.000 millones): el factor es 10^(−0,076) ≈ 0,8395. Pérdida: 2,376 × 0,8395 ≈ 1,994. El juguete de arriba da los mismos valores en la columna \"ley verdadera\".",
+        "Costo de entrenar ese modelo de 10.000 millones con 200.000 millones de tokens: C = 6 × 10¹⁰ × 2 × 10¹¹ = 1,2 × 10²². La tabla de Chinchilla da 1,23 × 10²² para 10.000 millones de parámetros y 205.100 millones de tokens: coincide.",
+        "Tiempo: una GPU que rinde 4 × 10¹⁴ FLOPs por segundo al 40 % de utilización hace 1,6 × 10¹⁴ útiles por segundo. Con 1.000 GPUs, 1,6 × 10¹⁷ por segundo. 1,2 × 10²² / 1,6 × 10¹⁷ = 75.000 segundos, unas 21 horas.",
+        "Lectura: bajar la pérdida de 2,38 a 1,99 costó 10 veces más parámetros y, si mantenés la proporción de tokens, 100 veces más cómputo. Las leyes de escalado no te regalan mejoras; te dicen con precisión cuánto cuestan."
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Chinchilla (2022): perfiles IsoFLOP y el reparto mitad y mitad",
+      "md": "En 2022, **Training Compute-Optimal Large Language Models** (Hoffmann y colegas, DeepMind) rehízo la pregunta con más cuidado: **dado un presupuesto C, ¿qué combinación de N y D da la menor pérdida?** Entrenaron más de 400 modelos, de unos 70 millones a más de 16.000 millones de parámetros, con 5.000 a 500.000 millones de tokens, y atacaron la pregunta por tres caminos:\n\n1. **Mínimo de las curvas de entrenamiento**: para cada cantidad de FLOPs, mirar qué modelo tenía la menor pérdida en ese punto de su entrenamiento.\n2. **Perfiles IsoFLOP**: fijar 9 presupuestos (de 6 × 10¹⁸ a 3 × 10²¹ FLOPs), y para cada uno entrenar modelos de distintos tamaños con D = C / (6N). La pérdida contra el tamaño forma un valle; el fondo del valle es el tamaño óptimo para ese presupuesto.\n3. **Ajuste paramétrico**: ajustar L(N, D) = E + A/N^α + B/D^β a todos los experimentos. El resultado publicado es E = 1,69, A = 406,4, B = 410,7, α = 0,34 y β = 0,28.\n\nCon N_opt ∝ C^a y D_opt ∝ C^b, los tres caminos dieron a = 0,50, 0,49 y 0,46, contra 0,73 de Kaplan. Es decir: **parámetros y tokens tienen que crecer al mismo ritmo**. Si duplicás el modelo, duplicá los datos. Mirando la Tabla 3 del paper aparece una regla práctica: unos **20 tokens por parámetro** (1.000 millones de parámetros con 20.200 millones de tokens; 10.000 millones con 205.100 millones).\n\nEl diagnóstico fue fuerte: los modelos grandes de la época estaban **subentrenados**. Para probarlo entrenaron **Chinchilla**: 70.000 millones de parámetros y 1,4 billones de tokens, con el mismo cómputo que Gopher (280.000 millones de parámetros, 300.000 millones de tokens). Chinchilla le ganó a Gopher, a GPT-3 (175.000 millones), a Jurassic-1 (178.000 millones) y a Megatron-Turing NLG (530.000 millones) en un conjunto amplio de tareas, y llegó a 67,5 % en MMLU, más de 7 puntos arriba de Gopher. Además, al ser 4 veces más chico, es mucho más barato de usar."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Tamaños óptimos estimados por Chinchilla (Tabla 3, enfoque 1)",
+      "columnas": [
+        "Parámetros",
+        "FLOPs",
+        "Tokens",
+        "Tokens por parámetro"
+      ],
+      "filas": [
+        [
+          "400 millones",
+          "1,92 × 10¹⁹",
+          "8.000 millones",
+          "20"
+        ],
+        [
+          "1.000 millones",
+          "1,21 × 10²⁰",
+          "20.200 millones",
+          "20,2"
+        ],
+        [
+          "10.000 millones",
+          "1,23 × 10²²",
+          "205.100 millones",
+          "20,5"
+        ],
+        [
+          "67.000 millones",
+          "5,76 × 10²³",
+          "1,5 billones",
+          "22,4"
+        ],
+        [
+          "175.000 millones",
+          "3,85 × 10²⁴",
+          "3,7 billones",
+          "21,1"
+        ],
+        [
+          "280.000 millones",
+          "9,90 × 10²⁴",
+          "5,9 billones",
+          "21,1"
+        ],
+        [
+          "520.000 millones",
+          "3,43 × 10²⁵",
+          "11,0 billones",
+          "21,2"
+        ],
+        [
+          "1 billón",
+          "1,27 × 10²⁶",
+          "21,2 billones",
+          "21,2"
+        ]
+      ]
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Perfiles IsoFLOP: pérdida contra tamaño con el cómputo fijo",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "100M",
+            "300M",
+            "1B",
+            "3B",
+            "10B",
+            "30B",
+            "100B"
+          ],
+          "datasets": [
+            {
+              "label": "C = 10²⁰ FLOPs",
+              "data": [
+                2.76,
+                2.626,
+                2.608,
+                2.701,
+                2.927,
+                3.264,
+                3.812
+              ]
+            },
+            {
+              "label": "C = 10²¹ FLOPs",
+              "data": [
+                2.62,
+                2.434,
+                2.34,
+                2.336,
+                2.416,
+                2.569,
+                2.839
+              ]
+            },
+            {
+              "label": "C = 10²² FLOPs",
+              "data": [
+                2.546,
+                2.334,
+                2.199,
+                2.145,
+                2.148,
+                2.204,
+                2.328
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Parámetros del modelo (escala logarítmica)"
+              }
+            },
+            "y": {
+              "title": {
+                "display": true,
+                "text": "Pérdida predicha (nats por token)"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Valores calculados con el ajuste paramétrico publicado por Hoffmann y colegas, L = 1,69 + 406,4/N^0,34 + 410,7/D^0,28, con D = C/(6N). No son mediciones: muestran la forma de valle. Cada curva tiene su mínimo y el mínimo se corre a la derecha cuando crece el cómputo."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "El ajuste de Chinchilla en código: óptimos y Gopher contra Chinchilla",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\n# Ajuste paramétrico de Hoffmann y otros (2022), enfoque 3\nE, A, B, alfa, beta = 1.69, 406.4, 410.7, 0.34, 0.28\n\ndef perdida(N, D):\n    return E + A / N**alfa + B / D**beta\n\n# Con C ≈ 6·N·D fijo, buscamos el N que minimiza la pérdida (grilla en escala log)\nfor C in (1e20, 1e22, 1e24):\n    Ns = np.logspace(7, 13, 4001)\n    Ds = C / (6 * Ns)\n    i = np.argmin(perdida(Ns, Ds))\n    print(f\"C = {C:.0e}: N óptimo {Ns[i]:.2e}, D óptimo {Ds[i]:.2e}, \"\n          f\"tokens por parámetro {Ds[i] / Ns[i]:5.1f}, pérdida {perdida(Ns[i], Ds[i]):.3f}\")\n\n# Gopher vs Chinchilla con el mismo ajuste\nfor nombre, N, D in ((\"Gopher\", 280e9, 300e9), (\"Chinchilla\", 70e9, 1.4e12)):\n    print(f\"{nombre:>10}: C = {6 * N * D:.2e} FLOPs, pérdida predicha {perdida(N, D):.3f}\")\n\n# Exponente teórico del óptimo: N_opt ∝ C^(beta / (alfa + beta))\nprint(f\"a = beta/(alfa+beta) = {beta / (alfa + beta):.2f}\")",
+      "salida": "C = 1e+20: N óptimo 6.44e+08, D óptimo 2.59e+10, tokens por parámetro  40.2, pérdida 2.600\nC = 1e+22: N óptimo 5.15e+09, D óptimo 3.23e+11, tokens por parámetro  62.8, pérdida 2.139\nC = 1e+24: N óptimo 4.14e+10, D óptimo 4.03e+12, tokens por parámetro  97.5, pérdida 1.911\n    Gopher: C = 5.04e+23 FLOPs, pérdida predicha 1.993\nChinchilla: C = 5.88e+23 FLOPs, pérdida predicha 1.937\na = beta/(alfa+beta) = 0.45",
+      "pie": "Solo NumPy, con las constantes publicadas del enfoque 3. Fijate dos cosas. El exponente sale 0,45 y no 0,46 porque las constantes publicadas están redondeadas. Y los tokens por parámetro crecen con el cómputo (40, 63, 97) en vez de quedarse cerca de 20: el enfoque 3 publicado no coincide con los otros dos, que es justo lo que señaló el intento de réplica de 2024. Con 6ND, Gopher y Chinchilla dan cómputos parecidos pero no idénticos."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Por qué Kaplan y Chinchilla no coinciden, y qué tan firmes son los números",
+      "md": "Si los dos trabajos miden lo mismo, ¿por qué uno dice 0,73 y el otro 0,50? Hoffmann y colegas señalan diferencias concretas en la Sección 2 de su paper:\n\n- **El cronograma de la tasa de aprendizaje.** Kaplan usó una cantidad fija de tokens de entrenamiento y el mismo cronograma para todos los modelos. Chinchilla sostiene que la mejor pérdida final se logra cuando el ciclo del coseno **coincide aproximadamente con la cantidad de pasos de entrenamiento**, y que un ciclo mucho más largo que el entrenamiento deja modelos subentrenados. Si medís un modelo a mitad de un ciclo pensado para más pasos, subestimás lo que rinden los datos extra.\n- **La escala de los experimentos.** Chinchilla incluye modelos de hasta 16.000 millones de parámetros; según ellos, la mayoría de las corridas de Kaplan eran mucho más chicas, muchas de menos de 100 millones.\n\nLa lección metodológica vale para cualquier ley de escalado: **el exponente que medís depende de cómo entrenás los modelos chicos**. Si los entrenás mal (cronograma equivocado, hiperparámetros no ajustados al tamaño), la ley te va a recomendar algo distinto de lo óptimo, y el error se amplifica al extrapolar tres o cuatro órdenes de magnitud.\n\nY Chinchilla tampoco es palabra santa. En 2024, **Chinchilla Scaling: A replication attempt** (Besiroglu y colegas, Epoch AI) reconstruyó los datos del enfoque 3 a partir de los gráficos del paper y encontró tres problemas: las estimaciones publicadas no concuerdan con los enfoques 1 y 2, no lograron reproducir un buen ajuste con esos números, y los intervalos de confianza eran implausiblemente angostos (harían falta más de 600.000 experimentos, cuando probablemente hubo menos de 500). Su nueva estimación con el enfoque 3 sí concuerda con los otros dos. Lo viste en el código: con las constantes publicadas, los tokens por parámetro se alejan de 20 a medida que crece el cómputo."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Cómo se hace un estudio de leyes de escalado",
+      "mermaid": "flowchart TD\n  A[\"Fijar arquitectura, datos y tokenizador\"] --> B[\"Ajustar hiperparámetros a escala chica (por ejemplo con muP)\"]\n  B --> C[\"Elegir 5 a 10 presupuestos de cómputo baratos\"]\n  C --> D[\"Por presupuesto: entrenar varios tamaños con D = C/(6N)\"]\n  D --> E[\"Ajustar una parábola por perfil y tomar el mínimo\"]\n  E --> F[\"Ajustar N óptimo contra C en escala log-log\"]\n  F --> G{\"¿Los puntos forman una recta y los enfoques concuerdan?\"}\n  G -- no --> B\n  G -- sí --> H[\"Extrapolar al presupuesto grande\"]\n  H --> I[\"Entrenar el modelo final y comparar con la predicción\"]",
+      "pie": "Resume el enfoque IsoFLOP de Chinchilla y el procedimiento que describe el reporte de Llama 3. La vuelta atrás es la parte que más se saltea y la que más cuesta cuando sale mal."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: el método IsoFLOP de punta a punta",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\n# \"Laboratorio\" inventado para el ejemplo: la pérdida verdadera tiene alfa = beta,\n# así que el óptimo debería escalar con a = 0,5. No lo sabemos: lo vamos a medir.\ndef perdida_verdadera(N, D):\n    return 1.7 + 400 / N**0.34 + 1108 / D**0.34\n\nrng = np.random.default_rng(7)\npresupuestos = np.logspace(np.log10(6e18), np.log10(3e21), 9)   # 9 presupuestos, como en Chinchilla\nN_opt = []\nfor C in presupuestos:\n    Ns = np.logspace(np.log10(C) / 2 - 2.2, np.log10(C) / 2 - 0.2, 8)   # 8 tamaños por presupuesto\n    Ls = perdida_verdadera(Ns, C / (6 * Ns)) + rng.normal(0, 0.003, Ns.size)\n    k2, k1, k0 = np.polyfit(np.log10(Ns), Ls, 2)        # parábola en log N (perfil IsoFLOP)\n    N_opt.append(10 ** (-k1 / (2 * k2)))                 # vértice de la parábola\n\na, logG = np.polyfit(np.log10(presupuestos), np.log10(N_opt), 1)\nprint(f\"Exponente medido a = {a:.3f}  (si D = C/(6N), entonces b = 1 - a = {1 - a:.3f})\")\nfor C in (5.76e23, 3.8e25):\n    N = 10 ** (logG + a * np.log10(C))\n    print(f\"C = {C:.2e}: N óptimo ≈ {N:.2e}, D ≈ {C / (6 * N):.2e}, tokens por parámetro ≈ {C / (6 * N * N):.0f}\")",
+      "salida": "Exponente medido a = 0.505  (si D = C/(6N), entonces b = 1 - a = 0.495)\nC = 5.76e+23: N óptimo ≈ 7.26e+10, D ≈ 1.32e+12, tokens por parámetro ≈ 18\nC = 3.80e+25: N óptimo ≈ 6.01e+11, D ≈ 1.05e+13, tokens por parámetro ≈ 18",
+      "pie": "Solo NumPy. El laboratorio es inventado: su pérdida verdadera tiene α = β = 0,34 y una B elegida para que el óptimo quede cerca de 20 tokens por parámetro. El método lo recupera solo mirando experimentos baratos (9 presupuestos de 6 × 10¹⁸ a 3 × 10²¹, como Chinchilla): a ≈ 0,5 y unos 18 tokens por parámetro al extrapolar."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Caso real: cómo Meta eligió el tamaño de Llama 3",
+      "md": "El reporte **The Llama 3 Herd of Models** (Meta, 2024) cuenta cómo usaron leyes de escalado para decidir su modelo insignia, y es un buen ejemplo de todo el procedimiento.\n\nHicieron experimentos IsoFLOP con presupuestos entre 6 × 10¹⁸ y 10²² FLOPs, con modelos de 40 millones a 16.000 millones de parámetros. Ajustaron la cantidad óptima de tokens como una ley de potencias del cómputo, N*(C) = A · C^α, con (α, A) = (0,53, 0,29). Extrapolando a su presupuesto de 3,8 × 10²⁵ FLOPs, la ley sugería un modelo de **402.000 millones de parámetros entrenado con 16,55 billones de tokens**. Eso son unos 41 tokens por parámetro, no 20: cada laboratorio tiene que medir su propia ley con sus datos y su arquitectura. Eligieron **405.000 millones**, porque observaron que los perfiles IsoFLOP se vuelven más planos cerca del mínimo a medida que crece el cómputo: errar un poco el tamaño cuesta poco.\n\nLo más interesante es el segundo paso. A nadie le importa la pérdida por sí misma; importa el desempeño en tareas. Meta lo predijo en dos etapas: primero relacionaron linealmente los FLOPs con la log-verosimilitud normalizada de la respuesta correcta en cada benchmark, usando modelos de hasta 10²² FLOPs; después ajustaron una curva sigmoide entre esa log-verosimilitud y la exactitud, sumando modelos de Llama 2. Según el reporte, el método extrapoló bien a lo largo de cuatro órdenes de magnitud y apenas subestimó la exactitud final de Llama 3 405B en ARC Challenge.\n\nHay un motivo más para alejarse de \"20 tokens por parámetro\", que Chinchilla mismo deja entrever: el óptimo de Chinchilla minimiza el costo de **entrenar**. Si el modelo va a responder millones de consultas, también pesa el costo de **usarlo**, que crece con N. Por eso muchos modelos chicos y medianos se entrenan con muchos más tokens que el óptimo de entrenamiento: gastás más una vez para ahorrar en cada consulta."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Escalar los hiperparámetros: μP y el tamaño de lote",
+      "md": "Para que una ley de escalado sea confiable, cada modelo chico tiene que estar bien entrenado, y eso incluye su tasa de aprendizaje. El problema: la tasa óptima cambia con el tamaño del modelo. Si la buscás de nuevo en cada tamaño, el estudio sale carísimo; si usás la misma para todos, los modelos grandes quedan mal ajustados y tu ley se tuerce.\n\n**μP** (Maximal Update Parametrization), de **Tensor Programs V** (Yang, Hu y colegas, 2022), propone otra forma de inicializar y de escalar las tasas de aprendizaje por capa según el ancho, de modo que **muchos hiperparámetros óptimos se mantienen estables cuando el modelo crece**. El procedimiento, que llaman **μTransfer**, es: parametrizás el modelo grande en μP, ajustás los hiperparámetros en una versión chica y los copiás tal cual. En el paper, transfiriendo desde un modelo de 40 millones de parámetros superaron los números publicados de GPT-3 de 6.700 millones, con un costo de ajuste de solo 7 % del pre-entrenamiento total; y desde uno de 13 millones superaron a BERT-large.\n\nEl **tamaño de lote** también escala. Kaplan estimó que, con el cómputo óptimo, el lote crece aproximadamente como C^0,24 y la cantidad de pasos casi no cambia (C^0,03). Es coherente con lo que viste en paralelismo: el paralelismo de datos agranda el lote global, y eso solo sirve mientras un lote más grande siga mejorando cada paso.\n\n**Errores comunes y límites:**\n\n- **Extrapolar demasiado lejos.** Una recta ajustada en dos órdenes de magnitud y extendida cuatro más acumula error. Ajustá en el rango más ancho que puedas pagar y verificá con un punto intermedio.\n- **Comparar leyes con tokenizadores distintos.** Las constantes dependen del vocabulario; las pérdidas en nats por token no se comparan entre tokenizadores.\n- **Contar mal los parámetros.** Kaplan excluye los embeddings; si los incluís en modelos chicos, donde pesan mucho, la curva se dobla.\n- **Olvidar la pérdida irreducible.** Sin E, la ley predice que la pérdida baja a cero; con modelos grandes eso sobreestima la mejora.\n- **Suponer que la pérdida es el desempeño.** Bajar la pérdida no garantiza mejorar cada tarea por igual; por eso Llama 3 agregó el paso de pérdida a exactitud.\n- **Copiar \"20 tokens por parámetro\" sin medir.** Es una regla de Chinchilla para sus datos y su arquitectura, y solo minimiza el costo de entrenamiento."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Diseñá tu entrenamiento con un presupuesto fijo",
+      "md": "Tenés 10²² FLOPs para pre-entrenar un modelo. Vas a decidir su tamaño con dos recetas distintas y a comparar.",
+      "pasos": [
+        "Con la regla práctica de Chinchilla (D = 20N) y C = 6ND, despejá N y D para C = 10²².",
+        "Compará tu resultado con la fila de 10.000 millones de la Tabla 3 de Chinchilla.",
+        "Con el ajuste paramétrico publicado (E = 1,69, A = 406,4, B = 410,7, α = 0,34, β = 0,28), calculá la pérdida predicha de tu modelo y la de uno de 30.000 millones con el mismo cómputo.",
+        "Con la receta de Kaplan (N ∝ C^0,73), si tu presupuesto creciera 100 veces, ¿cuánto crecería el modelo? ¿Y con la de Chinchilla (a = 0,5)?",
+        "Corré el juguete IsoFLOP cambiando el exponente de D de 0,34 a 0,28 en la pérdida verdadera. ¿Qué pasa con el exponente medido a?",
+        "En una línea: ¿entrenarías más tokens que el óptimo si el modelo va a atender millones de consultas por día? ¿Por qué?"
+      ],
+      "listo": "Está bien si: obtenés N ≈ 9.100 millones y D ≈ 183.000 millones de tokens; ves que coincide en orden con la fila de 10.000 millones y 1,23 × 10²²; tus pérdidas predichas dan cerca de 2,15 para tu modelo y cerca de 2,20 para el de 30.000 millones; calculás 100^0,73 ≈ 29 contra 100^0,5 = 10; el juguete modificado mide un a menor que 0,5 (el modelo crece más lento que los datos); y tu respuesta final menciona el costo de inferencia.",
+      "solucion": "1. C = 6 · N · 20N = 120N². N = √(10²² / 120) = √(8,33 × 10¹⁹) ≈ **9,13 × 10⁹** parámetros. D = 20N ≈ **1,83 × 10¹¹** tokens.\n\n2. La Tabla 3 dice 10.000 millones con 205.100 millones de tokens y 1,23 × 10²² FLOPs: tu cuenta, con un poco menos de cómputo, da un poco menos de cada cosa. Coincide.\n\n3. Para N = 9,13 × 10⁹ y D = 1,83 × 10¹¹: 406,4 / N^0,34 ≈ 0,167 y 410,7 / D^0,28 ≈ 0,289, total ≈ 1,69 + 0,162 + 0,293 ≈ **2,145**. Para N = 3 × 10¹⁰, D = 10²² / (6 × 3 × 10¹⁰) ≈ 5,6 × 10¹⁰: el gráfico IsoFLOP de la lección marca **2,204** para ese punto. El modelo más grande, con menos datos, rinde peor.\n\n4. Kaplan: 100^0,73 ≈ **29 veces** más grande (y datos 100^0,27 ≈ 3,5 veces). Chinchilla: 100^0,5 = **10 veces** más grande y 10 veces más datos.\n\n5. Con β = 0,28 < α = 0,34, la ley verdadera tiene a = β/(α + β) = 0,28/0,62 ≈ 0,45: el juguete mide un valor cercano y menor a 0,5. Cuando los datos rinden menos por unidad (β chico), conviene volcar más cómputo en datos.\n\n6. Sí: el óptimo de Chinchilla minimiza solo el costo de entrenar. Si el modelo atiende mucho tráfico, conviene uno más chico entrenado con más tokens, porque cada consulta cuesta proporcional a N."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Una ley de escalado convierte una decisión carísima en una cuenta: entrenás muchos modelos chicos, verificás que la pérdida sigue una **ley de potencias** (una recta en log-log, con su pérdida irreducible), y extrapolás. La pregunta central es cómo repartir un presupuesto **C ≈ 6ND** entre parámetros y datos: Kaplan dijo casi todo a parámetros, Chinchilla dijo **mitad y mitad** (unos 20 tokens por parámetro) y Llama 3 midió su propia ley. Los números cambian según cómo entrenás los modelos chicos, así que la ley vale tanto como el cuidado de tus experimentos."
+    }
+  ],
+  "resumen": [
+    "Una **ley de escalado** predice la pérdida de un modelo grande a partir de modelos chicos; su forma típica es una **ley de potencias**, una recta en escala log-log, más una pérdida irreducible.",
+    "Kaplan y colegas (2020) midieron leyes en parámetros, datos y cómputo, y popularizaron **C ≈ 6ND**; su receta favorecía modelos enormes con pocos datos (N ∝ C^0,73).",
+    "Chinchilla (2022) usó **perfiles IsoFLOP** y un ajuste paramétrico, y concluyó que parámetros y tokens deben crecer igual, unos 20 tokens por parámetro.",
+    "La diferencia se explica en parte por el cronograma de la tasa de aprendizaje y la escala de los experimentos; en 2024 un intento de réplica encontró inconsistencias en el ajuste paramétrico publicado.",
+    "Llama 3 midió su propia ley (402.000 millones con 16,55 billones de tokens para 3,8 × 10²⁵ FLOPs), eligió 405.000 millones y predijo desempeño en tareas en dos pasos.",
+    "**μP** hace que los hiperparámetros óptimos se mantengan al crecer el ancho, así se ajustan en modelos chicos y se transfieren a los grandes."
+  ],
+  "glosario": [
+    {
+      "es": "Ley de escalado",
+      "en": "scaling law",
+      "def": "Relación empírica que predice el desempeño de un modelo a partir de su tamaño, sus datos o su cómputo."
+    },
+    {
+      "es": "Ley de potencias",
+      "en": "power law",
+      "def": "Relación de la forma y = a · x^(−b); en escala log-log se ve como una recta de pendiente −b."
+    },
+    {
+      "es": "Pérdida irreducible",
+      "en": "irreducible loss",
+      "def": "Piso de la pérdida que no baja aunque el modelo y los datos crezcan sin límite; en el ajuste de Chinchilla, E = 1,69."
+    },
+    {
+      "es": "Aproximación 6ND",
+      "en": "6ND approximation",
+      "def": "Regla que estima el cómputo de entrenamiento en unas 6 operaciones por parámetro y por token."
+    },
+    {
+      "es": "Perfil IsoFLOP",
+      "en": "IsoFLOP profile",
+      "def": "Curva de pérdida contra tamaño del modelo con el cómputo total fijo; su mínimo marca el tamaño óptimo para ese presupuesto."
+    },
+    {
+      "es": "Óptimo en cómputo",
+      "en": "compute-optimal",
+      "def": "Combinación de parámetros y tokens que da la menor pérdida para un presupuesto de cómputo dado."
+    },
+    {
+      "es": "μP",
+      "en": "Maximal Update Parametrization",
+      "def": "Forma de parametrizar una red para que sus hiperparámetros óptimos se mantengan estables al crecer el ancho."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Graficás la pérdida de 6 modelos contra su cantidad de parámetros en escala log-log y ves una recta de pendiente −0,08. ¿Qué te dice?",
+      "opciones": [
+        "Que la pérdida baja 8 % por cada parámetro nuevo",
+        "Que cada vez que multiplicás los parámetros por 10, la pérdida se multiplica por 10^(−0,08) ≈ 0,83",
+        "Que el modelo dejó de mejorar",
+        "Que la pérdida llegará a cero con 10 veces más parámetros"
+      ],
+      "correcta": 1,
+      "explicacion": "Una recta en log-log es una ley de potencias: multiplicar x por 10 multiplica L por el mismo factor 10^pendiente, sea cual sea el punto de partida."
+    },
+    {
+      "pregunta": "Con la regla C ≈ 6ND, ¿cuánto cómputo cuesta entrenar un modelo de 1.000 millones de parámetros con 20.000 millones de tokens?",
+      "opciones": [
+        "1,2 × 10¹⁹ FLOPs",
+        "1,2 × 10²⁰ FLOPs",
+        "2 × 10¹⁹ FLOPs",
+        "6 × 10²¹ FLOPs"
+      ],
+      "correcta": 1,
+      "explicacion": "6 × 10⁹ × 2 × 10¹⁰ = 1,2 × 10²⁰. La Tabla 3 de Chinchilla da 1,21 × 10²⁰ para ese tamaño."
+    },
+    {
+      "pregunta": "Según Chinchilla, si tu presupuesto de cómputo se multiplica por 4, ¿cómo conviene repartirlo?",
+      "opciones": [
+        "Modelo 4 veces más grande, mismos datos",
+        "Modelo unas 2 veces más grande y unas 2 veces más datos",
+        "Mismo modelo, 4 veces más datos",
+        "Modelo 3 veces más grande y 1,3 veces más datos"
+      ],
+      "correcta": 1,
+      "explicacion": "Con a ≈ b ≈ 0,5, N y D crecen como √C: con 4 veces más cómputo, cada uno se duplica."
+    },
+    {
+      "pregunta": "¿Qué diferencia de método señalan Hoffmann y colegas para explicar por qué Kaplan recomendaba modelos más grandes?",
+      "opciones": [
+        "Kaplan usaba otro tokenizador",
+        "Kaplan usó un número fijo de tokens y el mismo cronograma de tasa de aprendizaje para todos los modelos",
+        "Kaplan no contaba los parámetros de atención",
+        "Kaplan entrenaba sin GPUs"
+      ],
+      "correcta": 1,
+      "explicacion": "Chinchilla sostiene que el ciclo del coseno debe coincidir aproximadamente con los pasos de entrenamiento; con un cronograma fijo se subestima lo que aportan más datos."
+    },
+    {
+      "pregunta": "La ley de escalado de Meta sugería 402.000 millones de parámetros y eligieron 405.000 millones. ¿Por qué no les preocupó la diferencia?",
+      "opciones": [
+        "Porque usaron μP",
+        "Porque los perfiles IsoFLOP se aplanan cerca del mínimo al crecer el cómputo, así que errar un poco el tamaño cuesta poco",
+        "Porque la pérdida no importa",
+        "Porque 405 es múltiplo de 8"
+      ],
+      "correcta": 1,
+      "explicacion": "El reporte de Llama 3 observa que el valle se vuelve más plano con más cómputo: cerca del óptimo, la pérdida es poco sensible al tamaño exacto."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Stanford CS336: Language Modeling from Scratch (calendario oficial, primavera 2026)",
+      "url": "https://cs336.stanford.edu"
+    },
+    {
+      "nombre": "Kaplan y otros: Scaling Laws for Neural Language Models",
+      "url": "https://arxiv.org/abs/2001.08361"
+    },
+    {
+      "nombre": "Hoffmann y otros: Training Compute-Optimal Large Language Models (Chinchilla)",
+      "url": "https://arxiv.org/abs/2203.15556"
+    },
+    {
+      "nombre": "Hestness y otros: Deep Learning Scaling is Predictable, Empirically",
+      "url": "https://arxiv.org/abs/1712.00409"
+    },
+    {
+      "nombre": "Besiroglu y otros: Chinchilla Scaling, A replication attempt",
+      "url": "https://arxiv.org/abs/2404.10102"
+    },
+    {
+      "nombre": "Yang y otros: Tensor Programs V, Tuning Large Neural Networks via Zero-Shot Hyperparameter Transfer",
+      "url": "https://arxiv.org/abs/2203.03466"
+    },
+    {
+      "nombre": "Meta: The Llama 3 Herd of Models",
+      "url": "https://arxiv.org/pdf/2407.21783"
+    }
+  ],
+  "verificado": "2026-12-16",
+  "videos": []
+}

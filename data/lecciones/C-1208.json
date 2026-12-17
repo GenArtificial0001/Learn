@@ -1,0 +1,463 @@
+{
+  "id": "C-1208",
+  "titulo": "Paralelismo, parte 2 (22 abr)",
+  "subtitulo": "Repartir memoria y cómputo de un modelo de lenguaje entre muchas GPUs combinando datos, ZeRO/FSDP, tensores, pipeline y contexto",
+  "modulo": "Stanford University · CS 336: Language Modeling from Scratch · Módulo 8",
+  "programa": "stanford-cs336",
+  "minutos": 35,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Calcular cuánta memoria necesita entrenar un modelo con Adam en precisión mixta y por qué no entra en una GPU",
+    "Explicar all-reduce, reduce-scatter y all-gather, y por qué un all-reduce es un reduce-scatter más un all-gather",
+    "Comparar paralelismo de datos, ZeRO en sus tres etapas y FSDP en memoria por GPU y en comunicación por paso",
+    "Describir cómo Megatron parte el MLP entre GPUs y por qué el paralelismo de tensores se queda dentro del servidor",
+    "Calcular la burbuja de un pipeline y elegir micro-lotes y cronograma (GPipe, 1F1B, intercalado)",
+    "Leer una configuración real de paralelismo 4D, como la de Llama 3, y verificar que cierra"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla el **módulo 8 de CS 336: Language Modeling from Scratch**, el curso de Stanford University (primavera 2026, docentes Tatsunori Hashimoto y Percy Liang) que enseña a construir un modelo de lenguaje desde cero. Es la segunda de las dos clases sobre paralelismo: la primera fue el lunes 20 de abril y esta, el miércoles 22.\n\n**Tema oficial publicado por el curso:**\n\n1. Paralelismo (Parallelism), clase del miércoles 22 de abril a cargo de Tatsunori Hashimoto\n\nAclaración importante: la página oficial del curso publica para esta sesión **solo el título** (\"Parallelism\"), el nombre del docente y un enlace a las diapositivas en PDF (`lecture_08.pdf` en el repositorio `stanford-cs336/lectures`), que no pudimos leer desde acá. No transcribimos ni inventamos lo que se dijo en clase. Lo que sigue desarrolla el tema con las fuentes primarias que lo definen: los papers de ZeRO, Megatron-LM y GPipe, el tutorial oficial de FSDP2 de PyTorch y el reporte técnico de Llama 3.\n\nTambién conviene saber qué pasa alrededor de esta clase según el calendario oficial: el **Trabajo práctico 2 (Sistemas)** salió el 15 de abril y vence el 29, así que estas dos clases de paralelismo caen justo mientras lo estás haciendo.\n\nVas a recorrer, en este orden: por qué un modelo grande no entra en una GPU (memoria y tiempo), las operaciones colectivas que usan todas las técnicas, el paralelismo de datos y sus versiones que ahorran memoria (ZeRO y FSDP), el paralelismo de tensores, el paralelismo de pipeline, el paralelismo de contexto, y cómo se combinan en un entrenamiento real de 16.384 GPUs."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Paralelismo: el problema que resuelve",
+      "md": "Arrancá por una cuenta. Entrenar con **Adam en precisión mixta** obliga a guardar, por cada parámetro del modelo: el peso en 16 bits (2 bytes), su gradiente en 16 bits (2 bytes) y los estados del optimizador en 32 bits: una copia del peso, el momento y la varianza (4 + 4 + 4 = 12 bytes). Son **16 bytes por parámetro**. El paper de ZeRO lo escribe como 2Ψ + 2Ψ + KΨ con K = 12, donde Ψ es la cantidad de parámetros.\n\nCon un modelo de 7.500 millones de parámetros eso da 16 × 7,5 × 10⁹ = 120 × 10⁹ bytes, es decir **120 GB**, sin contar las activaciones (los resultados intermedios que el forward guarda para poder hacer el backward). Una H100 tiene 80 GB. El modelo, tal cual, no entra.\n\nEl segundo problema es el tiempo. Una regla útil (de Kaplan y colegas, 2020) dice que entrenar cuesta unas **6 operaciones de punto flotante por parámetro y por token**. Un modelo de 70.000 millones de parámetros entrenado con 1,4 billones de tokens (la receta de Chinchilla) pide 6 × 7 × 10¹⁰ × 1,4 × 10¹² ≈ 5,9 × 10²³ FLOPs. Si una GPU sostuviera 400 billones de FLOPs por segundo (4 × 10¹⁴), tardaría 1,5 × 10⁹ segundos: unos **47 años**. Con 4.096 GPUs, poco más de 4 días, si la comunicación no se come la ganancia.\n\nAhí está todo el tema: **repartir memoria y cómputo entre muchas GPUs sin que la comunicación entre ellas se vuelva el cuello de botella**. Hay cuatro formas básicas de cortar el trabajo, y cada una corta algo distinto:\n\n- **Datos**: cada GPU procesa ejemplos distintos con una copia (completa o fragmentada) del modelo.\n- **Tensores**: cada matriz de pesos se parte entre GPUs y cada una calcula un pedazo de la misma capa.\n- **Pipeline**: cada GPU se queda con un grupo de capas consecutivas, como una línea de montaje.\n- **Contexto (o secuencia)**: la secuencia larga de tokens se parte entre GPUs.\n\nNinguna gana siempre. Lo que las diferencia es **cuánto y cada cuánto se comunican**, y eso hay que mirarlo contra el hardware: dentro de un servidor las GPUs se hablan por enlaces muy rápidos (NVLink); entre servidores, por la red del clúster, que es bastante más lenta. Casi todas las decisiones de diseño salen de esa diferencia."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Las operaciones colectivas que usan todas las técnicas",
+      "columnas": [
+        "Operación",
+        "Qué hace",
+        "Ejemplo con 4 GPUs",
+        "Dónde aparece"
+      ],
+      "filas": [
+        [
+          "all-reduce",
+          "Suma (u otra reducción) los vectores de todas las GPUs y deja el resultado completo en todas",
+          "Cada GPU tiene un gradiente; al final todas tienen la suma",
+          "Paralelismo de datos clásico; tensores (Megatron)"
+        ],
+        [
+          "reduce-scatter",
+          "Suma los vectores pero deja a cada GPU solo un cuarto del resultado",
+          "La GPU 0 se queda con la suma de los elementos 0 a 24 %, la 1 con el siguiente cuarto...",
+          "ZeRO-2, ZeRO-3 y FSDP: gradientes fragmentados"
+        ],
+        [
+          "all-gather",
+          "Cada GPU aporta su pedazo y todas terminan con el vector completo",
+          "Cada GPU tiene un cuarto de los pesos; al final todas tienen los pesos enteros",
+          "ZeRO-3 y FSDP: reconstruir los pesos antes de usarlos"
+        ],
+        [
+          "broadcast",
+          "Una GPU manda el mismo dato a todas",
+          "La GPU 0 reparte los pesos iniciales",
+          "Inicialización"
+        ],
+        [
+          "send / recv",
+          "Comunicación punto a punto entre dos GPUs",
+          "La etapa 1 le pasa activaciones a la etapa 2",
+          "Paralelismo de pipeline"
+        ],
+        [
+          "all-to-all",
+          "Cada GPU manda un pedazo distinto a cada una de las otras",
+          "Repartir tokens entre expertos de un MoE",
+          "Paralelismo de expertos"
+        ]
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Por qué all-reduce = reduce-scatter + all-gather",
+      "md": "La identidad más útil de todo el tema es esta: **un all-reduce se puede hacer como un reduce-scatter seguido de un all-gather**. El algoritmo en anillo lo muestra bien. Ponés las n GPUs en ronda y cada una parte su vector en n trozos. En la primera fase (reduce-scatter), durante n − 1 pasos cada GPU le pasa un trozo a su vecina, que lo suma al suyo; al final cada GPU tiene la suma completa de **un** trozo. En la segunda fase (all-gather), durante otros n − 1 pasos cada una reenvía el trozo ya sumado, hasta que todas tienen todo.\n\nCada GPU manda en total 2(n − 1)/n veces el tamaño del vector. Con n grande eso es casi **2Ψ** y, lo importante, **no crece con la cantidad de GPUs**: con 8 o con 1.000, cada una manda más o menos el doble de lo que pesan los gradientes. Por eso el paralelismo de datos escala tan bien en ancho de banda. Lo que sí crece es la **latencia**: 2(n − 1) pasos, cada uno con su demora fija. Las bibliotecas reales (NCCL en GPUs de NVIDIA) eligen entre anillos, árboles y otras topologías según el tamaño del mensaje.\n\nLa identidad importa porque ZeRO y FSDP la aprovechan: en vez de hacer el all-reduce completo de una vez, hacen el reduce-scatter en un momento y el all-gather en otro, y en el medio cada GPU solo guarda su pedazo. El código de abajo es un modelo de juguete que hace el anillo con NumPy entre 4 \"GPUs\" y cuenta lo que se envía."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: all-reduce en anillo entre 4 GPUs simuladas",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\nn = 4                      # \"GPUs\" en el anillo\nrng = np.random.default_rng(0)\ngrads = [rng.integers(-5, 6, size=8).astype(float) for _ in range(n)]  # gradiente local de cada GPU\nesperado = sum(grads)\n\n# Cada GPU parte su vector en n trozos\ntrozos = [np.array_split(g.copy(), n) for g in grads]\nenviados = 0\n\n# Fase 1: reduce-scatter. En el paso s, la GPU i manda el trozo (i - s) % n a la GPU i+1\nfor s in range(n - 1):\n    mensajes = [(i, (i - s) % n, trozos[i][(i - s) % n].copy()) for i in range(n)]\n    for i, c, dato in mensajes:\n        trozos[(i + 1) % n][c] += dato\n        enviados += dato.size\n# Ahora la GPU i tiene la suma completa del trozo (i + 1) % n\n\n# Fase 2: all-gather. Cada GPU reenvía el trozo completo que tiene\nfor s in range(n - 1):\n    mensajes = [(i, (i + 1 - s) % n, trozos[i][(i + 1 - s) % n].copy()) for i in range(n)]\n    for i, c, dato in mensajes:\n        trozos[(i + 1) % n][c] = dato\n        enviados += dato.size\n\nresultado = [np.concatenate(t) for t in trozos]\nprint(\"Suma esperada:   \", esperado)\nprint(\"GPU 0 después:   \", resultado[0])\nprint(\"Todas iguales:   \", all(np.array_equal(r, esperado) for r in resultado))\npsi = grads[0].size\nprint(f\"Elementos enviados por GPU: {enviados // n} (fórmula 2(n-1)/n * Psi = {2*(n-1)/n*psi:.0f})\")",
+      "salida": "Suma esperada:    [  0.   9.   4.   2.  -1.   2.   6. -11.]\nGPU 0 después:    [  0.   9.   4.   2.  -1.   2.   6. -11.]\nTodas iguales:    True\nElementos enviados por GPU: 12 (fórmula 2(n-1)/n * Psi = 12)",
+      "pie": "Solo NumPy. Cada GPU es una lista de trozos; los mensajes de cada paso se arman primero y se aplican después, como si viajaran todos a la vez. Con Ψ = 8 elementos y n = 4, cada GPU envía 12 elementos, exactamente 2(n − 1)/n · Ψ."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Paralelismo de datos, ZeRO y FSDP",
+      "md": "**Paralelismo de datos clásico (DDP).** Cada GPU tiene una copia completa del modelo y procesa un pedazo distinto del lote. Después del backward, un all-reduce promedia los gradientes y todas aplican la misma actualización, así que las copias siguen idénticas. Es simple y la comunicación por paso es unas 2Ψ por GPU. El límite es la memoria: cada GPU sigue cargando los 16Ψ bytes. Con 64 GPUs tenés 64 copias idénticas de los estados del optimizador, y eso es puro desperdicio.\n\n**ZeRO (Zero Redundancy Optimizer)**, de Rajbhandari y colegas en Microsoft (2019), ataca esa redundancia en tres etapas:\n\n- **Etapa 1 (P_os)**: se fragmentan los **estados del optimizador**. Cada una de las N_d GPUs guarda y actualiza solo 1/N_d de ellos. Memoria: 4Ψ + KΨ/N_d.\n- **Etapa 2 (P_os+g)**: además se fragmentan los **gradientes**. En vez de all-reduce se hace reduce-scatter: cada GPU recibe solo la suma de la parte de gradientes que le toca actualizar. Memoria: 2Ψ + 14Ψ/N_d.\n- **Etapa 3 (P_os+g+p)**: además se fragmentan los **parámetros**. Antes de usar una capa, un all-gather junta sus pesos completos; después de usarla, se descartan. Memoria: 16Ψ/N_d.\n\nLa parte linda es la comunicación. Las etapas 1 y 2 mandan **lo mismo que el paralelismo de datos clásico**, 2Ψ, porque un all-reduce ya era un reduce-scatter más un all-gather: solo se cambia cuándo se hace cada mitad. La etapa 3 sube a **3Ψ**, 1,5 veces el caso base, porque hay que reconstruir los pesos en el forward y otra vez en el backward. El paper informa que con esto entrenaron modelos de más de 100.000 millones de parámetros en 400 GPUs.\n\n**FSDP (Fully Sharded Data Parallel)** es la implementación de PyTorch de la idea de la etapa 3. Según el tutorial oficial de FSDP2, fragmenta parámetros, gradientes y estados del optimizador; antes de cada cómputo junta los parámetros completos con all-gather, y en el backward reduce y reparte los gradientes con reduce-scatter. La versión actual se usa con la función `fully_shard`, que convierte los parámetros en `DTensor` fragmentados por la dimensión 0. El argumento `reshard_after_forward` decide si los pesos se vuelven a fragmentar después del forward (como la estrategia FULL_SHARD de la versión anterior) o se dejan completos hasta el backward (como SHARD_GRAD_OP, que gasta más memoria y se ahorra un all-gather).\n\nEl truco que hace que FSDP no sea lento es **superponer comunicación y cómputo**: mientras la GPU calcula la capa 5, ya está trayendo los pesos de la capa 6. Por eso se aplica `fully_shard` capa por capa y no al modelo entero de una: cada capa es una unidad que se junta, se usa y se suelta."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: la memoria de un modelo de 7.500 millones con 64 GPUs",
+      "md": "Son las cuentas del paper de ZeRO para Ψ = 7,5 × 10⁹ parámetros y N_d = 64 GPUs, con K = 12. La fórmula general de la etapa 3 es $M = 16\\Psi / N_d$ bytes: en palabras, los 16 bytes por parámetro se reparten en partes iguales entre todas las GPUs.",
+      "pasos": [
+        "Paralelismo de datos clásico: 16 × 7,5 × 10⁹ = 120 × 10⁹ bytes = 120 GB por GPU. No entra en una de 80 GB.",
+        "Etapa 1: los pesos y gradientes en 16 bits siguen completos, 4Ψ = 4 × 7,5 = 30 GB. Los estados del optimizador se reparten: 12 × 7,5 / 64 = 90 / 64 ≈ 1,41 GB. Total: 31,4 GB.",
+        "Etapa 2: los pesos en 16 bits siguen completos, 2Ψ = 15 GB. Gradientes y estados se reparten: 14 × 7,5 / 64 = 105 / 64 ≈ 1,64 GB. Total: 16,6 GB.",
+        "Etapa 3: todo se reparte. 16 × 7,5 / 64 = 120 / 64 = 1,875 GB, que el paper redondea a 1,9 GB.",
+        "Comunicación por paso: DP y etapas 1 y 2, unos 2Ψ elementos por GPU (15.000 millones de números); etapa 3, unos 3Ψ (22.500 millones). En bf16, 2 bytes cada uno: 30 GB contra 45 GB por paso.",
+        "Conclusión: pasar de la etapa 2 a la 3 ahorra casi 15 GB por GPU a cambio de un 50 % más de tráfico. Conviene cuando la memoria es lo que te frena (para hacer lotes más grandes o modelos más grandes); si ya entrás holgado, la etapa 2 suele ser más rápida."
+      ]
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Calculadora de memoria por GPU para DP y las tres etapas de ZeRO",
+      "lenguaje": "python",
+      "codigo": "def memoria_gb(psi, nd, etapa, k=12):\n    \"\"\"Memoria de estados del modelo por GPU (GB) con Adam en precisión mixta, según ZeRO.\"\"\"\n    if etapa == \"DP\":\n        b = (2 + 2 + k) * psi\n    elif etapa == \"ZeRO-1\":          # parte estados del optimizador\n        b = 4 * psi + k * psi / nd\n    elif etapa == \"ZeRO-2\":          # + gradientes\n        b = 2 * psi + (2 + k) * psi / nd\n    elif etapa == \"ZeRO-3\":          # + parámetros (lo que hace FSDP)\n        b = (2 + 2 + k) * psi / nd\n    return b / 1e9\n\nfor psi, nombre in [(7.5e9, \"7,5B\"), (70e9, \"70B\")]:\n    for nd in (8, 64):\n        fila = \"  \".join(f\"{e}: {memoria_gb(psi, nd, e):7.1f}\" for e in (\"DP\", \"ZeRO-1\", \"ZeRO-2\", \"ZeRO-3\"))\n        print(f\"{nombre:>5} params, {nd:>2} GPUs -> {fila}\")\n\nprint(\"Comunicación por paso (en múltiplos de Psi): DP 2, ZeRO-1 2, ZeRO-2 2, ZeRO-3 3\")",
+      "salida": " 7,5B params,  8 GPUs -> DP:   120.0  ZeRO-1:    41.2  ZeRO-2:    28.1  ZeRO-3:    15.0\n 7,5B params, 64 GPUs -> DP:   120.0  ZeRO-1:    31.4  ZeRO-2:    16.6  ZeRO-3:     1.9\n  70B params,  8 GPUs -> DP:  1120.0  ZeRO-1:   385.0  ZeRO-2:   262.5  ZeRO-3:   140.0\n  70B params, 64 GPUs -> DP:  1120.0  ZeRO-1:   293.1  ZeRO-2:   155.3  ZeRO-3:    17.5\nComunicación por paso (en múltiplos de Psi): DP 2, ZeRO-1 2, ZeRO-2 2, ZeRO-3 3",
+      "pie": "Solo biblioteca estándar. Las fórmulas son las del paper de ZeRO (memoria de estados del modelo, sin activaciones ni buffers temporales). Las filas de 7,5B con 64 GPUs reproducen los 31,4, 16,6 y 1,9 GB del paper. La fila de 70B es una aplicación de las mismas fórmulas."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Memoria por GPU de un modelo de 7.500 millones según cuántas GPUs participan",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "1",
+            "2",
+            "4",
+            "8",
+            "16",
+            "32",
+            "64"
+          ],
+          "datasets": [
+            {
+              "label": "DP clásico",
+              "data": [
+                120.0,
+                120.0,
+                120.0,
+                120.0,
+                120.0,
+                120.0,
+                120.0
+              ]
+            },
+            {
+              "label": "ZeRO-1",
+              "data": [
+                120.0,
+                75.0,
+                52.5,
+                41.2,
+                35.6,
+                32.8,
+                31.4
+              ]
+            },
+            {
+              "label": "ZeRO-2",
+              "data": [
+                120.0,
+                67.5,
+                41.2,
+                28.1,
+                21.6,
+                18.3,
+                16.6
+              ]
+            },
+            {
+              "label": "ZeRO-3 / FSDP",
+              "data": [
+                120.0,
+                60.0,
+                30.0,
+                15.0,
+                7.5,
+                3.8,
+                1.9
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "GPUs de paralelismo de datos (N_d)"
+              }
+            },
+            "y": {
+              "title": {
+                "display": true,
+                "text": "GB por GPU (estados del modelo)"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Valores calculados con las fórmulas del paper de ZeRO (Ψ = 7,5 × 10⁹, K = 12) usando la calculadora de arriba. Fijate que ZeRO-1 y ZeRO-2 se estancan en 30 y 15 GB: lo que no se fragmenta pone un piso."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "FSDP2 en PyTorch: fully_shard capa por capa",
+      "lenguaje": "python",
+      "codigo": "# entrenar_fsdp.py  -- lanzar con: torchrun --nproc_per_node=8 entrenar_fsdp.py\nimport os\nimport torch\nimport torch.distributed as dist\nfrom torch import nn\nfrom torch.distributed.fsdp import fully_shard, MixedPrecisionPolicy\n\n\nclass Modelo(nn.Module):\n    def __init__(self, d=1024, capas=12, vocab=32000):\n        super().__init__()\n        self.emb = nn.Embedding(vocab, d)\n        self.layers = nn.ModuleList(\n            nn.TransformerEncoderLayer(d, nhead=16, batch_first=True) for _ in range(capas))\n        self.salida = nn.Linear(d, vocab)\n\n    def forward(self, x):\n        h = self.emb(x)\n        for capa in self.layers:\n            h = capa(h)\n        return self.salida(h)\n\n\ndef main():\n    dist.init_process_group(\"nccl\")                     # torchrun define RANK, WORLD_SIZE, LOCAL_RANK\n    torch.cuda.set_device(int(os.environ[\"LOCAL_RANK\"]))\n    modelo = Modelo().cuda()\n\n    mp = MixedPrecisionPolicy(param_dtype=torch.bfloat16, reduce_dtype=torch.float32)\n    for capa in modelo.layers:                          # primero cada bloque...\n        fully_shard(capa, mp_policy=mp)\n    fully_shard(modelo, mp_policy=mp)                   # ...después la raíz (embedding y salida)\n\n    opt = torch.optim.AdamW(modelo.parameters(), lr=3e-4)   # el optimizador, DESPUÉS de fragmentar\n    for paso in range(10):\n        x = torch.randint(0, 32000, (4, 512), device=\"cuda\")  # datos de mentira\n        logits = modelo(x[:, :-1])\n        perdida = nn.functional.cross_entropy(logits.reshape(-1, 32000), x[:, 1:].reshape(-1))\n        perdida.backward()                              # acá ocurre el reduce-scatter de gradientes\n        opt.step()\n        opt.zero_grad()\n        if dist.get_rank() == 0:\n            print(paso, perdida.item())\n    dist.destroy_process_group()\n\n\nif __name__ == \"__main__\":\n    main()",
+      "pie": "Sigue el patrón del tutorial oficial de FSDP2: `fully_shard` a cada capa y después a la raíz, `MixedPrecisionPolicy(param_dtype=torch.bfloat16, reduce_dtype=torch.float32)` y el optimizador creado después de fragmentar. Necesita PyTorch con soporte distribuido y varias GPUs NVIDIA; no se ejecutó acá. El modelo y los datos son de ejemplo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Paralelismo de tensores: partir cada capa",
+      "md": "FSDP reparte la **memoria** de los pesos, pero cada GPU termina calculando la capa entera con los pesos completos. Cuando una sola capa ya es enorme, o cuando querés que varias GPUs colaboren en la misma cuenta, aparece el **paralelismo de tensores**, popularizado por Megatron-LM (Shoeybi y colegas, NVIDIA, 2019).\n\nMirá el MLP de un transformer: Y = GeLU(X·A)·B, con A de h × 4h y B de 4h × h. La GeLU es no lineal, así que no podés sumar resultados parciales antes de aplicarla. La salida de Megatron es cortar **A por columnas**: la GPU 0 tiene la mitad izquierda de A y calcula GeLU(X·A₁); la GPU 1, la derecha, GeLU(X·A₂). Como la GeLU actúa elemento por elemento, cada una la aplica sobre su mitad sin hablar con la otra. Después se corta **B por filas**: cada GPU multiplica su mitad de activaciones por su mitad de B y obtiene un resultado parcial del tamaño completo. La suma de los parciales es la salida exacta, y esa suma es **un all-reduce**. En atención se hace lo mismo repartiendo cabezas entre GPUs.\n\nResultado: cada bloque del transformer necesita **dos all-reduce en el forward** (uno en atención, uno en el MLP) y **dos en el backward**. El paper de 2021 de Narayanan y colegas calcula el volumen por capa y por micro-lote en 8bsh(t − 1)/t, donde b es el tamaño del micro-lote, s la longitud de secuencia, h la dimensión oculta y t la cantidad de GPUs de tensores. Fijate que depende de **las activaciones**, no de los pesos, y que se paga **en cada capa, en cada paso**. Por eso la recomendación de esos autores es usar paralelismo de tensores **solo dentro de un servidor** (hasta 8 GPUs en un DGX A100), donde NVLink es rápido, y no a través de la red.\n\nEl paper original informa 8.300 millones de parámetros en 512 GPUs, 15,1 petaFLOPs sostenidos y 76 % de eficiencia de escalado respecto de una GPU. El juguete de abajo verifica con NumPy que el corte por columnas y por filas da exactamente lo mismo que una sola GPU, y que el corte equivocado no."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: el MLP de Megatron partido entre dos GPUs",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\nrng = np.random.default_rng(1)\nb, h = 3, 4                       # 3 tokens, dimensión oculta 4\nX = rng.standard_normal((b, h))\nA = rng.standard_normal((h, 4 * h))   # primera capa del MLP: h -> 4h\nB = rng.standard_normal((4 * h, h))   # segunda capa: 4h -> h\ngelu = lambda z: 0.5 * z * (1 + np.tanh(np.sqrt(2 / np.pi) * (z + 0.044715 * z**3)))\n\n# Una sola GPU\nY_completo = gelu(X @ A) @ B\n\n# Dos \"GPUs\": A se corta por columnas, B por filas (estilo Megatron)\nA1, A2 = np.split(A, 2, axis=1)\nB1, B2 = np.split(B, 2, axis=0)\nparcial_gpu0 = gelu(X @ A1) @ B1      # cada GPU aplica GeLU a SU mitad, sin hablar con la otra\nparcial_gpu1 = gelu(X @ A2) @ B2\nY_tp = parcial_gpu0 + parcial_gpu1    # este + es el único all-reduce del bloque (forward)\n\nprint(\"Forma de cada parcial:\", parcial_gpu0.shape)\nprint(\"Igual al resultado en una GPU:\", np.allclose(Y_completo, Y_tp))\n\n# ¿Y si cortáramos A por filas? Habría que sumar ANTES de la GeLU\nA1f, A2f = np.split(A, 2, axis=0)\nmal = gelu(X[:, :2] @ A1f) + gelu(X[:, 2:] @ A2f)\nprint(\"Cortar A por filas y aplicar GeLU por separado da lo mismo:\", np.allclose(mal, gelu(X @ A)))\nprint(f\"Parámetros por GPU: {A1.size + B1.size} de {A.size + B.size}\")",
+      "salida": "Forma de cada parcial: (3, 4)\nIgual al resultado en una GPU: True\nCortar A por filas y aplicar GeLU por separado da lo mismo: False\nParámetros por GPU: 64 de 128",
+      "pie": "Solo NumPy. Usa la aproximación de GeLU con tanh. La segunda prueba muestra por qué el orden importa: si A se corta por filas, cada GPU tendría una suma parcial ANTES de la GeLU y habría que comunicarse antes de aplicarla."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Paralelismo de pipeline: la línea de montaje y su burbuja",
+      "md": "La idea más intuitiva: con 4 GPUs y 48 capas, la GPU 0 tiene las capas 1 a 12, la GPU 1 las 13 a 24, y así. Cada GPU solo le pasa a la siguiente las activaciones del borde (comunicación punto a punto, barata), así que **funciona bien entre servidores**. El problema es obvio si lo pensás con un solo lote: mientras la GPU 3 trabaja, las otras tres esperan. Es una línea de montaje con un solo auto.\n\n**GPipe** (Huang y colegas, Google, 2018) lo resuelve partiendo el lote en **m micro-lotes**: la GPU 0 termina el micro-lote 1, se lo pasa a la GPU 1 y arranca el 2. Al principio la tubería se va llenando y al final se vacía; esos huecos son la **burbuja**. El paper de Megatron de 2021 la mide como (p − 1)/m del tiempo útil, con p etapas. Con p = 4 y m = 8, la burbuja es 3/8 = 37,5 % del trabajo útil; con m = 32, 9,4 %. Más micro-lotes, menos burbuja, pero cada micro-lote es más chico y la GPU rinde peor con matrices chicas.\n\nEl otro costo de GPipe es la memoria: hace todos los forward y después todos los backward, así que guarda activaciones de los m micro-lotes a la vez. El cronograma **1F1B** (uno adelante, uno atrás, de PipeDream-Flush) alterna: apenas puede, cada etapa hace un backward. La burbuja es la misma, pero cada etapa guarda activaciones de **p o menos** micro-lotes en vez de m. Con m mucho mayor que p, la diferencia es enorme.\n\nLa variante **intercalada** le da a cada GPU v grupos de capas no consecutivos (la GPU 0 tiene las capas 1 a 3 y 25 a 27, por ejemplo). La burbuja baja a (1/v)·(p − 1)/m, a cambio de más mensajes. Narayanan y colegas reportan hasta 10 % más de rendimiento con memoria parecida.\n\nEl juguete de abajo dibuja el cronograma de GPipe con 4 etapas y 8 micro-lotes. Cada F es un forward, cada B un backward y cada punto una GPU esperando."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: el cronograma de GPipe y su burbuja",
+      "lenguaje": "python",
+      "codigo": "def gpipe(p, m):\n    \"\"\"Cronograma GPipe: todos los forward de los m micro-lotes, después todos los backward.\n    Supone que forward y backward de una etapa tardan 1 unidad cada uno.\"\"\"\n    T = 2 * (m + p - 1)\n    grilla = [[\".\" for _ in range(T)] for _ in range(p)]\n    for etapa in range(p):\n        for mb in range(m):\n            grilla[etapa][etapa + mb] = \"F\"                       # forward\n            grilla[etapa][(m + p - 1) + (p - 1 - etapa) + mb] = \"B\"  # backward en orden inverso\n    return grilla\n\np, m = 4, 8\ng = gpipe(p, m)\nfor i, fila in enumerate(g):\n    print(f\"GPU {i}: \" + \"\".join(fila))\nocioso = sum(f.count(\".\") for f in g)\ntotal = p * len(g[0])\nprint(f\"Celdas ociosas: {ocioso} de {total} = {ocioso/total:.1%}\")\nprint(f\"Burbuja (p-1)/m respecto del trabajo útil: {(p-1)/m:.1%}\")\nfor m2 in (4, 8, 16, 32):\n    print(f\"m={m2:>2}: burbuja/total = {(p-1)/(m2+p-1):.1%}\")",
+      "salida": "GPU 0: FFFFFFFF......BBBBBBBB\nGPU 1: .FFFFFFFF....BBBBBBBB.\nGPU 2: ..FFFFFFFF..BBBBBBBB..\nGPU 3: ...FFFFFFFFBBBBBBBB...\nCeldas ociosas: 24 de 88 = 27.3%\nBurbuja (p-1)/m respecto del trabajo útil: 37.5%\nm= 4: burbuja/total = 42.9%\nm= 8: burbuja/total = 27.3%\nm=16: burbuja/total = 15.8%\nm=32: burbuja/total = 8.6%",
+      "pie": "Solo biblioteca estándar. Supone que forward y backward de una etapa duran lo mismo (en la realidad el backward cuesta cerca del doble). Las 24 celdas ociosas sobre 64 útiles son el 37,5 % = (p − 1)/m; medido sobre el tiempo total da (p − 1)/(m + p − 1)."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Cómo elegir qué paralelismo usar",
+      "mermaid": "flowchart TD\n  A[\"Modelo y lote a entrenar\"] --> B{\"¿Entra en una GPU con Adam y activaciones?\"}\n  B -- sí --> C[\"Paralelismo de datos (DDP) para ganar velocidad\"]\n  B -- no --> D[\"FSDP o ZeRO: fragmentar estados, gradientes y pesos\"]\n  D --> E{\"¿Alcanza la memoria y la red aguanta el all-gather?\"}\n  E -- sí --> F[\"Listo: escalar con más GPUs de datos\"]\n  E -- no --> G[\"Paralelismo de tensores dentro del servidor (hasta 8 GPUs)\"]\n  G --> H{\"¿Todavía no entra?\"}\n  H -- sí --> I[\"Paralelismo de pipeline entre servidores\"]\n  H -- no --> F\n  I --> J{\"¿Secuencias muy largas?\"}\n  J -- sí --> K[\"Paralelismo de contexto\"]\n  J -- no --> F\n  K --> F",
+      "pie": "Resume las pautas de Narayanan y colegas (2021): tensores dentro del servidor, pipeline entre servidores y datos para escalar el resto; y el orden de dimensiones que usa Llama 3. Es una guía, no una regla: en la práctica se mide."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Paralelismo de contexto, recomputación y expertos",
+      "md": "**Paralelismo de contexto.** Las activaciones crecen con la longitud de la secuencia. Con contextos de 128.000 tokens, ni siquiera fragmentando los pesos entra la memoria de activaciones de una secuencia. La respuesta es partir **la secuencia** entre GPUs: cada una procesa un tramo de tokens. Las capas que actúan token por token (MLP, normalización) no necesitan hablar; la atención sí, porque cada token mira a los anteriores, así que las GPUs intercambian claves y valores. El reporte de Llama 3 lo llama **CP** (context parallelism) y lo usa solo para la etapa de contexto largo.\n\n**Recomputación de activaciones** (activation checkpointing). No es paralelismo pero siempre aparece al lado: en vez de guardar todas las activaciones del forward, guardás solo algunas y recalculás el resto durante el backward. Pagás más cómputo (otro forward parcial) a cambio de mucha menos memoria. Es la primera palanca que se prueba antes de agregar otra dimensión de paralelismo.\n\n**Paralelismo de expertos.** En los modelos de mezcla de expertos (MoE, la clase 4 del curso), cada token pasa solo por algunos expertos. Cada GPU puede alojar expertos distintos y los tokens viajan a la GPU de su experto con un **all-to-all**. Es eficiente en memoria, pero el all-to-all es caro y el balance de carga entre expertos se vuelve un problema de sistemas, no solo de modelado.\n\n**Cómo se mide si salió bien.** La métrica estándar es la **MFU** (model FLOPs utilization): FLOPs útiles del modelo por segundo, divididos por el máximo teórico del hardware. Si tu MFU cae al agregar GPUs, la comunicación o la burbuja se están comiendo la ganancia."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Caso real: cómo se paralelizó el pre-entrenamiento de Llama 3 405B",
+      "columnas": [
+        "GPUs",
+        "TP",
+        "CP",
+        "PP",
+        "DP",
+        "Long. secuencia",
+        "Tokens por lote",
+        "TFLOPs por GPU",
+        "MFU en BF16"
+      ],
+      "filas": [
+        [
+          "8.192",
+          "8",
+          "1",
+          "16",
+          "64",
+          "8.192",
+          "16M",
+          "430",
+          "43 %"
+        ],
+        [
+          "16.384",
+          "8",
+          "1",
+          "16",
+          "128",
+          "8.192",
+          "16M",
+          "400",
+          "41 %"
+        ],
+        [
+          "16.384",
+          "8",
+          "16",
+          "16",
+          "8",
+          "131.072",
+          "16M",
+          "380",
+          "38 %"
+        ]
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Leer el caso de Llama 3",
+      "md": "La tabla anterior es la Tabla 4 del reporte técnico *The Llama 3 Herd of Models* (Meta, 2024). Meta entrenó el modelo de 405.000 millones de parámetros en hasta 16.000 GPUs H100 de 80 GB y llama a su esquema **paralelismo 4D**, con las dimensiones en el orden [TP, CP, PP, DP], donde el paralelismo de datos se implementa con FSDP.\n\nVerificá que las cuentas cierran: 8 × 1 × 16 × 64 = 8.192 GPUs; 8 × 1 × 16 × 128 = 16.384; 8 × 16 × 16 × 8 = 16.384. El producto de las dimensiones siempre es la cantidad total de GPUs. Y fijate qué se mantuvo fijo: **TP = 8**, exactamente las GPUs de un servidor, como recomienda el paper de Megatron. **PP = 16** reparte las capas entre servidores. Para la etapa de contexto largo (131.072 tokens) suben CP a 16 y, como el total de GPUs no cambia, DP baja de 128 a 8.\n\nEl costo de escalar se ve en la última columna: con el doble de GPUs la MFU baja de 43 % a 41 %, y con contexto largo a 38 %. Más GPUs siempre significan más comunicación y más sincronización. Comparalo con el récord de Narayanan y colegas en 2021: un modelo de un billón de parámetros a 502 petaFLOPs en 3.072 GPUs, con 52 % del pico teórico por GPU.\n\n**Errores comunes y límites:**\n\n- **Paralelismo de tensores entre servidores.** Dos all-reduce por bloque y por micro-lote a través de la red hunden el rendimiento. Narayanan y colegas reportan hasta 2× de diferencia entre buenas y malas combinaciones.\n- **Pocos micro-lotes en pipeline.** Con m = p la burbuja es casi la mitad del tiempo. Regla práctica: m varias veces mayor que p.\n- **Crear el optimizador antes de fragmentar** en FSDP2: el tutorial pide crearlo después, sobre los parámetros ya convertidos en DTensor.\n- **Olvidarse de las activaciones.** Las cuentas de ZeRO son de estados del modelo. Las activaciones dependen del lote y la secuencia, y muchas veces son las que no entran.\n- **Confundir velocidad con memoria.** ZeRO-3 y FSDP ahorran memoria pero no reducen el cómputo por GPU por token: para ir más rápido necesitás más GPUs procesando más datos.\n- **Lotes globales gigantes.** El paralelismo de datos multiplica el tamaño del lote. Pasado cierto punto, un lote más grande ya no mejora el aprendizaje por paso, y agregar GPUs de datos deja de servir. Eso conecta con las leyes de escalado de la próxima clase."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Planificá el paralelismo de un modelo de 30.000 millones",
+      "md": "Tenés que entrenar un modelo de 30.000 millones de parámetros con Adam en precisión mixta, en un clúster de 32 servidores con 8 GPUs de 80 GB cada uno (256 GPUs). Vas a decidir la configuración con cuentas, como en la lección.",
+      "pasos": [
+        "Calculá la memoria de estados del modelo con paralelismo de datos clásico (16 bytes por parámetro). ¿Entra en una GPU?",
+        "Calculá la memoria por GPU con ZeRO-1, ZeRO-2 y ZeRO-3 si las 256 GPUs hacen paralelismo de datos. Podés usar la calculadora de la lección.",
+        "Suponé que las activaciones de tu lote ocupan 40 GB por GPU. ¿Qué etapas de ZeRO dejan lugar?",
+        "Ahora usá TP = 8 dentro de cada servidor y FSDP (ZeRO-3) entre los 32 servidores. ¿Cuántos parámetros guarda cada grupo de tensores, y cuánta memoria de estados por GPU queda?",
+        "Si en cambio pusieras PP = 4 con 8 micro-lotes, ¿qué porcentaje de burbuja tendrías respecto del trabajo útil? ¿Y con 32 micro-lotes?",
+        "Escribí en dos líneas qué configuración elegís y por qué."
+      ],
+      "listo": "Está bien si: la memoria con DP clásico te da 480 GB; las tres etapas de ZeRO con 256 GPUs te dan cerca de 121,4, 61,6 y 1,9 GB; concluís que solo ZeRO-3 deja lugar a 40 GB de activaciones en 80 GB; tu cuenta con TP = 8 y FSDP en 32 grupos da unos 1,9 GB por GPU; la burbuja te da 37,5 % y 9,4 %; y tu elección justifica TP dentro del servidor y no entre servidores.",
+      "solucion": "1. 16 × 30 × 10⁹ = 480 × 10⁹ bytes = **480 GB**. No entra en 80 GB.\n\n2. Con N_d = 256: ZeRO-1 = 4Ψ + 12Ψ/256 = 120 + 1,41 = **121,4 GB**. ZeRO-2 = 2Ψ + 14Ψ/256 = 60 + 1,64 = **61,6 GB**. ZeRO-3 = 16Ψ/256 = 480/256 = **1,875 GB**.\n\n3. Con 40 GB de activaciones: ZeRO-1 ya se pasa solo con los estados; ZeRO-2 suma 61,6 + 40 = 101,6 GB, no entra; ZeRO-3 suma 1,9 + 40 ≈ 42 GB, entra con margen.\n\n4. Con TP = 8 cada GPU del grupo tiene 1/8 de cada matriz: 30 / 8 = 3,75 × 10⁹ parámetros. FSDP entre 32 grupos: 16 × 3,75 × 10⁹ / 32 = 1,875 × 10⁹ bytes ≈ **1,9 GB**. La memoria es la misma que con ZeRO-3 puro, pero ahora el all-gather de FSDP viaja entre 32 participantes y no 256, y TP además reparte entre 8 GPUs buena parte de las activaciones internas de cada capa.\n\n5. (p − 1)/m = 3/8 = **37,5 %** con 8 micro-lotes; 3/32 ≈ **9,4 %** con 32.\n\n6. Una respuesta razonable: FSDP sobre las 256 GPUs si la red del clúster aguanta el tráfico de 3Ψ por paso; si no, TP = 8 dentro del servidor (por NVLink) y FSDP entre servidores. Pipeline solo si el modelo creciera y siempre con muchos micro-lotes. Validalo midiendo la MFU con 2 o 4 servidores antes de lanzar el entrenamiento completo."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Cada forma de paralelismo corta una cosa distinta y paga en comunicación distinta. **Datos** (con ZeRO o FSDP) reparte memoria a cambio de mover pesos y gradientes una vez por paso; **tensores** reparte cada capa a cambio de dos all-reduce por bloque, así que se queda dentro del servidor; **pipeline** reparte capas con mensajes baratos a cambio de una burbuja que achicás con micro-lotes; **contexto** reparte la secuencia cuando las activaciones no entran. Los entrenamientos grandes combinan las cuatro, y la configuración buena se elige con cuentas de memoria, de bytes por paso y de MFU, no a ojo."
+    }
+  ],
+  "resumen": [
+    "Entrenar con Adam en precisión mixta cuesta **16 bytes por parámetro**: un modelo de 7.500 millones necesita 120 GB solo en estados, más que una GPU de 80 GB.",
+    "Todas las técnicas se apoyan en **operaciones colectivas**; un all-reduce en anillo es un reduce-scatter más un all-gather y cada GPU envía unas 2Ψ, sin importar cuántas GPUs haya.",
+    "**ZeRO** fragmenta estados del optimizador, gradientes y pesos en tres etapas; las dos primeras comunican lo mismo que el paralelismo de datos y la tercera (la de **FSDP**) un 50 % más.",
+    "El **paralelismo de tensores** de Megatron corta A por columnas y B por filas y necesita dos all-reduce por bloque en cada pasada, por eso se usa dentro del servidor.",
+    "El **paralelismo de pipeline** reparte capas entre servidores; su burbuja es (p − 1)/m y se achica con más micro-lotes, 1F1B y cronogramas intercalados.",
+    "Llama 3 405B combinó **TP = 8, CP, PP = 16 y FSDP** en hasta 16.384 GPUs con una MFU de 38 % a 43 %."
+  ],
+  "glosario": [
+    {
+      "es": "Operación colectiva",
+      "en": "collective operation",
+      "def": "Comunicación en la que participan todas las GPUs de un grupo a la vez, como all-reduce, reduce-scatter o all-gather."
+    },
+    {
+      "es": "All-reduce",
+      "en": "all-reduce",
+      "def": "Operación que suma los vectores de todas las GPUs y deja el resultado completo en cada una."
+    },
+    {
+      "es": "ZeRO",
+      "en": "Zero Redundancy Optimizer",
+      "def": "Técnica de Microsoft que elimina la redundancia del paralelismo de datos fragmentando estados del optimizador, gradientes y parámetros en tres etapas."
+    },
+    {
+      "es": "FSDP",
+      "en": "Fully Sharded Data Parallel",
+      "def": "Implementación de PyTorch del paralelismo de datos con parámetros, gradientes y estados del optimizador fragmentados entre GPUs."
+    },
+    {
+      "es": "Paralelismo de tensores",
+      "en": "tensor parallelism",
+      "def": "Partir las matrices de cada capa entre GPUs para que calculen juntas la misma capa."
+    },
+    {
+      "es": "Burbuja de pipeline",
+      "en": "pipeline bubble",
+      "def": "Tiempo en que las etapas de un pipeline esperan sin trabajar mientras se llena o se vacía; con GPipe es (p − 1)/m del tiempo útil."
+    },
+    {
+      "es": "Paralelismo de contexto",
+      "en": "context parallelism",
+      "def": "Partir una secuencia larga de tokens entre GPUs para repartir la memoria de activaciones."
+    },
+    {
+      "es": "MFU",
+      "en": "model FLOPs utilization",
+      "def": "Fracción del máximo teórico de FLOPs del hardware que se aprovecha en cómputo útil del modelo."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Entrenás con Adam en precisión mixta un modelo de 10.000 millones de parámetros con paralelismo de datos clásico. ¿Cuánta memoria de estados del modelo ocupa cada GPU?",
+      "opciones": [
+        "20 GB",
+        "40 GB",
+        "120 GB",
+        "160 GB"
+      ],
+      "correcta": 3,
+      "explicacion": "Son 16 bytes por parámetro (2 de pesos, 2 de gradientes y 12 de estados del optimizador): 16 × 10¹⁰ = 160 GB, y con DP clásico cada GPU guarda todo."
+    },
+    {
+      "pregunta": "¿Por qué ZeRO etapa 2 no comunica más que el paralelismo de datos clásico?",
+      "opciones": [
+        "Porque comprime los gradientes",
+        "Porque un all-reduce ya es un reduce-scatter más un all-gather, y ZeRO-2 solo cambia cuándo hace cada mitad",
+        "Porque no sincroniza los gradientes",
+        "Porque usa pipeline en vez de datos"
+      ],
+      "correcta": 1,
+      "explicacion": "El paper de ZeRO muestra que P_os+g comunica 2Ψ, igual que DP: hace reduce-scatter de gradientes y all-gather de parámetros actualizados."
+    },
+    {
+      "pregunta": "En el MLP de Megatron, ¿por qué la primera matriz se corta por columnas y no por filas?",
+      "opciones": [
+        "Porque así cada GPU puede aplicar la GeLU a su mitad sin comunicarse",
+        "Porque las columnas ocupan menos memoria",
+        "Porque PyTorch solo permite cortar por columnas",
+        "Porque elimina el all-reduce del backward"
+      ],
+      "correcta": 0,
+      "explicacion": "La GeLU es no lineal. Cortando por columnas, cada GPU tiene salidas completas de su mitad de neuronas y puede aplicarla sin sumar antes con la otra GPU."
+    },
+    {
+      "pregunta": "Un pipeline tiene 8 etapas y usás 8 micro-lotes con GPipe. ¿Qué burbuja tenés respecto del tiempo útil?",
+      "opciones": [
+        "12,5 %",
+        "50 %",
+        "87,5 %",
+        "100 %"
+      ],
+      "correcta": 2,
+      "explicacion": "(p − 1)/m = 7/8 = 87,5 % del tiempo útil: casi la mitad del tiempo total las GPUs esperan. Hacen falta muchos más micro-lotes que etapas."
+    },
+    {
+      "pregunta": "En la configuración de Llama 3 con 16.384 GPUs y contexto de 131.072 tokens, ¿por qué DP baja de 128 a 8?",
+      "opciones": [
+        "Porque el modelo es más chico",
+        "Porque CP sube a 16 y el producto TP × CP × PP × DP tiene que seguir siendo 16.384",
+        "Porque el contexto largo no necesita paralelismo de datos",
+        "Porque FSDP no funciona con contexto largo"
+      ],
+      "correcta": 1,
+      "explicacion": "8 × 16 × 16 × 8 = 16.384. Si el paralelismo de contexto usa 16 veces más GPUs, quedan 16 veces menos para datos."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Stanford CS336: Language Modeling from Scratch (calendario oficial, primavera 2026)",
+      "url": "https://cs336.stanford.edu"
+    },
+    {
+      "nombre": "Diapositivas de la clase 8 (lecture_08.pdf, repositorio oficial)",
+      "url": "https://github.com/stanford-cs336/lectures/blob/main/lecture_08.pdf"
+    },
+    {
+      "nombre": "Rajbhandari y otros: ZeRO, Memory Optimizations Toward Training Trillion Parameter Models",
+      "url": "https://arxiv.org/abs/1910.02054"
+    },
+    {
+      "nombre": "Shoeybi y otros: Megatron-LM, Training Multi-Billion Parameter Language Models Using Model Parallelism",
+      "url": "https://arxiv.org/abs/1909.08053"
+    },
+    {
+      "nombre": "Narayanan y otros: Efficient Large-Scale Language Model Training on GPU Clusters Using Megatron-LM",
+      "url": "https://arxiv.org/pdf/2104.04473"
+    },
+    {
+      "nombre": "Huang y otros: GPipe, Efficient Training of Giant Neural Networks using Pipeline Parallelism",
+      "url": "https://arxiv.org/abs/1811.06965"
+    },
+    {
+      "nombre": "PyTorch: Getting Started with Fully Sharded Data Parallel (FSDP2)",
+      "url": "https://docs.pytorch.org/tutorials/intermediate/FSDP_tutorial.html"
+    },
+    {
+      "nombre": "Meta: The Llama 3 Herd of Models",
+      "url": "https://arxiv.org/pdf/2407.21783"
+    }
+  ],
+  "verificado": "2026-12-16",
+  "videos": []
+}
