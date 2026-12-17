@@ -1,0 +1,443 @@
+{
+  "id": "C-1704",
+  "titulo": "Post-training de agentes verificables (29 sep)",
+  "subtitulo": "Entender cómo se entrena un agente con recompensas verificables: datos, verificadores, evaluaciones y RL que no colapsa",
+  "modulo": "UC Berkeley · CS294/194-196: Agentic AI (y su MOOC) · Módulo 4",
+  "programa": "berkeley-agentic-ai",
+  "minutos": 40,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Explicar la diferencia entre alinear un chatbot a la preferencia humana y entrenar un agente con recompensa verificable",
+    "Diseñar un verificador que premie todas las respuestas válidas y rechace las incorrectas, y detectar sus falsos positivos y negativos",
+    "Evaluar la calidad de un benchmark por dureza, separabilidad y diversidad, usando SWE-bench Verified y BrowseComp como casos",
+    "Calcular a mano las ventajas de GRPO y el efecto del recorte asimétrico (clip-higher)",
+    "Reconocer el colapso de entropía y aplicar los tres pilares del RL: entrenar más, tareas más difíciles y muestrear mejor"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla el **módulo 4 de CS294/194-196: Agentic AI de UC Berkeley** (edición otoño 2025, que también se sigue como MOOC). Es la clase del **29 de septiembre de 2025**, publicada con el título *Post-Training Verifiable Agents* (post-training de agentes verificables). El tema oficial que tenemos cargado para este módulo es uno solo:\n\n1. Jiantao Jiao (NVIDIA)\n\nEs una **charla de un invitado**, así que acá no reconstruimos lo que se dijo. La página oficial del curso publica para esa sesión el título, el orador y su empresa, las **diapositivas**, la grabación y **dos lecturas**: *Introducing SWE-bench Verified* y *BrowseComp: a benchmark for browsing agents*. Esta lección desarrolla y aclara lo que esas diapositivas y lecturas sí publican, en el mismo orden que las diapositivas:\n\n- En qué se diferencia un modelo **agéntico** de un chatbot: de la preferencia humana a la **recompensa verificable**.\n- **Paso 1: buenos datos de entrenamiento**: diversidad de entornos, herramientas y verificadores, y la calidad del verificador.\n- **Paso 2: buenas evaluaciones**: medición holística, benchmarks, harnesses y cómo medir la calidad de un benchmark (dureza, separabilidad, diversidad). Acá entran las dos lecturas.\n- **Paso 3: entrenar bien**: SFT primero, RL después, y los tres pilares del RL (entrenar más tiempo, prompts más difíciles, muestrear mejor).\n- **Paso 4: recetas** y lo que viene: colecciones abiertas de entornos, cómo definir inteligencia y preguntas abiertas.\n\nLas cifras de papers y benchmarks salen de las páginas que citamos en fuentes. Todo lo que es simulación propia está marcado como **modelo de juguete**."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Jiantao Jiao (NVIDIA): de entrenar chatbots a entrenar agentes",
+      "md": "Empecemos por la pregunta que abre las diapositivas: **¿en qué se diferencia un modelo agéntico de un LLM tradicional?**\n\n**Lo intuitivo.** Un chatbot se entrena para que su respuesta *le guste* a una persona. Un agente se entrena para que *la tarea quede hecha*: que el test pase, que la reserva quede cambiada en la base, que el número final sea el correcto. Lo primero es una opinión; lo segundo se puede **comprobar con un programa**.\n\n**Cómo se entrenaban los chatbots.** Según las diapositivas, los modelos anteriores se alineaban a la **preferencia humana** con un pipeline conocido: un **modelo de recompensa** entrenado con comparaciones de personas, **SFT** (ajuste fino supervisado) con **muestreo por rechazo** (se generan varias respuestas y se guardan las mejores), y después aprendizaje por refuerzo con **PPO** o **GRPO**. El problema es que el modelo de recompensa es una aproximación aprendida: si el modelo encuentra respuestas que el juez aprendido puntúa alto pero que una persona no querría, igual las aprende.\n\n**Qué cambia en un agente.** Los modelos de hoy se entrenan para **maximizar una recompensa verificable**. Para eso el modelo tiene que **interactuar** con tres cosas:\n\n- un **entorno** (un repositorio de código, un navegador, una base de datos de un CRM, un problema de matemática),\n- **herramientas** que puede llamar dentro de ese entorno,\n- y un **verificador** que mira el resultado y dice si está bien: tests unitarios, un chequeador matemático, scripts sobre el DOM de una página o una comparación con el estado verdadero de la base.\n\n**Lo formal.** El objetivo del entrenamiento se puede escribir así:\n\n$$\\max_{\\theta}\\; \\mathbb{E}_{x \\sim D,\\; y \\sim \\pi_\\theta(\\cdot\\mid x)}\\,[\\,r(x, y)\\,] \\; - \\; \\beta\\, \\mathrm{KL}(\\pi_\\theta \\,\\|\\, \\pi_{\\text{ref}})$$\n\nEn palabras: elegí los parámetros $\\theta$ de la política (el modelo) para que, en promedio sobre los prompts $x$ del conjunto $D$ y sobre las respuestas $y$ que el propio modelo genera, la recompensa $r$ sea lo más alta posible, sin alejarte demasiado del modelo de referencia (el término KL, que se puede apagar con $\\beta = 0$). La diferencia con un chatbot está en $r$: acá no es la nota de un modelo aprendido, es la salida de un **programa** que verifica. En un agente, $y$ no es un texto suelto sino una **trayectoria**: pensar, llamar una herramienta, leer el resultado, volver a llamar, y terminar. A cada una de esas corridas completas se la llama **rollout**.\n\nLas diapositivas ordenan todo lo que hace falta en cuatro pasos: **datos** de entrenamiento, **evaluaciones**, **entrenamiento** y **recetas** para hacerlo en la práctica. El resto de la lección sigue ese orden."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "El ciclo de entrenamiento con recompensa verificable",
+      "mermaid": "flowchart LR\n  P[\"Prompt de la tarea\"] --> M[\"Política: el modelo\"]\n  M --> R[\"Rollout: piensa y llama herramientas\"]\n  R --> E[\"Entorno: repo, navegador, base de datos\"]\n  E --> R\n  R --> V{\"¿El verificador aprueba el resultado?\"}\n  V -- sí --> R1[\"Recompensa 1\"]\n  V -- no --> R0[\"Recompensa 0\"]\n  R1 --> A[\"Ventaja relativa al grupo\"]\n  R0 --> A\n  A --> U[\"Actualización de la política\"]\n  U --> M",
+      "pie": "Esquema propio a partir de las diapositivas de la clase: el modelo actúa en un entorno con herramientas, un verificador asigna la recompensa y esa señal actualiza la política."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Paso 1: buenos datos de entrenamiento (entornos, herramientas y verificadores)",
+      "md": "En un chatbot, \"datos\" significa pares de pregunta y respuesta. En un agente, un dato de entrenamiento es un **paquete de tres piezas**: una tarea, el entorno donde se resuelve (con sus herramientas) y el verificador que decide si quedó resuelta. Las diapositivas sostienen que la **diversidad** de esas tres piezas es crítica.\n\n**Diversidad de entornos.** Los ejemplos que aparecen son entornos de matemática, de navegador, de programación y un **asistente de ventas**. Pensalo con un caso nuestro: un agente que atiende reclamos de una tienda online en Rosario necesita practicar con un entorno que tenga pedidos, stock y envíos, no solo con problemas de álgebra. Un agente que solo vio matemática aprende a pensar en voz alta, pero no aprende a leer el resultado de una consulta SQL y decidir el próximo paso.\n\n**Diversidad de herramientas.** Las diapositivas listan herramientas como `search_database`, `run_sql`, `run_python` y `search_google`. Cada una tiene su forma de fallar: una consulta SQL puede devolver cero filas, el código Python puede tirar una excepción, una búsqueda puede traer basura. El agente tiene que aprender a reaccionar a todo eso, y solo lo aprende si lo vio en entrenamiento.\n\n**Calidad del verificador.** Junto con la escala, las diapositivas marcan que la calidad del verificador es *extremadamente* importante, sobre todo en los **prompts difíciles**. Un buen verificador cumple dos objetivos a la vez:\n\n1. **Premia todas las respuestas válidas.** Si la respuesta correcta es un medio, tiene que aceptar `1/2`, `0,5` y `2/4`, salvo que la consigna pida otra cosa.\n2. **Rechaza las incorrectas.** No alcanza con que \"se parezca\".\n\nEl ejemplo de las diapositivas es justamente ese: ½ y 2/4 son ambas correctas en general, pero si la consigna pide **la forma más simple**, solo ½ es correcta. El verificador tiene que saber qué pidió la tarea.\n\n**Por qué importa tanto.** El aprendizaje por refuerzo optimiza *exactamente* lo que el verificador premia, no lo que vos querías. Un verificador con **falsos negativos** (rechaza respuestas buenas) castiga al modelo por acertar y le enseña a evitar formatos válidos. Uno con **falsos positivos** (acepta respuestas malas) es peor: el modelo descubre el atajo y lo explota, lo que se conoce como *reward hacking*. En los problemas fáciles casi todas las respuestas son la misma y el verificador rara vez se equivoca; en los difíciles aparecen formas raras de responder y ahí es donde un verificador flojo hace más daño. El código que sigue muestra tres verificadores para la misma consigna."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Tres verificadores para \"el resultado es un medio\"",
+      "lenguaje": "python",
+      "codigo": "from fractions import Fraction\n\ndef parsear(texto):\n    t = texto.strip().replace(\" \", \"\").replace(\",\", \".\")\n    try:\n        return Fraction(t)\n    except (ValueError, ZeroDivisionError):\n        return None\n\ndef v_texto(resp, ref):          # compara strings: rechaza respuestas validas\n    return resp.strip() == ref\n\ndef v_valor(resp, ref):          # compara valores: acepta 1/2, 2/4 y 0,5\n    x = parsear(resp)\n    return x is not None and x == Fraction(ref)\n\ndef v_forma_simple(resp, ref):   # la consigna pide fraccion irreducible\n    t = resp.strip().replace(\" \", \"\")\n    if \"/\" not in t:\n        return False\n    num, den = t.split(\"/\")\n    if not (num.lstrip(\"-\").isdigit() and den.isdigit()) or int(den) == 0:\n        return False\n    f = Fraction(int(num), int(den))\n    return f == Fraction(ref) and f.numerator == int(num) and f.denominator == int(den)\n\nrespuestas = [\"1/2\", \" 1 / 2\", \"2/4\", \"0,5\", \"3/6\", \"1/3\", \"medio\"]\nprint(f\"{'respuesta':10s} texto  valor  irreducible\")\nfor r in respuestas:\n    print(f\"{r!r:10s} {str(v_texto(r, '1/2')):6s} {str(v_valor(r, '1/2')):6s} {v_forma_simple(r, '1/2')}\")",
+      "salida": "respuesta  texto  valor  irreducible\n'1/2'      True   True   True\n' 1 / 2'   False  True   True\n'2/4'      False  True   False\n'0,5'      False  True   False\n'3/6'      False  True   False\n'1/3'      False  False  False\n'medio'    False  False  False",
+      "pie": "Corre con la biblioteca estándar (fractions). El verificador por texto tiene falsos negativos; el de valor acepta 2/4, que es un falso positivo si la consigna pedía fracción irreducible."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Entornos, verificadores y sus fallas típicas",
+      "columnas": [
+        "Entorno",
+        "Verificador",
+        "Qué comprueba",
+        "Falla típica si está mal hecho"
+      ],
+      "filas": [
+        [
+          "Matemática",
+          "Chequeador de expresiones",
+          "Que el valor final sea igual al de referencia",
+          "Rechazar 0,5 cuando la referencia es 1/2, o aceptar cualquier número con la misma cantidad de dígitos"
+        ],
+        [
+          "Programación",
+          "Tests unitarios",
+          "Que el parche haga pasar los tests que antes fallaban sin romper los demás",
+          "Tests que solo aceptan una implementación, o tests tan flojos que un parche vacío pasa"
+        ],
+        [
+          "Navegador",
+          "Script sobre el DOM",
+          "Que la página quede en el estado pedido (formulario enviado, filtro aplicado)",
+          "Mirar solo que aparezca un texto, que el agente puede escribir en otro lado"
+        ],
+        [
+          "Base de datos o CRM",
+          "Comparación con el estado verdadero",
+          "Que las filas finales coincidan con las esperadas",
+          "Comparar solo una columna y no ver que el agente borró otras filas"
+        ],
+        [
+          "Asistente de ventas",
+          "Reglas más estado",
+          "Que la orden quede cargada y respete la política comercial",
+          "Premiar la venta aunque el descuento aplicado no esté permitido"
+        ]
+      ],
+      "pie": "Los tipos de entorno y de verificador son los de las diapositivas; las fallas típicas son ejemplos propios."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Paso 2: buenas evaluaciones (y las dos lecturas)",
+      "md": "Con datos ya tenés con qué entrenar. Pero, como dicen las diapositivas, **¿y después qué?** Sin evaluaciones no sabés si una corrida de entrenamiento mejoró al agente o solo lo cambió. Por eso el segundo paso es **construir evaluaciones**.\n\n**Medición holística.** Un agente real tiene que andar bien en muchas dimensiones a la vez. Las diapositivas piden que una buena evaluación tenga en cuenta todo esto: **uso de herramientas**, **muchos casos de uso**, **instrucciones vagas** (como las que escribe una persona apurada), **muchos sistemas de software** distintos (por ejemplo Cursor o Aider como entornos de trabajo) y **robustez**.\n\n**Benchmarks que aparecen nombrados**, agrupados como en las diapositivas:\n\n- Programación agéntica: SWE-Bench, TerminalBench, AIDER.\n- Llamado de herramientas: TauBench, BFCL, ComplexFuncBench.\n- Conocimiento: HLE y BrowseComp.\n- Pruebas focalizadas: structEval (salida estructurada), IFBench (seguir instrucciones) y NexusBench (trayectorias largas).\n\n**Harnesses.** El mismo modelo rinde distinto según el *harness*, el programa que lo envuelve y le da herramientas y bucle de trabajo. Las diapositivas nombran OpenHands, MiniSWE, OpenSWE y Aider-SWEBench como harnesses que se usan para variar **cómo explora** el agente. Si solo medís con uno, podés terminar optimizando para ese envoltorio y no para el agente.\n\n**Lectura 1: SWE-bench Verified.** SWE-bench arma tareas con issues reales de GitHub ya resueltos en **12 repositorios de Python**. El agente ve el issue y el código, no los tests. Su parche tiene que pasar dos grupos de tests: los **FAIL_TO_PASS**, que fallaban antes del arreglo y pasan después (prueban que resolvió el issue), y los **PASS_TO_PASS**, que pasaban antes y tienen que seguir pasando (prueban que no rompió otra cosa). OpenAI puso a **93 desarrolladores** con experiencia en Python a revisar **1.699 muestras** al azar, cada una tres veces. Resultado: el **38,3 %** tenía un enunciado poco especificado y el **61,1 %** tenía tests que podían rechazar soluciones válidas. Filtraron el **68,3 %** y quedó un conjunto de **500 tareas** verificadas, publicado el 13 de agosto de 2024. El dato que más enseña: GPT-4o resolvía **16 %** del SWE-bench original y **33,2 %** del Verified con el mejor harness abierto de ese momento (Agentless). La mitad de su \"fracaso\" era culpa del benchmark, no del modelo. Es el mismo problema del verificador del Paso 1, pero del lado de la evaluación.\n\n**Lectura 2: BrowseComp.** Publicado por OpenAI el 10 de abril de 2025, son **1.266 problemas** para medir si un agente encuentra información difícil y enredada en internet. Las preguntas se armaron \"invertidas\": se parte de un dato semilla y se construye una pregunta cuya respuesta es **difícil de encontrar pero fácil de verificar**, con una respuesta corta. Para entrar, cada pregunta tenía que resistir a los modelos de ese momento y no aparecer en las primeras páginas de cinco búsquedas simples. Corregir respuestas cortas es fácil: es un benchmark *verificable* por diseño. Las personas que lo probaron resolvieron solo el **29,2 %** de 1.255 problemas en dos horas.\n\n**Cómo se mide la calidad de un benchmark.** Las diapositivas proponen tres criterios:\n\n- **Dureza** (*hardness*): que no esté resuelto. Si todos sacan 95 %, ya no informa.\n- **Separabilidad** (*separability*): que distinga modelos de distinta calidad con diferencias que no sean ruido. Un benchmark imposible también separa mal: todos sacan casi cero.\n- **Diversidad**: que cubra muchos tipos de tareas, para no premiar a un agente que solo sabe una cosa.\n\nEl código que sigue mide las tres cosas sobre benchmarks simulados."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Modelo de juguete: dureza, separabilidad y diversidad de un benchmark",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nfrom itertools import combinations\nrng = np.random.default_rng(3)\n\ndef benchmark(dificultad_media, n=200):\n    \"\"\"Matriz modelos x tareas con 1 = resuelta. 4 modelos con habilidad creciente.\"\"\"\n    habilidad = np.array([-1.0, -0.3, 0.3, 1.0])\n    dif = rng.normal(dificultad_media, 1.0, n)\n    p = 1 / (1 + np.exp(-(habilidad[:, None] - dif[None, :])))\n    return (rng.random(p.shape) < p).astype(int)\n\ndef intervalo(x, B=2000):\n    medias = [rng.choice(x, len(x)).mean() for _ in range(B)]\n    return np.percentile(medias, [2.5, 97.5])\n\ndef separabilidad(M):\n    ics = [intervalo(fila) for fila in M]\n    pares = list(combinations(range(len(M)), 2))\n    sep = sum(1 for i, j in pares if ics[i][1] < ics[j][0] or ics[j][1] < ics[i][0])\n    return sep / len(pares)\n\nfor nombre, d in [(\"facil\", -3.0), (\"a medida\", 0.0), (\"imposible\", 4.0)]:\n    M = benchmark(d)\n    puntajes = M.mean(axis=1).round(2)\n    print(f\"{nombre:10s} puntajes={puntajes.tolist()}  dureza={1 - M.mean():.2f}  \"\n          f\"separabilidad={separabilidad(M):.2f}\")\n\ncategorias = np.array([\"codigo\"] * 120 + [\"web\"] * 50 + [\"herramientas\"] * 30)\n_, cuentas = np.unique(categorias, return_counts=True)\np = cuentas / cuentas.sum()\nprint(f\"diversidad (entropia normalizada de categorias) = {-(p * np.log(p)).sum() / np.log(len(p)):.2f}\")",
+      "salida": "facil      puntajes=[0.88, 0.9, 0.95, 0.96]  dureza=0.08  separabilidad=0.17\na medida   puntajes=[0.28, 0.44, 0.5, 0.72]  dureza=0.51  separabilidad=0.83\nimposible  puntajes=[0.0, 0.04, 0.02, 0.07]  dureza=0.97  separabilidad=0.17\ndiversidad (entropia normalizada de categorias) = 0.85",
+      "pie": "Corre con NumPy. Cuatro modelos simulados con habilidad creciente sobre 200 tareas. La separabilidad es la fracción de pares de modelos cuyos intervalos de confianza al 95 % (bootstrap) no se superponen. Datos simulados, no de modelos reales."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "BrowseComp: precisión por modelo",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "GPT-4o",
+            "GPT-4o con navegación",
+            "GPT-4.5",
+            "OpenAI o1",
+            "Deep Research"
+          ],
+          "datasets": [
+            {
+              "label": "Precisión en BrowseComp (%)",
+              "data": [
+                0.6,
+                1.9,
+                0.9,
+                9.9,
+                51.5
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "title": {
+                "display": true,
+                "text": "% de problemas resueltos"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Datos reales publicados por OpenAI en BrowseComp: a benchmark for browsing agents (10 de abril de 2025). Deep Research fue entrenado con datos orientados a este tipo de tareas. Fijate cómo un benchmark duro separa muy bien a un agente entrenado para navegar del resto."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Paso 3: entrenar bien. Primero SFT, después RL",
+      "md": "Las diapositivas se preguntan qué significa \"entrenar\" un agente. La respuesta tiene dos fases: **imitación** y después **exploración**.\n\n**El costo de cada intento.** Cada rollout cuesta: el modelo genera tokens, llama herramientas, espera respuestas del entorno y el verificador corre. Las diapositivas lo muestran con intentos de distinto costo (2, 1, 10, 1 y 5 en su ejemplo). Si el modelo de partida es malo, gasta la mayoría de esos intentos en cosas sin sentido: llamadas mal formadas, bucles, respuestas que ni se pueden verificar. Esas corridas cuestan igual y no enseñan nada.\n\n**Fase 1, SFT (imitación).** Se entrena con demostraciones de cómo se resuelve: trayectorias de expertos, curadas por personas o generadas por un modelo maestro fuerte, o **autodestilación**: el propio modelo genera muchas trayectorias, el verificador filtra las que salieron bien (muestreo por rechazo) y se entrena con esas. El efecto, según las diapositivas, es **desalentar los intentos de baja calidad**: el modelo deja de desperdiciar cómputo en intentos absurdos.\n\n**Fase 2, RL (exploración).** Con el modelo ya encaminado, el aprendizaje por refuerzo **refuerza la inteligencia**: el modelo prueba caminos propios, el verificador premia los que funcionan y el modelo aprende de su propia experiencia, no solo de copiar.\n\n**Por qué las dos y por qué un SFT liviano.** Si hacés solo RL, el modelo explora a ciegas y gasta fortunas. Si hacés solo SFT, el modelo queda limitado a imitar las demostraciones. Y si el SFT es demasiado fuerte, el modelo se vuelve muy predecible: todas sus respuestas se parecen y el RL pierde **diversidad**, que es justamente lo que necesita para descubrir algo mejor. Por eso las diapositivas recomiendan mantener el SFT **liviano**.\n\n**GRPO en dos líneas.** El algoritmo de RL que más aparece es GRPO. Para cada prompt genera un **grupo** de $G$ respuestas, las verifica y calcula la **ventaja** de cada una comparándola con las otras del grupo:\n\n$$\\hat A_i = \\frac{r_i - \\mathrm{media}(r_1,\\dots,r_G)}{\\mathrm{desvío}(r_1,\\dots,r_G)}$$\n\nLas respuestas mejores que el promedio del grupo se refuerzan y las peores se desalientan. No hace falta un modelo crítico aparte: el grupo hace de línea de base. Después actualiza la política con un objetivo **recortado** (como PPO), que limita cuánto puede cambiar la probabilidad de cada token en un paso:\n\n$$J(\\theta) = \\mathbb{E}\\Big[\\tfrac{1}{G}\\sum_i \\tfrac{1}{|o_i|}\\sum_t \\min\\big(\\rho_{i,t}\\hat A_i,\\; \\mathrm{clip}(\\rho_{i,t}, 1-\\varepsilon_{low}, 1+\\varepsilon_{high})\\,\\hat A_i\\big)\\Big]$$\n\ndonde $\\rho_{i,t}$ es el cociente entre la probabilidad del token con la política nueva y con la vieja. Fijate que hay **dos** épsilon: el de abajo y el de arriba. Eso va a importar enseguida."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Los tres pilares del RL: entrenar más, tareas más difíciles, muestrear mejor",
+      "md": "Las diapositivas organizan las mejoras del RL en tres pilares. Los desarrollamos de a uno.\n\n**Pilar 1: entrenar más tiempo.** El enemigo es el **colapso de entropía**. La entropía mide cuánto duda la política: si reparte probabilidad entre varias respuestas, es alta; si siempre dice lo mismo, es casi cero. A medida que el RL refuerza lo que funciona, la entropía baja. Un poco está bien; demasiado y el modelo deja de explorar, todos los intentos de un grupo salen iguales, las ventajas dan cero y el entrenamiento se estanca. Las diapositivas también mencionan la **verbosidad**: respuestas cada vez más largas que no aportan. Las intervenciones que listan son:\n\n- **Reducir actualizaciones sesgadas**: evitar actualizaciones *off-policy* (con datos generados por una versión vieja del modelo), usar RL *on-policy* con una línea de base de recompensa óptima y **recortar bien**.\n- **Balancear la fuerza de la actualización**: el $\\varepsilon_{high}$ de **DAPO** (técnica conocida como *clip-higher*) le da a los tokens de baja probabilidad más margen para crecer. Con un recorte simétrico de 0,2, un token con probabilidad 0,01 puede subir como mucho a 0,012 en un paso, mientras uno con 0,9 ya está casi en el techo. El recorte simétrico frena justo a las opciones raras, que son las que mantienen la exploración.\n- **Fomentar la entropía directamente**: sumar un término de entropía a la pérdida, como hace Skywork Open Reasoner 1.\n\n**Pilar 2: entrenar con prompts y tareas más difíciles.** La idea: elegir tareas con tasa de éxito **baja pero distinta de cero**. Si el modelo acierta 8 de 8 intentos, todas las ventajas valen cero; si falla 8 de 8, también. Solo los prompts con éxito mixto dan señal. Las diapositivas proponen además chequear que la confianza del modelo se correlacione con la recompensa, con una cantidad proxy de la forma $\\mathrm{Cov}(\\pi(y\\mid x)\\,A(y,x),\\; \\log \\pi(y\\mid x))$, y citan benchmarks de dificultad graduada como MATH500, AIME 24, AMC24, OlympiadBench y OMNI-MATH. Otra intervención citada es **premiar más los prompts difíciles**.\n\n**Pilar 3: muestrear mejor.** Generar respuestas más diversas y de mejor calidad por prompt. Dos métodos nombrados:\n\n- **GenSelect**: en vez de puntuar cada respuesta por separado, un LLM razona y **elige la mejor de N** candidatas comparándolas. Sus autores argumentan que puntuar de a una no aprovecha la capacidad del modelo de comparar, y que comparar de a pares se vuelve ineficiente cuando N crece.\n- **DeepConf** (*Deep Think with Confidence*): hace **voto por mayoría solo entre las respuestas cuya confianza supera un umbral**, y descarta las demás. Según su resumen en arXiv, llega hasta **99,9 % en AIME 2025** con 512 trazas y genera hasta **84,7 % menos tokens** que el razonamiento paralelo completo.\n\nLos tres códigos que siguen son modelos de juguete de estos pilares: el colapso de entropía y el bonus de entropía, el filtrado por dificultad y el voto con confianza."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: ventajas de GRPO y el recorte asimétrico",
+      "md": "Un prompt, un grupo de $G = 8$ intentos y recompensas 0 o 1 del verificador. Vamos a calcular las ventajas y ver por qué un grupo con todo aciertos no enseña nada. Después, cuánto puede crecer un token raro con recorte simétrico y con *clip-higher*.",
+      "pasos": [
+        "Recompensas del grupo: 1, 0, 0, 1, 0, 0, 1, 0. Hay 3 aciertos y 5 fallos.",
+        "Media: 3 / 8 = 0,375. Varianza poblacional: 0,375 × (1 − 0,375) = 0,234. Desvío: raíz de 0,234 = 0,484.",
+        "Ventaja de un acierto: (1 − 0,375) / 0,484 = +1,29. Ventaja de un fallo: (0 − 0,375) / 0,484 = −0,77.",
+        "Control: 3 × 1,29 + 5 × (−0,77) = 3,87 − 3,85 ≈ 0. Las ventajas de un grupo siempre suman cero: lo que sube unas respuestas lo bajan otras.",
+        "Ahora un grupo donde los 8 aciertan: media 1, desvío 0, todas las ventajas valen 0 (en la práctica se saltea para no dividir por cero). Ese prompt costó 8 rollouts y no movió el modelo. Por eso conviene filtrar por dificultad.",
+        "Recorte simétrico con ε = 0,2: un token con probabilidad vieja 0,01 y ventaja positiva puede llegar como mucho a 0,01 × 1,2 = 0,012 en una actualización. Un token con 0,9 podría llegar a 1,08, que ya supera el techo de 1: en la práctica no lo frena nada.",
+        "Con clip-higher, ε_high = 0,28: el token raro puede llegar a 0,01 × 1,28 = 0,0128. Es un 60 % más de crecimiento por paso (0,0028 contra 0,0020). A lo largo de cientos de pasos, eso es lo que deja que una alternativa rara pero buena sobreviva.",
+        "Conclusión: las ventajas dicen *qué* reforzar; el recorte dice *cuánto* se permite en cada paso; y el recorte simétrico, sin querer, favorece a lo que ya era probable."
+      ]
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Modelo de juguete: GRPO, colapso de entropía y bonus de entropía",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\n# Un \"prompt\" con 6 respuestas posibles: 3 correctas (formas validas de 1/2) y 3 incorrectas.\nRESPUESTAS = [\"1/2\", \"0,5\", \"2/4\", \"1/3\", \"2\", \"0,25\"]\nRECOMPENSA = np.array([1, 1, 1, 0, 0, 0], dtype=float)   # lo que devuelve el verificador\n\ndef softmax(z):\n    e = np.exp(z - z.max())\n    return e / e.sum()\n\ndef entropia(p):\n    p = p[p > 1e-12]\n    return float(-(p * np.log(p)).sum())\n\ndef entrenar(coef_entropia=0.0, eps=0.2, pasos=150, G=8, mu=4, lr=0.5, semilla=0):\n    rng = np.random.default_rng(semilla)\n    logits = np.array([1.5, 0.0, -1.0, 1.0, 0.5, 0.0])   # arranca prefiriendo \"1/2\" y \"1/3\"\n    historia, salteados = {}, 0\n    for paso in range(pasos + 1):\n        if paso in (0, 10, 20, 40, 80, 150):\n            historia[paso] = entropia(softmax(logits))\n        if paso == pasos:\n            break\n        p_viejo = softmax(logits)\n        acciones = rng.choice(6, size=G, p=p_viejo)          # G intentos del mismo prompt\n        r = RECOMPENSA[acciones]\n        if r.std() == 0:                                      # todos aciertan o todos fallan:\n            salteados += 1                                    # ventaja 0, el paso no enseña nada\n            continue\n        A = (r - r.mean()) / r.std()                          # ventaja relativa al grupo (GRPO)\n        for _ in range(mu):                                   # mu actualizaciones con el mismo lote\n            p = softmax(logits)\n            grad = np.zeros(6)\n            for a, adv in zip(acciones, A):\n                ratio = p[a] / p_viejo[a]\n                if (adv > 0 and ratio > 1 + eps) or (adv < 0 and ratio < 1 - eps):\n                    continue                                  # recorte: fuera del rango, gradiente 0\n                g_logp = -p.copy(); g_logp[a] += 1            # derivada de log p[a]\n                grad += adv * ratio * g_logp\n            grad /= G\n            if coef_entropia:                                 # bonus de entropia: premia dudar\n                lp = np.log(p)\n                grad += coef_entropia * (-p * (lp - (p * lp).sum()))\n            logits += lr * grad\n    return softmax(logits), historia, salteados\n\nfor nombre, c in [(\"sin bonus de entropia\", 0.0), (\"con bonus de entropia 0.3\", 0.3)]:\n    acc, hist, salt, rep = [], [], [], []\n    for s in range(20):\n        p, h, k = entrenar(coef_entropia=c, semilla=s)\n        acc.append(p[RECOMPENSA == 1].sum()); hist.append(list(h.values()))\n        salt.append(k); rep.append(p[:3] / p[:3].sum())\n    print(nombre)\n    print(\"  entropia en pasos 0,10,20,40,80,150:\", np.mean(hist, axis=0).round(2))\n    print(f\"  acierto final={np.mean(acc):.3f}  pasos sin senal={np.mean(salt):.0f} de 150\")\n    print(\"  reparto entre las correctas 1/2, 0,5, 2/4:\", np.mean(rep, axis=0).round(2))",
+      "salida": "sin bonus de entropia\n  entropia en pasos 0,10,20,40,80,150: [1.54 0.55 0.34 0.21 0.12 0.07]\n  acierto final=0.996  pasos sin senal=130 de 150\n  reparto entre las correctas 1/2, 0,5, 2/4: [0.99 0.01 0.  ]\ncon bonus de entropia 0.3\n  entropia en pasos 0,10,20,40,80,150: [1.54 1.08 1.   0.93 0.9  0.87]\n  acierto final=0.995  pasos sin senal=121 de 150\n  reparto entre las correctas 1/2, 0,5, 2/4: [0.51 0.41 0.08]",
+      "pie": "Corre con NumPy. Política tabular sobre 6 respuestas, 3 de ellas correctas; promedio de 20 semillas. En este juguete de un solo prompt el clip-higher apenas cambia el resultado (lo probamos), así que mostramos el bonus de entropía. Fijate también los pasos sin señal: cuando el modelo ya acierta siempre, el grupo deja de enseñar."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Entropía de la política durante el entrenamiento del juguete",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "0",
+            "10",
+            "20",
+            "40",
+            "80",
+            "150"
+          ],
+          "datasets": [
+            {
+              "label": "Sin bonus de entropía",
+              "data": [
+                1.54,
+                0.55,
+                0.34,
+                0.21,
+                0.12,
+                0.07
+              ]
+            },
+            {
+              "label": "Con bonus de entropía 0,3",
+              "data": [
+                1.54,
+                1.08,
+                1.0,
+                0.93,
+                0.9,
+                0.87
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Paso de entrenamiento"
+              }
+            },
+            "y": {
+              "title": {
+                "display": true,
+                "text": "Entropía (nats)"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Valores calculados con el modelo de juguete de arriba (salida real del código, promedio de 20 semillas). Las dos versiones terminan acertando el 99,5 % o más, pero la que tiene bonus conserva tres formas válidas de responder en vez de una."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Modelo de juguete: filtrar prompts por dificultad y votar con confianza",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nrng = np.random.default_rng(7)\n\n# 1) Filtrar prompts por dificultad: 8 intentos por prompt, se queda con 0 < aciertos < 8\ntasa_real = np.array([0.0, 0.02, 0.1, 0.3, 0.5, 0.7, 0.9, 0.98, 1.0, 0.6])\naciertos = rng.binomial(8, tasa_real)\nutiles = (aciertos > 0) & (aciertos < 8)\nprint(\"aciertos de 8 por prompt:\", aciertos.tolist())\nprint(\"prompts que dan senal:\", int(utiles.sum()), \"de\", len(tasa_real))\n\n# 2) Muestrear mejor: voto por mayoria vs voto solo entre las respuestas mas confiadas\ndef simular(n_problemas=4000, N=16, q=0.35):\n    r1 = rm = rc = 0\n    for _ in range(n_problemas):\n        correcta = rng.random(N) < q\n        # las incorrectas se reparten entre 3 distractores (uno muy atractivo)\n        resp = np.where(correcta, 0, rng.choice([1, 2, 3], size=N, p=[0.6, 0.25, 0.15]))\n        conf = np.where(correcta, rng.normal(0.70, 0.12, N), rng.normal(0.55, 0.12, N))\n        r1 += resp[0] == 0\n        rm += np.bincount(resp, minlength=4).argmax() == 0\n        top = resp[conf >= np.quantile(conf, 0.5)]           # se queda con la mitad mas confiada\n        rc += np.bincount(top, minlength=4).argmax() == 0\n    return r1 / n_problemas, rm / n_problemas, rc / n_problemas\n\nun_intento, mayoria, confiado = simular()\nprint(f\"un intento={un_intento:.3f}  mayoria de 16={mayoria:.3f}  mayoria entre las 8 mas confiadas={confiado:.3f}\")",
+      "salida": "aciertos de 8 por prompt: [0, 0, 2, 3, 3, 6, 6, 8, 8, 4]\nprompts que dan senal: 6 de 10\nun intento=0.348  mayoria de 16=0.470  mayoria entre las 8 mas confiadas=0.835",
+      "pie": "Corre con NumPy. Las tasas de acierto, los distractores y las confianzas son ilustrativos. El caso está armado a propósito con un distractor muy atractivo: la respuesta incorrecta más votada le gana a la correcta en una mayoría simple, y filtrar por confianza lo corrige. No es una reproducción de DeepConf."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Cómo se ve con una biblioteca real: GRPO con TRL",
+      "lenguaje": "python",
+      "codigo": "# pip install \"trl[math_verify]\"   (necesita GPU e internet para bajar modelo y datos)\nfrom datasets import load_dataset\nfrom trl import GRPOConfig, GRPOTrainer\nfrom trl.rewards import accuracy_reward      # verificador de respuestas matemáticas\n\ndataset = load_dataset(\"trl-lib/DeepMath-103K\", split=\"train\")\n\nargs = GRPOConfig(\n    max_completion_length=1024,        # tope de tokens por respuesta\n    mask_truncated_completions=True,   # no aprender de respuestas cortadas por el tope\n    loss_type=\"dapo\",                  # normaliza la pérdida a nivel token, como DAPO\n    epsilon_high=0.28,                 # recorte asimétrico (clip-higher)\n    beta=0.0,                          # sin término KL\n)\n\n\ndef formato(completions, **kwargs):\n    \"\"\"Recompensa propia: 1 si la respuesta trae un \\\\boxed{...} para poder verificarla.\"\"\"\n    textos = [c[0][\"content\"] if isinstance(c, list) else c for c in completions]\n    return [1.0 if \"\\\\boxed{\" in t else 0.0 for t in textos]\n\n\ntrainer = GRPOTrainer(\n    model=\"Qwen/Qwen2.5-0.5B-Instruct\",\n    args=args,\n    reward_funcs=[accuracy_reward, formato],\n    train_dataset=dataset,\n)\ntrainer.train()",
+      "pie": "No se ejecutó acá: necesita instalar trl (con el extra math_verify), descargar modelo y datos, y una GPU. Los nombres de clases y parámetros (GRPOConfig, GRPOTrainer, accuracy_reward, loss_type=\"dapo\", epsilon_high, beta, mask_truncated_completions, max_completion_length) están en la documentación de GRPO Trainer de Hugging Face TRL."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Paso 4: recetas, cómo hacerlo y qué viene",
+      "md": "Las diapositivas cierran juntando todo en una **receta**.\n\n**Datos para SFT:** demostraciones de expertos (curadas por personas o sintéticas de un modelo maestro fuerte) y **autodestilación** con muestreo por rechazo filtrado por el verificador.\n\n**Recetas de RL**, agrupadas por objetivo:\n\n- **Estabilidad**: Skywork, DAPO y Dr. GRPO.\n- **Exploración**: DeepConf y ParaThinker.\n- **Tareas más difíciles**: DuPO y la reducción de pass@k a pass@1, como en GenSelect.\n\nEsa última idea merece una aclaración. **pass@k** es la probabilidad de que *al menos uno* de k intentos salga bien; **pass@1** es acertar al primer intento. Si un modelo resuelve un problema 1 de cada 8 veces, tiene buen pass@8 pero mal pass@1. Un selector que mire las 8 respuestas y elija la correcta convierte esa capacidad latente en un pass@1 alto, y esas respuestas elegidas se pueden usar a su vez para entrenar.\n\n**Qué sigue**, según las diapositivas, en tres pasos:\n\n1. **Colección compartida y abierta** de entornos, verificadores y recetas, armada entre muchos (*crowd-sourced*).\n2. **Definir inteligencia de forma holística**, analizando fortalezas y debilidades de cada benchmark.\n3. **Algoritmos nuevos y estables** que produzcan respuestas diversas.\n\n**Preguntas abiertas** con las que cierra: cómo construir una colección abierta de entornos; cómo enfocar el aprendizaje en ciertas lecciones sin dañar la estabilidad; cómo balancear la autoexploración con la guía de un maestro; y cómo comparar distintas definiciones de inteligencia. Las diapositivas las conectan con una analogía: así como una persona aprende con ejercicios corregidos, con un profesor que guía y con exámenes que miden cosas distintas, un agente necesita entornos, recetas y evaluaciones.\n\n**Un caso real con números: DAPO.** El paper *DAPO: An Open-Source LLM Reinforcement Learning System at Scale* (marzo de 2025) parte de que los detalles de entrenamiento de sistemas como o1 y DeepSeek R1 no son públicos. Propone el algoritmo **Decoupled Clip and Dynamic Sampling Policy Optimization**: el *recorte desacoplado* es el par $\\varepsilon_{low}$ y $\\varepsilon_{high}$ que vimos, y el *muestreo dinámico* es quedarse con grupos que dan señal. Con **Qwen2.5-32B** como base llega a **50 puntos en AIME 2024**, y publica el código de entrenamiento (sobre el framework verl) y el conjunto de datos, para que otros lo puedan reproducir."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes, costos y límites",
+      "md": "**Errores comunes**\n\n- **Confiar en el verificador sin auditarlo.** Revisá a mano una muestra de lo que aprueba y de lo que rechaza. SWE-bench Verified muestra el tamaño del problema: dos de cada tres tareas del original tenían algún defecto serio.\n- **Mezclar entrenamiento y evaluación.** Si las tareas del benchmark se filtran en los datos de entrenamiento, el número sube y el agente no mejora. BrowseComp, por ejemplo, pide no publicar sus ejemplos en texto plano para que no terminen en corpus de entrenamiento.\n- **Medir con un solo harness.** El agente se adapta al envoltorio. Medí con al menos dos.\n- **Gastar rollouts en prompts que no dan señal.** En el juguete, 130 de 150 pasos no movieron nada porque el grupo ya acertaba siempre. Filtrá por dificultad y volvé a filtrar a medida que el modelo mejora: un prompt difícil hoy es fácil mañana.\n- **Mirar solo la recompensa.** Seguí también la **entropía** y el **largo** de las respuestas. Si la entropía se desploma o el largo crece sin parar, algo se está rompiendo aunque la recompensa suba.\n\n**Costos.** El costo dominante del RL de agentes no está en actualizar pesos sino en **generar rollouts**: cada uno es una trayectoria larga con llamadas a herramientas y un entorno que tiene que estar levantado (un contenedor con el repo, un navegador). Con $P$ prompts por paso, $G$ intentos por prompt y $L$ tokens por intento, generás $P \\cdot G \\cdot L$ tokens por paso. Con valores ilustrativos de 64 prompts, 8 intentos y 4.000 tokens, son 2.048.000 tokens generados en *un solo paso*, más el tiempo de ejecutar herramientas y tests.\n\n**Límites.** La recompensa verificable funciona donde hay un verificador: código con tests, matemática, bases con estado, respuestas cortas. Para tareas abiertas (escribir un informe, atender bien a un cliente enojado) no hay un programa que diga \"bien\" o \"mal\", y hay que volver a jueces aprendidos o a evaluación humana, con todos sus problemas. Las preguntas abiertas de la clase apuntan justamente a esa frontera."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Armá tu propio entorno verificable y medí si da señal",
+      "md": "Vas a construir, sin GPU, el paquete completo de un dato de entrenamiento agéntico: tarea, entorno con herramienta y verificador, y después vas a medir si sirve para RL.",
+      "pasos": [
+        "Elegí una tarea de cuentas con respuesta verificable, por ejemplo: \"un comercio vende a $ 12.400 con 21 % de IVA incluido; ¿cuál es el precio neto?\" (redondeado a centavos).",
+        "Escribí una herramienta `calcular(expresion)` que evalúe solo operaciones aritméticas (sin `eval` libre: usá un parser chico o `fractions`).",
+        "Escribí el verificador: acepta la respuesta si difiere del valor correcto en menos de medio centavo y acepta coma o punto decimal. Probalo con al menos 6 respuestas: 3 válidas escritas distinto y 3 inválidas.",
+        "Simulá un \"modelo\" con tres estrategias: divide por 1,21 (correcta), multiplica por 0,79 (error típico) y responde sin calcular. Dale probabilidades iniciales 0,3, 0,5 y 0,2.",
+        "Corré grupos de 8 intentos, calculá las ventajas de GRPO a mano para un grupo y después con código para 100 grupos.",
+        "Contá cuántos grupos dieron ventaja cero y explicá por qué.",
+        "Aplicá 50 actualizaciones como en el juguete de la lección y graficá (o imprimí) la probabilidad de la estrategia correcta y la entropía."
+      ],
+      "listo": "Salió bien si: tu verificador acepta las 3 respuestas válidas y rechaza las 3 inválidas; para un grupo con 3 aciertos de 8 las ventajas te dan +1,29 y −0,77 (y suman cero); al principio casi ningún grupo da ventaja cero y al final casi todos; y la probabilidad de dividir por 1,21 sube por encima de 0,9 mientras la entropía baja.",
+      "solucion": "**Valor correcto:** 12.400 / 1,21 = 10.247,93 (con 12.400 × 0,79 = 9.796 tenés el error típico: restar el 21 % no es lo mismo que sacarlo).\n\n**Verificador:**\n\n```python\nfrom fractions import Fraction\nREF = Fraction(12400) / Fraction(121, 100)\n\ndef verificar(texto):\n    try:\n        x = Fraction(texto.strip().replace('$', '').replace(' ', '').replace('.', '').replace(',', '.'))\n    except (ValueError, ZeroDivisionError):\n        return False\n    return abs(x - REF) < Fraction(1, 200)\n```\n\nOjo con los separadores: en Argentina `10.247,93` usa punto de miles y coma decimal; el verificador de arriba asume ese formato y por eso borra los puntos. Si también querés aceptar `10247.93`, tenés que detectar cuál es el separador decimal; si no lo hacés, tu verificador tiene un falso negativo, que es exactamente el error del Paso 1.\n\n**Ventajas:** media 3/8 = 0,375, desvío 0,484, ventajas +1,29 y −0,77. **Grupos sin señal:** cuando la estrategia correcta llega a probabilidad alta, la mayoría de los grupos sale 8 de 8 y la ventaja es cero; al principio, con 0,3 de probabilidad, la chance de 8 aciertos es 0,3^8 ≈ 0,00007 y la de 0 aciertos es 0,7^8 ≈ 0,058, así que casi todos los grupos enseñan."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Entrenar un agente verificable es entrenarlo contra un **programa que comprueba** si la tarea quedó hecha, no contra una opinión. Eso pone todo el peso en tres cosas: **entornos y verificadores** diversos y bien hechos (el RL optimiza exactamente lo que el verificador premia, errores incluidos), **evaluaciones** duras, separables y diversas para saber si mejoraste de verdad, y una **receta** que primero imita con un SFT liviano y después explora con RL cuidando la **entropía**, eligiendo **tareas difíciles pero no imposibles** y **muestreando mejor**."
+    }
+  ],
+  "resumen": [
+    "Un agente se entrena para **maximizar una recompensa verificable**: actúa en un entorno con herramientas y un verificador (tests, chequeador matemático, estado de una base) decide si la tarea quedó hecha.",
+    "Los **datos** de un agente son tarea, entorno y verificador; la diversidad importa y la calidad del verificador es crítica, porque el RL optimiza exactamente lo que el verificador premia.",
+    "Las **evaluaciones** tienen que ser holísticas y los benchmarks se juzgan por **dureza**, **separabilidad** y **diversidad**; SWE-bench Verified mostró que el 68,3 % de las tareas revisadas tenía defectos.",
+    "El entrenamiento combina un **SFT liviano** que evita intentos inútiles con **RL** (por ejemplo GRPO) que explora; las ventajas se calculan relativas al grupo de intentos.",
+    "El RL mejora con tres pilares: **entrenar más** cuidando la entropía (clip-higher, bonus de entropía), **tareas difíciles pero no imposibles** y **muestrear mejor** (GenSelect, DeepConf)."
+  ],
+  "glosario": [
+    {
+      "es": "Recompensa verificable",
+      "en": "verifiable reward",
+      "def": "Recompensa que calcula un programa comprobando el resultado (tests, valor numérico, estado final), en vez de un modelo de preferencias aprendido."
+    },
+    {
+      "es": "Verificador",
+      "en": "verifier",
+      "def": "Programa que decide si una respuesta o trayectoria cumple la tarea; debe aceptar todas las respuestas válidas y rechazar las incorrectas."
+    },
+    {
+      "es": "Rollout",
+      "en": "rollout",
+      "def": "Una corrida completa del agente sobre una tarea, desde el prompt hasta la respuesta final, con sus llamadas a herramientas."
+    },
+    {
+      "es": "GRPO",
+      "en": "Group Relative Policy Optimization",
+      "def": "Algoritmo de RL que genera un grupo de respuestas por prompt y calcula la ventaja de cada una respecto de la media y el desvío del grupo."
+    },
+    {
+      "es": "DAPO",
+      "en": "Decoupled Clip and Dynamic Sampling Policy Optimization",
+      "def": "Algoritmo de RL abierto que separa los límites de recorte inferior y superior y descarta grupos que no dan señal."
+    },
+    {
+      "es": "Colapso de entropía",
+      "en": "entropy collapse",
+      "def": "Caída de la entropía de la política durante el RL hasta que el modelo responde casi siempre lo mismo y deja de explorar."
+    },
+    {
+      "es": "Selección generativa (GenSelect)",
+      "en": "generative selection",
+      "def": "Método en el que un LLM razona comparando N respuestas candidatas y elige la mejor."
+    },
+    {
+      "es": "Separabilidad de un benchmark",
+      "en": "benchmark separability",
+      "def": "Capacidad de un benchmark de distinguir modelos de distinta calidad con diferencias mayores que el ruido estadístico."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "¿Qué distingue la recompensa de un agente verificable de la de un chatbot alineado a preferencias?",
+      "opciones": [
+        "Que la calcula un modelo de recompensa más grande",
+        "Que la calcula un programa que comprueba el resultado en un entorno",
+        "Que la asignan personas en tiempo real",
+        "Que no hay recompensa, solo SFT"
+      ],
+      "correcta": 1,
+      "explicacion": "El agente se entrena contra un **verificador** (tests, chequeador, estado de la base), no contra una aproximación aprendida de la preferencia humana."
+    },
+    {
+      "pregunta": "La consigna pide la fracción irreducible y el verificador acepta 2/4. ¿Qué tipo de error es y qué riesgo trae?",
+      "opciones": [
+        "Falso negativo: el modelo deja de usar fracciones",
+        "Falso positivo: el RL refuerza respuestas que no cumplen la consigna",
+        "Ninguno: 2/4 vale lo mismo que 1/2",
+        "Es un error del modelo, no del verificador"
+      ],
+      "correcta": 1,
+      "explicacion": "Aceptar una respuesta que no cumple la consigna es un **falso positivo**; el RL optimiza lo que el verificador premia, así que lo va a explotar."
+    },
+    {
+      "pregunta": "Un grupo de GRPO tiene 8 intentos y los 8 aciertan. ¿Qué aporta ese prompt al paso de entrenamiento?",
+      "opciones": [
+        "Mucho, porque todas las respuestas son buenas",
+        "Nada: todas las ventajas valen cero",
+        "Solo aporta si el desvío es alto",
+        "Duplica la señal de los otros prompts"
+      ],
+      "correcta": 1,
+      "explicacion": "La ventaja es (r − media) / desvío; si todos tienen r = 1, todas las ventajas son **cero** y el prompt no mueve la política. Por eso conviene filtrar por dificultad."
+    },
+    {
+      "pregunta": "Con recorte simétrico ε = 0,2, ¿hasta dónde puede subir en un paso un token de probabilidad 0,01 y ventaja positiva? ¿Y con ε_high = 0,28?",
+      "opciones": [
+        "0,2 y 0,28",
+        "0,012 y 0,0128",
+        "0,01 en los dos casos",
+        "0,021 y 0,028"
+      ],
+      "correcta": 1,
+      "explicacion": "El cociente nuevo/viejo se limita a 1 + ε: 0,01 × 1,2 = 0,012 y 0,01 × 1,28 = 0,0128. El clip-higher deja crecer más a las opciones raras."
+    },
+    {
+      "pregunta": "Según la lectura de SWE-bench Verified, GPT-4o pasó de 16 % en el SWE-bench original a 33,2 % en Verified. ¿Qué enseña eso?",
+      "opciones": [
+        "Que GPT-4o fue reentrenado",
+        "Que el benchmark original subestimaba al modelo por enunciados ambiguos y tests injustos",
+        "Que Verified es más fácil porque tiene menos repositorios",
+        "Que los harnesses no importan"
+      ],
+      "correcta": 1,
+      "explicacion": "La revisión encontró 38,3 % de enunciados poco especificados y 61,1 % de tests que podían rechazar soluciones válidas: el benchmark **subestimaba** al modelo."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "UC Berkeley: CS294/194-196 Agentic AI, otoño 2025 (programa y clase del 29 de septiembre)",
+      "url": "https://rdi.berkeley.edu/agentic-ai/f25"
+    },
+    {
+      "nombre": "Diapositivas de la clase: Post-Training Verifiable Agents (Jiantao Jiao, NVIDIA)",
+      "url": "https://rdi.berkeley.edu/agentic-ai/slides/AgenticAI_Jiantao%20Jiao.pdf"
+    },
+    {
+      "nombre": "OpenAI: Introducing SWE-bench Verified (lectura de la clase)",
+      "url": "https://openai.com/index/introducing-swe-bench-verified/"
+    },
+    {
+      "nombre": "OpenAI: BrowseComp, a benchmark for browsing agents (lectura de la clase)",
+      "url": "https://openai.com/index/browsecomp/"
+    },
+    {
+      "nombre": "arXiv: DAPO, An Open-Source LLM Reinforcement Learning System at Scale",
+      "url": "https://arxiv.org/abs/2503.14476"
+    },
+    {
+      "nombre": "arXiv: Deep Think with Confidence (DeepConf)",
+      "url": "https://arxiv.org/abs/2508.15260"
+    },
+    {
+      "nombre": "arXiv: GenSelect, A Generative Approach to Best-of-N",
+      "url": "https://arxiv.org/abs/2507.17797"
+    },
+    {
+      "nombre": "Hugging Face TRL: GRPO Trainer",
+      "url": "https://huggingface.co/docs/trl/main/en/grpo_trainer"
+    }
+  ],
+  "verificado": "2026-12-16",
+  "videos": [
+    {
+      "titulo": "Aprendizaje por refuerzo en IA: qué es y dónde se aplica",
+      "url": "https://www.youtube.com/watch?v=4Z9m65x9YyA",
+      "idioma": "es",
+      "tema": "Qué es el aprendizaje por refuerzo",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "CS294-196 (Agentic AI MOOC) - Lecture 3 {Jiantao Jiao}",
+      "url": "https://www.youtube.com/watch?v=3l0Zxus34es",
+      "idioma": "en",
+      "tema": "Grabación oficial de la clase Post-Training Verifiable Agents",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "RLVR Explained: How AI Learns From Verifiable Rewards",
+      "url": "https://www.youtube.com/watch?v=YqVHmcGBq7U",
+      "idioma": "en",
+      "tema": "Aprendizaje por refuerzo con recompensas verificables",
+      "verificado": "2026-12-16"
+    }
+  ]
+}

@@ -10,6 +10,19 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.31.0] - 2026-12-17
+
+### Agregado
+- **16 lecciones nuevas de módulos de programas**:
+  - Certificado de CMU en IA generativa y LLM: C-1603 (11-977 Multimodal Machine Learning).
+  - Berkeley Agentic AI (otoño 2025): C-1701 a C-1713, de la introducción a la seguridad de la IA agéntica. Son charlas invitadas: cada lección desarrolla lo que publica la página oficial (diapositivas, lecturas y grabación) y lo aclara al principio, sin reconstruir lo que se dijo.
+  - Johns Hopkins MS in AI: C-1801 (materias núcleo) y C-1802 (electivas). Avisan que la página vigente de la universidad cambió el núcleo y el nombre de algunas materias, y que manda la página vigente.
+  - 15 lecciones traen 3 videos de YouTube. C-1713 sale sin videos: se agotó el cupo de búsquedas y se completa en la próxima pasada.
+- 77 conceptos nuevos en el diccionario (1.799 en total) y 76 candidatos de videos.
+
+### Pendiente
+- Quedan 55 módulos de programas por escribir en `tools/pendientes_programas.txt`.
+
 ## [1.30.0] - 2026-12-17
 
 ### Agregado
