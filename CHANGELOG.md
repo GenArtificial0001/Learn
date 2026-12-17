@@ -10,6 +10,12 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.33.6] - 2026-12-17
+
+### Cambiado
+- **Barra de avance**: ahora dice "Dinero ahorrado: $X de $total", así se ve cuánto falta. En celular el total pasa a una segunda línea.
+- El porcentaje de la barra y el dinero ahorrado salen del mismo número redondeado (un decimal por debajo de 10 %, entero desde ahí). Antes la plata se calculaba con el porcentaje sin redondear y no coincidía con el que se mostraba. Lo mismo en la tarjeta de la página Progreso.
+
 ## [1.33.5] - 2026-12-17
 
 ### Cambiado

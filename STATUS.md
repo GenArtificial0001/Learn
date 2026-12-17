@@ -2,25 +2,25 @@
 
 Este archivo es para retomar el proyecto sin contexto previo, sea una persona o una IA. Dice qué es Learn, cómo está hoy, qué se decidió y por qué, qué falta decidir y qué sigue. Se actualiza con cada subida a `main`, igual que [CHANGELOG.md](CHANGELOG.md).
 
-**Última actualización:** 17/12/2026 07:30 (Argentina) · versión 1.33.5
+**Última actualización:** 17/12/2026 07:45 (Argentina) · versión 1.33.6
 
 ## Cómo retomar (leé esto primero)
 
 Esta sección se actualiza al terminar cada paso, aunque sea chico, y se sube a `main` en el momento.
 
-**Último commit de trabajo:** `823a427` (1.33.5, precios estimados en el contador). Después solo este ajuste de STATUS.md. Antes: `b98aa52` (videos, automático) y `f419145` (1.33.4). Confirmalo con `git log --oneline -3`.
+**Último commit de trabajo:** el de la 1.33.6 (barra: "Dinero ahorrado: $X de $total" y un solo redondeo para el % y el dinero). Antes: `96661ca`, `823a427` (1.33.5). Confirmalo con `git log --oneline -3`.
 
 **Si es tu primera vez acá:** leé [AGENTS.md](AGENTS.md) antes de tocar nada.
 
 **Qué se estaba haciendo y en qué paso exacto:**
-- La Certificación está **frenada a propósito** esperando que el responsable de Learn apruebe el alcance (pregunta 1 de "Preguntas abiertas"). No escribas preguntas de examen ni el PDF hasta tener ese sí.
+- **Certificación: alcance aprobado** ("Avanza con todo") y **sin límite de tiempo** en los exámenes. Se está armando. Hecho: `tools/cursos.py` (lista los 31 cursos y cuáles están completos: 25) y los bancos de 15 preguntas integradoras de los 25 cursos completos, todavía fuera del repo. Falta: copiarlos a `data/examenes/<curso>.json` con su validación, la sección Certificación (exámenes de módulo y final), el PDF prototipo, la página Verificar, la decisión 0013 y las specs. Si retomás y `data/examenes/` no existe, los bancos se perdieron: hay que escribirlos de nuevo (15 preguntas por curso, cada una combina al menos 2 lecciones de módulos distintos).
 - Los módulos de programas van por **C-2103** (Microsoft AI-103, módulo 3). El próximo es **C-2104**. Quedan 39, listados en `tools/pendientes_programas.txt` (el primero de la lista es el próximo).
 - La acción "Videos" ya eligió por vistas y "me gusta" los videos de las 421 lecciones (commit `b98aa52`).
 - No hay ningún archivo a medio editar: todo lo hecho está subido.
 
 **Siguiente paso concreto:**
-1. Si ya hay respuesta sobre la Certificación, armarla con ese alcance (ver "Certificación" en Decisiones).
-2. Si no, seguir los módulos: `python3 tools/modulos/armar_entrada.py`, escribir de C-2104 en adelante siguiendo `tools/modulos/PROMPT_C.md` y `tools/modulos/AGREGADO.md`, integrar con `python3 tools/modulos/integrar.py C-2104 ...` y cerrar la tanda (CHANGELOG, `?v=`, `paginas.py`, `validar.py`, subir). Detalle en [tools/modulos/LEEME.md](tools/modulos/LEEME.md) y [docs/specs/modulos-programas.md](docs/specs/modulos-programas.md).
+1. Terminar la Certificación con el alcance de la spec [certificacion](docs/specs/certificacion.md).
+2. Después, seguir los módulos: `python3 tools/modulos/armar_entrada.py`, escribir de C-2104 en adelante siguiendo `tools/modulos/PROMPT_C.md` y `tools/modulos/AGREGADO.md`, integrar con `python3 tools/modulos/integrar.py C-2104 ...` y cerrar la tanda (CHANGELOG, `?v=`, `paginas.py`, `validar.py`, subir). Detalle en [tools/modulos/LEEME.md](tools/modulos/LEEME.md) y [docs/specs/modulos-programas.md](docs/specs/modulos-programas.md).
 
 **Comandos que vas a usar:**
 
@@ -74,7 +74,7 @@ Antes de subir cualquier cambio: `python3 tools/validar.py` tiene que terminar e
 **Pendiente con números**
 
 - 39 módulos de programas sin lección. La lista exacta está en [`tools/pendientes_programas.txt`](tools/pendientes_programas.txt), que solo se achica. Faltan C-2104 en adelante: Microsoft AI-103 (último módulo), Google Cloud PMLE, IBM AI Engineering, DeepLearning.AI, Hugging Face y Anthropic Academy. Se escriben en tandas de 16, con el mismo formato y detalle que las anteriores.
-- Certificación de Learn: diseño en espera de que se apruebe el alcance (ver Preguntas abiertas).
+- Certificación de Learn: alcance aprobado, en construcción (ver "Cómo retomar").
 
 ## Decisiones y specs
 
@@ -84,11 +84,10 @@ Antes de subir cualquier cambio: `python3 tools/validar.py` tiene que terminar e
 
 ## Preguntas abiertas
 
-1. **Alcance de la Certificación.** Propuesta: 31 cursos (bloques A, B y C del temario, la Carrera, la Práctica y los 26 programas); examen de módulo armado solo con las preguntas de sus lecciones; examen final de 20 preguntas por curso (10 sorteadas de las lecciones y 10 nuevas integradoras, 310 en total); aprobación con 70 %. Los 6 programas con módulos pendientes no se pueden certificar hasta completarlos.
-2. **Cómo figura la firma** en la Certificación (nombre y título profesional): lo define el firmante.
+1. **Cómo figura la firma** en la Certificación (nombre y título profesional): lo define el firmante.
 
 ## Próximos pasos
 
-1. Esperar la respuesta sobre el alcance de la Certificación y, con el sí, armar: exámenes de módulo, exámenes finales, PDF prototipo con código y la página Verificar.
+1. Terminar la Certificación: exámenes de módulo, exámenes finales, PDF prototipo con código y la página Verificar.
 2. Seguir con los 39 módulos pendientes desde C-2104, en tandas validadas y anotadas en el CHANGELOG.
 3. Mantener la actualización diaria de las 00:00 (a mano si cambiás de IA, ver "Cómo retomar") y la pausa de subidas.

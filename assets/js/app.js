@@ -208,6 +208,9 @@
     return { total, estimado, learn, neto, filas, sin, cot, desde: fechas[0] || "", hasta: fechas[fechas.length - 1] || "" };
   }
   const pesos = (n) => "$" + Math.round(n).toLocaleString("es-AR");
+  // Un solo redondeo para el % de avance y para el dinero ahorrado: con menos de 10%, un decimal (0,6%); si no, entero.
+  const pctRedondo = (pct) => { const p = Math.min(100, Math.max(0, pct)); return p > 0 && p < 10 ? Math.round(p * 10) / 10 : Math.round(p); };
+  const pctTexto = (p) => String(p).replace(".", ",") + "%";
 
   async function pintarBarraCurso() {
     if (!barraCurso) return;
@@ -216,17 +219,18 @@
       const { hechas, total, pct } = avanceCurso(temario, practica, carreras);
       if (!total) return;
       const costo = costoProgramas(carreras);
-      const ahorro = costo.neto * Math.min(100, pct) / 100;
+      const pr = pctRedondo(pct); // el mismo número para la barra y para el dinero
+      const ahorro = costo.neto * pr / 100;
       const elA = barraCurso.querySelector(".bc-ahorro");
       if (elA) {
         elA.hidden = !costo.total;
-        elA.innerHTML = `Dinero ahorrado: <b>${pesos(ahorro)}</b>`;
+        elA.innerHTML = `<span class="bc-a1">Dinero ahorrado: <b>${pesos(ahorro)}</b></span> <span class="bc-a2">de ${pesos(costo.neto)}</span>`;
       }
-      const txt = (hechas && pct < 10 ? pct.toFixed(1).replace(".", ",") : String(Math.round(pct))) + "%"; // con poco avance, un decimal: 0,6%
+      const txt = pctTexto(pr);
       barraCurso.querySelector(".bc-pct").textContent = txt;
       barraCurso.querySelector(".bc-det").innerHTML = `del curso · ${hechas} de ${total}<span class="bc-largo"> lecciones estudiadas</span>`;
-      barraCurso.querySelector(".bc-relleno").style.width = Math.min(100, pct) + "%";
-      barraCurso.setAttribute("aria-label", `Tu avance en el curso: ${txt}, ${hechas} de ${total} lecciones estudiadas${costo.total ? ", dinero ahorrado " + pesos(ahorro) : ""}. Abrir Progreso`);
+      barraCurso.querySelector(".bc-relleno").style.width = pr + "%";
+      barraCurso.setAttribute("aria-label", `Tu avance en el curso: ${txt}, ${hechas} de ${total} lecciones estudiadas${costo.total ? ", dinero ahorrado " + pesos(ahorro) + " de " + pesos(costo.neto) : ""}. Abrir Progreso`);
       barraCurso.title = "Ver tu progreso";
       barraCurso.hidden = false;
       medirBarraCurso();
@@ -1213,11 +1217,12 @@
     const acts = progreso.actualizaciones || [];
     const costo = costoProgramas(carreras);
     const pctCurso = avanceCurso(temario, practica, carreras).pct;
-    const ahorro = costo.neto * Math.min(100, pctCurso) / 100;
+    const prCurso = pctRedondo(pctCurso);
+    const ahorro = costo.neto * prCurso / 100;
     const tarjetaAhorro = costo.total ? `<div class="card ahorro" style="margin-top:16px" id="ahorro">
         <h3 style="margin-top:0">Dinero ahorrado</h3>
         <p class="ahorro-num"><b>${pesos(ahorro)}</b> <span class="muted">de ${pesos(costo.neto)}</span></p>
-        <p class="small muted">Es tu avance en el curso (${(pctCurso < 10 && pctCurso > 0 ? pctCurso.toFixed(1).replace(".", ",") : Math.round(pctCurso))}%) por lo que cuesta inscribirse en los programas que sigue Learn (${pesos(costo.total)})${costo.learn ? `, menos el precio de Learn (${pesos(costo.learn)})` : ", menos el precio de Learn, que hoy es gratis"}. Es un valor de referencia: suma los precios de inscripción de todos los programas de la sección Carreras, incluidas las maestrías y licenciaturas. Esos programas dan títulos oficiales (las universidades) o sus propios certificados (las escuelas y empresas); Learn no da títulos oficiales ni reemplaza esos títulos o certificados.${costo.estimado ? " Incluye estimaciones para programas que no publican precio." : ""}</p>
+        <p class="small muted">Es tu avance en el curso (${pctTexto(prCurso)}) por lo que cuesta inscribirse en los programas que sigue Learn (${pesos(costo.total)})${costo.learn ? `, menos el precio de Learn (${pesos(costo.learn)})` : ", menos el precio de Learn, que hoy es gratis"}. Es un valor de referencia: suma los precios de inscripción de todos los programas de la sección Carreras, incluidas las maestrías y licenciaturas. Esos programas dan títulos oficiales (las universidades) o sus propios certificados (las escuelas y empresas); Learn no da títulos oficiales ni reemplaza esos títulos o certificados.${costo.estimado ? " Incluye estimaciones para programas que no publican precio." : ""}</p>
         <details><summary>Ver los precios, sus fuentes y la cotización</summary>
         <div class="tabla-wrap"><table class="tabla"><thead><tr><th>Programa</th><th>Precio oficial</th><th>En pesos</th><th>Consultado</th></tr></thead><tbody>
         ${costo.filas.map(({ p, k, ars }) => `<tr><td>${esc(p.institucion)} · ${esc(p.nombre)}</td><td><a href="${esc(k.fuente)}" target="_blank" rel="noopener">${k.moneda === "USD" ? "US$" + k.monto.toLocaleString("es-AR") : pesos(k.monto)}</a>${k.detalle ? `<br><span class="small muted">${esc(k.detalle)}</span>` : ""}</td><td>${pesos(ars)}</td><td>${esc(k.consultado || "")}${k.revisar ? `<br><span class="small muted">a revisar</span>` : ""}</td></tr>`).join("")}

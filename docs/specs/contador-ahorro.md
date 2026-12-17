@@ -7,7 +7,8 @@
 ## Qué hace
 
 - **Fórmula:** ahorro = porcentaje de avance × máx(0, suma de precios de los programas − precio de Learn).
-- **Dónde se ve:** la barra de avance de abajo ("Dinero ahorrado: $X") y una tarjeta en la página Progreso con el detalle por programa, la cotización usada, los programas sin precio y la aclaración de que Learn no da títulos oficiales.
+- **Redondeo:** el porcentaje se redondea una sola vez (`pctRedondo()` en app.js: un decimal por debajo de 10 %, entero desde 10 %) y ese mismo número se muestra en la barra, llena la barra y multiplica el dinero. Así el % y la plata siempre coinciden (1,4 % de $473.974.127 = $6.635.638).
+- **Dónde se ve:** la barra de avance de abajo ("Dinero ahorrado: $X de $total", en dos líneas en pantallas angostas) y una tarjeta en la página Progreso con el detalle por programa, la cotización usada, los programas sin precio y la aclaración de que Learn no da títulos oficiales.
 - **Código:** `assets/js/app.js` → `costoProgramas()`, `pesos()` y la barra del curso.
 
 ## Datos
@@ -46,3 +47,4 @@ Se suman todos los programas de Carreras, maestrías y licenciaturas incluidas (
 - 17/12/2026: implementado en la 1.33.0, con el criterio a confirmar.
 - 17/12/2026: criterio decidido, se suma todo (1.33.4). Hecha.
 - 17/12/2026: precio estimado con cursos similares para los 5 programas sin precio; la web muestra solo el total (1.33.5).
+- 17/12/2026: la barra muestra el total junto al ahorrado y el % y el dinero salen del mismo redondeo (1.33.6).
