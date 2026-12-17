@@ -1,38 +1,43 @@
 # Certificación y exámenes
 
-- **Estado:** Propuesta · espera el sí del responsable de Learn sobre el alcance
-- **Desde:** 17/12/2026 · **Última revisión:** 17/12/2026
-- **Decisiones:** [0008](../decisiones/0008-certificacion-propia.md), [0009](../decisiones/0009-empresa-emisora-vacia.md)
+- **Estado:** Hecha (prototipo) · cuando haya cuentas, pasa a corregirse en el servidor
+- **Desde:** 17/12/2026 (1.34.0) · **Última revisión:** 17/12/2026
+- **Decisiones:** [0008](../decisiones/0008-certificacion-propia.md), [0009](../decisiones/0009-empresa-emisora-vacia.md), [0013](../decisiones/0013-alcance-certificacion.md)
 
-## Lo que ya está decidido
+## Reglas fijas
 
 - El documento se llama "Certificación de finalización emitida por Learn. No es un título oficial." Nunca "título", "oficial", "validez nacional" ni "Diploma".
-- Se obtiene respondiendo bien las preguntas de cada tema y de cada módulo, más un examen final integrador por curso. Donde no hay examen final, se crea.
 - Ninguna institución de los programas figura como emisora, ni con su nombre ni con su logo.
-- Tiene un espacio para la firma digital del responsable de Learn. Cómo figura su nombre se completa en `data/emisor.json` → `firmante` (hoy vacío). No se inventan datos del firmante.
+- Tiene un espacio para la firma digital del responsable de Learn. Cómo figura su nombre se completa en `data/emisor.json` → `firmante` (hoy vacío: el PDF dice "Firma del responsable de Learn"). No se inventan datos del firmante.
 - La empresa emisora queda en blanco (`data/emisor.json` → `empresa`) hasta que esté inscripta.
-- Mientras la web sea estática, el PDF es un prototipo generado en el navegador. El trámite legal se hace cuando existan cuentas, progreso por persona y base de datos ([cuentas-y-base-de-datos.md](cuentas-y-base-de-datos.md)).
 
-## Lo que hay hoy
+## Qué hace
 
-- Las 421 lecciones tienen cuestionario: 2.232 preguntas en total.
-- No hay exámenes de módulo ni exámenes finales.
-- Cursos posibles: bloques A (7 módulos), B (4) y C (14) del temario, la Carrera (9 módulos), la Práctica (11 rutas) y los 26 programas.
+- **Dónde se ve:** sección **Certificación** del menú (`certificacion/`, y cada curso en `certificacion/?curso=<id>`).
+- **Cursos:** 31, los de `tools/cursos.py` (en la web, `cursosCertificables()` en app.js arma la misma lista). Hoy 25 están completos; los 6 programas con módulos pendientes (microsoft-ai-103, google-cloud-pmle, ibm-ai-engineering, deeplearningai-ruta-ai-engineering, hugging-face-cursos, anthropic-academy-claude-api) se pueden ir rindiendo pero el examen final se habilita cuando estén completos.
+- **Requisitos (70 % o más):** cada cuestionario de lección (`learn.quiz`), cada examen de módulo y el examen final.
+- **Examen de módulo:** hasta 15 preguntas sorteadas de los cuestionarios de sus lecciones. Un módulo de una sola lección se aprueba con el cuestionario de esa lección.
+- **Examen final:** 20 preguntas: 10 de los cuestionarios de 10 lecciones distintas y 10 del banco integrador `data/examenes/<curso>.json` (15 preguntas por curso, cada una con las lecciones que integra).
+- **Sin límite de tiempo ni de intentos.** Se responden todas y se entrega; recién ahí se corrige. Las opciones cambian de orden en cada intento. Si un examen ya estaba aprobado, un intento peor no lo desaprueba.
+- **PDF:** con el examen final aprobado, la persona escribe su nombre y se genera el PDF con jsPDF 4.2.1 (se carga desde jsdelivr solo en ese momento, con verificación de integridad). Tiene nombre, curso, fecha, nota del final, código `LRN-AAAAMMDD-XXXXXXXX`, espacio para la firma, la leyenda y el enlace a Verificar. El nombre no se puede cambiar después en ese navegador.
+- **Dónde se guarda:** solo en el navegador: `learn.examenes` (`{"<curso>:<módulo>": {aciertos, total, fecha, aprobado, nota}, "<curso>:final": {...}}`) y `learn.certificados` (`{"<curso>": {codigo, nombre, fecha, nota}}`).
+- **Validación:** `tools/validar.py` → `validar_examenes()` revisa cada banco (curso existente, al menos 10 preguntas, 4 opciones distintas, `correcta` de 0 a 3, explicación, al menos 2 lecciones del curso por pregunta, sin repetidas) y avisa si un curso completo no tiene banco.
+- **Código:** `assets/js/app.js` → bloque "Certificación" (`cursosCertificables`, `estadoCurso`, `armarExamenModulo`, `armarExamenFinal`, `rendirExamen`, `descargarCertificacion`, `vistaCertificacion`, `vistaVerificar`).
 
-## Propuesta de alcance (pendiente de aprobación)
+## Cómo escribir el banco de un curso nuevo
 
-1. **31 cursos**: los bloques A, B y C del temario, la Carrera, la Práctica y los 26 programas. Los 6 programas con módulos pendientes no se certifican hasta completarlos.
-2. **Examen de módulo**: armado solo con las preguntas de las lecciones de ese módulo.
-3. **Examen final por curso**: 20 preguntas, 10 sorteadas de las lecciones y 10 nuevas integradoras. Son 310 preguntas nuevas en total.
-4. **Aprobación**: 70 %.
-5. **PDF prototipo** generado en el navegador: nombre, curso, fecha, puntaje, código único y espacio para la firma.
-6. **Verificación**: ver [verificacion.md](verificacion.md).
+Cuando un programa termina sus módulos, `python3 tools/validar.py` avisa que falta su examen final. Se escriben 15 preguntas integradoras en `data/examenes/<curso>.json` con el formato de los existentes: cada una combina al menos 2 lecciones de módulos distintos, 4 opciones, la correcta repartida entre las 4 posiciones (cada índice al menos 3 veces) y una explicación que cite las lecciones.
 
-## Pendiente (no decidir sin el responsable de Learn)
+## Límite conocido
 
-- Aprobar o cambiar el alcance de arriba.
-- Cómo figura la firma (nombre y título profesional).
+Con la web estática las respuestas están en el repositorio público y el avance vive en el navegador: no es a prueba de trampas. El PDF solo cuenta si su código figura en [Verificar](verificacion.md). Se resuelve con [cuentas y base de datos](cuentas-y-base-de-datos.md).
+
+## Pendiente (lo define el responsable de Learn)
+
+- Cómo figura la firma (nombre y título profesional) en `data/emisor.json`.
 
 ## Registro de estado
 
-- 17/12/2026: propuesta escrita y enviada. Espera respuesta.
+- 17/12/2026: propuesta escrita y enviada.
+- 17/12/2026: alcance aprobado ("Avanza con todo") y sin límite de tiempo. Bancos integradores de los 25 cursos completos (375 preguntas).
+- 17/12/2026: sección Certificación, exámenes y PDF prototipo publicados (1.34.0).

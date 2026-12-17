@@ -9,7 +9,7 @@ Es el objetivo declarado del responsable de Learn: que cada persona tenga su cue
 
 ## Lo que hay hoy
 
-La web es estática y no tiene cuentas. El avance se guarda solo en el navegador (`localStorage`): `learn.estudiadas` (lecciones estudiadas con su fecha) y `learn.quiz` (aciertos, total y fecha por lección). Si la persona cambia de navegador o borra los datos, lo pierde.
+La web es estática y no tiene cuentas. El avance se guarda solo en el navegador (`localStorage`): `learn.estudiadas` (lecciones estudiadas con su fecha) , `learn.quiz` (aciertos, total y fecha por lección), `learn.examenes` (exámenes de módulo y finales) y `learn.certificados` (Certificaciones generadas). Si la persona cambia de navegador o borra los datos, lo pierde.
 
 ## Qué tendría que resolver el diseño (nada de esto está decidido)
 

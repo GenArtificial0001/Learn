@@ -567,7 +567,69 @@ def validar_candidatos_videos():
                 errores.append(f"videos_candidatos.json: {lid} tiene un candidato con 'idioma' distinto de es o en: {c.get('url')}")
 
 
+def validar_examenes():
+    """Bancos de preguntas integradoras del examen final (data/examenes/<curso>.json) y lista de códigos verificados."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import cursos as _cursos
+    cs = {c["id"]: c for c in _cursos.cursos()}
+    carpeta = os.path.join(DATA, "examenes")
+    if os.path.isdir(carpeta):
+        for nombre in sorted(os.listdir(carpeta)):
+            donde = f"examenes/{nombre}"
+            if not nombre.endswith(".json"):
+                errores.append(f"{donde}: solo van archivos .json")
+                continue
+            cid = nombre[:-5]
+            if cid not in cs:
+                errores.append(f"{donde}: '{cid}' no es un curso de tools/cursos.py")
+                continue
+            d = cargar(os.path.join("examenes", nombre)) or {}
+            if d.get("curso") != cid:
+                errores.append(f"{donde}: 'curso' tiene que ser '{cid}'")
+            ps = d.get("preguntas") or []
+            if len(ps) < 10:
+                errores.append(f"{donde}: necesita al menos 10 preguntas integradoras (tiene {len(ps)})")
+            leccs = set(cs[cid]["lecciones"])
+            vistas = set()
+            for i, q in enumerate(ps, 1):
+                op = q.get("opciones")
+                if not str(q.get("pregunta", "")).strip() or not str(q.get("explicacion", "")).strip():
+                    errores.append(f"{donde}: la pregunta {i} necesita 'pregunta' y 'explicacion'")
+                if not isinstance(op, list) or len(op) != 4 or len(set(map(str, op))) != 4:
+                    errores.append(f"{donde}: la pregunta {i} necesita 4 opciones distintas")
+                if q.get("correcta") not in (0, 1, 2, 3):
+                    errores.append(f"{donde}: la pregunta {i} tiene 'correcta' fuera de 0 a 3")
+                ls = q.get("lecciones") or []
+                if len(ls) < 2 and len(leccs) >= 2:
+                    errores.append(f"{donde}: la pregunta {i} tiene que integrar al menos 2 lecciones")
+                fuera = [x for x in ls if x not in leccs]
+                if fuera:
+                    errores.append(f"{donde}: la pregunta {i} cita lecciones que no son del curso: {', '.join(fuera)}")
+                t = str(q.get("pregunta", "")).strip().lower()
+                if t in vistas:
+                    errores.append(f"{donde}: la pregunta {i} está repetida")
+                vistas.add(t)
+    for cid, c in cs.items():
+        if c["completo"] and not os.path.exists(os.path.join(carpeta, cid + ".json")):
+            avisos.append(f"el curso {cid} está completo y todavía no tiene examen final en data/examenes/")
+    if os.path.exists(os.path.join(DATA, "certificaciones.json")):
+        lista = cargar("certificaciones.json") or {}
+        codigos = set()
+        for x in lista.get("certificaciones", []):
+            k = str(x.get("codigo", ""))
+            if not re.fullmatch(r"LRN-\d{8}-[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{8}", k):
+                errores.append(f"certificaciones.json: código inválido: {k}")
+            if k in codigos:
+                errores.append(f"certificaciones.json: código repetido: {k}")
+            codigos.add(k)
+            if x.get("curso") not in cs:
+                errores.append(f"certificaciones.json: {k} tiene un curso que no existe: {x.get('curso')}")
+            if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(x.get("fecha", ""))):
+                errores.append(f"certificaciones.json: {k} necesita 'fecha' AAAA-MM-DD")
+
+
 main()
+validar_examenes()
 validar_candidatos_videos()
 validar_fuentes()
 validar_cambios()

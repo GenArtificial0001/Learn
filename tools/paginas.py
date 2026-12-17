@@ -28,6 +28,8 @@ PAGINAS = {
     "fuentes": ("Fuentes", "Canales, podcasts, newsletters y comunidades para estar al día con la IA."),
     "cambios": ("Cambios", "Qué cambió en cada versión de Learn."),
     "acerca": ("Acerca", "Qué es Learn, en qué se basa y cómo se actualiza."),
+    "certificacion": ("Certificación", "Certificación de finalización de los cursos de Learn: cuestionarios, exámenes de módulo y examen final integrador. No es un título oficial."),
+    "verificar": ("Verificar", "Comprobá si el código de una Certificación de finalización de Learn figura en la lista de Learn."),
 }
 
 

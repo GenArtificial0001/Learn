@@ -23,6 +23,9 @@ Este es el punto de entrada. Si sos una IA o una persona nueva, leé este archiv
 | Automatizaciones y horarios | AUTOMATIZACION.md |
 | Historial de versiones (lo ve la web) | CHANGELOG.md |
 | Contenido | data/*.json y data/lecciones/*.json |
+| Cursos certificables | tools/cursos.py (la web arma la misma lista en app.js) |
+| Bancos del examen final | data/examenes/<curso>.json |
+| Códigos de Certificación verificados | data/certificaciones.json |
 
 Si un dato aparece en dos lugares y no coinciden, vale el de esta tabla y se corrige el otro.
 
@@ -42,7 +45,8 @@ Si un dato aparece en dos lugares y no coinciden, vale el de esta tabla y se cor
 - **Pausa de subidas**: nadie sube a `main` entre las 23:45 y las 00:30, hora de Argentina (UTC-3), para no chocar con la actualización diaria.
 - **El repositorio es público**: nada de claves, contraseñas, tokens ni datos personales (nombre completo, documento, matrícula, teléfono, dirección, planes de empresa). Las claves van solo en los secretos del repositorio (hoy `YOUTUBE_API_KEY`).
 - **Configuración de GitHub** (ramas, secretos, permisos, Pages): solo la cambia el responsable del repositorio.
-- **Certificación**: nunca usar "título", "oficial", "validez nacional" ni "Diploma" para nombrar lo que emite Learn. Texto base: "Certificación de finalización emitida por Learn. No es un título oficial." Ninguna institución de los programas figura como emisora, ni con su nombre ni con su logo. Ver [docs/specs/certificacion.md](docs/specs/certificacion.md).
+- **Certificación**: nunca usar "título", "oficial", "validez nacional" ni "Diploma" para nombrar lo que emite Learn. Texto base: "Certificación de finalización emitida por Learn. No es un título oficial." Ninguna institución de los programas figura como emisora, ni con su nombre ni con su logo. Ver [docs/specs/certificacion.md](docs/specs/certificacion.md). Mientras la web sea estática nada es a prueba de trampas: no lo presentes como si lo fuera.
+- **Lista de códigos verificados** (`data/certificaciones.json`): solo la carga el responsable de Learn después de revisar cada caso. El nombre de la persona va solo si ella acepta que se publique.
 - **Empresa emisora**: no se nombra ninguna hasta que esté inscripta; el valor vive en `data/emisor.json` y hoy está vacío.
 - **Firma**: no se inventan datos del firmante (nombre, título profesional, matrícula); se completan en `data/emisor.json` solo cuando él los dé.
 - **Audio**: no se genera ni se sube audio grabado; la web usa la voz del navegador.

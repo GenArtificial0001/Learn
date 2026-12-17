@@ -10,6 +10,17 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.34.0] - 2026-12-17
+
+### Agregado
+- **Certificación**: sección nueva en el menú con los 31 cursos de Learn (los bloques A, B y C del temario, la Carrera, Aprendé a usar y los 26 programas). Cada curso muestra qué falta: cuestionarios de lecciones, exámenes de módulo y examen final.
+- **Exámenes de módulo**: hasta 15 preguntas sorteadas de las lecciones del módulo. Los módulos de una sola lección se aprueban con su cuestionario.
+- **Exámenes finales integradores** para los 25 cursos completos: 20 preguntas por intento, 10 de las lecciones y 10 de un banco de 15 preguntas nuevas por curso que combinan temas de módulos distintos (375 en total, en `data/examenes/`).
+- Sin límite de tiempo ni de intentos; las opciones cambian de orden en cada intento. Se aprueba con 70 %.
+- **PDF de la Certificación** (prototipo): con el final aprobado, escribís tu nombre y se descarga con el curso, la fecha, la nota, un código único y el espacio para la firma. Dice "Certificación de finalización emitida por Learn. No es un título oficial."
+- **Verificar**: página para comprobar si un código figura en la lista de Learn (`data/certificaciones.json`, por ahora vacía).
+- `tools/validar.py` revisa los bancos de examen y la lista de códigos. Decisión 0013 y specs de Certificación y Verificación al día.
+
 ## [1.33.6] - 2026-12-17
 
 ### Cambiado

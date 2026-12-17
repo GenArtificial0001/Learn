@@ -1552,6 +1552,300 @@
   });
 
   // ---------- router ----------
+  // ---------- Certificación (prototipo; ver docs/specs/certificacion.md y docs/decisiones/0013) ----------
+  // Un curso se certifica con: cada cuestionario de lección aprobado, cada examen de módulo aprobado y el examen final aprobado.
+  // Todo se guarda en este navegador. Mientras la web sea estática las respuestas están en el repositorio público,
+  // así que nada de esto es a prueba de trampas: eso llega con cuentas y validación en el servidor.
+  const LS_EXAMENES = "learn.examenes";         // { "temario-a:A1": {aciertos, total, fecha, aprobado}, "temario-a:final": {...} }
+  const LS_CERTIFICADOS = "learn.certificados"; // { "temario-a": {codigo, nombre, fecha, nota} }
+  const APROBAR = 70;          // % para aprobar cuestionarios y exámenes
+  const PREG_MODULO = 15;      // máximo de preguntas del examen de módulo
+  const PREG_FINAL_LECC = 10;  // del examen final: sorteadas de los cuestionarios de las lecciones
+  const PREG_FINAL_BANCO = 10; // del examen final: sorteadas del banco integrador data/examenes/<curso>.json
+  const LEYENDA_CERT = "Certificación de finalización emitida por Learn. No es un título oficial.";
+  const JSPDF = { src: "https://cdn.jsdelivr.net/npm/jspdf@4.2.1/dist/jspdf.umd.min.js", sri: "sha384-qovJwSBbRDPP5cEjCp8S0UP66wrvnjaa60XMOGzTNanrThcrGfXfnZkvgY8N1KT3" };
+  const aprobo = (a, t) => t > 0 && (100 * a) / t >= APROBAR;
+  const quizAprobado = (qz, id) => !!qz[id] && aprobo(qz[id].aciertos, qz[id].total);
+
+  // la misma lista que arma tools/cursos.py
+  function cursosCertificables({ temario, practica, carreras, indice }) {
+    const pub = new Set(leccionesPublicadas(indice).map((l) => l.id));
+    const mod = (m) => ({ id: m.id, titulo: m.titulo, lecciones: (m.lecciones || []).map((l) => l.id) });
+    const out = [];
+    temario.bloques.filter((b) => b.id !== "N").forEach((b) => out.push({ id: "temario-" + b.id.toLowerCase(), grupo: "Temario", titulo: `Temario, bloque ${b.id}: ${b.titulo}`, modulos: b.modulos.map(mod) }));
+    if ((carreras.modulos || []).length) out.push({ id: "carrera", grupo: "Carrera y práctica", titulo: carreras.titulo || "Carrera de AI Engineer", modulos: carreras.modulos.map(mod) });
+    if ((practica.rutas || []).length) out.push({ id: "practica", grupo: "Carrera y práctica", titulo: "Aprendé a usar", modulos: practica.rutas.map(mod) });
+    (carreras.programas || []).forEach((p) => {
+      const ms = p.modulos || [];
+      out.push({ id: p.id, grupo: "Programas", titulo: `${p.institucion} · ${p.nombre}`, pendientes: ms.filter((m) => !m.leccion).length,
+        modulos: ms.map((m, i) => ({ id: "M" + String(i + 1).padStart(2, "0"), titulo: m.titulo, lecciones: m.leccion ? [m.leccion] : [] })) });
+    });
+    out.forEach((c) => { c.lecciones = c.modulos.flatMap((m) => m.lecciones); c.completo = c.lecciones.length > 0 && c.lecciones.every((id) => pub.has(id)) && !c.pendientes; });
+    return out;
+  }
+
+  function estadoCurso(c) {
+    const qz = leer(LS_QUIZ), ex = leer(LS_EXAMENES), certs = leer(LS_CERTIFICADOS);
+    const leccOk = c.lecciones.filter((id) => quizAprobado(qz, id)).length;
+    const mods = c.modulos.map((m) => {
+      const una = m.lecciones.length < 2; // un módulo de una sola lección se aprueba con el cuestionario de esa lección
+      const r = ex[c.id + ":" + m.id];
+      return { m, una, r, ok: una ? m.lecciones.length === 1 && quizAprobado(qz, m.lecciones[0]) : !!(r && r.aprobado) };
+    });
+    const fin = ex[c.id + ":final"];
+    const listoFinal = c.completo && leccOk === c.lecciones.length && mods.every((x) => x.ok);
+    return { leccOk, leccTot: c.lecciones.length, mods, modsOk: mods.filter((x) => x.ok).length, fin, finOk: !!(fin && fin.aprobado), listoFinal, cert: certs[c.id] || null };
+  }
+
+  function barajar(xs) {
+    const a = xs.slice();
+    for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+    return a;
+  }
+  // mezcla las opciones de una pregunta y corrige el índice de la correcta
+  function barajarOpciones(q) {
+    const orden = barajar(q.opciones.map((_, i) => i));
+    return { pregunta: q.pregunta, opciones: orden.map((i) => q.opciones[i]), correcta: orden.indexOf(q.correcta), explicacion: q.explicacion || "", de: q.de || "" };
+  }
+  async function preguntasDeLecciones(ids, indice) {
+    const meta = new Map(leccionesPublicadas(indice).map((l) => [l.id, l]));
+    const ls = await Promise.all(ids.filter((id) => meta.has(id)).map((id) => cargar(`data/lecciones/${meta.get(id).archivo || id + ".json"}`).catch(() => null)));
+    return ls.filter(Boolean).map((L) => ({ id: L.id, titulo: L.titulo, quiz: (L.quiz || []).map((q) => Object.assign({}, q, { de: L.titulo })) }));
+  }
+  async function armarExamenModulo(m, indice) {
+    const ls = await preguntasDeLecciones(m.lecciones, indice);
+    return barajar(ls.flatMap((l) => l.quiz)).slice(0, PREG_MODULO).map(barajarOpciones);
+  }
+  async function armarExamenFinal(c, indice) {
+    const banco = await cargar(`data/examenes/${c.id}.json`).catch(() => null);
+    if (!banco || !(banco.preguntas || []).length) return null;
+    // 10 lecciones distintas al azar (si hay menos, se repiten lecciones), una pregunta de cada una
+    const elegidas = barajar(c.lecciones).slice(0, PREG_FINAL_LECC);
+    const ls = await preguntasDeLecciones(elegidas, indice);
+    const deLecc = [];
+    for (let vuelta = 0; deLecc.length < PREG_FINAL_LECC && vuelta < 10; vuelta++) {
+      ls.forEach((l) => { const libres = l.quiz.filter((q) => !deLecc.includes(q)); if (libres.length && deLecc.length < PREG_FINAL_LECC) deLecc.push(barajar(libres)[0]); });
+    }
+    const integ = barajar(banco.preguntas).slice(0, PREG_FINAL_BANCO).map((q) => Object.assign({}, q, { de: "Pregunta integradora" }));
+    return barajar([...deLecc, ...integ]).map(barajarOpciones);
+  }
+
+  // un examen en pantalla: se responden todas, se entrega y recién ahí se corrige. Sin límite de tiempo.
+  function rendirExamen(cont, { clave, titulo, preguntas, alTerminar }) {
+    const elegidas = new Array(preguntas.length).fill(null);
+    cont.innerHTML = `<div class="card quiz examen"><h3 style="margin-top:0">${esc(titulo)}</h3>
+      <p class="small muted">${preguntas.length} preguntas. Sin límite de tiempo. Se aprueba con ${APROBAR} %. Las opciones cambian de orden en cada intento.</p>
+      <div class="ex-preguntas"></div>
+      <p><button class="btn ex-entregar" disabled>Entregar</button> <span class="small muted ex-faltan">Faltan ${preguntas.length}</span></p>
+      <div class="ex-resultado"></div></div>`;
+    const lista = cont.querySelector(".ex-preguntas"), btn = cont.querySelector(".ex-entregar"), faltan = cont.querySelector(".ex-faltan");
+    preguntas.forEach((q, qi) => {
+      const p = document.createElement("div");
+      p.className = "pregunta";
+      p.innerHTML = `<div><b>${qi + 1}.</b> ${mdInline(q.pregunta)}</div><div class="opciones">${q.opciones.map((o, oi) => `<button class="opcion" data-i="${oi}" aria-pressed="false">${mdInline(o)}</button>`).join("")}</div><div class="explicacion oculto"></div>`;
+      p.querySelectorAll(".opcion").forEach((b) => b.addEventListener("click", () => {
+        if (cont.dataset.entregado) return;
+        elegidas[qi] = Number(b.dataset.i);
+        p.querySelectorAll(".opcion").forEach((o) => { const si = o === b; o.classList.toggle("elegida", si); o.setAttribute("aria-pressed", si ? "true" : "false"); });
+        const n = elegidas.filter((x) => x === null).length;
+        faltan.textContent = n ? `Faltan ${n}` : "Ya respondiste todas";
+        btn.disabled = n > 0;
+      }));
+      lista.appendChild(p);
+    });
+    btn.addEventListener("click", () => {
+      if (cont.dataset.entregado || elegidas.includes(null)) return;
+      cont.dataset.entregado = "1";
+      btn.disabled = true; faltan.textContent = "";
+      let aciertos = 0;
+      lista.querySelectorAll(".pregunta").forEach((p, qi) => {
+        const q = preguntas[qi], bien = elegidas[qi] === q.correcta;
+        if (bien) aciertos++;
+        const ops = p.querySelectorAll(".opcion");
+        ops[elegidas[qi]].classList.add(bien ? "bien" : "mal");
+        ops[q.correcta].classList.add("bien");
+        const ex = p.querySelector(".explicacion");
+        ex.innerHTML = (bien ? Ico("bien") + " ¡Bien! " : Ico("mal") + " No exactamente. ") + mdInline(q.explicacion) + (q.de ? ` <span class="small muted">(${esc(q.de)})</span>` : "");
+        ex.classList.remove("oculto");
+      });
+      const ok = aprobo(aciertos, preguntas.length);
+      const exs = leer(LS_EXAMENES);
+      const previo = exs[clave];
+      // se guarda el último intento; si ya estaba aprobado, sigue aprobado
+      const nota = Math.round((100 * aciertos) / preguntas.length);
+      const yaAprobado = !!(previo && previo.aprobado);
+      exs[clave] = { aciertos, total: preguntas.length, fecha: hoyISO(), aprobado: ok || yaAprobado, nota: ok ? Math.max(nota, yaAprobado ? previo.nota || 0 : 0) : yaAprobado ? previo.nota || 0 : nota };
+      guardar(LS_EXAMENES, exs);
+      const pct = nota;
+      cont.querySelector(".ex-resultado").innerHTML = `<p class="${ok ? "" : "aviso"}"><b>Resultado: ${aciertos} de ${preguntas.length} (${pct} %).</b> ${ok ? "Aprobado." : `No alcanza el ${APROBAR} %. Repasá las que fallaste y volvé a rendirlo cuando quieras: cada intento sortea preguntas nuevas.`}</p><p><button class="btn ex-volver">Volver al curso</button></p>`;
+      cont.querySelector(".ex-volver").addEventListener("click", () => alTerminar && alTerminar());
+      cont.querySelector(".ex-resultado").scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+    cont.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  // código de la Certificación: LRN-AAAAMMDD-XXXXXXXX (sin letras que se confunden)
+  function codigoCert() {
+    const abc = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+    const r = new Uint8Array(8);
+    (window.crypto || window.msCrypto).getRandomValues(r);
+    return `LRN-${hoyISO().replace(/-/g, "")}-${[...r].map((x) => abc[x % abc.length]).join("")}`;
+  }
+  function cargarScript({ src, sri }) {
+    return new Promise((ok, mal) => {
+      if (window.jspdf) return ok();
+      const s = document.createElement("script");
+      s.src = src; s.integrity = sri; s.crossOrigin = "anonymous";
+      s.onload = () => ok(); s.onerror = () => mal(new Error("No se pudo cargar el generador de PDF. Revisá la conexión y probá de nuevo."));
+      document.head.appendChild(s);
+    });
+  }
+  async function descargarCertificacion(c, cert) {
+    await cargarScript(JSPDF);
+    const emisor = await cargar("data/emisor.json").catch(() => ({}));
+    const { jsPDF } = window.jspdf;
+    const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
+    const W = 297, H = 210, cx = W / 2;
+    doc.setDrawColor(232, 17, 63); doc.setLineWidth(1.2); doc.rect(10, 10, W - 20, H - 20);
+    doc.setLineWidth(0.3); doc.rect(13, 13, W - 26, H - 26);
+    doc.setFont("helvetica", "bold"); doc.setTextColor(232, 17, 63); doc.setFontSize(30); doc.text("Learn", cx, 36, { align: "center" });
+    doc.setTextColor(30, 30, 30); doc.setFontSize(20); doc.text("Certificación de finalización", cx, 50, { align: "center" });
+    doc.setFont("helvetica", "normal"); doc.setFontSize(13); doc.text("Se certifica que", cx, 66, { align: "center" });
+    doc.setFont("helvetica", "bold"); doc.setFontSize(24); doc.text(doc.splitTextToSize(cert.nombre, W - 60), cx, 80, { align: "center" });
+    doc.setFont("helvetica", "normal"); doc.setFontSize(13); doc.text("completó el curso", cx, 93, { align: "center" });
+    doc.setFont("helvetica", "bold"); doc.setFontSize(16);
+    const tit = doc.splitTextToSize(c.titulo, W - 60); doc.text(tit, cx, 104, { align: "center" });
+    let y = 104 + tit.length * 7 + 4;
+    doc.setFont("helvetica", "normal"); doc.setFontSize(11);
+    doc.text(doc.splitTextToSize(`con todos los cuestionarios de sus lecciones, los exámenes de sus módulos y el examen final integrador aprobados. Nota del examen final: ${cert.nota} %.`, W - 70), cx, y, { align: "center" });
+    y = 150;
+    doc.setFontSize(11);
+    doc.text(`Fecha: ${fechaLarga(cert.fecha)}`, 30, y);
+    doc.text(`Código: ${cert.codigo}`, 30, y + 7);
+    const f = (emisor && emisor.firmante) || {};
+    doc.setLineWidth(0.3); doc.setDrawColor(60, 60, 60); doc.line(W - 110, y + 2, W - 30, y + 2);
+    doc.setFontSize(10);
+    doc.text(f.nombre ? f.nombre : "Firma del responsable de Learn", W - 70, y + 8, { align: "center" });
+    if (f.nombre && f.titulo_profesional) doc.text(f.titulo_profesional, W - 70, y + 13, { align: "center" });
+    doc.setFontSize(8.5); doc.setTextColor(90, 90, 90);
+    const verif = window.Rutas ? Rutas.url("#/verificar/" + cert.codigo) : new URL(`verificar/?codigo=${encodeURIComponent(cert.codigo)}`, new URL(".", document.baseURI)).href;
+    const pie = [LEYENDA_CERT + (emisor && emisor.empresa ? ` Learn es una marca de ${emisor.empresa}.` : ""),
+      ...doc.splitTextToSize("Prototipo: este documento se genera en tu navegador. Solo cuenta como emitido si su código figura en la página Verificar de Learn:", W - 50), verif];
+    doc.text(pie, cx, H - 30, { align: "center" });
+    doc.save(`Learn-certificacion-${c.id}.pdf`);
+  }
+
+  async function vistaCertificacion(cursoId) {
+    const d = await datos();
+    const cs = cursosCertificables(d);
+    if (cursoId) {
+      const c = cs.find((x) => x.id === cursoId);
+      if (!c) { app.innerHTML = `<h1>Curso no encontrado</h1><p><a href="#/certificacion">Ver todos los cursos</a></p>`; return; }
+      return vistaCursoCert(c, d);
+    }
+    const tarjeta = (c) => {
+      const e = estadoCurso(c);
+      const estado = e.cert ? `<span class="chip ok">Certificado</span>` : !c.completo ? `<span class="chip muted">${c.pendientes ? `Faltan ${c.pendientes} módulos por publicar` : "Todavía no se puede certificar"}</span>` : e.finOk ? `<span class="chip accent">Final aprobado</span>` : "";
+      return `<a class="card tarjeta-cert" href="#/certificacion/${esc(c.id)}"><h3 style="margin-top:0">${esc(c.titulo)}</h3>
+        <p class="small muted">${c.modulos.length} módulos · ${c.lecciones.length} lecciones</p>
+        <p class="small">Cuestionarios aprobados: ${e.leccOk} de ${e.leccTot} · Módulos: ${e.modsOk} de ${e.mods.length} · Final: ${e.finOk ? "aprobado" : "pendiente"}</p>${estado}</a>`;
+    };
+    const grupos = [...new Set(cs.map((c) => c.grupo))];
+    app.innerHTML = `
+      <h1>Certificación</h1>
+      <p class="lead">Cuando terminás un curso de Learn podés descargar una Certificación de finalización en PDF, con tu nombre, el curso, la fecha y un código.</p>
+      <div class="card"><p style="margin-top:0"><b>${esc(LEYENDA_CERT)}</b> No la emite ninguna de las universidades ni empresas de los programas.</p>
+      <p>Para obtenerla en un curso tenés que aprobar con ${APROBAR} % o más:</p>
+      <ol><li>el cuestionario de cada lección,</li><li>el examen de cada módulo (los módulos de una sola lección se aprueban con su cuestionario),</li><li>el examen final integrador: ${PREG_FINAL_LECC + PREG_FINAL_BANCO} preguntas, la mitad sorteadas de las lecciones y la mitad integradoras.</li></ol>
+      <p class="small muted">Sin límite de tiempo ni de intentos. Tu avance se guarda solo en este navegador: si borrás los datos o cambiás de dispositivo, se pierde. Es un prototipo: cuando Learn tenga cuentas, los exámenes se van a corregir en el servidor. Podés comprobar un código en <a href="#/verificar">Verificar</a>.</p></div>
+      ${grupos.map((g) => `<h2>${esc(g)}</h2><div class="grid cols-2">${cs.filter((c) => c.grupo === g).map(tarjeta).join("")}</div>`).join("")}`;
+  }
+
+  function vistaCursoCert(c, d) {
+    const e = estadoCurso(c);
+    const qz = leer(LS_QUIZ);
+    const meta = new Map(leccionesPublicadas(d.indice).map((l) => [l.id, l]));
+    const faltan = c.lecciones.filter((id) => !quizAprobado(qz, id));
+    const nomLecc = (id) => esc((meta.get(id) || {}).titulo || id);
+    const filaMod = (x, i) => `<tr><td>${esc(x.m.titulo)}</td><td>${x.ok ? Ico("bien") + " Aprobado" : x.una ? (x.m.lecciones.length ? "Se aprueba con el cuestionario de su lección" : "Sin lección publicada") : x.r ? `Último intento: ${x.r.aciertos} de ${x.r.total}` : "Pendiente"}</td>
+      <td>${x.una ? (x.m.lecciones[0] && meta.has(x.m.lecciones[0]) && !x.ok ? `<a href="#/leccion/${esc(x.m.lecciones[0])}">Ir a la lección</a>` : "") : `<button class="btn btn-chico rendir-mod" data-i="${i}">${x.ok ? "Volver a rendir" : "Rendir"}</button>`}</td></tr>`;
+    let paso4;
+    if (e.cert) paso4 = `<p>${Ico("bien")} Certificación generada el ${esc(fechaLarga(e.cert.fecha))} a nombre de <b>${esc(e.cert.nombre)}</b>. Código: <code>${esc(e.cert.codigo)}</code>.</p><p><button class="btn bajar-cert">Descargar de nuevo el PDF</button></p>`;
+    else if (e.finOk) paso4 = `<p>Escribí tu nombre tal como querés que aparezca. Después no se puede cambiar en este navegador.</p>
+      <p><input id="cert-nombre" class="campo" maxlength="80" autocomplete="name" placeholder="Nombre y apellido" aria-label="Nombre y apellido"> <button class="btn generar-cert" disabled>Generar la Certificación (PDF)</button></p>`;
+    else paso4 = `<p class="muted">Se habilita cuando apruebes el examen final.</p>`;
+    app.innerHTML = `
+      <p class="small"><a href="#/certificacion">← Todos los cursos</a></p>
+      <h1>${esc(c.titulo)}</h1>
+      ${!c.completo ? `<p class="aviso">${c.pendientes ? `Este curso todavía tiene ${c.pendientes} módulos sin lección publicada.` : "Este curso todavía tiene lecciones sin publicar."} Podés ir rindiendo, pero el examen final se habilita cuando esté completo.</p>` : ""}
+      <div class="card"><h3 style="margin-top:0">1. Cuestionarios de las lecciones: ${e.leccOk} de ${e.leccTot}</h3>
+        ${faltan.length ? `<details><summary>Ver las ${faltan.length} lecciones con el cuestionario pendiente o por debajo de ${APROBAR} %</summary><ul>${faltan.map((id) => `<li>${meta.has(id) ? `<a href="#/leccion/${esc(id)}">${nomLecc(id)}</a>` : `${nomLecc(id)} <span class="muted">(sin publicar)</span>`}${qz[id] ? ` <span class="small muted">${qz[id].aciertos} de ${qz[id].total}</span>` : ""}</li>`).join("")}</ul></details>` : `<p>${Ico("bien")} Todos aprobados.</p>`}</div>
+      <div class="card" style="margin-top:16px"><h3 style="margin-top:0">2. Exámenes de módulo: ${e.modsOk} de ${e.mods.length}</h3>
+        <div class="tabla-wrap"><table class="tabla"><thead><tr><th>Módulo</th><th>Estado</th><th></th></tr></thead><tbody>${e.mods.map(filaMod).join("")}</tbody></table></div></div>
+      <div class="card" style="margin-top:16px"><h3 style="margin-top:0">3. Examen final integrador</h3>
+        ${e.fin ? `<p>${e.finOk ? Ico("bien") + " Aprobado" : "Último intento"}: ${e.fin.aciertos} de ${e.fin.total}.</p>` : ""}
+        ${e.listoFinal ? `<p><button class="btn rendir-final">${e.finOk ? "Volver a rendir" : "Rendir el examen final"}</button></p>` : `<p class="muted">Se habilita cuando ${c.completo ? "apruebes todos los cuestionarios y todos los exámenes de módulo" : "el curso esté completo y apruebes todo lo anterior"}.</p>`}</div>
+      <div class="card" style="margin-top:16px"><h3 style="margin-top:0">4. Tu Certificación</h3>${paso4}
+        <p class="small muted">${esc(LEYENDA_CERT)}</p></div>
+      <div id="examen" style="margin-top:16px"></div>`;
+    const cont = document.getElementById("examen");
+    const recargar = () => { vistaCursoCert(c, d); window.scrollTo(0, 0); pintarBarraCurso(); };
+    app.querySelectorAll(".rendir-mod").forEach((b) => b.addEventListener("click", async () => {
+      const x = e.mods[Number(b.dataset.i)];
+      cont.innerHTML = `<p class="muted">Armando el examen…</p>`;
+      const preguntas = await armarExamenModulo(x.m, d.indice);
+      if (!preguntas.length) { cont.innerHTML = `<p class="aviso">Este módulo todavía no tiene preguntas publicadas.</p>`; return; }
+      rendirExamen(cont, { clave: c.id + ":" + x.m.id, titulo: `Examen del módulo: ${x.m.titulo}`, preguntas, alTerminar: recargar });
+    }));
+    const bf = app.querySelector(".rendir-final");
+    if (bf) bf.addEventListener("click", async () => {
+      cont.innerHTML = `<p class="muted">Armando el examen…</p>`;
+      const preguntas = await armarExamenFinal(c, d.indice);
+      if (!preguntas) { cont.innerHTML = `<p class="aviso">El examen final de este curso todavía no está escrito. Se agrega cuando se completen sus módulos.</p>`; return; }
+      rendirExamen(cont, { clave: c.id + ":final", titulo: `Examen final: ${c.titulo}`, preguntas, alTerminar: recargar });
+    });
+    const inp = document.getElementById("cert-nombre"), bg = app.querySelector(".generar-cert");
+    if (inp && bg) {
+      inp.addEventListener("input", () => { bg.disabled = inp.value.trim().length < 3; });
+      bg.addEventListener("click", async () => {
+        const nombre = inp.value.trim().replace(/\s+/g, " ");
+        if (nombre.length < 3) return;
+        const certs = leer(LS_CERTIFICADOS);
+        const cert = certs[c.id] || { codigo: codigoCert(), nombre, fecha: hoyISO(), nota: (leer(LS_EXAMENES)[c.id + ":final"] || {}).nota || 0 };
+        certs[c.id] = cert; guardar(LS_CERTIFICADOS, certs);
+        bg.disabled = true; bg.textContent = "Generando…";
+        try { await descargarCertificacion(c, cert); } catch (err) { alert(err.message); }
+        recargar();
+      });
+    }
+    const bb = app.querySelector(".bajar-cert");
+    if (bb) bb.addEventListener("click", async () => { bb.disabled = true; try { await descargarCertificacion(c, e.cert); } catch (err) { bb.insertAdjacentHTML("afterend", `<p class="aviso">${esc(err.message)}</p>`); } bb.disabled = false; });
+  }
+
+  async function vistaVerificar(codigo) {
+    const lista = await cargar("data/certificaciones.json").catch(() => ({ certificaciones: [] }));
+    const d = await datos();
+    const cs = cursosCertificables(d);
+    app.innerHTML = `
+      <h1>Verificar una Certificación</h1>
+      <p class="lead">Escribí el código que figura en el PDF (empieza con LRN-).</p>
+      <p><input id="ver-codigo" class="campo" maxlength="24" placeholder="LRN-AAAAMMDD-XXXXXXXX" aria-label="Código" value="${esc(codigo || "")}"> <button class="btn" id="ver-btn">Verificar</button></p>
+      <div id="ver-resultado"></div>
+      <div class="card" style="margin-top:16px"><p class="small muted" style="margin:0">${esc(LEYENDA_CERT)} Mientras la web no tenga cuentas, el PDF se genera en el navegador de cada persona, así que solo cuenta como emitido si su código figura en esta lista. La lista la carga a mano el responsable de Learn después de revisar cada caso. La forma de enviar un código para que se revise se va a publicar acá.</p></div>`;
+    const inp = document.getElementById("ver-codigo"), res = document.getElementById("ver-resultado");
+    const verificar = () => {
+      const k = inp.value.trim().toUpperCase();
+      if (!k) { res.innerHTML = ""; return; }
+      const x = (lista.certificaciones || []).find((y) => String(y.codigo).toUpperCase() === k);
+      if (!x) { res.innerHTML = `<p class="aviso">El código <code>${esc(k)}</code> no figura en la lista de Learn. Puede ser que todavía no se haya revisado o que esté mal escrito.</p>`; return; }
+      const c = cs.find((y) => y.id === x.curso);
+      res.innerHTML = `<div class="card"><p style="margin-top:0">${Ico("bien")} <b>Figura en la lista de Learn.</b></p><ul><li>Curso: ${esc(c ? c.titulo : x.curso)}</li><li>Fecha: ${esc(fechaLarga(x.fecha))}</li>${x.nombre ? `<li>A nombre de: ${esc(x.nombre)}</li>` : ""}</ul></div>`;
+    };
+    document.getElementById("ver-btn").addEventListener("click", verificar);
+    inp.addEventListener("keydown", (ev) => { if (ev.key === "Enter") verificar(); });
+    if (codigo) verificar();
+  }
+
   async function router() {
     guardarPos();
     cerrarTermino();
@@ -1567,7 +1861,7 @@
     const [ruta, param] = h.split("/");
     const r = ruta || "inicio";
     if (hayVoz()) Voz.alNavegar(r, param ? decodeURIComponent(param) : null);
-    setMenu(r === "leccion" ? (/^P-/.test(param || "") ? "practica" : /^[EC]-/.test(param || "") ? "carreras" : "temario") : r === "glosario" ? "diccionario" : r === "programa" ? "carreras" : r);
+    setMenu(r === "leccion" ? (/^P-/.test(param || "") ? "practica" : /^[EC]-/.test(param || "") ? "carreras" : "temario") : r === "glosario" ? "diccionario" : r === "programa" ? "carreras" : r === "verificar" ? "certificacion" : r);
     if (!volviendo) window.scrollTo(0, 0);
     try {
       if (r === "inicio") await vistaInicio();
@@ -1582,6 +1876,8 @@
       else if (r === "fuentes") await vistaFuentes();
       else if (r === "cambios") await vistaCambios();
       else if (r === "acerca") await vistaAcerca();
+      else if (r === "certificacion") await vistaCertificacion(param ? decodeURIComponent(param) : null);
+      else if (r === "verificar") await vistaVerificar(param ? decodeURIComponent(param) : null);
       else app.innerHTML = '<h1>No encontrado</h1><p><a href="#/">Volver al inicio</a></p>';
       if (r !== "inicio") datos().then((d) => pieActualizacion(d.progreso)).catch(() => {});
       pieVersion();

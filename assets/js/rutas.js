@@ -7,6 +7,7 @@
  *   Cambios           cambios/                Acerca         acerca/
  *   Una lección       leccion/?id=L-001
  *   Un programa       programa/?id=coderhouse-ai-engineering (sus módulos y las lecciones C-)
+ *   Certificación     certificacion/ (?curso=temario-a)   Verificar   verificar/ (?codigo=LRN-…)
  *
  * Cada carpeta tiene su index.html (los arma tools/paginas.py a partir del index.html de la raíz).
  * Por dentro la web sigue nombrando cada página como antes ("#/temario", "#/leccion/L-001"):
@@ -32,6 +33,8 @@
     fuentes: { dir: "fuentes" },
     cambios: { dir: "cambios" },
     acerca: { dir: "acerca" },
+    certificacion: { dir: "certificacion", param: "curso" },
+    verificar: { dir: "verificar", param: "codigo" },
   };
   const PORDIR = {};
   Object.keys(SECCIONES).forEach((k) => { if (!PORDIR[SECCIONES[k].dir]) PORDIR[SECCIONES[k].dir] = k; });
