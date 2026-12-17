@@ -2,22 +2,25 @@
 
 Este archivo es para retomar el proyecto sin contexto previo, sea una persona o una IA. Dice qué es Learn, cómo está hoy, qué se decidió y por qué, qué falta decidir y qué sigue. Se actualiza con cada subida a `main`, igual que [CHANGELOG.md](CHANGELOG.md).
 
-**Última actualización:** 17/12/2026 06:30 (Argentina) · versión 1.33.2
+**Última actualización:** 17/12/2026 06:50 (Argentina) · versión 1.33.3
 
 ## Cómo retomar (leé esto primero)
 
 Esta sección se actualiza al terminar cada paso, aunque sea chico, y se sube a `main` en el momento.
 
-**Último commit de trabajo:** el de la versión 1.33.2 ("STATUS.md y kit de módulos"). El anterior es `edbae65` (1.33.1). Confirmalo con `git log --oneline -3`.
+**Último commit de trabajo:** el de la versión 1.33.3 ("harness: AGENTS.md, specs y decisiones"). Antes: `143b5d5` (1.33.2) y `edbae65` (1.33.1). Confirmalo con `git log --oneline -3`.
+
+**Si es tu primera vez acá:** leé [AGENTS.md](AGENTS.md) antes de tocar nada.
 
 **Qué se estaba haciendo y en qué paso exacto:**
 - La Certificación está **frenada a propósito** esperando que el responsable de Learn apruebe el alcance (pregunta 1 de "Preguntas abiertas"). No escribas preguntas de examen ni el PDF hasta tener ese sí.
 - Los módulos de programas van por **C-2103** (Microsoft AI-103, módulo 3). El próximo es **C-2104**. Quedan 39, listados en `tools/pendientes_programas.txt` (el primero de la lista es el próximo).
+- Al subir la 1.33.3 corre la acción "Videos" para elegir los videos de C-1803 a C-2103 (la corrida anterior falló por un candidato en portugués, ya sacado). Si falla de nuevo, el log de la pestaña Actions dice en qué lección.
 - No hay ningún archivo a medio editar: todo lo hecho está subido.
 
 **Siguiente paso concreto:**
 1. Si ya hay respuesta sobre la Certificación, armarla con ese alcance (ver "Certificación" en Decisiones).
-2. Si no, seguir los módulos: `python3 tools/modulos/armar_entrada.py`, escribir de C-2104 en adelante siguiendo `tools/modulos/PROMPT_C.md` y `tools/modulos/AGREGADO.md`, integrar con `python3 tools/modulos/integrar.py C-2104 ...` y cerrar la tanda (CHANGELOG, `?v=`, `paginas.py`, `validar.py`, subir). Detalle en [tools/modulos/LEEME.md](tools/modulos/LEEME.md).
+2. Si no, seguir los módulos: `python3 tools/modulos/armar_entrada.py`, escribir de C-2104 en adelante siguiendo `tools/modulos/PROMPT_C.md` y `tools/modulos/AGREGADO.md`, integrar con `python3 tools/modulos/integrar.py C-2104 ...` y cerrar la tanda (CHANGELOG, `?v=`, `paginas.py`, `validar.py`, subir). Detalle en [tools/modulos/LEEME.md](tools/modulos/LEEME.md) y [docs/specs/modulos-programas.md](docs/specs/modulos-programas.md).
 
 **Comandos que vas a usar:**
 
@@ -73,33 +76,11 @@ Antes de subir cualquier cambio: `python3 tools/validar.py` tiene que terminar e
 - 39 módulos de programas sin lección. La lista exacta está en [`tools/pendientes_programas.txt`](tools/pendientes_programas.txt), que solo se achica. Faltan C-2104 en adelante: Microsoft AI-103 (último módulo), Google Cloud PMLE, IBM AI Engineering, DeepLearning.AI, Hugging Face y Anthropic Academy. Se escriben en tandas de 16, con el mismo formato y detalle que las anteriores.
 - Certificación de Learn: diseño en espera de que se apruebe el alcance (ver Preguntas abiertas).
 
-## Decisiones tomadas y por qué
+## Decisiones y specs
 
-### Contenido
-- **Nunca solo el título.** Cada módulo, lección o término entra completo, con fuentes. Un módulo de programa entra con su lección C-PPMM, que desarrolla los temas oficiales que publica la institución.
-- **Videos de YouTube embebidos** en cada lección (miniatura que se carga al tocarla, con youtube-nocookie). Se eligen los 3 mejores por vistas y "me gusta" entre candidatos verificados. Nunca se inventa un ID ni una cifra.
-- **El contenido de la Práctica (P-) y de la Carrera (E-) no lo toca la actualización diaria.**
-
-### Horarios
-- **Actualización diaria a las 00:00** (hora de Argentina). Antes eran tres por día; se pasó a una para que cada una sea completa. La hace una sesión de Claude siguiendo [UPDATE.md](UPDATE.md) y la sube a `main`.
-- **Pausa de subidas de 23:45 a 00:30**: nadie sube a `main` en ese rango para no chocar con la actualización diaria.
-- **Videos y precios los domingos**: la acción de GitHub "Videos" revisa a las 2:00 y la rutina de videos busca reemplazos a las 3:00. Detalle en [AUTOMATIZACION.md](AUTOMATIZACION.md).
-
-### Contador "Dinero ahorrado"
-- La barra de abajo y la página Progreso muestran: **tu porcentaje de avance × (suma de los precios oficiales de inscripción de los programas de Carreras − precio de Learn)**.
-- Cada programa tiene su precio en `data/carreras.json` → `programas[].costo`, con la página oficial de donde sale y la fecha de consulta. Si la institución no publica precio, va `sin_precio: true` con una nota y no se suma. Nunca se estima un precio.
-- Los precios en dólares se pasan a pesos con el dólar oficial vendedor (`cotizacion`, de DolarApi), con su fecha.
-- El precio de Learn está en un solo lugar: `data/carreras.json` → `precio_learn` (hoy 0). Cuando Learn cobre, se carga ahí y el contador lo resta solo.
-- El texto aclara que es un valor de referencia: las universidades dan títulos oficiales y las escuelas sus certificados; Learn no da títulos oficiales.
-- Los domingos, `tools/actualizar_precios.py` actualiza el dólar, confirma que cada monto sigue en su página y marca "a revisar" los que ya no aparecen. Nunca cambia un monto solo. El resumen queda en `data/precios_revision.json`.
-
-### Certificación
-- **Learn emite su propia Certificación de finalización, no un título.** Sin una sede física no hay una vía oficial para dar títulos, y el trámite legal se hace más adelante, cuando Learn tenga login, progreso por usuario y base de datos. Ese es el objetivo.
-- **Palabras que no se usan** en la web ni en el PDF: "título", "oficial", "validez nacional", "Diploma". Texto base: "Certificación de finalización emitida por Learn. No es un título oficial."
-- **Ninguna institución de los programas figura como emisora**: ni sus nombres como firmantes ni sus logos.
-- **Firma**: el responsable de Learn firma las certificaciones con firma digital. Cómo figura su nombre se completa en `data/emisor.json` → `firmante`.
-- **Empresa emisora**: en blanco (`data/emisor.json` → `empresa`) hasta que esté inscripta. Mientras esté vacía, ni el pie de la web ni la certificación nombran una empresa.
-- Mientras la web sea estática, el PDF se genera en el navegador y es un prototipo: no se puede verificar solo. La verificación gratis propuesta es una lista de códigos firmados publicada en el repo y una página que la consulta.
+- Reglas, restricciones y convenciones: [AGENTS.md](AGENTS.md).
+- Por qué las cosas son como son (contenido, horarios, contador, Certificación, empresa emisora): [docs/decisiones/](docs/decisiones/).
+- Cómo funciona cada parte y en qué estado está: [docs/specs/](docs/specs/).
 
 ## Preguntas abiertas
 

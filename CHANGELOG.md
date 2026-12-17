@@ -10,6 +10,19 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.33.3] - 2026-12-17
+
+### Agregado
+- **AGENTS.md**: la guía única para quien trabaje en el repo, persona o IA: orden de lectura, dónde vive cada dato, reglas que no se rompen, restricciones (rama, pausa de subidas, repo público, Certificación, firma, empresa emisora) y qué hacer al terminar cada paso. CLAUDE.md solo remite a ella.
+- **docs/specs/**: una spec por funcionalidad con su estado y su registro de cambios: actualización diaria, videos, módulos de programas, contador "Dinero ahorrado", Certificación y exámenes, verificación de certificaciones, y cuentas con base de datos (el objetivo).
+- **docs/decisiones/**: diez decisiones numeradas, con contexto, motivo y alternativas descartadas.
+
+### Cambiado
+- STATUS.md deja las decisiones en docs/decisiones y queda para el estado, las preguntas abiertas y cómo retomar. El README apunta a AGENTS.md y STATUS.md.
+
+### Arreglado
+- La elección de videos de C-1803 a C-2103 no había corrido: C-2004 tenía un candidato en portugués y la validación de la acción frenó. Se sacaron ese y otro de C-0812, y `tools/validar.py` ahora revisa también el idioma de los candidatos para que no se repita.
+
 ## [1.33.2] - 2026-12-17
 
 ### Agregado

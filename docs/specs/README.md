@@ -1,0 +1,15 @@
+# Specs de Learn
+
+Una spec por funcionalidad. Cada una abre con su estado y su fecha, y cierra con el registro de cambios de estado. Estados: **propuesta** (escrita, falta el sí del responsable de Learn), **aprobada** (tiene el sí, no empezó), **en curso**, **hecha**.
+
+Si una spec tiene preguntas pendientes, también figuran en "Preguntas abiertas" de [STATUS.md](../../STATUS.md). Nadie las decide por su cuenta.
+
+| Spec | Estado | Última revisión |
+|---|---|---|
+| [Actualización diaria](actualizacion-diaria.md) | Hecha (corre con una limitación) | 17/12/2026 |
+| [Videos de YouTube](videos.md) | Hecha | 17/12/2026 |
+| [Módulos de programas](modulos-programas.md) | En curso | 17/12/2026 |
+| [Contador "Dinero ahorrado"](contador-ahorro.md) | Hecha (criterio a confirmar) | 17/12/2026 |
+| [Certificación y exámenes](certificacion.md) | Propuesta | 17/12/2026 |
+| [Verificación de certificaciones](verificacion.md) | Propuesta | 17/12/2026 |
+| [Cuentas, progreso por persona y base de datos](cuentas-y-base-de-datos.md) | Objetivo, sin diseño | 17/12/2026 |

@@ -556,6 +556,8 @@ def validar_candidatos_videos():
         for c in lista:
             if not YOUTUBE_URL.fullmatch(str(c.get("url", ""))):
                 errores.append(f"videos_candidatos.json: {lid} tiene una URL inválida: {c.get('url')}")
+            if c.get("idioma") not in ("es", "en"):
+                errores.append(f"videos_candidatos.json: {lid} tiene un candidato con 'idioma' distinto de es o en: {c.get('url')}")
 
 
 main()

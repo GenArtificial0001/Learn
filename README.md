@@ -2,6 +2,8 @@
 
 Web didáctica y **auto actualizable** para aprender Inteligencia Artificial en español.
 
+> **¿Vas a trabajar en el repo (persona o IA)?** Empezá por [AGENTS.md](AGENTS.md) (reglas y convenciones) y [STATUS.md](STATUS.md) (dónde quedó el trabajo y qué sigue).
+
 - **Temario** de 109 lecciones basado en los programas de UC Berkeley (CS188), Stanford (CS229 y CS224N), MIT (6.S191), la Universidad de Tokio y Tsinghua, con la Licenciatura en IA de la UTN (Plan 2026) como referencia local.
 - **Lecciones** cortas con diagramas, gráficos, fórmulas, interactivos, glosario español-inglés y cuestionario.
 - **Aprendé a usar**: sección práctica para usar y construir con IA sin tanta teoría. 66 lecciones en 11 rutas (Claude, ChatGPT, Gemini y AI Studio, Codex, Antigravity, Meta AI, otras herramientas, n8n y WhatsApp, APIs de IA y de vibe coding a desarrollar bien con equipos de agentes), por niveles inicial, intermedio y avanzado, con ejercicios, pedidos para copiar y fuentes oficiales.
