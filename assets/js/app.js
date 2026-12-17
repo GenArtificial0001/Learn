@@ -1322,13 +1322,13 @@
     return `<div class="card" style="margin-top:16px" id="por-curso">
         <h3 style="margin-top:0">Tu avance por curso</h3>
         <p class="small muted">Se calcula con las lecciones que marcaste como estudiadas. "Continuar donde quedaste" abre la última lección que abriste de cada curso.</p>
-        <div class="tabla-wrap"><table class="tabla"><thead><tr><th>Curso de Learn</th><th>Avance</th><th>Lecciones estudiadas</th><th>Dinero ahorrado</th></tr></thead><tbody>
+        <div class="tabla-wrap"><table class="tabla tabla-avance"><thead><tr><th>Curso de Learn</th><th>Avance</th><th>Lecciones estudiadas</th><th>Dinero ahorrado</th></tr></thead><tbody>
           ${filasPropios}
           <tr><th scope="row">Progreso final</th><th>${celdaAvance(t)}</th><th>${t.hechas} de ${t.total}</th><th>${costo.total ? `${pesos(t.ahorro)} <span class="small muted">de ${pesos(t.de)}</span>` : "–"}</th></tr>
         </tbody></table></div>
         <p class="small muted">El progreso final es el de la barra de abajo. Su Dinero ahorrado se reparte entre estos cursos según las lecciones que estudiaste de cada uno, así la suma da justo el total.</p>
         <h3>Programas de referencia</h3>
-        ${empezados.length ? `<div class="tabla-wrap"><table class="tabla"><thead><tr><th>Programa</th><th>Avance</th><th>Módulos estudiados</th><th>Ahorro</th></tr></thead><tbody>
+        ${empezados.length ? `<div class="tabla-wrap"><table class="tabla tabla-avance"><thead><tr><th>Programa</th><th>Avance</th><th>Módulos estudiados</th><th>Ahorro</th></tr></thead><tbody>
           ${filasProg}
           ${ps.estimados.empezados ? `<tr><td>Programas con precio estimado (${ps.estimados.empezados} ${ps.estimados.empezados === 1 ? "empezado" : "empezados"})</td><td></td><td></td><td>${pesos(ps.estimados.ahorro)}</td></tr>` : ""}
           <tr><th scope="row">Todos los programas</th><th>${pctTexto(pctRedondo(ps.total ? (100 * ps.hechas) / ps.total : 0))}</th><th>${ps.hechas} de ${ps.total}</th><th>${pesos(ps.ahorro)} <span class="small muted">de ${pesos(ps.valor)}</span></th></tr>

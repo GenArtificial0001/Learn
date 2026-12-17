@@ -10,6 +10,12 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.38.1] - 2026-12-17
+
+### Arreglado
+- **Tu avance por curso en pantallas angostas**: las dos tablas de Progreso cortaban los montos y apretaban el nombre del programa a una palabra por línea; ahora se desplazan de costado.
+- **Barra de abajo en celulares de hasta 600 px**: el texto "lecciones estudiadas" tapaba el Dinero ahorrado; se oculta debajo de 600 px.
+
 ## [1.38.0] - 2026-12-17
 
 ### Agregado

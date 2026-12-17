@@ -1,6 +1,6 @@
 # Progreso en el navegador: avance por curso, "Continuar donde quedaste" y ahorro desglosado
 
-- **Estado:** En curso · código y pruebas con node hechos; falta probarla en un navegador real antes de publicarla
+- **Estado:** Hecha · publicada en la 1.38.0 y probada en el sitio publicado (1.38.1)
 - **Desde:** 17/12/2026 · **Última revisión:** 17/12/2026
 - **Decisión:** [0015](../decisiones/0015-progreso-en-el-navegador.md)
 - **Relacionadas:** [contador-ahorro.md](contador-ahorro.md) (el total no cambia), [certificacion.md](certificacion.md) (la lista de cursos), [cuentas-y-base-de-datos.md](cuentas-y-base-de-datos.md) (lo que viene después)
@@ -94,3 +94,5 @@ Verificables con `node tools/probar_avance.js` (extrae las funciones reales de a
 ## Registro de estado
 
 - 17/12/2026: pedido del responsable de Learn. Spec escrita, código en `assets/js/avance.js` y `assets/js/app.js`, pruebas con node. Sin publicar.
+- 17/12/2026 09:44: publicada en la 1.38.0.
+- 17/12/2026 09:45: probada en el sitio publicado, en un navegador en la nube (Chromium, sin datos previos): sin historial la portada no muestra la tarjeta; al abrir C-3302 y marcarla, la portada muestra "Continuar donde quedaste" con la lección, el programa y "11% (1 de 9 módulos)"; Progreso muestra la fila del programa con $21.712 de $197.384 (US$119,99 × 1.645, por el 11 % redondeado) y "Todos los programas 1 de 274". Modo claro y oscuro bien. A 500 px de ancho las tablas cortaban los montos y la barra de abajo tapaba el ahorro: arreglado en la 1.38.1. No se probó en un celular real ni en Safari.
