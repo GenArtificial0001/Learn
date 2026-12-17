@@ -10,6 +10,17 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.25.0] - 2026-12-16
+
+### Agregado
+- **16 lecciones nuevas de Stanford CS 329Z (Engineering AI Agents)**, una por clase, con su tema oficial y el desglose que publica la página del curso: C-1004 (Herramientas y function calling), C-1005 (Frameworks y orquestación), C-1006 (Patrones de diseño de agentes), C-1007 (Arquitecturas de memoria), C-1008 (Sistemas multiagente), C-1009 (Optimización), C-1010 (Terminal-Bench), C-1011 (Datos para sistemas agénticos), C-1012 (Selección y calidad de datos), C-1013 (Evaluación y benchmarks), C-1014 (Charla con Andrew Ng), C-1015 (LLM como juez), C-1016 (SWE-bench), C-1017 (Seguridad y guardrails), C-1018 (Agentes de código) y C-1019 (Agentes proactivos).
+- 78 conceptos nuevos en el diccionario (1.311 en total) y 81 videos candidatos más.
+
+### Para revisar
+- C-1014: la página oficial solo publica el título de la charla. La lección no resume la charla; explica el formato y suma textos públicos de Andrew Ng con fecha y fuente.
+- Varias clases de CS 329Z no tienen video en español; esas lecciones traen videos en inglés.
+- Quedan 151 módulos de programas por escribir en `tools/pendientes_programas.txt`.
+
 ## [1.24.0] - 2026-12-16
 
 ### Agregado

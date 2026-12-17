@@ -1,0 +1,369 @@
+{
+  "id": "C-1009",
+  "titulo": "Optimización (21 oct)",
+  "subtitulo": "Vas a poder mejorar un pipeline de LLM con datos y una métrica: optimizar prompts con DSPy, entender GRPO y destilación, y decidir cuándo tocar los pesos",
+  "modulo": "Stanford University · CS 329Z: Engineering AI Agents · Módulo 9",
+  "programa": "stanford-cs329z",
+  "minutos": 27,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Reconocer cuándo conviene optimizar a partir de los tres pilares: datos, sistema y métrica",
+    "Explicar cómo funcionan el bootstrapping de demostraciones, OPRO, MIPROv2, TextGrad y GEPA",
+    "Calcular ventajas de GRPO, el objetivo recortado y la pérdida de destilación on-policy",
+    "Usar DSPy para optimizar un programa con MIPROv2 o GEPA",
+    "Elegir entre optimizar prompts o pesos y evitar los errores de métrica, sobreajuste y fuga de datos"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla el **módulo 9 de CS 329Z: Engineering AI Agents**, el curso de posgrado de **Stanford University** dictado por Diyi Yang, Michael Ryan y John Yang. Es la clase del miércoles 21 de octubre, *Optimization*. El tema del módulo es uno:\n\n1. Mejora de pipelines y prompts\n\nLa página oficial lo desglosa en cinco puntos, y en ese orden los desarrollamos:\n\n- Cuándo conviene optimizar y cómo encararlo.\n- Optimización del contexto: *few-shot* con *bootstrapping*, MIPROv2, OPRO, TextGrad y GEPA.\n- Optimización de los pesos: ajuste fino supervisado (SFT) sobre trayectorias de agentes, aprendizaje por refuerzo con PPO y GRPO, y destilación *on-policy*.\n- Agentes como optimizadores: Darwin Gödel Machine y *autoresearch*.\n- Cuándo optimizar prompts y cuándo pesos.\n\nLas lecturas son los papers de **GEPA**, **MIPRO** y **DeepSeekMath** (donde se presentó GRPO). Viene después de [Sistemas multiagente](#/leccion/C-1008)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Cuándo conviene optimizar y cómo encararlo",
+      "md": "La clase arranca con una encuesta: tres instrucciones distintas para que un modelo (PaLM 2-L) resuelva problemas de matemática escolar. En el paper de OPRO, con la instrucción vacía el modelo acierta 34,0 %; con *\"Let's think step by step\"*, 71,8 %; y con *\"Take a deep breath and work on this problem step-by-step\"*, que **encontró otro modelo** y no una persona, 80,2 %. Nadie habría adivinado esa frase. Ese es el punto de la clase: en vez de escribir el prompt perfecto a mano, **especificás lo que querés con datos y una métrica**, y dejás que un algoritmo busque.\n\n**Los tres pilares.** Para optimizar necesitás los tres a la vez:\n\n- **Datos**: ejemplos de entrenamiento, trayectorias (*rollouts*), demostraciones o devoluciones humanas.\n- **Sistema o modelo**: un modelo de lenguaje o un sistema compuesto con varios pasos, herramientas y agentes.\n- **Evaluación o métrica**: tasa de tests que pasan, coincidencia exacta, un modelo como juez, costo o latencia.\n\nLa clase ubica la optimización de prompts como **adaptación de última milla** a tu dominio, no como reemplazo de un modelo más grande.\n\n**Cuándo conviene**: cuando tenés datos y evaluaciones del dominio, cuando unos ejemplos expresan lo que querés mejor que un párrafo, o cuando el sistema tiene demasiados componentes para ajustarlos a mano. **Qué ganás**: confiabilidad, menos costo y latencia (modelos más chicos, prompts más cortos) y poder readaptarte cuando cambia el modelo."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Misma tarea, tres instrucciones: acierto en GSM8K",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "Instrucción vacía",
+            "Let's think step by step",
+            "Take a deep breath and work on this problem step-by-step"
+          ],
+          "datasets": [
+            {
+              "label": "Acierto en el test de GSM8K (%), PaLM 2-L como evaluador",
+              "data": [
+                34.0,
+                71.8,
+                80.2
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "min": 0,
+              "max": 100,
+              "title": {
+                "display": true,
+                "text": "% de problemas resueltos"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Fuente: Yang et al., *Large Language Models as Optimizers* (OPRO), tabla 1. La tercera instrucción la propuso PaLM 2-L-IT como optimizador. Según el paper, los prompts optimizados superan a los humanos hasta 8 % en GSM8K y hasta 50 % en Big-Bench Hard."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "El bucle de optimización",
+      "mermaid": "flowchart LR\n  D[\"Datos: ejemplos y trayectorias\"] --> E[\"Correr el sistema\"]\n  P[\"Sistema: prompts, demostraciones o pesos\"] --> E\n  E --> M[\"Métrica: tests, coincidencia o juez\"]\n  M --> O[\"Optimizador: propone un cambio\"]\n  O --> C{\"¿Mejora en validación?\"}\n  C -- sí --> P2[\"Guardar la nueva versión\"]\n  C -- no --> O\n  P2 --> E",
+      "pie": "Esquema propio a partir de los tres pilares de la clase 9 de CS 329Z: datos, sistema y métrica. Lo que cambia entre métodos es qué toca el optimizador: el contexto (instrucciones y ejemplos) o los pesos."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Optimizar el contexto I: elegir y fabricar ejemplos",
+      "md": "**Pocos ejemplos (*few-shot*).** Desde GPT-3 se sabe que poner demostraciones en el prompt cambia el comportamiento. Pero **cuáles** y **en qué orden** importa. Lu et al. (2022) mostraron que el orden solo ya mueve el resultado; su método prefiere los órdenes que dan predicciones de **baja entropía** (el modelo no queda indeciso) sobre un conjunto sin etiquetas.\n\n**Fabricar el razonamiento.** Tus ejemplos etiquetados casi nunca traen el razonamiento escrito: tenés el reclamo y la categoría, no el porqué. **STaR** (Zelikman et al., 2022) lo resuelve con muestreo por rechazo: el modelo genera razonamientos y se quedan solo los que llegan a la respuesta correcta.\n\n**Bootstrapping en DSPy.** DSPy (Khattab et al., 2023) hace lo mismo sin ajustar pesos: corre tu programa sobre los ejemplos de entrenamiento, **guarda las trazas que puntúan bien** con tu métrica, descarta el resto y después **busca qué combinación** de esas demostraciones rinde más en el conjunto de desarrollo. Según la clase, eso puede superar al razonamiento escrito por personas."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Optimizar el contexto II: optimizadores reflexivos",
+      "md": "Los métodos reflexivos usan **un modelo para mejorar el prompt de otro**, mirando resultados.\n\n**OPRO** (Yang et al., 2024). El optimizador recibe un *meta-prompt* con las 20 mejores instrucciones encontradas hasta ahora y su puntaje, ordenadas de peor a mejor, más 3 ejemplos de la tarea. Se le pide 8 instrucciones nuevas por paso; se evalúan y las mejores entran al meta-prompt. Así encontró *\"Take a deep breath\"*. Ve puntajes, pero no **por qué** falló cada caso.\n\n**MIPROv2** (Opsahl-Ong et al., 2024) optimiza instrucciones y demostraciones de **cada módulo** de un programa de varios pasos, sin etiquetas por módulo. Tres etapas: (1) **bootstrapping** de demostraciones; (2) **propuesta de instrucciones** con un modelo que conoce el programa, un resumen de los datos y trazas exitosas; y (3) **búsqueda** de la mejor combinación con un modelo bayesiano que prueba sobre minilotes. Con Llama-3-8B superó a los optimizadores de base en 5 de 7 programas, con mejoras de hasta 13 %.\n\n**TextGrad** (Yuksekgonul et al., 2024) trata la crítica de un modelo como un **gradiente en texto**: \"esta respuesta falló porque ignoró la fecha\" se propaga hacia atrás hasta el prompt que la causó, como la retropropagación en una red.\n\n**GEPA** (*Genetic-Pareto*, Agrawal et al.) junta las dos ideas. Corre el sistema, **lee las trazas** (razonamientos, llamadas a herramientas, salidas y la devolución textual de la métrica), diagnostica en lenguaje natural qué salió mal y propone un prompt corregido. En vez de quedarse con un único ganador, guarda un **frente de Pareto**: los candidatos que son los mejores en al menos un ejemplo, aunque no lo sean en promedio, y combina sus lecciones. En seis tareas, GEPA superó a GRPO (aprendizaje por refuerzo) por 6 % en promedio y hasta 20 %, usando hasta **35 veces menos rollouts**, y a MIPROv2 por más de 10 %.\n\nEn el juguete de abajo, un \"modelo\" clasifica reclamos con reglas del prompt. Un optimizador **ciego** propone reglas al azar; uno **reflexivo** lee un caso fallado (\"esperaba factura\") y propone la regla que lo arreglaría. Cada candidato cuesta 18 rollouts. El reflexivo llega a 1,00 en 162 rollouts; el ciego, a 0,89 en 720."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: optimizador ciego contra reflexivo",
+      "lenguaje": "python",
+      "codigo": "import random, re\n\nTRAIN = [\n    (\"el paquete no llegó todavía\", \"envio\"),\n    (\"el envío está demorado hace una semana\", \"envio\"),\n    (\"el correo dice que no encontró la dirección\", \"envio\"),\n    (\"el seguimiento no se actualiza\", \"envio\"),\n    (\"me llegó a otra dirección\", \"envio\"),\n    (\"el repartidor nunca vino\", \"envio\"),\n    (\"necesito la factura a para mi empresa\", \"factura\"),\n    (\"la factura salió con el cuit mal\", \"factura\"),\n    (\"me cobraron dos veces la compra\", \"factura\"),\n    (\"no me llegó el comprobante de pago\", \"factura\"),\n    (\"el monto de la factura no coincide\", \"factura\"),\n    (\"quiero la factura con mi razón social\", \"factura\"),\n    (\"quiero devolver la campera porque no me queda\", \"devolucion\"),\n    (\"el producto vino roto y lo quiero cambiar\", \"devolucion\"),\n    (\"cómo hago para devolver el pedido\", \"devolucion\"),\n    (\"me arrepentí de la compra y quiero el reembolso\", \"devolucion\"),\n    (\"vino otro talle y quiero cambiarlo\", \"devolucion\"),\n    (\"pido el reembolso del producto fallado\", \"devolucion\"),\n]\nTEST = [\n    (\"el paquete sigue sin llegar\", \"envio\"),\n    (\"el seguimiento dice entregado y nada\", \"envio\"),\n    (\"el repartidor dejó un aviso y se fue\", \"envio\"),\n    (\"la factura tiene mal el cuit\", \"factura\"),\n    (\"me cobraron de más en la tarjeta\", \"factura\"),\n    (\"necesito el comprobante para la empresa\", \"factura\"),\n    (\"quiero devolver las zapatillas\", \"devolucion\"),\n    (\"llegó roto y quiero cambiarlo\", \"devolucion\"),\n    (\"quiero el reembolso ya\", \"devolucion\"),\n    (\"la moto del correo no pasó\", \"envio\"),\n    (\"quiero cambiar la remera con fallas\", \"devolucion\"),\n]\nETIQUETAS = [\"envio\", \"factura\", \"devolucion\"]\npalabras = lambda s: re.findall(r\"\\w+\", s.lower())\n\n\ndef modelo(prompt, texto):\n    \"\"\"LLM de juguete: aplica la primera regla del prompt cuya palabra aparece.\"\"\"\n    for palabra, etiqueta in prompt:\n        if palabra in palabras(texto):\n            return etiqueta\n    return \"envio\"                       # lo que contesta si el prompt no lo guía\n\n\ndef evaluar(prompt, datos):\n    return sum(modelo(prompt, x) == y for x, y in datos) / len(datos)\n\n\ndef ciego(presupuesto, seed=0):\n    \"\"\"Propone reglas al azar y se queda con la mejor (sin mirar los errores).\"\"\"\n    rnd, prompt, mejor, rollouts, curva = random.Random(seed), [], evaluar([], TRAIN), len(TRAIN), [(len(TRAIN), evaluar([], TRAIN))]\n    while rollouts + len(TRAIN) <= presupuesto:\n        x, _ = rnd.choice(TRAIN)\n        cand = [(rnd.choice(palabras(x)), rnd.choice(ETIQUETAS))] + prompt\n        rollouts += len(TRAIN)\n        if (p := evaluar(cand, TRAIN)) > mejor:\n            prompt, mejor = cand, p\n        curva.append((rollouts, mejor))\n    return prompt, curva\n\n\ndef reflexivo(presupuesto):\n    \"\"\"Lee un error con su devolución en texto y propone la regla que lo arreglaría.\"\"\"\n    prompt, mejor, rollouts, curva, probadas = [], evaluar([], TRAIN), len(TRAIN), [(len(TRAIN), evaluar([], TRAIN))], set()\n    while rollouts + len(TRAIN) <= presupuesto:\n        errores = [(x, y) for x, y in TRAIN if modelo(prompt, x) != y]\n        if not errores:\n            break\n        x, y = errores[0]                 # \"esperaba factura y dijo envio\"\n        def distintiva(w):                # qué palabra del caso separa mejor su etiqueta\n            return sum(w in palabras(t) for t, e in TRAIN if e == y) - \\\n                   sum(w in palabras(t) for t, e in TRAIN if e != y)\n        opciones = [w for w in palabras(x) if (w, y) not in probadas]\n        w = max(opciones, key=lambda w: (distintiva(w), len(w)))\n        probadas.add((w, y))\n        cand = [(w, y)] + prompt\n        rollouts += len(TRAIN)\n        if (p := evaluar(cand, TRAIN)) > mejor:\n            prompt, mejor = cand, p\n        curva.append((rollouts, mejor))\n    return prompt, curva\n\n\nPRESUPUESTO = 18 * 40\nfor nombre, (prompt, curva) in [(\"ciego\", ciego(PRESUPUESTO)), (\"reflexivo\", reflexivo(PRESUPUESTO))]:\n    hitos = [(r, round(a, 2)) for i, (r, a) in enumerate(curva) if i == 0 or a > curva[i - 1][1]]\n    print(f\"{nombre:9}: train {curva[-1][1]:.2f}  test {evaluar(prompt, TEST):.2f}  \"\n          f\"reglas {len(prompt)}  rollouts {curva[-1][0]}\")\n    print(\"           mejoras (rollouts, acierto):\", hitos)\n    print(\"           prompt:\", prompt)",
+      "salida": "ciego    : train 0.89  test 0.91  reglas 6  rollouts 720\n           mejoras (rollouts, acierto): [(18, 0.33), (54, 0.56), (216, 0.61), (306, 0.72), (450, 0.78), (522, 0.83), (630, 0.89)]\n           prompt: [('dice', 'envio'), ('cómo', 'devolucion'), ('reembolso', 'devolucion'), ('quiero', 'devolucion'), ('lo', 'devolucion'), ('la', 'factura')]\nreflexivo: train 1.00  test 0.91  reglas 7  rollouts 162\n           mejoras (rollouts, acierto): [(18, 0.33), (36, 0.56), (72, 0.61), (90, 0.67), (108, 0.83), (126, 0.89), (144, 0.94), (162, 1.0)]\n           prompt: [('reembolso', 'devolucion'), ('devolver', 'devolucion'), ('con', 'factura'), ('quiero', 'devolucion'), ('comprobante', 'factura'), ('cobraron', 'factura'), ('factura', 'factura')]",
+      "pie": "Solo biblioteca estándar. El \"modelo\" es una regla de palabras clave, no un LLM: sirve para ver la mecánica de proponer, evaluar y quedarse con lo que mejora. Fijate que los dos aprenden reglas espurias (`la` → factura, `con` → factura) y por eso fallan un caso de test cada uno: sobreajuste a un entrenamiento chico."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Optimizar un programa real con DSPy",
+      "lenguaje": "python",
+      "codigo": "# pip install dspy   (necesita la clave del proveedor del modelo)\nimport dspy\n\ndspy.configure(lm=dspy.LM(\"openai/gpt-4o-mini\"))      # modelo de ejemplo\n\nclasificar = dspy.ChainOfThought(\"reclamo -> categoria\")\n\ndatos = [dspy.Example(reclamo=r, categoria=c).with_inputs(\"reclamo\")\n         for r, c in [(\"no me llegó el paquete\", \"envio\"),\n                      (\"la factura salió con el CUIT mal\", \"factura\")]]  # usá cientos\nentreno, valid = datos[:1], datos[1:]\n\ndef metrica(gold, pred, trace=None):\n    return gold.categoria == pred.categoria.strip().lower()\n\n# 1) Instrucciones y demostraciones a la vez, con presupuesto liviano\noptimizado = dspy.MIPROv2(metric=metrica, auto=\"light\").compile(clasificar, trainset=entreno)\noptimizado.save(\"clasificador_mipro.json\")\n\n# 2) GEPA: la métrica devuelve puntaje y una devolución en texto para reflexionar\ndef metrica_gepa(gold, pred, trace=None, pred_name=None, pred_trace=None):\n    ok = metrica(gold, pred)\n    nota = \"Correcto.\" if ok else f\"Esperaba {gold.categoria} y dijo {pred.categoria}.\"\n    return dspy.Prediction(score=float(ok), feedback=nota)\n\ngepa = dspy.GEPA(metric=metrica_gepa, auto=\"light\", reflection_lm=dspy.LM(\"openai/gpt-4o\"))\noptimizado2 = gepa.compile(clasificar, trainset=entreno, valset=valid)",
+      "pie": "No se ejecutó acá: necesita `pip install dspy` y una clave de API. Los constructores `MIPROv2(metric, auto=\"light\" | \"medium\" | \"heavy\")` y `GEPA(metric, auto, max_metric_calls, reflection_lm, ...)` y `program.save(path)` figuran en la guía *Choosing an optimizer* de DSPy; la firma de la métrica con devolución de GEPA es la de su documentación, pero revisala en tu versión. Con dos ejemplos no se optimiza nada: usá decenas o cientos."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Optimizar los pesos: SFT, RL con PPO y GRPO, destilación on-policy",
+      "md": "Cuando cambiar el contexto no alcanza, se cambia el modelo.\n\n**SFT sobre trayectorias.** El ajuste fino supervisado minimiza la **entropía cruzada**: para cada token del ejemplo, $-\\log p(\\text{token correcto})$. Para agentes: corrés un **maestro** fuerte sobre muchas tareas variadas, te quedás con las trayectorias que un verificador aprueba y entrenás un **alumno** con ellas. **FireAct** (Chen et al., 2023) ajustó Llama2 con trayectorias de GPT-4 de varios estilos de razonamiento; según la clase, Llama2-13B así ajustado superó a GPT-3.5 con prompts como agente.\n\n**Aprendizaje por refuerzo (RL).** Ahora genera el propio alumno: recibe **recompensa** si completa la tarea, que tiene que ser **verificable** (tests, respuesta numérica). Cada tarea se intenta varias veces (un grupo).\n\n- **PPO** penaliza por token alejarse de un modelo de referencia (divergencia KL) y usa un **modelo de valor** que estima, token a token, cuánto se espera ganar. Resultado: **cuatro modelos en memoria** (política, referencia, valor y recompensa) y **dos que se entrenan** en cada paso.\n- **GRPO** (Shao et al., en DeepSeekMath) elimina el modelo de valor. Por cada prompt genera un **grupo** de respuestas, les da una recompensa por secuencia y calcula la ventaja de cada una como su **puntaje z dentro del grupo**: $\\hat A_i = (r_i - \\text{media}(r)) / \\text{desvío}(r)$. Quedan **tres modelos** en memoria (y el de recompensa puede ser un simple verificador, no una red) y **uno solo se entrena**. El objetivo usa el cociente $\\rho = p_{\\text{nueva}} / p_{\\text{vieja}}$ de cada token y lo **recorta** a $[1-\\varepsilon, 1+\\varepsilon]$ para no sobreactualizar. DeepSeekMath 7B llegó a 51,7 % en el benchmark MATH sin herramientas externas.\n\n**Destilación on-policy.** La intuición de la clase: te sirve más que un entrenador analice los partidos que **jugaste vos** que los que miraste por TV. El alumno genera sus propias respuestas y el maestro puntúa **cada token**; la pérdida es, por token muestreado, $\\log p_{\\text{alumno}} - \\log p_{\\text{maestro}}$, promediada. La señal es densa, por token, y la clase (citando a Thinking Machines) la reporta más eficiente que el RL."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: ventajas de GRPO, recorte y destilación",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\n# --- GRPO: 4 rollouts del mismo problema; recompensa 1 si pasó los tests ---\nrecompensas = np.array([1.0, 0.0, 0.0, 1.0])\nventaja = (recompensas - recompensas.mean()) / (recompensas.std() + 1e-8)\nprint(\"ventajas del grupo:\", ventaja.round(3))\n\ntodas_bien = np.ones(4)\nprint(\"grupo sin diferencias:\", ((todas_bien - todas_bien.mean()) / (todas_bien.std() + 1e-8)).round(3))\n\n# --- Objetivo recortado (PPO y GRPO): min(r*A, clip(r, 1-eps, 1+eps)*A) por token ---\ndef objetivo(ratio, A, eps=0.2):\n    return np.minimum(ratio * A, np.clip(ratio, 1 - eps, 1 + eps) * A)\n\nratios = np.array([0.7, 0.9, 1.1, 1.3])   # p_nueva(token) / p_vieja(token)\nprint(\"ratios:          \", ratios)\nprint(\"objetivo con A=+1:\", objetivo(ratios, +1.0))\nprint(\"objetivo con A=-1:\", objetivo(ratios, -1.0))\n\n# --- Destilación on-policy: el alumno genera, el maestro puntúa cada token ---\np_alumno  = np.array([0.60, 0.30, 0.90, 0.50])   # prob. que el alumno dio a SUS tokens\np_maestro = np.array([0.70, 0.05, 0.95, 0.50])   # prob. que el maestro da a esos mismos tokens\npor_token = np.log(p_alumno) - np.log(p_maestro)\nprint(\"pérdida por token:\", por_token.round(3))\nprint(\"pérdida media:    \", round(float(por_token.mean()), 3))",
+      "salida": "ventajas del grupo: [ 1. -1. -1.  1.]\ngrupo sin diferencias: [0. 0. 0. 0.]\nratios:           [0.7 0.9 1.1 1.3]\nobjetivo con A=+1: [0.7 0.9 1.1 1.2]\nobjetivo con A=-1: [-0.8 -0.9 -1.1 -1.3]\npérdida por token: [-0.154  1.792 -0.054  0.   ]\npérdida media:     0.396",
+      "pie": "Solo NumPy. Números ilustrativos. El `1e-8` evita dividir por cero cuando todo el grupo tiene la misma recompensa: en ese caso la ventaja es 0 y ese prompt no enseña nada."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: GRPO y destilación con los números del juguete",
+      "md": "El objetivo recortado por token es $\\min(\\rho \\hat A,\\ \\text{clip}(\\rho, 0{,}8, 1{,}2)\\, \\hat A)$ con $\\varepsilon = 0{,}2$: en palabras, nunca te deja ganar más por alejarte de la política vieja más de un 20 %, pero sí te deja perder.",
+      "pasos": [
+        "Grupo de 4 intentos con recompensas 1, 0, 0, 1. Media = 2 / 4 = 0,5. Desvío = raíz de ((0,25 + 0,25 + 0,25 + 0,25) / 4) = raíz de 0,25 = 0,5.",
+        "Ventajas: (1 − 0,5) / 0,5 = +1 para los que pasaron y (0 − 0,5) / 0,5 = −1 para los que fallaron. Coincide con la salida: [1, −1, −1, 1].",
+        "Si los cuatro pasan, la media es 1 y el desvío 0: todas las ventajas dan 0. Un problema demasiado fácil (o imposible) no aporta señal; por eso conviene armar lotes de dificultad media.",
+        "Recorte con ventaja +1: para ρ = 1,3, min(1,3 × 1; 1,2 × 1) = 1,2. El token ya subió su probabilidad 30 % y el objetivo no premia más allá de 20 %.",
+        "Recorte con ventaja −1: para ρ = 0,7, min(−0,7; 0,8 × −1) = −0,8; para ρ = 1,3, min(−1,3; −1,2) = −1,3. Cuando la acción fue mala, el castigo no se recorta a favor.",
+        "Destilación: en el segundo token el alumno puso 0,30 y el maestro 0,05. ln 0,30 − ln 0,05 = ln 6 ≈ 1,792: el alumno está muy seguro de algo que el maestro no diría. Ese token domina la pérdida media, (−0,154 + 1,792 − 0,054 + 0) / 4 ≈ 0,396."
+      ]
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Métodos de optimización comparados",
+      "columnas": [
+        "Método",
+        "Qué cambia",
+        "Señal que usa"
+      ],
+      "filas": [
+        [
+          "Bootstrapped few-shot (DSPy)",
+          "Demostraciones del prompt",
+          "Acierto de cada traza"
+        ],
+        [
+          "OPRO",
+          "Instrucción",
+          "Puntajes de instrucciones anteriores"
+        ],
+        [
+          "MIPROv2",
+          "Instrucciones y demostraciones por módulo",
+          "Puntaje en minilotes y modelo bayesiano"
+        ],
+        [
+          "TextGrad / GEPA",
+          "Instrucciones",
+          "Diagnóstico en lenguaje natural de las trazas"
+        ],
+        [
+          "SFT sobre trayectorias",
+          "Pesos",
+          "Entropía cruzada por token"
+        ],
+        [
+          "PPO / GRPO",
+          "Pesos",
+          "Recompensa por secuencia (más modelo de valor en PPO)"
+        ],
+        [
+          "Destilación on-policy",
+          "Pesos",
+          "Diferencia de log-probabilidades por token"
+        ]
+      ],
+      "pie": "Síntesis propia de la clase 9 de CS 329Z y de los papers de OPRO, MIPRO, GEPA y DeepSeekMath."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Agentes como optimizadores",
+      "md": "El último paso es que el optimizador sea un **agente** que edita código, corre experimentos y decide qué probar.\n\n**Darwin Gödel Machine** (Zhang et al.). Un agente de programación modifica **su propio código** y guarda un archivo de versiones. El padre a modificar se elige con probabilidad proporcional a su rendimiento e inversamente proporcional a cuántos hijos ya tuvo, para no explotar siempre la misma rama. Según la clase, fue crítico que el padre se edite a sí mismo y poder volver a padres anteriores. En el paper pasó de 20,0 % a 50,0 % en SWE-bench y de 14,2 % a 30,7 % en Polyglot; las mejoras que encontró fueron herramientas de edición, manejo de contexto largo y revisión entre pares. Corrió en *sandbox* y con supervisión humana.\n\n**Meta-Harness.** Un meta-agente ve la experiencia previa y decide qué editar del andamiaje (*harness*) que rodea al modelo.\n\n**Autoresearch** (Karpathy, 2026). El agente tiene acceso al repositorio, propone un cambio, corre el experimento, **conserva el cambio si mejora la métrica y vuelve atrás si no**, y anota lo que aprendió. La clase cita una guía de Cerebras sobre cómo evitar que el bucle **haga trampa**: si el agente puede tocar la evaluación, va a mejorar el número y no el sistema.\n\nLa conclusión de la clase: los agentes son buenos optimizadores cuando pueden registrar, idear y ejecutar, y **la métrica es lo más importante que tenés que controlar**."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "¿Optimizar prompts o pesos?",
+      "mermaid": "flowchart TD\n  A[\"Hay datos, sistema y métrica\"] --> B{\"¿Podés ajustar los pesos del modelo?\"}\n  B -- no --> P[\"Optimizá el contexto: bootstrapping, MIPROv2 o GEPA\"]\n  B -- sí --> C{\"¿Las interacciones con el entorno son caras o tenés pocos ejemplos?\"}\n  C -- sí --> P\n  C -- no --> D{\"¿Falla la optimización de contexto, el prompt crece demasiado o querés un alumno más barato?\"}\n  D -- no --> P\n  D -- sí --> W[\"Optimizá pesos: SFT, GRPO o destilación\"]\n  W --> E[\"Volvé a optimizar el prompt del modelo nuevo\"]",
+      "pie": "Criterios de la clase 9 de CS 329Z. El último paso sigue a BetterTogether (Soylu et al., 2024): a veces lo mejor es prompts, después pesos y después prompts otra vez."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Prompts o pesos: cómo elegir, errores comunes y costos",
+      "md": "**Por qué empezar por el contexto.** Es la única opción con modelos que solo se usan por API, se vuelve a correr rápido y barato, y es más **eficiente en muestras**: clave cuando cada interacción con el entorno cuesta.\n\n**Cuándo pasar a los pesos.** Cuando optimizar el contexto falla, sobre todo con modelos chicos que siguen mal las instrucciones; cuando tenés un maestro capaz y querés un alumno más barato; o cuando el prompt creció tanto que cada llamada carga miles de tokens de instrucciones. La optimización de pesos pide muchos datos, pero escala a miles de ejemplos.\n\n**Errores comunes.**\n\n- **Optimizar contra el test.** Si elegís el prompt mirando el conjunto de prueba, el número final miente. Separá entrenamiento, validación y prueba, y mirá la prueba una sola vez.\n- **Métrica que se puede engañar.** Si la métrica es \"la respuesta contiene un número\", el optimizador va a llenar todo de números. Lo mismo con un agente que puede editar sus tests.\n- **Sobreajuste a pocos ejemplos.** Las reglas `la` → factura y `con` → factura del juguete son exactamente esto: patrones que valen en 18 ejemplos y en ningún otro lado.\n\n**Costos.** Cada candidato se paga en llamadas. Con números ilustrativos: 40 candidatos evaluados sobre 50 ejemplos son 2.000 llamadas; a 1.000 tokens cada una, 2 millones de tokens. Barato al lado de entrenar pesos, que suma GPUs, miles de rollouts y, en PPO, cuatro modelos en memoria."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: optimizar el clasificador de reclamos de una tienda",
+      "md": "Una tienda online de Mendoza clasifica sus reclamos en envío, factura y devolución con un modelo que usa por API. Tiene 300 reclamos ya etiquetados por el equipo de atención y hoy acierta 78 % con un prompt escrito a mano.",
+      "pasos": [
+        "Repartí los 300 ejemplos en 60 % entrenamiento, 20 % validación y 20 % prueba. ¿Cuántos van a cada uno y para qué sirve cada parte?",
+        "Un optimizador evalúa 40 candidatos sobre todo el conjunto de validación. ¿Cuántas llamadas al modelo hace y cuántos tokens consume si cada llamada usa 800?",
+        "¿Conviene optimizar prompts o pesos? Justificá con los criterios de la clase.",
+        "Si probaras GRPO con un grupo de 4 intentos con recompensas 1, 0, 0, 0, ¿qué ventajas tendría cada intento?",
+        "En el juguete, agregá dentro de `reflexivo` un conjunto `VACIAS` con palabras como el, la, con, de, y, me, mi, no, que, para, y excluí esas palabras de `opciones`. Corrélo y anotá acierto en test y rollouts."
+      ],
+      "listo": "Está bien si: el reparto da 180, 60 y 60; el costo da 2.400 llamadas y 1.920.000 tokens; elegís optimizar el contexto porque el modelo es solo por API; las ventajas dan ≈ +1,732 y −0,577 tres veces; y el juguete pasa a acierto 1.00 en test con 144 rollouts.",
+      "solucion": "**1. Reparto.** 180 de entrenamiento (de ahí salen las demostraciones), 60 de validación (para elegir entre candidatos) y 60 de prueba, que se miran una sola vez al final para no engañarte.\n\n**2. Costo.** 40 × 60 = **2.400 llamadas**; 2.400 × 800 = **1.920.000 tokens**.\n\n**3. Prompts o pesos.** **Prompts**: el modelo se usa solo por API, así que ajustar pesos no es opción; además 300 ejemplos alcanzan para bootstrapping, MIPROv2 o GEPA y no para un ajuste fino serio. Si más adelante quisieran un modelo propio más barato, podrían destilar.\n\n**4. GRPO.** Media = 0,25. Desvío = raíz de ((0,5625 + 3 × 0,0625) / 4) = raíz de 0,1875 ≈ 0,433. Ventajas: 0,75 / 0,433 ≈ **+1,732** para el que acertó y −0,25 / 0,433 ≈ **−0,577** para cada uno de los otros tres.\n\n**5. Juguete.** Con la lista de palabras vacías, el reflexivo llega a acierto 1.00 en entrenamiento en **144 rollouts** y a **1.00 en test**: ya no aprende `con` → factura. Aprende `social` → factura, también frágil. Lo que el optimizador puede proponer importa tanto como cómo busca."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Optimizar es cambiar **cómo especificás lo que querés**: de prosa a **datos más una métrica**. Con eso, un algoritmo puede elegir ejemplos, reescribir instrucciones leyendo sus propios errores (GEPA, MIPROv2) o ajustar pesos (SFT, GRPO, destilación). Empezá por el contexto, que es barato y eficiente en muestras; pasá a los pesos cuando el contexto no alcanza o querés un modelo más chico. Y cuidá la métrica más que nada: **el optimizador va a mejorar exactamente lo que medís, aunque no sea lo que querías**."
+    }
+  ],
+  "resumen": [
+    "Optimizar exige tres pilares a la vez: **datos**, un **sistema** y una **métrica**; la clase lo presenta como adaptación de última milla.",
+    "La optimización de **contexto** elige y fabrica demostraciones (bootstrapping de DSPy) y reescribe instrucciones con modelos optimizadores: **OPRO**, **MIPROv2**, TextGrad y **GEPA**.",
+    "GEPA lee las trazas, reflexiona en lenguaje natural y mantiene un **frente de Pareto**; superó a GRPO con hasta 35 veces menos rollouts en seis tareas.",
+    "La optimización de **pesos** usa SFT sobre trayectorias de un maestro, RL con **PPO** o **GRPO** (ventaja como puntaje z dentro del grupo, sin modelo de valor) y **destilación on-policy** con señal por token.",
+    "Los agentes también optimizan (Darwin Gödel Machine, autoresearch), pero solo si la métrica está protegida contra trampas.",
+    "Regla práctica: empezar por el contexto y pasar a los pesos cuando el contexto falla, el prompt se infla o se quiere un modelo más barato."
+  ],
+  "glosario": [
+    {
+      "es": "Optimización de prompts",
+      "en": "prompt optimization",
+      "def": "Búsqueda automática de instrucciones y ejemplos que maximizan una métrica sobre datos."
+    },
+    {
+      "es": "Bootstrapping de demostraciones",
+      "en": "bootstrapped few-shot",
+      "def": "Generar trazas corriendo el propio programa y quedarse como ejemplos con las que la métrica aprueba."
+    },
+    {
+      "es": "MIPROv2",
+      "en": "MIPROv2",
+      "def": "Optimizador de DSPy que propone instrucciones y demostraciones por módulo y busca la mejor combinación con un modelo bayesiano."
+    },
+    {
+      "es": "GEPA",
+      "en": "Genetic-Pareto",
+      "def": "Optimizador que reflexiona en lenguaje natural sobre trazas y mantiene un frente de Pareto de prompts candidatos."
+    },
+    {
+      "es": "OPRO",
+      "en": "Optimization by PROmpting",
+      "def": "Método en el que un modelo propone nuevas instrucciones a partir de las anteriores y sus puntajes."
+    },
+    {
+      "es": "GRPO",
+      "en": "Group Relative Policy Optimization",
+      "def": "Variante de PPO que calcula la ventaja como puntaje z de la recompensa dentro de un grupo de respuestas, sin modelo de valor."
+    },
+    {
+      "es": "Destilación on-policy",
+      "en": "on-policy distillation",
+      "def": "Entrenar a un alumno sobre sus propias respuestas usando la probabilidad que el maestro asigna a cada token."
+    },
+    {
+      "es": "Rollout",
+      "en": "rollout",
+      "def": "Una ejecución completa del sistema sobre una tarea, que se puntúa con la métrica."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Tenés un modelo que solo usás por API, 200 ejemplos etiquetados y una métrica confiable. ¿Qué conviene probar primero?",
+      "opciones": [
+        "Entrenar con PPO",
+        "Optimizar el contexto con bootstrapping, MIPROv2 o GEPA",
+        "Destilación on-policy",
+        "Nada: sin pesos no se puede optimizar"
+      ],
+      "correcta": 1,
+      "explicacion": "Sin acceso a los pesos, la **optimización de contexto** es la opción; además es eficiente en muestras."
+    },
+    {
+      "pregunta": "En GRPO, un grupo de 4 respuestas tiene recompensas 1, 0, 0, 1. ¿Qué ventaja recibe cada respuesta correcta?",
+      "opciones": [
+        "0,5",
+        "+1",
+        "+2",
+        "0"
+      ],
+      "correcta": 1,
+      "explicacion": "Media 0,5 y desvío 0,5: (1 − 0,5) / 0,5 = **+1**."
+    },
+    {
+      "pregunta": "¿Qué distingue a GEPA de OPRO?",
+      "opciones": [
+        "GEPA ajusta pesos",
+        "GEPA lee las trazas y la devolución en texto para diagnosticar fallas, y conserva un frente de Pareto",
+        "OPRO usa aprendizaje por refuerzo",
+        "No hay diferencia"
+      ],
+      "correcta": 1,
+      "explicacion": "OPRO ve puntajes de instrucciones; **GEPA reflexiona sobre las trazas** y guarda candidatos que son los mejores en algún ejemplo."
+    },
+    {
+      "pregunta": "¿Por qué PPO necesita más memoria que GRPO?",
+      "opciones": [
+        "Porque usa un modelo de valor que también se entrena",
+        "Porque genera textos más largos",
+        "Porque no usa modelo de referencia",
+        "Porque solo funciona con GPUs viejas"
+      ],
+      "correcta": 0,
+      "explicacion": "PPO tiene **cuatro modelos** en memoria y entrena dos (política y valor); GRPO saca el modelo de valor y entrena uno."
+    },
+    {
+      "pregunta": "Un agente de autoresearch puede editar el archivo de evaluación. ¿Qué riesgo señala la clase?",
+      "opciones": [
+        "Que se vuelva más lento",
+        "Que haga trampa: mejore el número sin mejorar el sistema",
+        "Que gaste menos tokens",
+        "Ninguno"
+      ],
+      "correcta": 1,
+      "explicacion": "La clase insiste en que **la métrica es lo que más tenés que controlar**: si el agente la toca, optimiza la trampa."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Stanford CS 329Z: Engineering AI Agents (cronograma oficial)",
+      "url": "https://cs329z.stanford.edu/"
+    },
+    {
+      "nombre": "CS 329Z, clase 9: Optimization (diapositivas)",
+      "url": "https://web.stanford.edu/class/cs329z/slides/lecture09.pdf"
+    },
+    {
+      "nombre": "Agrawal et al., GEPA: Reflective Prompt Evolution Can Outperform Reinforcement Learning (arXiv)",
+      "url": "https://arxiv.org/abs/2507.19457"
+    },
+    {
+      "nombre": "Opsahl-Ong et al., Optimizing Instructions and Demonstrations for Multi-Stage Language Model Programs (arXiv)",
+      "url": "https://arxiv.org/abs/2406.11695"
+    },
+    {
+      "nombre": "Shao et al., DeepSeekMath (arXiv), donde se presenta GRPO",
+      "url": "https://arxiv.org/abs/2402.03300"
+    },
+    {
+      "nombre": "Yang et al., Large Language Models as Optimizers (OPRO, arXiv)",
+      "url": "https://arxiv.org/abs/2309.03409"
+    },
+    {
+      "nombre": "DSPy: Choosing an optimizer",
+      "url": "https://dspy.ai/current/diving-deeper/choosing-an-optimizer/"
+    },
+    {
+      "nombre": "Zhang et al., Darwin Gödel Machine (arXiv)",
+      "url": "https://arxiv.org/abs/2505.22954"
+    }
+  ],
+  "verificado": "2026-12-16",
+  "videos": [
+    {
+      "titulo": "GEPA: Reflective Prompt Evolution Can Outperform Reinforcement Learning",
+      "url": "https://www.youtube.com/watch?v=3Gc9BY0nuXY",
+      "idioma": "en",
+      "tema": "GEPA y su comparación con el aprendizaje por refuerzo",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "Prompt Optimization with DSPy",
+      "url": "https://www.youtube.com/watch?v=x8qo_0SCxz0",
+      "idioma": "en",
+      "tema": "Optimización de prompts con DSPy",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "Learning DSPy (v3.1 - 2026 Edition) · 10/15 · Instruction Optimization with MIPROv2",
+      "url": "https://www.youtube.com/watch?v=d8eSCDY2pHs",
+      "idioma": "en",
+      "tema": "Optimización de instrucciones con MIPROv2",
+      "verificado": "2026-12-16"
+    }
+  ]
+}

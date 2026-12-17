@@ -1,0 +1,413 @@
+{
+  "id": "C-1004",
+  "titulo": "Uso de herramientas y function calling (5 oct)",
+  "subtitulo": "Entender cómo un modelo pide funciones externas, escribir el bucle que las ejecuta con validación y medir si tu agente es confiable con BFCL y pass^k",
+  "modulo": "Stanford University · CS 329Z: Engineering AI Agents · Módulo 4",
+  "programa": "stanford-cs329z",
+  "minutos": 32,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Explicar por qué un modelo necesita herramientas y qué es una herramienta para un LLM",
+    "Describir cómo Toolformer, ToolkenGPT, ToolLLM y Gorilla enseñan a usar APIs y qué limitaciones tiene cada uno",
+    "Comparar REST, function calling y MCP como interfaces para conectar un modelo con funciones externas",
+    "Escribir un bucle de herramientas que valide argumentos, devuelva errores como datos y tenga tope de vueltas",
+    "Evaluar el uso de herramientas con BFCL, ToolBench y τ-bench, y calcular pass@k y pass^k a mano",
+    "Reconocer los modos de falla típicos en una llamada, en una cadena y en una conversación"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla el **módulo 4 de CS 329Z: Engineering AI Agents**, el curso de posgrado de **Stanford University** que dictan Diyi Yang, Michael Ryan y John Yang. Es la clase del lunes 5 de octubre, *Tool Use & Function Calling* (uso de herramientas y llamadas a funciones). El tema del módulo es uno:\n\n1. Cómo el modelo llama funciones externas\n\nLa página oficial del curso lo desglosa en estos subtemas, que desarrollamos en el mismo orden:\n\n- Por qué los LLM necesitan herramientas y cómo aprenden a usarlas.\n- Toolformer.\n- Escalar a miles de APIs con Gorilla y ToolLLM.\n- Interfaces estándar: de REST a function calling y a MCP.\n- Evaluar el uso de herramientas con BFCL, ToolBench y τ-bench.\n- Modos de falla comunes.\n\nLas lecturas obligatorias de la clase son tres: el paper de **Toolformer** (Schick y otros, NeurIPS 2023), el de **Gorilla** (Patil y otros) y la **especificación de MCP, revisión 2025-06-18**. Ese día se publicó la Tarea 1, *Construir un harness agéntico*.\n\nVenís de [RAG](#/leccion/C-1003), donde el modelo recibía texto recuperado antes de contestar. Acá damos el paso siguiente: el modelo ya no solo lee, sino que **pide acciones** (calcular, consultar una base, mandar un mail) y tu programa las ejecuta. En la clase que sigue, [Frameworks y orquestación](#/leccion/C-1005), vas a ver cómo DSPy y LangGraph empaquetan este mismo bucle."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Por qué un modelo necesita herramientas",
+      "md": "Un modelo de lenguaje es muy bueno para producir texto plausible, pero tiene tres agujeros que ningún entrenamiento tapa del todo. Las diapositivas de la clase los ordenan así:\n\n- **No puede calcular con garantía.** Multiplicar números grandes, encadenar muchos pasos lógicos o hacer operaciones exactas y verificables. Dziri y otros (2023) mostraron que la exactitud sin ejemplos cae a medida que crece el problema: más dígitos en una multiplicación, rompecabezas más grandes, secuencias más largas en programación dinámica.\n- **Nunca vio el dato.** Hechos de la cola larga, lo que pasó después de su fecha de corte y tus datos privados: el stock de tu depósito, el saldo de un cliente o el padrón de tu empresa.\n- **No llega.** Interfaces que no son lenguaje (APIs, bases de datos), el mundo físico y el estado en vivo: la hora, una cotización, un sensor.\n\nLa definición que usa la clase viene de Wang y otros (2024): una herramienta es **una interfaz de función hacia un programa que corre fuera del modelo**. El modelo genera la llamada y sus argumentos; otro programa la ejecuta. El ejemplo de las diapositivas es el más simple posible. Ante \"¿Cuánto es 17.423 × 892?\", el modelo no intenta multiplicar: emite `calculate(17423 × 892)`, la calculadora devuelve 15.541.316 y el modelo sigue escribiendo con ese número.\n\nUn caso de acá: un asistente de un mayorista de Rosario recibe \"¿Me alcanzan las cajas de yerba para los pedidos de hoy?\". El modelo no sabe cuántas cajas hay (dato privado y en vivo): necesita una herramienta `stock`.\n\nOjo con lo que dice la documentación de Anthropic: el modelo **nunca ejecuta nada por sí mismo**. Emite un pedido estructurado, tu código (o los servidores del proveedor, en las herramientas de servidor) ejecuta la operación y el resultado vuelve a la conversación. Esa frontera es la que te da control: validás, registrás y decidís qué se ejecuta."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "El bucle de uso de herramientas",
+      "mermaid": "flowchart TD\n  U[\"Pedido del usuario + catálogo de herramientas\"] --> M[\"El modelo genera una respuesta\"]\n  M --> D{\"¿Pidió una herramienta?\"}\n  D -- no --> F[\"Respuesta final al usuario\"]\n  D -- sí --> V[\"El harness valida nombre y argumentos contra el esquema\"]\n  V --> E[\"Ejecuta la función real: API, base, cálculo\"]\n  E --> R[\"Devuelve el resultado o el error al modelo\"]\n  R --> M",
+      "pie": "Basado en el bucle de la documentación de Anthropic: mientras el motivo de corte sea tool_use, se ejecutan las herramientas y se reenvía la conversación con los resultados."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Cómo aprenden los modelos a usarlas: Toolformer",
+      "md": "Antes de que existieran las APIs de function calling, la pregunta de investigación era: ¿cómo hacés que un modelo **aprenda solo** cuándo conviene llamar una herramienta? **Toolformer** (Schick y otros, Meta AI, 2023) es la respuesta clásica. El objetivo, según la clase: que el modelo decida qué API llamar, cuándo, con qué argumentos y cómo usar el resultado.\n\nUsaron GPT-J, de 6.000 millones de parámetros, y herramientas simples: un sistema de preguntas y respuestas, una calculadora, buscadores, un traductor y un calendario. La idea es armar un conjunto de datos con llamadas insertadas y después hacer ajuste fino con él. Tiene tres pasos:\n\n1. **Muestrear.** Con unos pocos ejemplos en el prompt, el modelo propone llamadas candidatas en las posiciones donde la probabilidad de empezar una llamada supera un umbral τs. El ejemplo de la clase: *Pittsburgh is known as [QA(\"What other name is Pittsburgh known by?\")] the Steel City.*\n2. **Ejecutar.** Se corren las llamadas de verdad. La de arriba devuelve \"the Steel City\".\n3. **Filtrar.** Acá está la inteligencia del método. Se mide la pérdida (la sorpresa del modelo, en entropía cruzada) sobre las palabras que **siguen** a la llamada, en tres versiones del texto: sin llamada, con la llamada pero sin el resultado, y con la llamada y su resultado. La llamada se queda solo si la versión con resultado baja la pérdida más que un umbral τf respecto de la mejor de las otras dos. En fórmula, con L⁺ la pérdida con resultado y L⁻ el mínimo entre las otras dos: se conserva si L⁻ − L⁺ ≥ τf.\n\nPensalo con números ilustrativos. Sin llamada, la pérdida sobre \"the Steel City\" es 2,9; con la llamada pero sin respuesta, 2,8; con la respuesta, 0,6. Entonces L⁻ = mín(2,9; 2,8) = 2,8 y L⁻ − L⁺ = 2,2. Si τf = 1, la llamada **ayuda** y entra al conjunto de entrenamiento. En cambio, una llamada a la calculadora en medio de una frase sobre fútbol no baja la pérdida y se descarta. Nadie anotó a mano dónde iba cada llamada: es **autosupervisado**.\n\nSegún el paper, Toolformer mejora bastante sin ejemplos (*zero-shot*), a menudo a la altura de modelos mucho más grandes. La clase suma **ToolkenGPT** (Hao y otros, 2024): cada herramienta es un token especial con su propio vector aprendido; cuando el modelo lo predice, se pausa, completa la llamada y la ejecuta. Llegó a 234 herramientas."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Escalar a miles de APIs: Gorilla y ToolLLM",
+      "md": "Con cinco herramientas, meterlas en el prompt alcanza. Con miles, no: el catálogo no entra y el modelo se confunde. Dos trabajos atacan ese problema.\n\n**ToolLLM / ToolBench** (Qin y otros, 2023) toma APIs reales de RapidAPI, un mercado de APIs: las diapositivas hablan de más de 16.000. Con ellas arma instrucciones que requieren usarlas, genera trazas de solución con ChatGPT en estilo ReAct (pensar, actuar, observar) y hace ajuste fino de LLaMA, que pasa a llamarse ToolLLaMA. Le suma un **recuperador neuronal** que, para cada instrucción, recomienda qué APIs mirar. Es RAG, pero sobre documentación de herramientas en vez de documentos.\n\n**Gorilla** (Patil y otros, UC Berkeley) se enfoca en que el modelo escriba **la llamada exacta** a una API de aprendizaje automático. Su conjunto de datos, APIBench, sale de HuggingFace Model Hub, PyTorch Hub y TensorFlow Hub: 1.645 llamadas descritas en JSON (dominio, framework, nombre, argumentos), con instrucciones sintéticas generadas por GPT-4. El resumen del paper es duro con los modelos generales: incluso GPT-4 produce argumentos equivocados e **inventa usos de APIs**. Gorilla, un LLaMA ajustado, lo supera en esta tarea.\n\nDos ideas de Gorilla te sirven aunque nunca entrenes un modelo:\n\n- **Entrenamiento consciente del recuperador** (*retriever-aware training*): se entrena con documentación recuperada correcta **e incorrecta**, para que el modelo aprenda a usarla cuando sirve y a ignorarla cuando no. Así tolera un recuperador malo y se adapta cuando la documentación cambia.\n- **Medir alucinación con el árbol sintáctico.** La llamada generada se convierte en un árbol de sintaxis abstracta (AST) y se compara con las llamadas válidas. Si el nombre de la función no existe en el catálogo, es una **herramienta alucinada**; si existe pero los argumentos no coinciden, es un error de argumentos. Esa distinción es la que después usa BFCL."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Cuatro maneras de enseñarle herramientas a un modelo",
+      "columnas": [
+        "",
+        "Toolformer",
+        "ToolkenGPT",
+        "ToolLLM",
+        "Gorilla"
+      ],
+      "filas": [
+        [
+          "Formato de la llamada",
+          "Texto dentro de la frase",
+          "Un token nuevo por herramienta",
+          "Traza estilo ReAct",
+          "Código de llamada a la API"
+        ],
+        [
+          "Modelo base",
+          "GPT-J 6B",
+          "LLaMA 7B (solo vectores nuevos)",
+          "LLaMA 7B",
+          "LLaMA 7B"
+        ],
+        [
+          "De dónde salen las etiquetas",
+          "Autosupervisado (filtro por pérdida)",
+          "Llamadas reales o sintéticas",
+          "Trazas generadas con ChatGPT",
+          "Instrucciones generadas con GPT-4"
+        ],
+        [
+          "Escala",
+          "5 herramientas",
+          "234 herramientas",
+          "16.000 APIs",
+          "1.600 APIs"
+        ],
+        [
+          "Qué pasa con una API nueva",
+          "Reentrenar",
+          "Aprender un vector nuevo",
+          "Recuperar su documentación",
+          "Recuperar su documentación"
+        ]
+      ],
+      "pie": "Las cuatro primeras filas resumen la tabla de las diapositivas de la clase 4 de CS 329Z. La última fila es nuestra lectura de cada método."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Interfaces estándar: de REST a function calling y a MCP",
+      "md": "Todos los métodos anteriores tienen un costo: cada API nueva exige reentrenar o, como mínimo, ajustar algo. La industria tomó otro camino: **describir la herramienta en tiempo de ejecución con un esquema** y dejar que un modelo ya entrenado para seguir esquemas la use. La clase lo cuenta como una progresión en tres escalones.\n\n**1. REST, pensado para personas.** Endpoints, documentación y una autenticación distinta por servicio. Si se lo das a un modelo, tiene que leer la documentación y escribir a mano el pedido, por ejemplo `GET /v1/weather?city=SF`. El límite: el modelo tiene que saber la URL, el nombre de cada parámetro y la forma de la respuesta.\n\n**2. Function calling, pensado para el modelo.** Cada herramienta se declara con un nombre, una descripción y un **esquema JSON** de entrada. El modelo no escribe HTTP: emite un nombre y un objeto de argumentos, y el **harness** (el programa que rodea al modelo) valida y despacha. Es lo que ofrecen hoy las APIs de Anthropic, OpenAI y Google, cada una con su formato. El límite: una herramienta escrita para la API de un proveedor hay que reescribirla para la del siguiente.\n\n**3. MCP, pensado para el ecosistema.** El *Model Context Protocol* define un solo protocolo para cualquier cliente. Un servidor expone herramientas, recursos y prompts; el cliente los descubre en tiempo de ejecución con `tools/list` (que devuelve nombre, descripción y `inputSchema` de cada herramienta) y los ejecuta con `tools/call`. En el ejemplo de la clase, la API REST del sistema de cursos de la universidad se expone como herramientas MCP (`list_assignments`, `get_submissions`, `post_grade`), con un token para el agente y otro, separado, para el servidor. Si querés el detalle de MCP, lo tenés en [MCP con Microsoft Azure](#/leccion/C-0913).\n\nLa especificación 2025-06-18, que es lectura obligatoria, se apoya en mensajes JSON-RPC 2.0 entre *hosts*, *clientes* y *servidores*, y dedica una sección entera a seguridad. Dos ideas clave: las herramientas **representan ejecución de código arbitrario** y deben tratarse con cuidado, y las descripciones del comportamiento de una herramienta deben considerarse **no confiables** salvo que vengan de un servidor confiable. Además, el host debe obtener el consentimiento explícito del usuario antes de invocar cualquier herramienta."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "El contrato en JSON: definición, pedido del modelo y resultado",
+      "lenguaje": "json",
+      "codigo": "// 1) Lo que mandás en \"tools\": nombre, descripción y esquema de entrada\n{\n  \"name\": \"get_weather\",\n  \"description\": \"Get the current weather in a given location\",\n  \"input_schema\": {\n    \"type\": \"object\",\n    \"properties\": {\n      \"location\": {\"type\": \"string\", \"description\": \"The city and state, e.g. San Francisco, CA\"},\n      \"unit\": {\"type\": \"string\", \"enum\": [\"celsius\", \"fahrenheit\"],\n               \"description\": \"The unit of temperature, either 'celsius' or 'fahrenheit'\"}\n    },\n    \"required\": [\"location\"]\n  }\n}\n\n// 2) Lo que devuelve el modelo (stop_reason: \"tool_use\")\n{\n  \"role\": \"assistant\",\n  \"content\": [\n    {\"type\": \"text\", \"text\": \"I'll help you check the current weather and time in San Francisco.\"},\n    {\"type\": \"tool_use\", \"id\": \"toolu_01A09q90qw90lq917835lq9\",\n     \"name\": \"get_weather\", \"input\": {\"location\": \"San Francisco, CA\"}}\n  ]\n}\n\n// 3) Lo que le contestás vos, en un mensaje de usuario\n{\n  \"role\": \"user\",\n  \"content\": [\n    {\"type\": \"tool_result\", \"tool_use_id\": \"toolu_01A09q90qw90lq917835lq9\", \"content\": \"15 degrees\"}\n  ]\n}",
+      "pie": "Ejemplos de las páginas Define tools y Handle tool calls de la documentación de Claude. Los comentarios // no son JSON válido: están para leerlo. El id del tool_result tiene que coincidir con el del tool_use, y los bloques tool_result van primero en el mensaje, antes de cualquier texto."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "El harness por dentro: qué hace tu código en cada vuelta",
+      "md": "Con el contrato a la vista, el bucle queda claro. La documentación de Anthropic lo describe en cinco pasos: mandás el pedido con el arreglo `tools`; el modelo responde con `stop_reason: \"tool_use\"` y uno o más bloques `tool_use`; ejecutás cada herramienta y armás bloques `tool_result`; mandás un pedido nuevo con todo lo anterior más esos resultados; y repetís mientras el motivo de corte siga siendo `tool_use`. Cuando es `end_turn`, el modelo terminó.\n\nDetalles que separan un harness de juguete de uno serio:\n\n- **La descripción es la palanca principal.** La documentación lo dice sin vueltas: describir la herramienta en detalle es, por lejos, el factor que más pesa en su rendimiento. Pide al menos 3 o 4 oraciones: qué hace, cuándo usarla y cuándo no, qué significa cada parámetro y qué no devuelve.\n- **`tool_choice`** controla la libertad del modelo: `auto` (decide él; es el valor por defecto si hay herramientas), `any` (tiene que usar alguna), `tool` (tiene que usar una en particular) y `none` (no puede usar ninguna).\n- **Varias llamadas a la vez.** El modelo puede pedir varias herramientas en una misma respuesta. Tenés que devolver un `tool_result` por cada `tool_use`, todos en el mismo mensaje.\n- **Errores como datos.** Si algo falla, devolvé `is_error: true` con un mensaje que enseñe (\"Rate limit exceeded. Retry after 60 seconds.\" sirve; \"failed\" no). El modelo puede reintentar o explicarle al usuario, así que **poné un tope de reintentos** en tu bucle.\n- **Validá antes de ejecutar.** El modelo puede inventar campos o mandar tipos equivocados. Validar contra el esquema te protege; el modo estricto (`strict: true` en la definición) hace que el modelo respete el esquema de entrada desde la generación."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Bucle de herramientas con la API de Claude",
+      "lenguaje": "python",
+      "codigo": "# pip install anthropic   |   export ANTHROPIC_API_KEY=...   |   export CLAUDE_MODEL=<modelo que uses>\nimport json, os\nimport anthropic\n\nclient = anthropic.Anthropic()          # toma la clave de ANTHROPIC_API_KEY\nMODELO = os.environ[\"CLAUDE_MODEL\"]\n\ntools = [{\n    \"name\": \"cotizacion\",\n    \"description\": (\"Devuelve cuántos pesos argentinos vale una unidad de la moneda pedida, \"\n                    \"según la tabla interna del comercio. Usala cuando el cliente pregunte \"\n                    \"un precio en otra moneda. No da cotizaciones históricas ni pronósticos. \"\n                    \"Si la moneda no está en la lista, no la llames.\"),\n    \"input_schema\": {\"type\": \"object\",\n                     \"properties\": {\"moneda\": {\"type\": \"string\", \"enum\": [\"USD\", \"EUR\"],\n                                               \"description\": \"Código ISO de la moneda\"}},\n                     \"required\": [\"moneda\"]},\n}]\n\nTABLA = {\"USD\": 1180.0, \"EUR\": 1290.0}   # valores ilustrativos\n\ndef ejecutar(nombre, args):\n    \"\"\"Devuelve (contenido, es_error). Nunca levanta excepciones hacia el bucle.\"\"\"\n    if nombre != \"cotizacion\" or args.get(\"moneda\") not in TABLA:\n        return f\"Error: llamada inválida {nombre}({args})\", True\n    return json.dumps({\"ars_por_unidad\": TABLA[args[\"moneda\"]]}), False\n\nmensajes = [{\"role\": \"user\", \"content\": \"¿Cuántos pesos son 250 dólares?\"}]\nfor vuelta in range(8):                      # tope de vueltas: nunca un bucle sin límite\n    resp = client.messages.create(model=MODELO, max_tokens=1024,\n                                  tools=tools, messages=mensajes)\n    if resp.stop_reason != \"tool_use\":\n        print(\"\".join(b.text for b in resp.content if b.type == \"text\"))\n        break\n    mensajes.append({\"role\": \"assistant\", \"content\": resp.content})\n    resultados = []\n    for bloque in resp.content:\n        if bloque.type == \"tool_use\":\n            contenido, error = ejecutar(bloque.name, bloque.input)\n            resultados.append({\"type\": \"tool_result\", \"tool_use_id\": bloque.id,\n                               \"content\": contenido, \"is_error\": error})\n    mensajes.append({\"role\": \"user\", \"content\": resultados})   # un resultado por cada tool_use",
+      "pie": "Sigue el bucle de la documentación de Claude (stop_reason, tool_use, tool_result, is_error). Hay que instalar el paquete anthropic y tener una clave; no se ejecutó acá. La tabla de cotizaciones es inventada: en producción vendría de tu sistema."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: validar, despachar y evaluar llamadas",
+      "lenguaje": "python",
+      "codigo": "import json\n\n# --- Herramientas del \"harness\": nombre, descripción, esquema JSON y función ---\nCOTIZ = {\"USD\": 1180.0, \"EUR\": 1290.0}          # pesos por unidad, valores ilustrativos\nSTOCK = {\"YERBA-1KG\": 42, \"ACEITE-900\": 0}\n\nTOOLS = {\n    \"cotizacion\": {\n        \"description\": \"Devuelve cuántos pesos argentinos vale una unidad de la moneda pedida.\",\n        \"input_schema\": {\"type\": \"object\",\n                         \"properties\": {\"moneda\": {\"type\": \"string\", \"enum\": [\"USD\", \"EUR\"]}},\n                         \"required\": [\"moneda\"]},\n        \"fn\": lambda moneda: {\"ars_por_unidad\": COTIZ[moneda]},\n    },\n    \"stock\": {\n        \"description\": \"Devuelve las unidades en depósito de un código de producto.\",\n        \"input_schema\": {\"type\": \"object\",\n                         \"properties\": {\"codigo\": {\"type\": \"string\"}},\n                         \"required\": [\"codigo\"]},\n        \"fn\": lambda codigo: {\"unidades\": STOCK[codigo]},\n    },\n}\n\nTIPOS = {\"string\": str, \"integer\": int, \"number\": (int, float), \"boolean\": bool}\n\ndef validar(args, esquema):\n    \"\"\"Validador mínimo de JSON Schema: requeridos, campos de más, tipos y enum.\"\"\"\n    errores = []\n    props = esquema[\"properties\"]\n    for r in esquema.get(\"required\", []):\n        if r not in args:\n            errores.append(f\"falta el campo requerido '{r}'\")\n    for k, v in args.items():\n        if k not in props:\n            errores.append(f\"campo inventado '{k}'\")\n            continue\n        if not isinstance(v, TIPOS[props[k][\"type\"]]):\n            errores.append(f\"'{k}' debería ser {props[k]['type']}\")\n        elif \"enum\" in props[k] and v not in props[k][\"enum\"]:\n            errores.append(f\"'{k}' debe ser uno de {props[k]['enum']}\")\n    return errores\n\ndef ejecutar(llamada):\n    \"\"\"Lo que hace el harness con cada bloque tool_use: validar, despachar, empaquetar.\"\"\"\n    nombre, args = llamada[\"name\"], llamada[\"input\"]\n    if nombre not in TOOLS:\n        return {\"tool_use_id\": llamada[\"id\"], \"content\": f\"Error: no existe la herramienta '{nombre}'\", \"is_error\": True}\n    errores = validar(args, TOOLS[nombre][\"input_schema\"])\n    if errores:\n        return {\"tool_use_id\": llamada[\"id\"], \"content\": \"Error: \" + \"; \".join(errores), \"is_error\": True}\n    try:\n        salida = TOOLS[nombre][\"fn\"](**args)\n    except KeyError as e:\n        return {\"tool_use_id\": llamada[\"id\"], \"content\": f\"Error: no encontré {e}\", \"is_error\": True}\n    return {\"tool_use_id\": llamada[\"id\"], \"content\": json.dumps(salida), \"is_error\": False}\n\n# Llamadas que podría emitir un modelo (escritas a mano para el juguete)\nllamadas = [\n    {\"id\": \"t1\", \"name\": \"cotizacion\", \"input\": {\"moneda\": \"USD\"}},               # bien\n    {\"id\": \"t2\", \"name\": \"cotizacion\", \"input\": {\"moneda\": \"dolar\"}},             # valor fuera del enum\n    {\"id\": \"t3\", \"name\": \"stock\", \"input\": {\"codigo\": \"YERBA-1KG\", \"deposito\": 3}},  # campo inventado\n    {\"id\": \"t4\", \"name\": \"precio_historico\", \"input\": {\"fecha\": \"2025-01-01\"}},   # herramienta alucinada\n    {\"id\": \"t5\", \"name\": \"stock\", \"input\": {\"codigo\": \"MATE-XL\"}},                 # código inexistente\n]\nfor ll in llamadas:\n    r = ejecutar(ll)\n    print(ll[\"id\"], \"is_error=\" + str(r[\"is_error\"]), r[\"content\"])",
+      "salida": "t1 is_error=False {\"ars_por_unidad\": 1180.0}\nt2 is_error=True Error: 'moneda' debe ser uno de ['USD', 'EUR']\nt3 is_error=True Error: campo inventado 'deposito'\nt4 is_error=True Error: no existe la herramienta 'precio_historico'\nt5 is_error=True Error: no encontré 'MATE-XL'",
+      "pie": "Solo biblioteca estándar. Las llamadas las escribimos a mano para imitar errores típicos de un modelo; el validador cubre una parte chica de JSON Schema (requeridos, campos de más, tipos y enum). Cada error vuelve como dato con is_error, sin cortar el programa."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Evaluar el uso de herramientas: BFCL, ToolBench y τ-bench",
+      "md": "Que un agente \"ande\" en tres pruebas a mano no dice nada. La clase presenta tres maneras de medir, cada una a un nivel distinto: una llamada, una cadena de llamadas y una conversación con un usuario.\n\n**BFCL (Berkeley Function-Calling Leaderboard).** Lo arma el mismo grupo de Gorilla. En su versión de agosto de 2024 tenía unos 2.000 casos de pregunta, funciones y respuesta, la mayoría en Python, más Java, JavaScript, APIs REST y SQL. Las categorías son: **simple** (una función, una llamada), **múltiple** (elegir la correcta entre 2 y 4 funciones), **paralela** (varias llamadas para una sola pregunta), **paralela múltiple** y **detección de relevancia**: ninguna función sirve y lo correcto es **no llamar nada**. Evalúa de dos formas. Por **AST**: convierte la llamada en árbol y la compara con las respuestas posibles, exigiendo el nombre correcto, todos los parámetros requeridos, ningún parámetro inventado y tipos estrictos. Y por **ejecución**: corre la llamada y mira el resultado.\n\n**ToolBench** es el banco de ToolLLM que ya viste: instrucciones sobre miles de APIs reales, donde importa encadenar varias llamadas para resolver algo.\n\n**τ-bench** (Yao y otros, 2024) es el más parecido a la vida real. Simula a un cliente que conversa con el agente, le da al agente herramientas de un dominio (por ejemplo, una tienda minorista) y un reglamento que tiene que respetar. Al final no juzga el texto: compara **el estado de la base de datos** con el estado esperado.\n\nSu aporte más citado es la métrica **pass^k**: la probabilidad de que **k intentos de la misma tarea salgan todos bien**. Contrasta con pass@k, la probabilidad de que **al menos uno** salga bien, que se usa en generación de código. Si corrés cada tarea n veces y salió bien c veces, se estima así:\n\n$$\\text{pass}^k = \\frac{\\binom{c}{k}}{\\binom{n}{k}} \\qquad \\text{pass@}k = 1 - \\frac{\\binom{n-c}{k}}{\\binom{n}{k}}$$\n\nEn palabras: pass^k es la chance de que, al elegir k corridas al azar entre las n, todas caigan entre las c exitosas. Para un agente que atiende clientes, pass^k es lo que importa: el cliente número 1.000 no tiene un segundo intento."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: pass@k contra pass^k",
+      "md": "Corriste 8 veces la misma tarea de τ-bench (\"cambiá la dirección de envío del pedido 1042\") y salió bien 6 veces. Calculemos las dos métricas sin computadora, usando $\\binom{n}{k} = \\frac{n!}{k!(n-k)!}$.",
+      "pasos": [
+        "Tasa simple: 6 / 8 = 0,75. Para k = 1 las dos métricas valen eso: pass@1 = pass^1 = 0,75.",
+        "pass^2: elegir 2 corridas entre las 6 buenas se puede de C(6,2) = 15 maneras; entre las 8 totales, de C(8,2) = 28. pass^2 = 15 / 28 ≈ 0,536.",
+        "pass@2: falla solo si las 2 elegidas son de las 2 malas. C(2,2) = 1 manera sobre 28. pass@2 = 1 − 1/28 ≈ 0,964.",
+        "pass^4: C(6,4) = 15 y C(8,4) = 70. pass^4 = 15 / 70 ≈ 0,214. Con k = 3, pass@3 ya vale 1, porque no hay tres corridas malas para elegir.",
+        "pass^8: necesitás 8 éxitos y solo hay 6. C(6,8) = 0, así que pass^8 = 0.",
+        "Lectura: el mismo agente parece casi perfecto con pass@k (96 % con 2 intentos) y poco confiable con pass^k (21 % de que 4 clientes seguidos queden bien atendidos). Las dos cuentas salen del mismo 6 de 8."
+      ]
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "pass^k y pass@k con math.comb",
+      "lenguaje": "python",
+      "codigo": "from math import comb\n\ndef pass_hat_k(n, c, k):\n    \"\"\"τ-bench: probabilidad de que k intentos tomados de los n salgan TODOS bien.\"\"\"\n    return comb(c, k) / comb(n, k)\n\ndef pass_at_k(n, c, k):\n    \"\"\"Probabilidad de que AL MENOS uno de k intentos salga bien.\"\"\"\n    return 1 - comb(n - c, k) / comb(n, k)\n\nn, c = 8, 6          # 8 corridas de la misma tarea, 6 salieron bien\nfor k in range(1, n + 1):\n    print(f\"k={k}  pass@k={pass_at_k(n, c, k):.3f}  pass^k={pass_hat_k(n, c, k):.3f}\")\n\n# Un banco de tareas: cada tarea con sus éxitos sobre 8 corridas\nexitos = [8, 8, 7, 6, 6, 5, 4, 2, 0, 8]\nfor k in (1, 4, 8):\n    media = sum(pass_hat_k(8, c, k) for c in exitos) / len(exitos)\n    print(f\"Banco de 10 tareas: pass^{k} = {media:.3f}\")",
+      "salida": "k=1  pass@k=0.750  pass^k=0.750\nk=2  pass@k=0.964  pass^k=0.536\nk=3  pass@k=1.000  pass^k=0.357\nk=4  pass@k=1.000  pass^k=0.214\nk=5  pass@k=1.000  pass^k=0.107\nk=6  pass@k=1.000  pass^k=0.036\nk=7  pass@k=1.000  pass^k=0.000\nk=8  pass@k=1.000  pass^k=0.000\nBanco de 10 tareas: pass^1 = 0.675\nBanco de 10 tareas: pass^4 = 0.401\nBanco de 10 tareas: pass^8 = 0.300",
+      "pie": "Solo biblioteca estándar. Las cifras del banco de 10 tareas son inventadas para la cuenta. La fórmula de pass^k es la de τ-bench; la de pass@k es el estimador usual de generación de código."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "La misma tasa de éxito (6 de 8) vista con pass@k y con pass^k",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6",
+            "7",
+            "8"
+          ],
+          "datasets": [
+            {
+              "label": "pass@k: al menos uno sale bien",
+              "data": [
+                0.75,
+                0.964,
+                1.0,
+                1.0,
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ]
+            },
+            {
+              "label": "pass^k: todos salen bien",
+              "data": [
+                0.75,
+                0.536,
+                0.357,
+                0.214,
+                0.107,
+                0.036,
+                0.0,
+                0.0
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "k (intentos)"
+              }
+            },
+            "y": {
+              "min": 0,
+              "max": 1,
+              "title": {
+                "display": true,
+                "text": "Probabilidad"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Valores calculados con las fórmulas de la lección para n = 8 corridas y c = 6 éxitos (son los que imprime el código de arriba). No son mediciones de un modelo concreto."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Modos de falla comunes",
+      "md": "La clase cierra con una lista de fallas ordenada por nivel. Conviene tenerla como lista de chequeo cuando leas trazas de tu agente.\n\n**En una sola llamada:**\n\n- Herramienta equivocada, o una herramienta usada sin necesidad (preguntaste \"¿cuánto es 2 + 2?\" y consultó la cotización).\n- Campos inventados, tipos o **unidades** equivocados: pasar \"dólar\" donde el esquema pide \"USD\", o metros donde la API espera centímetros.\n- Llamar a una API que no existe: la **herramienta alucinada**.\n\n**En una cadena de pasos:**\n\n- Saltearse un requisito o hacer las cosas en otro orden: emitir la factura antes de confirmar el stock.\n- Repetir la misma llamada que falla en vez de cambiar de estrategia.\n\n**En la conversación:**\n\n- Actuar contra la política del negocio (aceptar una devolución fuera de plazo).\n- Suponer en lugar de preguntar (\"le cambio la dirección a la de siempre\").\n- No determinismo: pasa una vez y falla al reintentar. Eso es justo lo que mide pass^k.\n\n**Costos y límites que se suelen olvidar.** Las definiciones de herramientas viajan **en cada pedido** al modelo y se pagan como tokens de entrada; con decenas de herramientas, el catálogo pesa más que la pregunta. Los ejemplos de entrada que podés agregar a una definición (`input_examples`) suman, según la documentación de Claude, unos 100 tokens cada uno si son planos y unos 200 si tienen objetos anidados. Cada vuelta del bucle es otra llamada al modelo: más latencia. Y por seguridad: el resultado de una herramienta es texto que entra al contexto, así que una página web o un mail pueden traer instrucciones escondidas (inyección de prompt). Tratá todo resultado como **dato, nunca como orden**, y pedí confirmación humana antes de acciones que no se pueden deshacer."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Caso real: lo que encontró τ-bench con modelos de punta",
+      "md": "Cuando Yao, Shinn, Razavi y Narasimhan publicaron τ-bench (arXiv, 17 de junio de 2024), probaron agentes con function calling de última generación en dominios de atención al cliente. El resumen del paper informa dos resultados que vale la pena recordar:\n\n- Incluso los mejores agentes de ese momento, como **gpt-4o**, resolvían **menos de la mitad** de las tareas.\n- En el dominio de comercio minorista, **pass^8 quedaba por debajo del 25 %**: si le dabas la misma tarea 8 veces, en menos de una de cada cuatro tareas acertaba las 8.\n\nLa lección práctica para quien construye: medí **consistencia**, no solo acierto promedio. En el banco de 10 tareas del código de arriba, la tasa simple es 67,5 %, pero pass^8 es 30 %: solo las 3 tareas que salieron bien siempre sobreviven.\n\nEl paper de Gorilla cuenta un hallazgo complementario: incluso GPT-4 inventaba usos de APIs y argumentos incorrectos, y un modelo mucho más chico, entrenado con documentación recuperada, lo superó en esa tarea. Las dos historias apuntan a lo mismo: **el modelo más grande no reemplaza a un buen harness**, con esquemas claros, validación, recuperación de documentación y evaluación repetida."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Armá y medí tus propias herramientas",
+      "md": "Vas a construir el núcleo de la Tarea 1 en chico: dos herramientas para un comercio, un harness que las valide y un banco de pruebas estilo BFCL con detección de relevancia. Todo corre sin claves, con un \"modelo\" simulado.",
+      "pasos": [
+        "Definí dos herramientas con nombre, descripción de al menos 3 oraciones y esquema JSON: `stock(codigo: string)` y `precio(codigo: string, moneda: enum ARS/USD)`.",
+        "Escribí `ejecutar(llamada)` que valide requeridos, campos de más, tipos y enum, y que devuelva siempre un diccionario con `tool_use_id`, `content` e `is_error`, sin levantar excepciones.",
+        "Armá un banco de 8 casos: 2 simples, 2 donde hay que elegir entre las dos herramientas, 2 con argumentos mal formados y 2 de relevancia (preguntas que no necesitan herramientas, como \"¿qué día es feriado el 9 de julio?\").",
+        "Escribí un \"modelo\" simulado que, para cada pregunta, devuelva una llamada o `None`, y que se equivoque a propósito en 2 casos.",
+        "Calculá la exactitud por categoría y en total.",
+        "Corré el modelo simulado 6 veces con una falla aleatoria (por ejemplo, `random.random() < 0.2` cambia la moneda) y calculá pass^1, pass^3 y pass^6 por tarea con la fórmula de la lección."
+      ],
+      "listo": "Está bien si: ninguna llamada inválida llega a ejecutar la función real; todo error vuelve como `is_error: true` con un mensaje que explique qué corregir; el banco reporta exactitud por categoría y los 2 casos de relevancia cuentan como acierto solo cuando la llamada es `None`; y tus valores de pass^k bajan (o se mantienen) a medida que crece k, nunca suben.",
+      "solucion": "Una solución posible (completá el banco hasta 8 casos):\n\n```python\nimport random\nfrom math import comb\n\nBANCO = [  # (categoría, pregunta, llamada esperada)\n  (\"simple\", \"¿Hay yerba?\", {\"name\": \"stock\", \"input\": {\"codigo\": \"YERBA\"}}),\n  (\"simple\", \"¿Cuánto sale el aceite en pesos?\", {\"name\": \"precio\", \"input\": {\"codigo\": \"ACEITE\", \"moneda\": \"ARS\"}}),\n  (\"relevancia\", \"¿Qué día es feriado el 9 de julio?\", None),\n]\n\ndef ok(llamada, esperada):\n    return llamada is None if esperada is None else llamada == esperada\n\ndef modelo(esperada, ruido):\n    if esperada and esperada[\"name\"] == \"precio\" and random.random() < ruido:\n        return {\"name\": \"precio\", \"input\": {**esperada[\"input\"], \"moneda\": \"USD\"}}\n    return esperada\n\nfor cat, pregunta, esp in BANCO:\n    c = sum(ok(modelo(esp, 0.2), esp) for _ in range(6))\n    print(cat, pregunta, [round(comb(c, k) / comb(6, k), 2) for k in (1, 3, 6)])\n```\n\nLa pregunta de relevancia da siempre 1,0 (el simulado nunca llama); las de `precio` bajan con k. Si alguna cifra **sube** con k, revisá el orden de los argumentos de `comb`."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Una herramienta es **una función que corre fuera del modelo**: el modelo solo propone el nombre y los argumentos, y tu harness valida, ejecuta y devuelve el resultado (o el error) como dato. La investigación pasó de enseñarle cada API al modelo (Toolformer, ToolkenGPT, Gorilla) a **describir herramientas con esquemas en tiempo de ejecución** (function calling y MCP). Lo que decide si un agente sirve no es que acierte una vez, sino que acierte **siempre**: por eso se mide con BFCL a nivel de llamada y con **pass^k** a nivel de conversación."
+    }
+  ],
+  "resumen": [
+    "Un modelo necesita herramientas para lo que **no puede calcular, nunca vio o no puede alcanzar**; la herramienta es una función que corre fuera del modelo.",
+    "**Toolformer** aprende solo dónde insertar llamadas, quedándose con las que bajan la pérdida sobre el texto que sigue; ToolkenGPT, ToolLLM y **Gorilla** escalan a cientos o miles de APIs.",
+    "La industria pasó de REST a **function calling** (esquema JSON por herramienta) y a **MCP** (un protocolo para cualquier cliente, con tools/list y tools/call).",
+    "El harness valida, ejecuta y devuelve `tool_result` con `is_error`; la **descripción** de cada herramienta es la palanca más importante.",
+    "**BFCL** mide llamadas por AST y por ejecución, incluida la **detección de relevancia**; **τ-bench** mide conversaciones con **pass^k**, la chance de acertar k veces seguidas.",
+    "Las fallas aparecen en la llamada (herramienta alucinada, tipos), en la cadena (orden, reintentos ciegos) y en la conversación (política, suponer, no determinismo)."
+  ],
+  "glosario": [
+    {
+      "es": "Llamada a funciones",
+      "en": "function calling",
+      "def": "Mecanismo por el que el modelo emite un nombre de función y argumentos según un esquema, y el programa que lo rodea la ejecuta."
+    },
+    {
+      "es": "Toolformer",
+      "en": "Toolformer",
+      "def": "Modelo de Meta AI (2023) que aprende de forma autosupervisada dónde insertar llamadas a APIs, conservando solo las que bajan la pérdida."
+    },
+    {
+      "es": "Gorilla",
+      "en": "Gorilla",
+      "def": "Modelo de UC Berkeley ajustado para escribir llamadas exactas a APIs de aprendizaje automático, entrenado junto con un recuperador de documentación."
+    },
+    {
+      "es": "BFCL",
+      "en": "Berkeley Function-Calling Leaderboard",
+      "def": "Tabla de evaluación de llamadas a funciones que compara cada llamada por árbol sintáctico y por ejecución, en varias categorías y lenguajes."
+    },
+    {
+      "es": "Detección de relevancia",
+      "en": "relevance detection",
+      "def": "Categoría de evaluación en la que ninguna herramienta disponible sirve y lo correcto es no llamar a ninguna."
+    },
+    {
+      "es": "Herramienta alucinada",
+      "en": "hallucinated tool",
+      "def": "Llamada a una función o API que no existe en el catálogo que se le dio al modelo."
+    },
+    {
+      "es": "Parámetro tool_choice",
+      "en": "tool_choice",
+      "def": "Opción de la API que fija si el modelo decide solo, debe usar alguna herramienta, debe usar una en particular o no puede usar ninguna."
+    },
+    {
+      "es": "pass^k",
+      "en": "pass^k",
+      "def": "Probabilidad de que k intentos de la misma tarea salgan todos bien; mide la consistencia de un agente."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "En el filtro de Toolformer, ¿cuándo se conserva una llamada candidata?",
+      "opciones": [
+        "Cuando la API responde sin error",
+        "Cuando agregar la llamada con su resultado baja la pérdida sobre el texto siguiente más que un umbral, respecto de no llamar o llamar sin resultado",
+        "Cuando un anotador humano la aprueba",
+        "Cuando la llamada es más corta que la frase original"
+      ],
+      "correcta": 1,
+      "explicacion": "Se compara la pérdida con llamada y resultado (L⁺) contra el mínimo de las otras dos versiones (L⁻); se queda si **L⁻ − L⁺ ≥ τf**."
+    },
+    {
+      "pregunta": "Le das al modelo las herramientas `stock` y `cotizacion` y el usuario pregunta \"¿cuánto es 2 + 2?\". En BFCL, ¿qué respuesta cuenta como correcta?",
+      "opciones": [
+        "Llamar a cotizacion con USD",
+        "Llamar a stock con cualquier código",
+        "No llamar a ninguna herramienta",
+        "Llamar a las dos en paralelo"
+      ],
+      "correcta": 2,
+      "explicacion": "Es un caso de **detección de relevancia**: ninguna función sirve y lo correcto es no llamar."
+    },
+    {
+      "pregunta": "Un agente resolvió 6 de 8 corridas de la misma tarea. ¿Cuánto vale pass^2?",
+      "opciones": [
+        "0,75",
+        "15/28 ≈ 0,536",
+        "27/28 ≈ 0,964",
+        "0,5625"
+      ],
+      "correcta": 1,
+      "explicacion": "pass^2 = C(6,2)/C(8,2) = **15/28**. 0,964 es pass@2 y 0,5625 sería 0,75² con reposición."
+    },
+    {
+      "pregunta": "Tu herramienta falla porque la API externa devolvió un error 500. ¿Qué conviene hacer en el harness?",
+      "opciones": [
+        "Levantar la excepción y cortar el programa",
+        "Devolver un tool_result con is_error: true y un mensaje claro, y limitar los reintentos",
+        "Inventar un resultado plausible para que el modelo siga",
+        "Borrar el tool_use del historial"
+      ],
+      "correcta": 1,
+      "explicacion": "El error vuelve como **dato** para que el modelo pueda reintentar o avisar, y el bucle necesita un **tope de reintentos**."
+    },
+    {
+      "pregunta": "¿Qué ventaja central tiene MCP sobre el function calling de un proveedor?",
+      "opciones": [
+        "Hace que el modelo no necesite esquemas",
+        "Un mismo servidor de herramientas sirve para cualquier cliente que hable el protocolo, con descubrimiento en tiempo de ejecución",
+        "Elimina la necesidad de validar argumentos",
+        "Entrena al modelo con cada API nueva"
+      ],
+      "correcta": 1,
+      "explicacion": "MCP es la interfaz **del ecosistema**: tools/list descubre las herramientas y tools/call las ejecuta, sin reescribirlas para cada proveedor."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Stanford CS 329Z: Engineering AI Agents (página oficial y cronograma)",
+      "url": "https://cs329z.stanford.edu/"
+    },
+    {
+      "nombre": "CS 329Z, clase 4: Tool Use (diapositivas)",
+      "url": "https://web.stanford.edu/class/cs329z/slides/lecture04.pdf"
+    },
+    {
+      "nombre": "Schick y otros (2023): Toolformer",
+      "url": "https://arxiv.org/abs/2302.04761"
+    },
+    {
+      "nombre": "Patil y otros (2023): Gorilla, Large Language Model Connected with Massive APIs",
+      "url": "https://arxiv.org/abs/2305.15334"
+    },
+    {
+      "nombre": "Model Context Protocol: especificación, revisión 2025-06-18",
+      "url": "https://modelcontextprotocol.io/specification/2025-06-18"
+    },
+    {
+      "nombre": "Documentación de Claude: Define tools",
+      "url": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools"
+    },
+    {
+      "nombre": "Berkeley Function Calling Leaderboard (blog del equipo Gorilla)",
+      "url": "https://gorilla.cs.berkeley.edu/blogs/8_berkeley_function_calling_leaderboard.html"
+    },
+    {
+      "nombre": "Yao y otros (2024): τ-bench",
+      "url": "https://arxiv.org/abs/2406.12045"
+    }
+  ],
+  "verificado": "2026-12-16",
+  "videos": [
+    {
+      "titulo": "Extendiendo capacidades de los LLMs a través de tool calling",
+      "url": "https://www.youtube.com/watch?v=9BwpjEFaXoM",
+      "idioma": "es",
+      "tema": "Qué es tool calling y cómo amplía a un LLM",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "LLMs Can Use Tools, Just Like You and I - LLM Function Calling Explained",
+      "url": "https://www.youtube.com/watch?v=kwvA2Cxntuw",
+      "idioma": "en",
+      "tema": "Cómo funciona function calling",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "Gorilla LLM: Teach LLMs to Use Tools at Scale",
+      "url": "https://www.youtube.com/watch?v=iz-ITyzteE8",
+      "idioma": "en",
+      "tema": "Gorilla y el uso de miles de APIs",
+      "verificado": "2026-12-16"
+    }
+  ]
+}

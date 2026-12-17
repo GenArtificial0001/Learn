@@ -1,0 +1,376 @@
+{
+  "id": "C-1016",
+  "titulo": "Charla invitada: SWE-bench (16 nov)",
+  "subtitulo": "Entender, correr y leer con ojo crítico el benchmark que mide si un agente resuelve issues reales de GitHub",
+  "modulo": "Stanford University · CS 329Z: Engineering AI Agents · Módulo 16",
+  "programa": "stanford-cs329z",
+  "minutos": 27,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Explicar qué es una instancia de SWE-bench y qué rol cumplen el issue, el commit base, el parche dorado y el test_patch",
+    "Calificar un parche con la regla de FAIL_TO_PASS y PASS_TO_PASS, a mano y con código",
+    "Calcular una tasa de resolución con su intervalo de confianza y decidir si una diferencia entre sistemas es real",
+    "Describir por qué se creó SWE-bench Verified y elegir la variante adecuada para cada uso",
+    "Correr el harness oficial y reconocer sus límites: oráculo imperfecto, contaminación y dependencia del andamiaje"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla el **módulo 16 de CS 329Z: Engineering AI Agents**, el curso de posgrado de **Stanford University** que dictan Diyi Yang, Michael Ryan y John Yang. Es la **charla invitada del lunes 16 de noviembre**, de **Carlos Jimenez y Alexander Wettig** (Anthropic), creadores de SWE-bench, sobre la evolución y el futuro de las evaluaciones de programación, y más allá. La lectura asignada es el paper original: Jimenez y otros, *SWE-bench: Can Language Models Resolve Real-World GitHub Issues?* (ICLR 2024). El tema del módulo es uno:\n\n1. Benchmark de agentes que resuelven issues de software\n\nLo desarrollamos en este orden: qué problema resuelve, qué tiene una instancia, cómo se construyó, cómo se decide si una tarea quedó resuelta (tests *FAIL_TO_PASS* y *PASS_TO_PASS*), cómo leer una tasa de resolución, **SWE-bench Verified** y sus variantes, cómo correr la evaluación y qué no mide. Al final hay un proyecto guiado.\n\nViene después de [Fundamentos de evaluación y diseño de benchmarks](#/leccion/C-1013) y de [LLM-as-judge e infraestructura de evaluación](#/leccion/C-1015). Esta es el caso de estudio: un benchmark donde **el juez son los tests del propio proyecto**. Te sirve también para la [Tarea 2: Evaluar un agente](#/leccion/C-1022)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "El problema: de funciones sueltas a issues reales",
+      "md": "Antes de SWE-bench, el formato típico para medir programación con modelos era: te doy la firma de **una función**, vos escribís el cuerpo y corro unos tests. Se parece poco al trabajo real. En un proyecto de verdad te llega un **issue** (\"cuando paso este archivo, explota\") y tenés que:\n\nencontrar dónde está el problema en miles de archivos, cambiar uno o varios sin romper lo que andaba y entregar un **parche** (un *diff*).\n\n**SWE-bench** toma ese trabajo tal cual: cada tarea es un issue real de GitHub de un proyecto de Python conocido, con el repositorio **justo antes** del arreglo. El sistema evaluado (un modelo solo, con recuperación o un agente con herramientas) recibe el issue y el código, y devuelve un parche.\n\nLa idea fuerte es que **el arreglo real ya existió**: alguien lo hizo en un *pull request* (PR) que trajo tests nuevos, que fallaban antes y pasan después. Si tu parche también los hace pasar sin romper los demás, resolviste el issue. No hace falta un humano ni otro modelo que opine: el criterio es **ejecutable**.\n\nAl salir, en octubre de 2023, el paper reportó que el mejor modelo de ese momento, **Claude 2**, resolvía **1,96 %** de las 2.294 tareas, en una configuración sin agente: se le pasaban archivos recuperados y tenía que escribir el parche de una vez. El modelo que entrenaron los autores, **SWE-Llama**, solo resolvía los issues más simples. Meses después, el agente **SWE-agent** llegó a **12,47 %** en el mismo conjunto. Ese salto ya muestra algo que vas a ver toda la lección: **el andamiaje alrededor del modelo cambia el resultado tanto como el modelo**."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Una tarea de SWE-bench, de punta a punta",
+      "mermaid": "flowchart TD\n  A[\"Issue real de GitHub: problem_statement\"] --> C[\"Sistema evaluado: modelo o agente\"]\n  B[\"Repositorio en base_commit dentro de Docker\"] --> C\n  C --> D[\"Parche propuesto: model_patch\"]\n  D --> E[\"Aplicar el parche en un contenedor limpio\"]\n  E --> F[\"Aplicar test_patch: los tests que trajo el PR\"]\n  F --> G[\"Correr tests FAIL_TO_PASS y PASS_TO_PASS\"]\n  G --> H{\"¿Pasan todos los FAIL_TO_PASS?\"}\n  H -- no --> X[\"No resuelto\"]\n  H -- sí --> I{\"¿Siguen pasando todos los PASS_TO_PASS?\"}\n  I -- no --> X\n  I -- sí --> R[\"Resuelto\"]",
+      "pie": "Elaboración propia a partir del paper de SWE-bench, la página original del proyecto y la ficha del dataset en Hugging Face. El parche del modelo nunca ve los tests del PR: se agregan recién al evaluar."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Anatomía de una instancia",
+      "md": "Cada tarea se llama **instancia** y es una fila de un dataset. Estos son los campos que lista la ficha de SWE-bench Lite en Hugging Face:\n\n- **`instance_id`**: con la forma `dueño__repo-número`, como `astropy__astropy-14539`.\n- **`repo`** y **`base_commit`**: el estado del código **antes** del PR que lo resolvió.\n- **`problem_statement`**: título y cuerpo del issue; el único \"pedido\" que recibe el sistema.\n- **`hints_text`**: comentarios del issue previos al primer commit de la solución. Si los usás, decilo al reportar.\n- **`patch`**: el **parche dorado** (*gold patch*), el cambio de código del PR sin los tests. El sistema no lo ve.\n- **`test_patch`**: los cambios a tests del mismo PR. Tampoco lo ve; se aplica al evaluar.\n- **`FAIL_TO_PASS`**: lista de tests que el PR arregla y que están atados a la resolución del issue. Fallan en `base_commit` (con el `test_patch` aplicado) y pasan con el parche dorado.\n- **`PASS_TO_PASS`**: tests que pasan **antes y después** del PR: la red contra regresiones.\n- **`version`** y **`environment_setup_commit`**: para instalar el entorno correcto, porque una tarea de 2019 no corre con las dependencias de hoy.\n\nFijate el diseño: **la respuesta y los tests están separados del pedido**. Así el sistema puede proponer una solución distinta del parche dorado y que igual cuente si los tests pasan. El costo, como vas a ver, es que los tests pueden ser demasiado estrictos o demasiado flojos."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Una instancia y una predicción, en JSON",
+      "lenguaje": "json",
+      "codigo": "// Instancia (campos reales del dataset; los valores son un ejemplo ilustrativo)\n{\n  \"instance_id\": \"ejemplo__precios-101\",\n  \"repo\": \"ejemplo/precios\",\n  \"base_commit\": \"a1b2c3d\",\n  \"problem_statement\": \"parsear_precio('$ 1.234,50') devuelve 1.2345 en vez de 1234.5\",\n  \"patch\": \"diff --git a/precios.py b/precios.py ...\",\n  \"test_patch\": \"diff --git a/tests/test_precios.py b/tests/test_precios.py ...\",\n  \"FAIL_TO_PASS\": \"[\\\"tests/test_precios.py::test_miles\\\"]\",\n  \"PASS_TO_PASS\": \"[\\\"tests/test_precios.py::test_simple\\\", \\\"tests/test_precios.py::test_entero\\\"]\",\n  \"version\": \"1.0\"\n}\n\n// Predicción que entregás al harness: una línea por instancia en un archivo JSONL\n{\"instance_id\": \"ejemplo__precios-101\", \"model_name_or_path\": \"mi-agente-v1\", \"model_patch\": \"diff --git a/precios.py b/precios.py\\n--- a/precios.py\\n+++ b/precios.py\\n@@ ...\"}",
+      "pie": "Los nombres de campo salen de la ficha de SWE-bench Lite en Hugging Face y de la guía de evaluación de swebench.com (`instance_id`, `model_name_or_path`, `model_patch`). El repositorio `ejemplo/precios` no existe: es el mismo caso del modelo de juguete de más abajo. FAIL_TO_PASS y PASS_TO_PASS vienen como texto con una lista JSON adentro. Los comentarios `//` no son JSON válido."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Cómo se construyó el benchmark",
+      "md": "La receta del paper es sencilla de contar y costosa de hacer:\n\n1. **Elegir repositorios.** Doce proyectos de Python populares y mantenidos, con historia larga de issues y PRs.\n2. **Juntar pares issue-PR.** Se quedan con los PRs que resuelven un issue y que además **modifican archivos de test**. Esa segunda condición es clave: sin tests nuevos no hay forma automática de verificar el arreglo.\n3. **Armar el entorno.** Para cada instancia se prepara un entorno de ejecución con el repositorio instalado en el commit base del PR. Hoy ese entorno es una imagen de Docker.\n4. **Filtrar por ejecución.** Se corren los tests antes y después del PR. Si ningún test pasa de fallar a pasar, la instancia no sirve y se descarta. Los tests que sí cambian de estado forman la lista FAIL_TO_PASS.\n\nAsí salieron **2.294 instancias**. La página original llama a los tests FAIL_TO_PASS la **señal principal** de la evaluación.\n\nDos virtudes explican por qué se volvió un estándar: **se puede actualizar** con issues posteriores al corte de entrenamiento de un modelo, y **es difícil por razones reales**, porque los issues están escritos para humanos que conocen el proyecto.\n\nY una debilidad que viene de lo mismo: **los tests los escribió el equipo pensando en su propio arreglo**. Un test puede chequear el texto exacto de un mensaje de error o el nombre de una función que el issue nunca mencionó, y entonces un parche correcto pero distinto falla. Esa es la semilla de SWE-bench Verified."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Cómo se decide si una tarea quedó resuelta",
+      "md": "El harness de evaluación hace siempre los mismos pasos: prepara el contenedor, **aplica tu parche**, aplica el `test_patch`, **corre los tests**, califica y escribe un reporte. La regla de calificación, en palabras:\n\n> Una instancia está **resuelta** si, después de aplicar tu parche, **todos** los tests FAIL_TO_PASS pasan y **todos** los tests PASS_TO_PASS siguen pasando.\n\nCon notación: si $F$ es el conjunto FAIL_TO_PASS, $P$ el conjunto PASS_TO_PASS y $\\text{pasa}(t)$ vale 1 cuando el test $t$ pasa con tu parche, entonces\n\n$$\\text{resuelto} = \\prod_{t \\in F} \\text{pasa}(t) \\cdot \\prod_{t \\in P} \\text{pasa}(t)$$\n\nTodo o nada, sin crédito parcial. La **tasa de resolución** es $\\hat p = \\text{resueltas} / n$.\n\n- Un parche que **no se puede aplicar** (diff mal formado) cuenta como no resuelto: muchos agentes pierden puntos así.\n- La guía oficial cuenta como evaluadas las **resueltas** y **no resueltas**; las que no generaron reporte van a **errores**. Mirá cuántos hubo antes de comparar.\n- El harness guarda resultados por `run_id` e `instance_id`, **no** por el contenido del parche. Si cambiás el parche y reusás el mismo `run_id`, te devuelve el resultado viejo. Usá un `run_id` nuevo en cada corrida.\n\nEl código que sigue es un **modelo de juguete** con la biblioteca estándar: un parser de precios argentinos que no entiende el punto de miles, un test FAIL_TO_PASS, dos PASS_TO_PASS y un test \"oculto\" que el benchmark no tiene. Califica tres parches: el dorado, uno tramposo y uno que rompe otra cosa."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: calificar parches con FAIL_TO_PASS y PASS_TO_PASS",
+      "lenguaje": "python",
+      "codigo": "import math\n\n# --- \"Repositorio\" en base_commit: un parser de precios con un bug ---\n# Issue: \"parsear_precio('$ 1.234,50') devuelve 1.2345 en vez de 1234.5\"\ndef base(texto):\n    t = texto.replace(\"$\", \"\").strip()\n    return float(t.replace(\",\", \".\"))          # bug: ignora el punto de miles\n\ndef parche_dorado(texto):                     # el arreglo del PR real\n    t = texto.replace(\"$\", \"\").strip()\n    return float(t.replace(\".\", \"\").replace(\",\", \".\"))\n\ndef parche_trampa(texto):                     # \"arregla\" solo el caso del test\n    if texto == \"$ 1.234,50\":\n        return 1234.5\n    return base(texto)\n\ndef parche_rompe(texto):                      # asume siempre dos decimales\n    t = texto.replace(\"$\", \"\").strip()\n    return int(t.replace(\".\", \"\").replace(\",\", \"\")) / 100\n\n# --- Tests: FAIL_TO_PASS (los del issue) y PASS_TO_PASS (regresión) ---\nFAIL_TO_PASS = {\"test_miles\": lambda f: f(\"$ 1.234,50\") == 1234.5}\nPASS_TO_PASS = {\"test_simple\": lambda f: f(\"$ 99,90\") == 99.9,\n                \"test_entero\": lambda f: f(\"$ 15\") == 15.0}\nOCULTO = {\"test_otro_monto\": lambda f: f(\"$ 2.500,00\") == 2500.0}   # no está en el benchmark\n\ndef correr(tests, f):\n    res = {}\n    for nombre, t in tests.items():\n        try:\n            res[nombre] = bool(t(f))\n        except Exception:\n            res[nombre] = False\n    return res\n\ndef calificar(f):\n    f2p, p2p = correr(FAIL_TO_PASS, f), correr(PASS_TO_PASS, f)\n    resuelto = all(f2p.values()) and all(p2p.values())\n    return resuelto, f2p, p2p\n\nprint(\"Antes del parche (base):\", correr(FAIL_TO_PASS, base), correr(PASS_TO_PASS, base))\nfor nombre, f in [(\"dorado\", parche_dorado), (\"trampa\", parche_trampa), (\"rompe\", parche_rompe)]:\n    ok, f2p, p2p = calificar(f)\n    print(f\"{nombre:7s} resuelto={ok!s:5s} F2P={f2p} P2P={p2p} oculto={correr(OCULTO, f)}\")\n\n# --- Tasa de resolución e intervalo de confianza aproximado (95 %) ---\ndef tasa_con_ic(resueltos, n):\n    p = resueltos / n\n    se = math.sqrt(p * (1 - p) / n)\n    return p, p - 1.96 * se, p + 1.96 * se\n\nfor resueltos, n in [(166, 500), (175, 500), (30, 300)]:\n    p, lo, hi = tasa_con_ic(resueltos, n)\n    print(f\"{resueltos}/{n}: {p:.1%}  IC95 ~ [{lo:.1%}, {hi:.1%}]\")",
+      "salida": "Antes del parche (base): {'test_miles': False} {'test_simple': True, 'test_entero': True}\ndorado  resuelto=True  F2P={'test_miles': True} P2P={'test_simple': True, 'test_entero': True} oculto={'test_otro_monto': True}\ntrampa  resuelto=True  F2P={'test_miles': True} P2P={'test_simple': True, 'test_entero': True} oculto={'test_otro_monto': False}\nrompe   resuelto=False F2P={'test_miles': True} P2P={'test_simple': True, 'test_entero': False} oculto={'test_otro_monto': True}\n166/500: 33.2%  IC95 ~ [29.1%, 37.3%]\n175/500: 35.0%  IC95 ~ [30.8%, 39.2%]\n30/300: 10.0%  IC95 ~ [6.6%, 13.4%]",
+      "pie": "Ejecutado con python3 sin dependencias. Los totales 166, 175 y 30 son ilustrativos (166 de 500 da el 33,2 % que OpenAI reporta para GPT-4o en Verified, pero acá solo lo usamos como número de ejemplo). El intervalo es la aproximación normal $\\hat p \\pm 1{,}96\\sqrt{\\hat p(1-\\hat p)/n}$."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Qué te enseña el juguete",
+      "md": "- **Antes del parche** falla el test del issue y pasan los de regresión: eso define F2P y P2P.\n- **El parche dorado** resuelve y pasa el test oculto: generaliza.\n- **El parche trampa** también figura **resuelto**: detecta la entrada exacta del test. El benchmark **solo ve los tests que tiene**; el oculto lo delata. No es teoría: las diapositivas de la clase 17 del curso citan el **issue #465 del repositorio de SWE-bench** como un test que pasa sin que la tarea esté resuelta (*reward hacking*).\n- **El parche que rompe** asume dos decimales siempre y rompe `$ 15`. PASS_TO_PASS lo atrapa.\n\nLas últimas líneas son estadística: con 166 de 500, el intervalo de 95 % es de unos **±4 puntos**, y el de 175 de 500 se superpone casi entero. **Dos puntos de diferencia en 500 tareas no alcanzan para decir que un sistema es mejor.** Para comparar con más fuerza, corré los dos sobre las mismas instancias y contá en cuáles difieren (comparación pareada)."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: calificar cinco instancias y medir la incertidumbre",
+      "md": "Lo que hace el harness, a mano, y el intervalo de una corrida real. La regla es: resuelto si pasan **todos** los FAIL_TO_PASS (F2P) y **todos** los PASS_TO_PASS (P2P). El error estándar de una proporción es $\\sqrt{p(1-p)/n}$ y el intervalo de 95 % es $p \\pm 1{,}96$ veces eso.",
+      "pasos": [
+        "Instancias 1 a 5: (1) F2P 2/2 y P2P 40/40: **resuelta**. (2) F2P 1/2: **no resuelta**, sin crédito parcial. (3) F2P 3/3 pero P2P 118/120: rompió dos tests, **no resuelta**. (4) El diff no aplica: **no resuelta**. (5) F2P 1/1 y P2P 12/12: **resuelta**.",
+        "Tasa de la mini corrida: 2 / 5 = 40 %. Error estándar = raíz de (0,4 × 0,6 / 5) = raíz de 0,048 ≈ 0,219; por 1,96 da ±43 puntos. Con n = 5 no dice casi nada.",
+        "Ahora una corrida real: 166 resueltas de 500. p = 0,332. p × (1 − p) = 0,332 × 0,668 = 0,2218.",
+        "Dividido 500: 0,000444. Raíz ≈ 0,0211; por 1,96 ≈ 4,1 puntos. Intervalo: de 29,1 % a 37,3 %, como en la salida del juguete.",
+        "Conclusión práctica: para que la mitad del ancho del intervalo baje a 2 puntos con p cerca de 0,33, necesitás n ≈ 1,96² × 0,2218 / 0,02² ≈ 2.130 instancias. Con 500 tareas, solo diferencias de varios puntos son señales confiables."
+      ]
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Resultados publicados: el andamiaje y el conjunto de tareas importan",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "Claude 2 con recuperación (SWE-bench, 2023)",
+            "SWE-agent (SWE-bench, 2024)",
+            "GPT-4o (SWE-bench completo)",
+            "GPT-4o con Agentless (SWE-bench Verified)"
+          ],
+          "datasets": [
+            {
+              "label": "% de instancias resueltas",
+              "data": [
+                1.96,
+                12.47,
+                16,
+                33.2
+              ]
+            }
+          ]
+        },
+        "options": {
+          "indexAxis": "y",
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "% resuelto"
+              },
+              "min": 0,
+              "max": 40
+            }
+          },
+          "plugins": {
+            "legend": {
+              "display": false
+            }
+          }
+        }
+      },
+      "pie": "Datos reales, de distintos conjuntos y configuraciones, así que no son una tabla de posiciones: 1,96 % del paper de SWE-bench (Jimenez y otros, 2024); 12,47 % de la página original de swebench.com; 16 % y 33,2 % de la nota de OpenAI que presentó SWE-bench Verified. La comparación honesta es la de GPT-4o: el mismo modelo duplica su número al pasar a tareas revisadas por humanos y a un andamiaje mejor."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "SWE-bench Verified: cuando el benchmark subestima",
+      "md": "En agosto de 2024, OpenAI y los autores de SWE-bench presentaron **SWE-bench Verified**, porque algunas tareas del original eran **imposibles de resolver** por defectos del propio benchmark, y eso **subestimaba** a los modelos. Los problemas: tests **demasiado específicos**, issues **subespecificados** y entornos **poco confiables**.\n\nEl proceso fue una revisión humana a gran escala:\n\n- **93 desarrolladores** con experiencia en Python revisaron **1.699 muestras** al azar del conjunto de test.\n- Cada muestra se etiquetó **tres veces** y se quedaron con la etiqueta **más severa**, porque es fácil pasar por alto un problema.\n\nLos números son fuertes: **38,3 %** de las muestras tenía el issue subespecificado y **61,1 %** tenía tests que podían marcar como incorrecta una solución válida. En total se descartó **68,3 %**. Lo que quedó son **500 instancias** verificadas como no problemáticas. Entre ellas, 196 son arreglos de menos de 15 minutos y 45 llevan más de una hora.\n\nEl efecto se vio enseguida: **GPT-4o** pasó de **16 %** en el SWE-bench original a **33,2 %** en Verified, con el andamiaje Agentless, que era el mejor de código abierto en ese momento. Junto con Verified salió un **harness nuevo con contenedores Docker**, para que la evaluación fuera más fácil y reproducible.\n\nLa lección de diseño: **un benchmark automático hereda los errores de su oráculo**, y no te enterás hasta que alguien mira las tareas una por una."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Variantes de SWE-bench y cuándo usar cada una",
+      "columnas": [
+        "Variante",
+        "Tamaño",
+        "Cómo se armó",
+        "Para qué te sirve"
+      ],
+      "filas": [
+        [
+          "SWE-bench (completo)",
+          "2.294 instancias de 12 repositorios de Python",
+          "Pares issue-PR con tests nuevos, filtrados por ejecución",
+          "Referencia histórica; incluye tareas defectuosas, así que subestima"
+        ],
+        [
+          "SWE-bench Lite",
+          "300 de test y 23 de desarrollo, de 11 repositorios",
+          "Subconjunto del completo; la guía oficial lo recomienda para empezar",
+          "Iterar rápido y barato mientras armás tu agente"
+        ],
+        [
+          "SWE-bench Verified",
+          "500 instancias",
+          "Revisión humana de 1.699 muestras; se descartó 68,3 %",
+          "Reportar resultados comparables, sin tareas defectuosas"
+        ],
+        [
+          "SWE-bench Multimodal y Multilingual",
+          "La página principal no da el tamaño",
+          "Figuran en el sitio del proyecto; Multimodal anunció en enero de 2025 un split de test privado",
+          "Probar issues con imágenes u otros lenguajes; leé su ficha antes de usarlos"
+        ]
+      ],
+      "pie": "Tamaños de la ficha de SWE-bench Lite en Hugging Face, del paper, de la nota de OpenAI sobre Verified y de la página principal de la documentación de SWE-bench. Lo que el sitio no publica, no lo completamos."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Correr la evaluación vos mismo",
+      "md": "El paquete oficial `swebench` arma imágenes de Docker en **tres capas**: **base** (lenguaje y herramientas), **entorno** (dependencias de cada repositorio) e **instancia** (cada tarea). Así reusa lo común sin mezclar tareas.\n\nEl disco importa. La referencia del harness da, según `--cache_level`: alrededor de **120 GB** con `none` o `base`, unos **100 GB** con `env` (el valor por defecto) y unos **2.000 GB** con `instance`, que guarda la imagen de cada tarea. Si no tenés esa máquina, el proyecto documenta dos caminos en la nube: **Modal** y **sb-cli**.\n\nEl flujo tiene dos etapas separadas. En la **inferencia**, tu agente recorre las instancias (por ejemplo, cargadas con `load_dataset(\"princeton-nlp/SWE-bench_Lite\")` de la biblioteca `datasets`) y escribe un JSONL con `instance_id`, `model_name_or_path` y `model_patch`; nunca le pases `patch` ni `test_patch`. En la **evaluación**, el harness aplica cada parche en su contenedor, corre los tests y escribe reportes en `logs/evaluation/<run_id>/`. Separarlas te deja reevaluar sin volver a pagar el modelo."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Evaluar las predicciones con el harness oficial",
+      "lenguaje": "bash",
+      "codigo": "# Local, con Docker (requiere mucho disco: ver arriba)\npython -m swebench.harness.run_evaluation \\\n    --dataset_name princeton-nlp/SWE-bench_Lite \\\n    --predictions_path predicciones.jsonl \\\n    --max_workers 8 \\\n    --run_id prueba-001\n# Para depurar: --instance_ids astropy__astropy-14539 y un --run_id nuevo cada vez\n\n# En la nube, con Modal\npip install modal swebench[modal]\nmodal setup\npython -m swebench.harness.run_evaluation \\\n    --dataset_name princeton-nlp/SWE-bench_Lite \\\n    --predictions_path predicciones.jsonl \\\n    --parallelism 10 \\\n    --modal true",
+      "pie": "Comandos tal como figuran en la guía de evaluación de swebench.com. No se ejecutaron acá: necesitan Docker y mucho disco, o una cuenta en Modal. La guía documenta además `sb-cli`, la línea de comandos de SWE-bench, para evaluar en la nube."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Qué mide y qué no mide: errores comunes y límites",
+      "md": "**1. Los tests son el oráculo, con sus agujeros.** Demasiado específicos, rechazan soluciones válidas (el 61,1 % de Verified); demasiado flojos, aceptan trampas como la del juguete. Las diapositivas de la clase de seguridad del curso citan **ImpossibleBench**, que mide si los modelos explotan los casos de test, y reportan que ese *reward hacking* es frecuente.\n\n**2. Contaminación.** Los PRs son públicos y un modelo puede haber visto el arreglo al entrenarse; de ahí el valor de instancias nuevas y splits privados.\n\n**3. El andamiaje se mide junto con el modelo.** Ante \"el modelo X saca Y en Verified\", preguntá: ¿con qué agente?, ¿cuántos intentos?, ¿usó `hints_text`?, ¿cuántos errores?\n\n**4. Es un recorte del trabajo real.** Solo Python, código abierto, issues que ya tenían arreglo con tests. No mide legibilidad, estilo, si el agente pidió aclaraciones ni cuánto costó. Un issue de un comercio de acá (\"la factura sale con el CUIT mal formateado si el cliente es monotributista\") tiene la misma forma, pero suele vivir en sistemas viejos sin tests.\n\n**5. Errores prácticos.** Diffs que no aplican; agentes que editan los tests (chocan con el `test_patch` que se aplica después); reusar `run_id`; comparar Lite con Verified; reportar sin intervalo.\n\n**Costos.** Cada instancia es una corrida de agente. Si tu agente usa, por ejemplo, 300.000 tokens por tarea (valor ilustrativo), las 500 de Verified son 150 millones de tokens por corrida."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "La charla: de SWE-bench a las evaluaciones que vienen",
+      "md": "La página del curso no publica diapositivas de esta charla. Con fuentes oficiales se reconstruye el **arco** de las evaluaciones de programación:\n\n- **Octubre de 2023**: sale SWE-bench con 2.294 instancias. El mejor modelo resuelve 1,96 %.\n- **Abril de 2024**: el proyecto anuncia SWE-agent, un agente con resultados de punta en ese momento (12,47 % en el conjunto completo). Desde ahí, el benchmark pasa a medir **agentes**, no modelos sueltos.\n- **Agosto de 2024**: SWE-bench Verified, 500 tareas revisadas por personas, y un harness con Docker.\n- **Enero de 2025**: evaluación en la nube con Modal y un split de test privado para SWE-bench Multimodal, una respuesta directa a la contaminación.\n- **Después**: el ecosistema suma **SWE-smith** y variantes en otros lenguajes; la charla sobre [Terminal-Bench](#/leccion/C-1010) del mismo curso muestra otra dirección, tareas de terminal.\n\nEl hilo conductor: **cuando un benchmark se satura o se contamina, aparece otro más cercano al trabajo real** y más difícil de trampear. Y el \"más allá\" de la charla: la receta (tareas reales, verificación ejecutable, entorno reproducible) sirve en cualquier dominio donde puedas escribir un test."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Proyecto guiado: tu mini SWE-bench con tres issues",
+      "md": "Vas a armar un benchmark chico con la misma receta, sobre un repositorio tuyo o uno de práctica, y a evaluar dos versiones de un agente (o dos parches tuyos) como lo haría el harness.",
+      "pasos": [
+        "Elegí un repositorio de Python con tests (puede ser uno tuyo). Buscá en su historia **tres commits que arreglen un bug y agreguen o cambien un test**.",
+        "Armá una instancia por commit en un JSONL: `instance_id`, `base_commit` (el anterior al arreglo), `problem_statement` (el issue como lo escribiría un usuario, sin pistas), `patch` y `test_patch` (separá código de tests con `git diff`).",
+        "Calculá F2P y P2P: en `base_commit` aplicá solo el `test_patch` y corré `pytest`; después sumá el `patch` y corré otra vez. Los que pasaron de fallar a pasar son F2P; los que pasaban en ambas, P2P.",
+        "Escribí `calificar.py`: en una copia limpia aplica el diff propuesto y el `test_patch`, corre los tests de las dos listas y devuelve resuelto o no, con el detalle.",
+        "Verificá tu harness con el **parche dorado** (las tres tienen que dar resueltas) y con un **diff vacío** (las tres tienen que dar no resueltas). Si no da así, el problema está en tu harness, no en el agente.",
+        "Probá un parche tramposo en una instancia: uno que haga pasar el test sin arreglar el bug. ¿Tu harness lo acepta? Agregá un test oculto que lo atrape y anotá qué aprendiste del oráculo.",
+        "Generá parches con dos sistemas (un modelo con un solo prompt y el mismo modelo en un bucle de agente que corre tests) y reportá tasa de resolución, parches que no aplicaron y quién ganó en cada instancia."
+      ],
+      "listo": "Está bien si: el parche dorado resuelve las 3 instancias y el diff vacío ninguna; F2P no está vacío en ninguna instancia; tu `problem_statement` no menciona el nombre de la función que hay que cambiar; el parche tramposo queda al descubierto con el test oculto; y tu reporte final separa resueltas, no resueltas y errores, con una frase que reconozca que con n = 3 no podés concluir cuál sistema es mejor.",
+      "solucion": "**Núcleo del harness**, por instancia: copiá el repo a una carpeta temporal, `git checkout <base_commit>`, `git apply` del diff del modelo y después del `test_patch`; si alguno no aplica, devolvé `no_aplica`. Después corré `python -m pytest -q <test>` para cada test de F2P y de P2P y marcá `resuelto` solo si todos devuelven código 0. Un diff vacío hace fallar `git apply`: contalo como `no_resuelto`, no como error.\n\n**Chequeo esperado:** dorado 3 de 3 resueltas, vacío 0 de 3. Si el dorado falla, casi siempre F2P quedó con tests que dependen de archivos que el PR también cambió, o falta instalar el paquete en modo editable.\n\n**Comparación pareada:** una tabla de 3 filas con \"A resuelve\" y \"B resuelve\". Importan las filas donde difieren. Aunque B gane las tres, con n = 3 no podés afirmar que sea mejor: es la lección de los ±43 puntos con n = 5."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "SWE-bench mide agentes de software con una receta simple y poderosa: **issues reales, el código en el commit anterior al arreglo y los tests del propio proyecto como juez**. Una tarea queda resuelta solo si pasan **todos** los tests FAIL_TO_PASS y **siguen pasando** todos los PASS_TO_PASS. Esa verificación ejecutable es su fuerza y su límite: **el benchmark es tan bueno como sus tests**. Por eso existió Verified, por eso un número sin andamiaje, sin cantidad de errores y sin intervalo de confianza dice poco, y por eso cada benchmark nuevo intenta acercarse más al trabajo real y alejarse de lo que se puede trampear."
+    }
+  ],
+  "resumen": [
+    "**SWE-bench** evalúa si un sistema resuelve issues reales de GitHub: recibe el issue y el repositorio en el commit anterior al arreglo, y devuelve un parche.",
+    "El juez son los tests del PR original: una instancia queda **resuelta** si pasan todos los **FAIL_TO_PASS** y siguen pasando todos los **PASS_TO_PASS**, sin crédito parcial.",
+    "El conjunto original tiene **2.294 instancias** de 12 repositorios de Python; al salir, el mejor modelo resolvía 1,96 %.",
+    "**SWE-bench Verified** (500 tareas) salió de una revisión humana que descartó 68,3 % de las muestras por issues ambiguos o tests injustos; GPT-4o pasó de 16 % a 33,2 %.",
+    "Con 500 tareas, el intervalo de confianza de una tasa cercana a 33 % es de unos ±4 puntos: diferencias chicas entre sistemas no son señal.",
+    "El benchmark es tan bueno como sus tests: hay parches tramposos que pasan, contaminación posible y resultados que dependen del andamiaje del agente."
+  ],
+  "glosario": [
+    {
+      "es": "SWE-bench",
+      "en": "SWE-bench",
+      "def": "Benchmark de 2.294 issues reales de 12 repositorios de Python donde un sistema debe producir un parche que haga pasar los tests del arreglo original."
+    },
+    {
+      "es": "Instancia",
+      "en": "task instance",
+      "def": "Una tarea del benchmark: issue, repositorio, commit base, parche dorado, parche de tests y listas de tests a correr."
+    },
+    {
+      "es": "Parche dorado",
+      "en": "gold patch",
+      "def": "Los cambios de código del PR que resolvió el issue, sin la parte de tests; es la respuesta de referencia y el sistema evaluado no lo ve."
+    },
+    {
+      "es": "Tests FAIL_TO_PASS",
+      "en": "FAIL_TO_PASS tests",
+      "def": "Tests ligados al issue que fallan antes del arreglo y pasan después; prueban que el problema quedó resuelto."
+    },
+    {
+      "es": "Tests PASS_TO_PASS",
+      "en": "PASS_TO_PASS tests",
+      "def": "Tests que pasan antes y después del arreglo; detectan regresiones que el parche pueda introducir."
+    },
+    {
+      "es": "Issue subespecificado",
+      "en": "underspecified issue",
+      "def": "Issue que no da información suficiente para saber qué solución se espera; la revisión de Verified lo encontró en 38,3 % de las muestras."
+    },
+    {
+      "es": "Oráculo de tests",
+      "en": "test oracle",
+      "def": "El mecanismo que decide si una salida es correcta; en SWE-bench son los tests del PR original, con sus aciertos y sus agujeros."
+    },
+    {
+      "es": "SWE-bench Verified",
+      "en": "SWE-bench Verified",
+      "def": "Subconjunto de 500 instancias revisadas por desarrolladores para descartar issues subespecificados y tests injustos."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Tu parche hace pasar los 3 tests FAIL_TO_PASS de una instancia, pero 1 de los 80 PASS_TO_PASS empieza a fallar. ¿Cómo la califica el harness?",
+      "opciones": [
+        "Resuelta, porque el issue se arregló",
+        "Resuelta con crédito parcial de 98 %",
+        "No resuelta, porque introdujo una regresión",
+        "Error, porque los tests no son consistentes"
+      ],
+      "correcta": 2,
+      "explicacion": "La regla es todo o nada: tienen que pasar **todos** los FAIL_TO_PASS y **todos** los PASS_TO_PASS. Un PASS_TO_PASS que falla es una regresión."
+    },
+    {
+      "pregunta": "¿Por qué el sistema evaluado no recibe el campo test_patch?",
+      "opciones": [
+        "Porque es muy largo para el contexto",
+        "Porque los tests del arreglo delatarían la solución y el agente podría escribir el parche para ellos",
+        "Porque está en otro lenguaje",
+        "Porque solo lo usan los modelos sin agente"
+      ],
+      "correcta": 1,
+      "explicacion": "Los tests del PR describen el comportamiento esperado. Si el agente los viera, podría ajustarse a ellos en vez de entender el issue. Se aplican recién al evaluar."
+    },
+    {
+      "pregunta": "Según la revisión que dio origen a SWE-bench Verified, ¿cuál fue el problema más frecuente en las muestras del conjunto original?",
+      "opciones": [
+        "Repositorios que ya no existen",
+        "Tests que podían marcar como incorrecta una solución válida",
+        "Issues escritos en otros idiomas",
+        "Parches dorados que no compilaban"
+      ],
+      "correcta": 1,
+      "explicacion": "El 61,1 % de las muestras tenía tests que podían rechazar soluciones válidas, y el 38,3 % issues subespecificados. En total se descartó el 68,3 %."
+    },
+    {
+      "pregunta": "El agente A resuelve 166 de 500 tareas de Verified y el agente B, 175 de 500. ¿Qué conclusión es la más correcta?",
+      "opciones": [
+        "B es claramente mejor: 1,8 puntos más",
+        "A es mejor porque tuvo menos errores",
+        "La diferencia cae dentro del ruido de unos ±4 puntos; hace falta una comparación pareada o más tareas",
+        "Son iguales porque ambos superan el 30 %"
+      ],
+      "correcta": 2,
+      "explicacion": "Con n = 500 y p cerca de 0,33, el intervalo de 95 % mide unos ±4,1 puntos. Los intervalos de A y B se superponen casi por completo."
+    },
+    {
+      "pregunta": "Reusaste el mismo run_id después de corregir los parches y el harness te devolvió los mismos números. ¿Qué pasó?",
+      "opciones": [
+        "El modelo no cambió",
+        "El harness cachea resultados por run_id e instance_id, no por el contenido del parche",
+        "Docker no reconstruyó la imagen base",
+        "Los tests son deterministas"
+      ],
+      "correcta": 1,
+      "explicacion": "La referencia del harness aclara que los resultados se guardan por run_id e instance_id. Para un parche distinto, usá un run_id nuevo."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Stanford CS 329Z: Engineering AI Agents (cronograma, charla del 16 de noviembre)",
+      "url": "https://cs329z.stanford.edu/"
+    },
+    {
+      "nombre": "Jimenez y otros: SWE-bench: Can Language Models Resolve Real-World GitHub Issues? (ICLR 2024)",
+      "url": "https://arxiv.org/abs/2310.06770"
+    },
+    {
+      "nombre": "SWE-bench: página original del proyecto",
+      "url": "https://swebench.com/original.html"
+    },
+    {
+      "nombre": "OpenAI: Introducing SWE-bench Verified",
+      "url": "https://openai.com/index/introducing-swe-bench-verified/"
+    },
+    {
+      "nombre": "SWE-bench: guía de evaluación",
+      "url": "https://swebench.com/SWE-bench/guides/evaluation/"
+    },
+    {
+      "nombre": "SWE-bench: referencia del harness",
+      "url": "https://swebench.com/SWE-bench/reference/harness"
+    },
+    {
+      "nombre": "Hugging Face: ficha del dataset SWE-bench Lite",
+      "url": "https://huggingface.co/datasets/princeton-nlp/SWE-bench_Lite/blob/main/README.md"
+    },
+    {
+      "nombre": "CS 329Z, clase 17: Safety and Risks (diapositivas, ejemplo de reward hacking en SWE-bench)",
+      "url": "https://web.stanford.edu/class/cs329z/slides/lecture17.pdf"
+    }
+  ],
+  "verificado": "2026-12-16",
+  "videos": [
+    {
+      "titulo": "SWE-Bench authors reflect on the state of LLM agents at Neurips 2024",
+      "url": "https://www.youtube.com/watch?v=bivZWNQHRfE",
+      "idioma": "en",
+      "tema": "Los autores de SWE-bench sobre el estado de los agentes",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "SWE-bench with John Yang and Carlos E. Jimenez - Weaviate Podcast #107!",
+      "url": "https://www.youtube.com/watch?v=8rwHAR4fsFg",
+      "idioma": "en",
+      "tema": "Cómo se armó SWE-bench y qué mide, contado por sus autores",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "SWE bench & SWE agent",
+      "url": "https://www.youtube.com/watch?v=LgONGe838D0",
+      "idioma": "en",
+      "tema": "El benchmark y el agente SWE-agent",
+      "verificado": "2026-12-16"
+    }
+  ]
+}

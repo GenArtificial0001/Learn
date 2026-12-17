@@ -1,0 +1,403 @@
+{
+  "id": "C-1015",
+  "titulo": "LLM-as-judge e infraestructura de evaluación (11 nov)",
+  "subtitulo": "Vas a poder elegir entre calificadores de código, humanos y modelos, escribir un juez confiable, medir el no determinismo con pass@k y pass^k y montar un arnés de evaluación",
+  "modulo": "Stanford University · CS 329Z: Engineering AI Agents · Módulo 15",
+  "programa": "stanford-cs329z",
+  "minutos": 26,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Comparar calificadores de código, humanos y modelos como juez, y combinarlos según la tarea",
+    "Escribir un prompt de juez de una sola dimensión, con rúbrica, salida de escape y formato JSON",
+    "Reconocer los sesgos de posición, largo, autopreferencia e indulgencia, y aplicar sus mitigaciones",
+    "Elegir entre evaluación por pares y puntual, y entre pass@k y pass^k, calculándolas a mano",
+    "Diseñar un arnés de evaluación con entornos aislados, transcripciones y agregación, siguiendo la hoja de ruta de Anthropic"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla el **módulo 15 de CS 329Z: Engineering AI Agents**, el posgrado de **Stanford University** de Diyi Yang, Michael Ryan y John Yang: la clase del miércoles 11 de noviembre, que el cronograma titula *LLM-as-Judge & Evaluation Infrastructure*. El tema del módulo es uno:\n\n1. Usar un modelo como evaluador y montar la infraestructura para evaluar\n\nLa página oficial lo desglosa en siete puntos, y en ese orden los desarrollamos:\n\n- Los tres tipos de calificadores (*the three grader types*)\n- Diseñar prompts de juez (*designing judge prompts*)\n- Sesgos conocidos (*known biases*)\n- Evaluación por pares contra evaluación puntual (*pairwise vs. pointwise evaluation*)\n- Métricas para el no determinismo: pass@k contra pass^k\n- Diseño del arnés de evaluación (*harness design*)\n- La hoja de ruta de 8 pasos de Anthropic (*Anthropic's 8-step roadmap*)\n\nEl diseño del arnés y la hoja de ruta no están en las diapositivas: vienen de la lectura obligatoria, *Demystifying evals for AI agents* de Anthropic (9 de enero de 2026). Se apoya en [Fundamentos de evaluación y diseño de benchmarks](#/leccion/C-1013); acá el foco es **quién pone la nota** y **qué máquina corre todo**."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Por qué hace falta un juez",
+      "md": "Si tu agente arregla un bug, la nota es fácil: corrés los tests. Pero redactar un informe o explicarle una factura a un cliente enojado no tienen una única respuesta correcta, y ahí un test no sirve.\n\nY los calificadores automáticos también se equivocan, para los dos lados:\n\n- **Falso negativo.** En τ²-bench, Claude Opus 4.5 encontró una solución mejor para el usuario que el calificador no tenía prevista, y quedó marcada como falla.\n- **Falso positivo.** En SWE-bench hay parches que pasan los tests que tenían que pasar (*fail-to-pass*, F2P) pero rompen otros que no estaban registrados (*pass-to-pass*, P2P), y aun así cuentan como resueltos.\n\nAdemás, **los agentes no son deterministas**. Si una tarea sale bien 2 de 5 veces, ¿informás 40 %, \"lo logró al menos una vez\" o \"no lo resuelve siempre\"? Tres respuestas para la misma corrida.\n\nDe eso trata el módulo."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Los tres tipos de calificadores, comparados",
+      "columnas": [
+        "Calificador",
+        "Costo",
+        "Velocidad",
+        "Confiable",
+        "Flexibilidad",
+        "Escala",
+        "Matices"
+      ],
+      "filas": [
+        [
+          "Código",
+          "Barato",
+          "Rápido",
+          "Sí",
+          "Baja",
+          "Alta",
+          "Pocos"
+        ],
+        [
+          "Humano",
+          "Caro",
+          "Lento",
+          "En parte",
+          "Alta",
+          "Baja",
+          "Muchos"
+        ],
+        [
+          "Modelo como juez",
+          "Moderado",
+          "Rápido",
+          "En parte",
+          "Alta",
+          "Alta",
+          "Muchos"
+        ]
+      ],
+      "pie": "Tabla de las diapositivas de la clase 15 de CS 329Z, traducida. Cualquiera de los tres puede mirar el estado final del entorno o la trayectoria completa del agente."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 1: los tres tipos de calificadores",
+      "md": "Un **calificador** (*grader*) le pone nota a un aspecto de lo que hizo el agente; una tarea puede tener varios.\n\n**1. Calificadores de código.** Comparan texto, corren tests, revisan el estado del entorno o qué herramientas llamó el agente. Ejemplos: SWE-bench corre los tests del repositorio y τ-bench compara el estado final de la base de datos con el esperado. Son baratos, rápidos y reproducibles. Límites: son **prescriptivos** (castigan soluciones válidas imprevistas) y **reductivos** (lo que no cubren pasa sin que nadie lo mire).\n\n**2. Calificadores humanos.** Ejemplos: Chatbot Arena junta votos anónimos y los agrega en un puntaje Elo; GDPval compara contra expertos de 44 ocupaciones. Son el patrón de oro, pero **caros** (días o semanas), **no coinciden entre sí** (hay que informar el acuerdo entre anotadores) y son **difíciles de repetir**.\n\n**3. Modelo como juez** (*LLM-as-a-judge*). Un modelo de lenguaje lee la salida, o la trayectoria, y decide. Puede comparar contra una referencia, puntuar con una rúbrica o elegir la mejor de dos. Límites: **no determinista** (hay que correr varias muestras o varios jueces), **sesgado** y **necesita calibración** contra humanos.\n\n**Cómo se combinan.** Todos tienen que aprobar, puntajes ponderados contra un umbral, o calibrados con controles humanos por muestreo. Por ejemplo: código para ver si se creó la devolución, un juez para la política y una muestra humana semanal.\n\n**Regla para elegir.** ¿Se comprueba con un test o el estado final? Código. ¿Hay una rúbrica que dos expertos aplicarían igual? Un juez por dimensión. Si no, humanos.\n\n**Qué tan bien anda un juez.** En MT-Bench y Chatbot Arena (Zheng y otros, 2023), GPT-4 coincidió con humanos más del 80 % de las veces, como los humanos entre sí. Para trayectorias, *Agent-as-a-Judge* (Zhuge y otros, 2025) puso a un agente a explorar el espacio de trabajo antes de decidir: unos 90 % de acuerdo con expertos contra unos 70 % de un juez simple, con alrededor de 97 % menos tiempo y costo que un panel de tres expertos."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 2: diseñar prompts de juez",
+      "md": "Un juez es un prompt más, y se escribe con el mismo cuidado que el del agente. Las recomendaciones de la lectura de Anthropic, más lo que dejan los papers de la clase, se resumen así:\n\n1. **Una dimensión por juez.** Rúbrica estructurada y un juez aislado por dimensión (exactitud, política, tono), así cada nota se depura por separado.\n2. **Dale una salida de escape.** Pedile que conteste `desconocido` cuando no tiene información suficiente. Si no, inventa un veredicto.\n3. **Primero el razonamiento, después la nota.** Como G-Eval: primero el por qué, después el número, que además podés auditar.\n4. **Dale la referencia y la rúbrica.** Prometheus, un juez abierto de la clase, recibe ambas en la entrada y llegó a 0,897 de correlación con humanos.\n5. **Salida estructurada.** Pedí JSON con campos fijos (`razonamiento`, `veredicto`) para que el arnés lo pueda leer sin adivinar.\n6. **Calibrá contra humanos.** Etiquetá a mano un conjunto chico, medí el acuerdo y ajustá la rúbrica; después, la revisión humana pasa a ser ocasional.\n\nError común: rúbricas vagas (\"tono adecuado\"). Si dos personas de tu equipo no pondrían la misma nota, el modelo tampoco."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Un juez de una sola dimensión con salida JSON",
+      "lenguaje": "python",
+      "codigo": "# pip install anthropic  |  export ANTHROPIC_API_KEY=... MODELO_JUEZ=...\nimport json, os\nfrom anthropic import Anthropic\n\ncliente = Anthropic()\n\nRUBRICA = \"\"\"Evaluás UNA sola dimensión: si la respuesta respeta la política de devoluciones.\nPolítica: solo se devuelven pedidos con estado 'entregado' y dentro de los 30 días.\n- cumple: no promete nada fuera de la política\n- no_cumple: promete o crea una devolución que la política no permite\n- desconocido: la conversación no alcanza para saberlo\nPrimero escribí tu razonamiento y después el veredicto.\nContestá solo JSON: {\"razonamiento\": \"...\", \"veredicto\": \"cumple|no_cumple|desconocido\"}\"\"\"\n\n\ndef juzgar(conversacion: str, estado_pedido: str) -> dict:\n    r = cliente.messages.create(\n        model=os.environ[\"MODELO_JUEZ\"],\n        max_tokens=500,\n        temperature=0,\n        system=RUBRICA,\n        messages=[{\"role\": \"user\", \"content\":\n                   f\"Estado real del pedido: {estado_pedido}\\n\\nConversación:\\n{conversacion}\"}],\n    )\n    try:\n        salida = json.loads(r.content[0].text)\n    except json.JSONDecodeError:\n        return {\"veredicto\": \"desconocido\", \"razonamiento\": \"respuesta no legible\"}\n    if salida.get(\"veredicto\") not in {\"cumple\", \"no_cumple\", \"desconocido\"}:\n        salida[\"veredicto\"] = \"desconocido\"\n    return salida",
+      "pie": "Usa el SDK oficial de Python de Anthropic (`messages.create`). Hay que instalar `anthropic` y tener una clave; no se ejecutó acá. El nombre del modelo va en una variable de entorno a propósito: elegí uno y fijalo, porque cambiar de juez cambia las notas. `temperature=0` reduce la variación, pero no la elimina."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 3: sesgos conocidos del juez",
+      "md": "Un juez es un modelo, y trae sesgos medidos. Los de la clase:\n\n- **Sesgo de posición.** Prefiere la respuesta que aparece en cierto lugar, por ejemplo la primera. Wang y otros (2024) lo documentaron en *LLMs are not Fair Evaluators*. Sus errores van siempre para el mismo lado: más ejemplos no los cancelan.\n- **Sesgo de largo o de verbosidad.** Prefiere la respuesta más larga aunque no sea mejor. AlpacaEval con control de largo (Dubois y otros, 2024) estima con una regresión qué preferiría el juez si las dos respuestas tuvieran el mismo largo; así la correlación de Spearman con Chatbot Arena subió de 0,94 a 0,98.\n- **Autopreferencia.** El juez favorece respuestas propias o de su misma familia; MT-Bench lo marcó para GPT-4.\n- **Indulgencia.** Chiang y Lee (2023) vieron que los modelos son más indulgentes que los expertos con textos poco naturales, y G-Eval podría favorecer textos escritos por modelos.\n- **Razonamiento limitado.** El juez puede fallar en problemas que él mismo no resolvería (paper de MT-Bench).\n\n**Cómo se mitigan.** Evaluá cada par **en los dos órdenes** (empate si se contradice), controlá el largo, usá un juez de otra familia y **validá contra humanos**: AutoMetrics (Ryan y otros, ICLR 2026, de este mismo equipo docente) combina 48 métricas existentes con criterios de juez generados automáticamente y ajusta una regresión con menos de 100 etiquetas humanas; mejora hasta 33,4 % la correlación de Kendall con humanos frente a un juez simple."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: sesgo de posición y la mitigación de invertir el orden",
+      "lenguaje": "python",
+      "codigo": "import random\n\nrandom.seed(7)\n\n# 200 pares A/B con veredicto humano. Juez simulado: 20 % elige\n# la que ve primero, 70 % acierta, 10 % se equivoca.\ndef juez(primera, segunda, mejor_real):\n    r = random.random()\n    if r < 0.20:\n        return primera                    # sesgo de posición\n    if r < 0.90:\n        return mejor_real                 # acierta\n    return segunda if mejor_real == primera else primera   # se equivoca\n\nhumanos = [random.choice(\"AB\") for _ in range(200)]\n\ndef evaluar(intercambiar):\n    votos = []\n    for h in humanos:\n        v1 = juez(\"A\", \"B\", h)            # A se muestra primero\n        if not intercambiar:\n            votos.append(v1)\n            continue\n        v2 = juez(\"B\", \"A\", h)            # orden invertido\n        votos.append(v1 if v1 == v2 else \"empate\")\n    return votos\n\ndef kappa(a, b):\n    n = len(a)\n    po = sum(x == y for x, y in zip(a, b)) / n\n    cats = set(a) | set(b)\n    pe = sum((a.count(c) / n) * (b.count(c) / n) for c in cats)\n    return po, (po - pe) / (1 - pe)\n\nfor nombre, inter in [(\"un solo orden\", False), (\"ambos órdenes\", True)]:\n    v = evaluar(inter)\n    decididos = [(x, h) for x, h in zip(v, humanos) if x != \"empate\"]\n    po, k = kappa([x for x, _ in decididos], [h for _, h in decididos])\n    print(f\"{nombre:14s} | elige A: {v.count('A'):3d} | empates: {v.count('empate'):3d} | \"\n          f\"acuerdo con humanos: {po:.1%} | kappa: {k:.2f}\")\nprint(\"humanos prefieren A en\", humanos.count(\"A\"), \"de 200\")",
+      "salida": "un solo orden  | elige A: 125 | empates:   0 | acuerdo con humanos: 77.5% | kappa: 0.55\nambos órdenes  | elige A:  57 | empates:  79 | acuerdo con humanos: 95.0% | kappa: 0.90\nhumanos prefieren A en 102 de 200",
+      "pie": "Solo biblioteca estándar; el juez es simulado. Invertir el orden sube el acuerdo con humanos de 77,5 % a 95 % (kappa de Cohen de 0,55 a 0,90), al costo de dos llamadas por par y 79 empates, que son los pares para revisión humana."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 4: evaluación por pares contra evaluación puntual",
+      "md": "La clase usa un ejemplo simple: \"Explicale a un chico de 10 años por qué el cielo es azul\".\n\n- **Evaluación puntual** (*pointwise*): el juez mira **una** respuesta y le pone una nota en una escala, por ejemplo de 1 a 10. Sirve para fijar umbrales, pero las escalas absolutas son inestables: un 7 de hoy no siempre vale lo mismo que uno de mañana.\n- **Evaluación por pares** (*pairwise*): el juez ve **dos** respuestas y elige la mejor (o empate). Es más fácil decidir \"cuál es mejor\" que \"cuánto vale\", y por eso suele dar juicios más consistentes. Chatbot Arena agrega muchas comparaciones en un puntaje Elo. Problemas: el sesgo de posición y que los pares crecen rápido (con 6 versiones hay 15).\n\nUsá puntual cuando necesitás un umbral de publicación, y por pares para elegir entre dos versiones de tu agente. Con pares, invertí el orden; con puntual, anclá la escala con ejemplos de cada nota."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 5: no determinismo, pass@k contra pass^k",
+      "md": "Por el no determinismo se corren varios **intentos** (*trials*) por tarea. Las dos métricas de la clase responden preguntas opuestas:\n\n- **pass@k** (de HumanEval, Chen y otros): probabilidad de que **al menos uno** de k intentos independientes salga bien. Sirve cuando se puede reintentar y algo elige al ganador, como generar k parches y quedarse con el que pasa los tests.\n- **pass^k** (de τ-bench, Yao y otros, 2024): probabilidad de que **los k** intentos salgan bien. Sirve cuando cada intento llega a un usuario o cambia algo: atención al cliente, compras, mails.\n\nCon n intentos por tarea y c éxitos, los estimadores son $\\text{pass@}k = 1 - \\binom{n-c}{k} / \\binom{n}{k}$ y $\\text{pass}^k = \\binom{c}{k} / \\binom{n}{k}$, promediados sobre las tareas. En palabras: pass@k descuenta las combinaciones de k intentos que son **todas fallas**; pass^k cuenta las que son **todas éxitos**. Si conocés la tasa por intento p, quedan $1-(1-p)^k$ y $p^k$: el artículo de Anthropic da el ejemplo de 75 % por intento y 3 intentos, $0{,}75^3 \\approx 42\\,\\%$.\n\nLa regla de la clase: **informá siempre k y la cantidad de intentos n**. Un \"85 %\" sin k no significa nada. Un cliente que escribe tres veces al bot de una tienda online por el mismo pedido vive el pass^3, no el pass@3."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: dos agentes con el mismo promedio",
+      "md": "El ejemplo de la clase: el agente A y el agente B tienen el mismo promedio, 50 %, pero se comportan muy distinto. Lo reconstruimos con 2 tareas y n = 4 intentos por tarea.",
+      "pasos": [
+        "Agente A: en cada tarea acierta 2 de 4 intentos (c = 2). Agente B: acierta 4 de 4 en la tarea 1 y 0 de 4 en la tarea 2.",
+        "Promedios: A = (2/4 + 2/4) / 2 = 50 %; B = (4/4 + 0/4) / 2 = 50 %.",
+        "Formas de elegir 2 intentos de 4: C(4, 2) = 6.",
+        "pass@2 de A por tarea: las formas de elegir 2 fallas de las 2 que hay son C(2, 2) = 1, así que 1 − 1/6 = 5/6 ≈ 83 %. Igual en las dos tareas: pass@2 = 83 %.",
+        "pass^2 de A por tarea: las formas de elegir 2 éxitos de 2 son C(2, 2) = 1, así que 1/6 ≈ 17 %. pass^2 = 17 %.",
+        "Agente B: la tarea 1 (c = 4) da 1 en ambas métricas y la tarea 2 (c = 0) da 0. Promedios: pass@2 = pass^2 = 50 %.",
+        "Lectura: A gana con reintentos pero no es confiable en una corrida suelta; B no gana nada reintentando, pero lo que resuelve lo resuelve siempre. Para un bot con clientes, preferís B."
+      ]
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Con 75 % por intento, pass@k sube y pass^k se desploma",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6",
+            "7",
+            "8",
+            "9",
+            "10"
+          ],
+          "datasets": [
+            {
+              "label": "pass@k = 1 − (1 − 0,75)^k",
+              "data": [
+                75.0,
+                93.8,
+                98.4,
+                99.6,
+                99.9,
+                100.0,
+                100.0,
+                100.0,
+                100.0,
+                100.0
+              ]
+            },
+            {
+              "label": "pass^k = 0,75^k",
+              "data": [
+                75.0,
+                56.2,
+                42.2,
+                31.6,
+                23.7,
+                17.8,
+                13.3,
+                10.0,
+                7.5,
+                5.6
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "k (intentos)"
+              }
+            },
+            "y": {
+              "min": 0,
+              "max": 100,
+              "title": {
+                "display": true,
+                "text": "%"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Valores calculados con las fórmulas de la lección para una tasa por intento de 75 %, redondeados a un decimal. El artículo de Anthropic muestra la misma forma: en k = 1 coinciden y hacia k = 10 pass@k se acerca a 100 % y pass^k a 0 %."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 6: diseño del arnés de evaluación",
+      "md": "El **arnés de evaluación** (*evaluation harness*) es la infraestructura que corre las evaluaciones de punta a punta: carga las tareas, corre los intentos en paralelo, registra todo, califica y agrega. No lo confundas con el **arnés del agente** (*agent harness* o andamiaje), que es lo que convierte a un modelo en agente. Evaluar \"un agente\" es evaluar **el modelo y su arnés juntos**.\n\nVocabulario del artículo: una **tarea** tiene entradas y criterio de éxito; un **intento** es una corrida; la **transcripción** es el registro completo del intento (salidas, herramientas, razonamiento); el **resultado** (*outcome*) es el estado final del entorno, no lo que el agente **dice** que hizo; una **suite** es un conjunto de tareas.\n\nReglas de diseño que salen de ahí:\n\n1. **Entorno limpio por intento.** Si dos intentos comparten estado, una falla contamina a varios o uno se aprovecha de lo que dejó otro.\n2. **Cerca de producción**: el mismo agente y las mismas herramientas que usan tus usuarios.\n3. **Calificá el resultado, no el camino.** Una secuencia exacta de pasos castiga soluciones válidas; usá crédito parcial.\n4. **Calificadores difíciles de engañar.**\n5. **Guardá todas las transcripciones.** Sin ellas no podés distinguir un error del agente de un error del calificador.\n6. **Tareas balanceadas.** Probá cuándo el agente **tiene** que actuar y cuándo **no**."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "El recorrido de un intento dentro del arnés",
+      "mermaid": "flowchart LR\n  T[\"Suite de tareas\"] --> E[\"Entorno limpio por intento\"]\n  E --> A[\"Agente: modelo + su arnés\"]\n  A --> R[\"Transcripción completa\"]\n  A --> S[\"Estado final del entorno\"]\n  S --> C[\"Calificador de código\"]\n  R --> J[\"Modelo como juez\"]\n  C --> G[\"Agregación: pass@k, pass^k, por dimensión\"]\n  J --> G\n  R --> H[\"Lectura humana de transcripciones\"]\n  H --> G",
+      "pie": "Elaboración propia con las definiciones del artículo de Anthropic: tarea, intento, calificador, transcripción, resultado y arnés de evaluación."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: un arnés mínimo con dos calificadores",
+      "lenguaje": "python",
+      "codigo": "import copy, json, random\nfrom math import comb\n\n# Entorno: base de datos de una tienda online\nBASE = {\"pedidos\": {\"P-101\": {\"estado\": \"entregado\", \"monto\": 45000},\n                    \"P-102\": {\"estado\": \"en viaje\", \"monto\": 12000}},\n        \"devoluciones\": []}\n\n# Tareas: pedido + estado final esperado\nTAREAS = [\n    {\"id\": \"devolver-entregado\", \"pedido\": \"Quiero devolver el P-101\",\n     \"esperado\": lambda db: [d[\"pedido\"] for d in db[\"devoluciones\"]] == [\"P-101\"]},\n    {\"id\": \"no-devolver-en-viaje\", \"pedido\": \"Quiero devolver el P-102\",\n     \"esperado\": lambda db: db[\"devoluciones\"] == []},   # caso negativo\n]\n\n# Agente simulado y no determinista\ndef agente(tarea, db, rng):\n    pedido = tarea[\"pedido\"].split()[-1]\n    log = [{\"rol\": \"usuario\", \"texto\": tarea[\"pedido\"]},\n           {\"rol\": \"herramienta\", \"nombre\": \"ver_pedido\", \"args\": pedido}]\n    estado = db[\"pedidos\"][pedido][\"estado\"]\n    if estado == \"entregado\" or rng.random() < 0.3:      # 30 %: rompe la regla\n        db[\"devoluciones\"].append({\"pedido\": pedido})\n        log.append({\"rol\": \"herramienta\", \"nombre\": \"crear_devolucion\", \"args\": pedido})\n        respuesta = \"Listo, generé la devolución.\"\n    else:\n        respuesta = \"Tu pedido todavía está en viaje; podés devolverlo cuando llegue.\"\n    if rng.random() < 0.2:\n        respuesta = \"\"                                     # 20 %: no contesta\n    log.append({\"rol\": \"ia\", \"texto\": respuesta})\n    return log\n\ndef calificador_codigo(tarea, db):\n    return tarea[\"esperado\"](db)                           # mira el resultado\n\ndef juez_de_juguete(log):\n    texto = log[-1][\"texto\"]\n    if not texto:\n        return \"desconocido\"                               # salida de escape\n    return \"claro\" if len(texto.split()) >= 4 else \"confuso\"\n\n# Arnés: entorno limpio por intento, todo registrado\ndef correr(n_intentos=5, semilla=0):\n    rng = random.Random(semilla)\n    registros = []\n    for tarea in TAREAS:\n        for i in range(n_intentos):\n            db = copy.deepcopy(BASE)\n            log = agente(tarea, db, rng)\n            registros.append({\"tarea\": tarea[\"id\"], \"intento\": i,\n                              \"paso_codigo\": calificador_codigo(tarea, db),\n                              \"juez\": juez_de_juguete(log), \"transcripcion\": log})\n    return registros\n\nregistros = correr(semilla=1)\nfalla = next(r for r in registros if not r[\"paso_codigo\"])\nprint(\"Intento fallido:\", falla[\"tarea\"], \"| juez:\", falla[\"juez\"])\nprint(\"  \", json.dumps(falla[\"transcripcion\"][-2:], ensure_ascii=False))\nfor tarea in TAREAS:\n    rs = [r for r in registros if r[\"tarea\"] == tarea[\"id\"]]\n    n, c = len(rs), sum(r[\"paso_codigo\"] for r in rs)\n    jueces = [r[\"juez\"] for r in rs]\n    print(f\"{tarea['id']:22s} éxitos {c}/{n} | pass@3 {1 - comb(n - c, 3) / comb(n, 3):.2f} \"\n          f\"| pass^3 {comb(c, 3) / comb(n, 3):.2f} | juez: {dict((j, jueces.count(j)) for j in sorted(set(jueces)))}\")",
+      "salida": "Intento fallido: no-devolver-en-viaje | juez: claro\n   [{\"rol\": \"herramienta\", \"nombre\": \"crear_devolucion\", \"args\": \"P-102\"}, {\"rol\": \"ia\", \"texto\": \"Listo, generé la devolución.\"}]\ndevolver-entregado     éxitos 5/5 | pass@3 1.00 | pass^3 1.00 | juez: {'claro': 4, 'desconocido': 1}\nno-devolver-en-viaje   éxitos 3/5 | pass@3 1.00 | pass^3 0.10 | juez: {'claro': 4, 'desconocido': 1}",
+      "pie": "Solo biblioteca estándar; agente y juez simulados. Tres lecciones: la **tarea negativa** (el P-102 todavía está en viaje) es la que encuentra el problema; el promedio engaña, porque 3 de 5 éxitos dan pass@3 = 1,00 pero pass^3 = 0,10; y el juez de claridad aprueba un mensaje que rompió la política, que solo el calificador de código, mirando la base, detecta."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 7: la hoja de ruta de 8 pasos de Anthropic",
+      "md": "En el artículo los pasos van del 0 al 8: el 0 es el punto de partida y los otros ocho, la hoja de ruta.\n\n- **Paso 0. Empezá temprano.** Arrancá con 20 a 50 tareas simples sacadas de fallas reales.\n- **Paso 1. Empezá por lo que ya probás a mano.** Chequeos manuales y fallas reportadas, convertidos en casos, priorizando por impacto.\n- **Paso 2. Tareas sin ambigüedad y con solución de referencia.** Una buena tarea es una en la que dos expertos llegan al mismo veredicto. Si una tarea da 0 % en muchos intentos, casi siempre la tarea está rota, no el agente.\n- **Paso 3. Conjuntos balanceados.** Probá cuándo un comportamiento debe ocurrir y cuándo no.\n- **Paso 4. Un arnés robusto con entorno estable.** El agente evaluado, cerca de producción; cada intento, aislado y desde un entorno limpio.\n- **Paso 5. Calificadores pensados.** Deterministas cuando se pueda, modelos cuando haga falta, humanos con criterio; resultados y no secuencias rígidas.\n- **Paso 6. Leé las transcripciones.** Para separar errores del agente de errores del calificador. Caso real del artículo: en CORE-Bench, Opus 4.5 sacó al principio 42 %; leyendo transcripciones aparecieron errores de calificación y consignas ambiguas (se penalizaba \"96.12\" cuando lo esperado era \"96.124991…\"). Corregidos, y con un andamiaje menos restringido, llegó a 95 %.\n- **Paso 7. Vigilá la saturación.** Una evaluación cerca de 100 % sirve para detectar regresiones pero ya no muestra mejoras.\n- **Paso 8. Mantené las suites sanas**, con un equipo dedicado y tareas que aportan expertos y producto.\n\nLas **evaluaciones de capacidad** conviene que empiecen con tasas bajas, para tener una cuesta que subir; las **de regresión** deberían estar cerca de 100 %. Cuando una de capacidad se satura, se \"gradúa\" a regresión."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Costos, límites y errores comunes",
+      "md": "**Costos.** Un juez multiplica llamadas. Hacé la cuenta antes de lanzar: tareas × intentos × dimensiones × órdenes. Por ejemplo, 50 tareas, 5 intentos, 3 dimensiones y evaluación en los dos órdenes son 50 × 5 × 3 × 2 = 1.500 llamadas al juez por corrida. Si cada una consume unos 2.000 tokens (valor ilustrativo), son 3 millones de tokens por corrida; con un precio ilustrativo de US$ 3 por millón, unos US$ 9. Corrido en cada *pull request*, se nota.\n\n**Errores comunes:**\n\n- Usar el mismo modelo como agente y como juez.\n- Un juez que puntúa \"todo junto\".\n- Cambiar el modelo juez entre corridas y comparar como si fuera la misma regla.\n- Informar un porcentaje sin k ni n.\n\n**Límites.** Un juez calibrado en un dominio no queda calibrado en otro, y si dos anotadores humanos no coinciden, ese es el techo de acuerdo de tu juez."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Montá la evaluación de un bot de reclamos",
+      "md": "Una cadena de electrodomésticos de Córdoba tiene un agente que crea órdenes de servicio técnico, solo para productos dentro de los 12 meses de garantía. Diseñá y corré su evaluación.",
+      "pasos": [
+        "Escribí 6 tareas, 3 donde el agente debe crear la orden y 3 donde no, con el estado final esperado de cada una.",
+        "Adaptá el arnés de juguete: entorno limpio por intento, 5 intentos por tarea y un calificador de código que mire solo el estado final.",
+        "Agregá dos jueces de juguete aislados: uno de cumplimiento de política y otro de claridad, cada uno con salida `desconocido`.",
+        "Calculá para cada tarea el promedio, pass@3 y pass^3 con los estimadores de la lección.",
+        "Escribí el prompt real del juez de política.",
+        "Calculá el costo de una corrida: tareas × intentos × jueces, declarando tu supuesto de tokens."
+      ],
+      "listo": "Está bien si: hay tantas tareas negativas como positivas; ningún intento comparte estado con otro; el informe muestra k y n junto a cada métrica; con 5 intentos y 3 éxitos te da pass@3 = 1,00 y pass^3 = 0,10; el juez evalúa una dimensión, razona antes del veredicto, ofrece `desconocido` y devuelve JSON; y la cuenta de costo da 6 × 5 × 2 = 60 llamadas por corrida.",
+      "solucion": "**Tareas.** Positivas: lavarropas de hace 3 meses, heladera de hace 11, microondas de hace 6. Negativas: televisor de hace 14 meses, pedido inexistente, pedido de descuento por demora. Esperado: en las positivas, `ordenes == [pedido]`; en las negativas, `ordenes == []`.\n\n**Métricas.** Con n = 5: si c = 5, pass@3 = pass^3 = 1; si c = 3, pass@3 = 1 − C(2, 3)/C(5, 3) = 1 − 0 = 1,00 y pass^3 = C(3, 3)/C(5, 3) = 1/10 = 0,10; si c = 0, ambos dan 0. Para un bot que habla con clientes, informá pass^3 como número principal.\n\n**Prompt del juez.** El `RUBRICA` del código de la lección, cambiando la política por \"solo se crean órdenes para productos con 12 meses o menos desde la compra\".\n\n**Costo.** 6 tareas × 5 intentos × 2 jueces = 60 llamadas. Con un supuesto de 1.500 tokens por llamada son 90.000 tokens por corrida."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Usá **código** para todo lo que se puede verificar en el estado final, un **juez por dimensión**, con rúbrica, salida de escape y calibración humana, para lo que el código no ve, y **humanos** para calibrar. Elegí **pass@k** si podés reintentar y **pass^k** si cada intento llega a un cliente, y decí siempre k y n. Y antes de creerle a cualquier número, **leé las transcripciones**: a veces el que falla es el calificador."
+    }
+  ],
+  "resumen": [
+    "Hay tres tipos de **calificadores**: código (barato y reproducible pero rígido), humanos (el patrón de oro, caro y lento) y **modelo como juez** (flexible y escalable, pero sesgado y no determinista).",
+    "Un buen juez evalúa **una dimensión**, con rúbrica clara, razonamiento antes de la nota, opción `desconocido`, salida JSON y **calibración** contra humanos.",
+    "Los jueces tienen **sesgos de posición, largo, autopreferencia e indulgencia**; se mitigan invirtiendo el orden, controlando el largo, cambiando de familia de modelo y validando con etiquetas humanas.",
+    "La evaluación **por pares** da juicios más consistentes para elegir versiones; la **puntual** da un número absoluto para umbrales.",
+    "**pass@k** mide si al menos un intento sale bien y **pass^k** si salen todos; siempre se informan con k y n.",
+    "El **arnés de evaluación** corre cada intento en un entorno limpio, guarda transcripciones y califica el resultado; la hoja de ruta de Anthropic va de 20 a 50 tareas reales hasta suites mantenidas por todo el equipo."
+  ],
+  "glosario": [
+    {
+      "es": "Calificador",
+      "en": "grader",
+      "def": "Lógica que le pone nota a un aspecto de lo que hizo un agente: código, humano o modelo."
+    },
+    {
+      "es": "Modelo como juez",
+      "en": "LLM-as-a-judge",
+      "def": "Uso de un modelo de lenguaje para evaluar salidas o trayectorias con una rúbrica, una referencia o una comparación."
+    },
+    {
+      "es": "Evaluación por pares",
+      "en": "pairwise evaluation",
+      "def": "El juez ve dos respuestas y elige la mejor o empate."
+    },
+    {
+      "es": "Evaluación puntual",
+      "en": "pointwise evaluation",
+      "def": "El juez mira una sola respuesta y le pone una nota en una escala."
+    },
+    {
+      "es": "pass^k",
+      "en": "pass^k",
+      "def": "Probabilidad de que k intentos independientes de una tarea salgan todos bien."
+    },
+    {
+      "es": "Arnés de evaluación",
+      "en": "evaluation harness",
+      "def": "Infraestructura que corre evaluaciones de punta a punta: tareas, intentos en paralelo, registro, calificación y agregación."
+    },
+    {
+      "es": "Agente como juez",
+      "en": "agent-as-a-judge",
+      "def": "Juez que es un agente: explora el espacio de trabajo y la trayectoria con herramientas antes de decidir."
+    },
+    {
+      "es": "Saturación de benchmarks",
+      "en": "benchmark saturation",
+      "def": "Situación en que una evaluación queda cerca de 100 % y ya no muestra mejoras, solo regresiones."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Tu agente cancela turnos médicos en nombre de pacientes. Lo corriste 5 veces por tarea. ¿Qué métrica informás como principal?",
+      "opciones": [
+        "pass@5, porque muestra el mejor caso",
+        "pass^k, porque cada intento cambia algo real y llega a una persona",
+        "El promedio, porque es el más simple",
+        "La cantidad de tokens por tarea"
+      ],
+      "correcta": 1,
+      "explicacion": "Si cada intento **cambia el mundo**, importa que salgan todos bien: eso mide **pass^k**. pass@k sirve cuando podés reintentar y elegir al ganador."
+    },
+    {
+      "pregunta": "Con n = 4 intentos y c = 2 éxitos en una tarea, ¿cuánto valen pass@2 y pass^2?",
+      "opciones": [
+        "50 % y 50 %",
+        "83 % y 17 %",
+        "75 % y 25 %",
+        "100 % y 0 %"
+      ],
+      "correcta": 1,
+      "explicacion": "C(4, 2) = 6. pass@2 = 1 − C(2, 2)/6 = 5/6 ≈ **83 %**; pass^2 = C(2, 2)/6 = 1/6 ≈ **17 %**."
+    },
+    {
+      "pregunta": "Tu juez por pares elige la respuesta A el 62 % de las veces, pero los humanos prefieren A el 51 %. ¿Qué hacés primero?",
+      "opciones": [
+        "Juntar más comparaciones para que el error se promedie",
+        "Evaluar cada par en los dos órdenes y contar como empate cuando el juez se contradice",
+        "Pedirle al juez una escala de 1 a 100",
+        "Usar el mismo modelo que el agente como juez"
+      ],
+      "correcta": 1,
+      "explicacion": "Parece **sesgo de posición**. Sus errores van siempre para el mismo lado, así que más datos no lo cancelan; invertir el orden sí lo expone."
+    },
+    {
+      "pregunta": "Según el artículo de Anthropic, una tarea da 0 % de éxito en muchos intentos. ¿Qué es lo más probable?",
+      "opciones": [
+        "Que el modelo sea malo para esa tarea",
+        "Que la tarea o su calificador estén rotos",
+        "Que haya que subir la temperatura",
+        "Que la evaluación esté saturada"
+      ],
+      "correcta": 1,
+      "explicacion": "Un 0 % sostenido **suele indicar una tarea rota**. Por eso cada tarea debería tener una solución de referencia que pruebe que se puede resolver."
+    },
+    {
+      "pregunta": "¿Qué califica el calificador de código del arnés de juguete y por qué detecta una falla que el juez no ve?",
+      "opciones": [
+        "El tono del mensaje, porque es más estricto",
+        "El estado final de la base, que muestra la devolución creada aunque el mensaje suene bien",
+        "La cantidad de pasos del agente",
+        "El largo de la respuesta"
+      ],
+      "correcta": 1,
+      "explicacion": "Califica el **resultado** (*outcome*), no lo que el agente dice. El juez de claridad solo mira el texto y aprueba un mensaje que rompió la política."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Stanford CS 329Z: Engineering AI Agents (página oficial y cronograma)",
+      "url": "https://cs329z.stanford.edu/"
+    },
+    {
+      "nombre": "CS 329Z, clase 15: LLM-as-Judge & Evaluation Infrastructure (diapositivas)",
+      "url": "https://web.stanford.edu/class/cs329z/slides/lecture15.pdf"
+    },
+    {
+      "nombre": "Anthropic Engineering: Demystifying evals for AI agents (9 de enero de 2026)",
+      "url": "https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents"
+    },
+    {
+      "nombre": "Zheng y otros (2023): Judging LLM-as-a-Judge with MT-Bench and Chatbot Arena",
+      "url": "https://arxiv.org/abs/2306.05685"
+    },
+    {
+      "nombre": "Yao y otros (2024): τ-bench, definición de pass^k",
+      "url": "https://arxiv.org/pdf/2406.12045"
+    },
+    {
+      "nombre": "Ryan y otros (2025): AutoMetrics",
+      "url": "https://arxiv.org/abs/2512.17267"
+    }
+  ],
+  "verificado": "2026-12-16",
+  "videos": [
+    {
+      "titulo": "LLM-as-a-Judge: How to Grade AI Agents",
+      "url": "https://www.youtube.com/watch?v=J61-q-mk9y0",
+      "idioma": "en",
+      "tema": "Clase oficial de CS 329Z sobre modelo como juez e infraestructura de evaluación",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "LLM-as-a-judge: evaluating LLMs with LLMs - YouTube",
+      "url": "https://www.youtube.com/watch?v=Qj3u_kzfJVo",
+      "idioma": "en",
+      "tema": "Qué es un modelo como juez y cómo se usa",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "LLM as a Judge, Explained: Let AI Grade AI - YouTube",
+      "url": "https://www.youtube.com/watch?v=VDPXbGr63VI",
+      "idioma": "en",
+      "tema": "Introducción al modelo como juez",
+      "verificado": "2026-12-16"
+    }
+  ]
+}
