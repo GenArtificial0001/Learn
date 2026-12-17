@@ -1,6 +1,6 @@
 # Módulos de programas (lecciones C-)
 
-- **Estado:** En curso · 202 publicadas, 39 pendientes
+- **Estado:** En curso · 210 publicadas, 31 pendientes
 - **Desde:** 16/12/2026 · **Última revisión:** 17/12/2026
 - **Decisión:** [0001](../decisiones/0001-nunca-solo-el-titulo.md)
 
@@ -15,10 +15,11 @@ El kit y el paso a paso están en [tools/modulos/LEEME.md](../../tools/modulos/L
 ## Dónde quedó
 
 - Última publicada: C-2103 (versión 1.32.0).
-- Próxima: C-2104.
+- Próxima: C-2301.
 - Programas con módulos pendientes: Microsoft AI-103, Google Cloud PMLE, IBM AI Engineering, DeepLearning.AI, Hugging Face y Anthropic Academy. Estos no se pueden certificar hasta completarlos.
 
 ## Registro de estado
 
 - 16/12/2026: empieza la escritura de los módulos.
 - 17/12/2026: tanda 10 (16 lecciones, hasta C-2103). Quedan 39. El kit pasa al repositorio (1.33.2).
+- 17/12/2026: tanda 11 (8 lecciones, C-2104 a C-2206): Microsoft AI-103 y Google Cloud PMLE completos. Quedan 31 (1.35.0).

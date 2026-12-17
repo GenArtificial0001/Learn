@@ -10,6 +10,14 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.35.0] - 2026-12-17
+
+### Agregado
+- **8 módulos de programas con su lección completa**: Microsoft AI-103 queda completo (C-2104 Análisis de texto, C-2105 Extracción de información) y Google Cloud Professional Machine Learning Engineer también (C-2201 a C-2206: soluciones low-code, datos y modelos en equipo, escalar prototipos, servir modelos, pipelines y monitoreo). Cada una con temas oficiales de la guía del examen, código de ejemplo con su salida real, cuestionario, glosario y videos candidatos.
+- 39 términos nuevos en el diccionario.
+- **Exámenes finales** de Microsoft AI-103 y Google Cloud PMLE: ya se pueden certificar. Son 27 cursos certificables.
+- Quedan 31 módulos pendientes, desde C-2301 (IBM AI Engineering).
+
 ## [1.34.0] - 2026-12-17
 
 ### Agregado

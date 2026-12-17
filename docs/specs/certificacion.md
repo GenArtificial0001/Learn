@@ -14,7 +14,7 @@
 ## Qué hace
 
 - **Dónde se ve:** sección **Certificación** del menú (`certificacion/`, y cada curso en `certificacion/?curso=<id>`).
-- **Cursos:** 31, los de `tools/cursos.py` (en la web, `cursosCertificables()` en app.js arma la misma lista). Hoy 25 están completos; los 6 programas con módulos pendientes (microsoft-ai-103, google-cloud-pmle, ibm-ai-engineering, deeplearningai-ruta-ai-engineering, hugging-face-cursos, anthropic-academy-claude-api) se pueden ir rindiendo pero el examen final se habilita cuando estén completos.
+- **Cursos:** 31, los de `tools/cursos.py` (en la web, `cursosCertificables()` en app.js arma la misma lista). Hoy 27 están completos; los 4 programas con módulos pendientes (ibm-ai-engineering, deeplearningai-ruta-ai-engineering, hugging-face-cursos, anthropic-academy-claude-api) se pueden ir rindiendo pero el examen final se habilita cuando estén completos.
 - **Requisitos (70 % o más):** cada cuestionario de lección (`learn.quiz`), cada examen de módulo y el examen final.
 - **Examen de módulo:** hasta 15 preguntas sorteadas de los cuestionarios de sus lecciones. Un módulo de una sola lección se aprueba con el cuestionario de esa lección.
 - **Examen final:** 20 preguntas: 10 de los cuestionarios de 10 lecciones distintas y 10 del banco integrador `data/examenes/<curso>.json` (15 preguntas por curso, cada una con las lecciones que integra).
@@ -41,3 +41,4 @@ Con la web estática las respuestas están en el repositorio público y el avanc
 - 17/12/2026: propuesta escrita y enviada.
 - 17/12/2026: alcance aprobado ("Avanza con todo") y sin límite de tiempo. Bancos integradores de los 25 cursos completos (375 preguntas).
 - 17/12/2026: sección Certificación, exámenes y PDF prototipo publicados (1.34.0).
+- 17/12/2026: exámenes finales de microsoft-ai-103 y google-cloud-pmle; 27 cursos certificables (1.35.0).
