@@ -10,6 +10,14 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.31.2] - 2026-12-17
+
+### Arreglado
+- La revisión automática de videos fallaba al elegir un video nuevo que no tenía fecha de verificación, y por eso no se guardó la elección de la madrugada. Ahora, cuando la revisión comprueba en YouTube que un video existe, le pone la fecha de ese día.
+
+### Agregado
+- Candidatos de video para N-004 (criptografía post-cuántica) y C-1713 (seguridad de la IA agéntica). La revisión automática los comprueba y elige por vistas y "me gusta".
+
 ## [1.31.1] - 2026-12-17
 
 ### Agregado

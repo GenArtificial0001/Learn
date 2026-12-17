@@ -292,6 +292,8 @@ def main():
                     continue
                 if isinstance(info, dict) and info.get("author_name"):
                     v["canal"] = info["author_name"]
+                if est == "ok" and not sin_red and not isinstance(v.get("verificado"), str):
+                    v["verificado"] = HOY  # se acaba de comprobar que existe
                 medir(v)
                 vivos.append((clave_orden(v, pos), v))
             vivos.sort(key=lambda x: x[0])
@@ -317,6 +319,8 @@ def main():
                     if est == "ok":
                         if isinstance(info, dict) and info.get("author_name"):
                             c["canal"] = info["author_name"]
+                        if not sin_red and not isinstance(c.get("verificado"), str):
+                            c["verificado"] = HOY
                         medir(c)
                         puesto = c
                         break
