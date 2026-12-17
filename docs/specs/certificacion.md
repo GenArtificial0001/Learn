@@ -8,7 +8,7 @@
 
 - El documento se llama "Certificación de finalización emitida por Learn. No es un título oficial." Nunca "título", "oficial", "validez nacional" ni "Diploma".
 - Ninguna institución de los programas figura como emisora, ni con su nombre ni con su logo.
-- Tiene un espacio para la firma digital del responsable de Learn. Cómo figura su nombre se completa en `data/emisor.json` → `firmante` (hoy vacío: el PDF dice "Firma del responsable de Learn"). No se inventan datos del firmante.
+- Tiene un espacio para la firma digital del responsable de Learn. Figura como "Jorge Oscar Gamez · Ingeniero Informático" (`data/emisor.json` → `firmante`), como lo pidió el responsable de Learn el 17/12/2026. No se inventan otros datos del firmante.
 - La empresa emisora queda en blanco (`data/emisor.json` → `empresa`) hasta que esté inscripta.
 
 ## Qué hace
@@ -32,9 +32,9 @@ Cuando un programa termina sus módulos, `python3 tools/validar.py` avisa que fa
 
 Con la web estática las respuestas están en el repositorio público y el avance vive en el navegador: no es a prueba de trampas. El PDF solo cuenta si su código figura en [Verificar](verificacion.md). Se resuelve con [cuentas y base de datos](cuentas-y-base-de-datos.md).
 
-## Pendiente (lo define el responsable de Learn)
+## Pendiente
 
-- Cómo figura la firma (nombre y título profesional) en `data/emisor.json`.
+- Nada del lado de la Certificación; la verificación tiene sus pendientes en [verificacion.md](verificacion.md).
 
 ## Registro de estado
 
@@ -42,3 +42,4 @@ Con la web estática las respuestas están en el repositorio público y el avanc
 - 17/12/2026: alcance aprobado ("Avanza con todo") y sin límite de tiempo. Bancos integradores de los 25 cursos completos (375 preguntas).
 - 17/12/2026: sección Certificación, exámenes y PDF prototipo publicados (1.34.0).
 - 17/12/2026: exámenes finales de microsoft-ai-103 y google-cloud-pmle; 27 cursos certificables (1.35.0).
+- 17/12/2026: firma "Jorge Oscar Gamez · Ingeniero Informático", definida por el responsable de Learn.

@@ -48,7 +48,7 @@ Si un dato aparece en dos lugares y no coinciden, vale el de esta tabla y se cor
 - **Certificación**: nunca usar "título", "oficial", "validez nacional" ni "Diploma" para nombrar lo que emite Learn. Texto base: "Certificación de finalización emitida por Learn. No es un título oficial." Ninguna institución de los programas figura como emisora, ni con su nombre ni con su logo. Ver [docs/specs/certificacion.md](docs/specs/certificacion.md). Mientras la web sea estática nada es a prueba de trampas: no lo presentes como si lo fuera.
 - **Lista de códigos verificados** (`data/certificaciones.json`): solo la carga el responsable de Learn después de revisar cada caso. El nombre de la persona va solo si ella acepta que se publique.
 - **Empresa emisora**: no se nombra ninguna hasta que esté inscripta; el valor vive en `data/emisor.json` y hoy está vacío.
-- **Firma**: no se inventan datos del firmante (nombre, título profesional, matrícula); se completan en `data/emisor.json` solo cuando él los dé.
+- **Firma**: no se inventan datos del firmante. En `data/emisor.json` figuran nombre completo y título profesional porque el responsable de Learn los pidió así el 17/12/2026, sabiendo que el repositorio es público. No agregues otros datos suyos (matrícula, documento, contacto) sin que él los dé.
 - **Audio**: no se genera ni se sube audio grabado; la web usa la voz del navegador.
 - **Práctica (P-) y Carrera (E-)**: la actualización diaria no las toca.
 - **Precios**: ningún script cambia un monto solo; solo marca "a revisar".

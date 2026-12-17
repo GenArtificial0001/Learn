@@ -10,6 +10,16 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.36.0] - 2026-12-17
+
+### Agregado
+- **8 módulos de IBM AI Engineering** con su lección completa (C-2301 a C-2308): Machine Learning con Python, introducción al deep learning con Keras, deep learning con Keras y TensorFlow, introducción a redes neuronales con PyTorch, deep learning con PyTorch, proyecto final con deep learning, arquitecturas generativas y tokenización, y embeddings, n-gramas y encoder-decoder. Cada una con sus temas oficiales, código de ejemplo, cuestionario, glosario y videos candidatos.
+- 42 términos nuevos en el diccionario.
+
+### Cambiado
+- **Certificación**: el espacio de la firma ahora dice "Jorge Oscar Gamez · Ingeniero Informático", como lo pidió el responsable de Learn.
+- Quedan 23 módulos pendientes, desde C-2309.
+
 ## [1.35.0] - 2026-12-17
 
 ### Agregado
