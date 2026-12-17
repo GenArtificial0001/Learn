@@ -2,26 +2,27 @@
 
 Este archivo es para retomar el proyecto sin contexto previo, sea una persona o una IA. Dice qué es Learn, cómo está hoy, qué se decidió y por qué, qué falta decidir y qué sigue. Se actualiza con cada subida a `main`, igual que [CHANGELOG.md](CHANGELOG.md).
 
-**Última actualización:** 17/12/2026 09:40 (Argentina) · versión 1.37.0
+**Última actualización:** 17/12/2026 09:45 (Argentina) · versión 1.38.0
 
 ## Cómo retomar (leé esto primero)
 
 Esta sección se actualiza al terminar cada paso, aunque sea chico, y se sube a `main` en el momento.
 
-**Último commit de trabajo:** el de la 1.37.0 (spec-driven development: 4 programas, 17 lecciones, exámenes, y correcciones del harness). Antes: `b120cb4` (1.36.0). Confirmalo con `git log --oneline -3`.
+**Último commit de trabajo:** el de la 1.38.0 (harness: 3 programas, 16 lecciones y exámenes; avance guardado en el navegador). Antes: `fd56ca2` (1.37.0). Confirmalo con `git log --oneline -3`.
 
 **Si es tu primera vez acá:** leé [AGENTS.md](AGENTS.md) antes de tocar nada.
 
 **Qué se estaba haciendo y en qué paso exacto:**
 - **Spec-driven development: hecho (1.37.0).** 4 programas de referencia nuevos en Carreras (27 Platzi, 28 DeepLearning.AI, 29 Microsoft Learn, 30 Udemy), completos y certificables. Spec: [docs/specs/sdd.md](docs/specs/sdd.md), decisión [0014](docs/decisiones/0014-sdd-como-programas-de-referencia.md).
-- **Curso de harness: pedido, sin empezar.** El responsable lo pidió el 17/12/2026 como curso aparte de SDD (pasó dos cursos de Udemy, un informe de LangChain y un video). Va antes de seguir con C-2309.
-- **Certificación: publicada como prototipo (1.34.0).** Sección Certificación con los 35 cursos, exámenes de módulo, examen final (bancos en `data/examenes/`, 31 cursos), PDF con jsPDF y página Verificar con `data/certificaciones.json` vacía. Spec: [docs/specs/certificacion.md](docs/specs/certificacion.md). Cuando un programa termine sus módulos, `validar.py` avisa que le falta el banco del examen final: escribirlo como dice la spec.
+- **Curso de harness: 3 de 5 programas publicados (1.38.0).** 31 DeepLearning.AI, 32 Coursera (Eden Marco) y 33 Udemy (Fikayo Adepoju), completos y certificables. Faltan 34 (Udemy, Harness Engineering Masterclass) y 35 (Udacity, Harness Engineering with Claude and Claude Code): todavía no están en `data/carreras.json`; se agregan junto con sus lecciones, con los temas y precios que ya están en la spec. Spec: [docs/specs/harness.md](docs/specs/harness.md), decisión [0016](docs/decisiones/0016-harness-como-curso-aparte.md).
+- **Avance guardado en el navegador (1.38.0).** "Continuar donde quedaste", posición de lectura y avance y ahorro por curso, en `learn.avance` (localStorage). Spec: [docs/specs/progreso-en-navegador.md](docs/specs/progreso-en-navegador.md), decisión [0015](docs/decisiones/0015-progreso-en-el-navegador.md). Pruebas: `node tools/probar_avance.js` (también corre en la acción "Probar avance").
+- **Certificación: publicada como prototipo (1.34.0).** Sección Certificación con los 38 cursos, exámenes de módulo, examen final (bancos en `data/examenes/`, 34 cursos), PDF con jsPDF y página Verificar con `data/certificaciones.json` vacía. Spec: [docs/specs/certificacion.md](docs/specs/certificacion.md). Cuando un programa termine sus módulos, `validar.py` avisa que le falta el banco del examen final: escribirlo como dice la spec.
 - Los módulos de programas van por **C-2308** (IBM AI Engineering, módulo 8). El próximo es **C-2309**. Quedan 23, listados en `tools/pendientes_programas.txt` (el primero de la lista es el próximo).
 - La acción "Videos" elige sola los videos de las lecciones nuevas al subir `data/videos_candidatos.json`; las anteriores ya los tienen.
 - No hay ningún archivo a medio editar: todo lo hecho está subido.
 
 **Siguiente paso concreto:**
-1. Curso de harness: revisar los cursos de referencia, escribir la spec y las lecciones con el ejemplo del propio harness de Learn (como en SDD).
+1. Curso de harness: programas 34 y 35 como dice [docs/specs/harness.md](docs/specs/harness.md) (agregarlos a `carreras.json`, `armar_entrada.py`, escribir con `tools/modulos/PROMPT_C.md`, `AGREGADO.md` y el agregado de harness que resume la decisión 0016, integrar, exámenes).
 2. Seguir los módulos: `python3 tools/modulos/armar_entrada.py`, escribir de C-2309 en adelante siguiendo `tools/modulos/PROMPT_C.md` y `tools/modulos/AGREGADO.md`, integrar con `python3 tools/modulos/integrar.py C-2309 ...` y cerrar la tanda (CHANGELOG, `?v=`, `paginas.py`, `validar.py`, subir). Detalle en [tools/modulos/LEEME.md](tools/modulos/LEEME.md) y [docs/specs/modulos-programas.md](docs/specs/modulos-programas.md).
 
 **Comandos que vas a usar:**
@@ -62,16 +63,16 @@ Antes de subir cualquier cambio: `python3 tools/validar.py` tiene que terminar e
 
 | Qué | Cuánto |
 |---|---|
-| Lecciones publicadas | 454 |
+| Lecciones publicadas | 470 |
 | Temario (L-) | 109 de 109, completo |
 | Práctica "Aprendé a usar" (P-) | 66 |
 | Carrera de AI Engineer (E-) | 40 |
-| Módulos de programas (C-) | 235 publicados, 23 pendientes (30 programas) |
+| Módulos de programas (C-) | 251 publicados, 23 pendientes (33 programas) |
 | Temas nuevos salidos de noticias (N-) | 4 |
 | Novedades | 54 |
-| Términos del diccionario | 2.015 |
+| Términos del diccionario | 2.050 |
 | Lecciones con videos elegidos por vistas y "me gusta" | todas |
-| Preguntas de cuestionario | 2.397, una tanda por lección |
+| Preguntas de cuestionario | 2.477, una tanda por lección |
 
 **Pendiente con números**
 
@@ -87,9 +88,12 @@ Antes de subir cualquier cambio: `python3 tools/validar.py` tiene que terminar e
 ## Preguntas abiertas
 
 1. **Por dónde se mandan los códigos a verificar** y si en la lista pública va el nombre de la persona o solo código, curso y fecha: lo define el responsable de Learn.
+2. **Fila de programas estimados en "Tu avance por curso":** si la persona empezó un solo programa estimado, esa fila deja ver la estimación de ese programa. Ver [decisión 0015](docs/decisiones/0015-progreso-en-el-navegador.md).
+3. **Precio de Skliar (SDD):** se estimó antes de tener un comparable de harness; queda por decidir si se re-estima con el precio de Adepoju (US$119,99). Ver [docs/specs/harness.md](docs/specs/harness.md).
 
 ## Próximos pasos
 
-1. Curso de harness (pedido el 17/12/2026).
-2. Seguir con los 23 módulos pendientes desde C-2309, en tandas validadas y anotadas en el CHANGELOG.
-3. Mantener la actualización diaria de las 00:00 (a mano si cambiás de IA, ver "Cómo retomar") y la pausa de subidas.
+1. Probar el avance guardado en un navegador real (home, curso, Progreso, posición de lectura, claro/oscuro, celular) y anotar el resultado en la spec.
+2. Curso de harness: programas 34 (Udemy Masterclass) y 35 (Udacity).
+3. Seguir con los 23 módulos pendientes desde C-2309, en tandas validadas y anotadas en el CHANGELOG.
+4. Mantener la actualización diaria de las 00:00 (a mano si cambiás de IA, ver "Cómo retomar") y la pausa de subidas.

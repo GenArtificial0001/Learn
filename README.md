@@ -14,7 +14,7 @@ Web didáctica y **auto actualizable** para aprender Inteligencia Artificial en 
 - **Menú lateral** con botón ☰ (en pantallas anchas queda fijo al costado) y **barra de avance del curso** abajo de todo, con el porcentaje de lecciones estudiadas.
 - **Fuentes**: canales de YouTube, podcasts, newsletters, repositorios y comunidades para estar al día con IA, con filtros por formato, idioma y nivel.
 - **Versión y cambios**: el pie muestra la versión y la página Cambios lee `CHANGELOG.md`.
-- **Progreso**: cómo crece la web y cuánto estudiaste vos (guardado en tu navegador).
+- **Progreso**: cómo crece la web y cuánto estudiaste vos, curso por curso, con el ahorro de cada uno y "Continuar donde quedaste" (todo guardado en tu navegador).
 - **Videos de YouTube** en cada lección, embebidos: se ve la miniatura y el reproductor carga solo al tocarla. Se eligen entre varios candidatos por vistas y "me gusta", y una acción de GitHub los revisa cada domingo.
 - Se actualiza **todos los días a las 00:00** (hora de Argentina). Todas las automatizaciones están en [AUTOMATIZACION.md](AUTOMATIZACION.md).
 
@@ -32,6 +32,7 @@ assets/css/style.css     estilos (modo claro y oscuro)
 assets/js/voz.js         escuchar con la voz del navegador
 tools/audio/             saca el texto de cada página como se lee (se usa en las pruebas)
 assets/js/app.js         vistas: inicio, temario, lección, novedades, progreso, diccionario
+assets/js/avance.js      avance por curso, dónde quedaste y ahorro desglosado (se prueba con node)
 assets/js/widgets.js     interactivos de las lecciones
 data/temario.json        temario completo por bloques y módulos
 data/practica.json       programa de la sección práctica "Aprendé a usar" (rutas y niveles)

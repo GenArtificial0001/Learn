@@ -18,3 +18,5 @@ Un archivo por decisión, numerado en orden. Cada uno dice el contexto, la decis
 | [0012](0012-precios-estimados.md) | Precio estimado para los programas que no publican precio | 17/12/2026 | Vigente |
 | [0013](0013-alcance-certificacion.md) | Alcance de la Certificación y exámenes sin límite de tiempo | 17/12/2026 | Vigente |
 | [0014](0014-sdd-como-programas-de-referencia.md) | Spec-driven development como programas de referencia, con Learn como ejemplo | 17/12/2026 | Vigente |
+| [0015](0015-progreso-en-el-navegador.md) | Progreso por curso y "Continuar donde quedaste" guardados en el navegador | 17/12/2026 | Vigente |
+| [0016](0016-harness-como-curso-aparte.md) | Harness de agentes como curso aparte, con programas de referencia y Learn como ejemplo | 17/12/2026 | Vigente |

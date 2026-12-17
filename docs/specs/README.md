@@ -13,4 +13,6 @@ Si una spec tiene preguntas pendientes, también figuran en "Preguntas abiertas"
 | [Certificación y exámenes](certificacion.md) | Hecha (prototipo) | 17/12/2026 |
 | [Verificación de certificaciones](verificacion.md) | Hecha (prototipo) | 17/12/2026 |
 | [Spec-driven development](sdd.md) | Hecha | 17/12/2026 |
+| [Harness de agentes](harness.md) | En curso (3 de 5 programas) | 17/12/2026 |
+| [Progreso en el navegador](progreso-en-navegador.md) | En curso (falta probarla en un navegador) | 17/12/2026 |
 | [Cuentas, progreso por persona y base de datos](cuentas-y-base-de-datos.md) | Objetivo, sin diseño | 17/12/2026 |

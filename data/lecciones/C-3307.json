@@ -1,0 +1,406 @@
+{
+  "id": "C-3307",
+  "titulo": "La capa de gestión de contexto",
+  "subtitulo": "Detectar el context rot, compactar al cruzar un umbral y descargar salidas grandes a disco sin perderlas",
+  "modulo": "Fikayo Adepoju, en Udemy · Agentic Harness Engineering: Harness Design for AI Engineers · Módulo 7",
+  "programa": "udemy-harness-adepoju",
+  "minutos": 36,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Explicar qué es el context rot y por qué una ventana más grande no lo resuelve, con los resultados del informe de Chroma",
+    "Diseñar una compactación: elegir el umbral, qué conservar en el resumen y cómo evitar el bucle de compactación",
+    "Implementar la descarga de salidas de herramientas con ruta, vista previa útil y una herramienta para volver al dato",
+    "Calcular a mano cuándo compacta un agente y cuántos tokens ahorra la descarga",
+    "Comparar en un taller un contexto completo con uno administrado, midiendo tokens y aciertos"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla el **módulo 7 de *Agentic Harness Engineering: Harness Design for AI Engineers***, el curso de Fikayo Adepoju en Udemy (en inglés, con subtítulos automáticos). En Udemy es la sección 8, *The Context Management Layer*: cuatro clases y una hora y media de video. Learn junta la introducción del curso con la primera sección, por eso acá es el módulo 7 de 9.\n\nLos temas oficiales, en el orden del curso:\n\n1. Qué es el context rot: cómo una ventana de contexto que se llena empeora al modelo\n2. Implementar la compactación: detectar umbrales y resumir en un contexto nuevo\n3. Descargar llamadas a herramientas: sacar del contexto las salidas grandes sin perderlas\n4. Taller práctico: contexto completo frente a contexto administrado\n\nLa cuarta clase figura en Udemy con duración 0:01: es un taller para hacer por tu cuenta. Acá lo desarrollamos como taller, con un experimento armado por Learn, sin suponer qué muestra el video. La descripción del curso habla de *compaction hooks* y *tool call offloading middleware*; vamos a ver qué son y cómo se escriben, con un harness de juguete que corre y con lo que dicen la documentación de Anthropic, la de LangChain (Deep Agents) y el informe *Context Rot* de Chroma.\n\nVenís de los módulos donde el harness aprendió a leer y escribir archivos, a ejecutar código y a recordar entre sesiones. Todo eso produce texto que entra en el contexto. Este módulo trata de **qué hacer cuando ese texto se vuelve demasiado**. Si querés repasar qué es un harness, mirá E-039; para contexto en agentes de código, P-065."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Qué es el context rot: cómo una ventana de contexto que se llena empeora al modelo",
+      "md": "Pensá en un escritorio. Si tenés tres papeles, encontrás el que buscás en un segundo. Si tenés trescientos apilados, el papel sigue ahí, pero tardás más, te confundís con uno parecido y a veces agarrás el equivocado. Con un modelo de lenguaje pasa algo parecido: que algo **esté** en la ventana de contexto no garantiza que el modelo **lo use bien**.\n\n**Context rot** (literalmente, \"pudrición del contexto\") es el nombre que se le dio a ese efecto: a medida que crece la cantidad de tokens de entrada, el rendimiento del modelo se vuelve menos confiable. La guía de Anthropic sobre ingeniería de contexto (29/9/2025) lo explica con una idea útil: los modelos tienen un **presupuesto de atención** (*attention budget*) y cada token nuevo gasta una parte. Por eso dice que el contexto es un recurso finito y que hay que buscar el conjunto más chico de tokens con más señal.\n\n**Qué midió Chroma.** El informe técnico *Context Rot: How Increasing Input Tokens Impacts LLM Performance* (Kelly Hong, Anton Troynikov y Jeff Huber, 14/7/2025) probó 18 modelos de Anthropic, OpenAI, Google y Alibaba con tareas simples, de las que se suelen considerar \"resueltas\", variando solo el largo de la entrada (8 largos y 11 posiciones de la aguja en cada experimento). Lo que encontró:\n\n- El rendimiento cae a medida que crece la entrada, aunque la tarea no se vuelva más difícil.\n- Cuanto **menos se parece** la pregunta a la respuesta escondida, más rápido cae.\n- Un solo **distractor** (un texto parecido a la respuesta, pero equivocado) ya empeora el resultado frente a no tener ninguno.\n- Sorprendente: con el texto de relleno **mezclado al azar** les fue mejor que con un texto coherente. La estructura del contexto importa, no solo su largo.\n- En LongMemEval, con preguntas sobre conversaciones largas, todos los modelos respondieron mejor con un prompt enfocado de unos 300 tokens que con el completo de unos 113.000.\n\n**Por qué esto es problema del harness.** Un chat común crece de a poco. Un agente, en cambio, mete en el contexto todo lo que devuelven sus herramientas: un `cat` de un archivo de 2.000 líneas, la salida de un test que falló, una página web entera. En 30 pasos podés tener cien mil tokens, la mayoría basura vieja. Y la ventana tiene un **límite duro**: si te pasás, la API devuelve error o el harness tiene que recortar. Antes de llegar al límite ya tenés el problema más sutil: el modelo empieza a olvidar la instrucción del principio, a repetir una herramienta que ya usó o a mezclar datos viejos con nuevos.\n\nOjo con dos ideas equivocadas. Primero, **una ventana más grande no lo arregla**: mueve el límite duro, pero el context rot sigue. Segundo, el efecto no es un precipicio en un número mágico de tokens; depende del modelo, de la tarea y de cuánto distractor haya. Por eso el harness no puede \"confiar en que entra\": tiene que **administrar** qué entra."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Síntomas de un contexto que se pudre y qué pieza del harness los ataca",
+      "columnas": [
+        "Síntoma en el agente",
+        "Causa probable",
+        "Pieza del harness que ayuda"
+      ],
+      "filas": [
+        [
+          "Se olvida una regla que el usuario dio al principio (la moneda, el formato, una prohibición)",
+          "La instrucción quedó enterrada bajo miles de tokens de salidas o fue recortada",
+          "Compactación que copia las instrucciones al resumen; reinyección después de compactar"
+        ],
+        [
+          "Vuelve a llamar la misma herramienta con los mismos argumentos",
+          "No encuentra, o no atiende, el resultado anterior",
+          "Descarga con ruta estable y vista previa; resumen con lo ya hecho"
+        ],
+        [
+          "Cita un dato viejo como si fuera el actual",
+          "Dos versiones del mismo archivo conviven en el contexto (distractor)",
+          "Limpiar resultados de herramientas viejos; releer justo a tiempo"
+        ],
+        [
+          "Responde peor y más lento en la hora 3 que en el minuto 5",
+          "Entrada muy larga: más costo, más latencia, menos atención por token",
+          "Umbral de compactación y salidas de herramientas acotadas"
+        ],
+        [
+          "La API devuelve error por exceso de tokens",
+          "Se pasó el límite duro de la ventana",
+          "Medir tokens antes de cada llamada y compactar antes del límite"
+        ]
+      ],
+      "pie": "Elaboración propia a partir del informe de Chroma y de la guía de ingeniería de contexto de Anthropic. Las piezas de la tercera columna son las que desarrolla este módulo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Implementar la compactación: detectar umbrales y resumir en un contexto nuevo",
+      "md": "**La idea.** Compactar es cambiar una conversación larga por **un resumen más los últimos mensajes**, y seguir trabajando en un contexto nuevo y corto. Es lo que hacés cuando le pasás una tarea a un compañero: no le reenviás los 200 mails, le escribís un párrafo con el objetivo, lo que ya se hizo, lo que falta y los archivos que tiene que mirar.\n\n**Las tres decisiones de diseño.**\n\n1. **Cuándo.** El harness mide los tokens del contexto antes de cada llamada al modelo y compara contra un **umbral**: una fracción de la ventana, por ejemplo 75 % u 85 %. La fórmula es simple: *compactar si tokens_actuales > umbral × ventana*. Medir no es gratis: lo exacto es usar el contador de tokens del proveedor; lo barato es aproximar (unos 4 caracteres por token en inglés; en español suele dar algo más de tokens por palabra). Con aproximaciones, dejá margen.\n2. **Qué conservar.** El resumen tiene que guardar lo que un agente nuevo necesita para seguir sin preguntar: el **objetivo** y las **instrucciones del usuario** (casi textuales), las **decisiones** tomadas y por qué, los **hallazgos** (datos, errores encontrados), qué **archivos** se crearon o se descargaron y dónde están, y el **próximo paso**. Lo que se puede tirar: salidas crudas que ya se analizaron, intentos fallidos repetidos, razonamiento intermedio.\n3. **Qué queda después.** El contexto nuevo es: prompt de sistema + resumen + los últimos *k* mensajes, para que el modelo no pierda el hilo inmediato.\n\n**Cómo lo hacen herramientas reales** (documentación leída el 17/12/2026):\n\n- **Anthropic** cuenta que en Claude Code la compactación pasa el historial al modelo para que resuma y comprima lo crítico, y que el agente sigue con ese contexto comprimido más los cinco archivos a los que accedió más recientemente. También describe una forma más liviana: **borrar resultados de herramientas viejos** (*tool result clearing*), que llama una de las formas de compactación más seguras.\n- La **API de Claude** ofrece compactación del lado del servidor: según su documentación, reemplaza los turnos más viejos por un resumen que Claude escribe en el servidor, sin que tengas que programar el resumidor.\n- **Deep Agents** (LangChain) resume cuando el contexto cruza el 85 % de `max_input_tokens` del perfil del modelo y ya no queda nada para descargar; si no hay perfil, usa 170.000 tokens como disparador y conserva 6 mensajes. El resumen cubre la intención de la sesión, los artefactos creados y los próximos pasos; además guarda en el sistema de archivos una versión en texto de los mensajes originales, como registro completo. Si el proveedor igual devuelve un error de desborde (`ContextOverflowError`), resume en el momento y reintenta.\n- **Claude Code** tiene un hook `PreCompact` (antes de compactar; el *matcher* distingue `manual` de `auto`) cuyo texto de salida se convierte en instrucciones para el resumen, y recomienda un hook `SessionStart` con el *matcher* `compact` para **reinyectar** lo crítico después de cada compactación. Esos son los *compaction hooks* que nombra el curso.\n\n**Los riesgos.** La compactación **pierde información**: es un resumen. Si el resumen se equivoca en un dato, el error queda \"consolidado\" y el agente ya no puede verlo. Por eso conviene guardar el historial completo fuera del contexto (como hace Deep Agents) y escribir el prompt del resumen con una lista explícita de qué conservar. Otro costo poco visible: la llamada que resume también cuesta tokens, y al reemplazar el principio de la conversación se pierde la caché del prompt (la documentación de hooks de Claude Code menciona justamente que una compactación invalida la conversación cacheada). Y cuidado con el **bucle de compactación**: si el resumen más los mensajes recientes ya superan el umbral, el harness compacta en cada turno. Siempre verificá que después de compactar quedaste bien por debajo."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Antes de cada llamada al modelo: medir, descargar, compactar",
+      "mermaid": "flowchart TD\n  A[\"Llega la salida de una herramienta\"] --> B{\"¿La salida supera el límite de tokens?\"}\n  B -- sí --> C[\"Guardar completa en disco y dejar ruta más vista previa\"]\n  B -- no --> D[\"Agregarla tal cual al contexto\"]\n  C --> E[\"Contar tokens del contexto\"]\n  D --> E\n  E --> F{\"¿Supera umbral × ventana?\"}\n  F -- sí --> G[\"Resumir: objetivo, instrucciones, hallazgos, archivos, próximo paso\"]\n  G --> H[\"Contexto nuevo: sistema + resumen + últimos mensajes\"]\n  H --> I[\"Reinyectar reglas críticas\"]\n  I --> J[\"Llamar al modelo\"]\n  F -- no --> J",
+      "pie": "Primero se descarga (barato y sin pérdida) y recién después se compacta (con pérdida). Es el mismo orden que describe la documentación de Deep Agents: resume cuando ya no queda nada para descargar."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Compactar con un modelo real (SDK de OpenAI)",
+      "lenguaje": "python",
+      "codigo": "# pip install openai   |   export OPENAI_API_KEY=...   |   export MODELO=<el modelo que uses>\nimport os\nfrom openai import OpenAI\n\ncliente = OpenAI()                      # lee OPENAI_API_KEY del entorno\nMODELO = os.environ[\"MODELO\"]\nVENTANA, UMBRAL, CONSERVAR = 128_000, 0.80, 6\n\nPROMPT_RESUMEN = \"\"\"Resumí esta sesión de un agente para que otro agente la retome sin preguntar.\nIncluí, en este orden: 1) objetivo e instrucciones del usuario, casi textuales;\n2) decisiones tomadas y por qué; 3) hallazgos con sus números exactos;\n4) archivos creados o descargados, con su ruta; 5) próximo paso.\nNo incluyas salidas crudas de herramientas ni razonamiento intermedio.\"\"\"\n\n\ndef tokens_aprox(mensajes):\n    return sum(len(str(m[\"content\"])) for m in mensajes) // 4\n\n\ndef compactar_si_hace_falta(mensajes):\n    if tokens_aprox(mensajes) <= UMBRAL * VENTANA:\n        return mensajes\n    sistema, viejos, recientes = mensajes[0], mensajes[1:-CONSERVAR], mensajes[-CONSERVAR:]\n    historial = \"\\n\".join(f\"{m['role']}: {m['content']}\" for m in viejos)\n    r = cliente.chat.completions.create(\n        model=MODELO,\n        messages=[{\"role\": \"system\", \"content\": PROMPT_RESUMEN},\n                  {\"role\": \"user\", \"content\": historial}],\n    )\n    resumen = r.choices[0].message.content\n    with open(\"historial_completo.txt\", \"a\", encoding=\"utf-8\") as f:   # no se pierde nada\n        f.write(historial + \"\\n\")\n    nuevos = [sistema, {\"role\": \"user\", \"content\": \"RESUMEN DE LA SESIÓN:\\n\" + resumen}] + recientes\n    assert tokens_aprox(nuevos) < UMBRAL * VENTANA, \"el resumen no alcanzó: bajá CONSERVAR\"\n    return nuevos",
+      "pie": "Necesita `pip install openai`, una clave en `OPENAI_API_KEY` y el nombre de un modelo en `MODELO`. No se ejecutó acá. Ojo: si cortás en `CONSERVAR` mensajes podés separar una llamada a herramienta de su resultado; en un harness real cortá en un límite de turno completo. El conteo por caracteres es una aproximación: para precisión usá el contador de tokens del proveedor."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Descargar llamadas a herramientas: sacar del contexto las salidas grandes sin perderlas",
+      "md": "**La idea.** Una herramienta devuelve 60.000 tokens de log. El modelo necesita, con suerte, tres líneas. Meter todo en el contexto es caro y, por el context rot, hasta empeora la respuesta. Tirarlo es peor: si después hace falta otro dato, se perdió. La **descarga** (*tool call offloading*) es el punto medio: el harness **guarda la salida completa en un archivo** y en el contexto deja solo **una referencia** (la ruta) y **una vista previa** corta. Si el modelo necesita más, usa otra herramienta para releer o buscar en ese archivo.\n\nEs la misma lógica que Anthropic llama recuperación **justo a tiempo** (*just-in-time*): el agente lleva identificadores livianos (rutas, enlaces, consultas) y carga el dato en el contexto recién cuando lo necesita.\n\n**Números reales** (documentación leída el 17/12/2026):\n\n- **Deep Agents** descarga cuando la entrada o el resultado de una herramienta supera un umbral de tokens (20.000 por defecto). El resultado se escribe en el *backend* configurado y en el contexto queda la ruta más una vista previa de las primeras 10 líneas; el agente puede releerlo o buscar ahí después. Con las **entradas** grandes (escribir o editar un archivo enorme) hace algo parecido: como el contenido ya está en disco, cuando el contexto pasa el 85 % de la ventana trunca esas llamadas viejas y deja un puntero al archivo.\n- **Claude Code** limita a 10.000 caracteres el texto que un hook puede inyectar; si se pasa, guarda la salida en un archivo de la sesión y la reemplaza por la ruta y una vista previa de hasta 2.000 caracteres. Mientras se escribía esta lección pasó exactamente eso: una página de documentación de 58,6 KB quedó guardada en un archivo y el agente vio solo los primeros 2 KB y la ruta, y después buscó con `grep` lo que necesitaba.\n\n**Cómo diseñar una buena descarga.**\n\n- **Vista previa útil, no solo las primeras líneas.** Las primeras 10 líneas de un log suelen ser encabezados. Sumá lo que el modelo seguro va a querer: líneas con `ERROR` o `Traceback`, el final de la salida, el código de salida, la cantidad total de líneas. Un buen formato: `[4.212 líneas guardadas en /salidas/paso_7.txt; 3 con ERROR; vista previa:]`.\n- **Ruta estable y legible.** Que incluya el paso o la herramienta, para que el resumen de una compactación pueda nombrarla.\n- **Herramienta para volver.** Descargar sin darle al modelo un `leer_archivo(ruta, desde, hasta)` o un `buscar(ruta, patrón)` es igual a tirar la salida.\n- **Seguridad.** El archivo descargado puede tener secretos o datos personales. Guardalo dentro del espacio de trabajo del sandbox, con los mismos permisos que el resto, y borralo al cerrar la sesión si no hace falta.\n- **Umbral por herramienta.** Una búsqueda web y un `ls` no necesitan el mismo límite. Empezá con uno global y ajustá mirando trazas (módulo 9).\n\n**Descarga frente a compactación.** La descarga **no pierde nada** (el dato sigue en disco, a una llamada de distancia) y actúa sobre **una** salida. La compactación **pierde detalle** (es un resumen) y actúa sobre **toda** la conversación. Por eso el orden sano es: primero descargar, después compactar, y solo si no alcanza."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: cuándo compacta y cuánto ahorra descargar",
+      "md": "Un agente trabaja con una ventana de 200.000 tokens y compacta al 85 %. El prompt de sistema más el catálogo de herramientas ocupan 12.000 tokens fijos. Cada turno suma unos 6.000: 1.000 del modelo y 5.000 de la salida de una herramienta. Son números ilustrativos, elegidos para hacer la cuenta.",
+      "pasos": [
+        "Umbral: 0,85 × 200.000 = 170.000 tokens.",
+        "Sin descarga, después de n turnos el contexto mide 12.000 + 6.000 × n. Compacta cuando 12.000 + 6.000 × n > 170.000, o sea n > 26,3: en el turno 27.",
+        "Cuántos tokens de entrada mandó en esos 26 turnos: cada llamada reenvía todo el contexto. Suma = 26 × 12.000 + 6.000 × (1 + 2 + … + 26) = 312.000 + 6.000 × 351 = 2.418.000 tokens.",
+        "Con descarga, cada salida de 5.000 tokens se reemplaza por ruta más vista previa de unos 300. Cada turno suma 1.300. Compacta cuando 12.000 + 1.300 × n > 170.000: n > 121,5, recién en el turno 122.",
+        "Los mismos 26 turnos con descarga: 312.000 + 1.300 × 351 = 768.300 tokens. Ahorro: 1 − 768.300 / 2.418.000 ≈ 68 %.",
+        "Plata, con un precio ilustrativo de US$3 por millón de tokens de entrada: 2.418.000 tokens cuestan unos US$7,25; 768.300, unos US$2,30, por tarea. Con caché de prompt el número real baja, pero la proporción del ahorro se parece.",
+        "Qué pasa al compactar sin descarga en el turno 27: el contexto nuevo es sistema (12.000) + resumen (3.000) + los últimos 2 turnos (12.000) = 27.000 tokens. Pasó de unos 174.000 a 27.000: liberó alrededor del 84 %.",
+        "Control: 27.000 está muy por debajo de 170.000, así que no hay bucle de compactación. Si el resumen midiera 160.000 tokens, sí lo habría."
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Un harness de juguete con las dos piezas",
+      "md": "El código que sigue corre con la biblioteca estándar. Simula un agente que revisa 40 pasos de ventas de un comercio. Cada 5 pasos, una herramienta devuelve un log de 401 líneas (unos 3.900 tokens) con **un error de stock escondido en el medio**. Al final, el modelo tiene que listar los 8 SKU con error y respetar la instrucción del principio: informar en pesos (ARS).\n\n- El **modelo** es una función que solo puede usar lo que ve en su contexto. Sin la instrucción, adivina dólares.\n- La ventana es de 5.000 tokens (chica a propósito, para que el efecto se vea en pocos pasos).\n- **Modo completo:** mete todo y, cuando no entra, recorta lo más viejo. Es lo que hace un harness ingenuo para no recibir un error de la API.\n- **Modo administrado:** descarga toda salida de más de 800 tokens (guarda el log en un diccionario que hace de disco y deja ruta + primeras 2 líneas + líneas con `ERROR`), y compacta al 75 % de la ventana con un resumen que copia la instrucción y los hallazgos.\n\nAntes de mirar la salida, adiviná: ¿cuántos SKU encuentra cada modo?"
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: contexto completo frente a contexto administrado",
+      "lenguaje": "python",
+      "codigo": "import json\n\nVENTANA = 5000        # tokens que entran en la ventana del modelo de juguete\nUMBRAL = 0.75         # compactar al llegar al 75 % de la ventana\nLIMITE_SALIDA = 800   # una salida de herramienta más grande que esto se descarga a disco\nPASOS = 40\n\n\ndef tokens(texto):\n    return max(1, len(texto) // 4)          # aproximación: unos 4 caracteres por token\n\n\ndef herramienta(paso):\n    \"\"\"Cada 5 pasos devuelve un log enorme con un ERROR escondido en el medio.\"\"\"\n    if paso % 5 == 0:\n        lineas = [f\"2026-12-{i % 28 + 1:02d} venta id={paso * 1000 + i} monto={1000 + i * 7} OK\" for i in range(400)]\n        lineas.insert(200, f\"ERROR paso={paso}: stock negativo en SKU-{paso}\")\n        return \"\\n\".join(lineas)\n    return f\"paso {paso}: {paso * 3} filas procesadas\"\n\n\ndef modelo(contexto):\n    \"\"\"Modelo simulado: responde solo con lo que VE en su contexto.\"\"\"\n    texto = \"\\n\".join(m[\"texto\"] for m in contexto)\n    errores = sorted({int(l.split(\"SKU-\")[1].split()[0]) for l in texto.splitlines() if \"stock negativo\" in l})\n    moneda = \"ARS\" if \"en pesos (ARS)\" in texto else \"USD\"   # sin la instrucción, adivina\n    return errores, moneda\n\n\ndef correr(administrado):\n    contexto = [{\"rol\": \"usuario\", \"texto\": \"Revisá las ventas del mes. Informá montos en pesos (ARS) y listá los SKU con error.\"}]\n    disco, enviados, serie = {}, [], []\n    compactaciones = descargas = 0\n    for paso in range(1, PASOS + 1):\n        salida = herramienta(paso)\n        if administrado and tokens(salida) > LIMITE_SALIDA:          # 1) descarga\n            ruta = f\"/salidas/paso_{paso}.txt\"\n            disco[ruta] = salida\n            lineas = salida.splitlines()\n            vista = lineas[:2] + [l for l in lineas if \"ERROR\" in l]\n            salida = f\"[{len(lineas)} líneas guardadas en {ruta}; vista previa:]\\n\" + \"\\n\".join(vista)\n            descargas += 1\n        contexto.append({\"rol\": \"herramienta\", \"texto\": salida})\n        contexto.append({\"rol\": \"ia\", \"texto\": f\"Revisé el paso {paso}. \" + \"Anoto lo visto y sigo con el próximo paso. \" * 8})\n        total = sum(tokens(m[\"texto\"]) for m in contexto)\n        if administrado and total > UMBRAL * VENTANA:                 # 2) compactación\n            errores, moneda = modelo(contexto)\n            resumen = \"\\n\".join([f\"RESUMEN tras {paso} pasos. Objetivo: revisar ventas del mes; informar en pesos (ARS).\",\n                                 *[f\"hallazgo: stock negativo en SKU-{e}\" for e in errores],\n                                 f\"archivos descargados: {len(disco)} (releer con leer_archivo si hace falta)\"])\n            contexto = [{\"rol\": \"sistema\", \"texto\": resumen}] + contexto[-2:]\n            compactaciones += 1\n        if not administrado:                                          # ingenuo: recorta lo más viejo\n            while sum(tokens(m[\"texto\"]) for m in contexto) > VENTANA:\n                contexto.pop(0)\n        total = sum(tokens(m[\"texto\"]) for m in contexto)\n        enviados.append(total)\n        if paso % 5 == 0:\n            serie.append(total)\n    errores, moneda = modelo(contexto)\n    return {\"modo\": \"administrado\" if administrado else \"completo\",\n            \"tokens_enviados\": sum(enviados), \"pico\": max(enviados),\n            \"compactaciones\": compactaciones, \"descargas\": descargas,\n            \"sku_con_error\": errores, \"moneda\": moneda,\n            \"aciertos\": f\"{len(errores)}/8\", \"serie_cada_5_pasos\": serie}\n\n\nfor modo in (False, True):\n    print(json.dumps(correr(modo), ensure_ascii=False))",
+      "salida": "{\"modo\": \"completo\", \"tokens_enviados\": 171702, \"pico\": 4965, \"compactaciones\": 0, \"descargas\": 0, \"sku_con_error\": [40], \"moneda\": \"USD\", \"aciertos\": \"1/8\", \"serie_cada_5_pasos\": [4403, 4573, 4577, 4577, 4577, 4577, 4577, 4577]}\n{\"modo\": \"administrado\", \"tokens_enviados\": 67765, \"pico\": 3672, \"compactaciones\": 1, \"descargas\": 8, \"sku_con_error\": [5, 10, 15, 20, 25, 30, 35, 40], \"moneda\": \"ARS\", \"aciertos\": \"8/8\", \"serie_cada_5_pasos\": [538, 1057, 1580, 2103, 2626, 3149, 3672, 620]}",
+      "pie": "Solo biblioteca estándar; corrido con python3 el 17/12/2026 y la salida es la real. Los tokens se aproximan con 4 caracteres por token. El juguete no implementa la herramienta para releer el disco: el resumen la nombra, pero esta tarea no la necesitó."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Qué muestra la salida",
+      "md": "- **Modo completo:** encontró 1/8 SKU con error (solo el 40, el del último log) y respondió en USD: la instrucción en pesos se cayó en el primer recorte. Mandó 171.702 tokens en total y el contexto vivió pegado al techo (unos 4.577 de 5.000).\n- **Modo administrado:** encontró 8/8 y respondió en ARS. Hizo 8 descargas y 1 compactación, y mandó 67.765 tokens: un 60 % menos.\n- Fijate la serie del modo administrado: crece de a poco (538, 1.057, … 3.672) hasta que, entre el paso 35 y el 40, cruza el umbral de 3.750 y compacta: baja a 620.\n\nUn detalle que enseña más que el resultado: en la primera versión de este juguete el resumen guardaba los SKU en un formato distinto (\"SKU con error hasta ahora = [5, 10, …]\") y el modelo, que busca la frase \"stock negativo\", dejó de verlos. El modo administrado bajó a 1 de 8, igual que el completo. **Un resumen que cambia la forma de un dato puede romper al agente tanto como perderlo.** En un harness real, el equivalente es un resumen que parafrasea una instrucción y le cambia el sentido. Por eso conviene copiar las instrucciones del usuario casi textuales y probar la compactación con casos donde sepas la respuesta."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Tokens en el contexto cada 5 pasos en el juguete",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "5",
+            "10",
+            "15",
+            "20",
+            "25",
+            "30",
+            "35",
+            "40"
+          ],
+          "datasets": [
+            {
+              "label": "Contexto completo (recorta lo más viejo)",
+              "data": [
+                4403,
+                4573,
+                4577,
+                4577,
+                4577,
+                4577,
+                4577,
+                4577
+              ]
+            },
+            {
+              "label": "Contexto administrado (descarga + compactación)",
+              "data": [
+                538,
+                1057,
+                1580,
+                2103,
+                2626,
+                3149,
+                3672,
+                620
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Paso del agente"
+              }
+            },
+            "y": {
+              "title": {
+                "display": true,
+                "text": "Tokens en el contexto"
+              },
+              "beginAtZero": true
+            }
+          }
+        }
+      },
+      "pie": "Valores calculados por el juguete de esta lección (campo serie_cada_5_pasos de su salida). No son mediciones de un modelo real: muestran la forma de las curvas, no tamaños típicos."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Reinyectar lo crítico después de compactar en Claude Code",
+      "lenguaje": "json",
+      "codigo": "{\n  \"hooks\": {\n    \"SessionStart\": [\n      {\n        \"matcher\": \"compact\",\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"echo 'Recordatorio: montos en pesos (ARS). Antes de subir: python3 tools/validar.py. Estado: STATUS.md, Cómo retomar.'\"\n          }\n        ]\n      }\n    ]\n  }\n}",
+      "pie": "Estructura tomada del ejemplo \"Re-inject context after compaction\" de la guía de hooks de Claude Code: va en .claude/settings.json del proyecto, y lo que el comando escribe en la salida estándar entra al contexto después de cada compactación. El texto del echo es nuestro. Para instrucciones del resumen en sí, existe el evento PreCompact."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Taller práctico: contexto completo frente a contexto administrado",
+      "md": "El curso cierra la sección con un taller para hacer por tu cuenta. La consigna que proponemos acá, con tu propio harness de los módulos anteriores, es comparar las dos configuraciones **en la misma tarea**, cambiando una sola cosa por vez.\n\n**La tarea.** Algo largo y con datos verificables: por ejemplo, analizar una carpeta con 20 archivos CSV de ventas, detectar inconsistencias y escribir un informe. Escondé a propósito 5 \"agujas\": filas con un error conocido repartidas en archivos distintos, y una instrucción al principio que el informe tiene que respetar al final (moneda, formato de fecha, un archivo que no hay que tocar).\n\n**Las configuraciones.**\n\n| Config | Descarga | Compactación |\n|---|---|---|\n| A: completo | no | no (recorta lo viejo o falla) |\n| B: solo descarga | sí, umbral por tokens | no |\n| C: solo compactación | no | sí, al 80 % |\n| D: administrado | sí | sí |\n\n**Qué medir en cada corrida.** Tokens de entrada totales y pico; cantidad de llamadas al modelo; descargas y compactaciones; agujas encontradas sobre 5; si respetó la instrucción inicial; tiempo total. Repetí cada configuración al menos 3 veces: un modelo real no es determinista y una corrida sola engaña.\n\n**Qué esperar, y qué no.** Lo habitual es que la descarga dé el ahorro grande y barato, y que la compactación sea la que permite seguir trabajando horas. Pero no des por sentado el resultado: si el resumen es malo, C puede ir peor que A en aciertos aunque gaste menos. Para eso está el taller."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "En Learn: el resumen que sobrevive y el archivo que no se borra",
+      "md": "Learn se mantiene con agentes de IA y su harness enfrenta este mismo problema, aunque **a mano y entre sesiones**, no dentro de una sesión.\n\n- **Compactación escrita por el agente.** `STATUS.md`, sección \"Cómo retomar\", es un resumen que se reescribe al terminar cada paso: último commit, en qué paso exacto quedó el trabajo, qué sigue, qué preguntas esperan respuesta y qué deja de andar si cambiás de IA. Tiene la misma lista de contenidos que un buen prompt de compactación. La decisión `docs/decisiones/0010-harness-para-retomar.md` explica por qué: el proyecto ya cambió de cuenta una vez por falta de tokens, y cualquier IA tiene que poder seguir sin la memoria de una conversación.\n- **Umbral por evento, no por tokens.** `AGENTS.md`, sección 6, dice cuándo se actualiza ese resumen: \"Al terminar cada paso (aunque sea chico)\". No mide tokens; dispara por hito.\n- **Lectura justo a tiempo.** El orden de lectura de `AGENTS.md` (abajo) carga primero lo corto y pide del `CHANGELOG.md` solo \"las últimas 3 entradas\". Hoy el CHANGELOG tiene 54 versiones, 514 líneas y unos 10.000 tokens (calculado con 4 caracteres por token); leerlo entero en cada sesión sería meter historia vieja en el contexto.\n- **Descarga sin pérdida.** La regla de `UPDATE.md` para las novedades es una descarga de datos: lo de más de 6 meses sale de `noticias.json` y pasa a `noticias-archivo.json` \"sin cambiarla\" y sin borrar nada.\n- **Subagentes que devuelven poco.** Esta misma lección la escribió un subagente: el kit `tools/modulos/PROMPT_C.md` le pide guardar la lección en un archivo y responder solo una línea por módulo (\"si quedó, palabras, bloques\"). La sesión principal no carga 5.000 palabras por lección en su contexto: lee el archivo cuando lo integra."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "En Learn: el orden de lectura de AGENTS.md",
+      "lenguaje": "markdown",
+      "codigo": "## 1. Orden de lectura\n\n1. **[STATUS.md](STATUS.md)**, sección \"Cómo retomar\": en qué paso exacto quedó el trabajo, qué sigue y qué preguntas esperan respuesta.\n2. **Este archivo**: reglas, restricciones y convenciones.\n3. **[docs/specs/](docs/specs/)**: una spec por funcionalidad, con su estado (propuesta, aprobada, en curso, hecha).\n4. **[docs/decisiones/](docs/decisiones/)**: por qué las cosas son como son. No deshagas una decisión sin una nueva que la reemplace.\n5. Según la tarea: [UPDATE.md](UPDATE.md) (actualización diaria y reglas de contenido), [AUTOMATIZACION.md](AUTOMATIZACION.md) (qué corre solo y cuándo), [tools/modulos/LEEME.md](tools/modulos/LEEME.md) (módulos de programas), [README.md](README.md) (cómo está armada la web).\n6. [CHANGELOG.md](CHANGELOG.md): las últimas 3 entradas, para ver qué cambió hace poco.",
+      "pie": "Copiado textual de las líneas 5 a 12 de AGENTS.md del repositorio de Learn (github.com/GenArtificial0001/Learn/blob/main/AGENTS.md)."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "En Learn: la regla de archivo de novedades en UPDATE.md",
+      "lenguaje": "markdown",
+      "codigo": "**Solo los últimos 6 meses.** La sección Novedades muestra lo que pasó en los últimos 6 meses, agrupado por mes. En cada corrida:\n\n1. Calculá la fecha de corte: hoy menos 6 meses (por ejemplo, el 15/12/2026 el corte es el 15/06/2026).\n2. Pasá cada novedad de `noticias.json` con `fecha` anterior al corte a `noticias-archivo.json`, **sin cambiarla**, y dejá esa lista también de la más nueva a la más vieja. No borres ninguna: la web las muestra en el **Archivo** plegado al final de Novedades.\n3. No hay audio que mover: la web lee todo con la voz del navegador.",
+      "pie": "Copiado textual de las líneas 55 a 59 de UPDATE.md (github.com/GenArtificial0001/Learn/blob/main/UPDATE.md)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "En Learn: lo que le falta",
+      "md": "No lo tomes como modelo perfecto. Frente a lo que enseña este módulo:\n\n- **Nadie mide tokens.** No hay un contador ni un umbral automático: que `STATUS.md` se mantenga corto depende de que quien lo escribe lo recorte. Hoy mide 95 líneas y unos 1.900 tokens; `UPDATE.md`, unos 7.000. Una compuerta simple en `tools/validar.py` podría avisar si \"Cómo retomar\" pasa de cierto largo.\n- **El resumen no se prueba.** Nadie verifica que una IA nueva, leyendo solo `STATUS.md` y `AGENTS.md`, sepa contestar \"¿cuál es el próximo módulo?\" o \"¿se puede subir a las 23:50?\". Sería una eval barata: cinco preguntas con respuesta conocida, como las agujas del taller.\n- **La compactación dentro de una sesión la hace el producto, no Learn.** Cuando la sesión que lleva el proyecto se llena, compacta el entorno de Claude con su propio criterio; Learn no tiene un hook que reinyecte sus reglas críticas después (el ejemplo JSON de arriba sería un buen comienzo).\n- **Sin vista previa inteligente.** Cuando un script de Learn imprime mucho (por ejemplo, la lista de avisos de `validar.py`), sale entero. No hay una convención de \"resumen arriba, detalle en archivo\"."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes, costos y límites",
+      "md": "- **Compactar tarde.** Si esperás al 99 %, la llamada que resume puede no entrar. Dejá margen: el resumen también necesita ventana.\n- **Resumir instrucciones con otras palabras.** \"No toques producción\" resumido como \"cuidado con producción\" ya no es una prohibición. Copiá las reglas textuales y, mejor, reinyectalas desde un archivo.\n- **Descargar sin camino de vuelta.** Si el modelo no tiene una herramienta para leer el archivo, la descarga es un borrado con otro nombre.\n- **Vista previa que esconde el error.** Las primeras líneas de un `pytest` largo no dicen qué falló; las últimas sí.\n- **Cortar a la mitad de un turno.** Si al compactar separás una llamada a herramienta de su resultado, muchas APIs rechazan el pedido. Cortá en límites de turno completos.\n- **Olvidar la caché.** Compactar cambia el principio del contexto y la caché del prompt deja de servir para esa parte. Compactar muy seguido puede salir más caro que no hacerlo.\n- **Creer que la ventana grande te salva.** El informe de Chroma muestra caídas de rendimiento con entradas largas aun en tareas simples; una ventana de un millón de tokens corre el límite duro, no el context rot.\n\n**Un caso real.** En LongMemEval, el experimento de Chroma con preguntas sobre historiales de chat, los modelos respondieron mejor con unos 300 tokens enfocados que con unos 113.000 completos, aunque la respuesta estaba en los dos. Es el argumento empírico de todo este módulo: el harness que elige qué ver le gana al que muestra todo."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: agregale a tu harness una descarga con vista previa inteligente",
+      "md": "Vas a extender el juguete de la lección (o tu harness del curso) con una descarga mejor y una herramienta para volver al dato.",
+      "pasos": [
+        "Escribí descargar(salida, ruta, limite) que devuelva la salida sin cambios si mide hasta limite tokens, y si no, la guarde y devuelva un texto con: cantidad de líneas, ruta, cantidad de líneas con ERROR, las primeras 2 líneas, las líneas con ERROR (como mucho 5) y las últimas 2.",
+        "Escribí leer_archivo(ruta, desde, hasta) y buscar(ruta, patron) que lean del disco simulado y devuelvan como mucho 50 líneas.",
+        "Cambiá el log del juguete para que tenga 3 errores por log, con SKU distintos (por ejemplo 100 × paso + 1, + 2 y + 3), y uno de ellos en la última línea.",
+        "Corré el modo administrado con tu descarga y anotá aciertos y tokens enviados.",
+        "Bajá el máximo de líneas con ERROR de la vista previa a 1 y hacé que el modelo de juguete, si la vista dice que hay más errores que los que ve, llame a buscar(ruta, 'ERROR'). Medí de nuevo."
+      ],
+      "listo": "Está listo si: con vista de hasta 5 errores encontrás los 24 SKU (8 logs × 3); con vista de 1 error y sin buscar encontrás 16 y no 8 (el error de la última línea entra igual por las 2 líneas finales de la vista: explicá por qué); con buscar volvés a 24 y los tokens enviados suben un poco pero quedan muy por debajo del modo completo; y ninguna salida de leer_archivo ni de buscar pasa de 50 líneas.",
+      "solucion": "Una forma de escribir la descarga:\n\n```python\ndef descargar(salida, ruta, limite, disco, max_err=5):\n    if len(salida) // 4 <= limite:\n        return salida\n    disco[ruta] = salida\n    ls = salida.splitlines()\n    err = [l for l in ls if \"ERROR\" in l]\n    vista = ls[:2] + err[:max_err] + ls[-2:]\n    return (f\"[{len(ls)} líneas en {ruta}; {len(err)} con ERROR; vista previa:]\\n\" + \"\\n\".join(vista))\n\ndef buscar(ruta, patron, disco):\n    return \"\\n\".join([l for l in disco[ruta].splitlines() if patron in l][:50])\n```\n\nEl modelo de juguete puede leer el encabezado con una expresión regular (`(\\d+) con ERROR`), comparar con las líneas de error que ve y, si ve menos, pedir `buscar`. La clave del ejercicio es que la **vista previa avise que hay más** (el contador de errores): sin ese número, el modelo no tiene forma de saber que le falta algo."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Que algo entre en la ventana no significa que el modelo lo use bien: el **context rot** empeora las respuestas a medida que el contexto crece. El harness lo combate con dos piezas, en este orden: **descargar** las salidas grandes a disco dejando ruta y una vista previa útil (sin pérdida), y **compactar** al cruzar un umbral, con un resumen que conserve objetivo, instrucciones, hallazgos, archivos y próximo paso (con pérdida, así que guardá el original). Medí siempre: un resumen que cambia la forma de un dato puede romper al agente tanto como perderlo."
+    }
+  ],
+  "resumen": [
+    "**Context rot**: a medida que crece la entrada, el rendimiento del modelo se vuelve menos confiable, aunque la tarea no cambie (Chroma, 18 modelos).",
+    "El harness mide tokens antes de cada llamada y **compacta** al cruzar un **umbral** (por ejemplo, 85 % de la ventana): resumen + últimos mensajes en un contexto nuevo.",
+    "El resumen conserva objetivo, instrucciones casi textuales, decisiones, hallazgos, archivos y próximo paso; el historial completo se guarda fuera.",
+    "La **descarga** guarda salidas grandes en disco y deja ruta más vista previa; no pierde nada si el modelo tiene cómo volver al dato.",
+    "Primero se descarga y después se compacta. En el juguete, eso pasó de 1 a 8 aciertos de 8 con un 60 % menos de tokens.",
+    "Learn hace lo mismo a mano entre sesiones con STATUS.md y lecturas limitadas, pero no mide tokens ni prueba su resumen."
+  ],
+  "glosario": [
+    {
+      "es": "Degradación por contexto largo",
+      "en": "context rot",
+      "def": "Pérdida de confiabilidad de un modelo a medida que crece la cantidad de tokens de entrada, aunque la tarea sea la misma."
+    },
+    {
+      "es": "Presupuesto de atención",
+      "en": "attention budget",
+      "def": "Forma de pensar el contexto como un recurso finito: cada token agregado gasta parte de la capacidad del modelo para atender a lo importante."
+    },
+    {
+      "es": "Compactación",
+      "en": "compaction",
+      "def": "Reemplazo de una conversación larga por un resumen más los mensajes recientes, para seguir en un contexto nuevo y corto."
+    },
+    {
+      "es": "Umbral de compactación",
+      "en": "compaction threshold",
+      "def": "Fracción de la ventana de contexto (o cantidad de tokens) a partir de la cual el harness decide compactar."
+    },
+    {
+      "es": "Descarga de resultados de herramientas",
+      "en": "tool call offloading",
+      "def": "Guardar en disco la salida grande de una herramienta y dejar en el contexto solo su ruta y una vista previa."
+    },
+    {
+      "es": "Recuperación justo a tiempo",
+      "en": "just-in-time retrieval",
+      "def": "Llevar identificadores livianos (rutas, enlaces) y cargar el dato al contexto recién cuando hace falta."
+    },
+    {
+      "es": "Limpieza de resultados de herramientas",
+      "en": "tool result clearing",
+      "def": "Borrar del contexto las salidas viejas de herramientas que el agente ya no necesita ver."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Un equipo pasa su agente de una ventana de 128.000 a una de 1.000.000 de tokens y deja de compactar. ¿Qué es lo más probable?",
+      "opciones": [
+        "Que el agente mejore siempre, porque ve todo",
+        "Que ya no reciba errores por exceso de tokens tan pronto, pero siga empeorando con contextos largos",
+        "Que el context rot desaparezca",
+        "Que la API cobre menos por token"
+      ],
+      "correcta": 1,
+      "explicacion": "Una ventana más grande corre el **límite duro**, pero el informe de Chroma muestra que el rendimiento cae con entradas largas aun en tareas simples."
+    },
+    {
+      "pregunta": "Ventana de 200.000 tokens, umbral 85 %, 12.000 tokens fijos y 6.000 por turno. ¿En qué turno compacta?",
+      "opciones": [
+        "En el 26",
+        "En el 27",
+        "En el 28",
+        "En el 33"
+      ],
+      "correcta": 1,
+      "explicacion": "Compacta cuando 12.000 + 6.000 × n > 170.000, o sea n > 26,3: en el turno **27**."
+    },
+    {
+      "pregunta": "¿Cuál es la diferencia principal entre descargar una salida y compactar?",
+      "opciones": [
+        "No hay diferencia",
+        "La descarga no pierde información y actúa sobre una salida; la compactación resume toda la conversación y pierde detalle",
+        "La compactación guarda todo en disco y la descarga lo borra",
+        "La descarga solo sirve con Claude"
+      ],
+      "correcta": 1,
+      "explicacion": "La descarga deja el dato en disco a una llamada de distancia; la compactación es un **resumen**, con pérdida."
+    },
+    {
+      "pregunta": "Tu harness descarga los logs de pytest y deja como vista previa las primeras 10 líneas. El agente no logra arreglar los tests. ¿Qué cambiás primero?",
+      "opciones": [
+        "Subir el umbral de compactación",
+        "Que la vista previa incluya el final y las líneas con FAILED o Traceback, y la cantidad de líneas",
+        "Desactivar la descarga",
+        "Usar un modelo más grande"
+      ],
+      "correcta": 1,
+      "explicacion": "Las primeras líneas de un log suelen ser encabezados. La **vista previa** tiene que mostrar lo que el modelo va a necesitar y avisar cuánto más hay."
+    },
+    {
+      "pregunta": "Después de cada compactación tu agente compacta otra vez en el turno siguiente. ¿Qué pasa?",
+      "opciones": [
+        "Es normal y no cuesta nada",
+        "El resumen más los mensajes conservados ya superan el umbral: es un bucle de compactación",
+        "El modelo está alucinando",
+        "Falta un hook SessionStart"
+      ],
+      "correcta": 1,
+      "explicacion": "Si lo que queda después de compactar sigue arriba del umbral, el harness compacta en cada turno. Hay que conservar menos mensajes o pedir un resumen más corto, y verificarlo con un assert."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Udemy: Agentic Harness Engineering: Harness Design for AI Engineers (temario)",
+      "url": "https://www.udemy.com/course/agentic-harness-engineering/"
+    },
+    {
+      "nombre": "Chroma: Context Rot: How Increasing Input Tokens Impacts LLM Performance (14/7/2025)",
+      "url": "https://www.trychroma.com/research/context-rot"
+    },
+    {
+      "nombre": "Anthropic Engineering: Effective context engineering for AI agents (29/9/2025)",
+      "url": "https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents"
+    },
+    {
+      "nombre": "LangChain Docs: Deep Agents, context engineering",
+      "url": "https://docs.langchain.com/oss/python/deepagents/context-engineering"
+    },
+    {
+      "nombre": "Claude Platform Docs: Compaction",
+      "url": "https://platform.claude.com/docs/en/build-with-claude/compaction"
+    },
+    {
+      "nombre": "Claude Code Docs: Automate actions with hooks",
+      "url": "https://code.claude.com/docs/en/hooks-guide"
+    },
+    {
+      "nombre": "Repositorio de Learn: AGENTS.md",
+      "url": "https://github.com/GenArtificial0001/Learn/blob/main/AGENTS.md"
+    },
+    {
+      "nombre": "Repositorio de Learn: UPDATE.md",
+      "url": "https://github.com/GenArtificial0001/Learn/blob/main/UPDATE.md"
+    }
+  ],
+  "verificado": "2026-12-17",
+  "videos": [
+    {
+      "titulo": "HARNESS de IA: el código que POTENCIA a los AGENTES 🚀",
+      "url": "https://www.youtube.com/watch?v=yVH9jrmUhAE",
+      "idioma": "es",
+      "tema": "Gestión de contexto en el harness",
+      "verificado": "2026-12-17"
+    },
+    {
+      "titulo": "Context Compaction for AI Agents: Keep Long Tasks on Track",
+      "url": "https://www.youtube.com/watch?v=44MFy_nLWXc",
+      "idioma": "en",
+      "tema": "Gestión de contexto en el harness",
+      "verificado": "2026-12-17"
+    },
+    {
+      "titulo": "Compaction is a Necessary Evil for AI Agents",
+      "url": "https://www.youtube.com/watch?v=AGLnCqDGPcE",
+      "idioma": "en",
+      "tema": "Gestión de contexto en el harness",
+      "verificado": "2026-12-17"
+    }
+  ]
+}

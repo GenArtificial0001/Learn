@@ -43,4 +43,5 @@ Con la web estática las respuestas están en el repositorio público y el avanc
 - 17/12/2026: sección Certificación, exámenes y PDF prototipo publicados (1.34.0).
 - 17/12/2026: exámenes finales de microsoft-ai-103 y google-cloud-pmle; 27 cursos certificables (1.35.0).
 - 17/12/2026: exámenes finales de los 4 programas de spec-driven development; 35 cursos, 31 certificables (1.37.0).
+- 17/12/2026: exámenes finales de los 3 primeros programas de harness; 38 cursos, 34 certificables (1.38.0).
 - 17/12/2026: firma "Jorge Oscar Gamez · Ingeniero Informático", definida por el responsable de Learn.

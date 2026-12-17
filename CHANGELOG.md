@@ -10,6 +10,22 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.38.0] - 2026-12-17
+
+### Agregado
+- **Harness de agentes, curso aparte de spec-driven development**: 3 programas de referencia nuevos en Carreras, completos, con su lección por módulo (16 lecciones, C-3101 a C-3309): Agent Harness Engineering de DeepLearning.AI (Andrew Ng), AI Agent System Design: Agent Harnesses, Skills & Middleware de Eden Marco en Coursera y Agentic Harness Engineering de Fikayo Adepoju en Udemy. Cada lección muestra el tema en el harness del propio Learn (instrucciones, restricciones, compuertas, memoria entre sesiones, subagentes, control humano) y dice lo que le falta. Enlaza las lecciones de spec-driven development sin repetirlas.
+- **Exámenes finales** de esos 3 programas: son 34 cursos certificables de 38.
+- **Tu avance guardado en el navegador**: "Continuar donde quedaste" en la portada y en cada curso, la lección se abre donde la dejaste, y el avance y el ahorro de cada curso, carrera y programa en su página y en Progreso. Se guarda en este navegador (`learn.avance`), sin cuentas; lo que ya tenías guardado no cambia.
+- 35 términos nuevos en el diccionario y 93 videos candidatos.
+- Acción de GitHub **"Probar avance"**: corre `tools/probar_avance.js` en cada push a `main` y en cada pull request.
+
+### Cambiado
+- El contador "Dinero ahorrado" suma el programa de Udemy (US$119,99 de lista). DeepLearning.AI y Coursera no suman: sus membresías ya están en el total.
+- "Borrar mi avance" borra también las posiciones de lectura y el "Continuar donde quedaste".
+
+### Corregido
+- La lección C-3006 citaba un final de `tools/validar.py` que ya no era textual.
+
 ## [1.37.0] - 2026-12-17
 
 ### Agregado

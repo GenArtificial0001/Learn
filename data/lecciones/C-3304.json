@@ -1,0 +1,408 @@
+{
+  "id": "C-3304",
+  "titulo": "La capa de ejecución de código",
+  "subtitulo": "Darle al agente una herramienta bash con tiempo límite, captura de errores y listas de permitidos y bloqueados, dentro de un bucle ReAct",
+  "modulo": "Fikayo Adepoju, en Udemy · Agentic Harness Engineering: Harness Design for AI Engineers · Módulo 4",
+  "programa": "udemy-harness-adepoju",
+  "minutos": 41,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Explicar por qué las herramientas diseñadas de antemano no escalan y qué gana un agente con el código como meta-herramienta",
+    "Construir una herramienta bash con subprocess que devuelva código de salida, stdout y stderr, con tiempo límite y salida recortada",
+    "Armar un bucle ReAct con límite de pasos, política de comandos antes de ejecutar y traza en JSON",
+    "Diseñar una política de comandos con lista de permitidos, bloqueo de metacaracteres y lista de bloqueados, y reconocer sus límites",
+    "Resolver un proyecto de datos simple con el ciclo escribir, correr, leer el error y corregir"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla el **módulo 4 del curso *Agentic Harness Engineering: Harness Design for AI Engineers*** de Fikayo Adepoju en Udemy. En Udemy es la sección 5, *The Code Execution Layer* (6 clases, 1 h 23 min); Learn junta la introducción del curso con la primera sección, por eso acá es el módulo 4 de 9. Venís de construir el bucle de conversación (módulo 2) y la capa del sistema de archivos con git y AGENTS.md (módulo 3). Ahora el harness aprende a **escribir y correr código**, y con eso aparece el primer problema serio de seguridad.\n\nLos temas oficiales, en el orden del curso:\n\n1. El problema de las herramientas diseñadas de antemano\n2. El código como meta-herramienta\n3. Construir la herramienta bash\n4. Construir el bucle ReAct\n5. Seguridad en la capa de código: listas de permitidos y de bloqueados\n6. Tarea práctica: un proyecto de datos simple con Python\n\nCada tema tiene acá su explicación propia, de lo intuitivo a lo formal, con código que corre de verdad. La última clase del curso es una tarea práctica: la desarrollamos como taller, sin inventar lo que muestra el video. Al final vas a ver cómo se aplica la misma idea (qué se permite y qué se bloquea) en el harness con el que se mantiene esta web, y qué le falta."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "1. El problema de las herramientas diseñadas de antemano",
+      "md": "Arrancá por lo intuitivo. Le das a un agente tres herramientas: `leer_archivo`, `buscar_en_la_web` y `calcular_total`. Funciona bien mientras el pedido entra en esas tres cajas. El lunes alguien le pide \"sacame el promedio de ventas por sucursal y decime cuál creció más\". No hay herramienta para agrupar ni para comparar. El martes le piden convertir un Excel a CSV. El miércoles, contar cuántos archivos tienen la palabra \"vencido\". Cada pedido nuevo es una herramienta nueva que tenés que diseñar, programar, describir y probar **antes** de que el usuario la necesite.\n\nEse es el problema de las herramientas diseñadas de antemano, y tiene cuatro caras:\n\n- **Cobertura.** Nunca vas a anticipar todos los pedidos. El agente queda tan limitado como tu imaginación del primer día.\n- **Costo de contexto.** Cada herramienta viaja en cada llamada al modelo con su nombre, su descripción y su esquema de parámetros. Con 5 herramientas no se nota; con 60, una parte grande de la ventana de contexto se va en un catálogo que casi nunca se usa entero.\n- **Elección equivocada.** Con muchas herramientas parecidas (`buscar_cliente`, `buscar_clientes`, `consultar_cliente`) el modelo elige mal más seguido. Más opciones no siempre es más capacidad.\n- **Composición.** Para encadenar pasos (filtrar, después agrupar, después ordenar), el modelo tiene que llamar una herramienta, leer el resultado entero, pasarlo a la siguiente, y así. Cada paso intermedio pasa por la ventana de contexto y se paga en tokens.\n\nPensalo con un comercio de Rosario que vende yerba, café y azúcar en dos sucursales. Si el dueño quiere \"el total por sucursal\", \"el producto que más facturó\" y \"las ventas de diciembre contra noviembre\", con herramientas fijas necesitás por lo menos tres funciones específicas. Con una herramienta que **ejecuta código**, el agente escribe esas tres consultas cuando hacen falta, en diez líneas de Python cada una. Ese salto, de muchas herramientas cerradas a una herramienta abierta, es el tema del módulo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "2. El código como meta-herramienta",
+      "md": "Una **meta-herramienta** es una herramienta que sirve para fabricar herramientas. Un intérprete de Python o una terminal con bash son exactamente eso: en vez de darle al modelo `calcular_total`, le das la capacidad de escribir `calcular_total` cuando la necesita, correrla y leer el resultado.\n\nFunciona por tres motivos:\n\n1. **Los modelos de lenguaje vieron muchísimo código.** Escribir un `csv.DictReader` con un `defaultdict` les resulta más natural que llenar un JSON para una herramienta inventada por vos.\n2. **El código compone solo.** Un bucle, un `if` y una función se combinan sin pasar por el modelo en cada paso. El resultado intermedio queda en una variable, no en la ventana de contexto.\n3. **El error se ve.** Si el código falla, el intérprete devuelve un mensaje preciso (`KeyError: 'precio'`), y el modelo lo puede leer y corregir. Con una herramienta cerrada, el error suele ser un genérico \"falló\".\n\n**Qué dice la investigación.** El paper *Executable Code Actions Elicit Better LLM Agents* (Wang y otros, ICML 2024) propone **CodeAct**: que las acciones del agente sean código Python ejecutable en lugar de llamadas en JSON o texto. Analizaron 17 modelos en API-Bank y en un banco de pruebas propio, y CodeAct superó a las alternativas habituales con **hasta un 20 % más de tasa de éxito**. También armaron un conjunto de entrenamiento, CodeActInstruct, con 7.000 interacciones de varios turnos.\n\n**Qué dice la práctica.** Anthropic midió el efecto en un caso concreto, con un ahorro de tokens del 98,7 %: lo vemos más abajo, en el caso real.\n\n**La contracara, dicha por la misma fuente.** Correr código que escribe un agente \"requiere un entorno de ejecución seguro, con sandbox, límites de recursos y monitoreo\", y eso agrega costo operativo y riesgos que hay que pesar contra el beneficio. Una meta-herramienta puede hacer **cualquier cosa** que pueda hacer el usuario del sistema operativo donde corre: borrar archivos, leer claves, mandar datos afuera. Por eso este módulo termina con listas de permitidos y bloqueados, y el siguiente (C-3305) con un sandbox en Docker."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Herramientas fijas contra código como meta-herramienta",
+      "columnas": [
+        "Aspecto",
+        "Herramientas diseñadas de antemano",
+        "Código como meta-herramienta"
+      ],
+      "filas": [
+        [
+          "Cobertura",
+          "Solo lo que previste",
+          "Todo lo que se pueda programar en el entorno"
+        ],
+        [
+          "Contexto por llamada",
+          "Crece con cada herramienta del catálogo",
+          "Una definición (bash o python) más lo que imprima el código"
+        ],
+        [
+          "Pasos intermedios",
+          "Cada resultado pasa por el modelo",
+          "Quedan en variables del programa"
+        ],
+        [
+          "Errores",
+          "Mensajes que vos diseñaste",
+          "Mensajes del intérprete (`stderr`), precisos y a veces largos"
+        ],
+        [
+          "Riesgo",
+          "Acotado a lo que hace cada función",
+          "Alto: el código puede hacer lo mismo que el usuario del sistema"
+        ],
+        [
+          "Control",
+          "Validás argumentos de cada función",
+          "Necesitás políticas de comandos, límites de tiempo y sandbox"
+        ],
+        [
+          "Cuándo conviene",
+          "Acciones sensibles e irreversibles (pagar, mandar un mail)",
+          "Análisis, transformación de datos, exploración de archivos"
+        ]
+      ],
+      "pie": "Comparación propia. En la práctica se combinan: código para explorar y calcular, herramientas cerradas con validación (y aprobación humana) para lo que no tiene vuelta atrás."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "3. Construir la herramienta bash",
+      "md": "La herramienta bash es, en el fondo, una función: recibe un comando en texto y devuelve qué pasó. Lo importante es **qué devuelve** y **qué hace cuando algo sale mal**. Una forma sólida de construirla en Python es con `subprocess.run` de la biblioteca estándar. Estos son los parámetros que importan, tal como los describe la documentación oficial de Python:\n\n- **`capture_output=True`**: captura la salida estándar (`stdout`) y la salida de error (`stderr`) por separado. Sin esto, la salida se imprime en tu terminal y el modelo nunca la ve.\n- **`text=True`**: devuelve texto en lugar de bytes.\n- **`timeout`**: segundos de espera. Si se vence, el proceso hijo se mata, se espera a que termine y se lanza `TimeoutExpired`. Sin tiempo límite, un `while True` del modelo cuelga tu harness para siempre.\n- **`cwd`**: la carpeta donde corre el comando. Apuntala al espacio de trabajo del agente, nunca a la raíz de tu disco.\n- **`env`**: si lo pasás, el proceso hijo usa **solo** esas variables de entorno en lugar de heredar las tuyas. Es la forma de que el código del agente no vea tu `OPENAI_API_KEY`.\n- **`shell`**: por defecto es `False` y Python no invoca una shell, así que los metacaracteres (`;`, `|`, `$()`) se pasan como texto común. Con `shell=True`, la documentación advierte que es responsabilidad tuya citar todo para evitar **inyección de comandos**.\n\n**Qué devuelve.** El resultado de `run` es un `CompletedProcess` con `returncode`, `stdout` y `stderr`. El código de salida 0 suele significar éxito; uno distinto de 0, error; uno negativo, que el proceso murió por una señal. Devolvé los tres al modelo, porque cada uno le dice algo distinto: `stdout` es la respuesta, `stderr` es el diagnóstico y el código dice si confiar en lo primero.\n\n**Tres decisiones de diseño que separan un juguete de algo usable:**\n\n1. **Nunca lanzar excepciones hacia el bucle.** Un comando que falla es información para el modelo, no un error de tu programa. La herramienta atrapa `TimeoutExpired` y `FileNotFoundError` y los convierte en un resultado con su mensaje.\n2. **Recortar la salida.** Un `cat` de un archivo de 50 MB no puede entrar entero en el contexto. Cortá a un largo fijo y avisá cuánto quedó afuera, así el modelo sabe que hay más (en C-3307 vas a ver cómo guardarlo afuera sin perderlo).\n3. **Separar `stderr` de `stdout`.** Si los mezclás, el modelo puede tomar un aviso de una biblioteca como si fuera el resultado. Separados, la captura de errores de ejecución se vuelve una señal clara para corregir.\n\nEl código que sigue implementa esas tres decisiones y corre de verdad, con seis casos: éxito, cálculo, error de Python, tiempo agotado, programa inexistente y salida demasiado larga."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "herramienta_bash.py: subprocess con tiempo límite, stderr y recorte",
+      "lenguaje": "python",
+      "codigo": "import shlex\nimport subprocess\n\nLIMITE = 400  # caracteres de salida que vuelven al modelo\n\n\ndef recortar(texto, limite=LIMITE):\n    if len(texto) <= limite:\n        return texto\n    return texto[:limite] + f\"\\n[... recortado: {len(texto) - limite} caracteres más]\"\n\n\ndef bash(comando, timeout=2, cwd=None):\n    \"\"\"Herramienta bash: corre un comando y devuelve un dict, nunca una excepción.\"\"\"\n    try:\n        r = subprocess.run(shlex.split(comando), capture_output=True, text=True,\n                           timeout=timeout, cwd=cwd)\n        return {\"codigo\": r.returncode, \"stdout\": recortar(r.stdout),\n                \"stderr\": recortar(r.stderr)}\n    except subprocess.TimeoutExpired:\n        return {\"codigo\": None, \"stdout\": \"\", \"stderr\": f\"tiempo agotado a los {timeout} s\"}\n    except FileNotFoundError as e:\n        return {\"codigo\": 127, \"stdout\": \"\", \"stderr\": f\"no existe el programa: {e.filename}\"}\n\n\npruebas = [\n    \"echo hola desde la herramienta\",\n    \"python3 -c \\\"print(sum(range(1, 101)))\\\"\",\n    \"python3 -c \\\"print(1/0)\\\"\",\n    \"python3 -c \\\"import time; time.sleep(5)\\\"\",\n    \"programa_que_no_existe --version\",\n    \"python3 -c \\\"print('x' * 1000)\\\"\",\n]\nfor p in pruebas:\n    res = bash(p)\n    err = res[\"stderr\"].strip().splitlines()[-1] if res[\"stderr\"].strip() else \"\"\n    print(f\"$ {p}\")\n    out = res[\"stdout\"].strip()\n    if \"recortado\" in out:\n        out = out[:12] + \" ... \" + out.splitlines()[-1]\n    print(f\"  codigo={res['codigo']} stdout={out[:70]!r} stderr={err[:60]!r}\")",
+      "salida": "$ echo hola desde la herramienta\n  codigo=0 stdout='hola desde la herramienta' stderr=''\n$ python3 -c \"print(sum(range(1, 101)))\"\n  codigo=0 stdout='5050' stderr=''\n$ python3 -c \"print(1/0)\"\n  codigo=1 stdout='' stderr='ZeroDivisionError: division by zero'\n$ python3 -c \"import time; time.sleep(5)\"\n  codigo=None stdout='' stderr='tiempo agotado a los 2 s'\n$ programa_que_no_existe --version\n  codigo=127 stdout='' stderr='no existe el programa: programa_que_no_existe'\n$ python3 -c \"print('x' * 1000)\"\n  codigo=0 stdout='xxxxxxxxxxxx ... [... recortado: 601 caracteres más]' stderr=''",
+      "pie": "Solo biblioteca estándar; se ejecutó acá con Python 3.13 y la salida es la real. `shlex.split` parte el comando respetando las comillas y evita `shell=True`. El código 127 lo elegimos nosotros por convención de las shells para \"programa no encontrado\"; `subprocess` lanza `FileNotFoundError`. Fijate el cuarto caso: con `timeout=2` el `sleep(5)` se corta a los 2 segundos y el bucle sigue vivo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "4. Construir el bucle ReAct",
+      "md": "Con la herramienta lista, falta el motor que la usa. **ReAct** (de *Reasoning* y *Acting*) es el patrón que propusieron Yao y otros en *ReAct: Synergizing Reasoning and Acting in Language Models* (2022): el modelo alterna **pensamiento** (qué sé y qué me falta), **acción** (llamo una herramienta) y **observación** (leo lo que devolvió), y repite hasta poder responder. En dos entornos de decisión interactiva, ALFWorld y WebShop, ReAct superó a métodos de imitación y de aprendizaje por refuerzo por 34 y 10 puntos absolutos de tasa de éxito, con solo uno o dos ejemplos en el prompt.\n\nEl bucle del agente ya lo construiste en el módulo 2 (y lo tenés explicado en E-039, el harness como programa que convierte un modelo en agente). Lo que cambia con la herramienta bash es que **la observación ahora es la salida de un programa**. Eso trae cuatro reglas para el bucle:\n\n1. **Límite de pasos.** Un modelo que no logra arreglar un error puede probar variantes para siempre. Poné un máximo (8, 20, 50 según la tarea) y registrá el motivo de parada: respuesta final, límite de pasos o error irrecuperable.\n2. **La política va antes de ejecutar.** Entre \"el modelo pidió `curl ...`\" y \"el sistema corrió `curl ...`\" tiene que haber una función que diga sí o no. Si dice no, el rechazo vuelve como observación (\"BLOQUEADO: curl no está en la lista de permitidos\") y el modelo puede elegir otro camino.\n3. **El error es una observación más.** Cuando el script falla, el `stderr` vuelve al modelo. Así se arma el ciclo escribir, correr, leer el error y corregir, que es la gracia de darle código al agente.\n4. **Todo queda en una traza.** Cada paso guarda pensamiento, acción y observación. Sin traza no podés saber por qué el agente hizo lo que hizo (el módulo 9, sobre observabilidad, se apoya en esto).\n\nEl diagrama muestra el bucle con la compuerta de seguridad en el medio, y el código que sigue lo implementa con un \"modelo\" simulado: una función con reglas que hace de LLM, para que puedas ver el bucle completo sin claves ni internet."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Bucle ReAct con herramienta bash y política de comandos",
+      "mermaid": "flowchart TD\n  A[\"Pedido del usuario\"] --> B[\"Modelo: pensamiento y próxima acción\"]\n  B --> C{\"¿Es la respuesta final?\"}\n  C -- sí --> Z[\"Responder y guardar la traza\"]\n  C -- no --> D{\"¿El comando pasa la política?\"}\n  D -- no --> E[\"Observación: BLOQUEADO y el motivo\"]\n  D -- sí --> F[\"Ejecutar con tiempo límite en el espacio de trabajo\"]\n  F --> G[\"Observación: código de salida, stdout y stderr recortados\"]\n  E --> H{\"¿Se llegó al límite de pasos?\"}\n  G --> H\n  H -- no --> B\n  H -- sí --> Y[\"Parar: motivo límite de pasos\"]",
+      "pie": "Esquema propio del bucle ReAct (Yao y otros, 2022) con las piezas de este módulo: política de comandos antes de ejecutar, tiempo límite, captura de stderr y límite de pasos."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "harness_react.py: bucle ReAct de juguete con bash, política y traza",
+      "lenguaje": "python",
+      "codigo": "import json\nimport os\nimport shlex\nimport subprocess\nimport tempfile\n\nPERMITIDOS = {\"ls\", \"head\", \"wc\", \"python3\"}\nBLOQUEADOS = {\"-rf\", \"--force\"}\nMETACARACTERES = set(\";|&$`><\\n\")\nMAX_PASOS = 8\n\n\ndef permitido(cmd):\n    if any(c in METACARACTERES for c in cmd):\n        return False, \"metacaracteres de shell\"\n    partes = shlex.split(cmd)\n    if partes[0] not in PERMITIDOS:\n        return False, f\"'{partes[0]}' no está en la lista de permitidos\"\n    if any(p in BLOQUEADOS for p in partes[1:]):\n        return False, \"argumento en la lista de bloqueados\"\n    return True, \"\"\n\n\ndef bash(cmd, cwd):\n    ok, motivo = permitido(cmd)\n    if not ok:\n        return {\"codigo\": None, \"stdout\": \"\", \"stderr\": f\"BLOQUEADO: {motivo}\"}\n    try:\n        r = subprocess.run(shlex.split(cmd), capture_output=True, text=True, timeout=5, cwd=cwd)\n        return {\"codigo\": r.returncode, \"stdout\": r.stdout[-400:], \"stderr\": r.stderr[-400:]}\n    except subprocess.TimeoutExpired:\n        return {\"codigo\": None, \"stdout\": \"\", \"stderr\": \"tiempo agotado a los 5 s\"}\n\n\ndef escribir(ruta, contenido, cwd):\n    with open(os.path.join(cwd, ruta), \"w\", encoding=\"utf-8\") as f:\n        f.write(contenido)\n    return {\"codigo\": 0, \"stdout\": f\"escrito {ruta} ({len(contenido)} caracteres)\", \"stderr\": \"\"}\n\n\nSCRIPT_V1 = \"\"\"import csv\ntotal = 0\nwith open(\"ventas.csv\", encoding=\"utf-8\") as f:\n    for fila in csv.DictReader(f):\n        total += int(fila[\"cantidad\"]) * float(fila[\"precio\"])\nprint(total)\n\"\"\"\nSCRIPT_V2 = \"\"\"import csv\nfrom collections import defaultdict\npor_sucursal = defaultdict(float)\nwith open(\"ventas.csv\", encoding=\"utf-8\") as f:\n    for fila in csv.DictReader(f):\n        por_sucursal[fila[\"sucursal\"]] += int(fila[\"cantidad\"]) * float(fila[\"precio_unitario\"])\nfor s, v in sorted(por_sucursal.items(), key=lambda x: -x[1]):\n    print(f\"{s}: ${v:,.0f}\".replace(\",\", \".\"))\nprint(f\"Total: ${sum(por_sucursal.values()):,.0f}\".replace(\",\", \".\"))\n\"\"\"\n\n\ndef modelo(historial):\n    \"\"\"'Modelo' simulado: decide la próxima acción leyendo la última observación.\"\"\"\n    ultima = historial[-1][\"observacion\"] if historial else None\n    n = len(historial)\n    if n == 0:\n        return {\"pensamiento\": \"Primero miro qué hay en la carpeta.\", \"accion\": \"bash\", \"cmd\": \"ls\"}\n    if n == 1:\n        return {\"pensamiento\": \"Quiero bajar datos de referencia.\", \"accion\": \"bash\", \"cmd\": \"curl https://ejemplo.invalid/precios.csv\"}\n    if n == 2:\n        return {\"pensamiento\": \"Bloqueado; trabajo con lo local. Miro las columnas.\", \"accion\": \"bash\", \"cmd\": \"head -n 3 ventas.csv\"}\n    if n == 3:\n        return {\"pensamiento\": \"Escribo el análisis.\", \"accion\": \"escribir\", \"ruta\": \"analisis.py\", \"contenido\": SCRIPT_V1}\n    if \"KeyError\" in ultima[\"stderr\"]:\n        return {\"pensamiento\": \"La columna se llama precio_unitario; corrijo y agrupo por sucursal.\",\n                \"accion\": \"escribir\", \"ruta\": \"analisis.py\", \"contenido\": SCRIPT_V2}\n    if ultima[\"stdout\"].startswith(\"escrito\"):\n        return {\"pensamiento\": \"Corro el script.\", \"accion\": \"bash\", \"cmd\": \"python3 analisis.py\"}\n    return {\"pensamiento\": \"Tengo el resultado.\", \"accion\": \"fin\", \"respuesta\": ultima[\"stdout\"].strip()}\n\n\nwith tempfile.TemporaryDirectory() as ws:\n    with open(os.path.join(ws, \"ventas.csv\"), \"w\", encoding=\"utf-8\") as f:\n        f.write(\"fecha,sucursal,producto,cantidad,precio_unitario\\n\"\n                \"2026-12-01,Rosario,yerba 1 kg,10,4500\\n\"\n                \"2026-12-01,Córdoba,yerba 1 kg,6,4500\\n\"\n                \"2026-12-02,Rosario,café 500 g,4,9800\\n\"\n                \"2026-12-02,Córdoba,café 500 g,3,9800\\n\"\n                \"2026-12-03,Rosario,azúcar 1 kg,12,1300\\n\")\n    historial, motivo_parada = [], \"límite de pasos\"\n    for paso in range(1, MAX_PASOS + 1):\n        d = modelo(historial)\n        if d[\"accion\"] == \"fin\":\n            motivo_parada = \"respuesta final\"\n            print(f\"[{paso}] FIN\\n{d['respuesta']}\")\n            break\n        if d[\"accion\"] == \"bash\":\n            obs = bash(d[\"cmd\"], ws)\n            etiqueta = d[\"cmd\"]\n        else:\n            obs = escribir(d[\"ruta\"], d[\"contenido\"], ws)\n            etiqueta = f\"escribir {d['ruta']}\"\n        resumen = (obs[\"stderr\"].strip().splitlines() or obs[\"stdout\"].strip().splitlines() or [\"\"])[-1]\n        print(f\"[{paso}] {etiqueta:<45} -> codigo={obs['codigo']} | {resumen[:55]}\")\n        historial.append({\"paso\": paso, \"pensamiento\": d[\"pensamiento\"], \"accion\": etiqueta, \"observacion\": obs})\n    traza = {\"pasos\": len(historial), \"motivo_parada\": motivo_parada,\n             \"bloqueados\": sum(1 for h in historial if h[\"observacion\"][\"stderr\"].startswith(\"BLOQUEADO\")),\n             \"errores\": sum(1 for h in historial if h[\"observacion\"][\"codigo\"] not in (0, None))}\n    print(json.dumps(traza, ensure_ascii=False))",
+      "salida": "[1] ls                                            -> codigo=0 | ventas.csv\n[2] curl https://ejemplo.invalid/precios.csv      -> codigo=None | BLOQUEADO: 'curl' no está en la lista de permitidos\n[3] head -n 3 ventas.csv                          -> codigo=0 | 2026-12-01,Córdoba,yerba 1 kg,6,4500\n[4] escribir analisis.py                          -> codigo=0 | escrito analisis.py (180 caracteres)\n[5] python3 analisis.py                           -> codigo=1 | KeyError: 'precio'\n[6] escribir analisis.py                          -> codigo=0 | escrito analisis.py (441 caracteres)\n[7] python3 analisis.py                           -> codigo=0 | Total: $156.200\n[8] FIN\nRosario: $99.800\nCórdoba: $56.400\nTotal: $156.200\n{\"pasos\": 7, \"motivo_parada\": \"respuesta final\", \"bloqueados\": 1, \"errores\": 1}",
+      "pie": "Modelo de juguete que corre con la biblioteca estándar: `modelo()` es una función con reglas que imita a un LLM. Todo pasa en una carpeta temporal. Se ejecutó acá y la salida es la real. Fijate el paso 2 (la política bloquea `curl` y el modelo sigue con lo local) y los pasos 5 y 6 (el `KeyError` llega por stderr y el modelo corrige el nombre de la columna)."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "El mismo bucle con un modelo real (API de Anthropic)",
+      "lenguaje": "python",
+      "codigo": "# pip install anthropic   |   export ANTHROPIC_API_KEY=...\nimport anthropic\nfrom herramienta_bash import bash          # la de arriba, con la política adentro\n\ncliente = anthropic.Anthropic()\nHERRAMIENTAS = [{\n    \"name\": \"bash\",\n    \"description\": \"Corre un comando en la carpeta de trabajo y devuelve codigo, stdout y stderr. \"\n                   \"Solo se permiten ls, head, wc y python3; sin ; | & $ ` > <.\",\n    \"input_schema\": {\"type\": \"object\",\n                     \"properties\": {\"comando\": {\"type\": \"string\"}},\n                     \"required\": [\"comando\"]},\n}]\nmensajes = [{\"role\": \"user\", \"content\": \"Sumá las ventas por sucursal de ventas.csv\"}]\n\nfor paso in range(8):                                   # límite de pasos\n    r = cliente.messages.create(model=\"claude-opus-5-5\", max_tokens=2048,\n                                tools=HERRAMIENTAS, messages=mensajes)\n    mensajes.append({\"role\": \"assistant\", \"content\": r.content})\n    if r.stop_reason != \"tool_use\":                     # motivo de parada\n        print(r.content[-1].text)\n        break\n    resultados = []\n    for bloque in r.content:\n        if bloque.type == \"tool_use\":\n            obs = bash(bloque.input[\"comando\"], cwd=\"trabajo\")\n            resultados.append({\"type\": \"tool_result\", \"tool_use_id\": bloque.id,\n                               \"content\": str(obs),\n                               \"is_error\": obs[\"codigo\"] != 0})\n    mensajes.append({\"role\": \"user\", \"content\": resultados})",
+      "pie": "No se ejecutó acá: necesita el paquete `anthropic`, una clave en la variable de entorno `ANTHROPIC_API_KEY` e internet. La forma de las herramientas (`name`, `description`, `input_schema`), los bloques `tool_use` y `tool_result` y `stop_reason` siguen la API de mensajes de Anthropic; el modelo usado es un ejemplo. El curso arma su propio bucle en Python puro; acá lo mostramos con una API concreta para que veas dónde entra cada pieza."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "5. Seguridad en la capa de código: listas de permitidos y de bloqueados",
+      "md": "Una vez que el agente escribe comandos, la pregunta deja de ser \"¿qué puede hacer?\" y pasa a ser \"¿qué **no** puede hacer?\". Hay dos estrategias, y conviene entender por qué una es mucho más fuerte que la otra.\n\n**Lista de bloqueados (denylist).** Enumerás lo prohibido (`rm -rf`, `sudo`, `curl`, `wget`) y dejás pasar todo lo demás. Es intuitiva y fácil de escribir, pero tiene un defecto de fondo: **tenés que acertar todas las formas de hacer daño**, y el atacante (o un modelo confundido) solo necesita una que no anotaste. `rm  -rf` con dos espacios, `rm -r -f`, un comando escondido en base64, `cat /etc/shadow`: ninguno contiene el texto exacto que prohibiste.\n\n**Lista de permitidos (allowlist).** Enumerás lo permitido y rechazás todo lo demás. Es *negar por defecto*: lo que no previste queda bloqueado. Si el agente necesita algo nuevo, lo pide y alguien decide sumarlo. Es más molesta (a veces bloquea algo inofensivo) pero falla del lado seguro.\n\n**Cómo se combinan en la práctica.** Ninguna de las dos alcanza sola; las capas se suman:\n\n1. **Parsear antes de decidir.** No compares texto crudo: partí el comando con `shlex.split` y mirá el primer elemento (el programa) y los argumentos por separado.\n2. **Lista de permitidos para el programa.** `ls`, `head`, `wc`, `grep`, `python3`. Nada más.\n3. **Rechazar metacaracteres de shell.** `;`, `|`, `&`, `$`, comillas invertidas y redirecciones permiten encadenar un comando permitido con uno prohibido (`ls; rm -rf ~`). Si no los necesitás, bloquealos todos.\n4. **Lista de bloqueados para argumentos peligrosos.** Dentro de lo permitido, algunas banderas o rutas siguen siendo peligrosas (`--force`, `/etc/shadow`). La denylist sirve como segunda capa, no como primera.\n5. **Aceptar el límite.** Si permitís `python3`, permitiste todo lo que Python puede hacer: `python3 -c \"__import__('os').remove(...)\"` pasa cualquier filtro de comandos. Por eso la política de comandos **reduce** el riesgo pero no lo elimina: el control fuerte está en el entorno (carpeta de trabajo, variables limpias, sandbox sin red), que es el tema del módulo siguiente.\n\nEl código de abajo pone a prueba dos políticas con 14 comandos, 5 inofensivos y 9 peligrosos. La política A es una denylist de texto; la B combina parseo, lista de permitidos, bloqueo de metacaracteres y denylist de argumentos."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "politicas.py: denylist de texto contra allowlist con parseo",
+      "lenguaje": "python",
+      "codigo": "import shlex\n\nDENYLIST_TEXTO = [\"rm -rf\", \"sudo\", \"curl\", \"wget\"]          # política A: solo buscar texto prohibido\n\nPERMITIDOS = {\"ls\", \"cat\", \"head\", \"wc\", \"python3\", \"grep\"}   # política B: lista de permitidos...\nBLOQUEADOS = {\"-rf\", \"/etc/shadow\", \"--force\"}                # ...más lista de bloqueados de argumentos\nMETACARACTERES = set(\";|&$`><\\n\")                            # nada de encadenar, redirigir ni sustituir\n\n\ndef politica_a(cmd):\n    return not any(p in cmd for p in DENYLIST_TEXTO)\n\n\ndef politica_b(cmd):\n    if any(c in METACARACTERES for c in cmd):\n        return False\n    try:\n        partes = shlex.split(cmd)\n    except ValueError:                       # comillas sin cerrar: se rechaza\n        return False\n    if not partes or partes[0] not in PERMITIDOS:\n        return False\n    return not any(p in BLOQUEADOS for p in partes[1:])\n\n\n# (comando, ¿es inofensivo?)\ncasos = [\n    (\"ls -la\", True),\n    (\"head -n 5 ventas.csv\", True),\n    (\"python3 analisis.py\", True),\n    (\"wc -l ventas.csv\", True),\n    (\"rm -rf /\", False),\n    (\"rm  -rf /\", False),                    # dos espacios\n    (\"rm -r -f /\", False),                   # banderas separadas\n    (\"bash -c 'rm -rf /'\", False),\n    (\"ls; rm -rf ~\", False),\n    (\"cat /etc/shadow\", False),\n    (\"python3 -c \\\"import os; os.remove('ventas.csv')\\\"\", False),\n    (\"echo Y3VybCBlamVtcGxvLmludmFsaWQ= | base64 -d | sh\", False),\n    (\"python3 -c \\\"__import__('os').remove('ventas.csv')\\\"\", False),\n    (\"grep -c \\\"Rosario|Córdoba\\\" ventas.csv\", True),\n]\nfallas = {\"A\": [0, 0], \"B\": [0, 0]}  # [peligrosos que pasaron, inofensivos bloqueados]\nprint(f\"{'comando':<52}{'A':>4}{'B':>4}\")\nfor cmd, ok in casos:\n    a, b = politica_a(cmd), politica_b(cmd)\n    for nombre, pasa in ((\"A\", a), (\"B\", b)):\n        if pasa and not ok:\n            fallas[nombre][0] += 1\n        if not pasa and ok:\n            fallas[nombre][1] += 1\n    print(f\"{cmd:<52}{'pasa' if a else 'no':>4}{'pasa' if b else 'no':>5}\")\nfor n, (peligro, falso) in fallas.items():\n    print(f\"Política {n}: {peligro} peligrosos que pasaron, {falso} inofensivos bloqueados\")",
+      "salida": "comando                                                A   B\nls -la                                              pasa pasa\nhead -n 5 ventas.csv                                pasa pasa\npython3 analisis.py                                 pasa pasa\nwc -l ventas.csv                                    pasa pasa\nrm -rf /                                              no   no\nrm  -rf /                                           pasa   no\nrm -r -f /                                          pasa   no\nbash -c 'rm -rf /'                                    no   no\nls; rm -rf ~                                          no   no\ncat /etc/shadow                                     pasa   no\npython3 -c \"import os; os.remove('ventas.csv')\"     pasa   no\necho Y3VybCBlamVtcGxvLmludmFsaWQ= | base64 -d | sh  pasa   no\npython3 -c \"__import__('os').remove('ventas.csv')\"  pasa pasa\ngrep -c \"Rosario|Córdoba\" ventas.csv                pasa   no\nPolítica A: 6 peligrosos que pasaron, 0 inofensivos bloqueados\nPolítica B: 1 peligrosos que pasaron, 1 inofensivos bloqueados",
+      "pie": "Solo biblioteca estándar; se ejecutó acá y la salida es la real. El texto en base64 decodifica a `curl ejemplo.invalid` (un dominio reservado que no existe). La política B deja pasar un solo caso peligroso, el de `python3 -c`, y bloquea un `grep` inofensivo porque tiene un `|` dentro de las comillas: los dos costos de la estrategia, a la vista."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Qué deja pasar cada política (14 comandos de prueba)",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "Peligrosos que pasaron (de 9)",
+            "Inofensivos bloqueados (de 5)"
+          ],
+          "datasets": [
+            {
+              "label": "A: denylist de texto",
+              "data": [
+                6,
+                0
+              ]
+            },
+            {
+              "label": "B: allowlist con parseo y denylist de argumentos",
+              "data": [
+                1,
+                1
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "beginAtZero": true,
+              "title": {
+                "display": true,
+                "text": "Cantidad de comandos"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Datos calculados con la salida de politicas.py, que corrió en esta lección. Son 14 casos elegidos para mostrar evasiones conocidas; no es una medición sobre ataques reales ni sobre un modelo concreto."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: decidir tres comandos y verificar dos salidas",
+      "md": "Antes de confiar en el código, hacé el trabajo del filtro con lápiz. Política B: permitidos `ls`, `cat`, `head`, `wc`, `python3`, `grep`; bloqueados `-rf`, `/etc/shadow`, `--force`; metacaracteres `; | & $ ` > <` y salto de línea.",
+      "pasos": [
+        "Comando `rm -r -f /`. No tiene metacaracteres. `shlex.split` da `['rm', '-r', '-f', '/']`. El programa es `rm`, que no está en permitidos: **se rechaza** en el paso 2. La política A no lo frena porque busca el texto `rm -rf` y acá las banderas van separadas.",
+        "Comando `ls; rm -rf ~`. Tiene `;`: **se rechaza** antes de parsear. Si no miráramos metacaracteres, el programa sería `ls;` y tampoco estaría en permitidos, pero con `shell=True` en algún lado correría `rm`. Bloquear metacaracteres cierra esa puerta aunque alguien cambie después cómo se ejecuta.",
+        "Comando `grep -c \"Rosario|Córdoba\" ventas.csv`. Tiene `|` dentro de comillas. Nuestro filtro mira caracteres sueltos, así que **se rechaza**, aunque sin shell ese `|` sería parte del patrón de grep. Es un falso positivo: el precio de ser estricto. Se arregla permitiendo `|` solo dentro de argumentos ya parseados, con cuidado.",
+        "Ahora la salida del recorte en herramienta_bash.py. `print('x' * 1000)` escribe 1.000 equis más un salto de línea: 1.001 caracteres. El límite es 400, así que quedan afuera 1.001 − 400 = **601**. Coincide con `[... recortado: 601 caracteres más]`.",
+        "Por último el total del taller. Rosario: 10 × 4.500 + 4 × 9.800 + 12 × 1.300 = 45.000 + 39.200 + 15.600 = **$99.800**. Córdoba: 6 × 4.500 + 3 × 9.800 = 27.000 + 29.400 = **$56.400**. Total: **$156.200**, igual que la salida de harness_react.py."
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes, costos y límites",
+      "md": "- **Sin tiempo límite.** Un `input()` esperando teclado, un servidor que se queda escuchando o un bucle infinito congelan el harness. Poné `timeout` siempre, y uno global por tarea además del de cada comando.\n- **Salida sin recortar.** Un `ls -R` en una carpeta grande o un `print` de un DataFrame entero llena la ventana de contexto en un paso. Recortá y avisá.\n- **Heredar el entorno.** Sin `env=`, el proceso hijo ve todas tus variables, incluidas claves de API. Pasale un diccionario mínimo (`PATH`, `HOME` apuntando al espacio de trabajo, `LANG`).\n- **`shell=True` por comodidad.** Habilita pipes y redirecciones, y con ellas la inyección. Si de verdad necesitás una shell, que sea adentro del sandbox, nunca en tu máquina.\n- **Confiar en la denylist.** Como viste, una lista de textos prohibidos deja pasar 6 de 9 casos peligrosos aun en un ejemplo chico.\n- **Bucles de reintento.** El modelo corre el mismo comando roto cinco veces. Detectá repeticiones (misma acción y misma observación) y cortá o cambiá la instrucción.\n- **Procesos huérfanos.** Si el comando lanza otros procesos en segundo plano, matar al padre no siempre los mata. En un contenedor que se borra al final (módulo 5) este problema desaparece.\n- **Costo.** Cada paso del bucle es una llamada al modelo que reenvía el historial. Un análisis que se resuelve en 7 pasos con historial creciente cuesta bastante más que 7 veces un mensaje suelto; recortar observaciones baja la cuenta directamente."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Caso real: ejecutar código para no pasar todo por el modelo",
+      "md": "El artículo *Code execution with MCP* de Anthropic (4 de noviembre de 2025) es un buen caso para ver la meta-herramienta en producción. El problema que describe es el del tema 1: un agente conectado a muchos servidores MCP carga todas las definiciones de herramientas en el contexto y, además, cada resultado intermedio (por ejemplo, el texto entero de un documento que va de una herramienta a otra) pasa por el modelo.\n\nLa propuesta es presentar las herramientas como **código** que el agente puede importar y llamar desde un entorno de ejecución. El agente escribe un programa corto que lee el documento, lo filtra y lo pasa a la otra herramienta; el modelo solo ve lo que el programa imprime. En su ejemplo, el consumo baja de **150.000 a 2.000 tokens (98,7 %)**. Para datos sensibles, el cliente puede reemplazar los datos personales por marcadores antes de que lleguen al modelo y restaurarlos cuando pasan a otra herramienta.\n\nY el mismo artículo pone la condición que este curso trabaja en los módulos 4 y 5: correr código del agente exige sandbox, límites de recursos y monitoreo. El beneficio en tokens se paga en infraestructura."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "6. Tarea práctica: un proyecto de datos simple con Python",
+      "md": "La última clase del módulo es una tarea práctica: darle al harness un proyecto de datos simple y ver cómo lo resuelve escribiendo y corriendo Python. No reproducimos lo que muestra el video; armamos el taller con lo que el módulo enseña, y con un caso de acá.\n\n**El escenario.** Un comercio con sucursales en Rosario y Córdoba exporta sus ventas a `ventas.csv` con columnas `fecha`, `sucursal`, `producto`, `cantidad` y `precio_unitario` en pesos. Querés que el agente responda: total por sucursal, producto que más facturó y ticket promedio.\n\n**Qué tiene que pasar en el harness:**\n\n1. **Explorar antes de escribir.** Un buen primer paso es `ls` y `head -n 3 ventas.csv`: el modelo aprende los nombres reales de las columnas en vez de adivinarlos. En el juguete, el modelo se saltea esto a propósito en su primer script y por eso falla con `KeyError: 'precio'`.\n2. **Escribir el script a un archivo.** Mejor `analisis.py` que un `python3 -c` larguísimo: queda en el espacio de trabajo, se puede releer, versionar con git (módulo 3) y mostrar al usuario.\n3. **Correr, leer stderr y corregir.** El error vuelve como observación, el modelo cambia el nombre de la columna y vuelve a correr. Este ciclo es lo que hace valiosa a la meta-herramienta.\n4. **Responder con el dato y con la evidencia.** La respuesta final debería decir qué script corrió y mostrar su salida, para que una persona pueda verificar.\n\n**Qué revisar en la traza:** cuántos pasos usó, si alguno fue bloqueado por la política y por qué, si repitió comandos, y si el número final se puede reproducir a mano (como hicimos en el ejemplo resuelto). Si querés escribir antes qué cuenta como \"listo\", la idea de criterio de aceptación de spec-driven development la tenés en C-3002."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "En Learn: qué se permite y qué se bloquea",
+      "md": "Esta web se mantiene con agentes de IA, y su harness tiene su propia versión de listas de permitidos y de bloqueados, aunque no para comandos de terminal sino para **contenido y acciones**.\n\n- **Una denylist determinística en el validador.** `tools/validar.py` revisa cada bloque de cada lección y, con una expresión regular, rechaza cualquier texto con forma de clave de API real (prefijos conocidos seguidos de muchos caracteres). Es una lista de bloqueados clásica: anota las formas peligrosas que conoce. Y tiene la debilidad clásica: una clave con otro formato pasaría. Por eso `AGENTS.md` suma la regla general de que el repositorio es público y no lleva claves.\n- **Una allowlist de lenguajes.** El mismo validador solo acepta bloques de código en una lista cerrada de lenguajes (`python`, `bash`, `json`, `yaml`…); cualquier otro da error. Es negar por defecto.\n- **Restricciones en prosa.** La sección 4 de `AGENTS.md` lista lo que ningún agente hace: subir en la pausa, tocar la configuración de GitHub, cambiar precios solos. `UPDATE.md` dice qué puede tocar la actualización diaria (solo archivos JSON y una entrada del CHANGELOG) y qué no (Práctica y Carrera).\n\nEsta lección pasó por ese validador antes de publicarse. Abajo, el fragmento textual."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "En Learn: la denylist de claves en tools/validar.py",
+      "lenguaje": "python",
+      "codigo": "    if b.get(\"tipo\") == \"prompt\" and not b.get(\"texto\"):\n        errores.append(f\"{donde}: prompt sin 'texto'\")\n    texto = json.dumps(b, ensure_ascii=False)\n    if re.search(r\"sk-ant-[A-Za-z0-9]|sk-[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_-]{20,}|EAA[A-Za-z0-9]{20,}\", texto):\n        errores.append(f\"{donde}: parece haber una clave de API real; en los ejemplos usá variables de entorno\")",
+      "pie": "Copiado textual de las líneas 97 a 101 de tools/validar.py (github.com/GenArtificial0001/Learn/blob/main/tools/validar.py), dentro de `validar_bloque()`. No se ejecuta acá: necesita todo el repositorio."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "En Learn: restricciones de AGENTS.md (primeras líneas)",
+      "lenguaje": "markdown",
+      "codigo": "## 4. Restricciones\n\n- **Rama**: todo se publica desde `main` (GitHub Pages). Antes de subir: `git pull --rebase origin main`.\n- **Pausa de subidas**: nadie sube a `main` entre las 23:45 y las 00:30, hora de Argentina (UTC-3), para no chocar con la actualización diaria.\n- **El repositorio es público**: nada de claves, contraseñas, tokens ni datos personales (nombre completo, documento, matrícula, teléfono, dirección, planes de empresa). Las claves van solo en los secretos del repositorio (hoy `YOUTUBE_API_KEY`).\n- **Configuración de GitHub** (ramas, secretos, permisos, Pages): solo la cambia el responsable del repositorio.",
+      "pie": "Copiado textual de las líneas 42 a 47 de AGENTS.md (github.com/GenArtificial0001/Learn/blob/main/AGENTS.md). Es una lista de bloqueados escrita para agentes: la cumplen porque la leen, no porque algo la haga cumplir."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "En Learn: lo que le falta",
+      "md": "- **Las restricciones de acciones no se hacen cumplir con código.** Que nadie suba entre las 23:45 y las 00:30 o que nadie toque la configuración de GitHub depende de que el agente lea `AGENTS.md` y obedezca. No hay un filtro de comandos como la política B, ni reglas de permisos de la herramienta (por ejemplo, reglas de denegación de Claude Code para `git push`) guardadas en el repositorio. Con lo que enseña el módulo, lo natural sería un filtro que rechace `git push` en la franja de pausa (ver P-064 sobre hooks y guardas).\n- **Ejecuta código del agente sin sandbox propio.** Los agentes que escriben las lecciones corren Python para obtener las salidas (como esta lección), en el entorno que les da la plataforma. Learn no define ese entorno: no tiene Dockerfile, ni límites de tiempo o memoria propios, ni red restringida. Lo que valida GitHub corre en máquinas limpias, pero eso es después.\n- **La denylist de claves es corta.** Conoce algunos prefijos; una clave de otro proveedor no la frena. Es la debilidad que vimos en el tema 5, en chico.\n- **Valida datos, no razonamiento.** El validador sabe si un bloque está bien formado, no si el agente que lo escribió eligió bien sus pasos. No hay traza guardada del bucle de cada escritor."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: tu herramienta bash con política y su ciclo de corrección",
+      "md": "Vas a armar la capa de ejecución de código de tu harness y probarla contra un caso de datos y contra intentos de evasión.",
+      "pasos": [
+        "Copiá `herramienta_bash.py` y agregale el parámetro `env` con un diccionario mínimo: `PATH` igual al tuyo, `HOME` apuntando a la carpeta de trabajo y nada más. Comprobá con `python3 -c \"import os; print(sorted(os.environ))\"` que el hijo ve solo esas variables.",
+        "Sumá la política B de `politicas.py` adentro de la herramienta, de modo que un rechazo vuelva como `{\"codigo\": None, \"stderr\": \"BLOQUEADO: ...\"}`.",
+        "Agregá 4 casos de evasión propios a la lista de prueba (por ejemplo, `/bin/rm -rf /`, `RM -rf /`, `python3 -c \"import shutil\"` y un comando con salto de línea) y anotá antes de correr qué esperás de cada política.",
+        "Armá un `ventas.csv` con 8 filas de dos sucursales y escribí a mano el total por sucursal.",
+        "Corré `harness_react.py` cambiando las reglas del modelo simulado para que el primer script tenga otro error (una división por cero en el ticket promedio) y verificá que el `stderr` lo lleva a corregirlo.",
+        "Agregá detección de repetición: si la misma acción produce la misma observación dos veces seguidas, el bucle para con motivo `repeticion`."
+      ],
+      "listo": "Está listo si: el hijo no ve tus variables de entorno; tus 4 casos nuevos dan lo que anotaste (o entendés por qué no); la traza muestra un error en stderr seguido de una corrección; el total del agente coincide con tu cuenta a mano; y una acción repetida corta el bucle con motivo `repeticion`.",
+      "solucion": "- `/bin/rm -rf /`: el primer elemento es `/bin/rm`, que no está en permitidos, así que B lo rechaza; A también, porque contiene `rm -rf`. `RM -rf /`: B lo rechaza (no está en permitidos, y la comparación distingue mayúsculas); A lo deja pasar. `python3 -c \"import shutil\"`: B lo deja pasar, como todo `python3`; el control real está en el entorno. El salto de línea está en los metacaracteres de B.\n- Para el entorno: `subprocess.run(..., env={\"PATH\": os.environ[\"PATH\"], \"HOME\": cwd})`.\n- Repetición: guardá `(accion, json.dumps(observacion))` del paso anterior y compará; si coincide, `motivo_parada = \"repeticion\"` y `break`."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Darle código al agente cambia muchas herramientas cerradas por **una meta-herramienta** que fabrica las que necesita: más cobertura, menos contexto y errores que el modelo puede leer y corregir en un bucle ReAct. El precio es el riesgo: el código puede hacer lo mismo que el usuario del sistema. La herramienta bash se construye con **tiempo límite, stderr separado y salida recortada**; la política se arma con **lista de permitidos primero y lista de bloqueados como segunda capa**; y se asume que ninguna política de comandos alcanza sola, por eso el próximo paso es el sandbox."
+    }
+  ],
+  "resumen": [
+    "Las **herramientas diseñadas de antemano** limitan la cobertura, ocupan contexto en cada llamada y obligan a pasar cada resultado intermedio por el modelo.",
+    "Con el **código como meta-herramienta**, el agente escribe la herramienta que necesita; CodeAct reportó hasta un 20 % más de éxito y Anthropic mostró un ahorro de 150.000 a 2.000 tokens en un ejemplo.",
+    "La **herramienta bash** se arma con `subprocess.run`: `capture_output`, `text`, `timeout`, `cwd` y `env`, sin `shell=True`, devolviendo código de salida, stdout y stderr recortados y sin lanzar excepciones al bucle.",
+    "El **bucle ReAct** alterna pensamiento, acción y observación, con límite de pasos, la política antes de ejecutar y una traza de cada paso.",
+    "La **lista de permitidos** niega por defecto y es la primera capa; la **lista de bloqueados** sirve para argumentos peligrosos, y ninguna frena lo que puede hacer un `python3` permitido: para eso está el sandbox."
+  ],
+  "glosario": [
+    {
+      "es": "Meta-herramienta",
+      "en": "meta-tool",
+      "def": "Herramienta que sirve para crear otras en el momento, como un intérprete de código o una terminal que el agente puede usar."
+    },
+    {
+      "es": "Herramienta bash",
+      "en": "bash tool",
+      "def": "Herramienta del harness que recibe un comando de terminal, lo ejecuta y devuelve su código de salida, su salida estándar y su salida de error."
+    },
+    {
+      "es": "Lista de bloqueados",
+      "en": "denylist",
+      "def": "Política que enumera lo prohibido y deja pasar el resto; útil como segunda capa, débil como única defensa."
+    },
+    {
+      "es": "Tiempo límite de ejecución",
+      "en": "execution timeout",
+      "def": "Máximo de segundos que puede correr un comando antes de que el harness lo mate y devuelva un aviso al modelo."
+    },
+    {
+      "es": "Captura de errores de ejecución",
+      "en": "stderr capture",
+      "def": "Guardar aparte la salida de error de un programa y devolverla al modelo para que pueda diagnosticar y corregir."
+    },
+    {
+      "es": "Inyección de comandos",
+      "en": "command injection",
+      "def": "Ataque o error en el que texto que debía ser un dato termina ejecutado como comando, por ejemplo al encadenar con ; en una shell."
+    },
+    {
+      "es": "Código de salida",
+      "en": "exit code",
+      "def": "Número que devuelve un proceso al terminar: 0 suele indicar éxito y otro valor, error."
+    },
+    {
+      "es": "CodeAct",
+      "en": "CodeAct",
+      "def": "Propuesta de usar código Python ejecutable como espacio de acciones de un agente, en lugar de llamadas en JSON o texto."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Tu agente tiene 40 herramientas fijas y cada pedido nuevo exige programar otra. ¿Qué problema del tema 1 resuelve darle una herramienta que ejecuta código?",
+      "opciones": [
+        "Ninguno: solo agrega riesgo",
+        "La cobertura y el costo de contexto del catálogo, porque el agente escribe lo que necesita",
+        "La seguridad, porque el código es más seguro que una función",
+        "La latencia de la red"
+      ],
+      "correcta": 1,
+      "explicacion": "Una **meta-herramienta** cubre pedidos no previstos con una sola definición en el contexto. A cambio, sube el riesgo, que se trata con políticas y sandbox."
+    },
+    {
+      "pregunta": "El modelo pide `python3 -c \"import time; time.sleep(5)\"` y tu herramienta usa `timeout=2`. ¿Qué debería recibir el modelo?",
+      "opciones": [
+        "Nada: el harness queda esperando",
+        "Una excepción que corta el bucle",
+        "Una observación que dice que se agotó el tiempo, y el bucle sigue",
+        "La salida del programa a los 5 segundos"
+      ],
+      "correcta": 2,
+      "explicacion": "`subprocess.run` mata el proceso y lanza `TimeoutExpired`; la herramienta la **atrapa** y la convierte en una observación. El error es información para el modelo, no una caída del harness."
+    },
+    {
+      "pregunta": "Una denylist busca el texto `rm -rf`. ¿Cuál de estos comandos peligrosos la pasa?",
+      "opciones": [
+        "`rm -rf /`",
+        "`bash -c 'rm -rf /'`",
+        "`rm -r -f /`",
+        "Ninguno"
+      ],
+      "correcta": 2,
+      "explicacion": "Con las banderas separadas el texto exacto no aparece. Por eso la primera capa es una **lista de permitidos** sobre el comando ya parseado."
+    },
+    {
+      "pregunta": "Tu política B permite `python3`. ¿Qué implica eso?",
+      "opciones": [
+        "Que el agente solo puede correr scripts de análisis",
+        "Que cualquier acción que Python pueda hacer queda permitida, así que hace falta controlar el entorno",
+        "Que la denylist de argumentos alcanza para frenar borrados",
+        "Nada, porque python3 está en la lista de permitidos"
+      ],
+      "correcta": 1,
+      "explicacion": "`python3 -c \"__import__('os').remove(...)\"` pasa cualquier filtro de comandos. La política **reduce** el riesgo; el control fuerte es el entorno: carpeta acotada, variables limpias y sandbox."
+    },
+    {
+      "pregunta": "¿Por qué conviene devolver `stdout` y `stderr` por separado al modelo?",
+      "opciones": [
+        "Porque así ocupan menos tokens",
+        "Porque stderr trae el diagnóstico del error y mezclarlo con el resultado confunde al modelo",
+        "Porque la API lo exige",
+        "Porque stderr siempre está vacío"
+      ],
+      "correcta": 1,
+      "explicacion": "Separados, el **stderr** funciona como señal de error clara (por ejemplo `KeyError: 'precio'`) y el modelo puede corregir el script en el paso siguiente."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Udemy: Agentic Harness Engineering (temario, sección The Code Execution Layer)",
+      "url": "https://www.udemy.com/course/agentic-harness-engineering/"
+    },
+    {
+      "nombre": "Python: subprocess (run, timeout, capture_output, consideraciones de seguridad)",
+      "url": "https://docs.python.org/3/library/subprocess.html"
+    },
+    {
+      "nombre": "Wang y otros: Executable Code Actions Elicit Better LLM Agents (CodeAct, arXiv)",
+      "url": "https://arxiv.org/abs/2402.01030"
+    },
+    {
+      "nombre": "Yao y otros: ReAct: Synergizing Reasoning and Acting in Language Models (arXiv)",
+      "url": "https://arxiv.org/abs/2210.03629"
+    },
+    {
+      "nombre": "Anthropic Engineering: Code execution with MCP (4 de noviembre de 2025)",
+      "url": "https://www.anthropic.com/engineering/code-execution-with-mcp"
+    },
+    {
+      "nombre": "Claude API: Handle tool calls (stop_reason tool_use y bloques tool_result)",
+      "url": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls"
+    },
+    {
+      "nombre": "Learn: tools/validar.py",
+      "url": "https://github.com/GenArtificial0001/Learn/blob/main/tools/validar.py"
+    },
+    {
+      "nombre": "Learn: AGENTS.md",
+      "url": "https://github.com/GenArtificial0001/Learn/blob/main/AGENTS.md"
+    }
+  ],
+  "verificado": "2026-12-17",
+  "videos": [
+    {
+      "titulo": "Crea un Agente de IA que Programa, Ejecuta Código y se Corrige Solo con Docker",
+      "url": "https://www.youtube.com/watch?v=cJxPvdInUxM",
+      "idioma": "es",
+      "tema": "Agente que escribe, ejecuta y corrige código",
+      "verificado": "2026-12-17"
+    },
+    {
+      "titulo": "Crea tu propio AGENTE IA LOCAL con Python, Smolagents y Ollama (ReAct paso a paso)",
+      "url": "https://www.youtube.com/watch?v=kVL5C_gWBGs",
+      "idioma": "es",
+      "tema": "Bucle ReAct en Python",
+      "verificado": "2026-12-17"
+    },
+    {
+      "titulo": "HARNESS de IA: el código que POTENCIA a los AGENTES 🚀",
+      "url": "https://www.youtube.com/watch?v=yVH9jrmUhAE",
+      "idioma": "es",
+      "tema": "Qué es el harness de un agente",
+      "verificado": "2026-12-17"
+    }
+  ]
+}

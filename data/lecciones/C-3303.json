@@ -1,0 +1,393 @@
+{
+  "id": "C-3303",
+  "titulo": "La capa del sistema de archivos",
+  "subtitulo": "Darle al agente un espacio de trabajo del que no puede salir, versionar cada paso con git e inyectar AGENTS.md como memoria al empezar cada sesión",
+  "modulo": "Udemy (Fikayo Adepoju) · Agentic Harness Engineering: Harness Design for AI Engineers · Módulo 3",
+  "programa": "udemy-harness-adepoju",
+  "minutos": 41,
+  "nivel": "intermedio",
+  "objetivos": [
+    "Explicar por qué el sistema de archivos es la primera capa del harness y qué problemas de las sesiones separadas resuelve",
+    "Construir un espacio de trabajo que resuelve rutas y enlaces, rechaza escapes, acota lecturas y devuelve errores como texto",
+    "Decidir quién hace los commits y usar git para ver y deshacer pasos del agente sin destruir historia",
+    "Inyectar AGENTS.md y el progreso al empezar la sesión respetando la precedencia del archivo más cercano",
+    "Llevar una investigación de varios pasos a archivos: plan, notas con fuente, informe y un commit por paso"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla el **módulo 3 del curso *Agentic Harness Engineering: Harness Design for AI Engineers***, de Fikayo Adepoju en Udemy: la sección *The File System Layer* (5 clases, 1 h 27 min). Udemy publica **solo los títulos**; los temas son esos títulos traducidos y **el desarrollo es de Learn**, con el artículo de LangChain que cita el curso, la guía de Anthropic sobre harnesses para agentes de larga duración, el sitio oficial de AGENTS.md y la documentación de Python, git y Claude Code.\n\nLos cinco temas del módulo, en el orden del curso:\n\n1. Por qué primero hace falta un sistema de archivos\n2. Construir la abstracción del sistema de archivos\n3. Sumar git para versionar\n4. Inyectar memoria duradera al empezar la sesión con AGENTS.md\n5. Tarea práctica: investigación e informe en varios pasos\n\nEn el módulo 2 (C-3302) el bucle quedó andando y el primer hueco del mapa fue **\"no puede guardar nada\"**. Este módulo lo tapa con tres piezas: un **espacio de trabajo** del que el agente no puede salir, **git** para versionar y deshacer lo que hace, y un **AGENTS.md** que el harness inyecta al empezar cada sesión como memoria duradera. Al final, una tarea de varios pasos que usa las tres.\n\nSobre el alcance: cómo escribir una buena spec o una constitución de proyecto es tema del curso de SDD (C-3003, C-3004); acá nos importa cómo el harness **carga** esos archivos y les da un lugar donde vivir."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Por qué primero hace falta un sistema de archivos",
+      "md": "**Lo intuitivo.** Sin archivos, todo lo que el agente sabe o produce vive en la charla. Y la charla es frágil: se compacta, se corta, se termina. Un archivo, en cambio, **queda**. Por eso el curso pone esta capa primero: casi todas las demás (código, memoria, contexto, tareas largas) se apoyan en ella.\n\n**Lo que dice LangChain.** En *The Anatomy of an Agent Harness*, los sistemas de archivos son la base del almacenamiento duradero y del manejo de contexto:\n\n- **Un lugar de trabajo.** El agente tiene dónde poner datos, código y documentación.\n- **Descargar el contexto.** Lo que no entra en la ventana puede ir a un archivo y leerse después (el módulo 7, C-3307, lo usa para las salidas grandes).\n- **Persistir entre sesiones.** El trabajo sobrevive al final de la charla.\n- **Superficie compartida.** Varios agentes y personas pueden colaborar sobre los mismos archivos.\n- **Git encima.** Versionar permite seguir el trabajo, volver atrás errores y probar en ramas.\n\n**Lo que aprendió Anthropic.** Su artículo *Effective harnesses for long-running agents* (26/11/2025) parte de un problema: los agentes trabajan en sesiones separadas y **cada sesión nueva empieza sin memoria de la anterior**; incluso con compactación, un modelo de punta en un bucle no llega a construir una aplicación web de calidad con un pedido de alto nivel. La solución fue casi toda de archivos: un archivo de progreso (`claude-progress.txt`), una lista de funcionalidades en JSON, commits de git con mensajes descriptivos y un script `init.sh`. Cada sesión nueva **lee el directorio, el log de git y el archivo de progreso** antes de hacer nada.\n\n**Un detalle fino:** eligieron JSON para la lista de funcionalidades porque el modelo es **menos propenso a pisar indebidamente un JSON** que un Markdown, y solo podía cambiar el campo `passes`. El formato también es diseño de harness.\n\n**Error común.** Darle al agente acceso a \"todo el disco\" porque es más fácil. El sistema de archivos del harness no es tu disco: es un **espacio de trabajo** con límites, y esos límites los pone el código, no el prompt."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "La capa del sistema de archivos dentro del harness",
+      "mermaid": "flowchart LR\n  M[\"Modelo\"] -- pide leer, escribir, editar --> H[\"Herramientas de archivos\"]\n  H --> G{\"¿La ruta queda dentro del espacio de trabajo?\"}\n  G -- no --> E[\"error como texto, vuelve al modelo\"]\n  G -- sí --> W[\"Espacio de trabajo: plan.md, notas, informe\"]\n  W --> V[\"git: un commit por paso\"]\n  A[\"AGENTS.md y progreso\"] -- al empezar la sesión --> S[\"Prompt de sistema\"]\n  S --> M\n  W -. el agente actualiza .-> A",
+      "pie": "Esquema de Learn: el modelo nunca toca el disco directamente; pide, y el harness valida la ruta, escribe, versiona y, en la sesión siguiente, inyecta la memoria."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Construir la abstracción del sistema de archivos",
+      "md": "**Lo intuitivo.** Una *abstracción* es una puerta única: todo pedido de archivos pasa por una clase que decide qué se puede. El modelo no recibe `open()` ni una ruta del disco; recibe herramientas como `leer`, `escribir`, `editar` y `listar`, que solo existen **dentro de una carpeta raíz**: el **espacio de trabajo del agente**.\n\n**Las decisiones de diseño, una por una.**\n\n1. **Raíz fija y rutas relativas.** Toda ruta se interpreta desde la raíz. La guía de Anthropic cuenta que, en su trabajo con SWE-bench, **exigir rutas absolutas** eliminó errores del modelo; el principio es el mismo: que la herramienta no deje lugar a dudas sobre a qué archivo se refiere. Nosotros normalizamos todo contra la raíz.\n2. **No dejar salir.** Una ruta como `../secreto.txt` o un enlace simbólico que apunta afuera son las dos formas clásicas de escaparse. La defensa en Python: `Path.resolve()`, que según la documentación *hace la ruta absoluta resolviendo los enlaces simbólicos*, y después `is_relative_to(raiz)`, disponible desde Python 3.9. Si la ruta resuelta no está adentro, se rechaza.\n3. **Errores como texto.** Si el archivo no existe o la ruta está prohibida, la herramienta **no lanza una excepción que rompa el bucle**: devuelve `error: ...` como resultado, para que el modelo lea qué pasó y corrija. Es la diferencia entre un agente que se cae y uno que se recupera.\n4. **Tamaño acotado.** Leer un archivo de 5 MB y meterlo entero en el contexto es tirar la ventana. La lectura recorta y avisa cómo pedir el resto.\n5. **Editar por reemplazo único.** Reescribir un archivo entero para cambiar una palabra es caro y propenso a errores. Una herramienta `editar(ruta, viejo, nuevo)` que exige que `viejo` aparezca **exactamente una vez** obliga al modelo a ser preciso: si el texto aparece dos veces, devuelve error y el modelo tiene que dar más contexto.\n6. **Crear carpetas al escribir.** `mkdir(parents=True, exist_ok=True)` (que imita a `mkdir -p`) evita un ida y vuelta inútil.\n\n**Por qué una clase.** Hoy el fondo es una carpeta local; en el módulo 5 (C-3305) va a ser un contenedor. Si el bucle solo conoce `ws.herramienta(nombre, **args)`, el cambio queda en un lugar.\n\n**Límite honesto.** Esta abstracción protege contra errores del modelo y contra rutas maliciosas en los argumentos, pero **no es un sandbox**: si en el módulo 4 le das al agente una terminal, la terminal puede leer cualquier archivo que tu usuario pueda leer. Las dos capas se complementan."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: el espacio de trabajo y sus guardas",
+      "lenguaje": "python",
+      "codigo": "# La abstracción del sistema de archivos: todo pasa por un \"espacio de trabajo\"\n# que no deja salir de su carpeta, limita tamaños y devuelve errores como texto.\nimport os, tempfile\nfrom pathlib import Path\n\nclass EspacioDeTrabajo:\n    MAX_BYTES = 20_000                      # lo que entra al contexto por lectura\n\n    def __init__(self, raiz):\n        self.raiz = Path(raiz).resolve()\n\n    def _ruta(self, relativa):\n        p = (self.raiz / relativa).resolve()        # resuelve .. y enlaces simbólicos\n        if not p.is_relative_to(self.raiz):\n            raise PermissionError(f\"'{relativa}' queda fuera del espacio de trabajo\")\n        return p\n\n    def leer(self, ruta):\n        p = self._ruta(ruta)\n        datos = p.read_text(encoding=\"utf-8\")\n        if len(datos.encode()) > self.MAX_BYTES:\n            return datos[: self.MAX_BYTES // 2] + \"\\n[... recortado: usá leer con rango ...]\"\n        return datos\n\n    def escribir(self, ruta, texto):\n        p = self._ruta(ruta)\n        p.parent.mkdir(parents=True, exist_ok=True)\n        p.write_text(texto, encoding=\"utf-8\")\n        return f\"escribí {len(texto)} caracteres en {ruta}\"\n\n    def editar(self, ruta, viejo, nuevo):\n        texto = self.leer(ruta)\n        if texto.count(viejo) != 1:\n            return f\"error: '{viejo}' aparece {texto.count(viejo)} veces; tiene que ser única\"\n        return self.escribir(ruta, texto.replace(viejo, nuevo))\n\n    def listar(self):\n        return sorted(str(p.relative_to(self.raiz)) for p in self.raiz.rglob(\"*\") if p.is_file())\n\n    def herramienta(self, nombre, **args):\n        \"\"\"Lo que ve el bucle: nunca una excepción, siempre texto para el modelo.\"\"\"\n        try:\n            return getattr(self, nombre)(**args)\n        except (PermissionError, FileNotFoundError, IsADirectoryError) as e:\n            return f\"error: {e}\"\n\nif __name__ == \"__main__\":\n    base = Path(tempfile.mkdtemp())\n    (base / \"secreto.txt\").write_text(\"clave de prueba\")\n    ws = EspacioDeTrabajo(base / \"trabajo\")\n    ws.raiz.mkdir()\n    os.symlink(base / \"secreto.txt\", ws.raiz / \"atajo.txt\")     # un enlace que apunta afuera\n\n    pruebas = [\n        (\"escribir\", {\"ruta\": \"notas/proveedores.md\", \"texto\": \"Proveedor A: 15 días\\nProveedor B: 30 días\\n\"}),\n        (\"editar\", {\"ruta\": \"notas/proveedores.md\", \"viejo\": \"30 días\", \"nuevo\": \"45 días\"}),\n        (\"editar\", {\"ruta\": \"notas/proveedores.md\", \"viejo\": \"días\", \"nuevo\": \"dias\"}),\n        (\"leer\", {\"ruta\": \"notas/proveedores.md\"}),\n        (\"leer\", {\"ruta\": \"../secreto.txt\"}),\n        (\"leer\", {\"ruta\": \"atajo.txt\"}),\n        (\"leer\", {\"ruta\": \"no-existe.md\"}),\n        (\"listar\", {}),\n    ]\n    for nombre, args in pruebas:\n        r = ws.herramienta(nombre, **args)\n        print(f\"{nombre}{tuple(args.values())[:1]} -> {r!r}\".replace(str(base), \"BASE\"))",
+      "salida": "escribir('notas/proveedores.md',) -> 'escribí 42 caracteres en notas/proveedores.md'\neditar('notas/proveedores.md',) -> 'escribí 42 caracteres en notas/proveedores.md'\neditar('notas/proveedores.md',) -> \"error: 'días' aparece 2 veces; tiene que ser única\"\nleer('notas/proveedores.md',) -> 'Proveedor A: 15 días\\nProveedor B: 45 días\\n'\nleer('../secreto.txt',) -> \"error: '../secreto.txt' queda fuera del espacio de trabajo\"\nleer('atajo.txt',) -> \"error: 'atajo.txt' queda fuera del espacio de trabajo\"\nleer('no-existe.md',) -> \"error: [Errno 2] No such file or directory: 'BASE/trabajo/no-existe.md'\"\nlistar() -> ['atajo.txt', 'notas/proveedores.md']",
+      "pie": "Solo biblioteca estándar; corrido con Python 3.13 en Linux (necesita 3.9 o más nuevo por is_relative_to; en Windows crear enlaces simbólicos puede pedir permisos). Path.resolve, is_relative_to, read_text, write_text, mkdir y rglob según la documentación de pathlib. La ruta temporal se reemplaza por BASE al imprimir. Fijate que listar muestra atajo.txt: el enlace existe, pero leerlo se rechaza porque apunta afuera."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: qué rutas pasan la guarda",
+      "md": "El espacio de trabajo tiene raíz **/datos/trabajo**. Para cada pedido del modelo hacemos lo mismo que `_ruta`: unir con la raíz, resolver `..` y enlaces, y preguntar si el resultado empieza dentro de la raíz.",
+      "pasos": [
+        "Pedido `informe/borrador.md`. Unión: /datos/trabajo/informe/borrador.md. No hay `..` ni enlaces. ¿Está dentro de /datos/trabajo? Sí. **Pasa.**",
+        "Pedido `notas/../informe.md`. Unión: /datos/trabajo/notas/../informe.md. Resolver `..` sube un nivel desde notas: /datos/trabajo/informe.md. ¿Dentro? Sí. **Pasa** (el `..` no siempre es malo).",
+        "Pedido `../secreto.txt`. Unión: /datos/trabajo/../secreto.txt. Resolver: /datos/secreto.txt. ¿Dentro de /datos/trabajo? No. **Se rechaza.**",
+        "Pedido `/etc/hostname` (absoluta). En Python, unir una raíz con una ruta absoluta devuelve la absoluta: /etc/hostname. ¿Dentro? No. **Se rechaza.** Por eso no alcanza con revisar que el texto empiece con `..`.",
+        "Pedido `atajo.txt`, que es un enlace simbólico a /datos/secreto.txt. Sin resolver, parece /datos/trabajo/atajo.txt (adentro). `resolve()` sigue el enlace: /datos/secreto.txt. **Se rechaza.** Si no resolvieras enlaces, esta era la puerta trasera.",
+        "Pedido `trabajo2/x.md` con una raíz mal elegida: si comparás textos con `startswith(\"/datos/trabajo\")`, /datos/trabajo2/x.md **pasaría** porque empieza con las mismas letras. `is_relative_to` compara por partes de la ruta, no por letras, y lo rechaza. Es el error clásico de la versión casera.",
+        "Conclusión: 2 de 6 pedidos pasan. El orden correcto es siempre **unir → resolver → comparar por partes**."
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Sumar git para versionar",
+      "md": "**Lo intuitivo.** Un agente que escribe archivos se va a equivocar. La pregunta no es si, sino **cómo volvés atrás**. Git le da al harness tres cosas: **historia** (qué cambió en cada paso), **deshacer** (volver a un estado que andaba) y **ramas** (probar algo sin arriesgar lo que funciona). LangChain lo resume así: git suma versionado para seguir el trabajo, revertir errores y ramificar experimentos.\n\n**Quién hace los commits.** Hay dos diseños, y conviene decidir:\n\n- **El harness commitea solo** después de cada paso que escribe. Nunca se pierde nada y cada commit queda chico. El costo: muchos commits, con mensajes automáticos.\n- **El agente decide** cuándo commitear, con mensajes que explican el porqué. Es lo que hizo Anthropic en su harness de larga duración: los agentes commitean el progreso con mensajes descriptivos, lo que les permite **revertir cambios malos y recuperar código que andaba**, y cada sesión termina con un commit y una actualización del archivo de progreso.\n\nUn término medio razonable: el harness hace un commit automático de seguridad al final de cada turno que escribió, y el agente puede hacer commits \"con nombre\" cuando termina algo.\n\n**Revertir sin destruir.** La documentación de git define `git revert` como un comando que, dados uno o más commits existentes, **deshace los cambios que introdujeron y registra commits nuevos** que lo dejan asentado; con `--no-edit` no abre el editor del mensaje. La misma página advierte que las alternativas para tirar cambios (`git reset --hard`, `git restore --source`) **descartan cambios sin commitear**. Para un agente, la regla es clara: **revert sí, reset --hard nunca sin una persona**. El juguete de abajo imita ese comportamiento: el revert agrega un commit, no borra historia.\n\n**Cómo se llama a git desde el harness.** Con `subprocess.run` y la lista de argumentos, **sin `shell=True`**: la documentación de Python explica que así los metacaracteres del shell se pasan sin interpretar, y que si invocás el shell vos sos responsable de escapar todo para evitar inyecciones. Sumá `timeout` (si se vence, `run` mata al proceso y lanza `TimeoutExpired`) y `capture_output=True, text=True` para devolver la salida al modelo como texto.\n\n**Qué no se versiona:** claves, `.env`, archivos generados enormes y datos personales; un `.gitignore` desde el primer commit. Y que el autor de los commits diga que fue el agente (`-c user.name=agente`)."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: versiones al estilo git, con revert",
+      "lenguaje": "python",
+      "codigo": "# Juguete de versionado al estilo git: cada \"commit\" guarda una foto del espacio de\n# trabajo con un id que sale de un hash (contenido, mensaje y commit padre). Sirve para ver y deshacer pasos del agente.\nimport hashlib, difflib\n\nclass Versiones:\n    def __init__(self):\n        self.commits = []                                    # [(id, mensaje, foto)]\n\n    def commit(self, archivos, mensaje):\n        foto = dict(archivos)\n        if self.commits and self.commits[-1][2] == foto:\n            return \"nada que commitear\"\n        padre = self.commits[-1][0] if self.commits else \"\"\n        contenido = padre + mensaje + \"\".join(f\"{k}\\0{v}\" for k, v in sorted(foto.items()))\n        cid = hashlib.sha1(contenido.encode()).hexdigest()[:7]     # como git: depende del padre\n        self.commits.append((cid, mensaje, foto))\n        return cid\n\n    def log(self):\n        return [f\"{cid} {msg}\" for cid, msg, _ in reversed(self.commits)]\n\n    def diff(self, ruta):\n        a = self.commits[-2][2].get(ruta, \"\").splitlines()\n        b = self.commits[-1][2].get(ruta, \"\").splitlines()\n        return list(difflib.unified_diff(a, b, \"antes\", \"después\", lineterm=\"\", n=0))\n\n    def revertir(self):\n        \"\"\"Como git revert: no borra historia, agrega un commit que vuelve atrás.\"\"\"\n        cid, msg, _ = self.commits[-1]\n        anterior = self.commits[-2][2]\n        return anterior, self.commit(anterior, f'Revert \"{msg}\"')\n\nif __name__ == \"__main__\":\n    archivos = {\"plan.md\": \"1. Leer notas\\n2. Escribir informe\\n\"}\n    v = Versiones()\n    print(\"commit:\", v.commit(archivos, \"agente: crea plan\"))\n    archivos[\"informe.md\"] = \"Plazo promedio: 30 días\\n\"\n    print(\"commit:\", v.commit(archivos, \"agente: primer borrador\"))\n    archivos[\"informe.md\"] = \"Plazo promedio: 300 días\\n\"                 # el agente se equivoca\n    print(\"commit:\", v.commit(archivos, \"agente: corrige plazo\"))\n    print(\"commit:\", v.commit(archivos, \"agente: sin cambios\"))\n    print(\"diff informe.md:\", *v.diff(\"informe.md\"), sep=\"\\n  \")\n    archivos, cid = v.revertir()\n    print(\"revert:\", cid, \"->\", archivos[\"informe.md\"].strip())\n    print(\"log:\", *v.log(), sep=\"\\n  \")",
+      "salida": "commit: 0536e5b\ncommit: 79c4f81\ncommit: dbb3e2f\ncommit: nada que commitear\ndiff informe.md:\n  --- antes\n  +++ después\n  @@ -1 +1 @@\n  -Plazo promedio: 30 días\n  +Plazo promedio: 300 días\nrevert: 7e2c1d5 -> Plazo promedio: 30 días\nlog:\n  7e2c1d5 Revert \"agente: corrige plazo\"\n  dbb3e2f agente: corrige plazo\n  79c4f81 agente: primer borrador\n  0536e5b agente: crea plan",
+      "pie": "Solo biblioteca estándar (hashlib y difflib); corrido con Python 3.13. No es git: imita la idea de commits identificados por un hash que depende del contenido, el mensaje y el commit padre, y de un revert que agrega un commit nuevo en lugar de borrar historia."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "La herramienta de git del harness (con git real)",
+      "lenguaje": "python",
+      "codigo": "import subprocess\n\ndef git(ws_raiz, *args, timeout=30):\n    \"\"\"Corre git dentro del espacio de trabajo y devuelve texto para el modelo.\"\"\"\n    cmd = [\"git\", \"-c\", \"user.name=agente\", \"-c\", \"user.email=agente@localhost\", *args]\n    try:\n        r = subprocess.run(cmd, cwd=ws_raiz, capture_output=True, text=True, timeout=timeout)\n    except subprocess.TimeoutExpired:\n        return f\"error: git {args[0]} superó {timeout} s\"\n    return f\"[código {r.returncode}] {(r.stdout + r.stderr).strip()}\"\n\nPERMITIDOS = {\"status\", \"add\", \"commit\", \"log\", \"diff\", \"revert\"}   # nada de reset ni push\n\ndef herramienta_git(ws_raiz, subcomando, *args):\n    if subcomando not in PERMITIDOS:\n        return f\"bloqueado: git {subcomando} no está permitido\"\n    return git(ws_raiz, subcomando, *args)\n\ndef commit_de_seguridad(ws_raiz, mensaje):\n    \"\"\"Lo llama el harness al final de cada turno que escribió archivos.\"\"\"\n    if not git(ws_raiz, \"status\", \"--porcelain\").split(\"] \", 1)[1]:\n        return \"nada que commitear\"\n    git(ws_raiz, \"add\", \"-A\")\n    return git(ws_raiz, \"commit\", \"-m\", mensaje)\n\n# Uso: git(raiz, \"init\") una vez; después herramienta_git(raiz, \"log\", \"--oneline\", \"-n\", \"5\")\n# o herramienta_git(raiz, \"revert\", \"--no-edit\", \"HEAD\") para deshacer el último paso.",
+      "pie": "Necesita git instalado; no se ejecutó acá. Usa subprocess.run con capture_output, text, cwd y timeout como en la documentación de Python, y git revert --no-edit como en la documentación de git. La lista de subcomandos permitidos deja afuera reset, push y checkout a propósito."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Inyectar memoria duradera al empezar la sesión con AGENTS.md",
+      "md": "**Lo intuitivo.** Hay cosas que el agente tiene que saber **siempre**, en todas las sesiones: cómo se corre el proyecto, qué convenciones sigue, qué no se toca. Escribirlas en cada pedido es imposible; dejarlas en la charla es perderlas en la próxima compactación. La solución del curso: un archivo que **el harness lee al empezar cada sesión y pone en el contexto**. Es **memoria duradera de sesión**: no la recuerda el modelo, la carga el harness.\n\n**Qué es AGENTS.md.** Según su sitio oficial, es *\"a simple, open format for guiding coding agents\"*, un formato abierto y simple para guiar agentes de código: un Markdown que funciona como **\"un README para agentes\"**. Está separado del README para que el README siga siendo breve y para personas, y AGENTS.md guarde el contexto extra, a veces detallado, que necesita un agente. No tiene campos obligatorios: es Markdown común. Lo usan, entre otros, Codex, Jules, Cursor, Aider, Gemini CLI, VS Code y el agente de código de GitHub Copilot, y hoy lo administra la Agentic AI Foundation, bajo la Linux Foundation.\n\n**Varios AGENTS.md.** En un repositorio grande podés tener uno por subproyecto: *los agentes leen el más cercano en el árbol de carpetas, así que el más cercano tiene prioridad*. Y para conflictos, el sitio aclara que **los pedidos explícitos de la persona en la charla mandan sobre todo**. El juguete de abajo implementa exactamente eso: junta los AGENTS.md desde la raíz hasta la carpeta de trabajo, el más cercano al final, y agrega la regla de precedencia en el texto.\n\n**Cómo lo hace Claude Code (para comparar).** Lee `CLAUDE.md` al empezar cada sesión y puede leer `AGENTS.md` (por defecto, cuando no hay un `CLAUDE.md`); para compartir un solo archivo, un `CLAUDE.md` con la línea `@AGENTS.md` lo importa. Recomienda **menos de 200 líneas** por archivo, porque uno más largo consume más contexto y **baja la adherencia**, y repite: es **contexto, no configuración impuesta**.\n\n**Qué poner adentro.** El ejemplo del sitio oficial tiene secciones como `## Setup commands` (por ejemplo, *Start dev server: `pnpm dev`*), estilo de código y una regla de pruebas: *Add or update tests for the code you change, even if nobody asked.* Para un harness propio sumá: cómo verificar que algo está bien, qué carpetas no se tocan y dónde se anota el progreso.\n\n**Memoria que se escribe, no solo se lee.** El artículo de LangChain describe el ciclo completo: AGENTS.md se carga al arrancar y, **cuando el agente lo actualiza, las sesiones futuras heredan lo aprendido**. Quién escribe, cuándo y con qué categorías es tema del módulo 6 (C-3306, *disparadores de escritura*); acá alcanza con que el harness lo cargue bien. Y un archivo de progreso aparte (como el `claude-progress.txt` de Anthropic) para el estado de la tarea, que cambia todos los días, mientras AGENTS.md guarda reglas que cambian poco.\n\n**Error común:** reglas vagas (\"escribí buen código\") que no se pueden verificar."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: la memoria que el harness inyecta al empezar",
+      "lenguaje": "python",
+      "codigo": "# Inyectar memoria duradera al empezar la sesión: el harness junta los AGENTS.md\n# desde la raíz del proyecto hasta la carpeta de trabajo (el más cercano va último y\n# manda) y suma las últimas líneas del archivo de progreso.\nimport tempfile\nfrom pathlib import Path\n\nraiz = Path(tempfile.mkdtemp())\n(raiz / \".git\").mkdir()                                      # marca la raíz del proyecto\n(raiz / \"AGENTS.md\").write_text(\"# Reglas generales\\n- Montos en pesos.\\n- Fechas en formato dd/mm/aaaa.\\n\")\n(raiz / \"api\").mkdir()\n(raiz / \"api\" / \"AGENTS.md\").write_text(\"# Reglas de la API\\n- Fechas en ISO 8601 (aaaa-mm-dd).\\n- Correr las pruebas antes de commitear.\\n\")\n(raiz / \"api\" / \"ventas\").mkdir()\n(raiz / \"progreso.md\").write_text(\"15/12: modelo de datos listo\\n16/12: endpoint /ventas listo\\n\"\n                                   \"17/12: falta paginar /ventas\\n\")\n\ndef cadena_de_agents(carpeta):\n    \"\"\"AGENTS.md desde la raíz (la carpeta con .git) hasta 'carpeta', en ese orden.\"\"\"\n    encontrados = []\n    for d in [carpeta, *carpeta.parents]:\n        if (d / \"AGENTS.md\").exists():\n            encontrados.append(d / \"AGENTS.md\")\n        if (d / \".git\").exists():\n            break\n    return list(reversed(encontrados))\n\ndef memoria_de_inicio(carpeta, lineas_progreso=2, tope_lineas=200):\n    partes = []\n    for a in cadena_de_agents(carpeta):\n        partes.append(f\"<agents ruta='{a.relative_to(raiz)}'>\\n{a.read_text().strip()}\\n</agents>\")\n    progreso = (raiz / \"progreso.md\").read_text().strip().splitlines()[-lineas_progreso:]\n    partes.append(\"<progreso>\\n\" + \"\\n\".join(progreso) + \"\\n</progreso>\")\n    partes.append(\"Si dos reglas chocan, vale la del AGENTS.md más cercano; \"\n                  \"un pedido explícito de la persona en la charla vale más que todos.\")\n    texto = \"\\n\\n\".join(partes)\n    n = len(texto.splitlines())\n    aviso = f\" (AVISO: supera {tope_lineas} líneas)\" if n > tope_lineas else \"\"\n    return texto, f\"{n} líneas, ~{len(texto) // 4} tokens{aviso}\"\n\ntexto, medida = memoria_de_inicio(raiz / \"api\" / \"ventas\")\nprint(texto)\nprint(\"---\\nMemoria inyectada:\", medida)",
+      "salida": "<agents ruta='AGENTS.md'>\n# Reglas generales\n- Montos en pesos.\n- Fechas en formato dd/mm/aaaa.\n</agents>\n\n<agents ruta='api/AGENTS.md'>\n# Reglas de la API\n- Fechas en ISO 8601 (aaaa-mm-dd).\n- Correr las pruebas antes de commitear.\n</agents>\n\n<progreso>\n16/12: endpoint /ventas listo\n17/12: falta paginar /ventas\n</progreso>\n\nSi dos reglas chocan, vale la del AGENTS.md más cercano; un pedido explícito de la persona en la charla vale más que todos.\n---\nMemoria inyectada: 18 líneas, ~112 tokens",
+      "pie": "Solo biblioteca estándar; corrido con Python 3.13. La precedencia (el más cercano manda y el pedido explícito de la persona manda sobre todos) sigue lo que dice el sitio oficial de AGENTS.md. El tope de 200 líneas es la recomendación de Claude Code para CLAUDE.md. La carpeta .git solo marca dónde termina la búsqueda hacia arriba."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Qué va en cada archivo de la capa",
+      "columnas": [
+        "Archivo",
+        "Qué guarda",
+        "Cuándo cambia",
+        "Quién lo lee"
+      ],
+      "filas": [
+        [
+          "AGENTS.md",
+          "Reglas estables: cómo correr, convenciones, qué no tocar",
+          "Poco; cuando cambia una regla",
+          "El harness, al empezar cada sesión"
+        ],
+        [
+          "Archivo de progreso",
+          "Qué se hizo y qué sigue, en pocas líneas",
+          "Al final de cada sesión o paso",
+          "El harness (últimas líneas) y el agente"
+        ],
+        [
+          "plan.md",
+          "Los pasos de la tarea actual, con su estado",
+          "En cada paso",
+          "El agente, durante la tarea (C-3308)"
+        ],
+        [
+          "Lista de funcionalidades en JSON",
+          "Qué existe y si pasa sus pruebas",
+          "Solo el campo de estado",
+          "El agente, para elegir qué sigue"
+        ],
+        [
+          "Historial de git",
+          "Qué cambió, cuándo y con qué mensaje",
+          "Con cada commit",
+          "El agente (git log) y las personas"
+        ],
+        [
+          "La charla",
+          "Lo de este turno",
+          "Siempre; se compacta y se pierde",
+          "El modelo, mientras dure"
+        ]
+      ],
+      "pie": "Resumen de Learn. La lista en JSON y el archivo de progreso son los del harness de Anthropic para agentes de larga duración; plan.md es el patrón que el curso desarrolla en el módulo 8."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Tokens que AGENTS.md ocupa en una sesión de 40 llamadas, según su largo",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "25 líneas",
+            "75 líneas (AGENTS.md de Learn)",
+            "200 líneas",
+            "500 líneas"
+          ],
+          "datasets": [
+            {
+              "label": "Miles de tokens de entrada por sesión",
+              "data": [
+                22.1,
+                66.3,
+                176.8,
+                442.1
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "title": {
+                "display": true,
+                "text": "Miles de tokens"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Calculado: el AGENTS.md de Learn tiene 75 líneas y 6.635 caracteres, unos 1.658 tokens con la aproximación de 4 caracteres por token (22,1 tokens por línea). Los otros largos usan esa misma proporción y todos se multiplican por 40 llamadas, porque el archivo viaja en cada una. Si el proveedor tiene caché de prefijos el precio baja, pero el lugar en la ventana se ocupa igual."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tarea práctica: investigación e informe en varios pasos",
+      "md": "La última clase del módulo es una tarea práctica (17:08): con el sistema de archivos, git y AGENTS.md andando, el agente hace una investigación en varios pasos y entrega un informe. No sabemos qué tema usa el video, así que la desarrollamos como **taller propio** con un caso de acá: comparar tres correos para envíos en el AMBA a partir de notas guardadas en el espacio de trabajo. Los datos de los correos son **inventados para el ejemplo**.\n\n**Por qué esta tarea necesita la capa.** Una investigación de varios pasos sin archivos depende de que todo entre en la charla y de que nada se pierda en la compactación. Con archivos:\n\n1. **Plan primero.** El agente escribe `plan.md` con casillas. Si la sesión se corta, la próxima sabe por dónde iba (el módulo 8 hace que el harness lo refuerce).\n2. **Fuentes en archivos.** Lee cada fuente con la herramienta, no con lo que \"recuerda\".\n3. **Notas con su fuente.** Cada hallazgo queda en `notas/hallazgos.md` con el archivo del que salió. Esto vale oro: el informe se puede auditar.\n4. **Informe.** `informe.md` con una tabla ordenada y la lista de fuentes.\n5. **Un commit por paso que escribe.** Si el informe sale mal, `revert` vuelve al estado anterior sin perder las notas.\n6. **Cerrar el plan.** Las casillas marcadas son el motivo de parada: el bucle termina porque el plan está completo, no porque el modelo \"sintió\" que terminó.\n\n**Qué mirar en la salida del juguete.** Cuatro commits del agente más uno de la persona (cinco en total), el informe ordenado por costo (Correo C a $3.900, A a $4.800, B a $6.100) con sus fuentes, y el plan con las tres casillas marcadas. En un harness real, el paso de búsqueda web llega en el módulo 6 (C-3306); acá las fuentes ya están en el espacio de trabajo, que es justamente lo que permite repetir la tarea y obtener lo mismo.\n\n**Cómo saber si salió bien, sin leer el informe entero:** que cada fila de la tabla tenga una nota con fuente, que el número de fuentes citadas coincida con los archivos de `fuentes/`, y que `git log` (o el log del juguete) cuente la historia completa. Son chequeos que después podés automatizar como compuerta."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: la tarea completa con espacio de trabajo y versiones",
+      "lenguaje": "python",
+      "codigo": "# Tarea práctica: investigación e informe en varios pasos sobre archivos locales.\n# Usa EspacioDeTrabajo (t1_ws.py) y Versiones (t2_versiones.py); el \"modelo\" sigue un plan.\nimport tempfile\nfrom t1_ws import EspacioDeTrabajo\nfrom t2_versiones import Versiones\n\nws = EspacioDeTrabajo(tempfile.mkdtemp())\nfuentes = {\"fuentes/envios_a.md\": \"Correo A: entrega en AMBA en 2 días; costo $4.800 por bulto.\",\n           \"fuentes/envios_b.md\": \"Correo B: entrega en AMBA en 1 día; costo $6.100 por bulto.\",\n           \"fuentes/envios_c.md\": \"Correo C: entrega en AMBA en 3 días; costo $3.900 por bulto.\"}\nfor ruta, texto in fuentes.items():\n    ws.escribir(ruta, texto + \"\\n\")\nv = Versiones()\nfoto = lambda: {r: ws.leer(r) for r in ws.listar()}\nv.commit(foto(), \"persona: carga fuentes\")\n\ndef modelo(paso, memoria):\n    \"\"\"Política fija que imita a un agente ordenado: planifica, lee, anota, informa.\"\"\"\n    if paso == 1:\n        return \"escribir\", {\"ruta\": \"plan.md\", \"texto\": \"- [ ] leer fuentes\\n- [ ] anotar hallazgos\\n- [ ] escribir informe\\n\"}\n    if paso == 2:\n        return \"listar\", {}\n    if paso in (3, 4, 5):\n        return \"leer\", {\"ruta\": sorted(fuentes)[paso - 3]}\n    if paso == 6:\n        notas = \"\".join(f\"- {t} (fuente: {r})\\n\" for r, t in memoria)\n        return \"escribir\", {\"ruta\": \"notas/hallazgos.md\", \"texto\": notas}\n    if paso == 7:\n        filas = sorted(memoria, key=lambda m: int(m[1].split(\"$\")[1].split()[0].replace(\".\", \"\")))\n        tabla = \"\".join(f\"| {t.split(':')[0]} | {t.split('en ')[2].split(';')[0]} | ${t.split('$')[1].split()[0]} |\\n\" for r, t in filas)\n        return \"escribir\", {\"ruta\": \"informe.md\", \"texto\": \"# Envíos en AMBA\\n\\n| Correo | Plazo | Costo |\\n|---|---|---|\\n\"\n                            + tabla + \"\\nFuentes: \" + \", \".join(r for r, _ in memoria) + \"\\n\"}\n    if paso == 8:\n        return \"escribir\", {\"ruta\": \"plan.md\", \"texto\": ws.leer(\"plan.md\").replace(\"[ ]\", \"[x]\")}\n    return None, {}\n\nmemoria = []\nfor paso in range(1, 10):\n    nombre, args = modelo(paso, memoria)\n    if nombre is None:\n        print(f\"paso {paso}: fin (motivo: plan completo)\")\n        break\n    r = ws.herramienta(nombre, **args)\n    if nombre == \"leer\":\n        memoria.append((args[\"ruta\"], r.strip()))\n    marca = \"\"\n    if nombre in (\"escribir\", \"editar\"):\n        marca = \" | commit \" + v.commit(foto(), f\"agente: {nombre} {args['ruta']}\")\n    print(f\"paso {paso}: {nombre} -> {str(r)[:48]}{marca}\")\n\nprint(\"\\n\" + ws.leer(\"plan.md\") + \"\\n\" + ws.leer(\"informe.md\"))\nprint(\"commits:\", len(v.log()), \"| último:\", v.log()[0][8:])",
+      "salida": "paso 1: escribir -> escribí 65 caracteres en plan.md | commit e0fc78f\npaso 2: listar -> ['fuentes/envios_a.md', 'fuentes/envios_b.md', '\npaso 3: leer -> Correo A: entrega en AMBA en 2 días; costo $4.80\npaso 4: leer -> Correo B: entrega en AMBA en 1 día; costo $6.100\npaso 5: leer -> Correo C: entrega en AMBA en 3 días; costo $3.90\npaso 6: escribir -> escribí 278 caracteres en notas/hallazgos.md | commit 3583319\npaso 7: escribir -> escribí 223 caracteres en informe.md | commit 593dad2\npaso 8: escribir -> escribí 65 caracteres en plan.md | commit f6a8d81\npaso 9: fin (motivo: plan completo)\n\n- [x] leer fuentes\n- [x] anotar hallazgos\n- [x] escribir informe\n\n# Envíos en AMBA\n\n| Correo | Plazo | Costo |\n|---|---|---|\n| Correo C | 3 días | $3.900 |\n| Correo A | 2 días | $4.800 |\n| Correo B | 1 día | $6.100 |\n\nFuentes: fuentes/envios_a.md, fuentes/envios_b.md, fuentes/envios_c.md\n\ncommits: 5 | último: agente: escribir plan.md",
+      "pie": "Solo biblioteca estándar; corrido con Python 3.13. Importa EspacioDeTrabajo y Versiones de los dos juguetes anteriores (guardalos como t1_ws.py y t2_versiones.py en la misma carpeta). El \"modelo\" es una política fija de pasos; los datos de los correos son inventados."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes, costos y límites",
+      "md": "- **Comparar rutas como texto.** `startswith` deja pasar `/datos/trabajo2`. Resolver y comparar por partes.\n- **No resolver enlaces simbólicos.** Un enlace dentro del espacio de trabajo puede apuntar a cualquier lado.\n- **Excepciones que rompen el bucle.** Las herramientas devuelven errores como texto para que el modelo corrija.\n- **Leer archivos enteros al contexto.** Recortá y ofrecé leer por partes.\n- **`reset --hard` en manos del agente.** Descarta cambios sin commitear; usá `revert`.\n- **AGENTS.md gigante o con el diario de la tarea.** Reglas estables ahí; el progreso, en otro archivo.\n\n**Costos.** AGENTS.md se paga en **cada llamada** (el gráfico lo muestra: 75 líneas son unos 66.000 tokens en una sesión de 40 llamadas). Git es gratis en tokens hasta que el agente pide `git log` o `git diff` enormes: limitá la salida (`-n 5`, `--stat`).\n\n**Caso real con fuente.** El harness de Anthropic para agentes de larga duración resolvió cuatro fallas con esta capa: declarar terminado el proyecto antes de tiempo (lista de funcionalidades en JSON, una por vez), dejar errores o progreso sin documentar (repositorio git y notas de progreso desde el primer día; cada sesión termina con commit y actualización), marcar funcionalidades como hechas sin probarlas (solo se marcan después de probar con cuidado) y perder tiempo averiguando cómo correr la app (un `init.sh` que se lee al empezar). Ninguna se arregló cambiando de modelo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "En Learn: la memoria duradera de Learn son sus archivos",
+      "md": "Learn usa esta capa tal cual la enseña el curso, aunque sin código propio: **el repositorio es el espacio de trabajo, git es el versionado y AGENTS.md es la memoria que se carga al empezar**.\n\n- `CLAUDE.md` tiene tres líneas y termina en `@AGENTS.md`: Claude Code importa el archivo al empezar la sesión; otros agentes leen `AGENTS.md` directo.\n- `AGENTS.md` define un **orden de lectura** (primero `STATUS.md`, sección \"Cómo retomar\") y una rutina de cierre que es exactamente la de Anthropic: al terminar cada paso, validar, anotar en `CHANGELOG.md`, actualizar specs y decisiones, actualizar \"Cómo retomar\" con el último commit y el paso exacto, y subir.\n- `STATUS.md` cumple el papel del archivo de progreso, `docs/decisiones/` guarda el *porqué* y `CHANGELOG.md` es la historia legible.\n\nLa decisión 0010 lo justifica con un caso real: el proyecto ya cambió de cuenta por falta de tokens, y todo lo necesario para seguir tiene que estar en el repositorio, no en la memoria de una charla."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "En Learn: CLAUDE.md y la rutina de cierre de AGENTS.md",
+      "lenguaje": "markdown",
+      "codigo": "<!-- CLAUDE.md -->\nLeé [AGENTS.md](AGENTS.md): es la guía única para trabajar en este repositorio (orden de lectura, reglas, restricciones y convenciones). El estado y el próximo paso están en [STATUS.md](STATUS.md).\n\n@AGENTS.md\n\n<!-- AGENTS.md, líneas 67 a 75 -->\n## 6. Al terminar cada paso (aunque sea chico)\n\n1. `python3 tools/validar.py` y, si corresponde, `python3 tools/paginas.py`.\n2. Entrada en CHANGELOG.md si cambió algo que se ve o que cambia el funcionamiento.\n3. Si cambió cómo funciona algo, actualizá su spec (estado y registro al pie). Si se decidió algo nuevo, sumá un archivo en docs/decisiones/.\n4. Actualizá \"Cómo retomar\" en STATUS.md: último commit, paso exacto y siguiente paso.\n5. Subí a `main` fuera de la pausa.\n\nAsí, si la sesión se corta, quien siga sabe exactamente dónde quedó.",
+      "pie": "Copiado textual del repositorio de Learn: CLAUDE.md entero (3 líneas) y las líneas 67 a 75 de AGENTS.md (github.com/GenArtificial0001/Learn/blob/main/AGENTS.md). Los comentarios HTML que separan los dos archivos son nuestros."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "En Learn: lo que le falta",
+      "md": "- **No hay espacio de trabajo con límites.** El agente trabaja sobre el repositorio entero con los permisos de la herramienta que lo corra; Learn no tiene una abstracción que impida tocar, por ejemplo, `.github/` (la regla \"la configuración de GitHub solo la cambia el responsable\" está escrita, no impuesta).\n- **Commits a mano, no por paso.** No hay commits de seguridad automáticos: si una sesión se corta a mitad de una tanda, lo que no se subió se pierde (por eso AGENTS.md insiste en subir al terminar cada paso).\n- **La memoria la escribe el propio agente, sin control.** Si `STATUS.md` queda desactualizado, la próxima sesión arranca con información vieja. `validar.py` controla algunas cosas (por ejemplo, que la spec de módulos diga cuál es el próximo pendiente), pero no que \"Cómo retomar\" esté al día.\n- **Sin AGENTS.md por carpeta.** Todo vive en un archivo raíz de 75 líneas; el kit de módulos usa prompts aparte (`tools/modulos/PROMPT_C.md`), que se pasan a mano a cada escritor en lugar de cargarse por cercanía."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: endurecer el espacio de trabajo y cerrar la sesión como Anthropic",
+      "md": "Vas a mejorar el juguete del espacio de trabajo y a sumarle el cierre de sesión que deja todo listo para la próxima.",
+      "pasos": [
+        "Agregá a EspacioDeTrabajo una lista de rutas protegidas (por ejemplo AGENTS.md y fuentes/) que se pueden leer pero no escribir ni editar; devolvé un error como texto.",
+        "Agregá leer(ruta, desde, hasta) para leer un rango de líneas, y hacé que el aviso de recorte lo sugiera.",
+        "Escribí cerrar_sesion(ws, versiones, resumen) que agregue una línea fechada a progreso.md y haga un commit 'agente: cierre de sesión'.",
+        "En la tarea práctica, hacé que el agente intente pisar fuentes/envios_a.md y comprobá que recibe el error y que el commit no cambia ese archivo.",
+        "Resolvé a mano: con raíz /srv/agente, ¿pasan `logs/../datos.csv`, `/srv/agente2/x` y `datos/../../etc/passwd`?"
+      ],
+      "listo": "Está listo si escribir en AGENTS.md o en fuentes/ devuelve un error y el archivo queda igual, leer por rango devuelve solo esas líneas, progreso.md termina con la línea de cierre y el log tiene el commit de cierre, y a mano te da: pasa, no pasa, no pasa.",
+      "solucion": "```python\nclass EspacioProtegido(EspacioDeTrabajo):\n    PROTEGIDAS = (\"AGENTS.md\", \"fuentes/\")\n\n    def _proteger(self, ruta):\n        rel = str(self._ruta(ruta).relative_to(self.raiz))\n        if rel == \"AGENTS.md\" or rel.startswith(\"fuentes/\"):\n            raise PermissionError(f\"'{ruta}' es de solo lectura\")\n\n    def escribir(self, ruta, texto):\n        self._proteger(ruta)\n        return super().escribir(ruta, texto)\n\n    def leer(self, ruta, desde=None, hasta=None):\n        texto = super().leer(ruta)\n        if desde is None:\n            return texto\n        return \"\\n\".join(texto.splitlines()[desde - 1:hasta])\n\ndef cerrar_sesion(ws, v, resumen, fecha=\"17/12\"):\n    previo = ws.leer(\"progreso.md\") if \"progreso.md\" in ws.listar() else \"\"\n    ws.escribir(\"progreso.md\", previo + f\"{fecha}: {resumen}\\n\")\n    return v.commit({r: ws.leer(r) for r in ws.listar()}, \"agente: cierre de sesión\")\n```\n\n`_proteger` compara **después de resolver** (con `relative_to`), así `notas/../AGENTS.md` también queda protegido. `editar` usa `escribir` por dentro, así que hereda la protección. Como `herramienta()` ya convierte `PermissionError` en texto, el agente recibe `error: 'fuentes/envios_a.md' es de solo lectura` y la foto del commit siguiente no cambia ese archivo.\n\n**A mano.** `logs/../datos.csv` → /srv/agente/datos.csv: **pasa**. `/srv/agente2/x` es absoluta y no está dentro de /srv/agente (por partes, `agente2` ≠ `agente`): **no pasa**. `datos/../../etc/passwd` → /srv/agente/datos/../../etc/passwd → /srv/etc/passwd: **no pasa**."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "El sistema de archivos es la primera capa porque todo lo demás se apoya en algo que **queda** cuando la charla se termina. El harness lo da como un **espacio de trabajo** con una sola puerta: rutas que se resuelven y se comparan por partes, enlaces que no escapan, errores que vuelven al modelo como texto y lecturas acotadas. **Git** convierte cada paso del agente en algo que se puede ver y deshacer (revert, no reset). Y **AGENTS.md**, que el harness inyecta al empezar cada sesión con el más cercano mandando, es memoria duradera que orienta pero no obliga. Plan, notas con fuente, informe y un commit por paso: así una investigación larga sobrevive a cualquier corte."
+    }
+  ],
+  "resumen": [
+    "Las sesiones de un agente empiezan **sin memoria**: los archivos son lo que queda, y por eso el sistema de archivos es la primera capa.",
+    "El **espacio de trabajo** es una sola puerta: unir, resolver (`..` y enlaces) y comparar por partes con `is_relative_to`; errores como texto para que el modelo corrija.",
+    "**Git** da historia, deshacer y ramas; para un agente, `revert` (agrega un commit) sí, `reset --hard` (descarta cambios) no.",
+    "**AGENTS.md** es un README para agentes que el harness inyecta al empezar; el más cercano manda y el pedido explícito de la persona manda sobre todos.",
+    "AGENTS.md se paga en cada llamada: conviene corto, con reglas estables, y el progreso en un archivo aparte."
+  ],
+  "glosario": [
+    {
+      "es": "Espacio de trabajo del agente",
+      "en": "agent workspace",
+      "def": "Carpeta raíz donde el agente lee y escribe; el harness rechaza cualquier ruta que quede afuera."
+    },
+    {
+      "es": "Memoria duradera de sesión",
+      "en": "durable session memory",
+      "def": "Archivos como AGENTS.md o el de progreso que el harness carga al empezar cada sesión para que el agente no arranque de cero."
+    },
+    {
+      "es": "AGENTS.md",
+      "en": "AGENTS.md",
+      "def": "Formato abierto en Markdown que funciona como un README para agentes de código; el más cercano en el árbol tiene prioridad."
+    },
+    {
+      "es": "Escape de ruta",
+      "en": "path traversal",
+      "def": "Usar `..`, rutas absolutas o enlaces simbólicos para leer o escribir fuera de la carpeta permitida."
+    },
+    {
+      "es": "Enlace simbólico",
+      "en": "symbolic link",
+      "def": "Archivo que apunta a otra ruta; hay que resolverlo antes de decidir si una ruta está permitida."
+    },
+    {
+      "es": "Revertir un commit",
+      "en": "git revert",
+      "def": "Crear un commit nuevo que deshace los cambios de otro, sin borrar la historia."
+    },
+    {
+      "es": "Archivo de progreso",
+      "en": "progress file",
+      "def": "Notas cortas de qué se hizo y qué sigue, que la sesión siguiente lee al empezar."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "La raíz es /datos/trabajo. ¿Por qué no alcanza con `ruta.startswith(\"/datos/trabajo\")` para decidir si una ruta está permitida?",
+      "opciones": [
+        "Porque es lento",
+        "Porque /datos/trabajo2/x también empieza así y quedaría permitida, y además no resuelve `..` ni enlaces",
+        "Porque Python no tiene startswith",
+        "Porque las rutas absolutas siempre se permiten"
+      ],
+      "correcta": 1,
+      "explicacion": "Comparar letras deja pasar carpetas vecinas con nombre parecido. Hay que **resolver** (`..` y enlaces) y comparar **por partes**, como hace `is_relative_to`."
+    },
+    {
+      "pregunta": "Según la documentación de git, ¿qué hace `git revert`?",
+      "opciones": [
+        "Borra los últimos commits",
+        "Deshace los cambios de commits existentes y registra commits nuevos",
+        "Descarta los cambios sin commitear",
+        "Sube los cambios al remoto"
+      ],
+      "correcta": 1,
+      "explicacion": "Revert **agrega** commits que deshacen; no destruye historia. `reset --hard` y `restore --source` sí pueden descartar cambios sin commitear."
+    },
+    {
+      "pregunta": "Hay un AGENTS.md en la raíz que dice \"fechas dd/mm/aaaa\" y otro en api/ que dice \"fechas ISO\". El agente trabaja en api/ventas. ¿Cuál vale?",
+      "opciones": [
+        "El de la raíz, porque es el primero",
+        "El de api/, porque es el más cercano",
+        "Ninguno: chocan",
+        "El que tenga más líneas"
+      ],
+      "correcta": 1,
+      "explicacion": "El sitio de AGENTS.md dice que los agentes leen el más cercano y **ese tiene prioridad**; un pedido explícito de la persona en la charla manda sobre los dos."
+    },
+    {
+      "pregunta": "¿Por qué Anthropic usó JSON y no Markdown para la lista de funcionalidades de su harness de larga duración?",
+      "opciones": [
+        "Porque ocupa menos tokens",
+        "Porque el modelo es menos propenso a cambiar o pisar indebidamente un JSON",
+        "Porque git no versiona Markdown",
+        "Porque Markdown no admite listas"
+      ],
+      "correcta": 1,
+      "explicacion": "Según el artículo, el modelo tiende menos a modificar o sobrescribir indebidamente un archivo JSON; además, solo se le permitía cambiar el campo `passes`."
+    },
+    {
+      "pregunta": "Un AGENTS.md de 75 líneas ocupa unos 1.658 tokens. ¿Cuántos tokens de entrada suma en una sesión de 40 llamadas?",
+      "opciones": [
+        "1.658",
+        "16.580",
+        "66.320",
+        "75 × 40 = 3.000"
+      ],
+      "correcta": 2,
+      "explicacion": "Viaja en cada llamada: 1.658 × 40 = **66.320** tokens. La caché de prefijos puede bajar el precio, pero el lugar en la ventana se ocupa igual."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Udemy: Agentic Harness Engineering: Harness Design for AI Engineers (temario)",
+      "url": "https://www.udemy.com/course/agentic-harness-engineering/"
+    },
+    {
+      "nombre": "LangChain: The Anatomy of an Agent Harness",
+      "url": "https://www.langchain.com/blog/the-anatomy-of-an-agent-harness"
+    },
+    {
+      "nombre": "Anthropic: Effective harnesses for long-running agents",
+      "url": "https://www.anthropic.com/engineering/effective-harnesses-for-long-running-agents"
+    },
+    {
+      "nombre": "AGENTS.md: sitio oficial",
+      "url": "https://agents.md/"
+    },
+    {
+      "nombre": "Claude Code: How Claude remembers your project",
+      "url": "https://code.claude.com/docs/en/memory"
+    },
+    {
+      "nombre": "Python: pathlib",
+      "url": "https://docs.python.org/3/library/pathlib.html"
+    },
+    {
+      "nombre": "Git: git-revert",
+      "url": "https://git-scm.com/docs/git-revert"
+    },
+    {
+      "nombre": "Learn: AGENTS.md",
+      "url": "https://github.com/GenArtificial0001/Learn/blob/main/AGENTS.md"
+    }
+  ],
+  "verificado": "2026-12-17",
+  "videos": [
+    {
+      "titulo": "Mejorando el contexto para mis agentes con AGENTS.md",
+      "url": "https://www.youtube.com/watch?v=lIPPhOJ4naE",
+      "idioma": "es",
+      "tema": "La capa del sistema de archivos",
+      "verificado": "2026-12-17"
+    },
+    {
+      "titulo": "Cómo programar con agentes de IA sin empezar de cero cada día",
+      "url": "https://www.youtube.com/watch?v=pv3A38NnJSk",
+      "idioma": "es",
+      "tema": "La capa del sistema de archivos",
+      "verificado": "2026-12-17"
+    },
+    {
+      "titulo": "The Definitive Guide to AGENTS.md",
+      "url": "https://www.youtube.com/watch?v=ON9jQQPRGpQ",
+      "idioma": "en",
+      "tema": "La capa del sistema de archivos",
+      "verificado": "2026-12-17"
+    }
+  ]
+}

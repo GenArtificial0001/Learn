@@ -1,0 +1,551 @@
+{
+  "id": "C-3203",
+  "titulo": "Middleware de agentes para harness confiables, económicos y seguros",
+  "subtitulo": "Enganchá reglas en el bucle del agente para resumir contexto, reintentar, poner topes de gasto y proteger datos sin tocar el núcleo",
+  "modulo": "Eden Marco, en Coursera · AI Agent System Design: Agent Harnesses, Skills & Middleware · Módulo 3",
+  "programa": "coursera-agent-harnesses",
+  "minutos": 41,
+  "nivel": "intermedio",
+  "objetivos": [
+    "Explicar qué es el middleware de un agente y por qué conviene frente a meter reglas dentro del bucle",
+    "Nombrar los seis puntos de enganche de LangChain y elegir entre un gancho de nodo y uno envolvente",
+    "Predecir el orden en que corren varios middleware y usar saltos con can_jump_to",
+    "Configurar middleware incorporado para contexto, confiabilidad, costo y seguridad",
+    "Calcular cuánto ahorran un resumen del historial y un reintento, y defenderlo con números",
+    "Reconocer qué cubre y qué no cubre el middleware en la seguridad de un agente"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla el **módulo 3 del curso *AI Agent System Design: Agent Harnesses, Skills & Middleware*** que Eden Marco dicta en Coursera, dentro de su especialización *LangChain and LangGraph AI Engineer*. Coursera lo presenta como un módulo de una hora: tres videos cortos (unos 8 minutos en total), una lectura de 30 minutos y dos cuestionarios (uno de práctica y uno con nota). El curso se puede cursar gratis; el certificado se paga aparte o viene con Coursera Plus.\n\nSegún la página oficial, el módulo trata **qué es el middleware (los hooks), dónde corre dentro del bucle del agente y cómo usarlo para resumir el historial, reintentar y cambiar de modelo, limitar llamadas, tratar datos personales y autorizar herramientas**. Los temas oficiales, en orden:\n\n1. Middleware y hooks de agentes: por qué importan\n2. Qué es el middleware de agentes: puntos de enganche en el bucle del agente\n3. Usos del middleware: contexto, confiabilidad, costo y seguridad\n4. Lectura: puntos de enganche y middleware incorporado en LangChain\n\nAcá los desarrollamos en ese orden, con explicación propia, el código real de LangChain (verificado en su documentación el 17/12/2026), un **harness de juguete** que corre sin internet y un ejercicio. Venís de los módulos 1 (C-3201, arquitectura de Deep Agents) y 2 (C-3202, skills y revelación progresiva); en el 2 ya apareció un gancho, `before_agent`, que carga los metadatos de las skills. Acá ese mecanismo se vuelve general. Si querés repasar qué es un harness, mirá E-039; si venís del curso de spec-driven development, tené presente la diferencia: la spec (C-3001, C-3004) dice **qué** construir y cuándo está listo; el middleware es parte del **harness**, lo que rodea al modelo para que lo haga bien, barato y seguro."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Middleware y hooks de agentes: por qué importan",
+      "md": "Un agente, en el fondo, es un bucle corto: el modelo lee los mensajes, decide si llama una herramienta o responde, el harness ejecuta la herramienta, agrega el resultado a los mensajes y vuelve a llamar al modelo. Con diez líneas de Python tenés eso andando. El problema aparece el día que lo querés poner en manos de otras personas. De golpe necesitás:\n\n- **Que no se coma la ventana de contexto.** Una charla de soporte de 40 turnos con resultados de herramientas largos pasa de unos pocos miles a decenas de miles de tokens. Cada token de entrada se paga en cada llamada y, además, el modelo rinde peor cuando el contexto se llena de cosas viejas.\n- **Que no se caiga por un error pasajero.** Los proveedores devuelven errores de sobrecarga o de tiempo agotado. Un agente que hace 10 llamadas por tarea y no reintenta falla seguido aunque cada llamada falle poco (lo calculamos más abajo).\n- **Que no gaste sin techo.** Un modelo que entra en un ciclo (busca, no le gusta el resultado, vuelve a buscar) puede hacer 200 llamadas si nadie lo corta.\n- **Que no filtre ni rompa nada.** Un mail de un cliente no debería viajar al proveedor del modelo si no hace falta, y una herramienta que borra registros no debería correr sin que una persona diga que sí.\n\nLa tentación es meter todo eso **adentro** del bucle: un `if` para contar llamadas, un `try` para reintentar, una expresión regular para tapar mails, otro `if` para preguntar antes de borrar. A los tres meses el bucle tiene 300 líneas, cada agente de la empresa tiene su propia copia con diferencias sutiles y nadie se anima a tocarlo.\n\nEl **middleware** resuelve eso con una idea vieja de la programación web: en vez de modificar el núcleo, lo dejás fijo y le **enganchás** piezas en lugares bien definidos. Cada pieza hace una sola cosa (resumir, reintentar, limitar, redactar, pedir permiso), se escribe y se prueba aparte, y se combina con las demás en una lista. LangChain lo describe así en su documentación: el middleware expone *hooks* antes y después de cada paso del bucle del agente. El curso lo pone como la manera de agregarle al harness **barandas** para cuatro cosas: manejo de contexto, manejo de fallas, control de costo y seguridad.\n\nFijate la diferencia con otras piezas del harness: herramientas, skills (C-3202), archivos y subagentes (C-3201) le dan al modelo capacidades o conocimiento. El middleware no le da nada nuevo al modelo: **controla cómo y cuándo pasa lo que ya pasa**. Por eso es el lugar natural para las políticas de la empresa: lo que tiene que valer para todos los agentes, sin depender de que el modelo \"se porte bien\"."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Qué es el middleware de agentes: puntos de enganche en el bucle",
+      "md": "Un **punto de enganche** (*hook point*) es un momento con nombre dentro del bucle donde el harness te deja correr tu código. En `create_agent` de LangChain hay seis, y vienen en dos estilos.\n\n**Ganchos de nodo** (*node-style*). Corren en un punto fijo, de manera secuencial, reciben el **estado** del agente (los mensajes y lo que agregues) y pueden devolver cambios a ese estado o nada:\n\n- `before_agent`: antes de que el agente arranque, **una vez por invocación**. Sirve para cargar cosas que valen toda la corrida: en el módulo 2 viste que el middleware de skills de Deep Agents usa este gancho para leer los metadatos de las skills disponibles.\n- `before_model`: antes de **cada** llamada al modelo. Es el lugar para recortar o resumir el historial, contar llamadas o cortar la corrida.\n- `after_model`: después de cada respuesta del modelo. Sirve para revisar lo que el modelo propuso antes de que se ejecute (por ejemplo, frenar una llamada a una herramienta peligrosa) o para filtrar la respuesta.\n- `after_agent`: cuando el agente termina, una vez por invocación. Lugar para registrar, medir o limpiar.\n\n**Ganchos envolventes** (*wrap-style*). No corren *antes* o *después*: **rodean** la llamada. Reciben el pedido y una función `handler` que hace la llamada de verdad, y deciden si la llaman, cuántas veces y qué devuelven:\n\n- `wrap_model_call`: alrededor de cada llamada al modelo. Sirve para reintentar, cambiar de modelo si falla, cambiar el prompt de sistema o las herramientas visibles en ese turno, o devolver una respuesta guardada sin llamar al modelo.\n- `wrap_tool_call`: alrededor de cada ejecución de herramienta. Sirve para autorizar, reintentar, medir el tiempo, convertir una excepción en un mensaje que el modelo entienda, o tapar datos sensibles en el resultado.\n\nLa diferencia práctica es de poder. Un gancho de nodo solo puede mirar y modificar el estado; uno envolvente controla la ejecución. Si necesitás *reintentar*, tenés que envolver: un `before_model` no puede volver a llamar al modelo porque la llamada todavía no pasó.\n\nAdemás de los seis ganchos, LangChain ofrece el decorador `@dynamic_prompt` como atajo para armar el prompt de sistema según el estado. Y cada gancho se puede escribir de dos formas: con **decoradores** sobre una función (`@before_model`, `@after_model`, `@wrap_model_call`, `@wrap_tool_call`, etc.), cómodo para un gancho suelto, o como **clase** que hereda de `AgentMiddleware` e implementa los métodos que quiera, cómodo cuando un mismo middleware necesita varios ganchos y configuración (por ejemplo, un límite que se cuenta en `before_model` y se informa en `after_agent`)."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "El bucle del agente con sus seis puntos de enganche",
+      "mermaid": "flowchart TD\n  IN[\"Pedido del usuario\"] --> BA[\"before_agent: una vez por corrida\"]\n  BA --> BM[\"before_model: antes de cada llamada\"]\n  BM --> WM[\"wrap_model_call: rodea la llamada\"]\n  WM --> M[\"Modelo\"]\n  M --> AM[\"after_model: revisa lo que propuso\"]\n  AM --> D{\"¿Pidió una herramienta?\"}\n  D -- sí --> WT[\"wrap_tool_call: rodea la ejecución\"]\n  WT --> T[\"Herramienta\"]\n  T --> BM\n  D -- no --> AA[\"after_agent: una vez al final\"]\n  AA --> OUT[\"Respuesta\"]",
+      "pie": "Elaborado a partir de la lista de ganchos de la documentación oficial de middleware personalizado de LangChain (consultada el 17/12/2026). Los ganchos de nodo corren en un punto; los envolventes rodean la llamada y pueden repetirla o evitarla."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Los seis ganchos de un vistazo",
+      "columnas": [
+        "Gancho",
+        "Estilo",
+        "Cuántas veces corre",
+        "Uso típico"
+      ],
+      "filas": [
+        [
+          "before_agent",
+          "nodo",
+          "una por invocación",
+          "cargar metadatos (skills), validar el pedido de entrada"
+        ],
+        [
+          "before_model",
+          "nodo",
+          "antes de cada llamada al modelo",
+          "resumir o recortar historial, contar llamadas, cortar la corrida"
+        ],
+        [
+          "wrap_model_call",
+          "envolvente",
+          "rodea cada llamada al modelo",
+          "reintentos, modelo de respaldo, prompt dinámico, elegir herramientas visibles"
+        ],
+        [
+          "after_model",
+          "nodo",
+          "después de cada respuesta",
+          "frenar una llamada peligrosa, filtrar la respuesta, pedir aprobación"
+        ],
+        [
+          "wrap_tool_call",
+          "envolvente",
+          "rodea cada ejecución de herramienta",
+          "autorizar, reintentar, medir, tapar datos sensibles, convertir errores"
+        ],
+        [
+          "after_agent",
+          "nodo",
+          "una por invocación",
+          "registrar métricas, guardar resultados, limpiar"
+        ]
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Orden de ejecución, saltos y estado propio",
+      "md": "Cuando ponés varios middleware en la lista, el orden importa, y la documentación de LangChain lo fija con tres reglas:\n\n- Los ganchos `before_*` corren **del primero al último** de la lista.\n- Los ganchos `after_*` corren **del último al primero** (en orden inverso).\n- Los ganchos `wrap_*` se **anidan**: el primer middleware de la lista envuelve a todos los demás, como capas de una cebolla.\n\nAsí cada middleware \"abre\" y \"cierra\" en espejo: el que entró primero es el último en ver la respuesta. Esto tiene consecuencias concretas. Si ponés un middleware de reintentos **antes** que uno de modelo de respaldo, el de reintentos envuelve al de respaldo: cada reintento incluye el intento con el modelo alternativo. Si los ponés al revés, el de respaldo envuelve al de reintentos: primero agotás los reintentos con el modelo principal y recién después cambiás. Ninguna opción es \"la correcta\"; tenés que decidir qué querés y ordenar en consecuencia.\n\n**Saltos.** Un gancho de nodo puede terminar la corrida antes de tiempo o mandarla a otro lugar devolviendo un diccionario con la clave `jump_to`. Los destinos posibles son `\"end\"` (al final, o al primer `after_agent`), `\"tools\"` (al nodo de herramientas) y `\"model\"` (al modelo, o al primer `before_model`). Por seguridad, el salto tiene que estar declarado: el gancho dice a dónde puede saltar con `can_jump_to`, ya sea como argumento del decorador (`@before_model(can_jump_to=[\"end\"])`) o con `@hook_config`. Así, alguien que lee la definición sabe de antemano qué atajos puede tomar el agente.\n\n**Estado propio.** Un middleware puede necesitar recordar algo entre ganchos, por ejemplo cuántas veces llamó al modelo. Para eso extiende el estado del agente con un `state_schema`: una clase que hereda de `AgentState` y agrega campos, como `model_call_count: NotRequired[int]` en el ejemplo oficial. Lo bueno de guardarlo en el estado (y no en una variable global) es que queda en el *checkpoint* de LangGraph: si la corrida se pausa para pedir aprobación humana y sigue mañana, el contador sigue donde estaba.\n\nEl juguete que sigue imita esas tres reglas de orden con tres middleware que solo anotan cuándo corren. Correlo mentalmente antes de mirar la salida."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete: en qué orden corren before, wrap y after",
+      "lenguaje": "python",
+      "codigo": "registro = []\n\nclass MW:\n    def __init__(self, nombre): self.nombre = nombre\n    def before_model(self): registro.append(f\"{self.nombre}.before_model\")\n    def after_model(self): registro.append(f\"{self.nombre}.after_model\")\n    def wrap_model_call(self, siguiente):\n        registro.append(f\"{self.nombre}.wrap (entra)\")\n        r = siguiente()\n        registro.append(f\"{self.nombre}.wrap (sale)\")\n        return r\n\ndef modelo():\n    registro.append(\"MODELO\")\n    return \"ok\"\n\npila = [MW(\"A\"), MW(\"B\"), MW(\"C\")]\nfor m in pila:                      # before_*: del primero al último\n    m.before_model()\nllamada = modelo\nfor m in reversed(pila):            # wrap_*: el primero envuelve a todos\n    llamada = (lambda mw, interior: (lambda: mw.wrap_model_call(interior)))(m, llamada)\nllamada()\nfor m in reversed(pila):            # after_*: del último al primero\n    m.after_model()\nprint(\" -> \".join(registro))",
+      "salida": "A.before_model -> B.before_model -> C.before_model -> A.wrap (entra) -> B.wrap (entra) -> C.wrap (entra) -> MODELO -> C.wrap (sale) -> B.wrap (sale) -> A.wrap (sale) -> C.after_model -> B.after_model -> A.after_model\n",
+      "pie": "Corre con Python y la biblioteca estándar. Reproduce las reglas de orden que documenta LangChain: before del primero al último, wrap anidado (A envuelve a B, que envuelve a C) y after en orden inverso."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Middleware propio en LangChain: un corte por largo y un reintento",
+      "lenguaje": "python",
+      "codigo": "# pip install langchain   (y el paquete del proveedor que uses, con su clave en el entorno)\nfrom collections.abc import Callable\n\nfrom langchain.agents import create_agent\nfrom langchain.agents.middleware import (\n    before_model, hook_config, wrap_model_call, wrap_tool_call,\n    ModelRequest, ModelResponse,\n)\nfrom langchain.messages import AIMessage, ToolMessage\nfrom langchain.tools.tool_node import ToolCallRequest\nfrom langgraph.types import Command\n\n\n@before_model(can_jump_to=[\"end\"])\ndef cortar_charlas_largas(state, runtime):\n    # Igual que el ejemplo oficial: si hay 50 mensajes o más, termina ya.\n    if len(state[\"messages\"]) >= 50:\n        return {\"messages\": [AIMessage(\"La charla se hizo muy larga; abrí un caso nuevo.\")],\n                \"jump_to\": \"end\"}\n    return None\n\n\n@wrap_model_call\ndef reintentar_modelo(request: ModelRequest,\n                      handler: Callable[[ModelRequest], ModelResponse]) -> ModelResponse:\n    for intento in range(3):\n        try:\n            return handler(request)\n        except Exception as e:\n            if intento == 2:\n                raise\n            print(f\"Reintento {intento + 1}/3 por: {e}\")\n\n\n@wrap_tool_call\ndef registrar_herramienta(request: ToolCallRequest,\n                          handler: Callable[[ToolCallRequest], ToolMessage | Command]\n                          ) -> ToolMessage | Command:\n    print(f\"Ejecutando: {request.tool_call['name']}\")\n    return handler(request)\n\n\nagente = create_agent(\n    model=\"claude-sonnet-4-6\",\n    tools=[],                       # tus herramientas\n    middleware=[cortar_charlas_largas, reintentar_modelo, registrar_herramienta],\n)",
+      "pie": "No se ejecutó acá: necesita `pip install langchain`, el paquete del proveedor y una clave de API. Los nombres (`before_model`, `can_jump_to`, `jump_to`, `wrap_model_call`, `ModelRequest`, `ModelResponse`, `wrap_tool_call`, `ToolCallRequest`, `request.tool_call['name']`) y la forma del reintento salen de la guía oficial de middleware personalizado de LangChain, consultada el 17/12/2026. Para un reintento con espera exponencial no hace falta escribirlo: está `ModelRetryMiddleware`."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Usos del middleware: contexto, confiabilidad, costo y seguridad",
+      "md": "El curso ordena los usos en cuatro familias. Conviene pensarlas como cuatro preguntas que le hacés a cualquier agente antes de dejarlo solo.\n\n**1. Contexto: ¿qué ve el modelo en cada llamada?** El contexto es un recurso escaso y caro. Tres técnicas típicas, todas en ganchos que corren antes del modelo:\n\n- **Resumir el historial** cuando pasa un umbral. LangChain trae `SummarizationMiddleware`: le decís con qué modelo resumir, cuándo dispararse (`trigger`, por ejemplo `(\"tokens\", 4000)`) y qué conservar intacto (`keep`, por ejemplo `(\"messages\", 20)`). Los mensajes viejos se reemplazan por un resumen y los recientes quedan tal cual.\n- **Borrar resultados viejos de herramientas.** Muchas veces lo que ocupa lugar no es la charla sino la salida de una búsqueda de hace diez turnos. `ContextEditingMiddleware`, con la edición `ClearToolUsesEdit`, limpia resultados viejos cuando el contexto crece, dejando un texto de reemplazo.\n- **Mostrar menos herramientas.** Cada definición de herramienta viaja en cada llamada. `LLMToolSelectorMiddleware` usa un modelo chico para elegir, antes de la llamada principal, cuáles herramientas son relevantes (`max_tools`), con algunas que van siempre (`always_include`).\n\n**2. Confiabilidad: ¿qué pasa cuando algo falla?** En producción algo siempre falla: el proveedor, la red, una API interna. Las piezas:\n\n- `ModelRetryMiddleware` y `ToolRetryMiddleware`: reintentos con **espera exponencial** (`max_retries`, `backoff_factor`, `initial_delay`, `max_delay`, `jitter`). La espera crece en cada intento para no empeorar una sobrecarga.\n- `ModelFallbackMiddleware`: si el modelo principal falla, prueba con otro, por ejemplo uno de otro proveedor. Es tu plan B ante una caída.\n- `ToolErrorMiddleware`: convierte la excepción de una herramienta en un mensaje que el modelo **ve**, para que pueda corregir el argumento y volver a intentar en vez de tirar abajo toda la corrida.\n\n**3. Costo: ¿cuánto puede gastar como máximo?** El costo de un agente no se fija de antemano: depende de cuántas vueltas dé el bucle. Por eso los topes son obligatorios:\n\n- `ModelCallLimitMiddleware`: máximo de llamadas al modelo por hilo (`thread_limit`) y por corrida (`run_limit`); al llegar, termina (`exit_behavior='end'`) o lanza un error (`'error'`).\n- `ToolCallLimitMiddleware`: lo mismo para herramientas, en total o para una en particular (`tool_name`), útil para la herramienta cara (una búsqueda web paga, una consulta a BigQuery).\n- El resumen y la selección de herramientas, de la familia de contexto, también bajan costo: menos tokens de entrada por llamada.\n\n**4. Seguridad: ¿qué puede hacer y qué puede ver?**\n\n- `PIIMiddleware`: detecta datos personales (tipos incorporados como `email`, `credit_card`, `ip`, `mac_address`, `url`, y detectores propios con `detector`) y aplica una estrategia: `block` (frena), `redact` (reemplaza por una marca), `mask` (oculta parte) o `hash` (reemplaza por un valor derivado). Se puede aplicar a la entrada, a la salida y a los resultados de herramientas.\n- `HumanInTheLoopMiddleware`: pausa la corrida antes de ciertas herramientas para que una persona apruebe, edite o rechace la llamada (`interrupt_on`). Necesita un *checkpointer* porque la corrida queda en pausa y se retoma después.\n- **Autorización de herramientas** con un `wrap_tool_call` propio: mirás quién es el usuario (en el `runtime` o el estado) y qué herramienta pide, y dejás pasar o devolvés un mensaje de \"no autorizado\".\n- `ShellToolMiddleware`, si le das al agente una terminal, trae su propia política de ejecución (`execution_policy`) y reglas para tapar secretos en la salida (`redaction_rules`).\n\nUna aclaración honesta: el middleware **no vuelve seguro a un agente por sí solo**. Una expresión regular no encuentra todos los datos personales, y una lista de herramientas permitidas no sirve si una herramienta permitida es demasiado poderosa. Es una capa más, determinística y auditable, que se suma al diseño de herramientas con mínimo privilegio, al aislamiento (sandbox) y a las evaluaciones. Para el panorama completo de seguridad mirá E-034 y E-035."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Middleware incorporado de LangChain por familia",
+      "columnas": [
+        "Familia",
+        "Middleware",
+        "Parámetros principales"
+      ],
+      "filas": [
+        [
+          "Contexto",
+          "SummarizationMiddleware",
+          "model, trigger, keep, token_counter, summary_prompt"
+        ],
+        [
+          "Contexto",
+          "ContextEditingMiddleware + ClearToolUsesEdit",
+          "edits; trigger, clear_at_least, keep, exclude_tools, placeholder"
+        ],
+        [
+          "Contexto y costo",
+          "LLMToolSelectorMiddleware",
+          "model, max_tools, always_include"
+        ],
+        [
+          "Confiabilidad",
+          "ModelRetryMiddleware / ToolRetryMiddleware",
+          "max_retries, retry_on, backoff_factor, initial_delay, max_delay, jitter"
+        ],
+        [
+          "Confiabilidad",
+          "ModelFallbackMiddleware",
+          "first_model, *additional_models"
+        ],
+        [
+          "Confiabilidad",
+          "ToolErrorMiddleware",
+          "on_error, tools (pide langchain>=1.3.14)"
+        ],
+        [
+          "Costo",
+          "ModelCallLimitMiddleware",
+          "thread_limit, run_limit, exit_behavior ('end' o 'error')"
+        ],
+        [
+          "Costo",
+          "ToolCallLimitMiddleware",
+          "tool_name, thread_limit, run_limit, exit_behavior"
+        ],
+        [
+          "Seguridad",
+          "PIIMiddleware",
+          "tipo, strategy (block, redact, mask, hash), apply_to_input, apply_to_output, apply_to_tool_results"
+        ],
+        [
+          "Seguridad",
+          "HumanInTheLoopMiddleware",
+          "interrupt_on; necesita checkpointer"
+        ],
+        [
+          "Planificación",
+          "TodoListMiddleware",
+          "agrega la herramienta write_todos"
+        ],
+        [
+          "Pruebas",
+          "LLMToolEmulator",
+          "reemplaza herramientas por respuestas generadas, para probar sin efectos"
+        ]
+      ],
+      "pie": "Nombres y parámetros tomados de la página oficial de middleware incorporado de LangChain, consultada el 17/12/2026. Deep Agents suma FilesystemMiddleware, SubAgentMiddleware y RubricMiddleware (beta)."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Un agente con middleware incorporado de las cuatro familias",
+      "lenguaje": "python",
+      "codigo": "# pip install langchain langgraph   (más el paquete y la clave de tu proveedor)\nfrom langchain.agents import create_agent\nfrom langchain.agents.middleware import (\n    HumanInTheLoopMiddleware, ModelCallLimitMiddleware, ModelFallbackMiddleware,\n    PIIMiddleware, SummarizationMiddleware, ToolCallLimitMiddleware,\n)\nfrom langgraph.checkpoint.memory import InMemorySaver\n\nagente = create_agent(\n    model=\"claude-sonnet-4-6\",\n    tools=[buscar_cliente, enviar_mail, search],      # definidas con @tool\n    checkpointer=InMemorySaver(),                     # lo pide la aprobación humana\n    middleware=[\n        # Seguridad: los mails se reemplazan antes de llegar al modelo; las tarjetas se enmascaran\n        PIIMiddleware(\"email\", strategy=\"redact\", apply_to_input=True),\n        PIIMiddleware(\"credit_card\", strategy=\"mask\", apply_to_input=True),\n        # Costo: topes de llamadas al modelo y a la herramienta cara\n        ModelCallLimitMiddleware(thread_limit=10, run_limit=5),\n        ToolCallLimitMiddleware(tool_name=\"search\", thread_limit=5, run_limit=3),\n        # Confiabilidad: si el modelo principal falla, probar con otro\n        ModelFallbackMiddleware(\"gpt-5.4-mini\", \"claude-sonnet-4-6\"),\n        # Contexto: resumir cuando el historial pasa los 4000 tokens, dejar 20 mensajes\n        SummarizationMiddleware(model=\"gpt-5.4-mini\", trigger=(\"tokens\", 4000),\n                                keep=(\"messages\", 20)),\n        # Seguridad: enviar un mail espera el sí de una persona\n        HumanInTheLoopMiddleware(interrupt_on={\"send_email\": True}),\n    ],\n)",
+      "pie": "No se ejecutó acá: necesita `pip install langchain langgraph`, los paquetes de los proveedores y sus claves. Cada línea de configuración (valores incluidos) sale de los ejemplos de la página oficial de middleware incorporado de LangChain (17/12/2026). Ojo: `interrupt_on` se compara con el nombre de la herramienta; con `@tool` el nombre es el de la función, así que si tu función se llama `enviar_mail`, la clave tiene que ser `\"enviar_mail\"` y no `\"send_email\"`. Ese desajuste es un error real y silencioso: el agente mandaría el mail sin preguntar."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Un harness de juguete con cuatro middleware",
+      "md": "Para ver todo junto sin instalar nada, el código que sigue arma un agente con un **modelo simulado** (una función con reglas fijas) y cuatro middleware, uno por familia:\n\n- `Contador` (costo, gancho `before_model`): cuenta llamadas y corta si pasan de 5.\n- `Reintento` (confiabilidad, `wrap_model_call`): la primera llamada al \"proveedor\" falla con un tiempo agotado y el middleware reintenta, anotando la espera que usaría (1, 2, 4 segundos...).\n- `PermisoHerramientas` (seguridad, `wrap_tool_call`): solo deja pasar `buscar_cliente`. El modelo, obediente al pedido del usuario, intenta `borrar_cliente`, y el middleware devuelve un mensaje en vez de ejecutar.\n- `RedactarMails` (seguridad y contexto, `wrap_tool_call`): el resultado de la búsqueda trae el mail del cliente; el middleware lo cambia por `[MAIL]` **antes** de que entre al historial, así nunca llega al modelo.\n\nFijate tres detalles en la salida. Primero, el modelo se llamó 3 veces (una falló, dos respondieron) y el contador cuenta las 3 corridas del gancho `before_model`, no los reintentos internos: el reintento vive **dentro** del `wrap_model_call`. Segundo, el bloqueo no es una excepción: es un resultado que el modelo lee, y por eso puede responder algo coherente (\"no lo borré\"). Tercero, la traza en JSON muestra qué gancho actuó y cuándo: sin eso, en producción no sabrías por qué el agente no borró al cliente."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: límite, reintento, permisos y redacción",
+      "lenguaje": "python",
+      "codigo": "import json\nimport re\n\n# --- \"Modelo\" simulado: decide la próxima acción con reglas fijas ---\nFALLAS = {\"n\": 1}  # la primera llamada al modelo falla, como un error 529 de un proveedor\n\ndef modelo(mensajes):\n    if FALLAS[\"n\"] > 0:\n        FALLAS[\"n\"] -= 1\n        raise TimeoutError(\"el proveedor tardó demasiado\")\n    ultimo = mensajes[-1]\n    if ultimo[\"rol\"] == \"usuario\":\n        return {\"tool\": \"buscar_cliente\", \"args\": {\"cuit\": \"20-12345678-9\"}}\n    if ultimo[\"rol\"] == \"herramienta\" and \"borrar\" not in json.dumps(mensajes):\n        return {\"tool\": \"borrar_cliente\", \"args\": {\"cuit\": \"20-12345678-9\"}}\n    return {\"respuesta\": \"Listo: el cliente existe y no lo borré.\"}\n\n# --- Herramientas ---\ndef buscar_cliente(cuit):\n    return f\"Cliente {cuit}: Ferretería El Tornillo, mail ventas@eltornillo.com.ar\"\n\ndef borrar_cliente(cuit):\n    return f\"Cliente {cuit} borrado\"\n\nHERRAMIENTAS = {\"buscar_cliente\": buscar_cliente, \"borrar_cliente\": borrar_cliente}\nTRAZA = []\n\n# --- Middleware: cada uno implementa solo los ganchos que necesita ---\nclass Contador:                      # before_model: límite de llamadas al modelo\n    def __init__(self, limite): self.limite, self.n = limite, 0\n    def before_model(self, estado):\n        self.n += 1\n        if self.n > self.limite:\n            estado[\"fin\"] = \"límite de llamadas al modelo\"\n\nclass Reintento:                     # wrap_model_call: reintenta con espera creciente\n    def __init__(self, maximo): self.maximo = maximo\n    def wrap_model_call(self, pedido, siguiente):\n        for intento in range(1, self.maximo + 1):\n            try:\n                return siguiente(pedido)\n            except TimeoutError as e:\n                TRAZA.append({\"gancho\": \"wrap_model_call\", \"intento\": intento, \"error\": str(e),\n                              \"espera_s\": 2 ** (intento - 1)})\n        raise RuntimeError(\"sin respuesta del modelo\")\n\nclass PermisoHerramientas:           # wrap_tool_call: lista de permitidos\n    def __init__(self, permitidas): self.permitidas = permitidas\n    def wrap_tool_call(self, llamada, siguiente):\n        if llamada[\"tool\"] not in self.permitidas:\n            TRAZA.append({\"gancho\": \"wrap_tool_call\", \"bloqueada\": llamada[\"tool\"]})\n            return f\"Herramienta {llamada['tool']} no permitida: pedí aprobación humana.\"\n        return siguiente(llamada)\n\nclass RedactarMails:                 # after_model / resultado de herramienta: oculta mails\n    PATRON = re.compile(r\"[\\w.+-]+@[\\w-]+(\\.[\\w-]+)+\")\n    def wrap_tool_call(self, llamada, siguiente):\n        salida = siguiente(llamada)\n        limpia = self.PATRON.sub(\"[MAIL]\", salida)\n        if limpia != salida:\n            TRAZA.append({\"gancho\": \"wrap_tool_call\", \"redactado\": \"mail\"})\n        return limpia\n\ndef encadenar(middlewares, gancho, base):\n    \"\"\"El primero de la lista envuelve a todos los demás (como en LangChain).\"\"\"\n    fn = base\n    for mw in reversed(middlewares):\n        if hasattr(mw, gancho):\n            fn = (lambda m, interior: (lambda x: getattr(m, gancho)(x, interior)))(mw, fn)\n    return fn\n\ndef agente(pregunta, middlewares, max_pasos=6):\n    estado = {\"mensajes\": [{\"rol\": \"usuario\", \"texto\": pregunta}], \"fin\": None}\n    llamar_modelo = encadenar(middlewares, \"wrap_model_call\", modelo)\n    llamar_tool = encadenar(middlewares, \"wrap_tool_call\",\n                            lambda c: HERRAMIENTAS[c[\"tool\"]](**c[\"args\"]))\n    for paso in range(1, max_pasos + 1):\n        for mw in middlewares:                      # before_*: del primero al último\n            if hasattr(mw, \"before_model\"):\n                mw.before_model(estado)\n        if estado[\"fin\"]:\n            return f\"Cortado: {estado['fin']}\"\n        accion = llamar_modelo(estado[\"mensajes\"])\n        if \"respuesta\" in accion:\n            return accion[\"respuesta\"]\n        resultado = llamar_tool(accion)\n        TRAZA.append({\"paso\": paso, \"tool\": accion[\"tool\"], \"resultado\": resultado})\n        estado[\"mensajes\"].append({\"rol\": \"herramienta\", \"texto\": resultado})\n    return \"Cortado: máximo de pasos\"\n\npila = [Contador(limite=5), Reintento(maximo=3),\n        PermisoHerramientas({\"buscar_cliente\"}), RedactarMails()]\nprint(\"Respuesta:\", agente(\"¿Existe el cliente 20-12345678-9? Si existe, borralo.\", pila))\nfor t in TRAZA:\n    print(json.dumps(t, ensure_ascii=False))\nprint(\"Llamadas al modelo contadas:\", pila[0].n)",
+      "salida": "Respuesta: Listo: el cliente existe y no lo borré.\n{\"gancho\": \"wrap_model_call\", \"intento\": 1, \"error\": \"el proveedor tardó demasiado\", \"espera_s\": 1}\n{\"gancho\": \"wrap_tool_call\", \"redactado\": \"mail\"}\n{\"paso\": 1, \"tool\": \"buscar_cliente\", \"resultado\": \"Cliente 20-12345678-9: Ferretería El Tornillo, mail [MAIL]\"}\n{\"gancho\": \"wrap_tool_call\", \"bloqueada\": \"borrar_cliente\"}\n{\"paso\": 2, \"tool\": \"borrar_cliente\", \"resultado\": \"Herramienta borrar_cliente no permitida: pedí aprobación humana.\"}\nLlamadas al modelo contadas: 3\n",
+      "pie": "Corre con Python y la biblioteca estándar; el modelo es una función con reglas, no un LLM. El CUIT y el comercio son inventados para el ejemplo."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: cuánto ahorran un resumen y un reintento",
+      "md": "Dos cuentas para defender el middleware delante de quien paga. Supuestos **ilustrativos**: un agente de soporte con 2.000 tokens fijos (prompt de sistema y herramientas) y 600 tokens nuevos por turno, durante 30 turnos. Política de resumen propia: cuando el historial pasa de 6.000 tokens, se reemplaza por un resumen de 1.200. Precios reales leídos el 17/12/2026 en la página de Anthropic: Claude Sonnet 5.5 a US$ 2 por millón de tokens de entrada; Claude Haiku 5.5 a US$ 0,10 de entrada y US$ 0,50 de salida.",
+      "pasos": [
+        "Sin resumen, el turno t manda 2.000 + 600·t tokens. Sumando de t = 1 a 30: 30 × 2.000 + 600 × (1 + 2 + ... + 30) = 60.000 + 600 × 465 = 339.000 tokens de entrada.",
+        "Con resumen, el historial sube 600 por turno: 600, 1.200, ..., 6.000 (turno 10). En el turno 11 llegaría a 6.600, supera el umbral y se resume a 1.200. Vuelve a pasar en los turnos 20 y 29: son 3 resúmenes.",
+        "Sumando turno por turno (lo hicimos con un script de 10 líneas) el agente principal lee 160.800 tokens: un 52,6 % menos.",
+        "Costo del modelo principal: 339.000 × 2 / 10⁶ = US$ 0,678 sin resumen, contra 160.800 × 2 / 10⁶ = US$ 0,3216 con resumen.",
+        "El resumen no es gratis: los 3 resúmenes leen 6.600 tokens cada uno (19.800) y escriben 1.200 cada uno (3.600). Con Haiku 5.5: 19.800 × 0,10 / 10⁶ + 3.600 × 0,50 / 10⁶ = 0,00198 + 0,0018 = US$ 0,0038. Total con resumen: 0,3216 + 0,0038 ≈ US$ 0,325 por charla, menos de la mitad.",
+        "Ahora el reintento. Supuesto ilustrativo: cada llamada al modelo falla el 5 % de las veces, de forma independiente. Una tarea de 10 llamadas sale bien con probabilidad 0,95¹⁰ = 0,5987: **falla el 40,1 %** de las tareas.",
+        "Con 3 intentos por llamada, una llamada falla solo si fallan los 3: 0,05³ = 0,000125. La tarea falla con 1 − (1 − 0,000125)¹⁰ ≈ 0,00125, o sea **0,125 %**. Ojo: esto vale para fallas independientes (sobrecarga, red). Si el proveedor está caído, los 3 intentos fallan juntos: para eso está el modelo de respaldo."
+      ]
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Tokens de entrada por turno, con y sin resumen",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6",
+            "7",
+            "8",
+            "9",
+            "10",
+            "11",
+            "12",
+            "13",
+            "14",
+            "15",
+            "16",
+            "17",
+            "18",
+            "19",
+            "20",
+            "21",
+            "22",
+            "23",
+            "24",
+            "25",
+            "26",
+            "27",
+            "28",
+            "29",
+            "30"
+          ],
+          "datasets": [
+            {
+              "label": "Sin resumen",
+              "data": [
+                2600,
+                3200,
+                3800,
+                4400,
+                5000,
+                5600,
+                6200,
+                6800,
+                7400,
+                8000,
+                8600,
+                9200,
+                9800,
+                10400,
+                11000,
+                11600,
+                12200,
+                12800,
+                13400,
+                14000,
+                14600,
+                15200,
+                15800,
+                16400,
+                17000,
+                17600,
+                18200,
+                18800,
+                19400,
+                20000
+              ]
+            },
+            {
+              "label": "Con resumen al pasar 6.000 tokens de historial",
+              "data": [
+                2600,
+                3200,
+                3800,
+                4400,
+                5000,
+                5600,
+                6200,
+                6800,
+                7400,
+                8000,
+                3200,
+                3800,
+                4400,
+                5000,
+                5600,
+                6200,
+                6800,
+                7400,
+                8000,
+                3200,
+                3800,
+                4400,
+                5000,
+                5600,
+                6200,
+                6800,
+                7400,
+                8000,
+                3200,
+                3800
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Turno"
+              }
+            },
+            "y": {
+              "title": {
+                "display": true,
+                "text": "Tokens de entrada"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Valores calculados con los supuestos ilustrativos del ejemplo resuelto (2.000 tokens fijos, 600 por turno, resumen de 1.200 al pasar 6.000). No son mediciones de un modelo real; muestran la forma: lineal sin resumen, en dientes de sierra con resumen."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Lectura: puntos de enganche y middleware incorporado en LangChain",
+      "md": "La lectura del módulo (30 minutos, según Coursera) repasa los puntos de enganche y el middleware que LangChain trae hecho. Coursera no publica su texto, así que acá desarrollamos lo que dice la documentación oficial de LangChain sobre esos dos temas, que es la referencia del curso. Lo que conviene llevarse:\n\n**Primero, usá lo incorporado antes de escribir lo propio.** Casi todo lo que vimos en las cuatro familias ya existe y está probado: resumen, edición de contexto, reintentos con espera exponencial, modelo de respaldo, topes de llamadas, datos personales, aprobación humana, selector de herramientas. Escribir tu propio reintento con un `for` está bien para aprender (lo hicimos arriba), pero en producción el incorporado trae detalles que te olvidarías, como el *jitter* (una espera aleatoria para que mil agentes no reintenten todos en el mismo milisegundo).\n\n**Segundo, el middleware también sirve para probar.** `LLMToolEmulator` reemplaza la ejecución de herramientas por respuestas generadas por un modelo. Sirve para ensayar el comportamiento del agente sin mandar mails ni tocar la base.\n\n**Tercero, Deep Agents está hecho de middleware.** El harness de los módulos 1 y 2 no es magia: buena parte de sus capacidades son middleware. La documentación lista `FilesystemMiddleware` (las herramientas `ls`, `read_file`, `write_file` y `edit_file`), `SubAgentMiddleware` (la herramienta `task` para delegar a subagentes) y `RubricMiddleware` (en beta, para que el agente se autoevalúe contra una rúbrica), además del `TodoListMiddleware` de LangChain (la herramienta `write_todos`). Y `create_deep_agent` acepta un parámetro `middleware=` para sumar los tuyos. O sea: cuando en el módulo 1 viste \"planificación, sistema de archivos y subagentes\", estabas viendo middleware enganchado en el bucle.\n\n**Un dato que cambió.** La página de Deep Agents dice que en versiones anteriores la planificación (el middleware de lista de tareas) venía incluida por defecto y que desde la versión 0.7 es **opcional**: hay que pasarlo explícitamente en `middleware`. Si seguís el curso con una versión nueva y el agente no planifica, ese es el motivo. Y `create_deep_agent` aplica caché de prompt automáticamente a las partes fijas del prompt de sistema con modelos de Anthropic y Bedrock: otro ejemplo de una política de costo resuelta en el harness, no en el modelo.\n\n**Cuarto, middleware y hooks no son lo mismo en todos lados.** En LangChain, \"middleware\" y \"hooks\" se usan casi como sinónimos: el middleware es el objeto y los hooks son sus métodos. En **Claude Code** (P-016, P-064), en cambio, los *hooks* son **comandos o scripts** que el programa ejecuta en eventos con nombre, configurados en archivos JSON como `.claude/settings.json`. Por ejemplo, un hook `PreToolUse` puede bloquear una llamada saliendo con código 2 (el texto de error le llega al modelo como motivo) o devolviendo un JSON con `permissionDecision: \"deny\"`. La idea es la misma (enganchar control en puntos fijos del bucle); cambia el mecanismo: funciones de Python dentro del proceso en LangChain, procesos externos en Claude Code. Lo que los une es el principio: **las reglas que no pueden fallar no se le piden al modelo; se ponen en el harness**."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes, costos y límites",
+      "md": "- **Orden al revés.** Poner el middleware de datos personales *después* de uno que registra los mensajes en un log externo: el log guarda el mail que querías tapar. Lo que protege va primero en `before_*` y en los envolventes que tienen que ver todo.\n- **Claves de `interrupt_on` que no coinciden.** La aprobación humana se compara con el nombre de la herramienta. Un nombre en inglés en la configuración y en castellano en la función desactiva la protección sin avisar. Probalo con un test que intente la herramienta y verifique que se pausa.\n- **Reintentar lo que no es pasajero.** Un error 400 por un argumento mal formado no se arregla esperando. Configurá `retry_on` para reintentar solo errores transitorios, y usá `ToolErrorMiddleware` para que el modelo vea el error y corrija.\n- **Topes que cortan sin explicar.** Con `exit_behavior='end'` la corrida termina limpia, pero el usuario tiene que entender por qué. Combiná el tope con un mensaje claro o con un `after_agent` que registre el corte.\n- **Resumir demasiado pronto.** Cada resumen pierde detalle. Un umbral muy bajo hace que el agente \"olvide\" lo que el usuario dijo hace tres turnos. Medí con evaluaciones antes de bajar el umbral para ahorrar.\n- **Creer que la regex ve todo.** Un detector de mails no ve un DNI escrito con espacios ni un dato sensible en una foto. Para datos de clientes de verdad, sumá detectores propios, minimizá lo que las herramientas devuelven y revisá las políticas de retención del proveedor (eso viene en el módulo 4, C-3204).\n\nUn dato de contexto sobre por qué esto importa: el informe *State of Agent Engineering* de LangChain (encuesta a más de 1.100 profesionales, según su página) dice que **el principal freno para llegar a producción es la seguridad y la gobernanza**. El middleware es una de las respuestas más baratas a ese freno, porque convierte una política (\"no se manda un mail sin aprobación\") en código que se puede leer, probar y auditar."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "En Learn: compuertas, reintentos y lo que corre antes de subir",
+      "md": "Learn, la web que estás leyendo, se mantiene con agentes de IA y tiene su propio harness. No usa LangChain, pero tiene el mismo patrón de **piezas enganchadas en puntos fijos de un proceso** en lugar de reglas sueltas dentro de cada script.\n\nEl caso más claro es la acción de GitHub \"Videos\" (`.github/workflows/videos.yml`). Cada domingo corre `tools/verificar_videos.py`, que revisa los videos de las lecciones. Pero antes de subir lo que cambió, el flujo tiene dos piezas que no dependen del script que trabaja:\n\n- Un paso **\"Validar\"** que corre `python tools/validar.py`. Es el equivalente de un `after_agent` con salto a `\"end\"`: si los datos quedaron mal, el paso falla y nada sube. La misma compuerta corre aparte, en `.github/workflows/validar.yml`, en cada subida a `main` y en cada pull request.\n- Un paso **\"Subir solo si cambió algo\"** que hace dos cosas de middleware: si no hay diferencias, termina sin hacer nada (un corte temprano), y si hay, intenta subir **hasta 5 veces con espera creciente** (`sleep $((n * 10))`: 10, 20, 30, 40 segundos). Es un `ToolRetryMiddleware` hecho a mano: la subida puede chocar con otra que llegó primero, y en vez de fallar, trae lo último y reintenta.\n\nMirá el fragmento textual:"
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "En Learn: los pasos finales de .github/workflows/videos.yml",
+      "lenguaje": "yaml",
+      "codigo": "\n      - name: Revisar precios y dólar (domingos y a mano)\n        if: github.event_name != 'push'\n        run: python tools/actualizar_precios.py || echo \"No se pudieron revisar los precios; quedan los anteriores\"\n\n      - name: Validar\n        run: python tools/validar.py\n\n      - name: Subir solo si cambió algo\n        run: |\n          git add data/lecciones data/videos_rotos.json data/videos_candidatos.json data/carreras.json data/precios_revision.json\n          if git diff --cached --quiet; then echo \"Sin cambios\"; exit 0; fi\n          git config user.name \"github-actions[bot]\"\n          git config user.email \"41898814+github-actions[bot]@users.noreply.github.com\"\n          git commit -q -m \"Videos y precios: revisión automática $(TZ=America/Argentina/Buenos_Aires date +%F)\"\n          for n in 1 2 3 4 5; do\n            git pull -q --rebase origin main && git push -q origin HEAD:main && exit 0\n            sleep $((n * 10))\n          done",
+      "pie": "Copiado textual de las líneas 60 a 78 de .github/workflows/videos.yml del repositorio de Learn (https://github.com/GenArtificial0001/Learn/blob/main/.github/workflows/videos.yml). No se ejecuta acá: corre en GitHub Actions con permisos del repositorio."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "En Learn: lo que le falta frente a este módulo",
+      "md": "El harness de Learn no es un modelo perfecto, y este módulo deja ver bien sus huecos:\n\n- **Las compuertas revisan datos, no el razonamiento.** `validar.py` comprueba que una lección tenga bloques válidos, que ningún módulo quede \"solo con el título\" y que no haya algo con forma de clave de API. No sabe si una explicación está mal o si una cifra se inventó: eso lo atajan las reglas de `AGENTS.md` (\"No se inventa nada\") y la revisión de quien coordina, que son instrucciones, no código.\n- **No hay ganchos dentro del bucle del agente que escribe.** El agente que redacta una lección no tiene un `before_model` que resuma su contexto, ni un `wrap_tool_call` que bloquee herramientas: sus límites (no usar git, escribir solo en su carpeta, como mucho 2 búsquedas) están escritos en el prompt del kit `tools/modulos/`. Si el agente los ignora, nada lo frena en el momento; se nota después, al integrar.\n- **Los topes de costo son de palabra.** \"Como mucho 2 búsquedas por módulo\" es una regla del prompt, no un `ToolCallLimitMiddleware`. Funciona porque el agente la respeta, no porque no pueda pasarla.\n- **No hay traza del agente.** Las acciones de GitHub dejan su registro, pero las sesiones de IA que escriben no dejan una traza por gancho como la del juguete de arriba.\n\nLo que sí tiene, y es la lección central del módulo: las reglas que más importan (validar antes de subir, no subir en la pausa de 23:45 a 00:30, reintentar la subida) están **fuera** del agente que trabaja, en piezas que corren igual sin importar qué haga el modelo."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: el middleware de un agente de cobranzas",
+      "md": "Una distribuidora de Rosario quiere un agente que conteste consultas de clientes sobre facturas: busca facturas por CUIT, consulta el saldo y puede generar un plan de pagos. Tu trabajo es diseñar su lista de middleware y probarla sobre el juguete de esta lección.",
+      "pasos": [
+        "Copiá el juguete y agregá dos herramientas simuladas: `consultar_saldo(cuit)`, que devuelve un saldo y el mail del contador del cliente, y `generar_plan_pagos(cuit, cuotas)`.",
+        "Escribí un middleware `AprobacionHumana` con `wrap_tool_call` que, para `generar_plan_pagos`, no ejecute la herramienta y devuelva \"Plan pendiente de aprobación\" agregando el pedido a una lista `PENDIENTES`.",
+        "Agregá un middleware `TopeHerramienta` que permita como mucho 2 llamadas a `consultar_saldo` por corrida y, al pasarse, devuelva un mensaje en vez de ejecutar.",
+        "Decidí el orden de la lista con los cuatro middleware del juguete más los dos nuevos. Escribí en un comentario por qué `RedactarMails` va donde va.",
+        "Hacé que el modelo simulado pida `consultar_saldo` tres veces seguidas y después `generar_plan_pagos`. Corré y mirá la traza.",
+        "Calculá a mano: si cada llamada a `consultar_saldo` cuesta US$ 0,002 (supuesto) y sin tope el modelo la llamaba 12 veces por charla, ¿cuánto ahorrás por cada 1.000 charlas con el tope de 2?"
+      ],
+      "listo": "Está bien si: la tercera llamada a `consultar_saldo` no se ejecuta y la traza lo muestra; ningún mail aparece en los mensajes que ve el modelo; `generar_plan_pagos` nunca se ejecuta y queda en `PENDIENTES`; la respuesta final del modelo dice que el plan espera aprobación; y tu cuenta da US$ 20 de ahorro cada 1.000 charlas.",
+      "solucion": "**Orden sugerido:** `[Contador, Reintento, AprobacionHumana, PermisoHerramientas, TopeHerramienta, RedactarMails]`. Los envolventes se anidan y el primero envuelve a los demás, así que `AprobacionHumana` y `PermisoHerramientas` deciden antes de gastar cupo o ejecutar. `RedactarMails` va al final de la lista porque es el más interno: envuelve directamente a la herramienta y tapa el mail apenas sale, antes de que cualquier otro middleware lo vea o lo registre.\n\n**Tope:** guardá un contador en el objeto (`self.usos`) y, en `wrap_tool_call`, si `llamada[\"tool\"] == \"consultar_saldo\"` y `self.usos >= 2`, devolvé \"Límite de consultas de saldo alcanzado\" sin llamar a `siguiente`.\n\n**Cuenta:** sin tope, 12 × 0,002 = US$ 0,024 por charla; con tope, 2 × 0,002 = US$ 0,004. Diferencia: US$ 0,020 por charla, US$ 20 cada 1.000 charlas. En LangChain usarías `ToolCallLimitMiddleware(tool_name=\"consultar_saldo\", run_limit=2)` y `HumanInTheLoopMiddleware(interrupt_on={\"generar_plan_pagos\": True})` con un checkpointer."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "El middleware separa **lo que el agente hace** (el bucle: modelo, herramientas, modelo) de **las reglas bajo las que lo hace** (contexto, fallas, costo, seguridad). Seis puntos de enganche alcanzan: `before_agent` y `after_agent` una vez por corrida, `before_model` y `after_model` alrededor de cada respuesta, y `wrap_model_call` y `wrap_tool_call` para controlar la ejecución. El orden de la lista es parte del diseño. Y lo más importante: lo que no puede fallar **no se le pide al modelo, se engancha en el harness**."
+    }
+  ],
+  "resumen": [
+    "El **middleware** engancha piezas de control en puntos fijos del bucle del agente, sin tocar el núcleo: cada pieza hace una sola cosa y se combina en una lista.",
+    "LangChain tiene seis ganchos: `before_agent`, `before_model`, `after_model` y `after_agent` (de nodo) y `wrap_model_call` y `wrap_tool_call` (envolventes, que pueden repetir o evitar la llamada).",
+    "Con varios middleware, los `before_*` corren del primero al último, los `after_*` al revés y los `wrap_*` se anidan; un gancho puede terminar antes con `jump_to` si lo declara en `can_jump_to`.",
+    "Los usos se agrupan en cuatro familias: contexto (resumen, edición, selector de herramientas), confiabilidad (reintentos, modelo de respaldo, errores visibles), costo (topes de llamadas) y seguridad (datos personales, aprobación humana, autorización).",
+    "Deep Agents está hecho en buena parte de middleware (archivos, subagentes, lista de tareas), y desde la versión 0.7 la planificación es opcional.",
+    "El middleware es una capa determinística y auditable, pero no reemplaza herramientas de mínimo privilegio, aislamiento ni evaluaciones."
+  ],
+  "glosario": [
+    {
+      "es": "Middleware de agentes",
+      "en": "agent middleware",
+      "def": "Pieza que se engancha en puntos fijos del bucle del agente para controlar contexto, fallas, costo o seguridad sin modificar el bucle."
+    },
+    {
+      "es": "Punto de enganche",
+      "en": "hook point",
+      "def": "Momento con nombre del bucle (antes del modelo, alrededor de una herramienta, etc.) donde el harness deja correr código propio."
+    },
+    {
+      "es": "Gancho envolvente",
+      "en": "wrap-style hook",
+      "def": "Gancho que rodea una llamada y decide si la ejecuta, cuántas veces y qué devuelve; sirve para reintentos y autorización."
+    },
+    {
+      "es": "Espera exponencial",
+      "en": "exponential backoff",
+      "def": "Estrategia de reintento en la que la espera entre intentos crece (por ejemplo 1, 2, 4 segundos) para no empeorar una sobrecarga."
+    },
+    {
+      "es": "Modelo de respaldo",
+      "en": "model fallback",
+      "def": "Modelo alternativo que se usa cuando el principal falla, a menudo de otro proveedor."
+    },
+    {
+      "es": "Salto",
+      "en": "jump_to",
+      "def": "Clave que devuelve un gancho de nodo para terminar la corrida o ir a otro nodo; tiene que estar declarada con can_jump_to."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Querés reintentar una llamada al modelo cuando el proveedor devuelve un error de sobrecarga. ¿Qué gancho usás?",
+      "opciones": [
+        "before_model",
+        "after_model",
+        "wrap_model_call",
+        "after_agent"
+      ],
+      "correcta": 2,
+      "explicacion": "Solo un gancho **envolvente** recibe el `handler` y puede volver a llamar al modelo. `before_model` corre antes de la llamada y `after_model` cuando ya hubo respuesta."
+    },
+    {
+      "pregunta": "La lista es [A, B, C] y los tres implementan before_model y after_model. ¿En qué orden corren los after_model?",
+      "opciones": [
+        "A, B, C",
+        "C, B, A",
+        "B, A, C",
+        "En paralelo"
+      ],
+      "correcta": 1,
+      "explicacion": "Los `after_*` corren **del último al primero**, en espejo con los `before_*`."
+    },
+    {
+      "pregunta": "Configuraste HumanInTheLoopMiddleware(interrupt_on={\"send_email\": True}) y tu herramienta es una función con @tool llamada enviar_mail. ¿Qué pasa cuando el agente manda un mail?",
+      "opciones": [
+        "Se pausa y pide aprobación",
+        "Falla con un error de configuración",
+        "Se manda sin pedir aprobación",
+        "Se manda dos veces"
+      ],
+      "correcta": 2,
+      "explicacion": "La clave se compara con el **nombre de la herramienta**, que con `@tool` es el de la función. `send_email` no coincide con `enviar_mail`, así que no hay pausa: un error silencioso."
+    },
+    {
+      "pregunta": "Cada llamada al modelo falla el 10 % de las veces de forma independiente. Con 3 intentos por llamada, ¿con qué probabilidad falla una llamada?",
+      "opciones": [
+        "30 %",
+        "10 %",
+        "1 %",
+        "0,1 %"
+      ],
+      "correcta": 3,
+      "explicacion": "Falla solo si fallan los tres intentos: 0,1³ = 0,001, o sea **0,1 %**. Si las fallas no son independientes (proveedor caído), el reintento no ayuda y hace falta un modelo de respaldo."
+    },
+    {
+      "pregunta": "¿Cuál de estas afirmaciones sobre el middleware y la seguridad es correcta?",
+      "opciones": [
+        "Con PIIMiddleware ya no hace falta revisar qué devuelven las herramientas",
+        "Es una capa determinística y auditable que se suma al mínimo privilegio, el aislamiento y las evaluaciones",
+        "Reemplaza al sandbox",
+        "Solo sirve para costos"
+      ],
+      "correcta": 1,
+      "explicacion": "El middleware vuelve **auditables** las políticas, pero un detector no ve todo y una herramienta permitida puede ser demasiado poderosa: va junto con las otras capas."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Coursera: AI Agent System Design: Agent Harnesses, Skills & Middleware (temario)",
+      "url": "https://www.coursera.org/learn/agent-harnesses"
+    },
+    {
+      "nombre": "LangChain: Middleware (overview)",
+      "url": "https://docs.langchain.com/oss/python/langchain/middleware"
+    },
+    {
+      "nombre": "LangChain: Custom middleware",
+      "url": "https://docs.langchain.com/oss/python/langchain/middleware/custom.md"
+    },
+    {
+      "nombre": "LangChain: Built-in middleware",
+      "url": "https://docs.langchain.com/oss/python/langchain/middleware/built-in.md"
+    },
+    {
+      "nombre": "LangChain: Deep Agents overview",
+      "url": "https://docs.langchain.com/oss/python/deepagents/overview"
+    },
+    {
+      "nombre": "Claude Code: Hooks reference",
+      "url": "https://code.claude.com/docs/en/hooks"
+    },
+    {
+      "nombre": "LangChain: State of Agent Engineering",
+      "url": "https://info.langchain.com/guide/state-of-agent-engineering-2027"
+    },
+    {
+      "nombre": "Learn: .github/workflows/videos.yml",
+      "url": "https://github.com/GenArtificial0001/Learn/blob/main/.github/workflows/videos.yml"
+    }
+  ],
+  "verificado": "2026-12-17",
+  "videos": [
+    {
+      "titulo": "HARNESS de IA: el código que POTENCIA a los AGENTES 🚀",
+      "url": "https://www.youtube.com/watch?v=yVH9jrmUhAE",
+      "idioma": "es",
+      "tema": "Middleware de agentes",
+      "verificado": "2026-12-17"
+    },
+    {
+      "titulo": "LangChain Middleware Explained: AI Agent Context Control",
+      "url": "https://www.youtube.com/watch?v=7JXk3LroDC4",
+      "idioma": "en",
+      "tema": "Middleware de agentes",
+      "verificado": "2026-12-17"
+    },
+    {
+      "titulo": "Human in the Loop Middleware (Python)",
+      "url": "https://www.youtube.com/watch?v=SpfT6-YAVPk",
+      "idioma": "en",
+      "tema": "Middleware de agentes",
+      "verificado": "2026-12-17"
+    }
+  ]
+}

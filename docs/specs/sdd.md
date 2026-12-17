@@ -48,7 +48,7 @@ Los 4 que pasó el responsable están como candidatos (verificados con oEmbed el
 
 ## Pendiente
 
-- Curso de **harness** aparte (lo pidió el responsable el 17/12/2026): va después de este, enlazando SDD sin repetirlo.
+- Curso de **harness** aparte: en curso, ver [harness.md](harness.md).
 - Revisar el precio real del curso de Udemy si alguna vez se puede leer su página; reemplaza al estimado.
 
 ## Registro de estado

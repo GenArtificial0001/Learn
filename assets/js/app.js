@@ -4,6 +4,9 @@
 
   const LS_ESTUDIADAS = "learn.estudiadas";   // { "L-001": "2026-12-14", ... }
   const LS_QUIZ = "learn.quiz";               // { "L-001": {aciertos, total, fecha} }
+  // avance por curso, dónde quedaste y posición de lectura (assets/js/avance.js, docs/specs/progreso-en-navegador.md)
+  const AV = window.LearnAvance;
+  const LS_AVANCE = AV.CLAVE;                 // "learn.avance": { v, ultima, cursos, lecturas }
   const HORAS_ACT = [0];                       // una vez por día, a las 00:00 de Argentina (UTC-3), desde el 16/12/2026
 
   const cache = {};
@@ -193,7 +196,7 @@
     ((carreras && carreras.programas) || []).forEach((p) => {
       const k = p.costo;
       if (!k || k.sin_precio || typeof k.monto !== "number") { sin.push(p); return; }
-      const ars = k.moneda === "USD" ? (cot ? k.monto * cot.usd_ars : null) : k.monto;
+      const ars = AV.precioPesos(k, cot);
       if (ars === null) { sin.push(p); return; }
       total += ars;
       if (k.consultado) fechas.push(k.consultado);
@@ -209,8 +212,67 @@
   }
   const pesos = (n) => "$" + Math.round(n).toLocaleString("es-AR");
   // Un solo redondeo para el % de avance y para el dinero ahorrado: con menos de 10%, un decimal (0,6%); si no, entero.
-  const pctRedondo = (pct) => { const p = Math.min(100, Math.max(0, pct)); return p > 0 && p < 10 ? Math.round(p * 10) / 10 : Math.round(p); };
+  const pctRedondo = AV.pctRedondo;
   const pctTexto = (p) => String(p).replace(".", ",") + "%";
+
+  // ---------- avance por curso y "Continuar donde quedaste" (avance.js) ----------
+  // Se guarda en "learn.avance" (localStorage): la última lección abierta en general y en cada curso, y hasta dónde
+  // leíste cada lección. El avance de cada curso sale de learn.estudiadas, como la barra de abajo.
+  const almacen = (() => { try { return window.localStorage || null; } catch (e) { return null; } })() || { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+  const publicadasDe = (d) => new Set(leccionesPublicadas(d.indice).map((l) => l.id));
+  let avanceMigrado = false;
+  function avanceDe(d) {
+    // la primera vez en esta visita: si "learn.avance" no existe, se arma con las lecciones estudiadas (las claves viejas no se tocan)
+    if (!avanceMigrado && d) {
+      avanceMigrado = true;
+      return AV.migrar(almacen, { cursos: cursosCertificables(d), estudiadas: leer(LS_ESTUDIADAS), publicadas: publicadasDe(d) });
+    }
+    return AV.leer(almacen) || AV.vacio();
+  }
+  function registrarApertura(d, id) {
+    const a = avanceDe(d);
+    const c = cursosCertificables(d).find((x) => x.lecciones.includes(id));
+    AV.guardar(almacen, AV.registrarApertura(a, id, c ? c.id : null, Date.now()));
+  }
+  // avance y ahorro de cada curso: filas por id (cursos de Learn y programas) más el total
+  function desgloseAvance(d) {
+    const r = AV.desglose({ cursos: cursosCertificables(d), estudiadas: leer(LS_ESTUDIADAS), programas: (d.carreras && d.carreras.programas) || [], costo: costoProgramas(d.carreras), cot: d.carreras && d.carreras.cotizacion });
+    r.porId = new Map([...r.propios, ...r.programas].map((f) => [f.id, f]));
+    return r;
+  }
+  const esFilaPrograma = (f) => f && f.tipo !== undefined;
+  function textoAhorro(f) {
+    if (!esFilaPrograma(f)) return `Tu parte del Dinero ahorrado: <b>${pesos(f.ahorro)}</b>`;
+    if (f.tipo === "publicado") return `Ahorro en este programa: <b>${pesos(f.ahorro)}</b> de ${pesos(f.valor)}`;
+    if (f.tipo === "estimado") return "No publica precio: su ahorro entra en el total con un precio estimado";
+    if (f.tipo === "gratis") return "Es gratis: no suma ahorro";
+    return "Sin precio publicado: no suma ahorro";
+  }
+  const textoUnidades = (f) => esFilaPrograma(f) ? `${f.hechas} de ${f.total} módulos estudiados` : `${f.hechas} de ${f.total} lecciones estudiadas`;
+  // "ibas por el 43 %" de una lección, si hay posición guardada
+  function lecturaTexto(a, id) {
+    const l = a && a.lecturas[id];
+    const p = l ? Math.round(l.p * 100) : 0;
+    return p >= 2 ? `ibas por el ${Math.min(p, 100)} %` : "";
+  }
+  // el enlace o botón "Continuar donde quedaste" de un curso (nada si todavía no abriste ninguna lección de ese curso)
+  function enlaceContinuar(d, a, cursoId, comoBoton) {
+    const id = AV.continuarCurso(a, cursoId, publicadasDe(d));
+    if (!id) return "";
+    const meta = leccionesPublicadas(d.indice).find((l) => l.id === id);
+    const lt = lecturaTexto(a, id);
+    if (comoBoton) return `<a class="btn" href="#/leccion/${esc(id)}" title="${esc(id + " · " + (meta ? meta.titulo : ""))}">Continuar donde quedaste</a>`;
+    return `<a href="#/leccion/${esc(id)}">Continuar donde quedaste: ${esc(id)}${meta ? " · " + esc(meta.titulo) : ""}</a>${lt ? ` <span class="muted">(${lt})</span>` : ""}`;
+  }
+  // barra y texto del avance de un curso, para la página del curso
+  function bloqueAvance(f, cont) {
+    if (!f) return "";
+    return `<div class="avance-curso no-voz" style="margin:8px 0 14px">
+      <p class="small" style="margin:0 0 6px">Tu avance: <b>${pctTexto(f.pr)}</b> · ${textoUnidades(f)} · ${textoAhorro(f)}</p>
+      <div class="barra"><span style="width:${f.pr}%"></span></div>
+      ${cont ? `<p class="small" style="margin:6px 0 0">${cont}</p>` : ""}
+    </div>`;
+  }
 
   async function pintarBarraCurso() {
     if (!barraCurso) return;
@@ -501,8 +563,32 @@
   });
 
   // ---------- vistas ----------
+  // tarjeta "Continuar donde quedaste" de la portada: la última lección abierta y otros cursos empezados
+  function tarjetaContinuar(d) {
+    const a = avanceDe(d);
+    const pubS = publicadasDe(d);
+    const id = AV.continuarGeneral(a, pubS);
+    if (!id) return "";
+    const metas = new Map(leccionesPublicadas(d.indice).map((l) => [l.id, l]));
+    const cs = cursosCertificables(d);
+    const curso = cs.find((c) => c.lecciones.includes(id));
+    const f = curso ? desgloseAvance(d).porId.get(curso.id) : null;
+    const lt = lecturaTexto(a, id);
+    const otros = Object.entries(a.cursos).filter(([cid, m]) => (!curso || cid !== curso.id) && pubS.has(m.id) && cs.some((c) => c.id === cid))
+      .sort((x, y) => y[1].t - x[1].t).slice(0, 3)
+      .map(([cid, m]) => `<a href="#/leccion/${esc(m.id)}">${esc(cs.find((c) => c.id === cid).titulo)}</a>`);
+    const datosL = [esc(id), curso ? esc(curso.titulo) : "", lt ? lt.charAt(0).toUpperCase() + lt.slice(1) + " de la lección" : "", f ? `Tu avance en este curso: ${pctTexto(f.pr)} (${textoUnidades(f)})` : ""].filter(Boolean);
+    return `<a class="card card-practica continuar" href="#/leccion/${esc(id)}">
+        <span class="chip accent">Continuar donde quedaste</span>
+        <h2>${esc((metas.get(id) || {}).titulo || id)}</h2>
+        <span class="small muted">${datosL.join(" · ")}</span>
+      </a>
+      ${otros.length ? `<p class="small" style="margin:8px 0 0">También empezaste: ${otros.join(" · ")}. Tu avance por curso está en <a href="#/progreso">Progreso</a>.</p>` : ""}`;
+  }
+
   async function vistaInicio() {
-    const { temario, indice, noticias, progreso, practica, carreras } = await datos();
+    const d = await datos();
+    const { temario, indice, noticias, progreso, practica, carreras } = d;
     const pubC = leccionesPublicadas(indice).filter(esCarrera);
     const totalC = ((carreras && carreras.modulos) || []).reduce((a, m) => a + m.lecciones.length, 0);
     const pub = leccionesTeoria(indice);
@@ -527,8 +613,9 @@
           ${botonVoz("voz-todas", `${Ico("auriculares")} Escuchar las lecciones seguidas`)}
         </div>
       </section>
+      ${tarjetaContinuar(d)}
 
-      <div class="grid cols-4">
+      <div class="grid cols-4" style="margin-top:16px">
         <div class="card stat"><div class="num">${pub.length}</div><div class="label">lecciones publicadas</div></div>
         <div class="card stat"><div class="num">${pct}%</div><div class="label">del temario cubierto (${pubTemario} de ${total})</div></div>
         <div class="card stat"><div class="num">${(noticias.noticias || []).length}</div><div class="label">novedades explicadas</div></div>
@@ -600,7 +687,9 @@
   }
 
   async function vistaTemario() {
-    const { temario, indice } = await datos();
+    const d = await datos();
+    const { temario, indice } = d;
+    const des = desgloseAvance(d), av = avanceDe(d);
     const pub = new Map(leccionesPublicadas(indice).map((l) => [l.id, l]));
     const est = leer(LS_ESTUDIADAS);
     const fuentes = temario.fuentes || {};
@@ -620,8 +709,10 @@
       ${temario.bloques.map((b) => {
         const ids = b.modulos.flatMap((m) => m.lecciones.map((l) => l.id));
         const np = ids.filter((id) => pub.has(id)).length;
+        const cid = "temario-" + b.id.toLowerCase();
         return `<section class="bloque">
           <h2>Bloque ${esc(b.id)}: ${esc(b.titulo)} <span class="muted small">${np}/${ids.length}</span></h2>
+          ${bloqueAvance(des.porId.get(cid), enlaceContinuar(d, av, cid))}
           ${b.modulos.map((m) => {
             const mp = m.lecciones.filter((l) => pub.has(l.id)).length;
             const pc = m.lecciones.length ? (mp / m.lecciones.length) * 100 : 0;
@@ -663,7 +754,9 @@
   }
 
   async function vistaPractica(abrir) {
-    const { indice, practica } = await datos();
+    const d = await datos();
+    const { indice, practica } = d;
+    const av = avanceDe(d), contP = enlaceContinuar(d, av, "practica", true);
     const pub = new Map(leccionesPublicadas(indice).filter(esPractica).map((l) => [l.id, l]));
     const est = leer(LS_ESTUDIADAS);
     const niveles = practica.niveles || [];
@@ -673,9 +766,11 @@
       <h1>${esc(practica.titulo || "Aprendé a usar")}</h1>
       <p class="lead">${esc(practica.descripcion || "")}</p>
       <div class="btn-row">
-        ${pub.size ? `<a class="btn" href="#/leccion/${esc([...pub.values()].sort((a, b) => a.orden - b.orden)[0].id)}">Empezar por la primera</a>` : ""}
+        ${contP}
+        ${pub.size ? `<a class="btn${contP ? " secondary" : ""}" href="#/leccion/${esc([...pub.values()].sort((a, b) => a.orden - b.orden)[0].id)}">Empezar por la primera</a>` : ""}
         ${pub.size ? botonVoz("voz-practica", `${Ico("auriculares")} Escuchar las lecciones prácticas seguidas`) : ""}
       </div>
+      ${bloqueAvance(desgloseAvance(d).porId.get("practica"), enlaceContinuar(d, av, "practica"))}
       <h2>¿Por dónde empiezo? Elegí tu nivel</h2>
       <div class="grid cols-3 niveles">
         ${niveles.map((n) => `<button type="button" class="card nivel-card nivel-${esc(n.id)}" data-nivel="${esc(n.id)}">
@@ -756,7 +851,9 @@
   // data/carreras.json: los roles, el stack, la diferencia con el ML Engineer, los programas del mundo
   // (con sus temarios) y la carrera propia en módulos con lecciones E-. Los canales de YouTube salen de fuentes.json.
   async function vistaCarreras(abrir) {
-    const { indice, carreras: C } = await datos();
+    const d = await datos();
+    const { indice, carreras: C } = d;
+    const des = desgloseAvance(d), av = avanceDe(d), contC = enlaceContinuar(d, av, "carrera", true);
     const fuentes = await cargar("data/fuentes.json").catch(() => ({ fuentes: [] }));
     const pub = new Map(leccionesPublicadas(indice).filter(esCarrera).map((l) => [l.id, l]));
     const est = leer(LS_ESTUDIADAS);
@@ -782,7 +879,8 @@
       ${C.frase ? `<p class="car-frase">${esc(C.frase)}</p>` : ""}
       <p class="lead">${esc(C.descripcion || "")}</p>
       <div class="btn-row">
-        ${primera ? `<a class="btn" href="#/leccion/${esc(primera.id)}">Empezar la carrera</a>` : ""}
+        ${contC}
+        ${primera ? `<a class="btn${contC ? " secondary" : ""}" href="#/leccion/${esc(primera.id)}">Empezar la carrera</a>` : ""}
         ${pub.size ? botonVoz("voz-carrera", `${Ico("auriculares")} Escuchar la carrera lección tras lección`) : ""}
       </div>
       <div class="grid cols-4" style="margin-top:14px">
@@ -799,12 +897,13 @@
           if (!lista.length) return "";
           return `<h3>${esc(g.titulo)} <span class="muted small">(${lista.length})</span></h3>
             <div class="car-progs">${lista.map((p) => {
-              const n = (p.modulos || []).length, k = listas(p);
+              const n = (p.modulos || []).length, k = listas(p), fp = des.porId.get(p.id);
               return `<a class="card car-prog-link" href="#/programa/${esc(p.id)}">
                 <span class="p-inst">${esc(p.institucion)}</span>
                 <span class="p-nombre">${esc(p.nombre)}</span>
                 <span class="small muted">${[p.pais, p.modalidad, p.nivel ? "Nivel " + p.nivel : ""].filter(Boolean).map(esc).join(" · ")}</span>
                 <span class="small">${n} módulos · ${k === n ? "todas las lecciones listas" : `${k} de ${n} lecciones listas`}</span>
+                ${fp && fp.hechas ? `<span class="small">Tu avance: ${pctTexto(fp.pr)} · ${textoUnidades(fp)}</span>` : ""}
               </a>`;
             }).join("")}</div>`;
         }).join("")}
@@ -850,6 +949,7 @@
       <section class="car-sec" id="car-carrera">
         <h2>La carrera, lección por lección</h2>
         <p>Armada a partir de los temarios de abajo: lo que se repite en las mejores escuelas, universidades y certificaciones, ordenado de lo básico a lo avanzado.</p>
+        ${bloqueAvance(des.porId.get("carrera"), enlaceContinuar(d, av, "carrera"))}
         ${mods.map((m) => {
           const n = m.lecciones.filter((l) => est[l.id]).length;
           return `<details class="card car-mod" id="mod-${esc(m.id)}" ${!abrir || abrir === m.id ? "open" : ""}>
@@ -884,7 +984,8 @@
   // ---------- Un programa de Carreras, módulo por módulo ----------
   // Cada módulo muestra sus temas oficiales y abre la lección C- que los desarrolla.
   async function vistaPrograma(pid) {
-    const { indice, carreras: C } = await datos();
+    const d = await datos();
+    const { indice, carreras: C } = d;
     const p = (C.programas || []).find((x) => x.id === pid);
     if (!p) { app.innerHTML = `<h1>Programa no encontrado</h1><p><a href="#/carreras">← Volver a Carreras de AI Engineer</a></p>`; return; }
     const pub = new Set(leccionesPublicadas(indice).filter(esPrograma).map((l) => l.id));
@@ -895,6 +996,7 @@
     const hechos = listos.filter((m) => est[m.leccion]).length;
     const primero = listos.find((m) => !est[m.leccion]) || listos[0];
     const numero = (n) => Number(n).toLocaleString("es-AR");
+    const av = avanceDe(d), contG = enlaceContinuar(d, av, p.id, true);
     app.innerHTML = `
       <p class="small muted no-voz migas"><button type="button" class="btn-volver" data-padre="#/carreras" aria-label="Volver a la página anterior">← Volver</button> <a href="#/carreras">Carreras de AI Engineer</a> › ${esc(p.institucion)}</p>
       <h1>${esc(p.nombre)}</h1>
@@ -902,7 +1004,8 @@
       <div class="car-datos">${[p.pais, p.modalidad, p.duracion, p.horas ? numero(p.horas) + " horas" : "", p.nivel ? "Nivel " + p.nivel : "", p.precio].filter(Boolean).map((x) => `<span>${esc(x)}</span>`).join("")}</div>
       ${p.nota ? `<p class="car-nota">${mdInline(p.nota)}</p>` : ""}
       <div class="btn-row">
-        ${primero ? `<a class="btn" href="#/leccion/${esc(primero.leccion)}">${hechos ? "Seguir con el módulo " + (ms.indexOf(primero) + 1) : "Empezar por el módulo " + (ms.indexOf(primero) + 1)}</a>` : ""}
+        ${contG}
+        ${primero ? `<a class="btn${contG ? " secondary" : ""}" href="#/leccion/${esc(primero.leccion)}">${hechos ? "Seguir con el módulo " + (ms.indexOf(primero) + 1) : "Empezar por el módulo " + (ms.indexOf(primero) + 1)}</a>` : ""}
         ${listos.length && hayVoz() ? botonVoz("voz-programa", `${Ico("auriculares")} Escuchar el programa módulo tras módulo`) : ""}
         <a class="btn secondary no-voz" href="${esc(safeUrl(p.url))}" target="_blank" rel="noopener noreferrer">${Ico("externo")} Programa oficial</a>
       </div>
@@ -911,6 +1014,7 @@
         <div class="card stat"><div class="num">${listos.length}/${ms.length}</div><div class="label">lecciones listas</div></div>
         <div class="card stat"><div class="num">${hechos}/${listos.length}</div><div class="label">estudiadas por vos</div></div>
       </div>
+      ${bloqueAvance(desgloseAvance(d).porId.get(p.id), enlaceContinuar(d, av, p.id))}
       <h2>Los módulos</h2>
       <p>Los temas de cada módulo son los que publica ${esc(p.institucion)}. La lección los desarrolla uno por uno, con ejemplos resueltos, código, errores comunes y un ejercicio.</p>
       <ol class="prog-mods">
@@ -930,7 +1034,8 @@
   }
 
   async function vistaLeccion(id) {
-    const { temario, indice, practica, carreras } = await datos();
+    const d = await datos();
+    const { temario, indice, practica, carreras } = d;
     const pub = leccionesPublicadas(indice);
     const meta = pub.find((l) => l.id === id);
     const infoP = infoPractica(practica, id);
@@ -950,6 +1055,7 @@
       return;
     }
     const L = await cargar(`data/lecciones/${meta.archivo || id + ".json"}`);
+    registrarApertura(d, id); // la última lección abierta, en general y en su curso
     const info = infoTemario(temario, id);
     const est = leer(LS_ESTUDIADAS);
     const orden = ordenLecciones(indice, familia(meta));
@@ -1201,8 +1307,39 @@
     });
   }
 
+  // tarjeta "Tu avance por curso" de Progreso: cada curso con su avance y su parte del ahorro, y el progreso final
+  function tarjetaPorCurso(d, costo) {
+    const des = desgloseAvance(d), av = avanceDe(d);
+    const enlaceCurso = (id) => (id.startsWith("temario-") ? "#/temario" : id === "carrera" ? "#/carreras" : id === "practica" ? "#/practica" : "#/programa/" + id);
+    const celdaAvance = (f) => `<b>${pctTexto(f.pr)}</b><div class="barra" style="margin-top:4px;min-width:80px"><span style="width:${f.pr}%"></span></div>`;
+    const celdaCurso = (f) => { const c = enlaceContinuar(d, av, f.id); return `<a href="${enlaceCurso(f.id)}">${esc(f.titulo)}</a>${c ? `<br><span class="small">${c}</span>` : ""}`; };
+    const t = des.total;
+    const filasPropios = des.propios.map((f) => `<tr><td>${celdaCurso(f)}</td><td>${celdaAvance(f)}</td><td>${f.hechas} de ${f.total}</td><td>${costo.total ? pesos(f.ahorro) : "–"}</td></tr>`).join("");
+    const empezados = des.programas.filter((f) => f.hechas);
+    const ahorroP = (f) => (f.tipo === "publicado" ? `${pesos(f.ahorro)} <span class="small muted">de ${pesos(f.valor)}</span>` : f.tipo === "estimado" ? '<span class="small muted">en la fila de estimados</span>' : f.tipo === "gratis" ? '<span class="small muted">gratis</span>' : '<span class="small muted">sin precio</span>');
+    const ps = des.progSuma;
+    const filasProg = empezados.map((f) => `<tr><td>${celdaCurso(f)}</td><td>${celdaAvance(f)}</td><td>${f.hechas} de ${f.total}${f.pendientes ? ` <span class="small muted">(${f.pendientes} sin publicar)</span>` : ""}</td><td>${ahorroP(f)}</td></tr>`).join("");
+    return `<div class="card" style="margin-top:16px" id="por-curso">
+        <h3 style="margin-top:0">Tu avance por curso</h3>
+        <p class="small muted">Se calcula con las lecciones que marcaste como estudiadas. "Continuar donde quedaste" abre la última lección que abriste de cada curso.</p>
+        <div class="tabla-wrap"><table class="tabla"><thead><tr><th>Curso de Learn</th><th>Avance</th><th>Lecciones estudiadas</th><th>Dinero ahorrado</th></tr></thead><tbody>
+          ${filasPropios}
+          <tr><th scope="row">Progreso final</th><th>${celdaAvance(t)}</th><th>${t.hechas} de ${t.total}</th><th>${costo.total ? `${pesos(t.ahorro)} <span class="small muted">de ${pesos(t.de)}</span>` : "–"}</th></tr>
+        </tbody></table></div>
+        <p class="small muted">El progreso final es el de la barra de abajo. Su Dinero ahorrado se reparte entre estos cursos según las lecciones que estudiaste de cada uno, así la suma da justo el total.</p>
+        <h3>Programas de referencia</h3>
+        ${empezados.length ? `<div class="tabla-wrap"><table class="tabla"><thead><tr><th>Programa</th><th>Avance</th><th>Módulos estudiados</th><th>Ahorro</th></tr></thead><tbody>
+          ${filasProg}
+          ${ps.estimados.empezados ? `<tr><td>Programas con precio estimado (${ps.estimados.empezados} ${ps.estimados.empezados === 1 ? "empezado" : "empezados"})</td><td></td><td></td><td>${pesos(ps.estimados.ahorro)}</td></tr>` : ""}
+          <tr><th scope="row">Todos los programas</th><th>${pctTexto(pctRedondo(ps.total ? (100 * ps.hechas) / ps.total : 0))}</th><th>${ps.hechas} de ${ps.total}</th><th>${pesos(ps.ahorro)} <span class="small muted">de ${pesos(ps.valor)}</span></th></tr>
+        </tbody></table></div>` : `<p>Todavía no estudiaste módulos de ningún programa. Están en <a href="#/carreras">Carreras de AI Engineer</a>.</p>`}
+        <p class="small muted" style="margin-bottom:0">Es otra cuenta, aparte del Dinero ahorrado: cada programa vale su precio en pesos (con la misma cotización${costo.learn ? " y menos la parte que le toca del precio de Learn" : ""}) y su ahorro es ese precio por el porcentaje de sus módulos que estudiaste. No se suma al total de arriba, que ya compara el curso de Learn con todos los programas juntos. Los programas que no publican precio van juntos en una fila, con su precio estimado.</p>
+      </div>`;
+  }
+
   async function vistaProgreso() {
-    const { temario, indice, noticias, progreso, practica, carreras } = await datos();
+    const d = await datos();
+    const { temario, indice, noticias, progreso, practica, carreras } = d;
     const pubC = leccionesPublicadas(indice).filter(esCarrera);
     const totalC = ((carreras && carreras.modulos) || []).reduce((a, m) => a + m.lecciones.length, 0);
     const pub = leccionesTeoria(indice);
@@ -1235,7 +1372,7 @@
 
     app.innerHTML = `
       <h1>Progreso y avances</h1>
-      <p class="lead">Cómo crece la web y cómo vas vos. Tu avance (lecciones estudiadas y resultados de los cuestionarios) se guarda solo en este navegador.</p>
+      <p class="lead">Cómo crece la web y cómo vas vos. Tu avance (lecciones estudiadas, resultados de los cuestionarios y dónde quedaste en cada curso) se guarda solo en este navegador: si borrás los datos del sitio o cambiás de dispositivo, se pierde.</p>
       <div class="grid cols-4">
         <div class="card stat"><div class="num">${pub.length}</div><div class="label">lecciones publicadas</div></div>
         <div class="card stat"><div class="num">${total - pub.filter((l) => l.tipo === "temario").length}</div><div class="label">lecciones del temario por publicar</div></div>
@@ -1243,6 +1380,7 @@
         <div class="card stat"><div class="num">${acierto === null ? "–" : acierto + "%"}</div><div class="label">aciertos en cuestionarios</div></div>
       </div>
       ${tarjetaAhorro}
+      ${tarjetaPorCurso(d, costo)}
       <div class="grid cols-2" style="margin-top:16px">
         <div class="card"><h3 style="margin-top:0">La web crece</h3><div style="position:relative;height:260px"><canvas id="ch-crec"></canvas></div></div>
         <div class="card"><h3 style="margin-top:0">Tu avance</h3><div style="position:relative;height:260px"><canvas id="ch-yo"></canvas></div></div>
@@ -1290,8 +1428,8 @@
       options: { plugins: { legend: { position: "bottom" } }, scales: { y: { beginAtZero: true, ticks: { precision: 0 } } } },
     });
     document.getElementById("reset").addEventListener("click", () => {
-      if (confirm("¿Borrar las lecciones estudiadas y los resultados de cuestionarios guardados en este navegador?")) {
-        localStorage.removeItem(LS_ESTUDIADAS); localStorage.removeItem(LS_QUIZ); vistaProgreso(); pintarBarraCurso();
+      if (confirm("¿Borrar las lecciones estudiadas, los resultados de cuestionarios y dónde quedaste en cada curso, guardados en este navegador?")) {
+        localStorage.removeItem(LS_ESTUDIADAS); localStorage.removeItem(LS_QUIZ); localStorage.removeItem(LS_AVANCE); vistaProgreso(); pintarBarraCurso();
       }
     });
     void noticias;
@@ -1485,7 +1623,7 @@
           <li>Los diagramas, gráficos e interactivos no se leen: se nombran para que sepas que están en pantalla.</li>
         </ul>
         <h3>Tu progreso</h3>
-        <p style="margin-bottom:0">Las lecciones que marcás como estudiadas y tus resultados en los cuestionarios quedan guardados solo en tu navegador. No hay cuentas y tu progreso no se envía a ningún lado. Para saber cuánto se usa la web, se cuentan las páginas visitadas con GoatCounter, sin datos de tu progreso.</p>
+        <p style="margin-bottom:0">Las lecciones que marcás como estudiadas, tus resultados en los cuestionarios y dónde quedaste en cada curso y en cada lección quedan guardados solo en tu navegador. No hay cuentas y tu progreso no se envía a ningún lado. Para saber cuánto se usa la web, se cuentan las páginas visitadas con GoatCounter, sin datos de tu progreso.</p>
       </div>`;
   }
 
@@ -1512,7 +1650,45 @@
     const claves = Object.keys(posiciones);
     if (claves.length > 80) delete posiciones[claves[0]];
     try { sessionStorage.setItem(LS_POS, JSON.stringify(posiciones)); } catch (e) { /* sin almacenamiento */ }
+    guardarLectura();
   }
+  // Posición de lectura de cada lección, persistente entre visitas (learn.avance → lecturas). Lo de arriba
+  // (sessionStorage, por paso del historial) sirve para Volver dentro de la pestaña; esto, para cuando volvés otro día.
+  let lecturaLibre = 0; // mientras se restaura una posición no se guarda (la página todavía está creciendo)
+  function guardarLectura() {
+    if (!rutaMostrada || !rutaMostrada.startsWith("#/leccion/") || Date.now() < lecturaLibre) return;
+    if (!app.querySelector("article.leccion")) return; // lección sin publicar: nada que recordar
+    const id = decodeURIComponent(rutaMostrada.slice("#/leccion/".length));
+    const max = document.documentElement.scrollHeight - window.innerHeight;
+    const y = Math.max(0, window.scrollY);
+    const a = AV.leer(almacen) || AV.vacio();
+    AV.guardar(almacen, AV.registrarLectura(a, id, { y, p: max > 0 ? Math.min(1, y / max) : 0, w: window.innerWidth }, Date.now()));
+  }
+  // al abrir una lección, vuelve a donde la dejaste (si no la marcaste como estudiada y la voz no está llevando la lectura)
+  function lecturaParaRestaurar(id) {
+    const a = AV.leer(almacen);
+    const l = a && a.lecturas[id];
+    if (!l || l.y < 120 || leer(LS_ESTUDIADAS)[id]) return null;
+    return l;
+  }
+  function restaurarLectura(l) {
+    const ruta = rutaMostrada;
+    let ultimo = null;
+    const destino = () => (Math.abs(window.innerWidth - l.w) <= 1 ? l.y : Math.round(l.p * Math.max(0, document.documentElement.scrollHeight - window.innerHeight)));
+    const ir = () => {
+      if (rutaMostrada !== ruta) return; // ya estás en otra página
+      if (ultimo !== null && Math.abs(window.scrollY - ultimo) > 2) return; // ya te moviste vos
+      window.scrollTo(0, destino());
+      ultimo = window.scrollY;
+    };
+    lecturaLibre = Date.now() + 2100;
+    ir();
+    // los gráficos y diagramas terminan de dibujarse después y empujan la página: se vuelve a ubicar
+    setTimeout(ir, 350);
+    setTimeout(ir, 1000);
+    setTimeout(ir, 2000);
+  }
+  window.addEventListener("pagehide", () => guardarPos());
   let posPendiente = false;
   window.addEventListener("scroll", () => {
     if (posPendiente) return;
@@ -1522,6 +1698,7 @@
   app.addEventListener("toggle", () => guardarPos(), true);
   function restaurarPos(pos) {
     if (!pos) { window.scrollTo(0, 0); return; }
+    lecturaLibre = Date.now() + 1100; // la posición de lectura se guarda cuando la página ya se ubicó
     const det = [...app.querySelectorAll("details")];
     if (pos.det && pos.det.length === det.length) det.forEach((d, i) => { d.open = pos.det[i] === "1"; });
     let ultimo = null;
@@ -1777,6 +1954,7 @@
     app.innerHTML = `
       <p class="small"><a href="#/certificacion">← Todos los cursos</a></p>
       <h1>${esc(c.titulo)}</h1>
+      ${bloqueAvance(desgloseAvance(d).porId.get(c.id), enlaceContinuar(d, avanceDe(d), c.id))}
       ${!c.completo ? `<p class="aviso">${c.pendientes ? `Este curso todavía tiene ${c.pendientes} módulos sin lección publicada.` : "Este curso todavía tiene lecciones sin publicar."} Podés ir rindiendo, pero el examen final se habilita cuando esté completo.</p>` : ""}
       <div class="card"><h3 style="margin-top:0">1. Cuestionarios de las lecciones: ${e.leccOk} de ${e.leccTot}</h3>
         ${faltan.length ? `<details><summary>Ver las ${faltan.length} lecciones con el cuestionario pendiente o por debajo de ${APROBAR} %</summary><ul>${faltan.map((id) => `<li>${meta.has(id) ? `<a href="#/leccion/${esc(id)}">${nomLecc(id)}</a>` : `${nomLecc(id)} <span class="muted">(sin publicar)</span>`}${qz[id] ? ` <span class="small muted">${qz[id].aciertos} de ${qz[id].total}</span>` : ""}</li>`).join("")}</ul></details>` : `<p>${Ico("bien")} Todos aprobados.</p>`}</div>
@@ -1861,6 +2039,9 @@
     const [ruta, param] = h.split("/");
     const r = ruta || "inicio";
     if (hayVoz()) Voz.alNavegar(r, param ? decodeURIComponent(param) : null);
+    // si la voz va a leer (o ya está leyendo) esta lección, ella decide dónde se para la página
+    const lid = r === "leccion" && param ? decodeURIComponent(param) : null;
+    const vozLleva = !!lid && hayVoz() && (Voz.pendiente === lid || (Voz.sonando && Voz.info && Voz.info.clave === lid));
     setMenu(r === "leccion" ? (/^P-/.test(param || "") ? "practica" : /^[EC]-/.test(param || "") ? "carreras" : "temario") : r === "glosario" ? "diccionario" : r === "programa" ? "carreras" : r === "verificar" ? "certificacion" : r);
     if (!volviendo) window.scrollTo(0, 0);
     try {
@@ -1891,7 +2072,9 @@
     }
     dibujando = false;
     if (Rutas.actual() !== rutaMostrada) return; // mientras se dibujaba ya fuiste a otra página
-    restaurarPos(volviendo ? posiciones[marca.k] : null);
+    const lect = lid && !vozLleva && !(volviendo && posiciones[marca.k]) ? lecturaParaRestaurar(lid) : null;
+    if (lect) restaurarLectura(lect);
+    else restaurarPos(volviendo ? posiciones[marca.k] : null);
     const s = history.state || {};
     if (s.modal && document.getElementById("modal-termino")?.hidden !== false) abrirTermino(s.modal, { sinHistoria: true }); // volviste a un término que estaba abierto
   }
