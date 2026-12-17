@@ -104,7 +104,7 @@ En los diagramas de flujo (`flowchart`), escribí cada caja con su texto entre c
 | `codigo` | `titulo`, `codigo`, `pie`, `salida` (opcional) | código en una ventana tipo editor con colores; `salida` es lo que imprime y se ve debajo, como en una terminal |
 | `interactivo` | `titulo`, `widget`, `params`, `ayuda` | un interactivo de `assets/js/widgets.js` |
 
-El lenguaje del código (Python, terminal, JSON, YAML, Markdown, CSV) se reconoce solo; si hace falta forzarlo, agregá `"lenguaje": "python"` (o `bash`, `json`, `yaml`, `markdown`, `csv`, `diff`, `sql`, `texto`). Si el título nombra un archivo (`servidor.py`), ese nombre va en la pestaña. Para la `salida` de un ejemplo de Python nuevo no la escribas a mano: corré `python3 tools/salidas.py L-0XX` y se completa sola si el código corre sin internet ni claves.
+El lenguaje del código (Python, terminal, JSON, YAML, Markdown, CSV) se reconoce solo; si hace falta forzarlo, agregá `"lenguaje": "python"` (o `bash`, `json`, `yaml`, `markdown`, `csv`, `diff`, `sql`, `javascript`, `typescript`, `swift`, `texto`). Si el título nombra un archivo (`servidor.py`), ese nombre va en la pestaña. Para la `salida` de un ejemplo de Python nuevo no la escribas a mano: corré `python3 tools/salidas.py L-0XX` y se completa sola si el código corre sin internet ni claves.
 
 Interactivos disponibles (`widget` y sus `params`):
 
@@ -280,7 +280,7 @@ Para quien escriba una lección práctica:
 
 - El archivo es `data/lecciones/P-xxx.json`, con el mismo formato que las demás, más el campo `"verificado": "AAAA-MM-DD"` (la fecha en que se comparó con las fuentes oficiales).
 - En `data/lecciones/indice.json` va con `"tipo": "practica"`. El id tiene que existir en `data/practica.json`.
-- Tres tipos de bloque extra: `pasos` (`titulo`, `pasos` y opcional `md`/`pie`), `ejercicio` (`titulo`, `md` o `pasos`, y `listo`: cómo saber que salió) y `prompt` (`titulo`, `texto` para copiar, opcional `herramienta` y `pie`).
+- Tres tipos de bloque extra: `pasos` (`titulo`, `pasos` y opcional `md`/`pie`), `ejercicio` (`titulo`, `md` o `pasos`, `listo`: cómo saber que salió, y opcional `solucion` en Markdown, que se ve plegada con "Ver la solución") y `prompt` (`titulo`, `texto` para copiar, opcional `herramienta` y `pie`).
 - Interactivo `calculadora-tokens`: `{"modelos": [{"nombre", "entrada", "salida"}], "entrada", "salida", "pedidos", "fuente"}` (precios en USD por millón de tokens).
 - Si algo no se pudo confirmar en la fuente oficial, se dice en la lección.
 - **Nunca claves de API reales ni datos personales**: en los ejemplos, variables de entorno (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`). El validador frena si encuentra algo que parece una clave.

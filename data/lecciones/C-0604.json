@@ -1,0 +1,446 @@
+{
+  "id": "C-0604",
+  "titulo": "Embeddings e ingesta documental",
+  "subtitulo": "Preparar documentos para que un agente los encuentre por significado: limpiar, cortar, etiquetar, embeber y medir",
+  "modulo": "ITBA · Certificación Profesional en Desarrollador de Agentes de IA · Módulo 4",
+  "programa": "itba-desarrollador-agentes-ia",
+  "minutos": 40,
+  "nivel": "intermedio",
+  "objetivos": [
+    "Decidir qué fuentes conviene preparar para recuperación semántica y cuáles resolver con consultas o herramientas",
+    "Explicar qué es un embedding y calcular a mano la similitud coseno entre dos vectores",
+    "Limpiar y normalizar documentos reales sin perder el texto original para citar",
+    "Elegir y comparar estrategias de chunking, tamaños y solapamiento con un conjunto de preguntas de prueba",
+    "Diseñar ids, metadata y trazabilidad para que la ingesta sea idempotente y cada respuesta tenga su fuente",
+    "Construir un pipeline de ingesta separado de la consulta con LangChain, Sentence Transformers y Chroma"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla el **módulo 4 de la Certificación Profesional en Desarrollador de Agentes de IA del ITBA** (Educación Ejecutiva): *Embeddings e ingesta documental*. Es el primer módulo de la parte de recuperación: los tres anteriores trabajan con APIs, prompts y salidas estructuradas, y los que siguen (vector stores, RAG, RAG avanzado y evaluación) se apoyan en lo que armes acá. Si la ingesta sale mal, ningún buscador ni ningún modelo lo arregla después.\n\nLos temas oficiales del módulo, en el orden en que los publica el ITBA:\n\n1. Preparación de información para recuperación semántica\n2. Información estructurada y no estructurada\n3. Embeddings\n4. Similitud semántica\n5. Limpieza y normalización\n6. Estrategias de chunking\n7. Solapamiento\n8. Metadata\n9. Identificadores y trazabilidad\n10. Separación entre ingesta y consulta\n11. Pruebas con distintos tamaños de fragmento\n12. Comparación de estrategias de chunking\n13. Procesamiento del dataset del proyecto\n14. Chunking semántico como contenido complementario\n15. Laboratorio: construcción del pipeline inicial de ingesta documental\n\nEl ITBA publica la lista de temas pero no el detalle de cada clase. Por eso cada tema se desarrolla con explicación propia y con la documentación oficial de las herramientas que se usan en la industria (Chroma, LangChain, OpenAI, Sentence Transformers) y con estudios publicados. Para que todo se pueda probar sin claves ni internet, los ejemplos que corren usan un **modelo de juguete** hecho con Python y NumPy; al lado vas a ver el código real con las bibliotecas que vas a usar en el trabajo práctico. El ejemplo de toda la lección es una distribuidora mayorista de Santa Fe que quiere un asistente que conteste preguntas sobre su política de devoluciones, su manual de depósito y su facturación."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Preparación de información para recuperación semántica",
+      "md": "Un modelo de lenguaje no conoce los papeles de tu empresa. Si le preguntás \"¿cuántos días tiene un cliente para devolver un producto?\", va a contestar algo razonable y genérico, no lo que dice tu política. La salida es darle, en cada pregunta, los párrafos que sí lo dicen. Para eso necesitás un **buscador por significado**: que encuentre \"los clientes pueden devolver un producto dentro de los 30 días corridos\" aunque la pregunta diga \"¿hasta cuándo puedo cambiar algo?\" y no comparta casi ninguna palabra.\n\nEsa búsqueda se llama **recuperación semántica** y tiene dos momentos. Primero, una sola vez (o cada vez que cambia un documento), preparás la información: la leés, la limpiás, la cortás en fragmentos, le pegás datos de origen y la convertís en vectores. Eso es la **ingesta**. Después, cada vez que alguien pregunta, convertís la pregunta en vector y buscás los fragmentos más parecidos. Eso es la **consulta**, y es tema del módulo 5.\n\nLa analogía útil es la de un archivo de oficina. Nadie guarda un bibliorato entero en un solo cajón sin rótulo: se separa por carpetas, cada carpeta tiene una etiqueta con su origen y su fecha, y hay un índice que dice dónde está cada cosa. Preparar información para recuperación es lo mismo, con tres diferencias: las \"carpetas\" son fragmentos de unos cientos de palabras, la \"etiqueta\" es metadata que una máquina puede filtrar, y el \"índice\" ordena por significado y no por orden alfabético.\n\n¿Por qué no pegar todos los documentos en el prompt? Anthropic lo dice sin vueltas en su artículo sobre *Contextual Retrieval*: si tu base de conocimiento tiene menos de unos 200.000 tokens, a veces conviene meterla entera en el prompt y listo. Pasado ese tamaño, o cuando el costo por pregunta importa, necesitás recuperar solo lo relevante. Una distribuidora con 300 PDF de procedimientos, contratos y listas de precios ya está del otro lado de esa línea."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Información estructurada y no estructurada",
+      "md": "No toda la información se prepara igual. La primera pregunta frente a cada fuente es qué forma tiene.\n\n- **Estructurada**: filas y columnas con un esquema fijo. El stock por artículo en SAP, una tabla de clientes con CUIT y condición frente al IVA, un Excel de precios. Cada dato tiene un nombre de campo y un tipo.\n- **No estructurada**: texto libre, como un PDF de políticas, un manual, un contrato, un mail o la transcripción de una llamada. El significado está en las oraciones, no en campos.\n- **Semiestructurada**: un poco de cada cosa. Un JSON de un ticket con campos (`estado`, `prioridad`) y un campo `descripcion` con texto libre; un Markdown con títulos; un HTML.\n\nLa recuperación semántica brilla con lo no estructurado. Con lo estructurado suele ser la herramienta equivocada: si alguien pregunta \"¿cuánto stock queda del artículo 4410?\", la respuesta correcta sale de una consulta SQL o de una API, no de buscar el fragmento más parecido. Los embeddings no saben comparar números: para un modelo de embeddings, \"stock 120\" y \"stock 12\" son casi lo mismo. Eso en el módulo 9 se resuelve dándole al agente una **herramienta** que consulte la base.\n\nHay dos casos intermedios que conviene conocer. Uno: tablas con mucho texto (un catálogo con descripción larga de cada producto). Ahí sirve convertir cada fila en una **ficha** de texto (\"Artículo 4410, Yerba 1 kg, marca X, descripción: ...\") y embeber esa ficha, guardando el código como metadata. Dos: documentos no estructurados con partes estructuradas, como una factura en PDF. Lo que importa (número, fecha, CUIT, importe) se extrae a campos con las salidas estructuradas del módulo 3, y el texto libre se trata como texto."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Qué hacer con cada tipo de fuente",
+      "columnas": [
+        "Fuente",
+        "Tipo",
+        "Tratamiento recomendado",
+        "Error típico"
+      ],
+      "filas": [
+        [
+          "Política de devoluciones en PDF",
+          "No estructurada",
+          "Limpiar, chunkear por secciones, embeber y guardar con página y versión",
+          "Dejar encabezados y pies repetidos en cada fragmento"
+        ],
+        [
+          "Stock por artículo (SAP, BigQuery)",
+          "Estructurada",
+          "No embeber: exponer una consulta o una herramienta para el agente",
+          "Embeber la tabla y esperar que el buscador compare cantidades"
+        ],
+        [
+          "Catálogo con descripciones largas",
+          "Semiestructurada",
+          "Una ficha de texto por fila; código, rubro y precio como metadata",
+          "Mezclar varias filas en un mismo fragmento"
+        ],
+        [
+          "Tickets de soporte en JSON",
+          "Semiestructurada",
+          "Embeber la descripción; estado, fecha y cliente como metadata para filtrar",
+          "Embeber el JSON entero con llaves y comillas"
+        ],
+        [
+          "Facturas escaneadas",
+          "No estructurada con campos",
+          "OCR, extracción de campos a un esquema y texto libre aparte",
+          "Confiar en el OCR sin revisar números y CUIT"
+        ]
+      ],
+      "pie": "Elaboración propia a partir de los temas del módulo. La regla general: lo que se responde con un filtro o una cuenta va a una base o a una herramienta; lo que se responde leyendo, a la recuperación semántica."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Embeddings",
+      "md": "Un **embedding** es una lista de números que representa el significado de un texto. Intuitivamente, es una dirección postal en un mapa del significado: textos que hablan de lo mismo quedan en barrios cercanos, aunque usen palabras distintas. \"Reintegro del dinero\" y \"me devuelven la plata\" deberían quedar cerca; \"cadena de frío\" queda en otro barrio.\n\nFormalmente, un modelo de embeddings es una función $f$ que toma un texto y devuelve un vector $f(\\text{texto}) \\in \\mathbb{R}^d$, donde $d$ es fija para cada modelo. Algunos valores reales: según la guía oficial de OpenAI, `text-embedding-3-small` devuelve 1536 dimensiones y `text-embedding-3-large` 3072, ambos aceptan hasta 8192 tokens de entrada y se pueden acortar con el parámetro `dimensions`. En la guía rápida de Sentence Transformers, el modelo `Qwen/Qwen3-Embedding-0.6B` devuelve vectores de 1024 dimensiones. Cada dimensión no significa nada por sí sola; lo que importa es la posición del vector respecto de los otros.\n\n¿Por qué se usan modelos especiales y no un modelo de lenguaje cualquiera? Por velocidad. El paper de **Sentence-BERT** (Reimers y Gurevych, 2019) lo mide así: encontrar el par de oraciones más parecido entre 10.000 comparándolas de a pares con BERT requiere unos 50 millones de pasadas del modelo, unas 65 horas; con embeddings de oración calculados una vez por texto, baja a unos 5 segundos. La clave es que cada texto se convierte en vector **una sola vez**, en la ingesta, y después comparar vectores es aritmética barata.\n\nTres consecuencias prácticas para la ingesta:\n\n1. **El modelo queda casado con el índice.** Vectores de modelos distintos no se pueden comparar entre sí, aunque tengan la misma cantidad de dimensiones. Si cambiás de modelo, volvés a embeber todo.\n2. **El largo importa.** Un embedding resume un texto entero en un punto. Si el fragmento habla de tres temas, el punto queda en el medio de los tres y no se parece mucho a ninguno. Por eso se corta en fragmentos.\n3. **El idioma importa.** Hay modelos entrenados casi solo en inglés y modelos multilingües. La documentación de Sentence Transformers marca, por ejemplo, que `paraphrase-multilingual-MiniLM-L12-v2` fue entrenado con datos paralelos de más de 50 idiomas. Para documentos en castellano, probá siempre un modelo multilingüe."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Similitud semántica",
+      "md": "Una vez que los textos son vectores, \"parecido en significado\" pasa a ser \"cerca en el espacio\". La medida más usada es la **similitud coseno**: el coseno del ángulo entre dos vectores.\n\n$$\\cos(\\mathbf{a},\\mathbf{b}) = \\frac{\\mathbf{a}\\cdot\\mathbf{b}}{\\lVert\\mathbf{a}\\rVert\\,\\lVert\\mathbf{b}\\rVert} = \\frac{\\sum_i a_i b_i}{\\sqrt{\\sum_i a_i^2}\\,\\sqrt{\\sum_i b_i^2}}$$\n\nEn palabras: multiplicás coordenada a coordenada, sumás, y dividís por el largo de cada vector. Vale 1 si apuntan exactamente para el mismo lado, 0 si son perpendiculares (no tienen nada que ver) y −1 si apuntan para lados opuestos. Como mide solo la dirección, no le importa si un texto es más largo y su vector \"más grande\". Si antes **normalizás** los vectores (los dividís por su largo para que midan 1), el coseno es directamente el producto punto, que es más rápido de calcular. Muchos modelos ya devuelven vectores normalizados; igual conviene verificarlo.\n\nLo más importante de este tema es entender **qué mide** la similitud semántica y qué no:\n\n- Mide **de qué habla** un texto, no si es verdadero ni si responde la pregunta. \"Los clientes pueden devolver un producto en 30 días\" y \"Los clientes no pueden devolver productos\" están muy cerca: hablan de lo mismo y dicen lo contrario.\n- Una pregunta y su respuesta no tienen la misma forma. \"¿Quién paga el flete?\" es corta e interrogativa; \"El flete de retiro lo paga la empresa\" es afirmativa. Los buenos modelos para búsqueda se entrenan justamente con pares pregunta-pasaje, y algunos piden marcar distinto la consulta y el documento (la guía de Sentence Transformers usa `encode_query` y `encode_document`).\n- Los valores absolutos dependen del modelo. Un 0,45 puede ser una coincidencia muy buena en un modelo y ruido en otro. Los umbrales se calibran mirando resultados, nunca se copian.\n\nEn el código de juguete de más abajo el \"embedding\" son trigramas de caracteres (pedazos de tres letras): captura parecido de palabras (\"devolver\" y \"devoluciones\" comparten \"dev\", \"evo\"), pero no sinónimos. Un modelo real sí captura que \"reintegro\" y \"devolución de dinero\" son lo mismo. Por eso el juguete sirve para ver la mecánica, no la calidad."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: coseno, cantidad de chunks y costo de embeber",
+      "md": "Tres cuentas que tenés que poder hacer sin computadora antes de diseñar una ingesta. Para la cantidad de fragmentos con tamaño $t$, solapamiento $s$ y un documento de $N$ palabras, el paso entre inicios es $p = t - s$ y la cantidad es $1 + \\lceil (N - t)/p \\rceil$ (si $N > t$). En palabras: cuanto más solapás, más corto es el paso y más fragmentos guardás.",
+      "pasos": [
+        "Coseno. Tomá tres vectores de juguete con tres dimensiones (devolución, dinero, plazo): la pregunta q = (2, 1, 0), el fragmento A = (1, 3, 0) y el fragmento B = (1, 0, 1).",
+        "Producto punto q·A = 2·1 + 1·3 + 0·0 = 5. Largos: ‖q‖ = √(4+1) = √5 ≈ 2,236 y ‖A‖ = √(1+9) = √10 ≈ 3,162. Coseno = 5 / (2,236 · 3,162) = 5 / 7,071 ≈ 0,707.",
+        "q·B = 2·1 + 0 + 0 = 2. ‖B‖ = √2 ≈ 1,414. Coseno = 2 / (2,236 · 1,414) = 2 / 3,162 ≈ 0,632. A gana: habla de devolución y de dinero, igual que la pregunta.",
+        "Cantidad de fragmentos. Un manual de depósito de N = 12.000 palabras, cortado en t = 300 palabras con s = 50 de solapamiento: p = 250, y la cantidad es 1 + ⌈11.700 / 250⌉ = 1 + ⌈46,8⌉ = 48 fragmentos.",
+        "Sin solapamiento (s = 0, p = 300): 1 + ⌈11.700 / 300⌉ = 1 + 39 = 40 fragmentos. El solapamiento de 50 palabras te cuesta 8 fragmentos más, un 20 % más de vectores, de texto guardado y de llamadas al modelo de embeddings.",
+        "Costo. La guía de OpenAI estima unas 62.500 páginas por dólar para `text-embedding-3-small` y unas 9.615 para `text-embedding-3-large`. Un archivo de 500 páginas cuesta 500 / 62.500 = US$ 0,008 con el chico y 500 / 9.615 ≈ US$ 0,052 con el grande. Con un 20 % de solapamiento, multiplicá por 1,2.",
+        "Conclusión: embeber es barato; lo caro es equivocarse y tener que re-procesar todo, o mandarle al modelo de lenguaje fragmentos enormes en cada pregunta. Por eso las pruebas de tamaño (más abajo) importan más que el precio de la ingesta."
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Limpieza y normalización",
+      "md": "Los documentos reales llegan sucios, y la suciedad se paga dos veces: el ruido entra en los vectores (y los acerca a cualquier cosa) y después ocupa lugar en el prompt. Lo que más aparece en la práctica:\n\n- **Encabezados y pies repetidos.** \"DISTRIBUIDORA DEL LITORAL S.A. - Uso interno / Página 3 de 40\" en cada página. Si no lo sacás, todos los fragmentos comparten esas palabras y se parecen entre sí más de lo que deberían.\n- **Cortes de línea y de palabra del PDF.** \"devolu-\\nciones\" partido al final de un renglón, o párrafos cortados en cada línea. Hay que unir guiones de fin de línea y reconstruir párrafos.\n- **Codificación rota.** Textos que pasaron por un sistema viejo y quedaron con \"devoluciÃ³n\" en lugar de \"devolución\". Se detecta buscando patrones como \"Ã\" y se corrige en el origen.\n- **Caracteres raros.** Espacios no separables, comillas tipográficas, ligaduras \"ﬁ\" de los PDF. La normalización Unicode **NFKC** convierte muchas de estas variantes a su forma estándar.\n- **Espacios y saltos repetidos**, tablas convertidas en sopa de números, índices y tablas de contenido que no responden nada.\n- **Duplicados.** La misma política en tres carpetas, o la versión 2023 y la 2026 juntas. Si las dos entran, el buscador devuelve las dos y una contradice a la otra.\n- **Datos personales.** DNI, CUIT de personas, teléfonos o domicilios en reclamos y contratos. Antes de indexar, decidí si hacen falta; si no, enmascaralos. Lo que se indexa termina, tarde o temprano, en un prompt.\n\nUna distinción que evita errores: **limpiar** no es lo mismo que **normalizar para comparar**. Limpiar (sacar encabezados, arreglar codificación) se aplica al texto que vas a guardar y mostrar. Normalizar para comparar (pasar a minúscula, sacar tildes) solo tiene sentido para métodos léxicos como el juguete de esta lección o un índice de palabras clave. Los modelos de embeddings modernos se entrenaron con texto con mayúsculas y tildes: no se lo saques. Y siempre guardá el texto original para citarlo en la respuesta.\n\nEl script que sigue arma el pipeline completo en chico: limpia con expresiones regulares y NFKC, corta en fragmentos de 25 palabras con 5 de solapamiento, les pone id, metadata y hash, los embebe con trigramas y guarda todo en `indice.json`. Después, una función aparte lee ese archivo y contesta preguntas."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: pipeline de ingesta y consulta separadas",
+      "lenguaje": "python",
+      "codigo": "import hashlib, json, re, unicodedata\nimport numpy as np\n\n# --- 1) Documentos crudos (como salen de un PDF o de la intranet) ---\nCRUDOS = {\n    \"politica_devoluciones\": \"\"\"DISTRIBUIDORA DEL LITORAL S.A. - Uso interno\nPágina 1 de 2\nPolítica   de devoluciones\n\nLos clientes pueden devolver un producto dentro de los 30 días corridos desde la entrega. El reintegro se hace por el mismo medio de pago.\n\nSi el producto llegó dañado, el cliente tiene 48 horas para avisar con fotos. En ese caso el flete de retiro lo paga la empresa.\nDISTRIBUIDORA DEL LITORAL S.A. - Uso interno\nPágina 2 de 2\nLa mercadería refrigerada no se acepta de vuelta, salvo falla de la cadena de frío.\"\"\",\n    \"manual_deposito\": \"\"\"DISTRIBUIDORA DEL LITORAL S.A. - Uso interno\nPágina 1 de 1\nRecepción: todo pallet se controla contra el remito antes de firmar. Si falta mercadería se anota en el remito y se avisa a compras.\n\nPicking: los pedidos se arman por orden de ruta. Los productos refrigerados se pickean al final para no cortar la cadena de frío.\"\"\",\n    \"facturacion\": \"\"\"DISTRIBUIDORA DEL LITORAL S.A. - Uso interno\nPágina 1 de 1\nToda factura electrónica necesita el CAE que otorga ARCA. Si una factura tiene un error no se corrige: se emite una nota de crédito y una factura nueva.\"\"\",\n}\n\n# --- 2) Limpieza y normalización ---\nRUIDO = re.compile(r\"^(DISTRIBUIDORA DEL LITORAL S\\.A\\. - Uso interno|Página \\d+ de \\d+)$\")\n\ndef limpiar(texto):\n    texto = unicodedata.normalize(\"NFKC\", texto)\n    lineas = [l for l in texto.splitlines() if not RUIDO.match(l.strip())]\n    texto = \"\\n\".join(lineas)\n    texto = re.sub(r\"[ \\t]+\", \" \", texto)          # espacios repetidos\n    texto = re.sub(r\"\\n{3,}\", \"\\n\\n\", texto)       # saltos repetidos\n    return texto.strip()\n\ndef normalizar_para_embedding(texto):\n    sin_tildes = unicodedata.normalize(\"NFKD\", texto.lower())\n    return \"\".join(c for c in sin_tildes if not unicodedata.combining(c))\n\n# --- 3) Chunking por palabras con solapamiento ---\ndef chunkear(texto, tam, solape):\n    palabras = texto.split()\n    paso = tam - solape\n    chunks = []\n    for inicio in range(0, len(palabras), paso):\n        chunks.append((inicio, \" \".join(palabras[inicio:inicio + tam])))\n        if inicio + tam >= len(palabras):\n            break\n    return chunks\n\n# --- 4) Embedding de juguete: trigramas de caracteres hasheados ---\nDIM = 256\ndef embed(texto):\n    t = f\"  {normalizar_para_embedding(texto)}  \"\n    v = np.zeros(DIM)\n    for i in range(len(t) - 2):\n        h = int(hashlib.md5(t[i:i + 3].encode()).hexdigest(), 16)\n        v[h % DIM] += 1.0\n    return v / np.linalg.norm(v)\n\n# --- 5) INGESTA: limpiar, chunkear, ponerle id y metadata, embeber, guardar ---\ndef ingestar(tam=25, solape=5, version=\"2026-12\"):\n    registros = []\n    for doc_id, crudo in CRUDOS.items():\n        limpio = limpiar(crudo)\n        for n, (inicio, texto) in enumerate(chunkear(limpio, tam, solape)):\n            registros.append({\n                \"id\": f\"{doc_id}::{n:03d}\",\n                \"texto\": texto,\n                \"metadata\": {\"fuente\": doc_id, \"palabra_inicial\": inicio,\n                             \"version\": version,\n                             \"hash\": hashlib.sha256(texto.encode()).hexdigest()[:12]},\n                \"vector\": embed(texto).round(5).tolist(),\n            })\n    with open(\"indice.json\", \"w\", encoding=\"utf-8\") as f:\n        json.dump(registros, f, ensure_ascii=False)\n    return registros\n\n# --- 6) CONSULTA: otro proceso, solo lee el índice ---\ndef consultar(pregunta, k=2):\n    with open(\"indice.json\", encoding=\"utf-8\") as f:\n        registros = json.load(f)\n    q = embed(pregunta)\n    puntajes = [(float(np.dot(q, r[\"vector\"])), r) for r in registros]\n    puntajes.sort(key=lambda x: x[0], reverse=True)\n    return puntajes[:k]\n\nif __name__ == \"__main__\":\n    print(\"Antes de limpiar:\", repr(CRUDOS[\"facturacion\"][:60]))\n    print(\"Después:         \", repr(limpiar(CRUDOS[\"facturacion\"])[:60]))\n    regs = ingestar()\n    print(f\"\\nChunks guardados: {len(regs)}\")\n    for r in regs[:3]:\n        print(r[\"id\"], r[\"metadata\"][\"hash\"], \"|\", r[\"texto\"][:55], \"...\")\n    print()\n    for p in [\"¿Cuántos días tengo para devolver un producto?\",\n              \"Me equivoqué en una factura, ¿la puedo corregir?\"]:\n        print(\"Pregunta:\", p)\n        for s, r in consultar(p):\n            print(f\"  {s:.3f}  {r['id']}  {r['texto'][:60]}...\")",
+      "salida": "Antes de limpiar: 'DISTRIBUIDORA DEL LITORAL S.A. - Uso interno\\nPágina 1 de 1\\nT'\nDespués:          'Toda factura electrónica necesita el CAE que otorga ARCA. Si'\n\nChunks guardados: 9\npolitica_devoluciones::000 ceddffc0913d | Política de devoluciones Los clientes pueden devolver u ...\npolitica_devoluciones::001 871ceb340145 | se hace por el mismo medio de pago. Si el producto lleg ...\npolitica_devoluciones::002 a1abb2742960 | con fotos. En ese caso el flete de retiro lo paga la em ...\n\nPregunta: ¿Cuántos días tengo para devolver un producto?\n  0.525  politica_devoluciones::000  Política de devoluciones Los clientes pueden devolver un pro...\n  0.357  manual_deposito::001  se avisa a compras. Picking: los pedidos se arman por orden ...\nPregunta: Me equivoqué en una factura, ¿la puedo corregir?\n  0.405  facturacion::000  Toda factura electrónica necesita el CAE que otorga ARCA. Si...\n  0.368  politica_devoluciones::002  con fotos. En ese caso el flete de retiro lo paga la empresa...",
+      "pie": "Corre con Python 3 y NumPy, sin internet. El embedding de trigramas es un modelo de juguete: mide parecido de letras, no de significado. Fijate en la segunda pregunta: el segundo resultado (flete de retiro) no tiene nada que ver; un modelo real separa mejor, pero el diagnóstico de resultados irrelevantes es tema del módulo 5."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Estrategias de chunking",
+      "md": "**Chunking** es cortar un documento en fragmentos (*chunks*) antes de embeberlo. Es la decisión que más pesa en la calidad de la recuperación, y no tiene una respuesta universal. La tensión es siempre la misma: un fragmento chico es preciso (su vector representa una sola idea) pero puede quedar sin contexto; uno grande tiene contexto pero su vector se diluye y después le mandás al modelo un montón de texto que no hace falta. Anthropic resume la práctica habitual: fragmentos de no más de unos pocos cientos de tokens.\n\nLas estrategias principales, de la más simple a la más sofisticada:\n\n1. **Tamaño fijo.** Cortás cada $t$ caracteres, palabras o tokens. Es predecible y rápido, pero corta oraciones por la mitad. Es lo que hace la función `chunkear` del juguete.\n2. **Recursiva por separadores.** Intenta cortar en el separador más grande posible y baja de nivel solo si el pedazo sigue siendo muy largo. El `RecursiveCharacterTextSplitter` de LangChain usa por defecto la lista `[\"\\n\\n\", \"\\n\", \" \", \"\"]`: primero párrafos, después renglones, después palabras y, como último recurso, caracteres. Así respeta la estructura natural del texto mientras puede. Ojo: su `chunk_size` se mide con `length_function`, que en el ejemplo oficial es `len`, o sea **caracteres**, no tokens.\n3. **Por estructura del documento.** Usa la estructura explícita: títulos de Markdown, etiquetas HTML, secciones de un contrato (\"Cláusula 7\"), funciones en código. LangChain agrupa sus divisores en tres familias: por estructura de texto, por largo (caracteres o tokens) y por estructura de documento (Markdown, HTML, JSON y código).\n4. **Por oraciones.** Agrupás oraciones enteras hasta llegar al tamaño. Evita cortes a mitad de frase.\n5. **Semántica.** Corta donde cambia el tema, medido con embeddings. Es el último tema del módulo y lo vemos aparte.\n\nPara una política de devoluciones con secciones claras, la estrategia por estructura gana casi siempre: cada sección (\"Plazos\", \"Productos dañados\", \"Refrigerados\") es una unidad de sentido. Para un manual escrito de corrido, la recursiva es un buen punto de partida. Para un acta de reunión que salta de tema en tema, la semántica puede valer lo que cuesta."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Solapamiento",
+      "md": "El **solapamiento** (*overlap*) es repetir las últimas palabras de un fragmento al principio del siguiente. Sirve para un problema concreto: la idea que queda partida en el borde. Si la oración \"El reintegro se hace por el mismo medio de pago\" cae justo en el corte, sin solapamiento queda \"El reintegro\" en un fragmento y \"se hace por el mismo medio de pago\" en otro, y ninguno de los dos la contiene entera. La documentación de LangChain lo define así: el solapamiento entre fragmentos ayuda a mitigar la pérdida de información cuando el contexto queda dividido.\n\nEl costo es doble. Primero, guardás más: como vimos en la cuenta a mano, 50 palabras de solapamiento sobre fragmentos de 300 suman un 20 % de fragmentos. Segundo, y más sutil, **devolvés texto repetido**: si los dos fragmentos vecinos salen en el top de una búsqueda, le mandás al modelo dos veces el mismo pedazo. El estudio de Chroma sobre chunking (Smith y Troynikov, julio de 2024) lo midió con una métrica que castiga el texto redundante (IoU por tokens): sacar el solapamiento mejoró esa eficiencia en todas sus configuraciones. Por ejemplo, con el divisor recursivo de 400 tokens, el recall fue 88,1 con 200 de solapamiento y 89,5 sin solapamiento.\n\nUna regla práctica razonable: empezá sin solapamiento o con uno chico (10 a 15 % del tamaño) si cortás por estructura u oraciones, porque los bordes ya caen en lugares naturales. Usá más solapamiento solo con cortes de tamaño fijo, que parten oraciones. Y medí: el juguete de comparación de más abajo muestra que, con fragmentos muy chicos, el solapamiento puede hasta empeorar los resultados, porque multiplica fragmentos casi iguales que compiten entre sí."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Ingesta y consulta: dos procesos separados que comparten el índice",
+      "mermaid": "flowchart LR\n  subgraph ING[\"Ingesta: corre cuando cambian los documentos\"]\n    A[\"Documentos crudos: PDF, Markdown, tickets\"] --> B[\"Limpieza y normalización\"]\n    B --> C[\"Chunking con solapamiento\"]\n    C --> D[\"Id, metadata y hash por fragmento\"]\n    D --> E[\"Modelo de embeddings\"]\n  end\n  E --> F[\"Índice vectorial persistido\"]\n  subgraph CON[\"Consulta: corre en cada pregunta\"]\n    G[\"Pregunta del usuario\"] --> H[\"Mismo modelo de embeddings\"]\n    H --> I{\"¿Hay fragmentos parecidos?\"}\n    I -- sí --> J[\"Top-k con id, fuente y página\"]\n    I -- no --> K[\"Responder que no hay información\"]\n  end\n  F --> I",
+      "pie": "Elaboración propia. Lo único que comparten los dos procesos es el índice y el modelo de embeddings, que tiene que ser exactamente el mismo de los dos lados."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Metadata",
+      "md": "La **metadata** es la etiqueta de cada fragmento: datos sobre el texto que no forman parte del texto. Se guarda al lado del vector y sirve para tres cosas: **filtrar** (buscar solo en documentos de depósito, o solo en la versión vigente), **citar** (mostrar \"Política de devoluciones, pág. 2\") y **mantener** (saber qué borrar cuando cambia un documento).\n\nUn juego mínimo para el trabajo práctico:\n\n- `fuente`: el documento de origen (nombre de archivo o id del sistema).\n- `pagina` o `seccion`: dónde está dentro del documento.\n- `posicion`: el número de fragmento o la palabra o carácter inicial, para reconstruir el orden y traer a los vecinos.\n- `version` y `fecha_documento`: para no mezclar la política 2023 con la 2026.\n- `area` o `tipo`: ventas, depósito, administración; manual, política, contrato.\n- `hash`: una huella del contenido para detectar cambios (lo vemos en el tema siguiente).\n- `fecha_ingesta` y `modelo_embedding`: cuándo y con qué modelo se procesó.\n\nEn Chroma la metadata es un diccionario por registro, y su documentación aclara qué tipos acepta: cadenas, enteros, decimales, booleanos o listas de esos tipos (todos los elementos de una lista del mismo tipo, y sin listas vacías). No metas objetos anidados ni fechas como objetos: guardá las fechas como texto ISO (\"2026-12-01\") o como número (20261201) si vas a filtrar por rango.\n\nUn error común es guardar la metadata en el texto (\"[Fuente: manual de depósito] Todo pallet se controla...\") en lugar de en su campo. Así no se puede filtrar y además ensucia el vector. La excepción es deliberada: el *Contextual Retrieval* de Anthropic agrega al principio de cada fragmento una o dos oraciones de contexto (\"Este fragmento es de la presentación ante la SEC de ACME sobre el segundo trimestre de 2023\") justamente para que el vector sepa de qué documento viene. Es contexto pensado para el embedding, no metadata para filtrar."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Identificadores y trazabilidad",
+      "md": "Cada fragmento necesita un **identificador** único y estable. Chroma lo exige: cada registro lleva un `id` de texto único. Y tiene una trampa que su documentación explica: si agregás con `add` un registro cuyo id ya existe, **se ignora sin error**. Para sobrescribir hay que usar `update` (que ignora ids inexistentes y registra un error) o `upsert` (que actualiza si existe y crea si no).\n\nTres formas de armar ids, de peor a mejor:\n\n1. **Aleatorios** (un UUID por fragmento). Únicos, pero si re-procesás el mismo documento generás ids nuevos y duplicás todo.\n2. **Por posición**: `fuente::número`, como `politica_devoluciones::002`. Estables mientras el documento no cambie, y legibles. Es lo que usa el juguete.\n3. **Por posición más huella del contenido.** Guardás un hash (por ejemplo, los primeros 12 caracteres del SHA-256 del texto) en la metadata. Al re-procesar, si el hash de un fragmento es igual, no hace falta volver a embeberlo; si cambió, lo actualizás.\n\nLa **trazabilidad** es poder seguir el camino completo: de una respuesta del asistente al fragmento que la sostuvo, del fragmento a la página del documento, y del documento a su versión y a la corrida de ingesta que lo procesó. Sirve para tres cosas muy concretas: mostrar citas al usuario (\"según la Política de devoluciones v2, pág. 1\"), depurar (si el asistente dijo una barbaridad, ver qué fragmento la provocó) y cumplir (poder demostrar de dónde salió una respuesta y borrar todo lo de un documento que ya no debe estar). En Chroma, borrar todos los fragmentos de un documento es `collection.delete(where={\"fuente\": \"politica_devoluciones\"})`; la documentación avisa que no se puede deshacer.\n\nLa estrategia de actualización más segura para el trabajo práctico: cuando cambia un documento, borrás todos sus fragmentos por `fuente` y lo volvés a ingerir entero. Es menos eficiente que comparar hashes fragmento por fragmento, pero no deja fragmentos huérfanos cuando el documento nuevo es más corto que el viejo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Separación entre ingesta y consulta",
+      "md": "La ingesta y la consulta tienen requisitos opuestos, y por eso se programan como **procesos separados** que solo comparten el índice.\n\n- La **ingesta** es un proceso por lotes: puede tardar minutos u horas, corre de noche o cuando alguien sube un documento, puede reintentar, y su salida es un índice. Le importa la completitud y la trazabilidad.\n- La **consulta** corre en cada pregunta: tiene que tardar milisegundos, no puede leer PDF ni embeber miles de fragmentos, y solo lee el índice. Le importan la latencia y la estabilidad.\n\nMezclarlas es un error clásico de prototipo: un script que en cada pregunta vuelve a leer los PDF, cortar y embeber todo. Funciona con tres documentos y se cae con trescientos. En el juguete se ve la separación: `ingestar()` escribe `indice.json` y `consultar()` solo lo lee. En la vida real, la ingesta es un script o un trabajo programado y la consulta vive dentro de tu API o tu agente.\n\nLa regla de oro de la separación: **los dos lados usan exactamente el mismo modelo de embeddings**, con la misma versión y la misma forma de preparar el texto. Si la ingesta embebió con un modelo y la consulta usa otro, los vectores no son comparables y los resultados son basura, aunque nadie vea un error. Chroma al menos te frena un caso: si los vectores tienen otra cantidad de dimensiones que los que ya están en la colección, lanza una excepción. Si tienen la misma cantidad, no hay excepción que te salve. Por eso conviene guardar el nombre del modelo en la metadata o en la configuración del índice y verificarlo al arrancar la consulta.\n\nEl código siguiente es la versión real de la ingesta con LangChain, Sentence Transformers y Chroma persistente. Fijate que define un solo lugar con el nombre del modelo."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Ingesta real: LangChain para cortar, Sentence Transformers para embeber, Chroma para guardar",
+      "lenguaje": "python",
+      "codigo": "# ingesta.py  -- pip install langchain-text-splitters sentence-transformers chromadb\nimport hashlib, pathlib, re, unicodedata\nfrom datetime import date\n\nimport chromadb\nfrom langchain_text_splitters import RecursiveCharacterTextSplitter\nfrom sentence_transformers import SentenceTransformer\n\nMODELO = \"paraphrase-multilingual-MiniLM-L12-v2\"     # el mismo que usará la consulta\nmodelo = SentenceTransformer(MODELO)\nsplitter = RecursiveCharacterTextSplitter(chunk_size=800, chunk_overlap=100)  # en caracteres\ncliente = chromadb.PersistentClient(path=\"./indice_chroma\")\ncoleccion = cliente.get_or_create_collection(\n    name=\"documentos\", configuration={\"hnsw\": {\"space\": \"cosine\"}})\n\nRUIDO = re.compile(r\"^(DISTRIBUIDORA DEL LITORAL.*|Página \\d+ de \\d+)$\", re.M)\n\ndef limpiar(texto: str) -> str:\n    texto = unicodedata.normalize(\"NFKC\", texto)\n    texto = RUIDO.sub(\"\", texto)\n    texto = re.sub(r\"-\\n(\\w)\", r\"\\1\", texto)        # une palabras cortadas con guion\n    texto = re.sub(r\"[ \\t]+\", \" \", texto)\n    return re.sub(r\"\\n{3,}\", \"\\n\\n\", texto).strip()\n\ndef ingestar(ruta: pathlib.Path, area: str, version: str) -> int:\n    fuente = ruta.stem\n    coleccion.delete(where={\"fuente\": fuente})          # re-ingesta completa del documento\n    chunks = splitter.split_text(limpiar(ruta.read_text(encoding=\"utf-8\")))\n    vectores = modelo.encode(chunks, normalize_embeddings=True)\n    coleccion.add(\n        ids=[f\"{fuente}::{n:04d}\" for n in range(len(chunks))],\n        documents=chunks,\n        embeddings=vectores.tolist(),\n        metadatas=[{\"fuente\": fuente, \"posicion\": n, \"area\": area, \"version\": version,\n                    \"hash\": hashlib.sha256(c.encode()).hexdigest()[:12],\n                    \"modelo\": MODELO, \"fecha_ingesta\": date.today().isoformat()}\n                   for n, c in enumerate(chunks)])\n    return len(chunks)\n\nif __name__ == \"__main__\":\n    for ruta in pathlib.Path(\"docs\").glob(\"*.md\"):\n        print(ruta.name, ingestar(ruta, area=\"ventas\", version=\"2026-12\"), \"fragmentos\")",
+      "pie": "No se ejecutó acá: hace falta instalar `langchain-text-splitters`, `sentence-transformers` y `chromadb`, y la primera vez descarga el modelo de internet. Clases y parámetros según la documentación oficial de LangChain (`RecursiveCharacterTextSplitter`, `chunk_size`, `chunk_overlap`, `split_text`) y de Chroma (`PersistentClient(path=...)`, `configuration={\"hnsw\": {\"space\": \"cosine\"}}`, `add`, `delete(where=...)`). El modelo multilingüe es una elección razonable para castellano, no la única."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Pruebas con distintos tamaños de fragmento",
+      "md": "El tamaño de fragmento no se elige por intuición: se **prueba**. El método mínimo que vas a usar en el trabajo práctico tiene cuatro pasos.\n\n1. **Armá un juego de preguntas con respuesta conocida.** Entre 20 y 50 preguntas reales (pediselas a quien atiende a los clientes) y, para cada una, una frase corta que tiene que estar en el fragmento recuperado. Por ejemplo: \"¿Quién paga el flete si llegó roto?\" → \"lo paga la empresa\".\n2. **Ingerí el mismo corpus con varias configuraciones.** Por ejemplo, 200, 400 y 800 tokens, con y sin solapamiento. Una colección por configuración.\n3. **Medí.** Para cada configuración: qué porcentaje de preguntas tiene la frase en el primer resultado (**acierto@1**) y en los dos o cinco primeros (**acierto@k**), y cuánto texto le mandarías al modelo (palabras o tokens en el top-k).\n4. **Elegí con las dos cosas a la vista.** No gana el que más acierta: gana el que acierta lo suficiente mandando menos texto.\n\nEl juguete siguiente hace exactamente eso con los tres documentos de la distribuidora y seis preguntas. Los números son de un corpus diminuto y un embedding de trigramas, así que **no** los tomes como recomendación de tamaño: tomalos como forma de trabajar. Aun así muestran el patrón típico. Con fragmentos de 10 palabras, la respuesta queda partida y el acierto@1 cae a 0,33; con 60 palabras acierta todo, pero cada pregunta arrastra unas 100 palabras de contexto. Y con fragmentos de 10 palabras, sumar 3 de solapamiento **empeora** (0,17), porque aparecen fragmentos casi gemelos que se pelean el primer puesto."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: comparar tamaños y solapamientos",
+      "lenguaje": "python",
+      "codigo": "# comparar_chunks.py: guardalo en la misma carpeta que ingesta_juguete.py\nimport numpy as np\nfrom ingesta_juguete import CRUDOS, limpiar, chunkear, embed\n\nPRUEBAS = [  # (pregunta, frase que tiene que estar en el chunk recuperado)\n    (\"¿Cuántos días tengo para devolver un producto?\", \"30 días\"),\n    (\"¿Quién paga el flete si el producto llegó roto?\", \"lo paga la empresa\"),\n    (\"¿Aceptan devoluciones de productos refrigerados?\", \"no se acepta\"),\n    (\"¿Qué hago si falta mercadería al recibir un pallet?\", \"se anota en el remito\"),\n    (\"¿Cómo se corrige una factura con un error?\", \"nota de crédito\"),\n    (\"¿En qué orden se arman los pedidos?\", \"orden de ruta\"),\n]\n\ndef evaluar(tam, solape):\n    chunks = []\n    for doc_id, crudo in CRUDOS.items():\n        for _, t in chunkear(limpiar(crudo), tam, solape):\n            chunks.append((t, embed(t)))\n    acierto1 = acierto2 = palabras = 0\n    for pregunta, clave in PRUEBAS:\n        q = embed(pregunta)\n        orden = sorted(chunks, key=lambda c: -float(np.dot(q, c[1])))\n        acierto1 += clave in orden[0][0]\n        acierto2 += any(clave in c[0] for c in orden[:2])\n        palabras += sum(len(c[0].split()) for c in orden[:2])\n    n = len(PRUEBAS)\n    return len(chunks), acierto1 / n, acierto2 / n, palabras / n\n\nprint(\"tam  solape  chunks  acierto@1  acierto@2  palabras_en_top2\")\nfor tam, solape in [(10, 0), (10, 3), (25, 0), (25, 5), (60, 0)]:\n    n, a1, a2, pal = evaluar(tam, solape)\n    print(f\"{tam:>3}  {solape:>6}  {n:>6}  {a1:>9.2f}  {a2:>9.2f}  {pal:>16.1f}\")",
+      "salida": "tam  solape  chunks  acierto@1  acierto@2  palabras_en_top2\n 10       0      15       0.33       0.67              19.7\n 10       3      21       0.17       0.50              20.0\n 25       0       7       0.67       0.67              48.5\n 25       5       9       0.67       0.67              47.2\n 60       0       4       1.00       1.00             101.7",
+      "pie": "Corre con Python 3 y NumPy, en la misma carpeta que `ingesta_juguete.py`. Salida real. Con un modelo de embeddings de verdad y un corpus grande los números cambian; el procedimiento es el mismo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Comparación de estrategias de chunking",
+      "md": "Comparar estrategias (no solo tamaños) usa el mismo método, con una métrica más. El estudio de Chroma *Evaluating Chunking Strategies for Retrieval* (Brandon Smith y Anton Troynikov, 3 de julio de 2024) es el caso real más citado y conviene leerlo entero. Lo que hicieron:\n\n- Cinco corpus (discurso del Estado de la Unión 2024, Wikitext, chats, finanzas y PubMed) y 472 preguntas generadas con un modelo de lenguaje.\n- Midieron a nivel de **tokens**, no de documentos: **recall** (qué parte del texto relevante recuperaste), **precisión** (qué parte de lo recuperado era relevante) e **IoU** (intersección sobre unión, que castiga tanto el texto irrelevante como el repetido).\n- Compararon el divisor recursivo y el de tokens de LangChain con varios tamaños, el divisor semántico de Kamradt, y dos propuestas suyas: uno por clustering de embeddings y uno que le pide a GPT-4o dónde cortar. Embeddings: `text-embedding-3-large` de OpenAI, recuperando 5 fragmentos.\n\nSus conclusiones, resumidas: la estrategia cambia el recall hasta en 9 puntos; los fragmentos chicos (200 tokens) dan mucha mejor eficiencia (IoU); sacar el solapamiento mejora la eficiencia; el divisor recursivo de 200 tokens sin solapamiento rinde bien en todas las métricas sin ganar en ninguna; y la configuración de 800 tokens con 400 de solapamiento (que los autores identifican como el valor por defecto de la Assistants API de OpenAI que probaron) quedó con recall algo bajo y la peor eficiencia. Los propios autores marcan límites: el conjunto de datos es chico y el divisor con modelo de lenguaje es lento.\n\nPara tu trabajo práctico la lección es de método: definí la métrica antes de comparar, compará contra una línea de base simple (recursivo, sin solapamiento) y adoptá algo más complejo solo si le gana por un margen que justifique su costo."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Recall e IoU por estrategia de chunking (estudio de Chroma, 2024)",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "Recursivo 800/400",
+            "Recursivo 400/200",
+            "Recursivo 400/0",
+            "Recursivo 200/0",
+            "Tokens 200/0",
+            "Cluster 200/0",
+            "Cluster 400/0",
+            "LLM (GPT-4o)",
+            "Kamradt"
+          ],
+          "datasets": [
+            {
+              "label": "Recall (%)",
+              "data": [
+                85.4,
+                88.1,
+                89.5,
+                88.1,
+                87.0,
+                87.3,
+                91.3,
+                91.9,
+                83.6
+              ]
+            },
+            {
+              "label": "IoU (%)",
+              "data": [
+                1.5,
+                3.3,
+                3.6,
+                6.9,
+                5.1,
+                8.0,
+                4.5,
+                3.9,
+                1.5
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "title": {
+                "display": true,
+                "text": "Porcentaje (promedio)"
+              }
+            },
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Estrategia, tamaño / solapamiento en tokens"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Datos reales del informe técnico de Chroma \"Evaluating Chunking Strategies for Retrieval\" (Smith y Troynikov, 3 de julio de 2024), con text-embedding-3-large y 5 fragmentos recuperados; valores medios de su tabla de resultados. El IoU es bajo en todas porque castiga cualquier token no relevante dentro de los 5 fragmentos."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Procesamiento del dataset del proyecto",
+      "md": "El módulo cierra aplicando todo al conjunto de documentos del trabajo práctico final. Una lista de trabajo que te ahorra sorpresas:\n\n1. **Inventario.** Una planilla con cada documento: nombre, formato, cantidad de páginas, dueño, fecha, versión y si tiene datos personales. Si no sabés de quién es un documento, no lo indexes todavía.\n2. **Muestra antes que lote.** Procesá tres documentos distintos y **leé** los fragmentos que salen. La mitad de los problemas (tablas rotas, encabezados, palabras partidas) se ven a ojo en cinco minutos.\n3. **Conversión a texto.** PDF con texto, PDF escaneado (necesita OCR), Word, HTML. Convertí todo a Markdown o texto plano y guardá esa versión intermedia: si cambiás el chunking no tenés que volver a convertir.\n4. **Limpieza con reglas explícitas** y medibles: cuántas líneas sacaste por patrón, cuántos documentos quedaron vacíos.\n5. **Chunking con la configuración elegida** en las pruebas, y estadísticas: cantidad de fragmentos, largo mínimo, medio y máximo. Un fragmento de 3 palabras o uno de 5.000 indica un problema.\n6. **Ids, metadata, embeddings y persistencia**, con el nombre del modelo guardado.\n7. **Registro de la corrida**: fecha, documentos procesados, fragmentos generados, errores. Es la base de la trazabilidad.\n\n**Caso real: el fragmento que perdió su contexto.** Anthropic publicó el 19 de septiembre de 2024 su técnica *Contextual Retrieval*, que nace de un problema de ingesta. Su ejemplo: ante la pregunta \"¿Cuál fue el crecimiento de ingresos de ACME Corp en el segundo trimestre de 2023?\", el fragmento correcto dice \"Los ingresos de la compañía crecieron un 3 % respecto del trimestre anterior\", sin nombrar a la empresa ni el período. Aislado, es casi imposible de recuperar. La solución fue que un modelo escriba, para cada fragmento, 50 a 100 tokens de contexto tomados del documento completo y anteponerlos antes de embeber. Midieron la tasa de fallas de recuperación en el top-20 (1 menos el recall@20): con embeddings contextuales bajó de 5,7 % a 3,7 % (35 % menos); sumando una búsqueda por palabras clave BM25 sobre los mismos fragmentos, a 2,9 % (49 % menos); y agregando un reordenamiento, a 1,9 % (67 % menos). Con caché de prompts estimaron un costo único de US$ 1,02 por millón de tokens de documento. La lección para tu ingesta: un fragmento tiene que entenderse solo; si no, agregale el contexto que le falta."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Chunking semántico como contenido complementario",
+      "md": "El **chunking semántico** corta donde cambia el tema, en lugar de cortar cada tantas palabras. La versión más conocida, la de Greg Kamradt (la que el estudio de Chroma llama KamradtSemanticChunker), funciona así:\n\n1. Separás el texto en oraciones.\n2. Embebés cada oración (o cada oración con sus vecinas, para suavizar).\n3. Calculás la similitud entre cada oración y la siguiente.\n4. Donde la similitud cae por debajo de un umbral (por ejemplo, los saltos más bruscos según un percentil), ponés un corte.\n\nLa intuición es linda: dentro de un tema, oraciones vecinas se parecen; en el cambio de tema, el parecido se desploma. En la práctica tiene tres problemas. Es más caro (embebés cada oración además de cada fragmento). Produce fragmentos de largo muy variable, a veces gigantes. Y depende de un umbral que hay que calibrar. En el estudio de Chroma, el divisor de Kamradt con su configuración por defecto tuvo el **peor** recall de todos (83,6), mientras que las variantes de los autores (por clustering, 91,3 con 400 tokens, o pidiéndole los cortes a GPT-4o, 91,9) quedaron arriba. Conclusión: \"semántico\" no es mágicamente mejor; depende mucho de cómo se implementa.\n\nPor eso el ITBA lo pone como contenido complementario: vale la pena conocerlo y probarlo, pero la línea de base sigue siendo el corte recursivo o por estructura. El juguete siguiente implementa los cuatro pasos con los embeddings de trigramas. Mirá la salida con ojo crítico: corta bien entre la recepción de pallets y el picking (similitud 0,151), pero **no** corta entre la política de devoluciones y el manual de depósito, porque \"mercadería refrigerada\" y \"todo pallet se controla\" comparten letras (0,368). Y separa \"Política de devoluciones... 30 días\" de \"El reintegro...\", que es el mismo tema. Un embedding de juguete léxico no ve temas; uno real ve bastante más, pero el mismo tipo de error aparece y por eso se mide."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: chunking semántico por caída de similitud",
+      "lenguaje": "python",
+      "codigo": "# semantico.py: chunking semántico de juguete (misma carpeta que ingesta_juguete.py)\nimport re\nimport numpy as np\nfrom ingesta_juguete import CRUDOS, limpiar, embed\n\ntexto = limpiar(CRUDOS[\"politica_devoluciones\"]) + \"\\n\\n\" + limpiar(CRUDOS[\"manual_deposito\"])\noraciones = [o.strip() for o in re.split(r\"(?<=[.])\\s+|\\n\\n\", texto) if o.strip()]\nvecs = [embed(o) for o in oraciones]\nsims = [float(np.dot(vecs[i], vecs[i + 1])) for i in range(len(vecs) - 1)]\numbral = float(np.percentile(sims, 25))   # cortamos en el 25 % de saltos más bruscos\nprint(f\"Umbral (percentil 25): {umbral:.3f}\")\ngrupo = [oraciones[0]]\nfor i, s in enumerate(sims):\n    print(f\"  sim({i},{i+1}) = {s:.3f}\" + (\"  <- corte\" if s < umbral else \"\"))\nfor i, s in enumerate(sims):\n    if s < umbral:\n        print(\"CHUNK:\", \" \".join(grupo).replace(\"\\n\", \" \")[:75], \"...\")\n        grupo = []\n    grupo.append(oraciones[i + 1])\nprint(\"CHUNK:\", \" \".join(grupo).replace(\"\\n\", \" \")[:75], \"...\")",
+      "salida": "Umbral (percentil 25): 0.290\n  sim(0,1) = 0.361\n  sim(1,2) = 0.250  <- corte\n  sim(2,3) = 0.362\n  sim(3,4) = 0.332\n  sim(4,5) = 0.290\n  sim(5,6) = 0.368\n  sim(6,7) = 0.323\n  sim(7,8) = 0.151  <- corte\n  sim(8,9) = 0.499\nCHUNK: Política de devoluciones Los clientes pueden devolver un producto dentro de ...\nCHUNK: El reintegro se hace por el mismo medio de pago. Si el producto llegó dañad ...\nCHUNK: Picking: los pedidos se arman por orden de ruta. Los productos refrigerados ...",
+      "pie": "Corre con Python 3 y NumPy, en la misma carpeta que `ingesta_juguete.py`. Salida real. El umbral por percentil es una de las formas que usa el método de Kamradt; con un modelo de embeddings real reemplazás `embed` y el resto queda igual."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes, costos y límites",
+      "md": "- **Embeber sin mirar.** El error más caro es no leer los fragmentos. Imprimí 20 al azar después de cada cambio en la ingesta.\n- **Confundir caracteres con tokens.** `chunk_size=800` en el divisor recursivo con `len` son 800 caracteres, no 800 tokens. En castellano, 800 caracteres son unas 130 a 150 palabras (estimación gruesa, ilustrativa).\n- **Pasar el límite del modelo.** Si un fragmento supera el máximo de tokens del modelo de embeddings, según el modelo se corta o falla. Los de OpenAI aceptan 8192 tokens; muchos modelos locales, bastante menos. Revisá la ficha del modelo que elijas.\n- **Ids que cambian en cada corrida**, que duplican el índice, o ids repetidos que Chroma ignora en silencio con `add`.\n- **Mezclar versiones** de un documento sin metadata de versión.\n- **Cambiar de modelo y no re-embeber.** Todo vector del índice tiene que venir del mismo modelo que la consulta.\n- **Embeber tablas numéricas** esperando que el buscador compare cantidades.\n- **Indexar datos personales** que nadie necesita en una respuesta.\n\nSobre costos: como vimos, embeber es barato (centavos de dólar por cientos de páginas con modelos de API, y cero costo por llamada con un modelo local que corre en tu máquina). Lo que cuesta es el tiempo de re-procesar y, sobre todo, el texto que mandás al modelo de lenguaje en cada pregunta: fragmentos más chicos y sin redundancia bajan ese costo todos los días."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Laboratorio: construcción del pipeline inicial de ingesta documental",
+      "md": "Vas a construir la ingesta para el asistente de la distribuidora (o, si ya tenés el dataset del trabajo práctico, para tus documentos), con ingesta y consulta separadas y una comparación de dos configuraciones de chunking.",
+      "pasos": [
+        "Juntá entre 5 y 10 documentos en `docs/` (Markdown o texto). Si usás los de la distribuidora, escribí al menos 3 secciones por documento: plazos, excepciones y procedimiento.",
+        "Escribí `limpieza.py` con una función `limpiar(texto)` que normalice con NFKC, saque encabezados y pies repetidos con una expresión regular, una palabras cortadas con guion y colapse espacios. Probala con un texto sucio inventado y verificá el resultado con `assert`.",
+        "Escribí `ingesta.py` que corte con `RecursiveCharacterTextSplitter` (empezá con 800 caracteres y 0 de solapamiento), arme ids `fuente::0000`, metadata con fuente, posición, versión, hash y nombre del modelo, embeba con un modelo multilingüe de Sentence Transformers y guarde en una colección persistente de Chroma.",
+        "Hacé que la ingesta sea **idempotente**: si la corrés dos veces seguidas, la cantidad de registros de la colección (`coleccion.count()`) tiene que ser la misma.",
+        "Escribí `consulta.py` como programa aparte: carga el mismo modelo, abre la colección, verifica que el modelo guardado en la metadata coincida y devuelve los 3 fragmentos más parecidos con su fuente y posición.",
+        "Armá 10 preguntas con su frase esperada y medí acierto@1 y acierto@3 para dos configuraciones: 800/0 y 400/0 caracteres. Anotá también cuántos caracteres devolvés en el top-3.",
+        "Escribí un párrafo con la configuración elegida y por qué."
+      ],
+      "listo": "Está bien si: `consulta.py` no importa nada de `ingesta.py` ni lee los documentos originales; correr la ingesta dos veces no cambia `count()`; cada resultado muestra fuente y posición y podés abrir el documento y encontrar el texto; ningún fragmento conserva encabezados o pies de página; tenés una tabla con acierto@1, acierto@3 y caracteres para las dos configuraciones; y si cambiás el nombre del modelo en la consulta, el programa se niega a buscar en lugar de devolver resultados.",
+      "solucion": "Solución de referencia. La idempotencia sale de borrar antes de agregar: `coleccion.delete(where={\"fuente\": fuente})` y después `coleccion.add(...)` con ids `fuente::0000` (como en el código de ingesta real de esta lección). Otra opción válida es `upsert` con ids estables, aunque así no se borran los fragmentos sobrantes si el documento se achicó. La verificación del modelo en `consulta.py`: `meta = coleccion.get(limit=1)[\"metadatas\"][0]` y `if meta[\"modelo\"] != MODELO: raise SystemExit(\"Índice creado con otro modelo: re-ingestá\")`. La medición es el mismo bucle de `comparar_chunks.py`, cambiando `embed` por `modelo.encode(..., normalize_embeddings=True)` y la lista de fragmentos por lo que devuelve `coleccion.query`. Lo esperable con documentos por secciones: 400 caracteres suele igualar o superar a 800 en acierto@3 devolviendo la mitad del texto; si 400 parte tus respuestas, probá cortar por título de sección antes de subir el tamaño."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "La recuperación semántica se gana en la ingesta. Un buen pipeline **limpia** el ruido, **corta** en fragmentos que se entienden solos (ni tan chicos que pierdan la respuesta ni tan grandes que la diluyan), le pone a cada uno un **id estable y metadata** para filtrar, citar y mantener, y lo embebe con **el mismo modelo** que va a usar la consulta, en un proceso separado. El tamaño y la estrategia de corte no se adivinan: se **miden** con preguntas reales, mirando a la vez cuánto acertás y cuánto texto mandás."
+    }
+  ],
+  "resumen": [
+    "La recuperación semántica tiene dos procesos: la **ingesta**, que limpia, corta, etiqueta y embebe los documentos una vez, y la **consulta**, que embebe la pregunta y busca lo más parecido.",
+    "Un **embedding** convierte un texto en un vector de dimensión fija; la **similitud coseno** compara direcciones y mide de qué habla un texto, no si es verdadero.",
+    "Lo estructurado (stock, precios) se responde con consultas o herramientas; lo no estructurado, con recuperación semántica.",
+    "El **chunking** es la decisión que más pesa: fragmentos que se entiendan solos, de unos cientos de tokens, con poco o ningún **solapamiento** si cortás por estructura.",
+    "Cada fragmento lleva **id estable**, **metadata** y hash para filtrar, citar, actualizar y rastrear; los dos procesos usan exactamente el mismo modelo.",
+    "Tamaños y estrategias se **miden** con preguntas reales (acierto@k y texto enviado); el chunking semántico es una opción a probar, no una mejora garantizada."
+  ],
+  "glosario": [
+    {
+      "es": "Embedding",
+      "en": "embedding",
+      "def": "Vector de números de dimensión fija que representa el significado de un texto; textos parecidos quedan cerca."
+    },
+    {
+      "es": "Similitud semántica",
+      "en": "semantic similarity",
+      "def": "Grado en que dos textos hablan de lo mismo, medido como cercanía entre sus embeddings."
+    },
+    {
+      "es": "Ingesta documental",
+      "en": "document ingestion",
+      "def": "Proceso por lotes que convierte documentos crudos en fragmentos limpios, etiquetados y embebidos dentro de un índice."
+    },
+    {
+      "es": "Chunking",
+      "en": "chunking",
+      "def": "Cortar un documento en fragmentos antes de embeberlo."
+    },
+    {
+      "es": "Solapamiento entre fragmentos",
+      "en": "chunk overlap",
+      "def": "Texto repetido entre el final de un fragmento y el principio del siguiente para no partir ideas en el borde."
+    },
+    {
+      "es": "Chunking semántico",
+      "en": "semantic chunking",
+      "def": "Estrategia que corta donde cae la similitud entre oraciones vecinas, es decir, donde cambia el tema."
+    },
+    {
+      "es": "Normalización Unicode NFKC",
+      "en": "NFKC normalization",
+      "def": "Conversión de variantes de caracteres (ligaduras, espacios especiales, formas de compatibilidad) a una forma estándar."
+    },
+    {
+      "es": "Trazabilidad",
+      "en": "traceability",
+      "def": "Poder seguir una respuesta hasta el fragmento, el documento, la versión y la corrida de ingesta de donde salió."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Un vendedor pregunta al asistente \"¿cuántas unidades quedan del artículo 4410?\". ¿Cuál es el mejor diseño?",
+      "opciones": [
+        "Embeber la tabla de stock y buscar el fragmento más parecido",
+        "Darle al agente una herramienta que consulte la base de stock",
+        "Agregar más solapamiento a los fragmentos del catálogo",
+        "Usar un modelo de embeddings de más dimensiones"
+      ],
+      "correcta": 1,
+      "explicacion": "Es información **estructurada** y numérica: se responde con una consulta. Los embeddings no comparan cantidades."
+    },
+    {
+      "pregunta": "Vectores q = (2, 1, 0) y A = (1, 3, 0). ¿Cuánto vale la similitud coseno?",
+      "opciones": [
+        "0,5",
+        "0,632",
+        "0,707",
+        "5"
+      ],
+      "correcta": 2,
+      "explicacion": "q·A = 5; ‖q‖ = √5 y ‖A‖ = √10; 5 / √50 ≈ **0,707**. El 5 es el producto punto sin dividir."
+    },
+    {
+      "pregunta": "Un manual de 12.000 palabras se corta en fragmentos de 300 palabras con 50 de solapamiento. ¿Cuántos fragmentos salen?",
+      "opciones": [
+        "40",
+        "44",
+        "48",
+        "60"
+      ],
+      "correcta": 2,
+      "explicacion": "Paso 250; 1 + ⌈(12.000 − 300) / 250⌉ = 1 + 47 = **48**. Sin solapamiento serían 40."
+    },
+    {
+      "pregunta": "Re-procesás un documento con `collection.add` usando los mismos ids, después de corregir un error en el texto. ¿Qué pasa en Chroma?",
+      "opciones": [
+        "Los registros se actualizan",
+        "Se lanza una excepción por id duplicado",
+        "Los registros con id existente se ignoran sin error y queda el texto viejo",
+        "Se duplican los registros"
+      ],
+      "correcta": 2,
+      "explicacion": "Según la documentación de Chroma, un `add` con id existente **se ignora sin error**. Para cambiar hay que usar `update`, `upsert` o borrar y volver a agregar."
+    },
+    {
+      "pregunta": "En el estudio de Chroma de 2024, ¿qué pasó al sacar el solapamiento en el divisor recursivo de 400 tokens?",
+      "opciones": [
+        "El recall bajó mucho",
+        "El recall subió de 88,1 a 89,5 y mejoró la eficiencia",
+        "No cambió nada",
+        "Empeoró la eficiencia por más texto repetido"
+      ],
+      "correcta": 1,
+      "explicacion": "Con 200 de solapamiento el recall fue 88,1 y sin solapamiento **89,5**; además el IoU subió, porque el solapamiento agrega tokens redundantes."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "ITBA: Certificación Profesional en Desarrollador de Agentes de IA (temario)",
+      "url": "https://innovacion.itba.edu.ar/programas/negocios-digitales/desarrollador-de-agentes-de-ia"
+    },
+    {
+      "nombre": "Chroma: Evaluating Chunking Strategies for Retrieval (3 de julio de 2024)",
+      "url": "https://www.trychroma.com/research/evaluating-chunking"
+    },
+    {
+      "nombre": "Anthropic: Introducing Contextual Retrieval (19 de septiembre de 2024)",
+      "url": "https://www.anthropic.com/news/contextual-retrieval"
+    },
+    {
+      "nombre": "LangChain: Recursive text splitter",
+      "url": "https://docs.langchain.com/oss/python/integrations/splitters/recursive_text_splitter"
+    },
+    {
+      "nombre": "Chroma: Adding data to a collection",
+      "url": "https://docs.trychroma.com/docs/collections/add-data"
+    },
+    {
+      "nombre": "Chroma: Updating and deleting data",
+      "url": "https://docs.trychroma.com/docs/collections/update-data"
+    },
+    {
+      "nombre": "OpenAI: Vector embeddings (guía oficial)",
+      "url": "https://developers.openai.com/api/docs/guides/embeddings"
+    },
+    {
+      "nombre": "Reimers y Gurevych: Sentence-BERT (arXiv, 2019)",
+      "url": "https://arxiv.org/abs/1908.10084"
+    }
+  ],
+  "verificado": "2026-12-16",
+  "videos": [
+    {
+      "titulo": "AI RAG explicado fácil: Chunks, Embeddings y Bases de Datos Vectoriales",
+      "url": "https://www.youtube.com/watch?v=Uozfvms-yzs",
+      "idioma": "es",
+      "tema": "Chunks, embeddings y bases vectoriales en un RAG",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "Embeddings de palabras y textos",
+      "url": "https://www.youtube.com/watch?v=Vy7WwP5ULPg",
+      "idioma": "es",
+      "tema": "Qué es un embedding de texto",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "RAG Chunking Explained: Strategies, Chunk Size, Overlap, and Retrieval",
+      "url": "https://www.youtube.com/watch?v=d_CDfVIbODc",
+      "idioma": "en",
+      "tema": "Estrategias de chunking, tamaño y solapamiento",
+      "verificado": "2026-12-16"
+    }
+  ]
+}

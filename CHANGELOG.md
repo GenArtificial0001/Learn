@@ -10,6 +10,21 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.23.0] - 2026-12-16
+
+### Agregado
+- **16 lecciones nuevas de módulo de programas**, cada una con los temas oficiales del módulo en orden, explicación propia, código que corre con su salida, diagramas, gráfico, ejemplo resuelto, ejercicio con solución, glosario, cuestionario, fuentes y videos:
+  - Coderhouse AI Agents: C-0205 (Casos prácticos corporativos y roadmap de adopción) y C-0206 (Proyecto final: blueprint de célula híbrida).
+  - ITBA Desarrollador de Agentes de IA: C-0604 (Embeddings e ingesta documental), C-0605 (Vector stores y recuperación), C-0606 (Arquitectura RAG), C-0608 (Evaluación y mejora de RAG), C-0609 (Herramientas y workflows agénticos), C-0611 (Seguridad, observabilidad y despliegue) y C-0612 (Integración y cierre del TP final).
+  - Platzi Desarrollo de Aplicaciones con IA: C-0808 (Cursor), C-0809 (Claude Code), C-0811 (ChatBot con WhatsApp API), C-0812 (RPA e hiperautomatización), C-0814 (Obsidian) y C-0815 (Claude Cowork).
+  - Platzi AI Software Engineer: C-0902 (Estadística y probabilidad), con sus 26 clases sacadas del temario oficial.
+- 74 conceptos nuevos en el diccionario (1.158 en total) y 87 videos candidatos más.
+- Los bloques de código ahora reconocen JavaScript, TypeScript y Swift, y un ejercicio puede traer su solución plegada ("Ver la solución").
+
+### Cambiado
+- La elección de videos por vistas y "me gusta" guarda lo que llega a hacer y sigue en la próxima corrida (la primera se cortaba al llegar a una hora).
+- Quedan 183 módulos de programas por escribir en `tools/pendientes_programas.txt`.
+
 ## [1.22.1] - 2026-12-16
 
 ### Agregado

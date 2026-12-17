@@ -28,12 +28,12 @@
   }
   function esJSON(c) { try { JSON.parse(c); return true; } catch (e) { return false; } }
 
-  const EXT = { python: "py", bash: "sh", json: "json", yaml: "yml", markdown: "md", diff: "diff", csv: "csv", sql: "sql", texto: "txt" };
-  const NOMBRE = { python: "Python", bash: "Terminal", json: "JSON", yaml: "YAML", markdown: "Markdown", diff: "Cambios", csv: "CSV", sql: "SQL", texto: "Texto" };
+  const EXT = { javascript: "js", typescript: "ts", swift: "swift", python: "py", bash: "sh", json: "json", yaml: "yml", markdown: "md", diff: "diff", csv: "csv", sql: "sql", texto: "txt" };
+  const NOMBRE = { javascript: "JavaScript", typescript: "TypeScript", swift: "Swift", python: "Python", bash: "Terminal", json: "JSON", yaml: "YAML", markdown: "Markdown", diff: "Cambios", csv: "CSV", sql: "SQL", texto: "Texto" };
 
   // nombre de la pestaña: el archivo que nombra el título, o uno genérico según el lenguaje
   function pestana(titulo, leng) {
-    const m = (titulo || "").match(/([\w.-]*[\w-]+\.(py|md|json|ya?ml|sh|csv|txt|diff|js|sql|html|toml))\b/i);
+    const m = (titulo || "").match(/([\w.-]*[\w-]+\.(py|md|json|ya?ml|sh|csv|txt|diff|js|ts|swift|sql|html|toml))\b/i);
     if (m) return m[1];
     if (leng === "bash") return "terminal";
     return "ejemplo." + EXT[leng];
@@ -168,9 +168,30 @@
       (t, s, n, k, o) => s ? span("str", s) : n ? span("num", n) : k ? span("kw", k) : esc(o));
   }
 
+  // JavaScript, TypeScript y Swift: comentarios //, textos, números, palabras clave y llamadas
+  const KW_C = new Set("async await break case catch class const continue default delete do else export extends finally for from function guard if import in instanceof interface let new of return static struct switch throw try type typeof var void while yield func enum protocol extension self Self init private public".split(" "));
+  const CONST_C = new Set(["true", "false", "null", "undefined", "nil", "this"]);
+  function pintarC(linea) {
+    const re = /(\/\/.*$)|("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`)|(\b\d[\d_]*\.?\d*\b)|([A-Za-z_$][\w$]*)|(\s+|.)/g;
+    let out = "", m;
+    while ((m = re.exec(linea))) {
+      if (m[1]) out += span("com", m[1]);
+      else if (m[2]) out += span("str", m[2]);
+      else if (m[3]) out += span("num", m[3]);
+      else if (m[4]) {
+        const w = m[4];
+        if (KW_C.has(w)) out += span("kw", w);
+        else if (CONST_C.has(w)) out += span("const", w);
+        else if (/^\s*\(/.test(linea.slice(re.lastIndex))) out += span("call", w);
+        else out += esc(w);
+      } else out += esc(m[5]);
+    }
+    return out;
+  }
+
   function pintar(codigo, leng) {
     const estado = { n: 0 };
-    const f = { python: pintarPython, bash: pintarBash, json: pintarJSON, yaml: pintarYAML, markdown: pintarMarkdown, diff: pintarDiff, csv: pintarCSV, sql: pintarSQL }[leng];
+    const f = { python: pintarPython, bash: pintarBash, json: pintarJSON, yaml: pintarYAML, markdown: pintarMarkdown, diff: pintarDiff, csv: pintarCSV, sql: pintarSQL, javascript: pintarC, typescript: pintarC, swift: pintarC }[leng];
     return codigo.split("\n").map((l) => {
       let h;
       try { h = f ? f(l, estado) : esc(l); } catch (e) { h = esc(l); }

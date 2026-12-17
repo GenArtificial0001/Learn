@@ -1021,7 +1021,7 @@
         d.innerHTML = `${b.titulo ? `<h3>${esc(b.titulo)}</h3>` : ""}${b.md ? md(b.md) : ""}<ol class="pasos">${(b.pasos || []).map((x) => `<li>${mdInline(x)}</li>`).join("")}</ol>${pie}`;
         break;
       case "ejercicio":
-        d.innerHTML = `<div class="ejercicio"><div class="ej-t" data-voz="${esc("Manos a la obra: " + (b.titulo || "ejercicio"))}">${Ico("llave")} Manos a la obra${b.titulo ? ": " + esc(b.titulo) : ""}</div>${b.md ? md(b.md) : ""}${b.pasos?.length ? `<ol class="pasos">${b.pasos.map((x) => `<li>${mdInline(x)}</li>`).join("")}</ol>` : ""}${b.listo ? `<p class="ej-listo"><b>Listo cuando:</b> ${mdInline(b.listo)}</p>` : ""}</div>`;
+        d.innerHTML = `<div class="ejercicio"><div class="ej-t" data-voz="${esc("Manos a la obra: " + (b.titulo || "ejercicio"))}">${Ico("llave")} Manos a la obra${b.titulo ? ": " + esc(b.titulo) : ""}</div>${b.md ? md(b.md) : ""}${b.pasos?.length ? `<ol class="pasos">${b.pasos.map((x) => `<li>${mdInline(x)}</li>`).join("")}</ol>` : ""}${b.listo ? `<p class="ej-listo"><b>Listo cuando:</b> ${mdInline(b.listo)}</p>` : ""}${b.solucion ? `<details class="ej-sol"><summary>Ver la solución</summary>${md(b.solucion)}</details>` : ""}</div>`;
         break;
       case "prompt": {
         const lineas = String(b.texto || "").split("\n");

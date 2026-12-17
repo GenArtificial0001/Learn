@@ -1,0 +1,464 @@
+{
+  "id": "C-0605",
+  "titulo": "Vector stores y recuperación",
+  "subtitulo": "Construir y evaluar un buscador semántico con Chroma y FAISS: top-k, filtros, umbrales, repetidos y persistencia",
+  "modulo": "ITBA · Certificación Profesional en Desarrollador de Agentes de IA · Módulo 5",
+  "programa": "itba-desarrollador-agentes-ia",
+  "minutos": 32,
+  "nivel": "intermedio",
+  "objetivos": [
+    "Armar un motor de búsqueda semántica con índice, codificador de consultas, búsqueda, filtros y salida con fuente",
+    "Calcular similitud coseno y distancias a mano y configurar la métrica correcta en Chroma y FAISS",
+    "Elegir top-k, filtros por metadata y un umbral calibrado para descartar resultados irrelevantes",
+    "Detectar y eliminar resultados redundantes con hash, similitud entre resultados o MMR",
+    "Comparar ChromaDB y FAISS, persistir el índice y decidir entre embeddings locales y de API",
+    "Evaluar el buscador a mano con acierto@k, precisión@k y MRR"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla el **módulo 5 de la Certificación Profesional en Desarrollador de Agentes de IA del ITBA** (Educación Ejecutiva): *Vector stores y recuperación*. En el módulo 4 preparaste los documentos (limpieza, fragmentos, metadata y embeddings, ver la lección C-0604). Acá construís la otra mitad: el buscador que, dada una pregunta, devuelve los fragmentos correctos. Lo que salga de este módulo es la entrada del módulo 6, Arquitectura RAG.\n\nLos temas oficiales del módulo, en el orden en que los publica el ITBA:\n\n1. Construcción del motor de búsqueda semántica\n2. Almacenamiento vectorial\n3. Similitud coseno\n4. Recuperación por vecinos cercanos\n5. Top-k\n6. Filtrado por metadata\n7. Persistencia del índice\n8. Selección de modelos de embeddings\n9. Diagnóstico de resultados irrelevantes\n10. Detección de resultados redundantes\n11. Comparación entre ChromaDB y FAISS\n12. Embeddings locales\n13. Evaluación manual de consultas\n14. Finalización del pipeline de recuperación\n15. Laboratorio: implementación de un buscador semántico sobre el conjunto documental\n\nEl ITBA publica los temas pero no el detalle de cada clase, así que cada uno se desarrolla con explicación propia y con la documentación oficial de Chroma, FAISS, Sentence Transformers y OpenAI. Seguimos con el ejemplo de la distribuidora mayorista de Santa Fe y su asistente de políticas internas. El código que corre es un **almacén vectorial de juguete** con NumPy (sin internet ni claves); al lado está el código real con Chroma y con FAISS."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Construcción del motor de búsqueda semántica",
+      "md": "Un **motor de búsqueda semántica** responde una sola pregunta: dado un texto, ¿cuáles son los fragmentos guardados que más se le parecen en significado? Tiene cinco piezas, y conviene pensarlas por separado porque cada una falla de forma distinta:\n\n1. **El índice**: los vectores de todos los fragmentos, con su texto y su metadata. Lo armó la ingesta.\n2. **El codificador de consultas**: el mismo modelo de embeddings de la ingesta, aplicado a la pregunta.\n3. **La búsqueda**: compara el vector de la pregunta con los del índice y devuelve los más cercanos.\n4. **Los filtros y el post-procesamiento**: restringen por metadata, descartan lo que no alcanza un umbral y sacan repetidos.\n5. **La salida**: una lista ordenada de fragmentos con id, texto, fuente y puntaje, que después consume el RAG o el agente.\n\nLa diferencia con un buscador por palabras clave (como el de una intranet clásica) es la pieza 2 y 3: no se buscan palabras iguales, se buscan vectores cercanos. Por eso \"¿me reembolsan la plata?\" puede encontrar \"el reintegro del dinero se hace por el mismo medio de pago\" sin una sola palabra en común. La contracara: un buscador semántico siempre devuelve **algo**, aunque no haya nada relevante. Siempre hay un vector \"más cercano\". Gran parte de este módulo es aprender a desconfiar de ese algo."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "El recorrido de una consulta por el motor",
+      "mermaid": "flowchart TD\n  P[\"Pregunta: ¿me reembolsan la plata si devuelvo algo?\"] --> E[\"Embedding con el mismo modelo de la ingesta\"]\n  E --> F[\"Filtro por metadata: versión vigente, área\"]\n  F --> V[\"Vecinos más cercanos: top-k por similitud coseno\"]\n  V --> U{\"¿Supera el umbral de similitud?\"}\n  U -- no --> N[\"Devolver lista vacía: no hay información\"]\n  U -- sí --> R{\"¿Hay resultados casi iguales?\"}\n  R -- sí --> M[\"Deduplicar o reordenar con MMR\"]\n  R -- no --> S[\"Salida: id, texto, fuente y puntaje\"]\n  M --> S",
+      "pie": "Elaboración propia. En Chroma el filtro se pasa en la misma consulta; en FAISS se aplica afuera, trayendo más resultados de los necesarios."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Almacenamiento vectorial",
+      "md": "Un **almacén vectorial** (*vector store*) guarda, por cada fragmento, cuatro cosas: un **id**, el **vector**, el **texto** y la **metadata**. Por dentro, los vectores son una matriz de $N$ filas (fragmentos) por $d$ columnas (dimensiones del modelo), casi siempre en números de 32 bits. Eso permite estimar la memoria sin instalar nada: la documentación de FAISS indica que su índice plano ocupa unos $4 \\cdot d$ bytes por vector. Con 100.000 fragmentos de 1024 dimensiones son unos 410 MB solo en vectores.\n\nAdemás de guardar, el almacén ofrece un **índice** para buscar rápido. Hay dos familias:\n\n- **Exacto (plano o de fuerza bruta).** Compara la consulta con todos los vectores. Siempre encuentra los verdaderos más cercanos. FAISS lo llama `IndexFlatL2` o `IndexFlatIP`, y su documentación lo describe como exhaustivo.\n- **Aproximado.** Organiza los vectores para no mirarlos todos: grafos como **HNSW** o particiones como **IVF**. Es mucho más rápido con millones de vectores, a cambio de que a veces se pierda el vecino verdadero. La documentación de FAISS lo dice así: los métodos particionados pierden la garantía de encontrar el vecino más cercano, porque puede estar en una celda que no se visitó. También avisa que HNSW no permite borrar vectores.\n\nPara el trabajo práctico, con miles o decenas de miles de fragmentos, la búsqueda exacta alcanza y sobra, y te saca una variable de encima: si un resultado está mal, no es culpa del índice aproximado. Chroma usa HNSW por dentro en su versión local; con colecciones chicas la diferencia no se nota."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Similitud coseno",
+      "md": "La lección del módulo 4 presentó la fórmula; acá importa cómo la usan los almacenes, porque cada uno la expresa distinto y es fuente de errores.\n\n$$\\cos(\\mathbf{q},\\mathbf{x}) = \\frac{\\mathbf{q}\\cdot\\mathbf{x}}{\\lVert\\mathbf{q}\\rVert\\,\\lVert\\mathbf{x}\\rVert}$$\n\n**En Chroma** la métrica se elige al crear la colección con `configuration={\"hnsw\": {\"space\": \"cosine\"}}`. Las opciones son `l2`, `cosine` e `ip`, y **el valor por defecto es `l2`** (distancia euclídea al cuadrado). Además Chroma devuelve **distancias**, no similitudes: para coseno, la distancia es $1 - \\cos$. Menor es mejor. Un resultado con distancia 0,29 es más parecido que uno con 0,37.\n\n**En FAISS** hay dos métricas principales: L2 y producto interno. No hay una métrica \"coseno\" como tal: su documentación explica que, si normalizás antes los vectores de la base y de la consulta (con `faiss.normalize_L2`), la búsqueda por producto interno máximo es una búsqueda por coseno. Y avisa: el producto interno no es coseno a menos que los vectores estén normalizados.\n\nUn dato que tranquiliza: con vectores normalizados, las tres métricas ordenan igual. Como $\\lVert\\mathbf{q}-\\mathbf{x}\\rVert^2 = 2 - 2\\cos(\\mathbf{q},\\mathbf{x})$, el más cercano en L2 es el de mayor coseno. Lo que cambia es la escala de los números, y por eso un umbral calibrado en una métrica no sirve en otra. Si tus vectores **no** están normalizados, L2 y producto interno premian o castigan el largo del vector y el orden puede cambiar."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: coseno, distancias y memoria del índice",
+      "md": "Usamos los vectores del almacén de juguete, cuyas dimensiones son conceptos: (devolución, dinero, plazo, y el resto en cero). La pregunta es \"¿Me reembolsan la plata si devuelvo algo?\". Al final verificamos que la salida del código coincida.",
+      "pasos": [
+        "Pregunta: \"reembolsan\" y \"devuelvo\" caen en devolución, \"plata\" en dinero. q = (2, 1, 0). Largo ‖q‖ = √5 ≈ 2,236.",
+        "Fragmento dev-002, \"El reintegro del dinero se hace por el mismo medio de pago\": reintegro → devolución; dinero, medio y pago → dinero. x₁ = (1, 3, 0), ‖x₁‖ = √10 ≈ 3,162.",
+        "Fragmento dev-001, \"...pueden devolver un producto dentro de los 30 días...\": devolver → devolución; días → plazo. x₂ = (1, 0, 1), ‖x₂‖ = √2 ≈ 1,414.",
+        "cos(q, x₁) = (2 + 3 + 0) / (2,236 · 3,162) = 5 / 7,071 ≈ 0,707. cos(q, x₂) = (2 + 0 + 0) / (2,236 · 1,414) = 2 / 3,162 ≈ 0,632. Coincide con la salida: ('dev-002', 0.707) y ('dev-001', 0.632).",
+        "En Chroma con espacio coseno verías distancias 1 − 0,707 = 0,293 y 1 − 0,632 = 0,368. Con L2 sobre vectores normalizados: 2 − 2 · 0,707 = 0,586 y 2 − 2 · 0,632 = 0,736. Números distintos, mismo orden.",
+        "Memoria: 100.000 fragmentos × 1024 dimensiones × 4 bytes = 409.600.000 bytes ≈ 410 MB. Con 1536 dimensiones (text-embedding-3-small) serían unos 614 MB; con la opción `dimensions` de OpenAI para recortar a 512, unos 205 MB.",
+        "Búsqueda exacta: cada consulta hace 100.000 × 1024 ≈ 102 millones de multiplicaciones. Es una cuenta que una computadora común resuelve sin problemas para un sistema interno; recién con millones de vectores y muchas consultas por segundo empieza a justificar un índice aproximado."
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Recuperación por vecinos cercanos y top-k",
+      "md": "**Recuperación por vecinos cercanos.** Buscar los $k$ vectores más cercanos a la consulta se llama búsqueda de los **k vecinos más cercanos** (*k-nearest neighbors*, kNN). La versión exacta es simple: calculás la similitud con todos y ordenás. Por eso en el juguete la búsqueda es una sola línea de NumPy, `self.M @ q`: una multiplicación de matriz por vector que da las $N$ similitudes de una vez. La versión aproximada (ANN) usa los índices HNSW o IVF; se mide por qué porcentaje de los vecinos verdaderos devuelve, y se ajusta con parámetros que cambian velocidad por exactitud. FAISS, por ejemplo, devuelve dos matrices: `D` con las distancias (o similitudes) e `I` con los índices de los vecinos, ordenados.\n\n**Top-k.** El $k$ es cuántos fragmentos devolvés, y es una perilla con costo en los dos sentidos:\n\n- **k muy chico** (1 o 2): si la respuesta está en el tercer resultado, la perdés. En la evaluación del juguete, con $k = 1$ se acierta 5 de 6 consultas (0,83); con $k = 2$, todas.\n- **k muy grande** (20 o más): mandás al modelo de lenguaje mucho texto irrelevante, pagás más tokens y aumentás la chance de que se confunda con un fragmento que habla del tema pero dice otra cosa.\n\nEn Chroma el parámetro es `n_results` y, si no lo pasás, devuelve **10** resultados por consulta. Un punto de partida razonable para RAG es entre 3 y 8, calibrado con tus consultas de prueba. Y una mejora casi gratis: combinar top-k con umbral. \"Hasta 5 resultados, pero solo los que superan cierta similitud\" se adapta solo: para una pregunta bien cubierta devuelve 5, para una sin respuesta devuelve 0."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Acierto@k del almacén de juguete según cuántos resultados devolvés",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "k = 1",
+            "k = 2",
+            "k = 3",
+            "k = 4",
+            "k = 5"
+          ],
+          "datasets": [
+            {
+              "label": "Proporción de consultas con al menos un fragmento relevante en el top-k",
+              "data": [
+                0.83,
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "min": 0,
+              "max": 1,
+              "title": {
+                "display": true,
+                "text": "Acierto@k"
+              }
+            },
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Cantidad de resultados devueltos"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Valores calculados por el código de juguete de esta lección (6 consultas con juicios de relevancia hechos a mano, solo versión vigente); es la línea \"Acierto@k\" de su salida. Es un corpus mínimo: sirve para ver la forma de la curva, no como referencia de calidad."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Filtrado por metadata",
+      "md": "El **filtrado por metadata** restringe la búsqueda a los fragmentos que cumplen una condición sobre sus etiquetas: solo la versión vigente, solo el área de depósito, solo documentos posteriores a cierta fecha. Es la razón por la que en el módulo 4 guardaste esos campos.\n\nEn Chroma el filtro va en el parámetro `where` de `query` o `get`. La documentación muestra los operadores: igualdad directa (`{\"area\": \"deposito\"}`, equivalente a `$eq`), comparaciones (`$gt`, `$gte`, `$lte`), pertenencia (`$in`, `$nin`, este último también trae los registros que no tienen el campo) y combinaciones con `$and` y `$or`. Por ejemplo, páginas entre 5 y 10: `{\"$and\": [{\"page\": {\"$gte\": 5}}, {\"page\": {\"$lte\": 10}}]}`. Aparte existe `where_document`, que filtra por el contenido del texto (por ejemplo, `{\"$contains\": \"CAE\"}`).\n\nFAISS no guarda metadata: solo vectores y números de fila. Ahí filtrás afuera, con un diccionario que va del número de fila a la metadata, y para no quedarte corto pedís más resultados de los que necesitás (por ejemplo, 20 para quedarte con 5 después de filtrar). Es el **post-filtrado**, y tiene un riesgo: si el filtro es muy restrictivo, de los 20 puede no sobrevivir ninguno aunque existan fragmentos válidos más abajo.\n\nTres usos que vas a ver en el trabajo práctico:\n\n- **Versionado**: `{\"version\": \"2026-12\"}` evita que la política vieja compita con la nueva. En el juguete, sin filtro aparecen `dev-002` y su versión anterior `dev-002-v1` empatados; con filtro, solo la vigente.\n- **Alcance**: buscar solo en el área que corresponde a la pregunta.\n- **Permisos**: en un sistema con varios clientes o sucursales, el filtro por `cliente` o `sucursal` lo pone **tu código** a partir de quién está logueado, nunca el modelo de lenguaje. Si el agente decide el filtro, un usuario hábil puede pedirle que mire los documentos de otro."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Persistencia del índice",
+      "md": "Un índice en memoria se pierde al cerrar el programa. **Persistir** es guardarlo en disco para que la consulta lo abra sin volver a embeber nada, que es justamente la separación entre ingesta y consulta.\n\n- **Chroma**: `chromadb.PersistentClient(path=\"./indice_chroma\")` guarda la base en esa carpeta y la vuelve a cargar al iniciar. Si no pasás `path`, usa `.chroma`. Para experimentar existe el cliente en memoria, `chromadb.Client()`, que no guarda nada al terminar. La documentación también advierte que `reset()` vacía la base de forma irreversible.\n- **FAISS**: `faiss.write_index(indice, \"indice.faiss\")` y `faiss.read_index(\"indice.faiss\")`. Ojo: el archivo guarda solo vectores. Los textos, los ids propios y la metadata los guardás vos aparte (un JSON, una base SQLite). La documentación agrega dos advertencias: los índices de GPU hay que pasarlos a CPU antes de guardarlos, y los archivos leídos con `read_index` no se verifican, así que no cargues un índice que no sepas de dónde vino.\n- **El juguete**: guarda la matriz con `np.save` y el resto en JSON, y al recargar verifica que la misma consulta dé el mismo resultado (`Después de recargar: True`). Esa prueba de ida y vuelta conviene tenerla también en el proyecto real.\n\nLo que siempre tiene que viajar con el índice: el nombre exacto del modelo de embeddings, la métrica, la fecha de ingesta y la configuración de chunking. Sin eso, dentro de tres meses nadie sabe con qué se armó, y una consulta con otro modelo devuelve resultados que parecen razonables y no lo son."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: almacén vectorial con top-k, filtros, umbral, MMR, persistencia y evaluación",
+      "lenguaje": "python",
+      "codigo": "import json, re, unicodedata\nimport numpy as np\n\n# Embedding de juguete: cada dimensión es un \"concepto\" y varias raíces caen en la misma.\n# Un modelo real aprende esto solo, con cientos de dimensiones; acá lo escribimos a mano.\nCONCEPTOS = {\n    \"devolucion\": [\"devol\", \"devuel\", \"reintegr\", \"reembols\"],\n    \"dinero\":     [\"dinero\", \"plata\", \"pago\", \"medio\"],\n    \"plazo\":      [\"dia\", \"hora\", \"plazo\", \"tiempo\", \"cuant\"],\n    \"danio\":      [\"danad\", \"dano\", \"roto\", \"rota\", \"falla\"],\n    \"envio\":      [\"flete\", \"envio\", \"retir\", \"transporte\"],\n    \"frio\":       [\"refriger\", \"frio\", \"congel\", \"heladera\"],\n    \"deposito\":   [\"pallet\", \"remito\", \"recepcion\", \"pickean\", \"picking\"],\n    \"factura\":    [\"factur\", \"cae\", \"arca\", \"credito\", \"comprobante\"],\n}\nDIMS = list(CONCEPTOS)\n\ndef norm(t):\n    t = unicodedata.normalize(\"NFKD\", t.lower())\n    return \"\".join(c for c in t if not unicodedata.combining(c))\n\ndef embed(texto):\n    v = np.zeros(len(DIMS))\n    for palabra in re.findall(r\"\\w+\", norm(texto)):\n        for j, d in enumerate(DIMS):\n            if any(palabra.startswith(r) for r in CONCEPTOS[d]):\n                v[j] += 1\n    n = np.linalg.norm(v)\n    return v / n if n else v          # vector nulo: el texto no habla de nada conocido\n\nclass MiniStore:\n    \"\"\"Almacén vectorial mínimo: matriz de vectores normalizados + ids + metadata.\"\"\"\n    def __init__(self):\n        self.ids, self.textos, self.metas, self.M = [], [], [], np.zeros((0, len(DIMS)))\n\n    def add(self, ids, textos, metas):\n        for i, t, m in zip(ids, textos, metas):\n            if i in self.ids:                 # como Chroma: un id repetido se ignora\n                continue\n            self.ids.append(i); self.textos.append(t); self.metas.append(m)\n            self.M = np.vstack([self.M, embed(t)])\n\n    def query(self, texto, k=3, where=None, umbral=0.0):\n        q = embed(texto)\n        sims = self.M @ q                     # similitud coseno (todo está normalizado)\n        cand = [j for j in range(len(self.ids))\n                if not where or all(self.metas[j].get(c) == v for c, v in where.items())]\n        cand.sort(key=lambda j: -sims[j])\n        return [(self.ids[j], round(float(sims[j]), 3)) for j in cand[:k] if sims[j] > umbral]\n\n    def mmr(self, texto, k=3, lam=0.5):\n        \"\"\"Máxima relevancia marginal: relevante para la consulta y distinto de lo ya elegido.\"\"\"\n        q = embed(texto); sims = self.M @ q\n        elegidos, resto = [], list(np.argsort(-sims)[:10])\n        while resto and len(elegidos) < k:\n            def puntaje(j):\n                red = max((float(self.M[j] @ self.M[e]) for e in elegidos), default=0.0)\n                return lam * sims[j] - (1 - lam) * red\n            mejor = max(resto, key=puntaje)\n            elegidos.append(mejor); resto.remove(mejor)\n        return [self.ids[j] for j in elegidos]\n\n    def guardar(self, base):\n        np.save(base + \".npy\", self.M)\n        with open(base + \".json\", \"w\", encoding=\"utf-8\") as f:\n            json.dump({\"ids\": self.ids, \"textos\": self.textos, \"metas\": self.metas}, f, ensure_ascii=False)\n\n    @classmethod\n    def cargar(cls, base):\n        s = cls()\n        with open(base + \".json\", encoding=\"utf-8\") as f:\n            d = json.load(f)\n        s.ids, s.textos, s.metas, s.M = d[\"ids\"], d[\"textos\"], d[\"metas\"], np.load(base + \".npy\")\n        return s\n\nCHUNKS = [\n    (\"dev-001\", \"Los clientes pueden devolver un producto dentro de los 30 días corridos desde la entrega.\", \"ventas\", \"v2\"),\n    (\"dev-002\", \"El reintegro del dinero se hace por el mismo medio de pago.\", \"ventas\", \"v2\"),\n    (\"dev-003\", \"Si el producto llegó dañado, el cliente tiene 48 horas para avisar con fotos.\", \"ventas\", \"v2\"),\n    (\"dev-004\", \"El flete de retiro de un producto dañado lo paga la empresa.\", \"ventas\", \"v2\"),\n    (\"dev-005\", \"La mercadería refrigerada no se acepta de vuelta, salvo falla de la cadena de frío.\", \"ventas\", \"v2\"),\n    (\"dep-001\", \"Todo pallet se controla contra el remito antes de firmar la recepción.\", \"deposito\", \"v2\"),\n    (\"dep-002\", \"Los productos refrigerados se pickean al final para no cortar la cadena de frío.\", \"deposito\", \"v2\"),\n    (\"fac-001\", \"Toda factura electrónica necesita el CAE que otorga ARCA.\", \"administracion\", \"v2\"),\n    (\"fac-002\", \"Una factura con error no se corrige: se emite una nota de crédito y una factura nueva.\", \"administracion\", \"v2\"),\n    (\"dev-002-v1\", \"El reintegro del dinero se realiza por el mismo medio de pago.\", \"ventas\", \"v1\"),\n]\nstore = MiniStore()\nstore.add([c[0] for c in CHUNKS], [c[1] for c in CHUNKS],\n          [{\"area\": c[2], \"version\": c[3]} for c in CHUNKS])\nstore.add([\"dev-001\"], [\"texto repetido\"], [{}])           # se ignora\nprint(\"Vectores guardados:\", store.M.shape)\n\np = \"¿Me reembolsan la plata si devuelvo algo?\"\nprint(\"\\nTop-3:\", store.query(p, k=3))\nprint(\"Top-3 solo versión vigente:\", store.query(p, k=3, where={\"version\": \"v2\"}))\nprint(\"MMR k=3:\", store.mmr(p, k=3))\nprint(\"Irrelevante:\", store.query(\"receta de empanadas salteñas\", k=3))\nprint(\"Refrigerados, solo depósito:\", store.query(\"¿qué pasa con los productos refrigerados?\", k=2, where={\"area\": \"deposito\"}))\n\nstore.guardar(\"indice_juguete\")\notra = MiniStore.cargar(\"indice_juguete\")                  # otro proceso, otro día\nprint(\"\\nDespués de recargar:\", otra.query(p, k=3) == store.query(p, k=3))\n\n# Evaluación manual: qué chunks son relevantes para cada consulta (lo decide una persona)\nJUICIOS = {\n    \"¿Me reembolsan la plata si devuelvo algo?\": {\"dev-001\", \"dev-002\"},\n    \"¿Cuánto tiempo tengo para avisar que llegó roto?\": {\"dev-003\"},\n    \"¿Quién paga el transporte para retirar algo dañado?\": {\"dev-004\"},\n    \"¿Cómo arreglo un comprobante mal hecho?\": {\"fac-002\"},\n    \"¿Puedo devolver productos congelados?\": {\"dev-005\"},\n    \"¿Qué controlo cuando llega un pallet?\": {\"dep-001\"},\n}\nprint(\"\\nconsulta                                         top-3                              P@3   RR\")\nrr_total, hits = 0.0, {k: 0 for k in range(1, 6)}\nfor q, rel in JUICIOS.items():\n    res = [i for i, _ in store.query(q, k=5, where={\"version\": \"v2\"})]\n    p3 = sum(i in rel for i in res[:3]) / 3\n    rr = next((1 / (n + 1) for n, i in enumerate(res) if i in rel), 0.0)\n    rr_total += rr\n    for k in hits:\n        hits[k] += any(i in rel for i in res[:k])\n    print(f\"{q[:48]:<48} {str(res[:3]):<34} {p3:.2f}  {rr:.2f}\")\nprint(\"MRR:\", round(rr_total / len(JUICIOS), 3))\nprint(\"Acierto@k:\", {k: round(v / len(JUICIOS), 2) for k, v in hits.items()})",
+      "salida": "Vectores guardados: (10, 8)\n\nTop-3: [('dev-002', 0.707), ('dev-002-v1', 0.707), ('dev-001', 0.632)]\nTop-3 solo versión vigente: [('dev-002', 0.707), ('dev-001', 0.632)]\nMMR k=3: ['dev-002', 'dev-001', 'dev-005']\nIrrelevante: []\nRefrigerados, solo depósito: [('dep-002', 0.894)]\n\nDespués de recargar: True\n\nconsulta                                         top-3                              P@3   RR\n¿Me reembolsan la plata si devuelvo algo?        ['dev-002', 'dev-001']             0.67  1.00\n¿Cuánto tiempo tengo para avisar que llegó roto? ['dev-003', 'dev-001', 'dev-004']  0.33  1.00\n¿Quién paga el transporte para retirar algo daña ['dev-004', 'dev-003', 'dev-005']  0.33  1.00\n¿Cómo arreglo un comprobante mal hecho?          ['fac-001', 'fac-002']             0.33  0.50\n¿Puedo devolver productos congelados?            ['dev-005', 'dep-002', 'dev-001']  0.33  1.00\n¿Qué controlo cuando llega un pallet?            ['dep-001', 'dep-002']             0.33  1.00\nMRR: 0.917\nAcierto@k: {1: 0.83, 2: 1.0, 3: 1.0, 4: 1.0, 5: 1.0}",
+      "pie": "Corre con Python 3 y NumPy, sin internet; escribe `indice_juguete.npy` e `indice_juguete.json` en la carpeta actual. Salida real. El \"embedding\" por conceptos está escrito a mano para que se vea la idea: un modelo real aprende solo que reembolso, reintegro y devolución van juntos."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Selección de modelos de embeddings",
+      "md": "El modelo de embeddings define el techo de calidad del buscador: si el modelo no entiende que \"comprobante mal hecho\" y \"factura con error\" son lo mismo, no hay índice ni filtro que lo arregle. Criterios para elegir, en orden de importancia para un proyecto en castellano:\n\n1. **Idioma.** Muchos modelos populares se entrenaron casi solo en inglés. Para documentos argentinos, empezá por modelos multilingües.\n2. **Calidad en tu tarea.** El benchmark de referencia es **MTEB** (Muennighoff y otros, 2022): 8 tipos de tarea, 58 conjuntos de datos y 112 idiomas. Su hallazgo principal sigue vigente como consejo: ningún método de embeddings domina en todas las tareas. El ranking general orienta; tu evaluación manual decide.\n3. **Dimensiones y memoria.** Más dimensiones, más memoria y búsqueda más lenta (la cuenta a mano de arriba). Los modelos de OpenAI permiten recortar con `dimensions`.\n4. **Largo máximo de entrada.** Tiene que ser mayor que tus fragmentos.\n5. **Dónde corre.** API (pagás por uso, tus textos salen de tu red) o local (lo vemos en \"Embeddings locales\").\n6. **Costo y latencia**, licencia y estabilidad: un modelo de API puede retirarse, y con él, la posibilidad de embeber consultas nuevas compatibles con tu índice.\n\nLa regla operativa: probá dos o tres candidatos con las mismas 20 a 50 consultas juzgadas a mano, y elegí el más barato que alcance la calidad que necesitás. Cambiar de modelo después obliga a re-embeber todo el corpus."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Algunos modelos de embeddings y lo que dice su documentación",
+      "columnas": [
+        "Modelo",
+        "Dónde corre",
+        "Dimensiones",
+        "Dato de su documentación oficial"
+      ],
+      "filas": [
+        [
+          "text-embedding-3-small (OpenAI)",
+          "API",
+          "1536 (recortable)",
+          "Hasta 8192 tokens; unas 62.500 páginas por dólar; 62,3 % en MTEB"
+        ],
+        [
+          "text-embedding-3-large (OpenAI)",
+          "API",
+          "3072 (recortable)",
+          "Hasta 8192 tokens; unas 9.615 páginas por dólar; 64,6 % en MTEB"
+        ],
+        [
+          "Qwen/Qwen3-Embedding-0.6B",
+          "Local (Sentence Transformers)",
+          "1024",
+          "Es el modelo de la guía rápida de Sentence Transformers, con encode_query y encode_document"
+        ],
+        [
+          "paraphrase-multilingual-MiniLM-L12-v2",
+          "Local (Sentence Transformers)",
+          "No lo verificamos",
+          "Versión multilingüe entrenada con datos paralelos de más de 50 idiomas"
+        ],
+        [
+          "all-MiniLM-L6-v2",
+          "Local (Sentence Transformers)",
+          "No lo verificamos",
+          "Unas 5 veces más rápido que all-mpnet-base-v2, con buena calidad; no figura como multilingüe"
+        ]
+      ],
+      "pie": "Fuentes: guía de embeddings de OpenAI, guía rápida y página de modelos preentrenados de Sentence Transformers, consultadas el 16 de diciembre de 2026. Precios y puntajes cambian: verificá antes de decidir. Donde dice \"No lo verificamos\", mirá la ficha del modelo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Diagnóstico de resultados irrelevantes",
+      "md": "Un resultado **irrelevante** es un fragmento que sale arriba pero no ayuda a responder. Como el buscador siempre devuelve algo, el primer diagnóstico es preguntarse si **la respuesta existe** en el corpus. Si alguien pregunta por la receta de empanadas salteñas en el asistente de la distribuidora, lo correcto es no devolver nada. Las causas más comunes, y cómo se reconocen:\n\n- **No hay respuesta en el corpus.** Todos los puntajes son bajos y parecidos entre sí. Solución: umbral de similitud y una respuesta honesta (\"no tengo información sobre eso\").\n- **Fragmentos mal cortados.** La respuesta está, pero repartida entre dos fragmentos, o mezclada con otro tema. Se ve leyendo el fragmento: tiene la mitad de la respuesta. Solución: volver al módulo 4.\n- **Modelo que no entiende el idioma o el dominio.** Fallan sinónimos obvios (\"comprobante\" y \"factura\"). En el juguete pasa algo parecido: \"¿Cómo arreglo un comprobante mal hecho?\" trae primero `fac-001` (sobre el CAE) y recién segundo el que habla de la nota de crédito. Su vocabulario no tiene conceptos para \"arreglar\" ni \"error\": los dos fragmentos de facturación quedan con el mismo vector, empatan, y el empate lo decide el orden de carga.\n- **Métrica equivocada.** Colección creada con el `l2` por defecto de Chroma y vectores sin normalizar, o un umbral pensado para similitud aplicado a una distancia.\n- **Modelo distinto entre ingesta y consulta.** Resultados que parecen al azar. Se detecta comparando el modelo guardado en la metadata.\n- **Asimetría pregunta-documento.** Preguntas muy cortas contra fragmentos largos. Algunos modelos piden codificar distinto la consulta y el documento.\n\n**Calibrar el umbral.** En el juguete, una consulta ajena da similitud 0 y la lista queda vacía. Con un modelo real eso no pasa: dos textos cualesquiera tienen alguna similitud. El método: juntá 10 o 20 preguntas que **no** tienen respuesta en tu corpus, mirá el puntaje máximo que obtienen, juntá el puntaje del primer resultado correcto de tus preguntas buenas, y poné el umbral entre las dos nubes. Si las nubes se pisan, el umbral solo no alcanza y hace falta mejorar el modelo o los fragmentos."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Detección de resultados redundantes",
+      "md": "Un resultado **redundante** es relevante pero no agrega nada: dice lo mismo que otro que ya está en la lista. Aparece por tres motivos: versiones viejas y nuevas del mismo documento, el mismo texto copiado en varios documentos, y fragmentos vecinos con solapamiento. El costo es concreto: en un top-3 con dos repetidos, tu modelo de lenguaje recibe en realidad dos fragmentos útiles y paga tokens por tres.\n\nFormas de detectarlos, de la más simple a la más general:\n\n1. **Por hash del contenido.** Si dos resultados tienen el mismo hash, son idénticos. Lo guardaste en la metadata en el módulo 4.\n2. **Por similitud entre resultados.** Calculás la similitud de cada par de resultados; si supera un valor muy alto (por ejemplo 0,95, a calibrar), te quedás con uno. En el juguete, `dev-002` y `dev-002-v1` tienen el mismo vector y empatan en 0,707.\n3. **Por metadata.** Dos fragmentos de la misma fuente con posiciones consecutivas: probablemente se solapan, y conviene unirlos en uno.\n4. **Reordenando con MMR.** La **máxima relevancia marginal** (Carbonell y Goldstein, 1998) elige los resultados de a uno, y en cada paso toma el que maximiza\n\n$$\\lambda \\cdot \\text{sim}(d, q) - (1-\\lambda) \\cdot \\max_{s \\in S} \\text{sim}(d, s)$$\n\ndonde $S$ son los ya elegidos. En palabras: premia parecerse a la pregunta y castiga parecerse a lo que ya elegiste. Con $\\lambda = 1$ es el top-k común; con valores menores, más diversidad.\n\nLa salida del juguete muestra la virtud y el riesgo de MMR. Con $\\lambda = 0{,}5$ saca el duplicado `dev-002-v1` y elige `dev-002` y `dev-001`, perfecto. Pero como tercer resultado trae `dev-005` (mercadería refrigerada), que tiene similitud **cero** con la pregunta: lo elige porque es muy distinto de lo ya elegido. Por eso MMR se combina con un umbral de relevancia, o se aplica solo sobre candidatos que ya lo superaron."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Comparación entre ChromaDB y FAISS",
+      "md": "**Chroma** es una base de datos vectorial: guarda ids, vectores, textos y metadata, filtra, persiste y puede embeber por vos si le das una función de embeddings. Funciona en memoria, persistente en una carpeta o como servidor. **FAISS** (de Meta) es una biblioteca de búsqueda de similitud: hace una sola cosa, buscar vectores, y la hace muy bien, con una variedad enorme de índices exactos y aproximados, y soporte de GPU.\n\nLa pregunta para elegir no es cuál es mejor sino **cuánto de la base de datos querés escribir vos**. Con Chroma, filtros, persistencia de textos y metadata y actualizaciones vienen resueltos. Con FAISS tenés control fino del índice y velocidad, pero el resto (dónde guardar textos, cómo filtrar, cómo borrar) lo programás vos. Para el trabajo práctico del ITBA, Chroma es el camino corto; FAISS vale la pena cuando tenés muchos vectores, necesitás elegir el tipo de índice, o ya tenés tu propia base para la metadata."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "ChromaDB y FAISS lado a lado",
+      "columnas": [
+        "Aspecto",
+        "ChromaDB",
+        "FAISS"
+      ],
+      "filas": [
+        [
+          "Qué es",
+          "Base de datos vectorial",
+          "Biblioteca de búsqueda de similitud"
+        ],
+        [
+          "Qué guarda",
+          "Id, vector, texto y metadata",
+          "Solo vectores (ids secuenciales; ids propios con IndexIDMap)"
+        ],
+        [
+          "Métricas",
+          "l2 (por defecto), cosine, ip",
+          "L2 y producto interno; coseno normalizando con normalize_L2; otras en IndexFlat y HNSW"
+        ],
+        [
+          "Filtrado por metadata",
+          "Sí, con where y where_document",
+          "No: se filtra afuera trayendo más resultados"
+        ],
+        [
+          "Persistencia",
+          "PersistentClient(path=...)",
+          "write_index y read_index; metadata aparte"
+        ],
+        [
+          "Índices",
+          "HNSW en la versión local",
+          "Planos exactos, IVF, HNSW, cuantización y más"
+        ],
+        [
+          "Actualizar y borrar",
+          "update, upsert, delete por id o where",
+          "Depende del índice; HNSW no permite borrar"
+        ],
+        [
+          "Cuándo conviene",
+          "Prototipos y sistemas medianos con metadata",
+          "Muchos vectores, control fino del índice, GPU"
+        ]
+      ],
+      "pie": "Fuentes: documentación de Chroma (configuración, consultas, filtros y clientes) y wiki de FAISS (índices, métricas y entrada y salida de índices)."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Buscador real con Chroma: top-k, filtro y umbral",
+      "lenguaje": "python",
+      "codigo": "# buscar_chroma.py  -- pip install chromadb sentence-transformers\nimport chromadb\nfrom sentence_transformers import SentenceTransformer\n\nMODELO = \"paraphrase-multilingual-MiniLM-L12-v2\"   # el mismo de la ingesta\nMAX_DISTANCIA = 0.6    # distancia coseno = 1 - similitud; calibrala con tus consultas\n\nmodelo = SentenceTransformer(MODELO)\ncliente = chromadb.PersistentClient(path=\"./indice_chroma\")\ncoleccion = cliente.get_collection(\"documentos\")   # creada con {\"hnsw\": {\"space\": \"cosine\"}}\n\ndef buscar(pregunta: str, k: int = 5, area: str | None = None) -> list[dict]:\n    q = modelo.encode([pregunta], normalize_embeddings=True).tolist()\n    filtros = [{\"version\": \"2026-12\"}] + ([{\"area\": area}] if area else [])\n    where = filtros[0] if len(filtros) == 1 else {\"$and\": filtros}\n    r = coleccion.query(query_embeddings=q, n_results=k, where=where)\n    vistos, salida = set(), []\n    for id_, texto, meta, dist in zip(r[\"ids\"][0], r[\"documents\"][0],\n                                     r[\"metadatas\"][0], r[\"distances\"][0]):\n        if dist > MAX_DISTANCIA or meta[\"hash\"] in vistos:   # irrelevante o repetido\n            continue\n        vistos.add(meta[\"hash\"])\n        salida.append({\"id\": id_, \"texto\": texto, \"fuente\": meta[\"fuente\"],\n                       \"posicion\": meta[\"posicion\"], \"distancia\": round(dist, 3)})\n    return salida\n\nif __name__ == \"__main__\":\n    for res in buscar(\"¿Me reembolsan la plata si devuelvo algo?\", area=\"ventas\"):\n        print(res[\"distancia\"], res[\"id\"], res[\"texto\"][:60])",
+      "pie": "No se ejecutó acá: hace falta instalar `chromadb` y `sentence-transformers` y tener el índice creado por la ingesta del módulo 4. Parámetros según la documentación de Chroma: `query_embeddings`, `n_results` (por defecto 10), `where` con `$and`, resultados agrupados por consulta con `ids`, `documents`, `metadatas` y `distances`. El umbral 0,6 es un valor de partida ilustrativo, no una recomendación."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "El mismo buscador con FAISS: índice exacto por coseno y metadata aparte",
+      "lenguaje": "python",
+      "codigo": "# buscar_faiss.py  -- pip install faiss-cpu sentence-transformers\nimport json\nimport faiss\nfrom sentence_transformers import SentenceTransformer\n\nmodelo = SentenceTransformer(\"paraphrase-multilingual-MiniLM-L12-v2\")\n\ndef construir(fragmentos: list[dict]) -> None:          # parte de la ingesta\n    X = modelo.encode([f[\"texto\"] for f in fragmentos]).astype(\"float32\")\n    faiss.normalize_L2(X)                    # con vectores normalizados, IP = coseno\n    indice = faiss.IndexFlatIP(X.shape[1])   # búsqueda exacta por producto interno\n    indice.add(X)                            # fila i del índice = fragmentos[i]\n    faiss.write_index(indice, \"indice.faiss\")\n    with open(\"fragmentos.json\", \"w\", encoding=\"utf-8\") as f:\n        json.dump(fragmentos, f, ensure_ascii=False)   # FAISS no guarda texto ni metadata\n\ndef buscar(pregunta: str, k: int = 5, area: str | None = None, min_sim: float = 0.4):\n    indice = faiss.read_index(\"indice.faiss\")   # solo archivos generados por vos\n    with open(\"fragmentos.json\", encoding=\"utf-8\") as f:\n        fragmentos = json.load(f)\n    q = modelo.encode([pregunta]).astype(\"float32\")\n    faiss.normalize_L2(q)\n    D, I = indice.search(q, k * 4)            # traemos de más para poder post-filtrar\n    salida = []\n    for sim, i in zip(D[0], I[0]):\n        if i == -1 or sim < min_sim:\n            continue\n        frag = fragmentos[i]\n        if area and frag[\"area\"] != area:\n            continue\n        salida.append({**frag, \"similitud\": round(float(sim), 3)})\n    return salida[:k]",
+      "pie": "No se ejecutó acá: hace falta instalar `faiss-cpu` y `sentence-transformers`. `IndexFlatIP`, `normalize_L2`, `search` (devuelve `D` e `I`), `write_index` y `read_index` según la wiki de FAISS, que también advierte que los archivos leídos con `read_index` no se verifican. El umbral 0,4 de similitud es ilustrativo: calibralo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Embeddings locales",
+      "md": "Un **embedding local** se calcula con un modelo que corre en tu computadora o servidor, en lugar de llamar a una API. Con Sentence Transformers, la primera vez que usás un modelo se descarga; después funciona sin internet.\n\n**A favor.** (1) **Privacidad**: los documentos no salen de tu red, algo que pesa con contratos, reclamos con datos de clientes o información sujeta a la Ley 25.326 de Protección de Datos Personales. (2) **Costo por uso cero**: re-embeber todo el corpus diez veces mientras probás configuraciones no suma factura en dólares. (3) **Sin dependencia externa**: el modelo no se retira ni cambia sin aviso, y tu índice sigue siendo compatible. (4) **Funciona sin conexión**, útil en un depósito con internet inestable.\n\n**En contra.** (1) Necesitás hardware: memoria para el modelo y, para corpus grandes, una GPU acelera mucho la ingesta. (2) La latencia de la consulta depende de tu máquina. (3) La calidad de los modelos chicos puede quedar por debajo de los mejores de API, aunque MTEB muestra que ningún modelo gana en todo y hay modelos abiertos muy competitivos. (4) Mantenerlos es tu responsabilidad: versión fija, misma biblioteca en ingesta y consulta.\n\nUn patrón práctico: prototipar con un modelo local multilingüe chico (rápido para iterar), medir con tus consultas, y recién si la calidad no alcanza, probar uno más grande local o uno de API. Lo que no se negocia: el modelo de la consulta es el mismo que el de la ingesta, local o no."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Evaluación manual de consultas",
+      "md": "Antes de las métricas automáticas del módulo 8, la evaluación se hace **a mano**, y es la que más enseña. El procedimiento:\n\n1. **Juntá consultas reales**: 20 a 50, de distinto tipo (directas, con sinónimos, con errores de tipeo, sin respuesta en el corpus).\n2. **Juzgá la relevancia**: para cada consulta, una persona que conoce el dominio marca qué fragmentos la responden. Eso son los **juicios de relevancia**, como el diccionario `JUICIOS` del juguete.\n3. **Corré el buscador** y anotá el top-k de cada consulta.\n4. **Calculá tres números simples**: **acierto@k** (proporción de consultas con al menos un relevante en el top-k), **precisión@k** (qué parte de los k es relevante) y **MRR**, el promedio de $1/\\text{posición}$ del primer relevante (1 si sale primero, 0,5 si sale segundo).\n5. **Leé los fallos** y clasificalos por causa (corpus, chunking, modelo, filtro, umbral).\n\nLa salida del juguete es una evaluación manual completa: acierto@1 de 0,83, acierto@2 de 1,0 y MRR de 0,917, con un único fallo en primer lugar: la consulta del comprobante, que trae primero el fragmento del CAE (posición del relevante: 2, recíproco 0,5). La precisión@3 es baja (0,33 en casi todas) porque la mayoría de las consultas tiene un solo fragmento relevante: con $k = 3$, la precisión máxima posible ya es 1/3. Por eso precisión@k se lee siempre junto con cuántos relevantes existen.\n\nTres consejos: guardá las consultas y juicios en un archivo versionado y volvé a correrlos después de cada cambio (es tu prueba de regresión); incluí consultas sin respuesta para medir el umbral; y no ajustes todo para que estas 20 consultas den perfecto, porque vas a sobreajustar a ellas."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Finalización del pipeline de recuperación",
+      "md": "Cerrar el pipeline es convertir los experimentos en un componente con un **contrato** claro que el módulo 6 (RAG) pueda usar sin conocer las tripas. Una lista de cierre:\n\n- **Una función de entrada única**: `buscar(pregunta, k, filtros) -> lista de resultados`, donde cada resultado tiene `id`, `texto`, `fuente`, `posicion` y `puntaje`. Una lista vacía significa \"no hay información\", y quien llama tiene que respetarlo.\n- **Configuración en un solo lugar**: modelo, métrica, ruta del índice, k por defecto, umbral. Nada de números mágicos repartidos.\n- **Verificaciones al arrancar**: el índice existe, el modelo coincide con el de la ingesta, la cantidad de registros es la esperada.\n- **Post-procesamiento**: umbral, deduplicación por hash y, si hace falta, MMR.\n- **Registro**: por cada consulta, la pregunta, los ids devueltos, sus puntajes y el tiempo. Es lo que vas a mirar cuando el RAG responda mal y quieras saber si la culpa es de la recuperación o de la generación.\n- **Pruebas**: la evaluación manual como test automático que falla si el acierto@k baja de un valor acordado.\n\nCon eso, el módulo 6 solo tiene que tomar esos fragmentos, armar el prompt con sus citas y generar la respuesta."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes, costos y un caso real",
+      "md": "- **Olvidarse de que Chroma usa `l2` por defecto** y calibrar un umbral como si fuera coseno.\n- **Leer distancias como similitudes** (en Chroma, menor es mejor).\n- **Usar producto interno en FAISS sin normalizar** y creer que es coseno.\n- **Post-filtrar en FAISS pidiendo exactamente k** y quedarte con menos resultados de los que existen.\n- **Dejar que el modelo de lenguaje arme los filtros de permisos.**\n- **Devolver siempre k resultados**, aunque ninguno sirva.\n- **Guardar el índice sin el nombre del modelo.**\n\n**Costos.** La búsqueda exacta sobre decenas de miles de vectores es barata en cualquier computadora. Lo que cuesta es la memoria de los vectores (la cuenta de $4 \\cdot d$ bytes por vector), embeber las consultas si usás una API, y sobre todo los tokens de los fragmentos que mandás al modelo de lenguaje: un top-k más chico y sin repetidos ahorra todos los días.\n\n**Caso real: el benchmark que dice \"depende\".** Cuando Muennighoff, Tazi, Magne y Reimers publicaron MTEB en octubre de 2022, compararon decenas de modelos de embeddings en 8 tipos de tarea, 58 conjuntos de datos y 112 idiomas, y su conclusión fue que ningún método domina en todas las tareas. La guía de OpenAI todavía reporta el promedio MTEB de sus modelos (62,3 % el chico y 64,6 % el grande) junto al precio: unos 2 puntos de diferencia por unas 6,5 veces más costo por página. Si esos 2 puntos importan en **tu** buscador solo lo sabés con tu evaluación manual."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Laboratorio: implementación de un buscador semántico sobre el conjunto documental",
+      "md": "Sobre el índice que construiste en el laboratorio del módulo 4 (o sobre los documentos de la distribuidora), vas a implementar el buscador con su contrato, compararlo en Chroma y FAISS y evaluarlo a mano.",
+      "pasos": [
+        "Escribí `buscador.py` con una función `buscar(pregunta, k=5, area=None)` sobre Chroma que devuelva una lista de diccionarios con `id`, `texto`, `fuente`, `posicion` y `distancia`, filtrando siempre por la versión vigente.",
+        "Verificá al arrancar que la colección use el espacio `cosine` y que el modelo guardado en la metadata sea el mismo que carga el buscador; si no, que termine con un mensaje claro.",
+        "Armá `consultas.json` con 20 consultas: 15 con respuesta (marcá a mano los ids relevantes de cada una) y 5 sin respuesta en el corpus.",
+        "Corré las 20 y anotá la distancia del primer resultado. Elegí un umbral que deje afuera a la mayoría de las 5 sin respuesta sin perder las buenas, y aplicalo.",
+        "Agregá deduplicación por hash y medí acierto@1, acierto@3 y MRR sobre las 15 consultas con respuesta.",
+        "Construí el mismo índice con FAISS (`IndexFlatIP` con vectores normalizados) y verificá que, para las 15 consultas, el top-3 coincida con el de Chroma.",
+        "Escribí un párrafo con los fallos que quedan, clasificados por causa."
+      ],
+      "listo": "Está bien si: las 5 consultas sin respuesta devuelven lista vacía o casi todas lo hacen, y podés explicar la que no; ninguna respuesta trae dos fragmentos con el mismo hash; tenés acierto@1, acierto@3 y MRR calculados y coinciden con una cuenta a mano de al menos dos consultas; el top-3 de FAISS y de Chroma coincide en todas o en casi todas las consultas, y si alguna difiere sabés explicar por qué; y el buscador se niega a correr con un modelo distinto al de la ingesta.",
+      "solucion": "Solución de referencia. El buscador es el código \"Buscador real con Chroma\" de esta lección. La verificación de métrica y modelo: guardá los dos en la metadata durante la ingesta (por ejemplo `\"metrica\": \"cosine\"` y `\"modelo\": MODELO`) y al arrancar comparalos con lo que devuelve `coleccion.get(limit=1)`. Para el umbral: si las consultas sin respuesta tienen distancia mínima de, por ejemplo, 0,55 a 0,70 y las buenas de 0,20 a 0,45 (valores ilustrativos), un umbral de 0,5 las separa. Para acierto@k y MRR reutilizá el bucle final del juguete reemplazando `store.query` por `buscar`. Diferencias entre FAISS y Chroma: Chroma local usa HNSW, que es aproximado, y FAISS `IndexFlatIP` es exacto; con pocos miles de vectores deberían coincidir; si una consulta difiere, mirá si los dos resultados en disputa tienen puntajes casi iguales (empate) o si el filtro de versión se aplicó en uno solo."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Un buscador semántico **siempre devuelve algo**, así que el trabajo no termina en encontrar los vecinos más cercanos: termina en decidir cuáles de esos vecinos sirven. Elegí bien la métrica (coseno con vectores normalizados, y sabé si tu almacén te da distancias o similitudes), filtrá por metadata desde tu código, cortá con un **umbral calibrado**, sacá los **repetidos**, persistí el índice junto con el nombre del modelo, y medí todo con **consultas juzgadas a mano** antes de pasarle un solo fragmento al RAG."
+    }
+  ],
+  "resumen": [
+    "Un **almacén vectorial** guarda id, vector, texto y metadata, y busca los **k vecinos más cercanos** a la consulta, de forma exacta o aproximada.",
+    "La **similitud coseno** compara direcciones; con vectores normalizados equivale al producto interno, y Chroma devuelve distancias (1 − coseno) con `l2` como métrica por defecto.",
+    "El **top-k**, el **filtro por metadata** y un **umbral** calibrado deciden qué llega al RAG; los filtros de permisos los pone el código, no el modelo.",
+    "Los resultados **redundantes** se sacan por hash, por similitud entre ellos o con **MMR**, combinada con un umbral de relevancia.",
+    "**Chroma** es una base vectorial completa; **FAISS**, una biblioteca de búsqueda que deja la metadata y la persistencia de textos en tus manos.",
+    "El modelo de embeddings se elige por idioma, calidad en tu tarea y costo, y se valida con una **evaluación manual** de consultas reales."
+  ],
+  "glosario": [
+    {
+      "es": "Almacén vectorial",
+      "en": "vector store",
+      "def": "Sistema que guarda vectores con su id, texto y metadata y permite buscar los más parecidos a una consulta."
+    },
+    {
+      "es": "Similitud coseno",
+      "en": "cosine similarity",
+      "def": "Coseno del ángulo entre dos vectores: 1 si apuntan igual, 0 si no tienen relación."
+    },
+    {
+      "es": "Top-k",
+      "en": "top-k",
+      "def": "Los k resultados con mayor similitud que devuelve una búsqueda."
+    },
+    {
+      "es": "Índice plano",
+      "en": "flat index",
+      "def": "Índice que compara la consulta con todos los vectores; da el resultado exacto."
+    },
+    {
+      "es": "Persistencia del índice",
+      "en": "index persistence",
+      "def": "Guardar en disco el índice vectorial para reabrirlo sin volver a embeber."
+    },
+    {
+      "es": "Máxima relevancia marginal",
+      "en": "maximal marginal relevance",
+      "def": "Reordenamiento que premia el parecido con la consulta y castiga el parecido con resultados ya elegidos."
+    },
+    {
+      "es": "Umbral de similitud",
+      "en": "similarity threshold",
+      "def": "Valor mínimo de similitud (o máximo de distancia) para aceptar un resultado como relevante."
+    },
+    {
+      "es": "Embedding local",
+      "en": "local embedding model",
+      "def": "Modelo de embeddings que corre en tu propia máquina en lugar de una API."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Creaste una colección en Chroma sin pasar configuración y tus vectores no están normalizados. ¿Qué métrica está usando?",
+      "opciones": [
+        "Coseno",
+        "Producto interno",
+        "L2 al cuadrado, que es el valor por defecto",
+        "Depende de la consulta"
+      ],
+      "correcta": 2,
+      "explicacion": "Según la documentación de Chroma, el espacio por defecto es **l2**. Para coseno hay que pedirlo con `configuration={\"hnsw\": {\"space\": \"cosine\"}}`."
+    },
+    {
+      "pregunta": "En una colección de Chroma con espacio coseno, dos resultados tienen distancia 0,29 y 0,37. ¿Cuál es más parecido a la consulta y qué similitud tiene?",
+      "opciones": [
+        "El de 0,37, similitud 0,37",
+        "El de 0,29, similitud 0,71",
+        "El de 0,29, similitud 0,29",
+        "Son igual de parecidos"
+      ],
+      "correcta": 1,
+      "explicacion": "Chroma devuelve distancias: **menor es mejor**. Para coseno, distancia = 1 − similitud, así que 0,29 corresponde a 0,71."
+    },
+    {
+      "pregunta": "Usás FAISS con `IndexFlatIP` y vectores sin normalizar. ¿Qué estás calculando?",
+      "opciones": [
+        "Similitud coseno",
+        "Producto interno, que también depende del largo de los vectores",
+        "Distancia L2",
+        "Una búsqueda aproximada"
+      ],
+      "correcta": 1,
+      "explicacion": "La documentación de FAISS lo aclara: el producto interno **no es coseno** salvo que normalices antes con `normalize_L2`."
+    },
+    {
+      "pregunta": "Aplicás MMR con λ = 0,5 y el tercer resultado tiene similitud cero con la pregunta. ¿Por qué pudo pasar?",
+      "opciones": [
+        "Por un error de redondeo",
+        "Porque MMR premia lo distinto de lo ya elegido y, sin umbral, puede elegir algo irrelevante",
+        "Porque MMR ordena al azar",
+        "Porque el índice es aproximado"
+      ],
+      "correcta": 1,
+      "explicacion": "MMR castiga el parecido con lo ya elegido; un fragmento sin relación es \"muy distinto\". Se combina con un **umbral de relevancia**."
+    },
+    {
+      "pregunta": "Una consulta tiene un único fragmento relevante y sale en la posición 2 del top-3. ¿Cuánto valen precisión@3 y el recíproco del rango?",
+      "opciones": [
+        "1/3 y 0,5",
+        "1/2 y 0,5",
+        "1/3 y 2",
+        "1 y 1"
+      ],
+      "correcta": 0,
+      "explicacion": "Uno de tres resultados es relevante: precisión@3 = **1/3**. El primer relevante está en la posición 2: 1/2 = **0,5**."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "ITBA: Certificación Profesional en Desarrollador de Agentes de IA (temario)",
+      "url": "https://innovacion.itba.edu.ar/programas/negocios-digitales/desarrollador-de-agentes-de-ia"
+    },
+    {
+      "nombre": "Chroma: Configuring collections (métricas)",
+      "url": "https://docs.trychroma.com/docs/collections/configure"
+    },
+    {
+      "nombre": "Chroma: Query and get",
+      "url": "https://docs.trychroma.com/docs/querying-collections/query-and-get"
+    },
+    {
+      "nombre": "Chroma: Metadata filtering",
+      "url": "https://docs.trychroma.com/docs/querying-collections/metadata-filtering"
+    },
+    {
+      "nombre": "Chroma: Clients (persistencia)",
+      "url": "https://docs.trychroma.com/docs/run-chroma/clients"
+    },
+    {
+      "nombre": "FAISS wiki: Faiss indexes",
+      "url": "https://github.com/facebookresearch/faiss/wiki/Faiss-indexes"
+    },
+    {
+      "nombre": "FAISS wiki: MetricType and distances",
+      "url": "https://github.com/facebookresearch/faiss/wiki/MetricType-and-distances"
+    },
+    {
+      "nombre": "Muennighoff y otros: MTEB, Massive Text Embedding Benchmark (arXiv)",
+      "url": "https://arxiv.org/abs/2210.07316"
+    }
+  ],
+  "verificado": "2026-12-16",
+  "videos": [
+    {
+      "titulo": "Qué son las BÚSQUEDAS SEMÁNTICAS y los EMBEDDINGS: IA con tu base de datos",
+      "url": "https://www.youtube.com/watch?v=5rvUTeb0be4",
+      "idioma": "es",
+      "tema": "Búsqueda semántica con embeddings sobre una base de datos",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "¿Qué tan parecidos son dos textos?| Similaridad coseno| SciKitLearn",
+      "url": "https://www.youtube.com/watch?v=z0b7TAVtHrw",
+      "idioma": "es",
+      "tema": "Similitud coseno entre textos",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "Local Vector Databases: FAISS and Chroma Basics",
+      "url": "https://www.youtube.com/watch?v=NUKijR_-BMc",
+      "idioma": "en",
+      "tema": "FAISS y Chroma como almacenes vectoriales locales",
+      "verificado": "2026-12-16"
+    }
+  ]
+}

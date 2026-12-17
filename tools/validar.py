@@ -78,7 +78,7 @@ def validar_bloque(donde, b):
         errores.append(f"{donde}: bloque de código sin código")
     if b.get("tipo") == "codigo" and "salida" in b and not isinstance(b["salida"], str):
         errores.append(f"{donde}: la salida del código tiene que ser texto")
-    if b.get("tipo") == "codigo" and b.get("lenguaje") not in (None, "python", "bash", "json", "yaml", "markdown", "csv", "diff", "sql", "texto"):
+    if b.get("tipo") == "codigo" and b.get("lenguaje") not in (None, "python", "bash", "json", "yaml", "markdown", "csv", "diff", "sql", "texto", "javascript", "typescript", "swift"):
         errores.append(f"{donde}: lenguaje de código desconocido {b.get('lenguaje')}")
     if b.get("tipo") == "sesion":
         pasos = b.get("pasos")
