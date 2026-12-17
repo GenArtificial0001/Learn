@@ -10,6 +10,18 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.26.0] - 2026-12-16
+
+### Agregado
+- **16 lecciones nuevas de módulos de programas**:
+  - Stanford CS 329Z: C-1020 (Cierre y demos finales), C-1021 (Tarea 1: construir un harness agéntico) y C-1022 (Tarea 2: evaluar un agente).
+  - Stanford CS 224G: C-1101 a C-1113, de la presentación del curso a la orquestación agéntica con PydanticAI, incluidos los Sprints 1 y 2 y las charlas invitadas. Los módulos que no tenían temas cargados tomaron los del cronograma oficial; las lecciones de charlas y presentaciones no reconstruyen lo que se dijo, desarrollan lo que la página publica y lo aclaran al principio.
+- 80 conceptos nuevos en el diccionario (1.391 en total).
+
+### Pendiente
+- Estas 16 lecciones salieron **sin videos**: se terminó el cupo de búsquedas web de la tanda. Se completan en la próxima pasada de videos.
+- Quedan 135 módulos de programas por escribir en `tools/pendientes_programas.txt`.
+
 ## [1.25.0] - 2026-12-16
 
 ### Agregado

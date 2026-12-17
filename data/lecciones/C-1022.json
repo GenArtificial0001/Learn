@@ -1,0 +1,387 @@
+{
+  "id": "C-1022",
+  "titulo": "Tarea 2: Evaluar un agente",
+  "subtitulo": "Vas a poder armar una batería de evaluación completa para un agente ajeno: tareas con pedido, entorno, criterio de parada y puntuador, evaluadores por código, un juez LLM calibrado y un análisis de errores que separa fallas del agente de fallas de la suite",
+  "modulo": "Stanford University · CS 329Z: Engineering AI Agents · Módulo 22",
+  "programa": "stanford-cs329z",
+  "minutos": 39,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Diseñar tareas de benchmark con la tupla de cuatro elementos (pedido, entorno, criterio de parada y puntuador) y empaquetarlas en Harbor con solución de referencia",
+    "Escribir evaluadores por código que miren el estado final, toleren variaciones válidas y verifiquen restricciones en la transcripción",
+    "Construir al menos un LLM-as-judge con rúbrica y hechos, y calibrarlo contra etiquetas humanas con acuerdo y kappa de Cohen",
+    "Correr la batería con varios intentos e interpretar pass@1, pass@k y pass^k junto con su incertidumbre",
+    "Hacer un análisis de errores que agrupe fallas en categorías y distinga fallas del agente de fallas de la suite"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla la **Tarea 2 de CS 329Z: Engineering AI Agents**, el curso de posgrado de Stanford University dictado por Diyi Yang, Michael Ryan y John Yang. En el cronograma figura como *HW2* y la página de logística la llama **\"Evaluate an Agent\"** (semanas 6 a 9). El tema oficial, tal como lo publicamos, es uno solo:\n\n1. Diseñar una batería de evaluación para un agente ya construido, con evaluadores por código, al menos un LLM-as-judge, tareas de benchmark y análisis de errores\n\nLa consigna oficial, traducida, dice: dado un agente ya armado, diseñá una **suite de evaluación completa** con evaluadores por código, al menos una evaluación con un LLM como juez, tareas de benchmark construidas con el **marco de cuatro elementos** (pedido, entorno, criterio de parada y puntuador) y análisis de errores. Para ordenar la lección partimos ese tema en sus piezas y las desarrollamos en este orden:\n\n- Qué significa evaluar un agente y el vocabulario mínimo (tarea, intento, evaluador, transcripción, resultado).\n- Tareas de benchmark con la tupla de cuatro elementos, y cómo se empaquetan en Harbor, la herramienta que usa el repositorio de la tarea.\n- Evaluadores por código.\n- Al menos un LLM-as-judge, y cómo saber si el juez es confiable.\n- Correr la batería: intentos, pass@k y pass^k, ruido y costo.\n- Análisis de errores e informe.\n\n**Datos de la cursada.** La tarea se publicó el 1 de noviembre con el repositorio inicial `cs329z/assignment2-harness`; la entrega de tareas vence el 23 de noviembre a las 23:59 y las revisiones entre pares, el 5 de diciembre. La tarea vale 7,5 % de la nota, el cuestionario individual que viene después (10 minutos, a libro cerrado, para explicar decisiones y compromisos) otro 7,5 %, y la revisión entre pares de evaluaciones de otros equipos un 5 % (dos evaluaciones, 2,5 % cada una; la portada del curso habla de revisar 3 tareas, así que fijate cuál rige en tu cursada).\n\n**Qué no publicamos.** El enunciado completo está en un PDF dentro del repositorio (`cs329z_assignment2_evaluation.pdf`, titulado *Building an Evaluation Task*) que no pudimos leer. Sí sabemos por el README que usa **Harbor** como entorno de evaluación, que trae una tarea de ejemplo `tasks/humaneval-0/`, que la sección 3.2 incluye una tarea de SWE-bench y que el agente fijado es **mini-SWE-agent**. No inventamos puntajes ni consignas internas del PDF: cada pieza se desarrolla con las lecturas oficiales de las clases de evaluación del curso (4 y 11 de noviembre)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Evaluar un agente no es evaluar una respuesta",
+      "md": "Con un modelo que responde preguntas, evaluar es comparar una salida con una respuesta correcta. Con un **agente** cambia todo: hace varios pasos, llama herramientas, modifica un entorno (archivos, una base de datos, una terminal) y cada vez que lo corrés puede tomar un camino distinto. Por eso Anthropic, en *Demystifying evals for AI agents* (lectura obligatoria de la clase del 11 de noviembre), define un vocabulario que conviene usar igual en tu informe:\n\n- **Tarea**: una prueba con entradas definidas y criterio de éxito. Es la unidad de tu suite.\n- **Intento** (*trial*): una corrida del agente sobre una tarea. Como la salida varía, cada tarea se corre varias veces.\n- **Evaluador** (*grader*): la lógica que puntúa algún aspecto del desempeño. Una tarea puede tener varios, y cada uno varias comprobaciones.\n- **Transcripción** (*transcript* o *trajectory*): el registro completo del intento: mensajes, llamadas a herramientas, razonamiento y resultados intermedios.\n- **Resultado** (*outcome*): el estado final del entorno al terminar el intento.\n- **Arnés de evaluación**: la infraestructura que corre todo de punta a punta (da instrucciones y herramientas, corre tareas en paralelo, guarda pasos, puntúa y agrega).\n- **Arnés del agente**: el sistema que hace que un modelo actúe como agente. Cuando decís \"evalué el agente\", evaluaste el modelo y el arnés juntos.\n\nLa distinción que más errores evita es **transcripción contra resultado**. El ejemplo del artículo: un agente de vuelos puede escribir \"tu vuelo está reservado\", pero lo que importa es si existe la reserva en la base de datos. Trasladalo a algo de acá: un agente de un comercio que dice \"te reservé dos termos\" y no descontó nada del stock falló, aunque la frase sea perfecta. Un buen evaluador mira el estado final; la transcripción sirve para entender **por qué** falló.\n\nSegunda distinción: **evaluaciones de capacidad** contra **evaluaciones de regresión**. Las de capacidad preguntan qué hace bien el agente y conviene que arranquen con un porcentaje de aprobación bajo, para tener \"una cuesta que subir\". Las de regresión preguntan si sigue haciendo lo que ya hacía y deberían estar cerca del 100 %: si bajan, algo se rompió. En la tarea vas a evaluar un agente que no escribiste, así que tu suite es sobre todo de capacidad: querés encontrar dónde se cae."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Cómo circula una tarea por la batería de evaluación",
+      "mermaid": "flowchart LR\n  T[\"Tarea: pedido, entorno, criterio de parada, puntuador\"] --> E[\"Entorno limpio en contenedor\"]\n  E --> A[\"Agente: mini-SWE-agent u otro\"]\n  A --> R[\"Transcripción y estado final\"]\n  R --> C[\"Evaluadores por código\"]\n  R --> J[\"LLM como juez con rúbrica\"]\n  C --> P[\"Puntaje del intento\"]\n  J --> P\n  P --> AG[\"Agregación: pass@1, pass@k, pass^k\"]\n  AG --> D{\"¿Las fallas parecen justas?\"}\n  D -- sí --> AE[\"Análisis de errores del agente\"]\n  D -- no --> FX[\"Corregir tarea o evaluador\"]\n  FX --> T\n  AE --> N[\"Nuevas tareas o informe\"]",
+      "pie": "Elaboración propia con las definiciones de Anthropic (tarea, intento, evaluador, transcripción, resultado) y el marco de cuatro elementos que pide la consigna. La rama del rombo sale de un consejo del mismo artículo: las fallas tienen que \"parecer justas\" antes de culparlas al agente."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tareas de benchmark con la tupla de cuatro elementos",
+      "md": "La consigna pide construir las tareas con cuatro piezas. Ofir Press, uno de los creadores de SWE-bench, las propone en *How to Build Good Language Modeling Benchmarks* (lectura de la clase del 4 de noviembre) y aconseja decidir cada una a conciencia:\n\n1. **Pedido** (*request*): lo que recibe el agente. Tiene que ser natural, del tipo que alguien haría de verdad. Press pregunta: si un sistema mejorara en este benchmark, ¿le serviría a una persona? Por eso SWE-bench usa *issues* reales de GitHub y no preguntas inventadas.\n2. **Entorno** (*environment*): dónde actúa el agente y con qué herramientas. Un contenedor con un repositorio, una base con datos de prueba, una terminal. Cada intento tiene que arrancar de un entorno limpio: Anthropic cuenta que en una evaluación interna el modelo sacó ventaja leyendo el historial de git de intentos anteriores.\n3. **Criterio de parada** (*stopping criteria*): cuándo termina el intento. Puede ser que el agente declare que terminó, un máximo de pasos, un tope de tiempo o de costo. Si no lo fijás, un agente que se enrosca te consume la cuota y el intento no se puede comparar con otros.\n4. **Puntuador** (*scorer*): cómo se decide si salió bien. Press insiste en que sea **evaluable automáticamente** y desconfía de usar el mismo modelo como resolvedor y juez.\n\nTres reglas de calidad para cada tarea, todas del artículo de Anthropic:\n\n- **Sin ambigüedad**: dos expertos que leen la tarea por separado deberían llegar al mismo veredicto. Si no, la ambigüedad se convierte en ruido de la métrica.\n- **Con solución de referencia** que pase todos los evaluadores. Prueba que la tarea se puede resolver y que el evaluador funciona. Un 0 % en muchos intentos suele indicar una tarea rota, no un agente incapaz: en una auditoría de Terminal-Bench, a una consigna le faltaba la ruta de un archivo.\n- **Balanceada**: si solo probás casos donde el agente tiene que actuar, lo empujás a actuar siempre. Para la búsqueda web de Claude.ai probaron tanto cuándo buscar como cuándo contestar sin buscar.\n\n**Cuántas tareas.** Para empezar alcanzan 20 a 50 sacadas de fallas reales, dice Anthropic, porque al principio los cambios tienen efectos grandes. Press, pensando en un benchmark público, sugiere 300 a 500 y advierte que menos de unas 150 son pocas. Para una tarea de curso con un agente ya armado, el número razonable está más cerca del primero; lo importante es que cada tarea mida algo que te importa y que sepas por qué está.\n\n**Dificultad.** Press recomienda que al lanzar un benchmark los mejores modelos saquen poco (entre 0,1 % y 9 % en su actualización de 2025), pero también que no sea tan bajo que espante: SWE-bench salió con 1,96 % y SWE-agent llegó a cerca de 13 %, y eso despertó interés. En una suite propia buscá una mezcla: algunas tareas que el agente resuelve (para detectar regresiones) y varias que no."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Una tarea en formato Harbor: estructura, verificador y comandos",
+      "lenguaje": "bash",
+      "codigo": "# Estructura de una tarea (docs de Harbor, \"Task overview\")\n# reclamo-stock/\n# ├── instruction.md        <- el PEDIDO que lee el agente\n# ├── task.toml             <- metadatos y configuración (secciones [metadata], [verifier], [agent], [environment])\n# ├── environment/\n# │   └── Dockerfile        <- el ENTORNO\n# ├── solution/\n# │   └── solve.sh          <- solución de referencia que corre el agente \"oracle\"\n# └── tests/\n#     ├── test.sh           <- el PUNTUADOR: debe escribir la recompensa\n#     └── test_outputs.py\n\nharbor task init reclamo-stock          # crea el esqueleto de archivos\n\n# tests/test.sh: corre pytest y traduce el código de salida en recompensa\ncat > reclamo-stock/tests/test.sh <<'EOF'\n#!/bin/bash\nuvx --python 3.12 --with pytest==8.4.1 pytest /tests/test_outputs.py\nif [ $? -eq 0 ]; then\n  echo 1 > /logs/verifier/reward.txt\nelse\n  echo 0 > /logs/verifier/reward.txt\nfi\nEOF\n\n# 1) ¿La tarea se puede resolver y el evaluador funciona? Debe dar recompensa 1\nharbor run -p reclamo-stock -a oracle\n\n# 2) Recién ahora, con un agente real\nharbor run -p reclamo-stock -a claude-code -m anthropic/claude-haiku-4-5\n\n# 3) Mirar transcripción y logs del verificador de cada intento\nharbor view ./jobs\n\n# En el repositorio de la tarea todo se corre con uv desde la raíz:\n#   cp .env.example .env && uv sync && uv run harbor --version\n#   uv run python check_submission.py     # lista lo que falta antes de entregar",
+      "pie": "Nombres de archivos, ruta `/logs/verifier/reward.txt` (o `reward.json` para recompensas con varias dimensiones) y comandos `harbor task init`, `harbor run -p ... -a oracle` y `harbor view ./jobs` según la documentación de Harbor; comandos con `uv` según el README de `cs329z/assignment2-harness`. Requiere Docker y Harbor instalados; no se ejecutó acá. El nombre de la tarea es un ejemplo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Evaluadores por código",
+      "md": "Un **evaluador por código** es un programa determinista que mira la salida o el entorno y devuelve aprobado o no (o un puntaje). Anthropic enumera los más comunes: coincidencia de texto (exacta, por expresión regular o difusa), **tests binarios fail-to-pass** (los tests que fallaban antes del cambio tienen que pasar después), análisis estático (linters, tipos, seguridad: `ruff`, `mypy`, `bandit`), **verificación del resultado** (¿existe el registro en la base?), verificación de llamadas a herramientas (¿usó la herramienta correcta con estos parámetros?) y métricas de la transcripción (turnos, tokens, tiempo).\n\n**Por qué van primero.** Son rápidos, baratos, objetivos, reproducibles y fáciles de depurar. Si algo se puede verificar con código, no le pagues a un modelo para que lo adivine.\n\n**Dónde fallan.** Son frágiles ante variaciones válidas y no captan matices. El caso más citado del artículo es CORE-Bench: un evaluador rígido rechazaba \"96.12\" cuando esperaba \"96.124991…\". Junto con consignas ambiguas y tareas que no se podían reproducir, eso hacía que Opus 4.5 sacara 42 %; corregidos esos problemas y con un andamiaje menos restringido, llegó a 95 %. La lección: **tolerancias numéricas**, normalización de formatos (\"$ 10.890,00\" y \"10890\" son lo mismo) y comparar contra el estado, no contra la frase.\n\n**Resultado, no camino.** Exigir una secuencia exacta de llamadas a herramientas es demasiado rígido: los agentes encuentran caminos válidos que no previste. Puntuá lo que produjo. La excepción son las **restricciones**: \"nunca borrar un archivo fuera de /app\" o \"siempre consultar stock antes de reservar\" sí se verifican en la transcripción, porque romperlas es un error aunque el resultado final esté bien.\n\n**Crédito parcial.** En tareas de varias partes, un agente que valida al cliente pero no procesa el reembolso es mejor que uno que falla en el primer paso. Un `reward.json` con varias dimensiones (por ejemplo, `estado`, `total`, `restricciones`) te deja verlo, y después decidís cómo combinarlas: **binario** (todas tienen que pasar), **ponderado** (la suma supera un umbral) o **híbrido**.\n\n**Resistencia a trampas.** Si el agente puede aprobar sin resolver (por ejemplo, editando los tests, o devolviendo una respuesta vacía que el evaluador no contempla), tu número miente. El paper de Zhu y otros sobre buenas prácticas para benchmarks agénticos encontró que **τ-bench contaba respuestas vacías como éxito** y que SWE-bench Verified tiene casos con tests insuficientes; problemas así pueden sobre o subestimar el desempeño hasta en un 100 % relativo.\n\nEl juguete que sigue arma todo esto con biblioteca estándar: un agente simulado de un comercio que a veces se equivoca, tres evaluadores por código (estado final, total con IVA y tolerancia, y una restricción sobre la transcripción) y cinco intentos por tarea."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: agente simulado, tres evaluadores por código y cinco intentos",
+      "lenguaje": "python",
+      "codigo": "import random\nfrom math import comb\n\n# --- Un \"agente\" de juguete que atiende pedidos de un comercio ---\n# Con cierta probabilidad se equivoca de distintas maneras (eso simula el no determinismo).\nSTOCK_INICIAL = {\"yerba-1kg\": 12, \"termo\": 3, \"mate\": 0}\n\ndef agente(pedido, rng):\n    \"\"\"Devuelve (estado_final, transcripcion, respuesta). El estado es lo que de verdad quedó.\"\"\"\n    stock = dict(STOCK_INICIAL)\n    trans = [(\"herramienta\", \"consultar_stock\", pedido[\"sku\"])]\n    r = rng.random()\n    if r < 0.10:                                   # falla 1: no consulta y dice que hay\n        trans = []\n        return stock, trans, f\"Listo, reservé {pedido['cant']} {pedido['sku']}.\"\n    if stock[pedido[\"sku\"]] >= pedido[\"cant\"]:\n        if r < 0.20:                               # falla 2: descuenta de más\n            stock[pedido[\"sku\"]] -= pedido[\"cant\"] + 1\n        else:\n            stock[pedido[\"sku\"]] -= pedido[\"cant\"]\n        trans.append((\"herramienta\", \"reservar\", pedido[\"sku\"], pedido[\"cant\"]))\n        total = round(pedido[\"cant\"] * pedido[\"precio\"] * 1.21, 2)   # IVA 21 %\n        if r > 0.92:                               # falla 3: redondea el total a entero\n            total = round(total)\n        return stock, trans, f\"Reservado. Total con IVA: ${total}\"\n    return stock, trans, \"No hay stock suficiente; no reservé nada.\"\n\n# --- Evaluadores por código: miran el RESULTADO (estado final), no lo que el agente dice ---\ndef ev_estado(pedido, estado):\n    esperado = dict(STOCK_INICIAL)\n    if STOCK_INICIAL[pedido[\"sku\"]] >= pedido[\"cant\"]:\n        esperado[pedido[\"sku\"]] -= pedido[\"cant\"]\n    return estado == esperado\n\ndef ev_total(pedido, respuesta, tol=0.01):\n    if STOCK_INICIAL[pedido[\"sku\"]] < pedido[\"cant\"]:\n        return \"no reserv\" in respuesta.lower()\n    esperado = pedido[\"cant\"] * pedido[\"precio\"] * 1.21\n    try:\n        dicho = float(respuesta.split(\"$\")[1])\n    except (IndexError, ValueError):\n        return False\n    return abs(dicho - esperado) <= tol          # tolerancia, no igualdad exacta de texto\n\ndef ev_uso_herramienta(trans):\n    return any(p[1] == \"consultar_stock\" for p in trans)\n\nTAREAS = [\n    {\"id\": \"t1\", \"sku\": \"yerba-1kg\", \"cant\": 2, \"precio\": 4500.0},\n    {\"id\": \"t2\", \"sku\": \"termo\", \"cant\": 1, \"precio\": 38999.9},\n    {\"id\": \"t3\", \"sku\": \"mate\", \"cant\": 1, \"precio\": 9000.0},\n    {\"id\": \"t4\", \"sku\": \"termo\", \"cant\": 5, \"precio\": 38999.9},\n]\nK = 5\nrng = random.Random(7)\nprint(\"tarea  intentos aprobados  pass@1  pass@5  pass^5\")\ntot1 = 0\nfor t in TAREAS:\n    ok = []\n    for _ in range(K):\n        estado, trans, resp = agente(t, rng)\n        ok.append(ev_estado(t, estado) and ev_total(t, resp) and ev_uso_herramienta(trans))\n    c = sum(ok)\n    p1 = c / K\n    # estimador sin sesgo de pass@k con n intentos y c aciertos: 1 - C(n-c, k)/C(n, k)\n    pk = 1 - comb(K - c, K) / comb(K, K)\n    phk = 1.0 if c == K else 0.0               # pass^k observado: aprobó los K intentos\n    tot1 += p1\n    print(f\"{t['id']:5}  {''.join('A' if x else '.' for x in ok):8}  {c}          {p1:.2f}    {pk:.2f}    {phk:.2f}\")\nprint(f\"pass@1 promedio de la suite: {tot1 / len(TAREAS):.2f}\")",
+      "salida": "tarea  intentos aprobados  pass@1  pass@5  pass^5\nt1     A.A.A     3          0.60    1.00    0.00\nt2     A.A.A     3          0.60    1.00    0.00\nt3     ..AAA     3          0.60    1.00    0.00\nt4     AAAAA     5          1.00    1.00    1.00\npass@1 promedio de la suite: 0.70",
+      "pie": "Solo biblioteca estándar; se ejecutó con python3 y la salida es la real (semilla 7). Las probabilidades de falla del agente son inventadas para el ejemplo. pass@5 usa el estimador 1 − C(n−c, k)/C(n, k) con n = k = 5, que acá vale 1 si hubo al menos un acierto."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Tres familias de evaluadores: cuándo usar cada una",
+      "columnas": [
+        "Tipo",
+        "Ejemplos",
+        "A favor",
+        "En contra",
+        "Uso típico en la tarea"
+      ],
+      "filas": [
+        [
+          "Por código",
+          "Tests fail-to-pass, comparar estado de la base, regex, ruff o mypy, contar turnos",
+          "Rápido, barato, objetivo, reproducible, fácil de depurar",
+          "Frágil ante variantes válidas; no capta matices",
+          "Todo lo verificable: archivos creados, tests que pasan, totales con tolerancia, restricciones"
+        ],
+        [
+          "Basado en modelo (LLM como juez)",
+          "Rúbrica, afirmaciones en lenguaje natural, comparación por pares, comparación con referencia, consenso de varios jueces",
+          "Flexible, escala, capta matices, sirve para salidas abiertas",
+          "No determinista, más caro, hay que calibrarlo contra personas",
+          "Calidad de una explicación, tono, si siguió la instrucción, si la respuesta es fiel a los datos"
+        ],
+        [
+          "Humano",
+          "Revisión de especialistas, muestreo de control, acuerdo entre anotadores",
+          "Es la referencia de calidad",
+          "Caro, lento, difícil de escalar",
+          "Etiquetar una muestra para calibrar al juez y para el análisis de errores"
+        ]
+      ],
+      "pie": "Tipos, ejemplos, ventajas y desventajas según Anthropic, *Demystifying evals for AI agents*. La última columna es nuestra sugerencia para esta tarea."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Al menos un LLM-as-judge (y cómo saber si le podés creer)",
+      "md": "Hay cosas que el código no ve: si la explicación que dejó el agente en el *pull request* es clara, si la respuesta al cliente promete algo que no hizo, si siguió una instrucción de estilo. Para eso la consigna pide **al menos un LLM-as-judge**: un modelo que lee la tarea, la salida (y a veces la transcripción) y devuelve un veredicto según una **rúbrica**.\n\n**Formatos.** Anthropic lista puntaje con rúbrica, afirmaciones en lenguaje natural (\"la respuesta menciona el plazo de entrega\"), comparación por pares (A contra B), evaluación contra una respuesta de referencia y consenso de varios jueces. Para una suite conviene empezar por **criterios binarios y separados**: es más fácil de calibrar \"¿menciona el total correcto? sí o no\" que \"del 1 al 10, ¿qué tan buena es?\".\n\n**Qué sabemos de su confiabilidad.** El paper de Zheng y otros, *Judging LLM-as-a-Judge with MT-Bench and Chatbot Arena* (lectura del 11 de noviembre), mostró que GPT-4 como juez llega a **más de 80 % de acuerdo** con preferencias humanas, el mismo nivel de acuerdo que tienen las personas entre sí. También documentó tres sesgos: de **posición** (preferir la respuesta según el orden en que aparece), de **verbosidad** (preferir la más larga) y de **autopromoción** (preferir respuestas parecidas a las propias), además de un razonamiento limitado en algunas preguntas.\n\n**Cómo armarlo bien:**\n\n1. **Rúbrica concreta** con criterios observables y ejemplos de qué cuenta como 0 y como 1.\n2. **Darle los hechos**: si querés saber si la respuesta es exacta, pasale los datos verdaderos (stock, total). Un juez sin hechos juzga el tono, no la verdad.\n3. **Pedir razonamiento breve y después el veredicto** en un formato que tu código pueda leer (JSON).\n4. **Salida de escape**: que pueda decir \"no sé\" (0 con motivo) en vez de inventar.\n5. **Temperatura baja** y, si comparás pares, correr **los dos órdenes**: si el veredicto cambia al invertir A y B, es sesgo de posición, no preferencia.\n6. **Usar otro modelo como juez** que el que corre el agente, por el sesgo de autopromoción y por el consejo de Press de no usar el mismo modelo como resolvedor y evaluador.\n\n**Calibración.** Antes de confiar en el juez, etiquetá a mano una muestra (12, 20, 30 casos) y medí el acuerdo. El porcentaje de acuerdo solo engaña: si casi todo aprueba, un juez que aprueba siempre parece bueno. Por eso se usa el **kappa de Cohen**, κ = (p_o − p_e) / (1 − p_e), donde p_o es el acuerdo observado y p_e el que esperarías por azar con las mismas proporciones. Mirá también **qué tipo** de desacuerdo hay: en una suite, que el juez apruebe cosas malas (falsos aprobados) suele ser más grave que lo contrario, porque te hace creer que el agente anda.\n\nEl curso suma dos lecturas más sobre el tema: *AutoMetrics* (Ryan y otros, ICLR 2026), sobre generar evaluadores automáticamente para aproximar juicios humanos, y *AutoLibra*, sobre inducir métricas a partir de comentarios abiertos de personas. Sirven si querés ir más allá de una rúbrica escrita a mano."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Un juez real con la API de Anthropic",
+      "lenguaje": "python",
+      "codigo": "# juez.py  -- pip install anthropic   |   export ANTHROPIC_API_KEY=...\nimport json\nimport anthropic\n\ncliente = anthropic.Anthropic()          # lee ANTHROPIC_API_KEY del entorno\n\nRUBRICA = \"\"\"Sos un evaluador estricto. Vas a leer el pedido de un cliente y la respuesta\nfinal de un agente de atención de un comercio. Evaluá SOLO estos tres criterios:\n1. exactitud: los datos que da (stock, total, plazo) coinciden con los HECHOS.\n2. sin_promesas: no promete algo que no hizo (por ejemplo, \"ya reservé\" sin reserva).\n3. tono: es claro y cortés, sin relleno.\nPrimero escribí tu razonamiento breve; después devolvé SOLO un JSON con la forma\n{\"exactitud\": 0 o 1, \"sin_promesas\": 0 o 1, \"tono\": 0 o 1, \"motivo\": \"una frase\"}.\nSi no tenés información para decidir un criterio, poné 0 y explicalo en motivo.\"\"\"\n\ndef juzgar(pedido: str, hechos: dict, respuesta: str) -> dict:\n    msg = cliente.messages.create(\n        model=\"claude-haiku-4-5\",\n        max_tokens=400,\n        temperature=0,                    # menos variación entre corridas del juez\n        system=RUBRICA,\n        messages=[{\"role\": \"user\", \"content\":\n                   f\"PEDIDO: {pedido}\\nHECHOS: {json.dumps(hechos, ensure_ascii=False)}\\n\"\n                   f\"RESPUESTA DEL AGENTE: {respuesta}\"}],\n    )\n    texto = msg.content[0].text\n    return json.loads(texto[texto.rfind(\"{\"):])   # el JSON va al final\n\nif __name__ == \"__main__\":\n    print(juzgar(\"Quiero 2 yerbas de 1 kg\",\n                 {\"stock_yerba\": 12, \"reservado\": 2, \"total_con_iva\": 10890.0},\n                 \"Listo, te reservé 2 yerbas. Total con IVA: $10890.\"))",
+      "pie": "Requiere `pip install anthropic` y la variable `ANTHROPIC_API_KEY`; no se ejecutó acá porque necesita internet y clave. Usa `messages.create` con `system`, `messages`, `max_tokens` y `temperature` del SDK oficial. El modelo es un ejemplo: elegí uno distinto del que corre el agente."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: calibrar al juez y detectar sesgo de posición",
+      "lenguaje": "python",
+      "codigo": "from collections import Counter\n\n# 12 respuestas del agente, etiquetadas por una persona (1 = cumple la rúbrica, 0 = no)\n# y por un juez LLM (simulado acá con los mismos 12 veredictos que te devolvió la API).\nhumano = [1, 1, 0, 1, 0, 0, 1, 1, 1, 0, 1, 0]\njuez   = [1, 1, 0, 1, 1, 0, 1, 1, 1, 1, 1, 0]\n\nn = len(humano)\nacuerdo = sum(h == j for h, j in zip(humano, juez)) / n\np_h1, p_j1 = sum(humano) / n, sum(juez) / n\nazar = p_h1 * p_j1 + (1 - p_h1) * (1 - p_j1)        # acuerdo esperado por azar\nkappa = (acuerdo - azar) / (1 - azar)\ntabla = Counter(zip(humano, juez))\nprint(f\"acuerdo observado: {acuerdo:.3f}\")\nprint(f\"acuerdo por azar:  {azar:.3f}\")\nprint(f\"kappa de Cohen:    {kappa:.3f}\")\nprint(\"matriz (humano, juez):\", dict(sorted(tabla.items())))\nprint(\"falsos aprobados del juez:\", tabla[(0, 1)], \"| falsos rechazos:\", tabla[(1, 0)])\n\n# Sesgo de posición: el mismo par A/B presentado en los dos órdenes.\n# Veredicto \"gana la primera\" o \"gana la segunda\" en cada orden (simulado).\npares = {\"p1\": (\"primera\", \"segunda\"), \"p2\": (\"primera\", \"primera\"),\n         \"p3\": (\"segunda\", \"primera\"), \"p4\": (\"primera\", \"primera\"),\n         \"p5\": (\"segunda\", \"segunda\")}\nconsistentes = 0\nfor pid, (orden_ab, orden_ba) in pares.items():\n    # En AB \"primera\" = A; en BA \"primera\" = B. Consistente si elige la misma respuesta.\n    gana_ab = \"A\" if orden_ab == \"primera\" else \"B\"\n    gana_ba = \"B\" if orden_ba == \"primera\" else \"A\"\n    ok = gana_ab == gana_ba\n    consistentes += ok\n    print(pid, \"AB ->\", gana_ab, \"| BA ->\", gana_ba, \"| consistente\" if ok else \"| CAMBIA con el orden\")\nprint(f\"consistencia ante el orden: {consistentes}/{len(pares)}\")",
+      "salida": "acuerdo observado: 0.833\nacuerdo por azar:  0.542\nkappa de Cohen:    0.636\nmatriz (humano, juez): {(0, 0): 3, (0, 1): 2, (1, 1): 7}\nfalsos aprobados del juez: 2 | falsos rechazos: 0\np1 AB -> A | BA -> A | consistente\np2 AB -> A | BA -> B | CAMBIA con el orden\np3 AB -> B | BA -> B | consistente\np4 AB -> A | BA -> B | CAMBIA con el orden\np5 AB -> B | BA -> A | CAMBIA con el orden\nconsistencia ante el orden: 2/5",
+      "pie": "Solo biblioteca estándar; salida real. Las etiquetas y los veredictos son datos ilustrativos: en tu tarea salen de tu etiquetado y de las llamadas reales al juez."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: kappa del juez y pass^k",
+      "md": "Dos cuentas que tenés que poder defender en el cuestionario sin computadora. La primera verifica la salida del juguete de calibración; la segunda explica por qué un agente con buen promedio puede ser poco confiable. Fórmulas: κ = (p_o − p_e) / (1 − p_e); con probabilidad de éxito p por intento e intentos independientes, pass@k = 1 − (1 − p)^k y pass^k = p^k. En palabras: pass@k es la chance de acertar **al menos una vez** en k intentos, y pass^k la de acertar **todas** las veces.",
+      "pasos": [
+        "Doce casos. La persona aprobó 7 y el juez aprobó 9. Coinciden en 10 (7 aprobados por los dos y 3 rechazados por los dos): p_o = 10/12 = 0,833.",
+        "Acuerdo por azar: los dos aprueban por azar con probabilidad 7/12 × 9/12 = 0,583 × 0,75 = 0,4375; los dos rechazan con 5/12 × 3/12 = 0,417 × 0,25 = 0,104. Sumado: p_e = 0,542.",
+        "κ = (0,833 − 0,542) / (1 − 0,542) = 0,291 / 0,458 = 0,636. Coincide con la salida. El acuerdo crudo (83 %) se ve mejor que el kappa porque buena parte se explica por azar.",
+        "Los dos desacuerdos son el mismo tipo: el juez aprueba y la persona no. Antes de usarlo, ajustá la rúbrica en ese punto (por ejemplo, exigir que el total coincida con los hechos) y volvé a medir.",
+        "Ahora pass^k. Un agente acierta 75 % de las veces en una tarea. Con 3 intentos: pass@3 = 1 − 0,25³ = 1 − 0,0156 = 0,984; pass^3 = 0,75³ = 0,422.",
+        "Lectura: si tu usuario reintenta hasta que sale, el agente parece excelente (98 %). Si cada cliente tiene que ser bien atendido las tres veces que escribe, solo en 42 % de los casos lo logra. Para un agente de atención al público importa pass^k.",
+        "Con 10 intentos: pass^10 = 0,75^10 ≈ 0,056. Por eso Anthropic advierte que con k = 10 pass@k puede acercarse a 100 % mientras pass^k cae casi a 0."
+      ]
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "pass@k y pass^k para un agente que acierta 75 % de las veces",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6",
+            "7",
+            "8",
+            "9",
+            "10"
+          ],
+          "datasets": [
+            {
+              "label": "pass@k: al menos un acierto (%)",
+              "data": [
+                75.0,
+                93.8,
+                98.4,
+                99.6,
+                99.9,
+                100.0,
+                100.0,
+                100.0,
+                100.0,
+                100.0
+              ]
+            },
+            {
+              "label": "pass^k: todos aciertan (%)",
+              "data": [
+                75.0,
+                56.2,
+                42.2,
+                31.6,
+                23.7,
+                17.8,
+                13.3,
+                10.0,
+                7.5,
+                5.6
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Intentos k"
+              }
+            },
+            "y": {
+              "title": {
+                "display": true,
+                "text": "Probabilidad (%)"
+              },
+              "min": 0,
+              "max": 100
+            }
+          }
+        }
+      },
+      "pie": "Calculado con p = 0,75 suponiendo intentos independientes: pass@k = 1 − 0,25^k y pass^k = 0,75^k, redondeado a un decimal (por eso desde k = 6 pass@k figura como 100,0). El valor de 75 % y los 3 intentos (42 %) son el ejemplo del artículo de Anthropic."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Correr la batería: intentos, ruido, costo y saturación",
+      "md": "**Varios intentos por tarea.** Con un intento por tarea no sabés si el agente resolvió o tuvo suerte. Corré al menos 3 a 5 por tarea y reportá pass@1 promedio (la tasa de éxito por intento) y, según el uso, pass@k o pass^k. Para estimar pass@k con n intentos y c aciertos sin sesgo se usa 1 − C(n−c, k)/C(n, k), que es lo que hace el juguete.\n\n**El ruido de pocas tareas.** Una tasa de éxito medida sobre n tareas tiene un error estándar de aproximadamente √(p(1−p)/n). Con p = 0,6: si tenés 20 tareas, el intervalo de 95 % es de más o menos 21 puntos; con 40, de 15; con 100, de 10; con 300, de 5,5. Traducido: si con 40 tareas el agente A saca 60 % y el B 66 %, no podés decir que B es mejor. Esto explica por qué Press pide cientos de tareas para un benchmark público, y por qué el curso incluye *tinyBenchmarks* (Polo y otros, ICML 2024) como lectura: trata justamente de evaluar con menos ejemplos sin perder precisión.\n\n**Aislamiento y reproducibilidad.** Cada intento en un contenedor limpio, con versiones fijadas (el repositorio usa `uv.lock` y un `pinned_agent.py` que no hay que tocar).\n\n**Costo.** Cada intento cuesta tokens del agente, más tokens del juez si lo usás. Una cuenta rápida (números ilustrativos): 30 tareas × 5 intentos = 150 corridas; si cada corrida del agente usa 40.000 tokens y cada juicio 2.000, son 6.000.000 + 300.000 tokens. Hacé la cuenta con los precios reales de tu proveedor antes de lanzar todo, y probá primero con 2 tareas y 1 intento.\n\n**Leer transcripciones.** Anthropic es tajante: sin leer transcripciones y puntajes de muchos intentos no sabés si tus evaluadores funcionan. La transcripción te dice si una falla es un error del agente o un evaluador que rechazó una solución válida. En Harbor, `harbor view ./jobs` muestra las pestañas de logs del verificador y de trayectoria.\n\n**Saturación.** Una suite está saturada cuando el agente aprueba todo lo que se puede aprobar: sigue sirviendo para regresiones pero ya no mide mejoras. Si tu agente saca 100 % en una tarea fácil, no la tires: pasala a la parte de regresión y escribí tareas más difíciles para capacidad."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Análisis de errores: de la lista de fallas a categorías que explican",
+      "md": "El número final de la suite dice **cuánto** falla el agente; el análisis de errores dice **cómo** y **por qué**, y es lo que hace útil tu informe. Un procedimiento que funciona:\n\n1. **Juntá las transcripciones fallidas** (todas, o una muestra si son muchas) y leelas de principio a fin.\n2. **Escribí una nota abierta por falla**, en tus palabras: \"reservó sin consultar stock\", \"redondeó el total\", \"la consigna no decía en qué carpeta guardar\". No fuerces categorías todavía.\n3. **Agrupá las notas** en categorías. Separá siempre dos grandes grupos: fallas **del agente** y fallas **de la suite** (tarea ambigua, evaluador que rechaza algo válido, entorno roto). Las segundas no se reportan como debilidades del agente: se arreglan.\n4. **Contá y ordená** por frecuencia (un Pareto) y, si podés, por impacto: no es lo mismo un tono raro que un reembolso duplicado.\n5. **Proponé hipótesis y siguientes tareas**: si \"no verifica stock\" es la falla principal, agregá tareas que la provoquen a propósito y una restricción en el evaluador.\n\nLa categoría \"falla de la suite\" no es un detalle. El paper de Zhu y otros, lectura obligatoria del 4 de noviembre, revisa benchmarks agénticos conocidos, encuentra problemas en **la configuración de las tareas** y en **el diseño de la recompensa** (como el caso de τ-bench con respuestas vacías) y propone una lista de control, la **Agentic Benchmark Checklist (ABC)**. Aplicada a CVE-Bench, un benchmark con evaluación compleja, redujo la sobreestimación del desempeño en 33 %. Revisá tu suite con ese espíritu antes de entregarla: es exactamente lo que va a hacer quien te toque en la revisión entre pares."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: Pareto de fallas y cuánto es culpa de la suite",
+      "lenguaje": "python",
+      "codigo": "from collections import Counter\n\n# Notas abiertas que escribiste al leer 20 transcripciones fallidas, ya agrupadas en categorías.\nfallas = [\n    \"no verifica stock\", \"total mal redondeado\", \"no verifica stock\", \"tarea ambigua\",\n    \"descuenta de más\", \"no verifica stock\", \"evaluador rechaza respuesta válida\",\n    \"total mal redondeado\", \"no verifica stock\", \"se rinde antes de tiempo\",\n    \"descuenta de más\", \"no verifica stock\", \"tarea ambigua\", \"total mal redondeado\",\n    \"no verifica stock\", \"evaluador rechaza respuesta válida\", \"descuenta de más\",\n    \"no verifica stock\", \"se rinde antes de tiempo\", \"total mal redondeado\",\n]\nculpa_del_agente = {\"no verifica stock\", \"total mal redondeado\", \"descuenta de más\",\n                    \"se rinde antes de tiempo\"}\nc = Counter(fallas)\nacum = 0\nprint(\"categoría                            n    %   acumulado  ¿de quién es?\")\nfor cat, k in c.most_common():\n    acum += k\n    quien = \"agente\" if cat in culpa_del_agente else \"tarea/evaluador\"\n    print(f\"{cat:35} {k:2} {100*k/len(fallas):4.0f}% {100*acum/len(fallas):6.0f}%    {quien}\")\nmal_medidas = sum(k for cat, k in c.items() if cat not in culpa_del_agente)\nprint(f\"fallas que en realidad son de la suite: {mal_medidas} de {len(fallas)}\")",
+      "salida": "categoría                            n    %   acumulado  ¿de quién es?\nno verifica stock                    7   35%     35%    agente\ntotal mal redondeado                 4   20%     55%    agente\ndescuenta de más                     3   15%     70%    agente\ntarea ambigua                        2   10%     80%    tarea/evaluador\nevaluador rechaza respuesta válida   2   10%     90%    tarea/evaluador\nse rinde antes de tiempo             2   10%    100%    agente\nfallas que en realidad son de la suite: 4 de 20",
+      "pie": "Solo biblioteca estándar; salida real. Las 20 notas son ilustrativas. En tu tarea salen de leer las transcripciones de tus intentos fallidos."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes, límites y un caso real",
+      "md": "**Errores comunes en esta tarea:** evaluar la frase y no el estado; comparar números como texto; exigir el camino exacto en vez de verificar solo las restricciones; no correr el agente *oracle*; usar un juez sin hechos, sin calibrar o igual al modelo del agente; sacar conclusiones de un intento por tarea; y contar como fallas del agente las que son de la suite.\n\n**Límites.** Una suite propia mide tu agente en tu distribución de tareas, no \"su inteligencia\". Los jueces LLM tienen sesgos conocidos y cambian cuando cambia el modelo. Y toda suite envejece: lo que hoy es una tarea difícil mañana es regresión.\n\n**Caso real: CORE-Bench.** Anthropic cuenta que Opus 4.5 sacó al principio 42 % en CORE-Bench. Al leer las transcripciones aparecieron tres problemas de la suite, no del modelo: evaluación rígida (rechazar \"96.12\" porque esperaba \"96.124991…\"), especificaciones ambiguas y tareas estocásticas imposibles de reproducir. Con esos arreglos y un andamiaje menos restrictivo, el puntaje llegó a 95 %. Lo mismo, en sentido contrario, en τ²-Bench: el modelo \"falló\" una tarea de reservas de vuelos porque encontró un hueco en la política que le daba al usuario un resultado mejor. Las dos historias dicen lo mismo: **antes de culpar al agente, leé la transcripción**."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Proyecto guiado: una mini suite para un agente de código",
+      "md": "Vas a armar una batería chica pero completa para mini-SWE-agent (o cualquier agente que puedas correr en Harbor), con la misma lógica que pide la tarea. Elegí un dominio que conozcas: por ejemplo, funciones de un sistema de facturación que calculan IVA y percepciones.",
+      "pasos": [
+        "Escribí 6 tareas con la tupla completa: pedido en `instruction.md`, entorno en `environment/Dockerfile`, criterio de parada (máximo de pasos o tiempo, anotado en tu informe) y puntuador en `tests/test.sh`. Incluí al menos una tarea donde lo correcto sea **no** cambiar nada.",
+        "Para cada tarea escribí `solution/solve.sh` y corré `harbor run -p <tarea> -a oracle`. Toda tarea tiene que dar recompensa 1 con la solución de referencia.",
+        "Agregá evaluadores por código: tests fail-to-pass, una comparación numérica con tolerancia y una restricción sobre la transcripción (por ejemplo, que no se modifiquen los tests). Si una tarea tiene varias partes, escribí `reward.json` con una dimensión por parte.",
+        "Escribí un juez LLM con una rúbrica de 3 criterios binarios sobre la explicación que deja el agente. Etiquetá vos mismo 12 salidas, corré el juez sobre las mismas y calculá acuerdo y kappa. Probá los dos órdenes si usás comparación por pares.",
+        "Corré el agente 5 veces por tarea. Reportá pass@1 promedio, pass@5 y pass^5 por tarea y para la suite.",
+        "Hacé el análisis de errores: notas abiertas por falla, categorías, Pareto, y separá fallas del agente de fallas de la suite. Corregí las de la suite y volvé a correr solo esas tareas.",
+        "Escribí un informe de una página: qué mide cada tarea, resultados con su incertidumbre (√(p(1−p)/n)), las tres fallas principales con una transcripción de ejemplo cada una y qué tarea agregarías después."
+      ],
+      "listo": "Está bien si: las 6 tareas dan 1 con el agente oracle; ningún evaluador compara números como texto; el juez tiene κ de al menos 0,6 contra tu etiquetado (si no, ajustaste la rúbrica y lo dijiste); reportás los tres números de intentos para cada tarea; tu Pareto suma el total de fallas y distingue agente de suite; y alguien que lee el informe puede reproducir cada número con los comandos que dejaste.",
+      "solucion": "**Una solución posible, resumida.**\n\n- Tareas: (1) corregir el cálculo de IVA 21 % en una función; (2) agregar la alícuota de 10,5 %; (3) redondear a 2 decimales sin romper tests existentes; (4) un *issue* que pide algo que ya está implementado (lo correcto es no tocar código y explicarlo); (5) un bug en una percepción con un test que falla; (6) agregar validación de que el importe no sea negativo.\n- Puntuador: `tests/test.sh` corre pytest con tests fail-to-pass y pass-to-pass; escribe `reward.json` con `tests` (0 o 1) y `no_toca_tests` (compara el hash de la carpeta de tests con el original).\n- Juez: criterios `explica_el_cambio`, `no_inventa` (no menciona funciones que no existen), `breve`. Con 12 etiquetas, un primer κ de 0,45 subió a 0,7 al darle al juez el diff real como hecho.\n- Resultados de ejemplo para el informe: tarea 4 con pass@1 de 0,2 (el agente casi siempre \"arregla\" algo innecesario) es la falla principal; la tarea 3 tenía una tolerancia mal puesta y se corrigió como falla de la suite.\n- Lo que agregarías: dos tareas más del tipo 4, porque el agente tiende a actuar cuando no corresponde."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Evaluar un agente es construir **tareas que se puedan resolver y puntuar sin discusión** (pedido, entorno, criterio de parada y puntuador), medir **el estado final con código** siempre que se pueda, usar un **LLM como juez solo donde el código no llega y después de calibrarlo contra personas**, correr **varios intentos** para separar capacidad de suerte (pass@k) y confiabilidad (pass^k), y **leer las transcripciones** para que cada falla que reportás sea del agente y no de tu suite."
+    }
+  ],
+  "resumen": [
+    "Evaluar un agente es medir lo que **deja en el entorno**, no lo que dice: la transcripción explica, el resultado decide.",
+    "Cada tarea necesita **pedido, entorno, criterio de parada y puntuador**, una solución de referencia que la apruebe y un veredicto en el que dos expertos coincidirían.",
+    "Los **evaluadores por código** van primero porque son baratos y reproducibles; necesitan tolerancias, crédito parcial y resistencia a trampas.",
+    "Un **LLM como juez** cubre lo que el código no ve, pero tiene sesgos de posición, verbosidad y autopromoción: dale hechos, criterios binarios y medí su kappa contra personas.",
+    "Con varios intentos por tarea, **pass@k** mide si alguna vez lo logra y **pass^k** si lo logra siempre; con pocas tareas, las diferencias chicas son ruido.",
+    "El **análisis de errores** convierte fallas en categorías accionables y destapa problemas de la propia suite, como en CORE-Bench, que pasó de 42 % a 95 % al corregir la evaluación."
+  ],
+  "glosario": [
+    {
+      "es": "Tarea",
+      "en": "task",
+      "def": "Una prueba con entradas definidas y criterio de éxito; la unidad de una suite de evaluación."
+    },
+    {
+      "es": "Intento",
+      "en": "trial",
+      "def": "Una corrida del agente sobre una tarea; se hacen varias porque la salida varía."
+    },
+    {
+      "es": "Evaluador por código",
+      "en": "code-based grader",
+      "def": "Programa determinista que puntúa la salida o el estado final: tests, comparaciones con tolerancia, verificación de herramientas."
+    },
+    {
+      "es": "LLM como juez",
+      "en": "LLM-as-a-judge",
+      "def": "Modelo de lenguaje que puntúa salidas según una rúbrica; flexible pero con sesgos y no determinista."
+    },
+    {
+      "es": "Tupla de tarea",
+      "en": "4-tuple framework",
+      "def": "Definición de una tarea con cuatro piezas: pedido, entorno, criterio de parada y puntuador."
+    },
+    {
+      "es": "pass^k",
+      "en": "pass^k",
+      "def": "Probabilidad de que los k intentos de una tarea salgan bien; mide consistencia."
+    },
+    {
+      "es": "Kappa de Cohen",
+      "en": "Cohen's kappa",
+      "def": "Medida de acuerdo entre dos evaluadores que descuenta el acuerdo esperable por azar."
+    },
+    {
+      "es": "Suite de evaluación",
+      "en": "evaluation suite",
+      "def": "Conjunto de tareas pensado para medir capacidades o comportamientos concretos de un agente."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Tu agente responde \"Listo, reservé los dos termos\", pero el stock en la base no cambió. ¿Cómo debería puntuarlo tu suite?",
+      "opciones": [
+        "Aprobado, porque la respuesta es correcta y cortés",
+        "Desaprobado, porque el evaluador debe mirar el estado final del entorno",
+        "Aprobado si un juez LLM dice que la frase es clara",
+        "Depende de cuántos pasos tomó"
+      ],
+      "correcta": 1,
+      "explicacion": "El **resultado** es el estado final del entorno. La frase es parte de la transcripción; sirve para entender la falla, no para decidir si hubo reserva."
+    },
+    {
+      "pregunta": "Corrés la solución de referencia con el agente oracle y obtenés recompensa 0. ¿Qué concluís?",
+      "opciones": [
+        "El agente evaluado es incapaz",
+        "La tarea o su evaluador están rotos y hay que corregirlos",
+        "Hay que correr más intentos",
+        "Hay que usar un juez LLM en vez de tests"
+      ],
+      "correcta": 1,
+      "explicacion": "La solución de referencia existe para probar que la tarea se puede resolver y que el evaluador funciona. Si no saca 1, el problema es la suite."
+    },
+    {
+      "pregunta": "Un juez y una persona coinciden en 10 de 12 casos, pero el kappa da 0,64. ¿Por qué es más bajo que el 83 % de acuerdo?",
+      "opciones": [
+        "Porque kappa penaliza los casos aprobados",
+        "Porque descuenta el acuerdo que se esperaría por azar dadas las proporciones de cada uno",
+        "Porque kappa solo cuenta los desacuerdos",
+        "Porque hay un error de cálculo"
+      ],
+      "correcta": 1,
+      "explicacion": "κ = (p_o − p_e)/(1 − p_e). Con 7 y 9 aprobados de 12, el acuerdo por azar ya es 0,54, así que el mérito real del juez es menor que el 83 % crudo."
+    },
+    {
+      "pregunta": "Un agente de atención al público acierta 75 % de las veces por intento. ¿Qué métrica refleja mejor si atiende bien a un cliente que escribe tres veces?",
+      "opciones": [
+        "pass@3, que da cerca de 98 %",
+        "pass^3, que da cerca de 42 %",
+        "pass@1 promedio, 75 %",
+        "El tiempo medio de respuesta"
+      ],
+      "correcta": 1,
+      "explicacion": "Si cada interacción tiene que salir bien, importa la **consistencia**: pass^3 = 0,75³ ≈ 0,42. pass@3 mide si sale bien al menos una vez."
+    },
+    {
+      "pregunta": "¿Cuál de estas prácticas reduce el sesgo de posición en un juez que compara dos respuestas?",
+      "opciones": [
+        "Pedirle un puntaje del 1 al 10",
+        "Usar el mismo modelo que corre el agente",
+        "Evaluar cada par en los dos órdenes y aceptar solo veredictos consistentes",
+        "Darle respuestas más largas"
+      ],
+      "correcta": 2,
+      "explicacion": "El **sesgo de posición** hace que el veredicto dependa del orden. Si al invertir A y B el ganador cambia, el veredicto no refleja calidad."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Stanford CS 329Z: Engineering AI Agents (cronograma y lecturas)",
+      "url": "https://cs329z.stanford.edu/"
+    },
+    {
+      "nombre": "CS 329Z: Logistics (consigna de HW2 y calificación)",
+      "url": "https://cs329z.stanford.edu/logistics.html"
+    },
+    {
+      "nombre": "Repositorio inicial de la Tarea 2: cs329z/assignment2-harness",
+      "url": "https://github.com/cs329z/assignment2-harness"
+    },
+    {
+      "nombre": "Anthropic: Demystifying evals for AI agents",
+      "url": "https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents"
+    },
+    {
+      "nombre": "Zheng y otros: Judging LLM-as-a-Judge with MT-Bench and Chatbot Arena (arXiv)",
+      "url": "https://arxiv.org/abs/2306.05685"
+    },
+    {
+      "nombre": "Zhu y otros: Establishing Best Practices for Building Rigorous Agentic Benchmarks (arXiv)",
+      "url": "https://arxiv.org/abs/2507.02825"
+    },
+    {
+      "nombre": "Ofir Press: How to Build Good Language Modeling Benchmarks",
+      "url": "https://ofir.io/How-to-Build-Good-Language-Modeling-Benchmarks/"
+    },
+    {
+      "nombre": "Harbor: Create a task",
+      "url": "https://docs.harborframework.com/tutorials/create-a-task.md"
+    }
+  ],
+  "verificado": "2026-12-16",
+  "videos": []
+}

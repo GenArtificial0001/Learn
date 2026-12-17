@@ -1,0 +1,368 @@
+{
+  "id": "C-1113",
+  "titulo": "Orquestación agéntica con PydanticAI (19 feb)",
+  "subtitulo": "Construí un agente tipado con dependencias, herramientas, salida validada, reintentos y límites, y elegí cuándo conviene un framework más pesado",
+  "modulo": "Stanford University · CS 224G: Building and Scaling LLM Applications · Módulo 13",
+  "programa": "stanford-cs224g",
+  "minutos": 27,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Explicar las piezas de un agente de PydanticAI: modelo, instrucciones, herramientas, dependencias y tipo de salida",
+    "Escribir herramientas con RunContext y ModelRetry, y validar la salida con un modelo de Pydantic y un output_validator",
+    "Acotar costo y riesgo con UsageLimits, conexiones de solo lectura y listas de tablas permitidas",
+    "Comparar PydanticAI, LangGraph, CrewAI y OpenAI Agents SDK según cuánto deciden por vos",
+    "Probar un agente sin llamar al modelo y estimar a mano cuántos pedidos y cuánto cuesta una corrida"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla el **módulo 13 de CS 224G: Building and Scaling LLM Applications** (Stanford University): la clase del jueves 19 de febrero, *Agentic Orchestration with PydanticAI* (orquestación agéntica con PydanticAI). Es una clase invitada. El tema que publicamos para esta sesión es:\n\n- Leonie Freisinger, Dryft\n\nLa página oficial del cronograma describe la sesión con cuatro puntos, que seguimos en este orden:\n\n1. Cómo construir un agente (casi) listo para producción con PydanticAI\n2. Frameworks de orquestación livianos vs. pesados (PydanticAI vs. LangGraph, CrewAI, OpenAI Agents SDK)\n3. Aplicación real: IA para operaciones de manufactura en Dryft\n4. Implementación práctica de un agente\n\nComo materiales, la página enlaza las diapositivas (*Lecture Notes*) y un repositorio base (*Base Agent Repo*).\n\n**Qué podemos contar.** La clase no se grabó. Explicamos cada punto con la documentación oficial de PydanticAI y de los otros frameworks, código propio y un ejemplo de manufactura armado para esta lección; lo que viene de las diapositivas o del repositorio lo decimos, y no reconstruimos la charla."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Leonie Freisinger, Dryft: quién da la clase y qué materiales dejó",
+      "md": "**Leonie Freisinger, Dryft.** La página oficial presenta la sesión como una clase invitada de Leonie Freisinger, de **Dryft**. Las fuentes públicas dicen poco de la empresa y no conviene inflarlo: las diapositivas cierran con su lema (\"We love speed\" y una invitación a \"Accelerating Industrial Progress\", acelerar el progreso industrial), y la descripción oficial dice que la aplicación real que se muestra es IA para operaciones de manufactura. No hay detalles del producto, así que no los inventamos.\n\nLo valioso son los dos materiales que dejó:\n\n- **Las diapositivas** (clase 14) recorren: cómo construir un agente (casi) listo para producción, modelos de Pydantic autodocumentados, los conceptos centrales de PydanticAI, un agente SQL simple y lo que falta para producción.\n- **El repositorio *pydanticai-base-agent*** (licencia MIT, Python 3.12): según su README, una demostración para enseñar los conceptos de forma progresiva, con un agente SQL que responde preguntas sobre una base desde una interfaz de chat (Chainlit). Separa en módulos el agente, una clase base con streaming y monitoreo opcional con Langfuse, una fábrica de modelos para OpenAI, Anthropic o Google, las dependencias, los modelos de salida, las instrucciones dinámicas y las herramientas SQL con reintentos.\n\nEsa organización ya es una lección: **separar** qué necesita el agente (dependencias), qué sabe hacer (herramientas), qué le decís (instrucciones) y qué tiene que devolver (salida)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "1. Cómo construir un agente (casi) listo para producción con PydanticAI",
+      "md": "**Cómo construir un agente (casi) listo para producción con PydanticAI.** Lo intuitivo primero: un agente es un programa que, en un bucle, le pregunta a un modelo qué hacer, ejecuta las herramientas que pide y vuelve a preguntar hasta tener una respuesta final. El problema es que el modelo habla en texto y tu programa necesita datos con forma: un número de minutos, una consulta SQL. La ingeniería de un agente de producción está en ese borde.\n\n**PydanticAI** ataca justo ese borde. Viene del equipo de **Pydantic**, la biblioteca de validación de datos de Python, y su idea es que todo lo que entra y sale del modelo tenga un tipo validable. La documentación define un `Agent` como un paquete de cinco cosas:\n\n- **Modelo**: un texto con prefijo de proveedor, como `\"openai:gpt-4.1\"` (el valor por defecto del repositorio de la clase).\n- **Tipo de salida (`output_type`)**: si pasás una clase de Pydantic, su esquema JSON se expone al modelo como una herramienta especial de salida y lo que vuelve se valida; si no valida, se le pide al modelo que corrija. En `result.output` tenés un objeto de tu clase, no texto.\n- **Dependencias (`deps_type` y `RunContext`)**: lo que las herramientas necesitan del mundo (la conexión a la base, el nombre de la planta) se declara como un tipo, se pasa con `deps=` y se lee con `ctx.deps`. `deps_type` no se usa en ejecución: sirve para el chequeo de tipos.\n- **Herramientas**: funciones con `@agent.tool` (reciben `ctx: RunContext[...]` primero) o `@agent.tool_plain` (no lo necesitan). El *docstring* es la descripción que lee el modelo, y las de cada parámetro salen de docstrings en formato Google, NumPy o Sphinx.\n- **Instrucciones**: texto fijo o funciones con `@agent.instructions` que leen el contexto y arman el texto en cada corrida.\n\n**Lo que lo hace \"casi\" de producción.** Las diapositivas listan seis conceptos usados en el agente SQL: salida validada, instrucciones dinámicas, inyección de dependencias con `RunContext`, herramientas autodocumentadas, streaming con `Agent.iter()` y `ModelRetry`. Dos merecen detalle:\n\n- **`ModelRetry`** es una excepción que levanta una herramienta o un validador para que su mensaje vuelva al modelo y lo intente de nuevo. Es la diferencia entre un agente que se cae con un SQL malo y uno que lee \"la tabla `sueldos` no está permitida\" y corrige. Los reintentos tienen presupuesto: por defecto, uno para la salida.\n- **`agent.iter()`** recorre la corrida nodo por nodo (`UserPromptNode`, `ModelRequestNode`, `CallToolsNode`, `End`), útil para mostrar progreso o cortar a mitad de camino.\n\nAdemás de `run_sync()` hay `run()`, `run_stream()` y `run_stream_events()`. Y un seguro que conviene poner siempre: **`UsageLimits`**, que limita pedidos al modelo (`request_limit`, por defecto 50), llamadas a herramientas, tokens o costo; si se pasa, termina con `UsageLimitExceeded`."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Una corrida de PydanticAI por dentro",
+      "mermaid": "flowchart TD\n  A[\"agent.run_sync(pregunta, deps=..., usage_limits=...)\"] --> B[\"Instrucciones dinámicas leen ctx.deps\"]\n  B --> C[\"Pedido al modelo con herramientas y esquema de salida\"]\n  C --> L{\"¿Se pasó del límite de uso?\"}\n  L -- sí --> X[\"UsageLimitExceeded\"]\n  L -- no --> D{\"¿El modelo pide una herramienta?\"}\n  D -- sí --> E[\"Herramienta con ctx.deps\"]\n  E --> F{\"¿Levantó ModelRetry?\"}\n  F -- sí --> G[\"El mensaje de error vuelve al modelo\"]\n  F -- no --> H[\"El resultado vuelve al modelo\"]\n  G --> C\n  H --> C\n  D -- no --> I[\"Validar contra output_type y output_validator\"]\n  I --> J{\"¿Valida?\"}\n  J -- no --> G\n  J -- sí --> K[\"result.output: objeto tipado\"]",
+      "pie": "Armado a partir de la documentación oficial de PydanticAI (agentes, salida y dependencias). Simplificado: los presupuestos de reintento se cuentan por herramienta y por salida."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Agente de paradas de planta con PydanticAI",
+      "lenguaje": "python",
+      "codigo": "# agente_paradas.py  -- pip install pydantic-ai   (y OPENAI_API_KEY en el entorno)\nimport re\nimport sqlite3\nfrom dataclasses import dataclass\n\nfrom pydantic import BaseModel, Field\nfrom pydantic_ai import Agent, ModelRetry, RunContext, UsageLimitExceeded, UsageLimits\n\n\n@dataclass\nclass Deps:                                   # lo que el agente necesita para trabajar\n    db: sqlite3.Connection\n    tablas_permitidas: tuple[str, ...]\n    planta: str\n\n\nclass Respuesta(BaseModel):                   # salida validada (modelo autodocumentado)\n    sql: str = Field(description=\"Consulta SELECT que se ejecutó\")\n    minutos_parada: int = Field(ge=0, description=\"Total de minutos de parada\")\n    explicacion: str = Field(description=\"Respuesta breve para el jefe de turno\")\n\n\ndef validar_sql(sql: str, permitidas: tuple[str, ...]) -> None:\n    \"\"\"Lógica pura, testeable sin modelo: solo SELECT y solo tablas permitidas.\"\"\"\n    if not sql.lstrip().upper().startswith(\"SELECT\"):\n        raise ValueError(\"Solo se permiten consultas SELECT.\")\n    usadas = set(re.findall(r\"(?:from|join)\\s+(\\w+)\", sql, flags=re.I))\n    prohibidas = usadas - set(permitidas)\n    if prohibidas:\n        raise ValueError(f\"Tablas no permitidas: {sorted(prohibidas)}. Usá: {list(permitidas)}\")\n\n\nagente = Agent(\"openai:gpt-4.1\", deps_type=Deps, output_type=Respuesta)\n\n\n@agente.instructions\ndef contexto(ctx: RunContext[Deps]) -> str:   # instrucciones dinámicas: leen las deps\n    return (f\"Sos analista de mantenimiento de la planta {ctx.deps.planta}. \"\n            f\"Solo podés consultar: {', '.join(ctx.deps.tablas_permitidas)}.\")\n\n\n@agente.tool\ndef consultar(ctx: RunContext[Deps], sql: str) -> list[tuple]:\n    \"\"\"Ejecuta una consulta SELECT de solo lectura y devuelve hasta 50 filas.\n\n    Args:\n        sql: Consulta SQL que empieza con SELECT.\n    \"\"\"\n    try:\n        validar_sql(sql, ctx.deps.tablas_permitidas)\n        return ctx.deps.db.execute(sql).fetchmany(50)\n    except (ValueError, sqlite3.Error) as e:\n        raise ModelRetry(f\"{e} Corregí la consulta.\")   # el mensaje vuelve al modelo\n\n\n@agente.output_validator\ndef chequear(ctx: RunContext[Deps], salida: Respuesta) -> Respuesta:\n    try:\n        validar_sql(salida.sql, ctx.deps.tablas_permitidas)\n    except ValueError as e:\n        raise ModelRetry(str(e))\n    return salida\n\n\nif __name__ == \"__main__\":\n    db = sqlite3.connect(\"file:planta.db?mode=ro\", uri=True)      # conexión de solo lectura\n    deps = Deps(db, (\"paradas\", \"produccion\"), \"Córdoba\")\n    try:\n        r = agente.run_sync(\"¿Cuántos minutos paró la línea 2 el 18 de febrero y por qué?\",\n                            deps=deps, usage_limits=UsageLimits(request_limit=8))\n        print(r.output)\n        print(r.usage)\n    except UsageLimitExceeded as e:\n        print(\"Se cortó por límite de uso:\", e)\n",
+      "pie": "Requiere `pip install pydantic-ai`, una clave de OpenAI en `OPENAI_API_KEY` y una base `planta.db`; no se ejecutó acá. API según la documentación oficial: `Agent(modelo, deps_type=..., output_type=...)`, `@agent.instructions`, `@agent.tool`, `@agent.output_validator`, `ModelRetry`, `UsageLimits(request_limit=...)` y `result.usage`. El nombre del modelo es un ejemplo: la documentación recomienda elegirlo del registro de modelos de PydanticAI."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "El juguete que corre: las mismas ideas sin instalar nada",
+      "md": "No podemos correr PydanticAI acá sin instalarlo y sin clave, así que lo que sigue es un **modelo de juguete** con solo la biblioteca estándar (incluido `sqlite3`). Reproduce cuatro ideas: un decorador `tool` que toma la descripción del docstring, dependencias que llegan por `ctx.deps`, una excepción `ModelRetry` cuyo mensaje vuelve al modelo y una salida tipada que se valida, más un `request_limit` que corta la corrida.\n\nEn lugar de un LLM usamos un **modelo falso**: una función con un guion, la misma idea que `FunctionModel` en las pruebas de PydanticAI. El guion se equivoca dos veces: consulta la tabla `sueldos`, que no está permitida, y entrega una respuesta sin el campo `explicacion`. Fijate cómo cada error vuelve como mensaje de reintento y el modelo corrige."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete: agente con dependencias, ModelRetry, salida validada y límite de pedidos",
+      "lenguaje": "python",
+      "codigo": "import inspect, sqlite3\nfrom dataclasses import dataclass, fields\n\nclass ModelRetry(Exception): pass\nclass UsageLimitExceeded(Exception): pass\n\n@dataclass\nclass RunContext:\n    deps: object\n\nclass Agent:\n    def __init__(self, model, output_type, request_limit=50, retries=1):\n        self.model, self.output_type = model, output_type\n        self.request_limit, self.retries, self.tools = request_limit, retries, {}\n\n    def tool(self, f):                       # el docstring es la descripción\n        self.tools[f.__name__] = (f, inspect.getdoc(f))\n        return f\n\n    def validar(self, datos):                # chequea campos y tipos de la salida\n        tipos = {c.name: c.type for c in fields(self.output_type)}\n        if set(datos) != set(tipos):\n            raise ModelRetry(f\"esperaba los campos {sorted(tipos)}\")\n        return self.output_type(**datos)\n\n    def run_sync(self, prompt, deps):\n        ctx, mensajes, pedidos, fallas = RunContext(deps), [(\"usuario\", prompt)], 0, 0\n        while True:\n            if pedidos >= self.request_limit:\n                raise UsageLimitExceeded(f\"request_limit={self.request_limit}\")\n            pedidos += 1\n            tipo, cont = self.model(mensajes)\n            try:\n                if tipo == \"tool\":\n                    nombre, args = cont\n                    mensajes.append((\"herramienta\", self.tools[nombre][0](ctx, **args)))\n                else:\n                    return self.validar(cont), pedidos, mensajes\n            except ModelRetry as e:\n                fallas += 1\n                if fallas > self.retries:\n                    raise RuntimeError(\"se agotaron los reintentos\")\n                mensajes.append((\"reintento\", str(e)))\n\n@dataclass\nclass Deps:\n    db: sqlite3.Connection\n    tablas_permitidas: tuple\n\n@dataclass\nclass Respuesta:\n    minutos_parada: int\n    explicacion: str\n\ndb = sqlite3.connect(\":memory:\")\ndb.executescript(\"\"\"CREATE TABLE paradas (linea TEXT, fecha TEXT, motivo TEXT, minutos INTEGER);\nINSERT INTO paradas VALUES ('L2','2026-02-18','cambio de formato',35),\n ('L2','2026-02-18','falta de material',50), ('L1','2026-02-18','falla de sensor',20);\nCREATE TABLE sueldos (legajo INTEGER, monto INTEGER);\"\"\")\n\ndef modelo_falso(mensajes):                  # como FunctionModel: un guion que se equivoca\n    paso = len(mensajes)\n    if paso == 1:\n        return \"tool\", (\"consultar\", {\"sql\": \"SELECT * FROM sueldos\"})\n    if paso == 2:\n        return \"tool\", (\"consultar\", {\"sql\": \"SELECT SUM(minutos) FROM paradas \"\n                                             \"WHERE linea='L2' AND fecha='2026-02-18'\"})\n    if paso == 3:\n        return \"final\", {\"minutos_parada\": 85}\n    return \"final\", {\"minutos_parada\": 85, \"explicacion\": \"La línea 2 paró 85 minutos el 18/2.\"}\n\nagente = Agent(modelo_falso, Respuesta, request_limit=6, retries=2)\n\n@agente.tool\ndef consultar(ctx, sql: str):\n    \"\"\"Ejecuta una consulta SELECT de solo lectura sobre las tablas permitidas.\"\"\"\n    if any(t in sql and t not in ctx.deps.tablas_permitidas for t in (\"paradas\", \"sueldos\")):\n        raise ModelRetry(f\"tabla no permitida; usá {ctx.deps.tablas_permitidas}\")\n    return ctx.deps.db.execute(sql).fetchall()\n\ndeps = Deps(db, (\"paradas\",))\nsalida, pedidos, mensajes = agente.run_sync(\"¿Cuántos minutos paró la L2 el 18/2?\", deps)\nfor rol, texto in mensajes:\n    print(f\"[{rol}] {texto}\")\nprint(\"Salida:\", salida, \"| pedidos:\", pedidos)\nagente.request_limit = 3\ntry:\n    agente.run_sync(\"¿Cuántos minutos paró la L2 el 18/2?\", deps)\nexcept UsageLimitExceeded as e:\n    print(\"Corte por límite de uso:\", e)\n",
+      "salida": "[usuario] ¿Cuántos minutos paró la L2 el 18/2?\n[reintento] tabla no permitida; usá ('paradas',)\n[herramienta] [(85,)]\n[reintento] esperaba los campos ['explicacion', 'minutos_parada']\nSalida: Respuesta(minutos_parada=85, explicacion='La línea 2 paró 85 minutos el 18/2.') | pedidos: 4\nCorte por límite de uso: request_limit=3",
+      "pie": "Solo biblioteca estándar. Imita las ideas de PydanticAI, no su API exacta: acá un único contador de fallas cubre herramientas y salida, y PydanticAI lleva presupuestos separados."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: cuántos pedidos y cuánto cuesta una corrida",
+      "md": "Contemos a mano los pedidos al modelo de la corrida del juguete y estimemos su costo. Si $c_k$ es el costo del pedido $k$, el total es $C = \\sum_k c_k$, y como el historial crece, **cada pedido cuesta más que el anterior**. En palabras: cada reintento agrega un pedido y reenvía toda la conversación.",
+      "pasos": [
+        "Pedido 1: el modelo llama a `consultar` con `SELECT * FROM sueldos`. La herramienta levanta `ModelRetry` (tabla no permitida). Falla 1 de 2 permitidas.",
+        "Pedido 2: el modelo consulta `paradas` de la línea L2 el 2026-02-18. Las filas son 35 (cambio de formato) y 50 (falta de material): 35 + 50 = 85.",
+        "Pedido 3: entrega la salida sin `explicacion`; la validación levanta `ModelRetry`. Falla 2 de 2.",
+        "Pedido 4: entrega los dos campos con 85 minutos y valida. Total: 4 pedidos, como muestra el juguete. Con `request_limit = 3` no llega al cuarto y termina con `UsageLimitExceeded`.",
+        "Costo ilustrativo: 1.500 tokens de entrada en el pedido 1 y 150 más de historial en cada uno: 1.500 + 1.650 + 1.800 + 1.950 = 6.900 de entrada; con 60 de salida por respuesta, 240.",
+        "Con US$ 2 y US$ 8 por millón (ilustrativos): 6.900 × 2 / 10⁶ + 240 × 8 / 10⁶ = 0,0138 + 0,00192 = US$ 0,01572. Sin los dos errores serían 2 pedidos: 3.150 de entrada y 120 de salida, US$ 0,00726. Los reintentos más que duplican el costo."
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Cuántos reintentos conviene permitir",
+      "md": "El presupuesto de reintentos es una perilla de calidad contra costo. Con un modelo sencillo de probabilidad se ve claro. Supongamos que cada intento produce una salida válida con probabilidad $p$, independiente de los demás (es una simplificación: en la práctica, el mensaje de error ayuda y el segundo intento suele ser mejor). Con $r$ reintentos, la probabilidad de terminar bien es $1-(1-p)^{r+1}$, y la cantidad esperada de intentos es $\\sum_{k=0}^{r}(1-p)^k$. En palabras: cada reintento extra recupera una fracción cada vez más chica de los casos que fallan.\n\nEjemplo a mano con $p = 0{,}6$ y un reintento: $1 - 0{,}4^2 = 0{,}84$. Con dos: $1 - 0{,}4^3 = 0{,}936$. El primer reintento suma 24 puntos; el segundo, 9,6; el tercero, 3,8. El gráfico muestra la misma cuenta para tres valores de $p$."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Cada reintento extra rinde menos",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "0",
+            "1",
+            "2",
+            "3"
+          ],
+          "datasets": [
+            {
+              "label": "p = 0,6",
+              "data": [
+                0.6,
+                0.84,
+                0.936,
+                0.974
+              ]
+            },
+            {
+              "label": "p = 0,8",
+              "data": [
+                0.8,
+                0.96,
+                0.992,
+                0.998
+              ]
+            },
+            {
+              "label": "p = 0,95",
+              "data": [
+                0.95,
+                0.997,
+                1.0,
+                1.0
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Reintentos permitidos (r)"
+              }
+            },
+            "y": {
+              "min": 0.5,
+              "max": 1,
+              "title": {
+                "display": true,
+                "text": "Probabilidad de salida válida"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Valores calculados con 1 − (1 − p)^(r + 1), redondeados a tres decimales; supuesto ilustrativo de intentos independientes."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "2. Frameworks livianos vs. pesados: PydanticAI, LangGraph, CrewAI y OpenAI Agents SDK",
+      "md": "**Frameworks de orquestación livianos vs. pesados (PydanticAI vs. LangGraph, CrewAI, OpenAI Agents SDK).** Todos resuelven el mismo bucle (modelo, herramientas, salida), pero difieren en **cuánto deciden por vos**. Un framework **liviano** te da piezas tipadas y te deja escribir el flujo en Python; uno **pesado** te propone una estructura propia (un grafo, un equipo de roles) y un entorno que maneja estado, persistencia o traspasos. No es mejor o peor: es cuánto control cedés a cambio de cuánta infraestructura te ahorrás.\n\nLo que dice la documentación de cada uno:\n\n- **PydanticAI**: un `Agent` con dependencias, herramientas y salida tipadas; el flujo lo escribís vos. Si hace falta, ofrece grafos (Pydantic Graph), subagentes y ejecución durable con integraciones como Temporal, DBOS o Prefect.\n- **LangGraph** se define como \"un framework de orquestación de bajo nivel y un entorno de ejecución\" para agentes con estado y de larga duración. Armás un `StateGraph` con nodos (funciones que leen y actualizan un estado) y aristas. Destaca ejecución durable, streaming, intervención humana y memoria.\n- **CrewAI** modela un equipo: agentes con `role`, `goal` y `backstory`, tareas (`Task`) con `description` y `expected_output`, y una `Crew` con proceso `sequential` o `hierarchical`.\n- **OpenAI Agents SDK** se centra en los **traspasos** (*handoffs*): un agente delega en otro, y el traspaso se le presenta al modelo como una herramienta (por ejemplo, `transfer_to_refund_agent`). Suma *guardrails* de entrada y salida.\n\n**Cómo elegir.** (1) ¿El flujo es corto y lo controla el código? Un framework liviano alcanza y es más fácil de depurar y testear. (2) ¿Necesitás pausar, retomar o esperar aprobación humana durante horas? Pesa tener persistencia y ejecución durable de fábrica. (3) ¿El problema se piensa como roles que se pasan trabajo? Un modelo de equipo o de traspasos te ahorra código. En sprints de dos semanas, empezar liviano y sumar estructura cuando el problema la pide suele ser lo más rápido."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Comparación de los cuatro frameworks de la clase",
+      "columnas": [
+        "Framework",
+        "Unidad central",
+        "Cómo se coordina el trabajo",
+        "Fuerte en",
+        "Cuándo lo elegirías"
+      ],
+      "filas": [
+        [
+          "PydanticAI",
+          "Agent con deps_type y output_type",
+          "Código Python propio; opcional: grafos y subagentes",
+          "Validación de tipos, inyección de dependencias, tests con modelos falsos",
+          "Agente tipado de pocos pasos que tiene que devolver datos confiables"
+        ],
+        [
+          "LangGraph",
+          "StateGraph con nodos y aristas",
+          "El grafo define el flujo sobre un estado compartido",
+          "Ejecución durable, intervención humana, memoria",
+          "Flujos largos con estado, pausas y aprobaciones"
+        ],
+        [
+          "CrewAI",
+          "Agentes con rol, objetivo e historia; tareas",
+          "Crew con proceso secuencial o jerárquico",
+          "Modelar equipos de roles que se pasan tareas",
+          "Trabajos que se describen como un equipo con funciones distintas"
+        ],
+        [
+          "OpenAI Agents SDK",
+          "Agent con handoffs",
+          "Traspasos presentados como herramientas",
+          "Delegación entre agentes especializados y guardrails",
+          "Atención con triaje y derivación a especialistas"
+        ]
+      ],
+      "pie": "Columnas armadas con la documentación oficial de cada framework (PydanticAI, LangGraph overview, CrewAI Tasks y OpenAI Agents SDK Handoffs). La clasificación liviano o pesado y la columna \"cuándo lo elegirías\" son criterio de esta lección."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "3. Aplicación real: IA para operaciones de manufactura",
+      "md": "**Aplicación real: IA para operaciones de manufactura en Dryft.** Como las fuentes públicas no detallan el producto de Dryft, desarrollamos el tipo de problema con un ejemplo propio e ilustrativo: una planta de envases en Córdoba con tres líneas.\n\n**Por qué la manufactura es buen terreno para agentes.** Las preguntas importantes están desparramadas en varias fuentes: paradas, producción por turno, órdenes de mantenimiento, repuestos. El jefe de turno quiere saber \"¿por qué paró la línea 2 ayer?\" y hoy lo arma cruzando planillas. Un agente con herramientas de consulta hace ese cruce en segundos.\n\n**Por qué es exigente.** Los números se usan para decidir: si el agente inventa 120 minutos de parada en lugar de 85, alguien reprograma mal la producción. Ahí pagan las ideas de PydanticAI: `minutos_parada` es un entero mayor o igual a cero, el SQL ejecutado queda en la respuesta para auditarlo y las tablas sensibles quedan fuera por diseño.\n\n**Un indicador típico: OEE.** La eficiencia general de los equipos (*overall equipment effectiveness*) es disponibilidad × rendimiento × calidad. Ejemplo ilustrativo: un turno de 480 minutos con 85 de parada tiene disponibilidad (480 − 85) / 480 = 0,823; con rendimiento de 0,90 y 98 % de piezas buenas, OEE = 0,823 × 0,90 × 0,98 ≈ 0,726. Un agente útil no calcula esto de memoria: llama a una herramienta que hace la cuenta con los datos.\n\n**De la demo a la planta.** Las diapositivas cierran con lo que separa el agente de ejemplo de uno de producción: la demo usa SQLite, una fábrica simple de dependencias, instrucciones simples, herramientas fijas, streaming con Chainlit y ningún monitoreo; para producción nombran PostgreSQL, una fábrica de dependencias con caché en Redis, prompts armados por secciones y plantillas, herramientas asignadas por agente, WebSockets y Langfuse. Usala como checklist."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "4. Implementación práctica de un agente: estructura, pruebas y errores comunes",
+      "md": "**Implementación práctica de un agente.** La parte práctica gira alrededor del repositorio base. Su README lo levanta con `make setup`, un `.env` con tu `OPENAI_API_KEY` y `make run` (interfaz en `localhost:8000`), y usa una variable `DEMO_LEVEL` con cuatro niveles que suman conceptos de a uno: 1, solo salida estructurada (un plan de consulta); 2, exploración del esquema con dependencias y `RunContext`; 3, ejecución completa; 4, `ModelRetry` y Langfuse.\n\n**Estructura.** Copiá esa separación (dependencias, modelos de salida, instrucciones, herramientas, agente) y sacá la lógica que no depende del modelo a funciones puras como `validar_sql`: se testean sin gastar un token.\n\n**Probar sin llamar a la API.** La guía de pruebas de PydanticAI propone: `models.ALLOW_MODEL_REQUESTS = False`, que hace fallar cualquier pedido real; `agent.override(model=...)`, que cambia el modelo (o las dependencias) dentro de un `with`; y dos modelos falsos: **`TestModel`**, que llama a todas las herramientas con datos generados desde sus esquemas, y **`FunctionModel`**, que delega en una función tuya (como el juguete). `capture_run_messages()` te deja ver qué herramientas se llamaron. Como `TestModel` inventa argumentos, en un agente con tablas permitidas va a disparar reintentos; para un recorrido concreto, `FunctionModel` es más preciso.\n\n**Errores comunes:**\n\n- **Confundir `tool` con `tool_plain`**: si la función recibe `ctx`, va `@agent.tool`.\n- **Docstrings pobres**: el modelo elige herramientas por su descripción; \"Consulta\" no dice nada.\n- **Confiar en el regex como seguridad**: `validar_sql` es una primera barrera; la defensa real es una conexión o usuario **de solo lectura** con permisos mínimos.\n- **Olvidar que lo que devuelve una herramienta entra al contexto**: un comentario de mantenimiento escrito por terceros se lee como cualquier texto. Tratalo como dato, no como instrucción.\n- **No poner límites**: sin `UsageLimits`, un modelo que insiste con un error puede encadenar hasta 50 pedidos."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Tests sin modelo: la lógica que no depende del LLM",
+      "lenguaje": "python",
+      "codigo": "# test_agente.py  -- pip install pydantic-ai pytest   |   correr: pytest -q\nimport pytest\nfrom pydantic_ai import models\nfrom agente_paradas import validar_sql\n\nmodels.ALLOW_MODEL_REQUESTS = False      # si algo intenta llamar a la API real, el test falla\n\nPERMITIDAS = (\"paradas\", \"produccion\")\n\ndef test_acepta_select_sobre_tabla_permitida():\n    validar_sql(\"SELECT SUM(minutos) FROM paradas WHERE linea = 'L2'\", PERMITIDAS)\n\n@pytest.mark.parametrize(\"sql\", [\n    \"DELETE FROM paradas\",\n    \"SELECT * FROM sueldos\",\n    \"SELECT p.minutos FROM paradas p JOIN sueldos s ON 1 = 1\",\n])\ndef test_rechaza_lo_peligroso(sql):\n    with pytest.raises(ValueError):\n        validar_sql(sql, PERMITIDAS)\n",
+      "pie": "Requiere `pip install pydantic-ai pytest` y el archivo `agente_paradas.py` de arriba en la misma carpeta; no se ejecutó acá. `models.ALLOW_MODEL_REQUESTS = False` según la guía de pruebas de PydanticAI."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Implementá tu propio agente tipado de manufactura",
+      "md": "Vas a construir un agente que responda preguntas sobre producción y paradas de una planta, con salida validada, reintentos y límites, y probarlo sin llamar al modelo.",
+      "pasos": [
+        "Creá `planta.db` con `paradas(linea, fecha, motivo, minutos)` y `produccion(linea, fecha, turno, piezas_buenas, piezas_malas)`, 10 filas o más cada una, y una tabla `sueldos` que el agente no pueda leer.",
+        "Copiá `agente_paradas.py` y agregá `produccion` a las tablas permitidas.",
+        "Agregá una herramienta `calcular_oee(linea, fecha, minutos_turno)` que devuelva disponibilidad, calidad y OEE (rendimiento fijo de 0,9).",
+        "Agregá a `Respuesta` un campo opcional `oee: float | None` con `ge=0` y `le=1`.",
+        "Escribí tests: los de `validar_sql`, uno de `calcular_oee` con números que puedas verificar a mano, y dejá `models.ALLOW_MODEL_REQUESTS = False`.",
+        "Corré el agente con tu clave y tres preguntas: una de paradas, una de OEE y una que pida datos de `sueldos`. Usá `UsageLimits(request_limit=8)` e imprimí `result.usage`.",
+        "Anotá cuántos pedidos al modelo hizo cada pregunta y compará con la cuenta del ejemplo resuelto."
+      ],
+      "listo": "Está bien si: los tests pasan sin red; `calcular_oee` da el mismo número que tu cuenta a mano; la pregunta sobre sueldos termina con una respuesta que no muestra datos de esa tabla (y ves al menos un reintento en los mensajes); ninguna corrida supera 8 pedidos; y `result.output` es siempre un objeto `Respuesta`, nunca un texto suelto.",
+      "solucion": "**Herramienta de OEE (esqueleto):** `calcular_oee(ctx: RunContext[Deps], linea: str, fecha: str, minutos_turno: int) -> dict`, con docstring en formato Google que describa los tres parámetros. Adentro: `SELECT COALESCE(SUM(minutos), 0) FROM paradas WHERE linea = ? AND fecha = ?` y la suma de piezas buenas y malas de `produccion` con los mismos parámetros `?` (nunca armando el SQL con texto del modelo). Si no hay producción, `raise ModelRetry(\"No hay producción registrada para esa línea y fecha.\")`. Devuelve disponibilidad = (turno − parada) / turno, calidad = buenas / (buenas + malas) y OEE = disponibilidad × 0,9 × calidad.\n\n**Verificación a mano:** con 480 minutos, 85 de parada, 4.900 piezas buenas y 100 malas: disponibilidad = 395 / 480 = 0,823; calidad = 4.900 / 5.000 = 0,98; OEE = 0,823 × 0,9 × 0,98 ≈ 0,726. Un test con esas filas y `pytest.approx(0.726, abs=0.001)` tiene que pasar."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Un agente \"casi de producción\" no se define por cuántos agentes coordina, sino por **cuánto de lo que entra y sale del modelo está tipado y validado**. PydanticAI te da esas piezas: **dependencias** que llegan por `RunContext`, **herramientas** autodocumentadas, una **salida** que es un objeto de tu clase, **`ModelRetry`** para que el modelo corrija en lugar de romper, y **límites de uso** para que un error no se vuelva una factura. Empezá liviano, testeá sin modelo, y sumá grafos, traspasos o ejecución durable solo cuando tu flujo de verdad los pida."
+    }
+  ],
+  "resumen": [
+    "La clase invitada de **Leonie Freisinger (Dryft)** en CS 224G muestra cómo construir un agente (casi) listo para producción con **PydanticAI**, compara frameworks de orquestación y deja un repositorio base con un agente SQL.",
+    "Un `Agent` de PydanticAI junta modelo, instrucciones, herramientas, **dependencias** (`deps_type`, leídas con `ctx.deps`) y **tipo de salida** (`output_type`), que se valida y llega como objeto en `result.output`.",
+    "**`ModelRetry`** devuelve el error al modelo para que corrija, con un presupuesto de reintentos; **`UsageLimits`** corta corridas que se alargan.",
+    "Cada reintento agrega un pedido y reenvía el historial: el primero rinde mucho y los siguientes cada vez menos, así que conviene limitarlos.",
+    "Frameworks **livianos** como PydanticAI te dejan escribir el flujo en Python; los **pesados** como LangGraph, CrewAI u OpenAI Agents SDK aportan grafos con estado, equipos de roles o traspasos.",
+    "Para producción: lógica pura testeada sin modelo, `ALLOW_MODEL_REQUESTS = False` en los tests, base de solo lectura y monitoreo."
+  ],
+  "glosario": [
+    {
+      "es": "PydanticAI",
+      "en": "Pydantic AI",
+      "def": "Framework de Python para construir agentes con dependencias, herramientas y salidas tipadas y validadas con Pydantic."
+    },
+    {
+      "es": "RunContext",
+      "en": "RunContext",
+      "def": "Objeto que PydanticAI pasa a herramientas, instrucciones y validadores; da acceso a las dependencias en ctx.deps."
+    },
+    {
+      "es": "ModelRetry",
+      "en": "ModelRetry",
+      "def": "Excepción que una herramienta o un validador levanta para que su mensaje vuelva al modelo y este lo intente de nuevo."
+    },
+    {
+      "es": "Instrucciones dinámicas",
+      "en": "dynamic instructions",
+      "def": "Instrucciones del agente que se arman en cada corrida con una función que puede leer las dependencias."
+    },
+    {
+      "es": "Límites de uso",
+      "en": "usage limits",
+      "def": "Topes por corrida a pedidos al modelo, llamadas a herramientas, tokens o costo; al pasarlos, la corrida termina con error."
+    },
+    {
+      "es": "TestModel",
+      "en": "TestModel",
+      "def": "Modelo falso de PydanticAI para pruebas que llama a todas las herramientas con datos generados y devuelve una salida con la forma correcta."
+    },
+    {
+      "es": "Inyección de dependencias",
+      "en": "dependency injection",
+      "def": "Pasarle a un componente lo que necesita desde afuera en lugar de que lo cree adentro, lo que permite cambiarlo en las pruebas."
+    },
+    {
+      "es": "Salida estructurada",
+      "en": "structured output",
+      "def": "Respuesta del modelo con una forma fija definida por un esquema, validada antes de que la use el programa."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Tu herramienta necesita la conexión a la base que pasaste en deps=. ¿Cómo la declarás?",
+      "opciones": [
+        "Con @agent.tool_plain y una variable global",
+        "Con @agent.tool y un primer parámetro ctx: RunContext[Deps], leyendo ctx.deps.db",
+        "Con deps_type, que crea la conexión en tiempo de ejecución",
+        "Pasando la conexión dentro del prompt"
+      ],
+      "correcta": 1,
+      "explicacion": "Las herramientas que necesitan contexto usan **`@agent.tool`** con `RunContext` como primer parámetro; las dependencias están en **`ctx.deps`**. `deps_type` solo sirve para el chequeo de tipos."
+    },
+    {
+      "pregunta": "El modelo pide datos de una tabla no permitida. ¿Qué conviene que haga la herramienta?",
+      "opciones": [
+        "Devolver una lista vacía sin avisar",
+        "Terminar el programa con sys.exit()",
+        "Levantar ModelRetry con un mensaje que diga qué tablas puede usar",
+        "Ejecutar la consulta igual y filtrar después"
+      ],
+      "correcta": 2,
+      "explicacion": "**`ModelRetry`** hace que el mensaje vuelva al modelo para que corrija; una lista vacía le haría creer que no hay datos."
+    },
+    {
+      "pregunta": "Si cada intento sale bien con probabilidad 0,6 y son independientes, ¿cuál es la probabilidad de terminar bien con 2 reintentos?",
+      "opciones": [
+        "0,84",
+        "0,936",
+        "0,6",
+        "0,974"
+      ],
+      "correcta": 1,
+      "explicacion": "Con r = 2 hay 3 intentos: 1 − 0,4³ = 1 − 0,064 = **0,936**."
+    },
+    {
+      "pregunta": "Tu flujo tiene que esperar la aprobación de un supervisor durante horas y retomar donde quedó. Según su documentación, ¿qué framework de la clase pone eso como punto fuerte?",
+      "opciones": [
+        "CrewAI, por sus procesos secuenciales",
+        "LangGraph, por su ejecución durable e intervención humana",
+        "OpenAI Agents SDK, por los handoffs",
+        "Ninguno: hay que usar solo funciones de Python"
+      ],
+      "correcta": 1,
+      "explicacion": "LangGraph se presenta como entorno para agentes **con estado y de larga duración**, con ejecución durable y *human-in-the-loop*. PydanticAI también ofrece ejecución durable mediante integraciones, pero no es su eje."
+    },
+    {
+      "pregunta": "¿Qué hace models.ALLOW_MODEL_REQUESTS = False en tus tests?",
+      "opciones": [
+        "Acelera el modelo real",
+        "Hace que cualquier pedido a un modelo que no sea de prueba falle",
+        "Desactiva la validación de la salida",
+        "Borra el historial de mensajes"
+      ],
+      "correcta": 1,
+      "explicacion": "Bloquea los pedidos reales para que un test no llame a la API por accidente; los modelos de prueba como **TestModel** y **FunctionModel** siguen funcionando."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Stanford CS 224G: cronograma oficial (clase del 19 de febrero)",
+      "url": "https://web.stanford.edu/class/cs224g/schedule.html"
+    },
+    {
+      "nombre": "CS 224G 2026, clase 14: Agentic Orchestration with PydanticAI (diapositivas)",
+      "url": "https://web.stanford.edu/class/cs224g/lectures/CS%20224G%202026%20Lecture%2014%20-%20Agentic%20Orchestration%20with%20PydanticAI.pdf"
+    },
+    {
+      "nombre": "Leonie Freisinger: pydanticai-base-agent (repositorio base)",
+      "url": "https://github.com/LeonieFreisinger/pydanticai-base-agent"
+    },
+    {
+      "nombre": "Pydantic AI: Agents",
+      "url": "https://pydantic.dev/docs/ai/core-concepts/agent/index.md"
+    },
+    {
+      "nombre": "Pydantic AI: Dependencies",
+      "url": "https://pydantic.dev/docs/ai/core-concepts/dependencies/"
+    },
+    {
+      "nombre": "Pydantic AI: Testing",
+      "url": "https://pydantic.dev/docs/ai/guides/testing/"
+    },
+    {
+      "nombre": "LangGraph overview",
+      "url": "https://docs.langchain.com/oss/python/langgraph/overview"
+    },
+    {
+      "nombre": "OpenAI Agents SDK: Handoffs",
+      "url": "https://openai.github.io/openai-agents-python/handoffs"
+    }
+  ],
+  "verificado": "2026-12-16",
+  "videos": []
+}

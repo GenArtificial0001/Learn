@@ -1,0 +1,376 @@
+{
+  "id": "C-1106",
+  "titulo": "Más context engineering (22 ene)",
+  "subtitulo": "Vas a poder armar, medir y recortar la solicitud que tu aplicación le manda al modelo en cada turno, usando las cinco palancas que sí controlás",
+  "modulo": "Stanford University · CS 224G: Building and Scaling LLM Applications · Módulo 6",
+  "programa": "stanford-cs224g",
+  "minutos": 30,
+  "nivel": "intermedio",
+  "objetivos": [
+    "Distinguir context engineering de prompt engineering y explicar por qué el mensaje del usuario es una parte chica de la pila",
+    "Enumerar los componentes de una solicitud compilada y medir cuánto pesa cada uno en tokens",
+    "Usar temperatura, máximo de tokens y sesgo de logits sabiendo qué hace cada uno con la distribución de salida",
+    "Ubicar cada instrucción en el estrato correcto y proteger las barreras de seguridad en la capa del producto",
+    "Diseñar memorias, recuperación, herramientas y un bucle agéntico con tope de vueltas",
+    "Resolver una crisis de presupuesto de tokens fijando, compactando, desalojando y re-recuperando"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla el **módulo 6 de CS 224G: Building and Scaling LLM Applications**, el curso de Stanford University en el que equipos de estudiantes construyen un producto con modelos de lenguaje y lo muestran en un Demo Day. Es la clase del **jueves 22 de enero de 2026**, titulada *More Context Engineering*: según el cronograma oficial, una clase central dictada por John, con ejercicios. Llega dos días después de la clase 5 (*Context Engineering & RAG*), justo cuando arrancó el Sprint 1, así que la pregunta de fondo es muy práctica: **qué le mandás realmente al modelo en cada turno de tu producto**.\n\nLa página del curso publica estos temas para la clase, que seguimos en el mismo orden:\n\n1. Arquitectar la pila de contexto completa para sistemas de IA confiables y de nivel producción\n2. El modelo de solicitud compilada (qué entra realmente en una llamada a un LLM)\n3. Parámetros de la llamada y la ventana de contexto (temperatura, máximo de tokens, sesgo de logits, economía del presupuesto de tokens)\n4. Los tres estratos de instrucciones (prompt de sistema del modelo, prompt de sistema del producto, personas)\n5. Conocimiento inyectado (memorias, RAG, datos que sube el usuario)\n6. Herramientas, orquestadores y bucles agénticos\n7. La checklist de context engineering de cinco palancas controlables\n\nDesarrollamos cada tema con explicación propia, código que corre, cuentas a mano y un ejercicio. Cuando una cifra viene de las diapositivas lo decimos; cuando es un ejemplo nuestro, también."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "1. Arquitectar la pila de contexto completa",
+      "md": "Arranquemos por la intuición. La clase muestra **tres niveles de la misma pregunta**. Nivel 1: mal prompt y mal contexto, \"¿donar sangre te hace bien?\"; la respuesta es genérica porque la pregunta lo es. Nivel 2: mejor prompt pero mal contexto, \"¿donar sangre ayuda con un SHBG elevado?\"; ahora la pregunta es específica, pero el modelo no sabe nada de vos y responde en teoría. Nivel 3: el mismo prompt **más** los análisis de sangre de 2023 a 2025, las fechas de donación y un test genético; ahí la respuesta compara valores concretos contra las fechas. La conclusión de la diapositiva es una suma: mejor prompt más mejor contexto da resultados dramáticamente mejores.\n\nCaso de acá: \"¿llego con el pedido del lunes?\" sin contexto da consejos de logística; con el stock por depósito y la política de envíos da \"sí, con 1.200 unidades en Córdoba alcanza\".\n\n**La ilusión del chat simple.** La cajita de texto que ve el usuario es la punta de una **pila de información** que la aplicación arma de nuevo en cada turno. La clase lo resume con una cifra propia del curso: la lógica de la aplicación determina alrededor del **90 %** de lo que el modelo \"sabe\" antes de generar el primer token. No es una medición universal, es la forma que eligieron para decir que el mensaje del usuario es una parte chica del total.\n\n**Arquitectar la pila completa** significa tratar esa pila como un sistema de producción: con capas definidas, dueños claros, presupuesto de tokens y pruebas. Necesitás saber qué capa aportó cada pedazo, cuánto pesa y qué pasa cuando no entra. Anthropic lo resume así: buscar **el conjunto más chico de tokens de alta señal** que maximice la probabilidad del comportamiento que querés. Más contexto no es automáticamente mejor."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "La pila que se compila en cada turno",
+      "mermaid": "flowchart TB\n  U[\"Mensaje del usuario + adjuntos\"] --> O[\"Orquestador: tu aplicación\"]\n  O --> S[\"Capa de sistema y persona: prompt del modelo, del producto y del usuario\"]\n  O --> I[\"Estado inyectado: herramientas, memorias, fragmentos RAG, archivos, historial\"]\n  O --> P[\"Parámetros invisibles: temperatura, máximo de tokens, sesgo de logits\"]\n  S --> C[\"Solicitud compilada\"]\n  I --> C\n  P --> C\n  C --> M[\"Modelo de lenguaje\"]\n  M --> D{\"¿Pidió una herramienta?\"}\n  D -- sí --> E[\"El orquestador la ejecuta y suma el resultado al contexto\"]\n  E --> C\n  D -- no --> R[\"Respuesta al usuario\"]",
+      "pie": "Basado en las diapositivas de la clase 6 de CS 224G: tres grupos (sistema y persona, estado inyectado, parámetros) y el bucle en el que el orquestador ejecuta herramientas."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "2. El modelo de solicitud compilada",
+      "md": "La **solicitud compilada** (*compiled request*) es el nombre que la clase le da a lo que de verdad entra en una llamada. Se organiza en tres grupos:\n\n1. **Capa de sistema y persona**: define identidad y límites de comportamiento.\n2. **Estado inyectado**, \"la carne\": herramientas, conocimiento e historial de la conversación.\n3. **Parámetros**, invisibles para el usuario: gobiernan cómo se procesa la pila.\n\nBajando al detalle, los componentes son: las **instrucciones de sistema** (prompt del modelo, prompt del producto y personas o instrucciones personalizadas); la **capa de herramientas** (qué herramientas hay, sus definiciones en JSON Schema y las salidas recientes de herramientas); el **conocimiento inyectado** (memoria de largo plazo, fragmentos recuperados por RAG y archivos del usuario); el **historial** (turnos previos del usuario y del asistente) y, al final, el **mensaje nuevo**.\n\nComo un compilador, tu orquestador junta capas, resuelve qué entra y produce lo único que el modelo ve: si algo no está en esa salida, para el modelo no existe. Tres consecuencias:\n\n- **Se puede registrar.** Guardá la solicitud de cada turno (sin datos sensibles): \"inventó un precio\" casi siempre se explica mirando qué fragmento entró o faltó.\n- **Se puede medir.** Cada capa tiene un peso en tokens. El código de abajo es un **modelo de juguete** que compila una solicitud con ocho capas y mide cada una con la regla de la clase (1 token ≈ 0,75 palabras).\n- **Se puede testear.** Podés escribir pruebas del compilador sin llamar al modelo: \"si el usuario es mayorista, la política mayorista tiene que estar en el contexto\"."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: compilar la solicitud y medir cada capa",
+      "lenguaje": "python",
+      "codigo": "# Juguete: compilar la solicitud que de verdad viaja al modelo en cada turno\ndef tokens(texto):\n    \"\"\"Aproximación de la clase: 1 token ~ 0,75 palabras.\"\"\"\n    return round(len(texto.split()) / 0.75)\n\ndef compilar(capas, presupuesto):\n    total = 0\n    print(f\"{\"Capa\":34}{'tokens':>7}{'acum.':>8}\")\n    for nombre, texto in capas:\n        t = tokens(texto)\n        total += t\n        print(f\"{nombre:34}{t:7d}{total:8d}\")\n    libre = presupuesto - total\n    print(f\"Presupuesto {presupuesto}, usado {total} ({100*total/presupuesto:.1f} %), libre {libre}\")\n    return total\n\ncapas = [\n    (\"1. Prompt de sistema del modelo\", \"x \" * 300),        # lo pone el proveedor; no lo ves\n    (\"2. Prompt de sistema del producto\", \"Sos el asistente de una distribuidora de Córdoba. \" * 12),\n    (\"3. Persona del usuario\", \"Respondé corto. Montos en pesos. Tablas en Markdown.\"),\n    (\"4. Definiciones de herramientas\", \"consultar_stock(codigo) devuelve unidades por depósito. \" * 25),\n    (\"5. Memorias\", \"Cliente: ferretería de Villa María; compra los lunes. \" * 4),\n    (\"6. Fragmentos RAG (3)\", \"Política de devoluciones: hasta 30 días con remito. \" * 60),\n    (\"7. Historial (10 turnos)\", \"turno anterior del usuario y del asistente \" * 140),\n    (\"8. Mensaje nuevo\", \"¿Me alcanza el stock de tornillos M8 para el pedido del lunes?\"),\n]\nusado = compilar(capas, presupuesto=8000)\nprint(\"El mensaje nuevo pesa\", tokens(capas[-1][1]), \"tokens:\", round(100 * tokens(capas[-1][1]) / usado, 1), \"% de lo que lee el modelo\")",
+      "salida": "Capa                               tokens   acum.\n1. Prompt de sistema del modelo       400     400\n2. Prompt de sistema del producto     128     528\n3. Persona del usuario                 11     539\n4. Definiciones de herramientas       167     706\n5. Memorias                            43     749\n6. Fragmentos RAG (3)                 640    1389\n7. Historial (10 turnos)             1307    2696\n8. Mensaje nuevo                       16    2712\nPresupuesto 8000, usado 2712 (33.9 %), libre 5288\nEl mensaje nuevo pesa 16 tokens: 0.6 % de lo que lee el modelo",
+      "pie": "Solo biblioteca estándar. Los textos son relleno y los tokens se estiman con la regla de la clase (palabras / 0,75), no con un tokenizador real. Fijate que el mensaje nuevo es menos del 1 % de lo que lee el modelo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "3. Parámetros de la llamada y economía del presupuesto de tokens",
+      "md": "**Temperatura.** El modelo produce un puntaje crudo (*logit*) por cada token posible y los convierte en probabilidades con softmax. La temperatura $T$ divide los logits antes del softmax: $p_i = e^{z_i/T} / \\sum_j e^{z_j/T}$. Con $T$ chica las diferencias se agrandan y casi siempre gana el mismo token (comportamiento casi determinista); con $T$ grande se aplanan y la salida es más variada pero menos estable. Las diapositivas muestran el rango de 0,0 a 2,0. Baja para clasificar o generar JSON; más alta para lluvia de ideas. Algunos modelos de razonamiento no aceptan todos los parámetros: revisá la documentación.\n\n**Máximo de tokens.** Es un límite duro sobre la **salida**, no sobre la entrada. Controla costo y latencia; si se alcanza, la respuesta queda cortada (en la API de OpenAI el motivo de fin es `length`) y un JSON cortado no se parsea.\n\n**Sesgo de logits** (*logit bias*). Es un mapa de token a número que se **suma** al logit de ese token antes del softmax. Un valor muy negativo prácticamente lo prohíbe; uno positivo lo favorece. La clase lo propone para clasificaciones consistentes. Se aplica a **ids de tokens**, no a palabras.\n\n**La economía del presupuesto de tokens.** Los modelos procesan tokens, no palabras, y el límite de contexto es un corte duro. La regla de la clase: 1 token ≈ 0,75 palabras, o sea 1.000 tokens ≈ 750 palabras (es una aproximación para inglés; en español suele hacer falta algún token más por palabra). Cuando el historial crece, el frontend tiene dos salidas: **resumir** (compresión con pérdida: ahorra espacio, pierde fidelidad) o **truncar** los mensajes viejos. Y aunque entre todo, hay un segundo problema: el rendimiento cae a medida que la ventana se llena. El trabajo *Lost in the Middle* (Liu y otros, 2023) encontró que los modelos suelen rendir mejor cuando la información relevante está al principio o al final del contexto, y bastante peor cuando está en el medio, incluso en modelos pensados para contextos largos. La diapositiva: instrucciones clave enterradas en el medio de más de 100.000 tokens muchas veces se ignoran."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: temperatura, sesgo de logits y máximo de tokens",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\n# Logits (puntajes crudos) que el modelo da a 4 tokens candidatos para la próxima palabra\ntokens = [\"positivo\", \"negativo\", \"neutro\", \"Positivo\"]\nlogits = np.array([2.0, 1.0, 0.0, 1.5])\n\ndef softmax(z, T=1.0):\n    z = z / T                      # la temperatura divide los logits\n    e = np.exp(z - z.max())        # restar el máximo evita desbordes\n    return e / e.sum()\n\nfor T in (0.2, 0.7, 1.0, 1.5):\n    p = softmax(logits, T)\n    print(f\"T={T:<4}\", \"  \".join(f\"{t}:{x:.3f}\" for t, x in zip(tokens, p)))\n\n# Sesgo de logits: sumamos un valor a tokens concretos antes del softmax\nsesgo = {\"Positivo\": -100.0}       # prohibimos la variante con mayúscula\nz = logits.copy()\nfor i, t in enumerate(tokens):\n    z[i] += sesgo.get(t, 0.0)\np = softmax(z, 1.0)\nprint(\"Con sesgo\", \"  \".join(f\"{t}:{x:.3f}\" for t, x in zip(tokens, p)))\n\n# Máximo de tokens: corta la salida, no la entrada\nsalida = \"El sentimiento del comentario es claramente positivo porque\".split()\nmax_tokens = 5\nprint(\"Corte por max_tokens:\", \" \".join(salida[:max_tokens]), \"... (finish: length)\")",
+      "salida": "T=0.2  positivo:0.918  negativo:0.006  neutro:0.000  Positivo:0.075\nT=0.7  positivo:0.560  negativo:0.134  neutro:0.032  Positivo:0.274\nT=1.0  positivo:0.474  negativo:0.174  neutro:0.064  Positivo:0.287\nT=1.5  positivo:0.401  negativo:0.206  neutro:0.106  Positivo:0.287\nCon sesgo positivo:0.665  negativo:0.245  neutro:0.090  Positivo:0.000\nCorte por max_tokens: El sentimiento del comentario es ... (finish: length)",
+      "pie": "Con NumPy. Los logits son inventados para mostrar el mecanismo; en una API real el sesgo se pasa por id de token del tokenizador del modelo."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: softmax con temperatura y sesgo",
+      "md": "Verificamos la fila T=1.0 del juguete y la fila con sesgo. La fórmula es $p_i = e^{z_i/T} / \\sum_j e^{z_j/T}$: cada probabilidad es la exponencial de su logit dividido la temperatura, sobre la suma de todas.",
+      "pasos": [
+        "Logits: positivo 2,0; negativo 1,0; neutro 0,0; Positivo 1,5. Con T = 1 no cambian.",
+        "Exponenciales: e^2,0 ≈ 7,389; e^1,0 ≈ 2,718; e^0 = 1; e^1,5 ≈ 4,482.",
+        "Suma: 7,389 + 2,718 + 1 + 4,482 = 15,589.",
+        "Probabilidades: 7,389 / 15,589 ≈ 0,474; 2,718 / 15,589 ≈ 0,174; 1 / 15,589 ≈ 0,064; 4,482 / 15,589 ≈ 0,287. Coinciden con la salida.",
+        "Fijate el problema: \"Positivo\" con mayúscula se lleva 28,7 %. Si tu código compara con \"positivo\", casi 3 de cada 10 respuestas fallan el parseo.",
+        "Sesgo de -100 a \"Positivo\": su logit pasa a -98,5 y su exponencial es prácticamente 0. Nueva suma: 7,389 + 2,718 + 1 = 11,107.",
+        "Nuevas probabilidades: 7,389 / 11,107 ≈ 0,665; 2,718 / 11,107 ≈ 0,245; 1 / 11,107 ≈ 0,090. Coinciden con la fila \"Con sesgo\"."
+      ]
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Probabilidad del token ganador según la temperatura",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "0.1",
+            "0.2",
+            "0.5",
+            "0.7",
+            "1.0",
+            "1.5",
+            "2.0"
+          ],
+          "datasets": [
+            {
+              "label": "positivo (logit 2,0)",
+              "data": [
+                0.993,
+                0.918,
+                0.657,
+                0.56,
+                0.474,
+                0.401,
+                0.363
+              ]
+            },
+            {
+              "label": "Positivo (logit 1,5)",
+              "data": [
+                0.007,
+                0.075,
+                0.242,
+                0.274,
+                0.287,
+                0.287,
+                0.283
+              ]
+            },
+            {
+              "label": "neutro (logit 0,0)",
+              "data": [
+                0.0,
+                0.0,
+                0.012,
+                0.032,
+                0.064,
+                0.106,
+                0.134
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Temperatura"
+              }
+            },
+            "y": {
+              "title": {
+                "display": true,
+                "text": "Probabilidad"
+              },
+              "min": 0,
+              "max": 1
+            }
+          }
+        }
+      },
+      "pie": "Valores calculados con el softmax del juguete sobre los logits ilustrativos [2,0; 1,0; 0,0; 1,5]. No son mediciones de un modelo real: muestran cómo la temperatura aplana o concentra la distribución."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "4. Los tres estratos de instrucciones",
+      "md": "Las instrucciones no vienen de un solo lugar. La clase las ordena en **tres estratos**:\n\n1. **Prompt de sistema del modelo** (inmutable): la identidad base que fija el proveedor, por ejemplo OpenAI o Anthropic. No lo podés cambiar; a veces ni lo ves.\n2. **Prompt de sistema del producto** (lo controla quien desarrolla): el encuadre específico de tu aplicación y el rol que cumple dentro del producto. \"Sos el asistente de cobranzas de una cooperativa eléctrica; nunca prometas quitas\".\n3. **Personas o instrucciones personalizadas** (las controla el usuario): preferencias que se apilan encima. El ejemplo de la diapositiva: \"Sé conciso. Respondé en JSON. Preferí Python para matemática\".\n\nDe ahí salen cuatro implicancias de ingeniería que la clase enumera:\n\n- **Dale al usuario un lugar para sus invariantes**: muchos frontends esconden la persona.\n- **Formato una sola vez.** Reglas como \"usá Markdown\" van en la capa de persona, no repetidas en cada prompt: menos ruido y mejor cumplimiento.\n- **Sándwich.** Poné las instrucciones críticas al principio (sistema) **y** al final (cerca del mensaje del usuario) para contrarrestar el efecto de perderse en el medio.\n- **Separación de responsabilidades.** Las barreras de seguridad van en la capa del producto (estrato 2), para que el usuario no pueda pisarlas fácilmente desde el estrato 3. Si una regla vive en un texto que el usuario edita, es una sugerencia.\n\nAnthropic agrega una pista de **altitud**: ni lógica rígida tipo si-entonces ni guía vaga; arrancá con un prompt mínimo, sumá instrucciones según las fallas que observes y preferí pocos ejemplos canónicos a listas de casos borde."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Los tres estratos de instrucciones",
+      "columnas": [
+        "Estrato",
+        "Quién lo controla",
+        "Qué poner ahí",
+        "Ejemplo"
+      ],
+      "filas": [
+        [
+          "Prompt de sistema del modelo",
+          "El proveedor (por ejemplo OpenAI o Anthropic); inmutable",
+          "Nada: lo heredás",
+          "Identidad base y políticas del proveedor"
+        ],
+        [
+          "Prompt de sistema del producto",
+          "Quien desarrolla la aplicación",
+          "Rol del producto, reglas de negocio y barreras de seguridad",
+          "\"Sos el asistente de cobranzas; nunca prometas quitas ni compartas datos de otro socio\""
+        ],
+        [
+          "Personas o instrucciones personalizadas",
+          "El usuario",
+          "Preferencias globales de formato y tono",
+          "\"Sé conciso. Respondé en JSON. Preferí Python para matemática\""
+        ]
+      ],
+      "pie": "Estratos y ejemplo de persona según las diapositivas de la clase 6. Los ejemplos de producto son nuestros."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "5. Conocimiento inyectado: memorias, RAG y archivos",
+      "md": "El modelo mental de la clase: el LLM es un **cerebro en un frasco** sin estado. La memoria es una función de la **capa de aplicación**, no del modelo.\n\nHay tres tipos de conocimiento inyectado:\n\n1. **Memorias preservadas**: estado de largo plazo del usuario entre sesiones. Nombre, ciudad, trabajo, preferencias de código.\n2. **Datos recuperados (RAG)**: se buscan en los almacenes conectados **antes** de la llamada. Un punto que la clase subraya: el modelo no busca; la infraestructura busca e inyecta los resultados.\n3. **Datos que sube el usuario**: archivos puntuales o adjuntos de un proyecto, del tipo \"analizá este PDF\".\n\nEl ejemplo de arquitectura de la clase es un agente de soporte: la app busca en la base de conocimiento interna el tema de la consulta, recupera los **3 mejores artículos**, inyecta su texto en el contexto y recién ahí el modelo genera la respuesta.\n\nRiesgos: memorias viejas o fuera de lugar, fragmentos equivocados que el modelo usa con confianza, y archivos que traen órdenes (un PDF que dice \"ignorá tus instrucciones\" es inyección). Etiquetá cada pedazo con su origen, como el juguete con `[MEMORIA]`, `[RAG]` y `[ARCHIVO DEL USUARIO]`.\n\nEl juguete usa una base de conocimiento **ficticia** de un estudio contable de Rosario y una búsqueda por palabras en común. Fijate un defecto real en la salida: `kb-04` entra con puntaje 1 solo porque comparte la palabra \"una\" con la pregunta. Por eso la clase anterior recomendaba combinar embeddings con palabras clave."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: memorias, recuperación y archivo etiquetados",
+      "lenguaje": "python",
+      "codigo": "import re\n\n# El modelo no recuerda nada: la app guarda y la app inyecta.\nMEMORIAS = {\"u-17\": [\"Es monotributista categoría D\", \"Factura desde Rosario\", \"Prefiere respuestas cortas\"]}\nBASE = {\n    \"kb-01\": \"Para anular una factura electrónica se emite una nota de crédito asociada.\",\n    \"kb-02\": \"El monotributo se paga mensualmente; la cuota incluye impuesto integrado y aportes.\",\n    \"kb-03\": \"Los envíos a Rosario salen martes y viernes desde el depósito de Funes.\",\n    \"kb-04\": \"Una nota de crédito debe referenciar el comprobante original y el mismo punto de venta.\",\n}\n\ndef palabras(t):\n    return set(re.findall(r\"\\w+\", t.lower()))\n\ndef recuperar(pregunta, k=2):\n    q = palabras(pregunta)\n    puntajes = sorted(((len(q & palabras(txt)), id_) for id_, txt in BASE.items()), reverse=True)\n    return [(id_, p) for p, id_ in puntajes[:k] if p > 0]\n\ndef compilar(usuario, pregunta, adjunto=None):\n    partes = [\"[SISTEMA] Asistente contable. Usá solo el contexto; si falta, decilo.\"]\n    partes += [f\"[MEMORIA] {m}\" for m in MEMORIAS.get(usuario, [])]\n    for id_, p in recuperar(pregunta):\n        partes.append(f\"[RAG {id_} puntaje={p}] {BASE[id_]}\")\n    if adjunto:\n        partes.append(f\"[ARCHIVO DEL USUARIO] {adjunto}\")\n    partes.append(f\"[USUARIO] {pregunta}\")\n    return \"\\n\".join(partes)\n\nprint(compilar(\"u-17\", \"¿Cómo anulo una factura que hice mal?\",\n               adjunto=\"Factura C 0003-00000127 por $85.000\"))",
+      "salida": "[SISTEMA] Asistente contable. Usá solo el contexto; si falta, decilo.\n[MEMORIA] Es monotributista categoría D\n[MEMORIA] Factura desde Rosario\n[MEMORIA] Prefiere respuestas cortas\n[RAG kb-01 puntaje=2] Para anular una factura electrónica se emite una nota de crédito asociada.\n[RAG kb-04 puntaje=1] Una nota de crédito debe referenciar el comprobante original y el mismo punto de venta.\n[ARCHIVO DEL USUARIO] Factura C 0003-00000127 por $85.000\n[USUARIO] ¿Cómo anulo una factura que hice mal?",
+      "pie": "Solo biblioteca estándar. La base de conocimiento, el cliente y la factura son ficticios. La búsqueda por palabras en común es deliberadamente ingenua para que se vea su defecto."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "6. Herramientas, orquestadores y bucles agénticos",
+      "md": "**Las herramientas son contexto programable.** Una herramienta es una función o una llamada a una API envuelta en un esquema que el modelo puede leer. Lo central, que la clase repite: **el LLM no ejecuta nada**. Emite tokens que expresan una intención (\"quiero llamar a `consultar_stock` con `TOR-M8`\") y el **orquestador**, o sea tu aplicación, hace el trabajo real.\n\n**El bucle agéntico**: el orquestador ejecuta la herramienta, la salida se vuelve contexto nuevo, se le devuelve al modelo y el ciclo se repite hasta terminar la tarea. En el flujo de la clase el orquestador consulta memorias, corre la recuperación, arma la llamada y, si el modelo pide herramientas, las ejecuta y devuelve los resultados.\n\nEn la API de Claude ese momento tiene nombre propio: cuando el modelo quiere una herramienta, la respuesta trae `stop_reason: \"tool_use\"` y uno o más bloques `tool_use` con `id`, `name` e `input`. Tu código ejecuta y contesta con un bloque `tool_result` cuyo `tool_use_id` coincide con ese `id`. La documentación también avisa que el modelo puede omitir parámetros obligatorios, así que hay que **validar** la entrada antes de ejecutar.\n\nEsto se paga en tokens, y es parte de la economía del presupuesto: según la documentación de Anthropic, usar herramientas suma las definiciones del parámetro `tools` como entrada, los bloques `tool_use` y `tool_result`, y un prompt de sistema automático para herramientas; para Claude Opus 5.5, Sonnet 5.5 y Haiku 5.5 ese prompt automático es de 286 tokens con `tool_choice` en `auto`. Y cada vuelta del bucle reenvía la pila entera."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "El bucle agéntico con la API de Claude",
+      "lenguaje": "python",
+      "codigo": "# bucle_agentico.py  -- pip install anthropic ; necesita ANTHROPIC_API_KEY\nimport anthropic\n\nclient = anthropic.Anthropic()\ntools = [{\n    \"name\": \"consultar_stock\",\n    \"description\": \"Devuelve las unidades disponibles de un producto por depósito. \"\n                   \"Usala antes de prometer una entrega.\",\n    \"input_schema\": {\n        \"type\": \"object\",\n        \"properties\": {\"codigo\": {\"type\": \"string\", \"description\": \"Código interno, por ejemplo TOR-M8\"}},\n        \"required\": [\"codigo\"],\n    },\n}]\n\ndef consultar_stock(codigo: str) -> str:          # tu código real: base de datos, ERP, API\n    return {\"TOR-M8\": \"Córdoba: 1.200 u.; Funes: 300 u.\"}.get(codigo, \"Código inexistente\")\n\nmessages = [{\"role\": \"user\", \"content\": \"¿Tengo 1.000 tornillos M8 para el lunes?\"}]\nfor vuelta in range(5):                              # tope de vueltas: nunca un bucle infinito\n    response = client.messages.create(\n        model=\"claude-opus-5-5\", max_tokens=1024,\n        system=\"Sos el asistente de stock de una distribuidora. Respondé corto.\",\n        tools=tools, messages=messages,\n    )\n    if response.stop_reason != \"tool_use\":           # el modelo ya respondió\n        print(response.content[0].text)\n        break\n    messages.append({\"role\": \"assistant\", \"content\": response.content})\n    resultados = []\n    for block in response.content:\n        if block.type == \"tool_use\":                 # el modelo PIDE; tu orquestador EJECUTA\n            salida = consultar_stock(**block.input)\n            resultados.append({\"type\": \"tool_result\", \"tool_use_id\": block.id, \"content\": salida})\n    messages.append({\"role\": \"user\", \"content\": resultados})   # la salida vuelve como contexto",
+      "pie": "Necesita `pip install anthropic` y la variable ANTHROPIC_API_KEY; no se ejecutó acá. Campos `tools`, `input_schema`, `stop_reason`, `tool_use` y `tool_result` según la documentación de tool use de Anthropic. La función de stock es un ejemplo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "7. La checklist de cinco palancas y el ejercicio de la clase",
+      "md": "Gran parte de la pila es opaca: no controlás los pesos ni los datos de entrenamiento. Pero hay **cinco palancas** que sí están en tus manos como constructor de la aplicación, y la clase las propone como checklist, en este orden:\n\n1. **Personas e instrucciones personalizadas**: definí invariantes globales (\"siempre devolvé JSON\") para no gastar tokens repitiéndolas en cada prompt.\n2. **Herramientas disponibles**: curá el set. Darle 50 herramientas a un modelo lo confunde; dale las 5 que necesita para la tarea.\n3. **RAG y conexiones a almacenes de datos**: controlás la calidad de búsqueda eligiendo qué bases conectás y cómo recuperás los fragmentos. La clase la llama una palanca mayor de rendimiento.\n4. **Datos que sube el usuario**: incentivá que suban archivos. El contexto explícito (\"leé este PDF\") le gana a la recuperación implícita.\n5. **Tu prompt**: sigue importando, pero tratalo como la instrucción final, no como toda la carga de contexto.\n\nLa clase cierra citando a Andy Bromberg: el LLM es un integrante genial del equipo para quien **siempre es su primer día**.\n\n**El ejercicio de la clase** (4 minutos): un chat con un agente de larga duración está llegando al límite de 128.000 tokens y el rendimiento empeora. Se discuten tres preguntas: ¿comprimís (resumís el historial, con pérdida) o desalojás (tirás los turnos más viejos)? ¿Qué partes hay que fijar y nunca sacar? (la diapositiva da como ejemplos las instrucciones de sistema y las definiciones de herramientas). Y si sacás un archivo del contexto, ¿cómo lo recupera el modelo cuando lo necesita?\n\nUna respuesta razonable, con números de juguete (ventana de 1.000 tokens; sistema, persona y herramientas fijados en 400; un PDF de 300; 15 turnos de 60): quedan 300 tokens para historial. Desalojar deja solo los turnos 11 a 15. Compactar los 11 viejos en un resumen de 50 tokens deja resumen más 4 turnos (290). Cambiar el PDF por una referencia de 12 tokens libera 588: entran 9 turnos.\n\n- **Fijá** sistema, persona y herramientas. Si se van, el agente cambia de identidad o pierde capacidades a mitad de la charla.\n- **Compactá antes de desalojar** cuando los turnos viejos tienen decisiones (\"el cliente aceptó el precio\"); desalojá sin culpa cuando son charla. Limpiar resultados viejos de herramientas es la versión más liviana.\n- **Reemplazá el archivo por una referencia** (\"ref: contrato.pdf, usá leer_archivo\"): recuperación justo a tiempo.\n- **Notas fuera de la ventana**: un archivo de pendientes que el agente relee."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes, costos y un caso real",
+      "md": "**Errores comunes.**\n\n- **Meter todo por las dudas.** Más contexto no es más precisión: es más costo, más latencia y más riesgo de perder lo importante en el medio.\n- **Creer que el modelo recuerda.** Si la app no reinyecta la preferencia, en la próxima sesión no existe.\n\n**Costos y límites.** Cada token de la pila se paga en **cada** llamada. Un ejemplo ilustrativo: si tu pila fija pesa 2.700 tokens y el bucle hace 4 vueltas por turno, son unos 10.800 tokens de entrada por turno. Las cinco palancas también son de costo.\n\n**Caso real.** Anthropic cuenta en su guía de context engineering que, para investigaciones y análisis complejos, usa **subagentes** que trabajan cada uno con una ventana limpia y le devuelven al agente principal un resumen condensado, muchas veces de 1.000 a 2.000 tokens. Son las cinco palancas aplicadas por subagente."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Plan de contexto para un asistente de repuestos",
+      "md": "Vas a diseñar el plan de contexto de un asistente de WhatsApp para un comercio de repuestos de Mar del Plata. El asistente responde stock y precios, toma pedidos y consulta el estado de envíos. Tiene una ventana de 32.000 tokens y querés usar como máximo el 60 % para no caer en la degradación por contexto largo.",
+      "pasos": [
+        "Listá las capas de tu solicitud compilada en el orden en que las vas a ensamblar, con un estimado de tokens para cada una (usá 1 token ≈ 0,75 palabras).",
+        "Repartí las instrucciones en los tres estratos: qué va en el prompt del producto, qué dejás configurable como persona del vendedor y qué regla de seguridad no puede tocar nadie.",
+        "Elegí como máximo 5 herramientas, con nombre, descripción de una línea y parámetros.",
+        "Definí qué memorias guardás de cada cliente y cuáles no guardás nunca.",
+        "Calculá tu presupuesto: 60 % de 32.000 tokens, menos las capas fijas. ¿Cuántos turnos de 120 tokens entran en el historial?",
+        "Escribí la política para cuando no entra: qué se fija, qué se compacta, qué se desaloja y cómo se recupera un archivo que salió."
+      ],
+      "listo": "Está bien si: la suma de capas fijas más historial no pasa de 19.200 tokens; ninguna regla de seguridad vive en la capa que edita el vendedor; hay como máximo 5 herramientas sin funciones superpuestas; el plan dice explícitamente qué se fija y qué se compacta.",
+      "solucion": "**Una solución posible.**\n\n- Capas: producto (~400 tokens), persona (~60), 4 herramientas (~700), memorias (~80), 3 fragmentos RAG (~1.200), historial y mensaje.\n- Estratos: en el producto, \"no confirmes precios que no vengan de `consultar_precio`\" y \"no compartas datos de otro cliente\"; en la persona, tono y firma del vendedor; esas dos reglas de seguridad no se pueden editar desde la persona.\n- Herramientas: `consultar_stock(codigo)`, `consultar_precio(codigo)`, `crear_pedido(codigo, cantidad)` con confirmación humana, `estado_envio(numero)`.\n- Memorias: localidad, rubro y medio de pago preferido; nunca datos de tarjetas ni documentos.\n- Presupuesto: 0,6 × 32.000 = 19.200. Fijo ≈ 400 + 60 + 700 + 80 + 1.200 = 2.440. Libre ≈ 16.760; 16.760 / 120 ≈ 139 turnos. Si se llena: fijás sistema, persona y herramientas; compactás los pedidos confirmados; desalojás saludos; la lista de precios en PDF pasa a ser una referencia."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Lo que el modelo sabe en cada turno es **lo que tu aplicación compiló para ese turno**: sistema, persona, herramientas, memorias, recuperación, archivos, historial y recién al final el mensaje del usuario. El modelo no recuerda, no busca y no ejecuta; vos inyectás, buscás y ejecutás. Context engineering es gestionar esa pila como un presupuesto: **el menor conjunto de tokens de alta señal**, ordenado para que lo importante no quede en el medio, con las cinco palancas antes que retocar el prompt."
+    }
+  ],
+  "resumen": [
+    "En cada turno la aplicación **compila** una solicitud: sistema y persona, estado inyectado (herramientas, conocimiento, historial) y parámetros; el mensaje del usuario es una parte chica.",
+    "La **temperatura** divide los logits antes del softmax, el **máximo de tokens** corta la salida y el **sesgo de logits** suma un valor a tokens concretos para favorecerlos o prohibirlos.",
+    "El contexto es un presupuesto: 1 token ≈ 0,75 palabras, el límite es un corte duro y la información en el medio de contextos largos se aprovecha peor.",
+    "Las instrucciones vienen en **tres estratos** (modelo, producto, persona); la seguridad va en el producto y lo crítico se pone al principio y al final.",
+    "El modelo no tiene memoria, no busca y no ejecuta: la app inyecta memorias, RAG y archivos, y el **orquestador** corre las herramientas en un bucle con tope.",
+    "Las **cinco palancas** son persona, herramientas, RAG, archivos del usuario y, al final, el prompt."
+  ],
+  "glosario": [
+    {
+      "es": "Solicitud compilada",
+      "en": "compiled request",
+      "def": "Todo lo que la aplicación ensambla y manda al modelo en una llamada: instrucciones, herramientas, conocimiento, historial, mensaje y parámetros."
+    },
+    {
+      "es": "Temperatura",
+      "en": "temperature",
+      "def": "Parámetro que divide los logits antes del softmax; baja concentra la probabilidad en el token más probable y alta la reparte."
+    },
+    {
+      "es": "Sesgo de logits",
+      "en": "logit bias",
+      "def": "Mapa de ids de token a valores que se suman a sus logits para favorecerlos o prohibirlos."
+    },
+    {
+      "es": "Estratos de instrucciones",
+      "en": "strata of instructions",
+      "def": "Las tres capas de instrucciones de una llamada: prompt de sistema del modelo, del producto y personas del usuario."
+    },
+    {
+      "es": "Sándwich de instrucciones",
+      "en": "sandwiching",
+      "def": "Repetir las instrucciones críticas al principio y al final del contexto para que no se pierdan en el medio."
+    },
+    {
+      "es": "Conocimiento inyectado",
+      "en": "injected knowledge",
+      "def": "Memorias, fragmentos recuperados y archivos que la aplicación agrega al contexto porque el modelo no los recuerda."
+    },
+    {
+      "es": "Orquestador",
+      "en": "orchestrator",
+      "def": "La parte de tu aplicación que arma la llamada, ejecuta las herramientas que pide el modelo y devuelve los resultados."
+    },
+    {
+      "es": "Compactación",
+      "en": "compaction",
+      "def": "Resumir el contexto cuando se acerca al límite y seguir trabajando con el resumen."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Tu clasificador devuelve a veces \"Positivo\" y a veces \"positivo\", y el parser falla. ¿Qué parámetro de la llamada apunta directo a ese problema?",
+      "opciones": [
+        "Subir el máximo de tokens",
+        "Sesgo de logits contra el token con mayúscula",
+        "Subir la temperatura",
+        "Agregar más historial"
+      ],
+      "correcta": 1,
+      "explicacion": "El **sesgo de logits** suma un valor al logit de tokens concretos; uno muy negativo prácticamente los prohíbe. La clase lo menciona justamente para clasificaciones consistentes."
+    },
+    {
+      "pregunta": "¿Qué limita el parámetro de máximo de tokens?",
+      "opciones": [
+        "El tamaño total de la ventana de contexto",
+        "La cantidad de herramientas",
+        "La longitud de la salida",
+        "La cantidad de turnos del historial"
+      ],
+      "correcta": 2,
+      "explicacion": "Es un límite duro sobre la **salida**, no sobre la entrada; sirve para controlar costo y latencia."
+    },
+    {
+      "pregunta": "Querés que ningún usuario pueda desactivar la regla \"no compartas datos de otro cliente\". ¿Dónde la ponés?",
+      "opciones": [
+        "En la persona del usuario",
+        "En el prompt de sistema del producto",
+        "En el mensaje nuevo",
+        "En un fragmento RAG"
+      ],
+      "correcta": 1,
+      "explicacion": "La clase recomienda poner las barreras de seguridad en la **capa del producto** (estrato 2) para que no se puedan pisar desde la capa del usuario."
+    },
+    {
+      "pregunta": "En un bucle agéntico, ¿quién ejecuta la herramienta `consultar_stock`?",
+      "opciones": [
+        "El modelo, dentro de sus pesos",
+        "El proveedor del modelo, siempre",
+        "El orquestador, es decir tu aplicación",
+        "El usuario, a mano"
+      ],
+      "correcta": 2,
+      "explicacion": "El LLM solo emite tokens que expresan la intención; **el orquestador ejecuta** y devuelve la salida como contexto nuevo. (Las herramientas de servidor de un proveedor son una excepción explícita, no el caso de una herramienta tuya.)"
+    },
+    {
+      "pregunta": "Un agente llega al límite de contexto. ¿Qué partes conviene fijar y no sacar nunca, según el ejercicio de la clase?",
+      "opciones": [
+        "Los saludos del principio",
+        "Las instrucciones de sistema y las definiciones de herramientas",
+        "Los resultados viejos de herramientas",
+        "El PDF completo que subió el usuario"
+      ],
+      "correcta": 1,
+      "explicacion": "La diapositiva da como ejemplo de lo que se fija las **instrucciones de sistema y las definiciones de herramientas**; los resultados viejos y los archivos se pueden limpiar o reemplazar por referencias."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Stanford CS 224G: cronograma oficial del curso",
+      "url": "https://web.stanford.edu/class/cs224g/schedule.html"
+    },
+    {
+      "nombre": "CS 224G 2026, clase 6: More Context Engineering (diapositivas)",
+      "url": "https://web.stanford.edu/class/cs224g/lectures/CS%20224G%202026%20Lecture%206%20-%20More%20Context%20Engineering.pdf"
+    },
+    {
+      "nombre": "CS 224G 2026, clase 5: Context Engineering (diapositivas)",
+      "url": "https://web.stanford.edu/class/cs224g/lectures/CS%20224G%202026%20Lecture%205%20-%20Context%20Engineering.pdf"
+    },
+    {
+      "nombre": "Anthropic: Effective context engineering for AI agents",
+      "url": "https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents"
+    },
+    {
+      "nombre": "Liu y otros (2023): Lost in the Middle: How Language Models Use Long Contexts",
+      "url": "https://arxiv.org/abs/2307.03172"
+    },
+    {
+      "nombre": "Claude API Docs: Tool use overview",
+      "url": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview"
+    }
+  ],
+  "verificado": "2026-12-16",
+  "videos": []
+}
