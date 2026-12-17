@@ -1,0 +1,460 @@
+{
+  "id": "C-3502",
+  "titulo": "Diseño de sistemas agénticos",
+  "subtitulo": "Manejar el bucle percibir, razonar y actuar con stop_reason, elegir el patrón de diseño justo y repartir el trabajo entre agentes para especializar, ganar velocidad y resistir fallas",
+  "modulo": "Udacity · Harness Engineering with Claude and Claude Code · Módulo 2",
+  "programa": "udacity-harness-claude",
+  "minutos": 39,
+  "nivel": "intermedio",
+  "objetivos": [
+    "Explicar el bucle percibir, razonar y actuar y cómo lo maneja un harness con stop_reason, turnos y presupuesto",
+    "Nombrar los componentes de un agente de Claude y en qué opción del Agent SDK se configura cada uno",
+    "Elegir entre encadenar, enrutar, paralelizar, orquestador con trabajadores, evaluador con optimizador o un agente según la tarea",
+    "Decidir cuándo conviene un sistema multiagente y calcular cuánto tiempo gana y cuánto costo agrega",
+    "Diseñar subagentes especializados con AgentDefinition y prácticas de tolerancia a fallas: reintentos, puntos de control, topes y herramientas acotadas"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla el **módulo 2 del curso *Harness Engineering with Claude and Claude Code*, de Udacity** (intermedio, unas 12 horas, en inglés). Learn agrupa sus 15 lecciones y el proyecto en 8 módulos; este junta las **lecciones 4 y 5**. Udacity publica el título y una descripción corta de cada lección: los temas de abajo son esos textos traducidos y **el desarrollo es de Learn**, con la guía de Anthropic *Building effective agents*, su artículo sobre el sistema multiagente de investigación y la documentación del Claude Agent SDK, leídos el 17/12/2026. No vimos los videos del curso.\n\nLos dos temas del módulo, en el orden del curso:\n\n1. Introducción al diseño de sistemas agénticos: el bucle percibir, razonar y actuar, los componentes del agente y los patrones de diseño\n2. Diseñar arquitecturas de agentes: sistemas multiagente para especializar, ganar velocidad y resistir fallas\n\n**La pregunta del módulo:** antes de escribir una línea de código, ¿qué forma tiene tu sistema? ¿Un solo modelo con un `if`, una cadena fija de pasos, un agente que decide solo o varios agentes que se reparten el trabajo? Elegir mal sale caro en las dos direcciones: un multiagente donde alcanzaba un prompt multiplica tokens y puntos de falla; un agente solo donde hacía falta repartir se ahoga en su contexto.\n\n**Qué ya está en Learn y no repetimos.** Las seis piezas del harness están en C-3301 y el bucle de conversación en C-3302; workflows y agentes, a nivel carrera, en E-018; sistemas multiagente en E-022; Deep Agents con subagentes en C-3201. Acá miramos todo eso **con las herramientas de Claude**, que es lo que el curso usa en los módulos siguientes (el Agent SDK en C-3503 y el agente de reclamos en C-3504)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "El bucle percibir, razonar y actuar",
+      "md": "**Lo intuitivo.** Un cadete de una farmacia recibe un pedido, **mira** (¿hay stock?, ¿la receta está firmada?), **piensa** qué hacer, **hace** algo (busca la caja, llama al médico) y vuelve a mirar cómo quedó. Repite hasta terminar o hasta que algo lo frena. Un agente es eso: un ciclo de **percibir → razonar → actuar** que se repite.\n\n**Lo formal, con Claude.** La documentación del Agent SDK describe el mismo ciclo en cinco pasos:\n\n1. **Recibir el pedido**, junto con el prompt de sistema, las definiciones de herramientas y el historial.\n2. **Evaluar y responder**: Claude mira el estado y decide; puede contestar con texto, pedir una o más herramientas, o las dos cosas.\n3. **Ejecutar las herramientas**: el SDK corre cada una y junta los resultados, que **vuelven a Claude** para la próxima decisión.\n4. **Repetir** 2 y 3 hasta que Claude produce una respuesta **sin pedidos de herramientas**.\n5. **Devolver el resultado**: el texto final, el uso de tokens, el costo y el id de sesión.\n\nLlevado a las tres palabras del curso: **percibir** es todo lo que entra al contexto (el pedido y, sobre todo, los resultados de herramientas); **razonar** es la llamada al modelo; **actuar** es la ejecución de la herramienta que el modelo pidió. El modelo **nunca ejecuta**: propone, y el harness ejecuta.\n\n**Cómo sabe el harness qué hacer: `stop_reason`.** Cada respuesta de la API trae un motivo de parada. Los valores documentados son `end_turn` (terminó su respuesta), `tool_use` (está pidiendo una herramienta), `max_tokens` (se cortó por tu tope de salida), `stop_sequence` (apareció una secuencia de corte tuya), `pause_turn` (un bucle de herramientas del servidor llegó a su límite de iteraciones), `refusal` (se negó a responder) y `model_context_window_exceeded` (se llenó la ventana). Un bucle mínimo mira ese campo: con `tool_use` ejecuta y sigue; con `end_turn` entrega; con cualquier otro, decide qué hacer en vez de seguir a ciegas. El módulo 4 del curso (C-3504) arma un agente de reclamos entero alrededor de esto.\n\n**Verdad de terreno en cada vuelta.** La guía *Building effective agents* insiste en que el agente tiene que obtener *ground truth* del entorno en cada paso (el resultado real de una herramienta o de un código) para evaluar su avance, y en sumar **condiciones de parada, como un máximo de iteraciones**. En el Agent SDK eso son `max_turns` y `max_budget_usd`: al llegar a uno, la corrida termina con un resultado de subtipo `error_max_turns` o `error_max_budget_usd`.\n\n**Un turno**, en la documentación, es **una vuelta del bucle**: Claude produce una salida y, si pidió herramientas, el SDK las ejecuta y le devuelve los resultados. Un pedido simple (*¿qué archivos hay?*) toma dos o tres turnos; uno complejo encadena docenas."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "El bucle del agente guiado por stop_reason",
+      "mermaid": "flowchart TD\n  P[\"Pedido + prompt de sistema + herramientas + historial\"] --> M[\"Razonar: llamada al modelo\"]\n  M --> S{\"¿stop_reason?\"}\n  S -- tool_use --> A[\"Actuar: el harness ejecuta la herramienta\"]\n  A --> R[\"Percibir: el resultado vuelve al contexto\"]\n  R --> L{\"¿Llegó a max_turns o al presupuesto?\"}\n  L -- no --> M\n  L -- sí --> E[\"Termina con error_max_turns o error_max_budget_usd\"]\n  S -- end_turn --> F[\"Entregar respuesta, uso y costo\"]\n  S -- max_tokens o refusal --> X[\"Manejo especial: subir el tope, reformular o escalar a una persona\"]",
+      "pie": "Esquema de Learn que junta el ciclo de cinco pasos del Agent SDK y los valores de `stop_reason` de la API (documentación leída el 17/12/2026)."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: un bucle percibir, razonar y actuar",
+      "lenguaje": "python",
+      "codigo": "# Modelo de juguete: bucle percibir -> razonar -> actuar guiado por stop_reason.\n# \"modelo\" simula una respuesta de la API: pide herramientas (tool_use) o termina (end_turn).\nRECLAMOS = {\"R-17\": \"Me cobraron dos veces la cuota de noviembre.\"}\nPAGOS = {\"R-17\": [(\"2026-11-05\", 18500), (\"2026-11-05\", 18500)]}\n\ndef leer_reclamo(id): return RECLAMOS[id]\ndef ver_pagos(id): return PAGOS[id]\nHERRAMIENTAS = {\"leer_reclamo\": leer_reclamo, \"ver_pagos\": ver_pagos}\n\ndef modelo(mensajes):\n    vistos = [m[\"nombre\"] for m in mensajes if m[\"rol\"] == \"resultado\"]\n    if \"leer_reclamo\" not in vistos:\n        return {\"stop_reason\": \"tool_use\", \"pide\": (\"leer_reclamo\", \"R-17\")}\n    if \"ver_pagos\" not in vistos:\n        return {\"stop_reason\": \"tool_use\", \"pide\": (\"ver_pagos\", \"R-17\")}\n    pagos = [m for m in mensajes if m.get(\"nombre\") == \"ver_pagos\"][0][\"texto\"]\n    dup = len(pagos) != len(set(pagos))\n    texto = \"Cobro duplicado confirmado: derivar a reintegro.\" if dup else \"Sin duplicado: pedir comprobante.\"\n    return {\"stop_reason\": \"end_turn\", \"texto\": texto}\n\ndef agente(pedido, max_turnos=5):\n    mensajes = [{\"rol\": \"usuario\", \"texto\": pedido}]\n    for turno in range(1, max_turnos + 1):\n        r = modelo(mensajes)                                   # razonar\n        if r[\"stop_reason\"] == \"end_turn\":\n            print(f\"turno {turno}: razonar -> end_turn: {r['texto']}\")\n            return \"terminado\", turno\n        nombre, arg = r[\"pide\"]\n        resultado = HERRAMIENTAS[nombre](arg)                  # actuar\n        mensajes.append({\"rol\": \"resultado\", \"nombre\": nombre, \"texto\": resultado})  # percibir\n        print(f\"turno {turno}: razonar -> tool_use {nombre}({arg}); percibir -> {resultado}\")\n    return \"tope de turnos\", max_turnos\n\nprint(agente(\"Revisá el reclamo R-17 y decidí qué hacer.\"))\nprint(agente(\"Revisá el reclamo R-17 y decidí qué hacer.\", max_turnos=2))\n",
+      "salida": "turno 1: razonar -> tool_use leer_reclamo(R-17); percibir -> Me cobraron dos veces la cuota de noviembre.\nturno 2: razonar -> tool_use ver_pagos(R-17); percibir -> [('2026-11-05', 18500), ('2026-11-05', 18500)]\nturno 3: razonar -> end_turn: Cobro duplicado confirmado: derivar a reintegro.\n('terminado', 3)\nturno 1: razonar -> tool_use leer_reclamo(R-17); percibir -> Me cobraron dos veces la cuota de noviembre.\nturno 2: razonar -> tool_use ver_pagos(R-17); percibir -> [('2026-11-05', 18500), ('2026-11-05', 18500)]\n('tope de turnos', 2)",
+      "pie": "Solo biblioteca estándar; la salida es la real. El \"modelo\" es una función que imita las dos respuestas que importan acá (`tool_use` y `end_turn`). La segunda corrida muestra por qué el tope de turnos necesita su propio motivo de parada: con `max_turnos=2` el agente leyó todo pero nunca decidió."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Los componentes del agente",
+      "md": "**El bloque básico: el LLM aumentado.** *Building effective agents* parte de una pieza: un modelo de lenguaje **ampliado con recuperación de información, herramientas y memoria**. Todo sistema agéntico, desde un clasificador hasta un equipo de agentes, se arma combinando esa pieza.\n\n**Los componentes que vas a configurar.** Si desarmás un agente de Claude hecho con el Agent SDK, aparecen estas partes (la tabla de abajo dice el nombre de cada opción):\n\n- **El modelo y su esfuerzo**: qué nivel de Claude razona y con cuánto trabajo (C-3501).\n- **Las instrucciones**: el prompt de sistema y los archivos `CLAUDE.md` del proyecto, que se cargan al empezar.\n- **Las herramientas**: las integradas (`Read`, `Edit`, `Write`, `Glob`, `Grep`, `Bash`, `WebSearch`, `WebFetch`), las de servidores MCP y las tuyas.\n- **Los permisos**: qué herramientas se aprueban solas, cuáles se bloquean y en qué modo se pide permiso.\n- **Los límites**: turnos y presupuesto.\n- **Los hooks**: funciones que corren en tu programa en puntos fijos del bucle, por ejemplo `PreToolUse` antes de ejecutar una herramienta (para validar o bloquear) o `Stop` cuando el agente termina. No ocupan contexto.\n- **El contexto y la memoria**: el historial que crece en cada turno, la compactación automática cuando se acerca al límite y la sesión, que se puede retomar con su id.\n- **Los subagentes**: otros agentes que este puede lanzar con la herramienta `Agent`.\n\n**Qué componente arregla qué.** Si el agente hace algo prohibido, el arreglo es un permiso o un hook, no una frase más en el prompt. Si no termina nunca, es un límite. Si se olvida de una regla a mitad de camino, es contexto: la documentación del SDK avisa que la compactación puede perder instrucciones del principio y recomienda que las reglas persistentes vayan en `CLAUDE.md`. Es la misma pregunta de C-3301 (*¿qué pieza falta?*), con los nombres concretos de Claude."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Componentes de un agente y dónde se configuran en el Claude Agent SDK",
+      "columnas": [
+        "Componente",
+        "Opción o pieza del SDK (Python / TypeScript)",
+        "Para qué"
+      ],
+      "filas": [
+        [
+          "Modelo y esfuerzo",
+          "`model`, `effort`",
+          "Qué Claude razona y con cuánto trabajo"
+        ],
+        [
+          "Instrucciones del proyecto",
+          "`setting_sources` / `settingSources` (carga `CLAUDE.md`, skills y hooks del proyecto)",
+          "Reglas que sobreviven a la compactación"
+        ],
+        [
+          "Herramientas y permisos",
+          "`allowed_tools`, `disallowed_tools`, `permission_mode`",
+          "Qué corre sin preguntar, qué nunca corre y cuánta supervisión humana"
+        ],
+        [
+          "Límites del bucle",
+          "`max_turns` / `maxTurns`, `max_budget_usd` / `maxBudgetUsd`",
+          "Cortar a tiempo con un motivo de parada claro"
+        ],
+        [
+          "Hooks",
+          "`PreToolUse`, `PostToolUse`, `Stop`, `SubagentStart` / `SubagentStop`, `PreCompact`",
+          "Validar, bloquear, auditar o archivar fuera del contexto"
+        ],
+        [
+          "Subagentes",
+          "`agents` con un `AgentDefinition` por agente",
+          "Especializar y repartir trabajo"
+        ],
+        [
+          "Resultado",
+          "`ResultMessage` con `subtype`, `is_error`, `stop_reason`, `total_cost_usd`, `session_id`",
+          "Saber si terminó, cuánto costó y cómo retomar"
+        ]
+      ],
+      "pie": "Nombres tomados de las páginas oficiales *How the agent loop works* y *Subagents in the SDK* (17/12/2026). La agrupación en componentes es de Learn."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Los patrones de diseño: workflows antes que agentes",
+      "md": "**Dos familias.** La guía de Anthropic separa: los **workflows** son sistemas donde modelos y herramientas se orquestan **por caminos de código predefinidos**; los **agentes**, sistemas donde el modelo **dirige dinámicamente** su propio proceso y el uso de herramientas. Los dos son *sistemas agénticos*. La diferencia práctica: en un workflow el programador sabe de antemano qué pasos hay; en un agente, no.\n\n**Los cinco patrones de workflow**, cada uno con el *cuándo usarlo* de la guía y un ejemplo nuestro (la tabla los resume):\n\n1. **Encadenar prompts** (*prompt chaining*): cada llamada procesa la salida de la anterior. Ideal cuando la tarea **se descompone limpio en subtareas fijas**. Ejemplo: extraer los datos de una factura, después validarlos contra la constancia de inscripción, después redactar el asiento.\n2. **Enrutar** (*routing*): clasificar la entrada y derivarla a una tarea especializada. Funciona cuando hay **categorías distintas que conviene tratar por separado**. Ejemplo: los reclamos de una distribuidora eléctrica van a facturación, técnica o atención general, cada una con su prompt y sus herramientas; las fáciles, a un modelo barato.\n3. **Paralelizar** (*parallelization*), en dos variantes: **seccionar** (subtareas independientes al mismo tiempo, como revisar tono, datos sensibles y promesas legales de una respuesta) y **votar** (la misma tarea varias veces para tener opiniones distintas). Sirve cuando las subtareas **se pueden paralelizar para ganar velocidad** o cuando varias miradas dan más confianza.\n4. **Orquestador y trabajadores** (*orchestrator-workers*): un modelo central **divide la tarea sobre la marcha**, delega en trabajadores y sintetiza. Para tareas complejas donde **no podés predecir qué subtareas van a hacer falta**, como un cambio de código que toca varios archivos.\n5. **Evaluador y optimizador** (*evaluator-optimizer*): una llamada genera y otra evalúa y critica, en bucle. Muy efectivo **cuando hay criterios de evaluación claros**, como una traducción literaria revisada por un crítico.\n\n**Y los agentes**, para problemas abiertos **donde es difícil o imposible predecir cuántos pasos hacen falta**. A cambio de esa libertad: más costo, errores que se acumulan y la necesidad de probar mucho en entornos aislados con guardas.\n\n**Los tres principios** con que cierra la guía: mantener la **simplicidad** en el diseño; priorizar la **transparencia**, mostrando los pasos de planificación del agente; y cuidar la **interfaz agente-computadora** documentando y probando bien las herramientas. La regla que se desprende: **empezá por lo más simple que funcione** y subí de complejidad solo cuando lo midas. Un enrutador más tres prompts resuelve muchos casos que parecían pedir un agente."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Patrones de diseño: cuándo usar cada uno",
+      "columnas": [
+        "Patrón",
+        "Qué hace",
+        "Cuándo, según la guía",
+        "Ejemplo argentino"
+      ],
+      "filas": [
+        [
+          "Encadenar prompts",
+          "Pasos fijos, cada uno usa la salida del anterior",
+          "La tarea se descompone limpio en subtareas fijas",
+          "Factura: extraer, validar CUIT, redactar el asiento"
+        ],
+        [
+          "Enrutar",
+          "Clasifica y deriva a un proceso especializado",
+          "Hay categorías distintas que conviene tratar aparte",
+          "Reclamos de luz: facturación, técnica o general"
+        ],
+        [
+          "Paralelizar: seccionar",
+          "Subtareas independientes a la vez",
+          "Las subtareas se pueden paralelizar para ganar velocidad",
+          "Revisar tono, datos sensibles y promesas legales de una respuesta"
+        ],
+        [
+          "Paralelizar: votar",
+          "La misma tarea varias veces",
+          "Varias miradas dan más confianza",
+          "Tres jueces deciden si un corte es urgente"
+        ],
+        [
+          "Orquestador y trabajadores",
+          "Un modelo divide sobre la marcha, delega y sintetiza",
+          "No se pueden predecir las subtareas",
+          "Auditar un legajo con facturas, pagos y contrato"
+        ],
+        [
+          "Evaluador y optimizador",
+          "Uno genera, otro critica, en bucle",
+          "Hay criterios de evaluación claros",
+          "Respuesta al cliente revisada por tono hasta aprobar"
+        ],
+        [
+          "Agente",
+          "El modelo dirige su proceso y sus herramientas",
+          "No se puede predecir cuántos pasos hacen falta",
+          "Investigar un reclamo con datos en cinco sistemas"
+        ]
+      ],
+      "pie": "Definiciones y \"cuándo\" de la guía *Building effective agents* de Anthropic (19/12/2024, leída el 17/12/2026). Los ejemplos son de Learn. La propia página avisa que buena parte de las herramientas que describía cambió desde que se publicó; los patrones siguen siendo la base."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: enrutar, seccionar, votar y evaluar",
+      "lenguaje": "python",
+      "codigo": "# Juguete: cuatro patrones de Anthropic con \"LLM\" simulados por funciones.\nfrom concurrent.futures import ThreadPoolExecutor\nfrom collections import Counter\n\ndef enrutar(msg):                                   # ROUTING: clasificar y derivar\n    m = msg.lower()\n    return \"facturacion\" if \"cobr\" in m or \"factura\" in m else \"tecnico\" if \"corte\" in m or \"sin luz\" in m else \"general\"\n\ndef revisar_tono(txt): return \"ok\" if \"!!\" not in txt else \"tono agresivo\"      # SECTIONING:\ndef revisar_datos(txt): return \"ok\" if \"cbu\" not in txt.lower() else \"pide datos sensibles\"  # tareas\ndef revisar_legal(txt): return \"ok\" if \"garantizamos\" not in txt else \"promesa legal\"        # distintas\n\ndef votar(txt):                                     # VOTING: la misma tarea, varias veces\n    jueces = [lambda t: \"urgente\" if \"sin luz\" in t else \"normal\",\n              lambda t: \"urgente\" if \"hospital\" in t or \"sin luz\" in t else \"normal\",\n              lambda t: \"normal\"]\n    return Counter(j(txt) for j in jueces).most_common(1)[0]\n\ndef generar(borrador, critica):                     # EVALUATOR-OPTIMIZER\n    return borrador.replace(\"!!\", \".\") if critica == \"tono agresivo\" else borrador\n\nmsg = \"Estamos sin luz desde ayer y en casa hay un equipo de hospital\"\nprint(\"ruta:\", enrutar(msg))\nborrador = \"Lo resolvemos hoy!! Pasanos tu CBU\"\nwith ThreadPoolExecutor() as ex:                    # las tres revisiones corren en paralelo\n    print(\"revisiones:\", list(ex.map(lambda f: f(borrador), [revisar_tono, revisar_datos, revisar_legal])))\nprint(\"voto:\", votar(msg.lower()))\nfor vuelta in range(1, 4):\n    critica = revisar_tono(borrador)\n    print(f\"vuelta {vuelta}: evaluador dice '{critica}'\")\n    if critica == \"ok\": break\n    borrador = generar(borrador, critica)\nprint(\"final:\", borrador)\n",
+      "salida": "ruta: tecnico\nrevisiones: ['tono agresivo', 'pide datos sensibles', 'ok']\nvoto: ('urgente', 2)\nvuelta 1: evaluador dice 'tono agresivo'\nvuelta 2: evaluador dice 'ok'\nfinal: Lo resolvemos hoy. Pasanos tu CBU",
+      "pie": "Solo biblioteca estándar; la salida es la real. Cada \"LLM\" es una función con una regla simple, para que veas la forma de cada patrón. Fijate el final: el evaluador solo mira el tono, así que el borrador aprobado **sigue pidiendo el CBU**. Un evaluador evalúa lo que le pediste y nada más; por eso el seccionado corre las tres revisiones y no una sola."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Arquitecturas: cuándo un agente y cuándo varios",
+      "md": "**Un solo agente primero.** Un agente con buenas herramientas y buen contexto resuelve más de lo que parece, y es más fácil de depurar: una traza, un contexto, un responsable. El multiagente se justifica cuando aparece al menos una de tres necesidades, que son justo las que nombra el curso.\n\n**1. Especializar.** Cada subagente tiene su propio prompt de sistema, sus herramientas y hasta su modelo. La documentación del Agent SDK lista cuatro beneficios: **aislamiento de contexto** (el subagente trabaja en su propia conversación y al padre le vuelve solo el informe final, no los cincuenta archivos que leyó), **paralelismo**, **instrucciones especializadas** (lo que sabe el subagente de migraciones de bases de datos sería ruido en el prompt del principal) y **restricción de herramientas** (un revisor con solo `Read`, `Grep` y `Glob` no puede romper nada aunque quiera).\n\n**2. Ganar velocidad.** Subtareas independientes en paralelo terminan en el tiempo de **la más lenta**, no en la suma. En el sistema de investigación de Anthropic, el líder lanza de 3 a 5 subagentes en paralelo y cada uno usa 3 o más herramientas en paralelo: eso **recortó hasta un 90 % el tiempo** de las consultas complejas. Dentro de un mismo agente también hay paralelismo: el SDK corre a la vez las herramientas de solo lectura (`Read`, `Glob`, `Grep`) y en serie las que cambian estado (`Edit`, `Write`, `Bash`), para no pisarse.\n\n**3. Resistir fallas.** Con piezas separadas, una falla no tiene por qué tirar todo: un trabajador que se cae se reintenta solo, lo terminado queda guardado y el orquestador sigue. Lo vemos en detalle más abajo.\n\n**El precio.** El mismo artículo da las cifras: los agentes usan **unas 4 veces** los tokens de un chat y los sistemas multiagente **unas 15 veces**. En su evaluación con BrowseComp, **el uso de tokens solo explicó el 80 % de la diferencia de rendimiento**: los multiagentes rinden en parte porque gastan más. Y marca dónde **no conviene**: dominios donde todos los agentes necesitan el mismo contexto o hay muchas dependencias entre ellos, **la mayoría de las tareas de programación** (tienen menos subtareas paralelizables que la investigación) y tareas que piden coordinación en tiempo real.\n\n**Formas comunes.** La más usada con Claude es **orquestador con trabajadores**: un agente principal planifica, lanza subagentes y sintetiza. El sistema de investigación le suma dos piezas: el líder **guarda su plan en memoria** (porque si el contexto pasa de 200.000 tokens se trunca y el plan se perdería) y, al final, un **agente de citas** ubica de dónde sale cada afirmación. La otra forma frecuente es la **cadena de especialistas** (diseñador, desarrollador, tester, revisor), que en Learn se practica en P-061 y P-062."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Especializar con subagentes en el Claude Agent SDK",
+      "lenguaje": "python",
+      "codigo": "# auditoria.py -- Claude Agent SDK para Python (módulo claude_agent_sdk)\nimport asyncio\nfrom claude_agent_sdk import query, ClaudeAgentOptions, AgentDefinition, ResultMessage\n\nAGENTES = {\n    \"lector-facturas\": AgentDefinition(\n        description=\"Lee facturas del legajo y lista importes, fechas y CUIT. Usalo para todo lo de facturas.\",\n        prompt=\"Sos un analista de facturación. Solo leés; nunca modificás archivos.\",\n        tools=[\"Read\", \"Grep\", \"Glob\"],        # solo lectura\n        model=\"haiku\",                          # tarea simple y de volumen\n    ),\n    \"revisor-contrato\": AgentDefinition(\n        description=\"Revisa el contrato y dice qué cláusulas aplican a un reintegro.\",\n        prompt=\"Sos un revisor de contratos. Citá la cláusula exacta en cada conclusión.\",\n        tools=[\"Read\", \"Grep\"],\n        model=\"opus\",                           # decisión cara si se equivoca\n        maxTurns=15,                            # si llega, su informe vuelve marcado como parcial\n    ),\n}\n\nasync def main():\n    try:\n        async for m in query(\n            prompt=\"Auditá el legajo de la carpeta legajo-042 y decidí si corresponde un reintegro.\",\n            options=ClaudeAgentOptions(\n                allowed_tools=[\"Read\", \"Grep\", \"Glob\", \"Agent\"],   # Agent: puede lanzar subagentes\n                agents=AGENTES,\n                max_turns=30,\n                max_budget_usd=2.0,\n                env={\"CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH\": \"1\",  # los subagentes no lanzan otros\n                     \"CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS\": \"4\"},\n            ),\n        ):\n            if isinstance(m, ResultMessage):\n                print(m.subtype, m.stop_reason, m.total_cost_usd)\n                if m.subtype == \"success\" and not m.is_error:\n                    print(m.result)\n    except Exception as error:      # query() levanta un error después de un resultado de error\n        print(\"La sesión terminó con un error:\", error)\n\nasyncio.run(main())",
+      "pie": "Opciones, campos de `AgentDefinition` y variables de entorno tal como figuran en *Subagents in the SDK* y *How the agent loop works* (17/12/2026); el caso es de Learn. Necesita el Claude Agent SDK de Python instalado (ver su quickstart oficial), una clave y una carpeta `legajo-042`; no se ejecutó acá. Claude elige a qué subagente delegar leyendo cada `description`: escribilas como reglas de uso."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: ¿cuánto se gana y cuánto se paga al repartir?",
+      "md": "Auditar un legajo tiene cuatro partes independientes: facturas (40 s), pagos (30 s), contrato (50 s) e historial (20 s), más 15 s de planificación y 10 s de síntesis. Comparamos un agente solo, en serie, contra un orquestador con cuatro trabajadores en paralelo. Tiempos y tokens son **ilustrativos**; los precios, los oficiales del 17/12/2026 (Sonnet 5.5: USD 2 / 10 por millón de tokens; Opus 5.5: USD 4 / 20).",
+      "pasos": [
+        "Un agente en serie: 15 + (40 + 30 + 50 + 20) + 10 = 15 + 140 + 10 = 165 s.",
+        "Orquestador en paralelo: las cuatro partes terminan cuando termina la más lenta (contrato, 50 s). 15 + 50 + 10 = 75 s.",
+        "Ahorro de tiempo: (165 − 75) / 165 = 90 / 165 = 0,545, o sea 54,5 % menos.",
+        "Si el trabajador del contrato falla una vez y se reintenta (otros 50 s), el camino más lento pasa a 100 s: 15 + 100 + 10 = 125 s. Sigue siendo menos que 165, y las otras tres partes no se repiten porque quedaron en el punto de control.",
+        "Costo del agente solo con Sonnet 5.5: lee 60.000 tokens y escribe 6.000. 0,06 × 2 + 0,006 × 10 = 0,12 + 0,06 = USD 0,18.",
+        "Costo del multiagente: orquestador con Opus 5.5 (20.000 de entrada y 3.000 de salida) = 0,02 × 4 + 0,003 × 20 = 0,08 + 0,06 = USD 0,14. Cada trabajador con Sonnet 5.5 (25.000 de entrada, porque cada uno recibe su propio contexto, y 3.000 de salida) = 0,05 + 0,03 = USD 0,08; por cuatro, USD 0,32. Total: USD 0,46.",
+        "Relación: 0,46 / 0,18 = 2,6 veces más caro para terminar 2,2 veces más rápido (165 / 75). Vale la pena si el tiempo o la calidad que ganás pagan esa diferencia; si el legajo puede esperar, un agente solo alcanza.",
+        "Verificación: el juguete del orquestador imprime 165 s en serie y 125 s en paralelo con el reintento del contrato."
+      ]
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Tiempo total de la auditoría según la arquitectura (segundos)",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "Un agente en serie",
+            "Orquestador y 4 trabajadores",
+            "Orquestador con un reintento"
+          ],
+          "datasets": [
+            {
+              "label": "Segundos",
+              "data": [
+                165,
+                75,
+                125
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "min": 0,
+              "title": {
+                "display": true,
+                "text": "Segundos"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Calculado en el ejemplo resuelto con tiempos ilustrativos: planificación 15 s, síntesis 10 s y partes de 40, 30, 50 y 20 s. En paralelo manda la parte más lenta; un reintento solo alarga el camino de esa parte."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Resistir fallas: diseñar para que algo salga mal",
+      "md": "**Lo intuitivo.** En un sistema de varios agentes, la probabilidad de que **algo** falle crece con cada pieza: una herramienta que no responde, un límite de uso de la API, un subagente que se va por las ramas. Diseñar para resistir fallas (**tolerancia a fallas**) es aceptar eso y decidir de antemano qué pasa cuando ocurre.\n\n**Lo que hace Anthropic en su sistema de investigación:**\n\n- **Retomar, no reiniciar.** Los agentes guardan estado y, ante un error, siguen desde donde fallaron, porque reiniciar es caro para el usuario.\n- **Adaptabilidad más salvaguardas determinísticas.** Al modelo le avisan cuando una herramienta falla para que busque otro camino, y además hay **lógica de reintentos y puntos de control** regulares escritos en código.\n- **Desplegar sin cortar corridas.** Con *rainbow deployments* el tráfico pasa de a poco de la versión vieja a la nueva mientras las dos corren, para no romper agentes que están a mitad de una tarea.\n- **El cuello de botella sincrónico.** El líder espera a que termine cada tanda de subagentes: no puede corregirlos sobre la marcha y **uno lento frena a todos**. Hacerlo asincrónico suma paralelismo pero complica coordinar resultados, mantener el estado consistente y propagar errores.\n\n**Lo que trae el Agent SDK:**\n\n- **Topes que el harness hace cumplir**, aunque el modelo quiera otra cosa: `max_budget_usd` cuenta también lo que gastan los subagentes y, al llegar, niega lanzar otros (`Budget limit reached`); `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH` limita cuántas capas de subagentes puede haber (3 por defecto; con 1, los subagentes no lanzan otros) y `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS`, cuántos corren a la vez (al menos 20 por defecto).\n- **Fallas que no se disfrazan de resultado.** Un error de la API que corta a un subagente, como un límite de uso, **nunca se entrega como su informe**. Y un subagente que llega a su `maxTurns` devuelve su salida **marcada como parcial**, para que el principal sepa que quedó a medias y pueda retomarlo.\n- **Radio de daño chico.** Con `tools` acotadas, un subagente que se equivoca no puede escribir ni ejecutar nada. Y desde la versión 2.1.210, Claude Code revisa el informe final de cada subagente en busca de **texto con forma de instrucción** antes de que lo lea el principal: un subagente que leyó una página maliciosa no debería poder darle órdenes al resto.\n\n**Errores comunes al diseñar.** Repartir lo que no es independiente (dos trabajadores editando el mismo archivo); descripciones de subagentes vagas, que el artículo de Anthropic asocia con **trabajo duplicado**; no dar a cada subagente objetivo, formato de salida, guía de herramientas y límites claros; un orquestador sin tope que lanza decenas de agentes para una pregunta simple (el artículo sugiere escalar el esfuerzo: un agente con 3 a 10 llamadas para buscar un dato, 2 a 4 subagentes para comparar, más de 10 solo para investigaciones complejas); y confiar en que el informe de un trabajador es correcto sin una verificación (un evaluador, un voto o una compuerta determinística como las de C-3304 y C-3309)."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Orquestador con trabajadores que resiste fallas",
+      "mermaid": "flowchart LR\n  U[\"Pedido\"] --> O[\"Orquestador: planifica y guarda el plan\"]\n  O --> T1[\"Trabajador facturas: solo lectura\"]\n  O --> T2[\"Trabajador pagos: solo lectura\"]\n  O --> T3[\"Trabajador contrato: solo lectura\"]\n  T1 --> C[\"Punto de control: informes terminados\"]\n  T2 --> C\n  T3 --> F{\"¿Falló?\"}\n  F -- sí --> RT[\"Reintento con tope de intentos y de presupuesto\"]\n  RT --> T3\n  F -- no --> C\n  C --> V[\"Verificador: evaluador o compuerta determinística\"]\n  V --> S[\"Orquestador sintetiza y responde\"]",
+      "pie": "Esquema de Learn con las prácticas del artículo de Anthropic sobre su sistema multiagente (reintentos, puntos de control) y los topes del Agent SDK."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: orquestador en paralelo con reintento, punto de control y tope",
+      "lenguaje": "python",
+      "codigo": "# Juguete: orquestador con 4 trabajadores especializados, en paralelo, con reintentos,\n# punto de control y tope de gasto. Tiempos y costos simulados (ilustrativos).\nfrom concurrent.futures import ThreadPoolExecutor\nfrom threading import Lock\n\nSUBTAREAS = {\"facturas\": 40, \"pagos\": 30, \"contrato\": 50, \"historial\": 20}  # segundos\nCOSTO = 0.08                     # USD por corrida de trabajador (ilustrativo)\nFALLA_UNA_VEZ = {\"contrato\"}     # este trabajador falla en su primer intento\ncheckpoint, eventos = {}, []     # lo terminado no se vuelve a pedir; registro de lo que pasó\ngasto, TOPE, candado = 0.0, 0.50, Lock()\n\ndef trabajador(nombre, intento):\n    if nombre in FALLA_UNA_VEZ and intento == 1:\n        raise TimeoutError(f\"{nombre}: la herramienta no respondió\")\n    return f\"informe de {nombre}\", SUBTAREAS[nombre]\n\ndef pagar():\n    global gasto\n    with candado:\n        if round(gasto + COSTO, 2) > TOPE:\n            return False\n        gasto = round(gasto + COSTO, 2)\n        return True\n\ndef correr(nombre, max_intentos=2):\n    for intento in range(1, max_intentos + 1):\n        if not pagar():\n            eventos.append(f\"sin presupuesto para {nombre}\")\n            return nombre, None, intento\n        try:\n            informe, seg = trabajador(nombre, intento)\n            checkpoint[nombre] = informe\n            return nombre, seg * intento, intento\n        except TimeoutError as e:\n            eventos.append(f\"reintento por error: {e}\")\n    return nombre, None, max_intentos\n\nwith ThreadPoolExecutor(max_workers=4) as ex:\n    res = list(ex.map(correr, [n for n in SUBTAREAS if n not in checkpoint]))\n\nfor e in eventos:\n    print(\" \", e)\nplan, sintesis = 15, 10\nsecuencial = plan + sum(SUBTAREAS.values()) + sintesis\nparalelo = plan + max(seg for _, seg, _ in res if seg) + sintesis\nfor nombre, seg, intentos in res:\n    print(f\"  {nombre:<9} {seg if seg else 'sin terminar'} (intentos: {intentos})\")\nprint(f\"un agente en serie: {secuencial} s; orquestador en paralelo: {paralelo} s\")\nprint(f\"gasto: USD {gasto:.2f}; en el checkpoint: {sorted(checkpoint)}\")\n",
+      "salida": "  reintento por error: contrato: la herramienta no respondió\n  facturas  40 (intentos: 1)\n  pagos     30 (intentos: 1)\n  contrato  100 (intentos: 2)\n  historial 20 (intentos: 1)\nun agente en serie: 165 s; orquestador en paralelo: 125 s\ngasto: USD 0.40; en el checkpoint: ['contrato', 'facturas', 'historial', 'pagos']",
+      "pie": "Solo biblioteca estándar; la salida es la real. Tiempos y costos ilustrativos. El tiempo en paralelo es el de la parte más lenta (el contrato, que se reintentó). Si volvés a correr `correr` con el checkpoint lleno, no se repite ninguna parte: eso es retomar en vez de reiniciar."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Un caso real y los números que conviene recordar",
+      "md": "**El sistema de investigación de Anthropic** (artículo de ingeniería del 13/06/2025) es el caso documentado más completo de una arquitectura multiagente con Claude:\n\n- **Forma:** orquestador con trabajadores. Un agente líder planifica, lanza subagentes que buscan en paralelo y decide si hace falta más; al final, un agente de citas.\n- **Resultado:** un líder con Claude Opus 4 y subagentes con Claude Sonnet 4 **superó en 90,2 %** al Opus 4 solo en su evaluación interna de investigación.\n- **Costo:** unas 15 veces los tokens de un chat.\n- **Una lección de herramientas:** un agente que probaba herramientas y reescribía sus descripciones defectuosas **redujo un 40 % el tiempo** para completar tareas. La interfaz agente-computadora importa también entre agentes.\n\nFijate que los modelos del caso (Opus 4 y Sonnet 4) hoy figuran entre los anteriores; los actuales son los de C-3501. La lección de diseño no envejece: **separar por especialidad, paralelizar lo independiente, poner topes y verificar**."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "En Learn: un orquestador con trabajadores en paralelo",
+      "md": "Learn usa exactamente el patrón **orquestador y trabajadores** para escribir lecciones como esta. Una sesión principal arma la carpeta de trabajo, reparte de 2 a 3 módulos por subagente, los subagentes escriben en paralelo cada uno su lección y su meta, y la sesión principal integra todo con `tools/modulos/integrar.py` y valida.\n\n- **Especialización:** cada trabajador recibe el mismo kit (`PROMPT_C.md`, `AGREGADO.md` y la plantilla) más un agregado por tanda, y solo sus ids.\n- **Velocidad:** una tanda de 8 a 17 lecciones se escribe en paralelo, no en serie.\n- **Resistencia a fallas:** el kit le dice a cada trabajador qué hacer si se queda sin búsquedas (terminar con lo que leyó en vez de inventar), y el integrador **resuelve los choques** entre trabajadores: si dos proponen el mismo término del diccionario, entra uno solo y el otro queda anotado.\n\nLos tres fragmentos que siguen son textuales del repositorio."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "En Learn: las tandas con subagentes en paralelo (STATUS.md)",
+      "lenguaje": "markdown",
+      "codigo": "- 23 módulos de programas sin lección. La lista exacta está en [`tools/pendientes_programas.txt`](tools/pendientes_programas.txt), que solo se achica. Faltan C-2309 en adelante: IBM AI Engineering (5), DeepLearning.AI, Hugging Face y Anthropic Academy. Se escriben en tandas de 8 a 17 lecciones con subagentes en paralelo (2 o 3 módulos cada uno), con el mismo formato y detalle que las anteriores.",
+      "pie": "Copiado textual de la sección \"Pendiente con números\" de `STATUS.md`."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "En Learn: qué hace un trabajador cuando se acaba el cupo (tools/modulos/PROMPT_C.md)",
+      "lenguaje": "markdown",
+      "codigo": "- Presupuesto: como mucho 6 WebSearch por módulo (incluidas las 2 de videos) y las WebFetch que necesites. Hay un tope de búsquedas compartido: si una búsqueda falla por tope, terminá con lo que ya leíste o dejá el meta con \"sin_temas\": true.",
+      "pie": "Copiado textual de la sección \"Reglas que no se rompen\" de `PROMPT_C.md`. Es una falla prevista: el tope de búsquedas es compartido entre todos los trabajadores de la tanda."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "En Learn: el integrador resuelve choques entre trabajadores (tools/modulos/integrar.py)",
+      "lenguaje": "python",
+      "codigo": "    for t in meta.get('terminos',[]):\n        if t['id'] in existentes: quitados.append((i,t['id'],'id existe')); continue\n        vs=[v for v in t.get('variantes',[]) if v.lower() not in variantes]\n        if t['termino'].lower() in variantes: quitados.append((i,t['id'],'nombre ya es de '+variantes[t['termino'].lower()])); continue\n        t['variantes']=vs\n        t['relacionados']=[r for r in t.get('relacionados',[]) if r in existentes]\n        dic['terminos'].append(t); existentes.add(t['id']); nuevos+=1",
+      "pie": "Copiado textual de `tools/modulos/integrar.py`. Si dos trabajadores proponen el mismo término (mismo id o mismo nombre), entra el primero y el otro queda en `quitados`, que el script imprime al final; una variante repetida se descarta sin aviso."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "En Learn: lo que le falta",
+      "md": "- **Sin topes que haga cumplir el harness.** El presupuesto de búsquedas y el largo de cada lección están escritos en el prompt; nada impide que un trabajador los pase. En el Agent SDK serían `max_turns`, `max_budget_usd` y los límites de subagentes.\n- **Sin punto de control de la tanda.** Si la sesión principal se corta a mitad de una tanda, lo que quedó en la carpeta de trabajo sirve, pero no hay un registro de qué trabajador terminó, cuál falló y cuál hay que relanzar. Hoy se reconstruye mirando qué archivos existen.\n- **La verificación es de forma, no de fondo.** `validar.py` y los chequeos del final de cada trabajador revisan JSON, temas y largo. No hay un evaluador que lea la lección de otro trabajador y marque errores de contenido, como el votante o el verificador de este módulo.\n- **El orquestador sintetiza sin mirar el razonamiento.** Recibe el informe corto de cada trabajador, no su traza: si una lección salió floja, no hay cómo ver en qué paso se desvió.\n\nLo que sí resuelve bien: **cada trabajador tiene su propio contexto y sus propios archivos** (nadie pisa a nadie), las fallas esperables están previstas por escrito y los choques se resuelven en código, no a mano."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: diseñar el sistema de reclamos de un municipio",
+      "md": "Un municipio del conurbano recibe por mes 6.000 reclamos (baches, luminarias, poda, residuos). Cada uno hay que clasificarlo, ubicarlo en el mapa de cuadrillas, mirar si ya hay un reclamo abierto en la misma cuadra y redactar la respuesta al vecino. Vas a decidir la forma del sistema.",
+      "pasos": [
+        "Para cada una de las cuatro tareas, elegí un patrón de la tabla (encadenar, enrutar, seccionar, votar, orquestador, evaluador o agente) y justificalo con la frase de la guía que corresponde.",
+        "Decidí si el sistema completo es un workflow o un agente. Escribí en dos líneas por qué.",
+        "Para la tarea más difícil, escribí un `AgentDefinition` (description, prompt, tools y model) como en el código del Agent SDK.",
+        "Hacé la cuenta: si clasificar tarda 3 s, ubicar 8 s, buscar duplicados 12 s y redactar 6 s, ¿cuánto tarda un reclamo en serie? Si ubicar y buscar duplicados se hacen en paralelo después de clasificar, ¿cuánto tarda?",
+        "En el juguete del orquestador, cambiá FALLA_UNA_VEZ para que también falle \"pagos\" y bajá TOPE a 0,40. Anotá qué imprime y por qué."
+      ],
+      "listo": "Está listo si elegiste un patrón por tarea con su justificación, tu sistema es un workflow (salvo que justifiques lo contrario), las cuentas dan 29 s en serie y 21 s con paralelo, y el juguete con el tope de 0,40 deja al menos una parte fuera del checkpoint.",
+      "solucion": "**Patrones.** Clasificar: **enrutar** (categorías distintas que conviene tratar aparte; puede hacerlo Haiku). Ubicar en el mapa: un paso fijo con una herramienta de geolocalización, parte de una **cadena**. Buscar duplicados: **seccionar** junto con ubicar, porque son independientes. Redactar: **evaluador y optimizador** (criterios claros: tono, plazo, sin prometer fechas que no se pueden cumplir).\n\n**Workflow, no agente.** Los pasos se conocen de antemano y son siempre los mismos; un agente agregaría costo y variabilidad sin ganar nada. Un agente se justificaría solo para los casos raros que el enrutador marca como \"otro\".\n\n**AgentDefinition posible** para duplicados: `description=\"Busca reclamos abiertos en la misma cuadra o a menos de 100 metros. Usalo después de ubicar el reclamo.\"`, `prompt=\"Compará dirección, tipo y fecha; devolvé el id del reclamo duplicado o 'ninguno'.\"`, `tools=[\"Read\", \"Grep\"]`, `model=\"haiku\"`.\n\n**Cuentas.** En serie: 3 + 8 + 12 + 6 = **29 s**. Con ubicar y duplicados en paralelo: 3 + máx(8, 12) + 6 = 3 + 12 + 6 = **21 s**.\n\n**Juguete.** Con `FALLA_UNA_VEZ = {\"contrato\", \"pagos\"}` y `TOPE = 0.40` harían falta seis corridas de USD 0,08 (cuatro primeras más dos reintentos), o sea USD 0,48, pero el tope alcanza para cinco (USD 0,40). Una parte queda \"sin terminar\" y fuera del checkpoint; en nuestras corridas fue `historial`, pero cuál queda afuera depende del orden en que los hilos piden presupuesto. Por eso un tope global necesita un registro de lo pendiente para retomar después, que es lo que imprime `eventos`."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Todo agente es un bucle **percibir, razonar y actuar** que el harness maneja mirando `stop_reason` y cortando con topes de turnos y de presupuesto. Antes de construir un agente, probá los **workflows**: encadenar, enrutar, paralelizar, orquestador con trabajadores y evaluador con optimizador resuelven la mayoría de los casos con menos costo y más control. Pasá a **varios agentes** cuando necesites **especializar** (contexto, instrucciones y herramientas propias), **ganar velocidad** (lo independiente en paralelo) o **resistir fallas** (reintentos, puntos de control, topes y radio de daño chico), sabiendo que vas a pagar varias veces más tokens."
+    }
+  ],
+  "resumen": [
+    "Un agente es un bucle **percibir, razonar y actuar**: el modelo propone, el harness ejecuta y el resultado vuelve al contexto hasta que no hay más pedidos de herramientas.",
+    "El harness decide mirando `stop_reason` (`tool_use`, `end_turn`, `max_tokens` y otros) y corta con topes como `max_turns` y `max_budget_usd`.",
+    "Anthropic distingue **workflows** (caminos de código predefinidos) de **agentes** (el modelo dirige su proceso) y propone cinco patrones de workflow antes de llegar a un agente.",
+    "Un sistema **multiagente** sirve para especializar, ganar velocidad y resistir fallas, pero usa unas 15 veces los tokens de un chat y no conviene si todos necesitan el mismo contexto.",
+    "Los subagentes del Agent SDK se definen con `AgentDefinition` (descripción, prompt, herramientas, modelo) y tienen topes de profundidad, concurrencia y presupuesto que el harness hace cumplir.",
+    "Resistir fallas es retomar en vez de reiniciar, reintentar con tope, guardar puntos de control, acotar herramientas y verificar lo que devuelve cada trabajador."
+  ],
+  "glosario": [
+    {
+      "es": "Bucle percibir, razonar y actuar",
+      "en": "perception-reasoning-action loop",
+      "def": "Ciclo de un agente: recibe información del entorno, decide con el modelo y ejecuta una acción, y repite."
+    },
+    {
+      "es": "Motivo de parada",
+      "en": "stop_reason",
+      "def": "Campo de cada respuesta de la API que dice por qué paró el modelo: end_turn, tool_use, max_tokens, refusal y otros."
+    },
+    {
+      "es": "Turno",
+      "en": "turn",
+      "def": "Una vuelta del bucle del Agent SDK: el modelo responde y, si pidió herramientas, el SDK las ejecuta y le devuelve los resultados."
+    },
+    {
+      "es": "Workflow agéntico",
+      "en": "workflow",
+      "def": "Sistema donde modelos y herramientas se orquestan por caminos de código predefinidos."
+    },
+    {
+      "es": "Orquestador y trabajadores",
+      "en": "orchestrator-workers",
+      "def": "Patrón en que un modelo central divide la tarea sobre la marcha, delega en trabajadores y sintetiza sus resultados."
+    },
+    {
+      "es": "Sistema de un solo agente",
+      "en": "single-agent system",
+      "def": "Arquitectura con un único bucle de agente y un único contexto, sin subagentes."
+    },
+    {
+      "es": "Tolerancia a fallas",
+      "en": "fault tolerance",
+      "def": "Capacidad de un sistema de seguir funcionando cuando una parte falla, con reintentos, puntos de control y aislamiento."
+    },
+    {
+      "es": "Despliegue arcoíris",
+      "en": "rainbow deployment",
+      "def": "Despliegue que pasa el tráfico de a poco de la versión vieja a la nueva mientras las dos corren, para no cortar tareas en curso."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Tu harness recibe una respuesta con `stop_reason` igual a `tool_use`. ¿Qué tiene que hacer?",
+      "opciones": [
+        "Mostrar el texto al usuario y terminar",
+        "Ejecutar la herramienta pedida y devolverle el resultado al modelo",
+        "Subir max_tokens y repetir el pedido",
+        "Reintentar con otro modelo"
+      ],
+      "correcta": 1,
+      "explicacion": "`tool_use` significa que **el modelo está pidiendo una herramienta**. El harness la ejecuta y el resultado vuelve al contexto: es el *actuar* y el *percibir* del bucle."
+    },
+    {
+      "pregunta": "Los reclamos de una distribuidora se dividen siempre en facturación, técnica y atención general, y cada categoría tiene su propio procedimiento. ¿Qué patrón conviene?",
+      "opciones": [
+        "Un agente autónomo",
+        "Enrutar",
+        "Votar",
+        "Evaluador y optimizador"
+      ],
+      "correcta": 1,
+      "explicacion": "La guía dice que **enrutar** funciona *cuando hay categorías distintas que conviene tratar por separado*. Los pasos se conocen: no hace falta un agente."
+    },
+    {
+      "pregunta": "Según el artículo de Anthropic sobre su sistema de investigación, ¿en cuál de estos casos un sistema multiagente NO suele convenir?",
+      "opciones": [
+        "Una investigación con muchas búsquedas independientes",
+        "La mayoría de las tareas de programación, con pocas subtareas paralelizables",
+        "Comparar cuatro proveedores en paralelo",
+        "Revisar muchas fuentes y citar cada una"
+      ],
+      "correcta": 1,
+      "explicacion": "El artículo marca como mal ajuste los dominios con **mucho contexto compartido o muchas dependencias** y **la mayoría de las tareas de programación**, que tienen menos subtareas paralelizables que la investigación."
+    },
+    {
+      "pregunta": "Cuatro subtareas independientes tardan 40, 30, 50 y 20 s, y planificar y sintetizar suman 25 s. ¿Cuánto tarda el orquestador con los cuatro trabajadores en paralelo?",
+      "opciones": [
+        "165 s",
+        "140 s",
+        "75 s",
+        "50 s"
+      ],
+      "correcta": 2,
+      "explicacion": "En paralelo manda la subtarea **más lenta**: 25 + 50 = **75 s**. En serie serían 25 + 140 = 165 s."
+    },
+    {
+      "pregunta": "Un subagente del Agent SDK se corta por un límite de uso de la API. ¿Qué recibe el agente principal según la documentación?",
+      "opciones": [
+        "El texto del error como si fuera el informe",
+        "Nada: el error nunca se entrega como resultado del subagente",
+        "Un informe inventado por el SDK",
+        "El informe de otro subagente"
+      ],
+      "correcta": 1,
+      "explicacion": "La documentación dice que un error de la API que termina antes a un subagente **nunca se entrega como su resultado**. Así una falla no se confunde con un informe y el principal puede reintentar o seguir sin él."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Udacity: Harness Engineering with Claude and Claude Code (temario)",
+      "url": "https://www.udacity.com/course/claude-harness-engineering--cd15315"
+    },
+    {
+      "nombre": "Anthropic: Building effective agents",
+      "url": "https://www.anthropic.com/engineering/building-effective-agents"
+    },
+    {
+      "nombre": "Anthropic: sistema multiagente de investigación (ingeniería)",
+      "url": "https://www.anthropic.com/engineering/multi-agent-research-system"
+    },
+    {
+      "nombre": "Claude Agent SDK: How the agent loop works",
+      "url": "https://code.claude.com/docs/en/agent-sdk/agent-loop"
+    },
+    {
+      "nombre": "Claude Agent SDK: Subagents in the SDK",
+      "url": "https://code.claude.com/docs/en/agent-sdk/subagents"
+    },
+    {
+      "nombre": "Claude Docs: Handling stop reasons",
+      "url": "https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons"
+    },
+    {
+      "nombre": "Claude Docs: Choosing the right model",
+      "url": "https://platform.claude.com/docs/en/about-claude/models/choosing-a-model"
+    }
+  ],
+  "verificado": "2026-12-17",
+  "videos": [
+    {
+      "titulo": "Sub-agentes de Claude Code: 3 tareas en paralelo",
+      "url": "https://www.youtube.com/watch?v=ViQ52r1wyrk",
+      "idioma": "es",
+      "tema": "Subagentes en paralelo",
+      "verificado": "2026-12-17"
+    },
+    {
+      "titulo": "Cómo Orquestar Equipos de Agentes IA en Claude Code",
+      "url": "https://www.youtube.com/watch?v=EGWATU5S470",
+      "idioma": "es",
+      "tema": "Orquestar varios agentes",
+      "verificado": "2026-12-17"
+    },
+    {
+      "titulo": "Building Effective Agents Explained: Workflows vs Agents (Anthropic)",
+      "url": "https://www.youtube.com/watch?v=ooctxsWs19w",
+      "idioma": "en",
+      "tema": "Workflows y agentes según Anthropic",
+      "verificado": "2026-12-17"
+    }
+  ]
+}

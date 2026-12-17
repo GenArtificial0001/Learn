@@ -1,0 +1,457 @@
+{
+  "id": "C-3504",
+  "titulo": "Un agente de admisión de reclamos con un bucle guiado por stop_reason",
+  "subtitulo": "Armar a mano el bucle de herramientas con la API de Claude, manejar cada motivo de parada y decidir cuándo pedir aclaración, derivar o escalar a una persona",
+  "modulo": "Udacity · Harness Engineering with Claude and Claude Code · Módulo 4",
+  "programa": "udacity-harness-claude",
+  "minutos": 37,
+  "nivel": "intermedio",
+  "objetivos": [
+    "Enumerar los valores de stop_reason de la API de mensajes y decidir qué hace el bucle con cada uno",
+    "Implementar el ciclo tool_use → tool_result respetando el formato (resultados primero, is_error en las fallas)",
+    "Definir herramientas con input_schema, strict y argumentos difíciles de usar mal",
+    "Escribir en código una política ordenada para pedir aclaración, derivar o escalar un reclamo",
+    "Estimar el costo humano de un tope de escalado y llevar esa decisión al negocio"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla el **módulo 4 del curso *Harness Engineering with Claude and Claude Code*, de Udacity** (en inglés, nivel intermedio). Learn agrupa las 15 lecciones del curso y su proyecto en 8 módulos; este corresponde a la lección 8, *Build a Claims Intake Agent with a stop_reason-Driven Loop*.\n\nEl tema del módulo:\n\n1. Construir un agente de admisión de reclamos con un bucle guiado por stop_reason, en tres ejercicios: cuándo pedir aclaración, derivar o escalar\n\n**De dónde sale cada cosa.** Udacity publica el título de la lección y una descripción corta: tres ejercicios que llevan a un agente desde un bucle manejado por `stop_reason` hasta uno que decide **cuándo pedir aclaración, derivar o escalar**. No publica el enunciado de los ejercicios, el código ni los datos. Por eso **los tres ejercicios de esta lección son la versión de Learn**: cubren lo que el título promete, con un caso nuestro (reclamos de seguro de autos) y con la documentación oficial de la API de Claude que leímos el **17/12/2026**: *Handling stop reasons*, *Tool use with Claude* y *Handle tool calls*, más la guía *Building effective agents* de Anthropic. No sabemos qué dominio de reclamos, qué herramientas ni qué reglas usa el curso.\n\n**Dónde encaja.** El módulo anterior, C-3503, usa el Claude Agent SDK, que trae el bucle resuelto. Acá lo armás **a mano** con la API de mensajes, para entender qué hace el SDK por dentro y para tener control fino de cada decisión. El bucle básico de un harness (pedir, ejecutar, devolver, repetir) está en C-3302; acá el foco es **qué hacer con cada motivo de parada** y **cuándo el agente no debe resolver solo**."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "El problema: la admisión de un reclamo",
+      "md": "**Lo intuitivo.** Pensá en la mesa de entrada de una aseguradora. Llega un mensaje: *\"Me chocaron de atrás en Av. Rivadavia, póliza AU-1001\"*. Alguien tiene que hacer cuatro cosas: entender qué pasó, buscar la póliza, ver si falta algún dato y mandarlo a la cola correcta (siniestros de autos, robos, cristales). Casi siempre es rutina. Pero a veces no lo es: hay una persona lesionada, el monto es enorme, la póliza está vencida o el relato no tiene sentido. En esos casos **lo correcto no es resolver**, es pasarle el caso a una persona.\n\nEso es **admisión de reclamos** (*claims intake*): la primera etapa, la que recibe, completa, clasifica y deriva. No decide si se paga; prepara el caso para quien decide.\n\n**Por qué un agente.** La guía de Anthropic *Building effective agents* pone la atención al cliente como uno de los dos casos donde los agentes rinden: las interacciones *\"naturally follow a conversation flow while requiring access to external information and actions\"* (siguen una conversación y a la vez necesitan buscar información y actuar), y el éxito se mide con resoluciones definidas de antemano. Cuenta que hay empresas que cobran **solo por resolución exitosa**, una señal de confianza en sus agentes.\n\n**Por qué un bucle y no una sola llamada.** Con una llamada, el modelo contesta lo que puede con lo que sabe. Para buscar la póliza necesita una **herramienta**; para usar el resultado, otra vuelta. Y en cada vuelta la API te dice **por qué paró** el modelo: ese dato, `stop_reason`, es el volante del bucle.\n\n**Las tres salidas posibles de la admisión**, que son el corazón del módulo:\n\n- **Pedir aclaración:** falta un dato obligatorio o es ambiguo. No se adivina: se pregunta.\n- **Derivar:** el caso está completo y es de rutina; va a la cola que corresponde. Es el patrón *routing* de la misma guía: *\"Routing classifies an input and directs it to a specialized followup task\"*, con el ejemplo de separar consultas generales, pedidos de reembolso y soporte técnico.\n- **Escalar:** el caso excede lo que el agente puede decidir con seguridad; lo toma una persona."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "stop_reason: la señal que maneja el bucle",
+      "md": "**Lo formal.** Toda respuesta exitosa de la API de mensajes trae un campo `stop_reason`. La página *Handling stop reasons* (leída el 17/12/2026) lista estos valores:\n\n- `end_turn`: Claude terminó su respuesta de forma natural.\n- `tool_use`: Claude está pidiendo una o más herramientas. El harness las ejecuta y le devuelve el resultado.\n- `max_tokens`: la respuesta llegó al tope de `max_tokens` que pusiste. Está **cortada**.\n- `stop_sequence`: Claude emitió una de tus `stop_sequences`; el campo `stop_sequence` dice cuál.\n- `pause_turn`: un bucle de herramientas del **servidor** (las que corre Anthropic, como la búsqueda web) llegó a su límite de iteraciones por pedido (10 por defecto). Se reenvía el contenido para seguir.\n- `refusal`: Claude no quiso responder. Llega como **HTTP 200**, no como error: hay que mirarlo.\n- `model_context_window_exceeded`: la respuesta llenó la ventana de contexto del modelo. También está cortada.\n\n**Dos ideas que ordenan todo.** Primero, *\"Always check `stop_reason` before using a response\"*: usar el texto de una respuesta sin mirar por qué paró es como firmar un formulario sin leer si está completo. Segundo, **los motivos de parada no son errores HTTP**: un `refusal` o un `max_tokens` vienen en una respuesta exitosa, mientras que un 429 (demasiados pedidos) o un 500 se manejan en otro camino del código. Mezclarlos es un error clásico.\n\n**Una trampa poco conocida.** A veces Claude devuelve una respuesta **vacía** con `end_turn`, casi siempre después de resultados de herramientas. La documentación da dos causas: agregar texto inmediatamente después de los resultados de herramientas (le enseña al modelo a cortar después de cada resultado) y reenviar la respuesta completa de Claude sin agregar nada. La solución: mandar los resultados **solos**, y si igual vuelve vacía, agregar un pedido de continuación en un **mensaje nuevo**, nunca reintentar idéntico."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Qué hace el harness con cada stop_reason en un agente de reclamos",
+      "columnas": [
+        "stop_reason",
+        "Qué significa",
+        "Qué hace el bucle",
+        "Decisión de admisión"
+      ],
+      "filas": [
+        [
+          "`tool_use`",
+          "Claude pide herramientas",
+          "Ejecutar cada una y devolver `tool_result` (con `is_error` si falló)",
+          "Seguir"
+        ],
+        [
+          "`end_turn`",
+          "Respuesta terminada",
+          "Usar el texto o la decisión final; si está vacía, pedir continuación en un mensaje nuevo",
+          "La que haya registrado"
+        ],
+        [
+          "`max_tokens`",
+          "Cortada por tu tope",
+          "No usar lo cortado: subir `max_tokens` y repetir, o continuar",
+          "Seguir; si se repite, escalar"
+        ],
+        [
+          "`model_context_window_exceeded`",
+          "Se llenó la ventana",
+          "Tratar como truncada; resumir el caso o empezar de nuevo con lo esencial",
+          "Escalar si no entra"
+        ],
+        [
+          "`pause_turn`",
+          "Bucle de herramientas del servidor en su límite",
+          "Reenviar el contenido como mensaje del asistente para seguir",
+          "Seguir"
+        ],
+        [
+          "`refusal`",
+          "Claude no quiso responder",
+          "No reintentar igual; leer `stop_details` (la página sugiere reintentar con un modelo alternativo)",
+          "Escalar"
+        ],
+        [
+          "`stop_sequence`",
+          "Salió una secuencia de corte tuya",
+          "Leer `stop_sequence` y actuar según tu diseño",
+          "Según el diseño"
+        ]
+      ],
+      "pie": "Valores y manejo de la API según *Handling stop reasons* (platform.claude.com, leída el 17/12/2026). La última columna es la política de Learn para este agente, no de la documentación."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "El bucle guiado por stop_reason y las tres salidas de la admisión",
+      "mermaid": "flowchart TD\n  R[\"Llega el reclamo\"] --> L[\"Llamada a la API con herramientas\"]\n  L --> S{\"¿stop_reason?\"}\n  S -- tool_use --> T[\"Ejecutar herramientas y devolver tool_result\"]\n  T --> V{\"¿Quedan vueltas?\"}\n  V -- sí --> L\n  V -- no --> E[\"Escalar a una persona\"]\n  S -- max_tokens --> M[\"Subir max_tokens y repetir\"]\n  M --> V\n  S -- refusal --> E\n  S -- end_turn --> D{\"¿Qué decidió el harness?\"}\n  D -- faltan datos --> A[\"Pedir aclaración\"]\n  D -- caso de rutina --> Q[\"Derivar a la cola\"]\n  D -- riesgo o duda --> E",
+      "pie": "Esquema de Learn. Los valores de `stop_reason` son los de la API; la política de aclarar, derivar o escalar es la de esta lección. `pause_turn` y `model_context_window_exceeded` quedan afuera del dibujo para que se lea."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Ejercicio 1 de Learn: el bucle mínimo guiado por stop_reason",
+      "md": "**La meta del primer ejercicio:** un bucle que no se rompe con ningún motivo de parada. Todavía sin decisiones de negocio.\n\n**Cómo funciona una vuelta**, según *Tool use with Claude*:\n\n1. Mandás el pedido con `tools` definidas. Si Claude quiere una herramienta, responde con `stop_reason: \"tool_use\"` y uno o más bloques `tool_use`, cada uno con `id`, `name` e `input`.\n2. Tu código ejecuta la operación con ese `name` y ese `input`. **El modelo no ejecuta nada**: propone.\n3. Devolvés un bloque `tool_result` en un mensaje de usuario, con `tool_use_id` igual al `id` del pedido y el resultado en `content`.\n4. Volvés a llamar con todo el historial: el contenido del asistente y el resultado.\n\n**Las reglas de formato que más se rompen** (de *Handle tool calls*):\n\n- En el mensaje con resultados, los bloques `tool_result` van **primero**; cualquier texto va **después** de todos. Y mejor ninguno: el texto pegado a los resultados es justamente la causa de las respuestas vacías.\n- Si una herramienta falla o la llamada es inválida, igual devolvés `tool_result`, con **`is_error: true`** y el motivo en `content` (por ejemplo, *\"No existe la póliza AU-9999\"*). Claude puede volver a pedir la herramienta corregida, así que **limitá los reintentos**.\n\n**Las reglas del harness:**\n\n- Un **tope de vueltas**. La guía de Anthropic recomienda *\"stopping conditions (such as a maximum number of iterations) to maintain control\"*. Si se agota, no se inventa una respuesta: se **escala**.\n- Un `match` sobre `stop_reason`, como el que recomienda la documentación, con un caso para cada valor y un caso final que **escala** lo inesperado en vez de seguir.\n- Los errores HTTP en un `try` aparte.\n\nCon eso el bucle termina siempre en uno de tres estados conocidos: respuesta final, escalado por motivo, o error de red registrado."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Ejercicios 1 y 2: el bucle de admisión con la API de mensajes",
+      "lenguaje": "python",
+      "codigo": "# admision.py  -- pip install anthropic ; export ANTHROPIC_API_KEY=...\nimport json\nimport anthropic\nfrom herramientas import TOOLS, ejecutar      # definiciones (abajo) y tu código que las corre\n\nclient = anthropic.Anthropic()\nMODELO = \"claude-opus-5-5\"                    # el de los ejemplos de la documentación (17/12/2026)\nSISTEMA = (\"Sos la mesa de entrada de reclamos de autos. Usá las herramientas para \"\n           \"buscar la póliza y registrar el reclamo. Nunca inventes un dato que falta.\")\n\n\ndef atender(texto: str, max_vueltas: int = 8) -> dict:\n    mensajes = [{\"role\": \"user\", \"content\": texto}]\n    max_tokens = 1024\n    for _ in range(max_vueltas):\n        r = client.messages.create(model=MODELO, max_tokens=max_tokens, system=SISTEMA,\n                                   tools=TOOLS, messages=mensajes)\n        match r.stop_reason:\n            case \"tool_use\":\n                mensajes.append({\"role\": \"assistant\", \"content\": r.content})\n                resultados = []\n                for b in r.content:\n                    if b.type == \"tool_use\":\n                        ok, salida = ejecutar(b.name, b.input)\n                        bloque = {\"type\": \"tool_result\", \"tool_use_id\": b.id, \"content\": salida}\n                        if not ok:\n                            bloque[\"is_error\"] = True\n                        resultados.append(bloque)\n                mensajes.append({\"role\": \"user\", \"content\": resultados})  # solo resultados\n            case \"end_turn\":\n                texto_final = next((b.text for b in r.content if b.type == \"text\"), \"\")\n                if not texto_final:\n                    mensajes.append({\"role\": \"user\", \"content\": \"Seguí con el reclamo.\"})\n                    continue\n                return {\"estado\": \"respondido\", \"texto\": texto_final}\n            case \"max_tokens\" | \"model_context_window_exceeded\":\n                max_tokens *= 2                        # lo cortado no se usa: se repite\n            case \"pause_turn\":\n                mensajes.append({\"role\": \"assistant\", \"content\": r.content})\n            case \"refusal\":\n                return {\"estado\": \"escalado\", \"motivo\": \"el modelo no quiso responder\"}\n            case _:\n                return {\"estado\": \"escalado\", \"motivo\": f\"stop_reason {r.stop_reason}\"}\n    return {\"estado\": \"escalado\", \"motivo\": \"se agotaron las vueltas\"}",
+      "pie": "Escrito por Learn con los campos que muestran *Tool use with Claude*, *Handle tool calls* y *Handling stop reasons* (leídas el 17/12/2026). Necesita `pip install anthropic`, una clave de API y el módulo `herramientas` que armás en el ejercicio 2; **no se ejecutó acá**. Los errores HTTP (429, 500) van en un `try` aparte alrededor de `messages.create`, que no está para no alargar."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Ejercicio 2 de Learn: las herramientas del reclamo",
+      "md": "**La meta del segundo ejercicio:** darle al agente las manos justas. Para admitir un reclamo alcanzan dos herramientas: **buscar la póliza** y **registrar el reclamo** con su decisión. Nada de pagar, nada de cerrar casos.\n\n**Cómo se define una herramienta.** Es un objeto con `name`, `description` e `input_schema` (un JSON Schema con `type: \"object\"`, `properties` y `required`). Claude decide cuándo llamarla según la descripción y el pedido, así que la descripción es parte del diseño, no un comentario. La documentación muestra cómo describir el formato de cada parámetro con un ejemplo (*\"City and state, e.g. San Francisco, CA\"*). En nuestro caso: *\"Número de póliza, por ejemplo AU-1001\"*.\n\n**Que los argumentos lleguen bien.** Sin modo estricto, la documentación advierte que pueden faltar parámetros obligatorios, *\"especially for more ambiguous prompts and for less capable models\"*. Dos defensas:\n\n- **`strict: true`** en la definición: garantiza que las llamadas cumplan el esquema exactamente.\n- **Validar igual en tu código**, y si falta algo, devolver `tool_result` con `is_error: true` y un mensaje claro (*\"Error: falta el parámetro 'fecha'\"*). Claude puede volver a llamar con el dato.\n\n**Una herramienta por vez.** Con `tool_choice: {\"type\": \"auto\", \"disable_parallel_tool_use\": true}` Claude pide como máximo una herramienta por turno. Para la admisión tiene sentido: primero la póliza, después el registro con lo que devolvió la póliza.\n\n**Diseñar contra el error** (*poka-yoke*). La guía de Anthropic pide cambiar los argumentos para que sea **difícil equivocarse**. En la práctica: `tipo` como `enum` cerrado (`choque`, `granizo`, `robo`, `cristales`), `monto` como número en pesos sin formato, y **ninguna** herramienta que el agente no deba usar. Si no existe la herramienta `aprobar_pago`, el agente no puede aprobar un pago por error. El curso de Coursera trata esto como diseño de herramientas y middleware (C-3203)."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Ejercicio 2: definiciones de las herramientas",
+      "lenguaje": "json",
+      "codigo": "[\n  {\n    \"name\": \"buscar_poliza\",\n    \"description\": \"Devuelve titular, cobertura y si la póliza está vigente. Usala antes de registrar cualquier reclamo.\",\n    \"strict\": true,\n    \"input_schema\": {\n      \"type\": \"object\",\n      \"properties\": {\n        \"poliza\": {\"type\": \"string\", \"description\": \"Número de póliza, por ejemplo AU-1001\"}\n      },\n      \"required\": [\"poliza\"]\n    }\n  },\n  {\n    \"name\": \"registrar\",\n    \"description\": \"Registra el reclamo. El sistema decide si se pide aclaración, se deriva o se escala, y devuelve esa decisión.\",\n    \"input_schema\": {\n      \"type\": \"object\",\n      \"properties\": {\n        \"poliza\": {\"type\": \"string\"},\n        \"fecha\": {\"type\": [\"string\", \"null\"], \"description\": \"Fecha del hecho, AAAA-MM-DD; null si el cliente no la dijo\"},\n        \"tipo\": {\"type\": \"string\", \"enum\": [\"choque\", \"granizo\", \"robo\", \"cristales\", \"otro\"]},\n        \"monto\": {\"type\": [\"number\", \"null\"], \"description\": \"Monto estimado en pesos, sin puntos; null si no lo dijo\"},\n        \"lesionados\": {\"type\": \"boolean\"}\n      },\n      \"required\": [\"poliza\", \"fecha\", \"tipo\", \"monto\", \"lesionados\"]\n    }\n  }\n]",
+      "pie": "Escrito por Learn con los campos `name`, `description`, `input_schema` y `strict` de *Tool use with Claude* (leída el 17/12/2026). Fijate que `fecha` y `monto` admiten `null`: así el modelo puede decir \"no lo sé\" sin inventar, y la regla de aclaración del ejercicio 3 se activa. `registrar` no lleva `strict` porque no leímos qué partes de JSON Schema (como los tipos que admiten `null`) acepta el modo estricto; validá esos campos en tu código."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Ejercicio 3 de Learn: cuándo pedir aclaración, derivar o escalar",
+      "md": "**La meta del tercer ejercicio:** que el agente sepa **no resolver**. Es lo que separa un demo de un sistema que se puede poner frente a clientes.\n\n**La pregunta de diseño: ¿quién decide?** Hay dos lugares posibles para la regla *\"si hay lesionados, escalar\"*: el prompt del sistema (el modelo decide) o el código del harness (una función decide con los datos que el modelo extrajo). Para lo que tiene consecuencias, Learn recomienda **el código**: es determinístico, se prueba con tests y no se \"olvida\" en una conversación larga. Al modelo le queda lo que hace bien: entender un relato desordenado y extraer `tipo`, `fecha`, `monto` y `lesionados`. En el juguete, la herramienta `registrar` aplica las reglas y le devuelve al modelo la decisión.\n\n**Pedir aclaración** cuando falta un dato **obligatorio** (póliza, fecha, tipo, monto) o la póliza no se encuentra. La regla de oro es la misma de la salida estructurada de C-3503: **no inventar**. Si el esquema obliga a poner un monto y el cliente no lo dijo, un modelo complaciente pone uno. Por eso los campos admiten `null` y el harness pregunta. Con el Agent SDK, la forma integrada de preguntar es la herramienta `AskUserQuestion`, que pasa por tu callback `can_use_tool` con 1 a 4 preguntas de 2 a 4 opciones cada una.\n\n**Derivar** cuando el caso está completo, la póliza vigente y el tipo tiene una cola: es *routing* puro. Cada cola recibe solo lo suyo y puede tener su propio proceso (un perito para granizo, la denuncia policial para robo).\n\n**Escalar** cuando el caso supera lo que el agente debería decidir solo:\n\n- **Riesgo para personas:** hay lesionados.\n- **Monto** por encima de un tope de aprobación automática.\n- **Póliza no vigente:** la respuesta \"no cubre\" tiene consecuencias legales y comerciales; la da una persona.\n- **Tipo sin cola** (\"otro\"): no hay camino de rutina.\n- **Señales del bucle:** `refusal`, vueltas agotadas o un `stop_reason` inesperado.\n\n**Escalar bien** también tiene reglas: la persona recibe el caso **con todo lo que el agente ya juntó** (póliza, datos extraídos, motivo del escalado), no un \"ver adjunto\". Y el cliente recibe un mensaje honesto: *\"Tu reclamo lo va a revisar una persona del equipo\"*, no una promesa de pago. La guía de Anthropic lo describe como *\"pause for human feedback at checkpoints or when encountering blockers\"*; en C-3101 y C-3102 lo ves como control humano y guardas."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "La política de admisión del juguete, regla por regla",
+      "columnas": [
+        "Orden",
+        "Condición",
+        "Decisión",
+        "Por qué en ese orden"
+      ],
+      "filas": [
+        [
+          "1",
+          "Falta póliza, fecha, tipo o monto",
+          "Pedir aclaración",
+          "Sin datos no se puede evaluar nada más"
+        ],
+        [
+          "2",
+          "La póliza no está vigente",
+          "Escalar",
+          "Rechazar cobertura lo decide una persona"
+        ],
+        [
+          "3",
+          "Hay lesionados",
+          "Escalar",
+          "Riesgo para personas, aunque el monto sea chico"
+        ],
+        [
+          "4",
+          "Monto mayor a $ 2.000.000",
+          "Escalar",
+          "Tope de aprobación automática (valor ilustrativo)"
+        ],
+        [
+          "5",
+          "Tipo sin cola de rutina",
+          "Escalar",
+          "No hay camino definido"
+        ],
+        [
+          "6",
+          "Todo lo anterior en orden",
+          "Derivar a la cola del tipo",
+          "Caso completo y de rutina"
+        ]
+      ],
+      "pie": "Política escrita por Learn para el juguete. El tope de $ 2.000.000 y las colas son ilustrativos. El orden importa: la primera regla que se cumple decide."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Un modelo de juguete que corre: seis reclamos, seis caminos",
+      "md": "El juguete junta los tres ejercicios sin clave de API. El \"modelo\" está guionado (devuelve `stop_reason` y bloques como la API), pero **el harness es de verdad**: el bucle con su tope, la ejecución de herramientas con `tool_result` e `is_error`, y la función `decidir` con la política de la tabla.\n\nSeis reclamos, elegidos para recorrer todos los caminos:\n\n- **R1**, choque de $ 850.000 con todo completo: **deriva** a siniestros de autos. Tres llamadas: buscar póliza, registrar, respuesta final.\n- **R2**, granizo sin monto: **aclaración**. El modelo no inventó un monto; la regla 1 lo detecta.\n- **R3**, choque chico pero con un motociclista lesionado: **escala** aunque el monto esté muy por debajo del tope.\n- **R4**, robo de $ 14.000.000: **escala** por monto.\n- **R5**, póliza AU-9999 que no existe: la herramienta devuelve `is_error`, y el modelo **pide el número** en vez de seguir. Dos llamadas.\n- **R6**, un relato larguísimo: la primera respuesta llega con `max_tokens`. El bucle **no usa lo cortado**, duplica el tope y repite. Después la póliza resulta **vencida** y escala. Cuatro llamadas."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete: agente de admisión con bucle por stop_reason y política de escalado",
+      "lenguaje": "python",
+      "codigo": "# Modelo de juguete: agente de admisión de reclamos con un bucle guiado por stop_reason.\n# El \"modelo\" está guionado; el harness (el bucle, las herramientas y las reglas) es el de verdad.\nimport json\n\nPOLIZAS = {\"AU-1001\": {\"titular\": \"Laura Gómez\", \"cobertura\": \"todo riesgo\", \"vigente\": True},\n           \"AU-1002\": {\"titular\": \"Marcos Díaz\", \"cobertura\": \"terceros completo\", \"vigente\": True},\n           \"AU-1003\": {\"titular\": \"Inés Paz\", \"cobertura\": \"todo riesgo\", \"vigente\": False}}\nCOLAS = {\"choque\": \"siniestros-autos\", \"granizo\": \"siniestros-autos\", \"robo\": \"robos\", \"cristales\": \"cristales\"}\nTOPE_AUTOMATICO = 2_000_000      # pesos: arriba de esto decide una persona\nOBLIGATORIOS = [\"poliza\", \"fecha\", \"tipo\", \"monto\"]\n\n# ---------- Herramientas (las ejecuta el harness, nunca el modelo) ----------\ndef buscar_poliza(poliza):\n    p = POLIZAS.get(poliza)\n    if p is None:\n        return {\"is_error\": True, \"content\": f\"No existe la póliza {poliza}\"}\n    return {\"content\": json.dumps(p, ensure_ascii=False)}\n\ndef decidir(reclamo, poliza):\n    \"\"\"Reglas determinísticas del harness: aclarar, escalar o derivar.\"\"\"\n    faltan = [c for c in OBLIGATORIOS if not reclamo.get(c)]\n    if faltan:\n        return \"aclarar\", \"faltan \" + \", \".join(faltan)\n    if not poliza[\"vigente\"]:\n        return \"escalar\", \"póliza no vigente\"\n    if reclamo.get(\"lesionados\"):\n        return \"escalar\", \"hay personas lesionadas\"\n    if reclamo[\"monto\"] > TOPE_AUTOMATICO:\n        return \"escalar\", f\"monto mayor a {TOPE_AUTOMATICO:,}\".replace(\",\", \".\")\n    if reclamo[\"tipo\"] not in COLAS:\n        return \"escalar\", f\"tipo '{reclamo['tipo']}' sin cola\"\n    return \"derivar\", COLAS[reclamo[\"tipo\"]]\n\ndef registrar(reclamo, poliza):\n    accion, detalle = decidir(reclamo, poliza)\n    return {\"content\": json.dumps({\"accion\": accion, \"detalle\": detalle}, ensure_ascii=False)}\n\nHERRAMIENTAS = {\"buscar_poliza\": buscar_poliza, \"registrar\": registrar}\n\n# ---------- \"Modelo\" guionado: devuelve (stop_reason, contenido) como la API ----------\ndef modelo(mensajes, reclamo):\n    resultados = [m for m in mensajes if m[\"role\"] == \"user\" and isinstance(m[\"content\"], list)]\n    if reclamo.get(\"texto_largo\") and len(mensajes) == 1:\n        return \"max_tokens\", [{\"type\": \"text\", \"text\": \"Resumen del relato: el día\"}]\n    if not resultados:\n        return \"tool_use\", [{\"type\": \"tool_use\", \"id\": \"t1\", \"name\": \"buscar_poliza\",\n                             \"input\": {\"poliza\": reclamo.get(\"poliza\", \"\")}}]\n    ultimo = resultados[-1][\"content\"][0]\n    if ultimo.get(\"is_error\"):\n        return \"end_turn\", [{\"type\": \"text\", \"text\": \"No encuentro esa póliza: ¿me pasás el número?\"}]\n    if len(resultados) == 1:\n        poliza = json.loads(ultimo[\"content\"])\n        return \"tool_use\", [{\"type\": \"tool_use\", \"id\": \"t2\", \"name\": \"registrar\",\n                             \"input\": {\"reclamo\": reclamo, \"poliza\": poliza}}]\n    d = json.loads(ultimo[\"content\"])\n    return \"end_turn\", [{\"type\": \"text\", \"text\": f\"Listo: {d['accion']} ({d['detalle']}).\"}]\n\ndef atender(reclamo, max_vueltas=6, max_tokens=64):\n    mensajes = [{\"role\": \"user\", \"content\": reclamo[\"mensaje\"]}]\n    for vuelta in range(1, max_vueltas + 1):\n        stop_reason, contenido = modelo(mensajes, reclamo)\n        mensajes.append({\"role\": \"assistant\", \"content\": contenido})\n        if stop_reason == \"tool_use\":\n            bloques = []\n            for b in contenido:\n                if b[\"type\"] == \"tool_use\":\n                    r = HERRAMIENTAS[b[\"name\"]](**b[\"input\"])\n                    bloques.append({\"type\": \"tool_result\", \"tool_use_id\": b[\"id\"], **r})\n            mensajes.append({\"role\": \"user\", \"content\": bloques})   # solo resultados, sin texto\n            continue\n        if stop_reason == \"end_turn\":\n            return vuelta, contenido[0][\"text\"]\n        if stop_reason == \"max_tokens\":\n            reclamo = dict(reclamo, texto_largo=False)                # se corta: no se usa\n            mensajes = mensajes[:1]\n            max_tokens *= 2\n            continue\n        return vuelta, f\"ESCALAR: stop_reason inesperado {stop_reason}\"\n    return max_vueltas, \"ESCALAR: se agotaron las vueltas\"\n\nreclamos = [\n    {\"id\": \"R1\", \"mensaje\": \"Me chocaron de atrás\", \"poliza\": \"AU-1001\", \"fecha\": \"2026-12-15\", \"tipo\": \"choque\", \"monto\": 850_000},\n    {\"id\": \"R2\", \"mensaje\": \"Granizo sobre el techo\", \"poliza\": \"AU-1002\", \"fecha\": \"2026-12-16\", \"tipo\": \"granizo\", \"monto\": None},\n    {\"id\": \"R3\", \"mensaje\": \"Choque con un motociclista\", \"poliza\": \"AU-1001\", \"fecha\": \"2026-12-14\", \"tipo\": \"choque\", \"monto\": 600_000, \"lesionados\": True},\n    {\"id\": \"R4\", \"mensaje\": \"Me robaron el auto\", \"poliza\": \"AU-1002\", \"fecha\": \"2026-12-10\", \"tipo\": \"robo\", \"monto\": 14_000_000},\n    {\"id\": \"R5\", \"mensaje\": \"Se rompió el parabrisas\", \"poliza\": \"AU-9999\", \"fecha\": \"2026-12-16\", \"tipo\": \"cristales\", \"monto\": 300_000},\n    {\"id\": \"R6\", \"mensaje\": \"Relato muy largo de un choque...\", \"poliza\": \"AU-1003\", \"fecha\": \"2026-12-12\", \"tipo\": \"choque\", \"monto\": 400_000, \"texto_largo\": True},\n]\nfor r in reclamos:\n    vueltas, texto = atender(r)\n    print(f\"{r['id']}  {vueltas} llamadas  {texto}\")",
+      "salida": "R1  3 llamadas  Listo: derivar (siniestros-autos).\nR2  3 llamadas  Listo: aclarar (faltan monto).\nR3  3 llamadas  Listo: escalar (hay personas lesionadas).\nR4  3 llamadas  Listo: escalar (monto mayor a 2.000.000).\nR5  2 llamadas  No encuentro esa póliza: ¿me pasás el número?\nR6  4 llamadas  Listo: escalar (póliza no vigente).",
+      "pie": "Solo biblioteca estándar de Python 3; corrido acá y la salida es la real. El \"modelo\" está guionado para mostrar cada camino; con la API, el código del bucle es el del bloque anterior. Nombres y pólizas son inventados."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: R6 vuelta por vuelta, y cuánto cuesta escalar",
+      "md": "Primero seguimos el reclamo R6 por el bucle, como lo hace el código. Después una cuenta de negocio para elegir el tope de aprobación automática; esos números son **ilustrativos**.",
+      "pasos": [
+        "Vuelta 1: el modelo responde con `stop_reason = max_tokens` y un texto cortado (*\"Resumen del relato: el día\"*). El bucle no lo usa: duplica `max_tokens` (64 → 128) y vuelve a empezar con el mensaje original.",
+        "Vuelta 2: `stop_reason = tool_use`, pide `buscar_poliza` con AU-1003. El harness la ejecuta: póliza de Inés Paz, todo riesgo, **vigente: false**. Devuelve `tool_result` sin texto al lado.",
+        "Vuelta 3: `tool_use` otra vez, pide `registrar`. La función `decidir` recorre la tabla: la regla 1 pasa (están los cuatro datos), la regla 2 **se cumple** (póliza no vigente) → escalar. Las reglas 3 a 6 no se miran.",
+        "Vuelta 4: `end_turn` con *\"Listo: escalar (póliza no vigente)\"*. Total: 4 llamadas, igual que la salida del juguete.",
+        "Ahora el tope de monto. Supongamos 1.000 reclamos por mes; el 8 % supera $ 2.000.000 y el 3 % supera $ 5.000.000 (porcentajes ilustrativos). Revisar un caso escalado le lleva a una persona 20 minutos.",
+        "Con tope de $ 2.000.000: 80 escalados por monto × 20 min = 1.600 min ≈ 26,7 horas de revisión por mes. Con tope de $ 5.000.000: 30 × 20 = 600 min = 10 horas.",
+        "La diferencia, 16,7 horas por mes, es lo que \"ahorra\" subir el tope. El precio: 50 reclamos de entre 2 y 5 millones por mes pasan sin que nadie los mire. Esa decisión **no es técnica**: la toma el negocio con estos números a la vista, y el harness la aplica."
+      ]
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Llamadas a la API por reclamo en el juguete, según su camino",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "R1 derivar",
+            "R2 aclarar",
+            "R3 escalar (lesionados)",
+            "R4 escalar (monto)",
+            "R5 póliza inexistente",
+            "R6 max_tokens + escalar"
+          ],
+          "datasets": [
+            {
+              "label": "Llamadas al modelo",
+              "data": [
+                3,
+                3,
+                3,
+                3,
+                2,
+                4
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "beginAtZero": true,
+              "title": {
+                "display": true,
+                "text": "Llamadas"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Datos reales de la salida del juguete de esta lección (columna \"llamadas\"). Con un modelo de verdad los números varían, pero el patrón se mantiene: un `max_tokens` cuesta una llamada entera desperdiciada, y un error de herramienta bien informado corta el caso antes."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes, costos, límites y un caso real",
+      "md": "**Errores comunes:**\n\n- **Usar el texto sin mirar `stop_reason`.** Un `max_tokens` deja una respuesta a medias que parece completa. Un `refusal` llega con HTTP 200.\n- **Texto pegado a los `tool_result`.** Causa respuestas vacías con `end_turn`. Los resultados van solos.\n- **Reintentar una respuesta vacía idéntica.** Hay que agregar un pedido de continuación en un mensaje nuevo.\n- **Tragarse el error de una herramienta.** Si falla, `is_error: true` con un motivo claro; si no, el modelo cree que salió bien.\n- **Bucle sin tope.** Un modelo que reintenta una herramienta que siempre falla puede dar vueltas indefinidamente.\n- **Política en el prompt.** \"Si hay lesionados, escalá\" escrito solo en el prompt puede perderse en una charla larga o competir con el pedido del cliente. Va en código.\n- **Escalar sin contexto.** La persona que recibe el caso no debería tener que volver a preguntar lo que el agente ya sabía.\n\n**Costos.** Cada vuelta reenvía el historial completo: un reclamo de 4 vueltas paga 4 veces el prompt del sistema y las definiciones de herramientas, más lo que crece. Un `max_tokens` es una llamada perdida entera; ponerlo bajo para ahorrar suele salir más caro. Y cada escalado tiene un costo humano, como muestra el ejemplo resuelto.\n\n**Límites.** El modelo puede extraer mal un dato (leer \"850 mil\" como 850). Las reglas del harness confían en lo extraído; para los montos altos, por eso, conviene que una persona confirme. Y un agente de admisión no reemplaza la evaluación del siniestro: la prepara.\n\n**Un caso real.** La guía *Building effective agents* de Anthropic cuenta que en atención al cliente hay empresas que usan **precios por uso que cobran solo las resoluciones exitosas**, y lo presenta como muestra de confianza en sus agentes. Ese modelo de negocio solo cierra si el agente sabe **cuándo no resolver**: cada caso mal resuelto es un costo, y cada caso escalado a tiempo es uno que no se cobra pero tampoco se pierde. Para medir esto (tasa de escalado, aciertos de derivación) mirá las evals de C-3309."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "En Learn: aclarar, derivar y escalar en el harness de Learn",
+      "md": "El harness de Learn tiene las tres salidas de este módulo, escritas para los agentes que escriben lecciones:\n\n- **Derivar según el caso:** las instrucciones del kit de módulos (`PROMPT_C.md`) separan los caminos según lo que trae la entrada: si los temas vienen cargados, se usan tal cual; si vienen vacíos, se sacan de la página oficial; si la página cambió, se anota en `notas`. Es *routing* por condiciones.\n- **No inventar y frenar:** si no se pueden leer los temas en ninguna página oficial, el agente **no escribe la lección**: deja solo el meta con `\"sin_temas\": true` y las páginas que probó. Es exactamente \"pedir aclaración\" en vez de adivinar, con el pedido dirigido a quien coordina.\n- **Escalar a una persona:** `STATUS.md` tiene una sección de **preguntas abiertas** que solo decide el responsable de Learn, y `AGENTS.md` prohíbe que un agente las decida. Es la cola de escalados del proyecto.\n- **Derivar con motivo:** `integrar.py` procesa los términos nuevos de cada lección: los que ya existen o chocan con una variante **no se agregan**, y cada rechazo queda anotado con su motivo."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "En Learn: tools/modulos/PROMPT_C.md, líneas 12 a 15",
+      "lenguaje": "markdown",
+      "codigo": "- Abrí con WebFetch la página oficial del programa (`url_programa`) y, si existe, la página propia del módulo o curso (búscala con WebSearch si hace falta). Confirmá los temas oficiales del módulo.\n- Si `temas` viene vacío, sacá los temas y subtemas oficiales del módulo de la página oficial, tal como están escritos ahí (podés traducirlos al español si están en inglés, sin cambiar su contenido ni su orden).\n- Si no podés leer en ninguna página oficial cuáles son los temas del módulo, NO escribas la lección: escribí solo el meta con \"sin_temas\": true y una nota de qué páginas probaste. Nunca inventes temas.\n- Si `temas` ya viene lleno, usalos tal cual y en ese orden (son los que ya publicamos); si la página oficial cambió, anotalo en \"notas\" del meta.",
+      "pie": "Copiado textual de las líneas 12 a 15 de tools/modulos/PROMPT_C.md del repositorio de Learn. Cuatro caminos según la entrada: confirmar, completar desde la fuente oficial, frenar con `sin_temas` (no inventar) o seguir y anotar el cambio."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "En Learn: las preguntas abiertas de STATUS.md (líneas 88 a 92)",
+      "lenguaje": "markdown",
+      "codigo": "## Preguntas abiertas\n\n1. **Por dónde se mandan los códigos a verificar** y si en la lista pública va el nombre de la persona o solo código, curso y fecha: lo define el responsable de Learn.\n2. **Fila de programas estimados en \"Tu avance por curso\":** si la persona empezó un solo programa estimado, esa fila deja ver la estimación de ese programa. Ver [decisión 0015](docs/decisiones/0015-progreso-en-el-navegador.md).\n3. **Precio de Skliar (SDD):** se estimó antes de tener un comparable de harness; queda por decidir si se re-estima con el precio de Adepoju (US$119,99). Ver [docs/specs/harness.md](docs/specs/harness.md).",
+      "pie": "Copiado textual de las líneas 88 a 92 de STATUS.md del repositorio de Learn, tal como estaban el 17/12/2026. Es la cola de escalados: decisiones que ningún agente toma y que esperan al responsable."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "En Learn: tools/modulos/integrar.py, líneas 33 a 40",
+      "lenguaje": "python",
+      "codigo": "    for t in meta.get('terminos',[]):\n        if t['id'] in existentes: quitados.append((i,t['id'],'id existe')); continue\n        vs=[v for v in t.get('variantes',[]) if v.lower() not in variantes]\n        if t['termino'].lower() in variantes: quitados.append((i,t['id'],'nombre ya es de '+variantes[t['termino'].lower()])); continue\n        t['variantes']=vs\n        t['relacionados']=[r for r in t.get('relacionados',[]) if r in existentes]\n        dic['terminos'].append(t); existentes.add(t['id']); nuevos+=1\n        for v in vs: variantes[v.lower()]=t['id']",
+      "pie": "Copiado textual de las líneas 33 a 40 de tools/modulos/integrar.py del repositorio de Learn. Cada término propuesto se acepta o se rechaza, y cada rechazo guarda el motivo (`'id existe'` o de qué término ya es el nombre): una derivación con registro."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "En Learn: lo que le falta",
+      "md": "- **La cola de escalados no avisa.** Las preguntas abiertas de `STATUS.md` esperan a que alguien las lea. No hay notificación ni fecha límite, y nada impide que una pregunta quede semanas abierta.\n- **El \"no inventar\" depende del agente.** Que un agente deje `sin_temas` en vez de inventar temas es una instrucción. La compuerta de `validar.py` comprueba que el primer bloque nombre los temas cargados, pero no puede saber si esos temas salieron de la página oficial.\n- **No hay motivo de parada registrado por lección.** Si un agente terminó porque se le acabó el cupo de búsquedas, eso queda en `notas` si el agente lo escribe; no hay un campo fijo equivalente a `stop_reason` que diga *cómo* terminó cada corrida.\n- **Los rechazos de términos se imprimen y se pierden.** `integrar.py` muestra la lista de quitados en la terminal, pero no la guarda: si nadie la mira, el motivo no queda en ningún archivo.\n\nLo que sí tiene: una política clara de **cuándo no resolver** (no inventar, no decidir lo que es del responsable), escrita en los archivos que lee todo agente."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: ampliá la política de admisión",
+      "md": "Partí del juguete y agregá dos situaciones reales de una mesa de reclamos. Todo se puede hacer sin clave de API.",
+      "pasos": [
+        "Agregá a `POLIZAS` una póliza `AU-1004` vigente con cobertura \"terceros completo\" y creá el reclamo R7: granizo de $ 500.000 con esa póliza. En la vida real, granizo no lo cubre una póliza de terceros completo sin adicional: agregá una regla que **escale** cuando el tipo es `granizo` y la cobertura no es \"todo riesgo\".",
+        "Creá el reclamo R8: choque con todos los datos, pero cuyo `mensaje` dice \"es la tercera vez este mes\". Agregá un campo `reclamos_mes` al reclamo (3) y una regla que **escale** a partir de 3 reclamos en el mes.",
+        "Pensá el orden: ¿las reglas nuevas van antes o después de \"monto mayor al tope\"? Ubicalas y justificá en un comentario.",
+        "Hacé que `atender` devuelva, además del texto, un diccionario con el motivo, para que la persona que recibe el escalado lo vea sin leer el historial.",
+        "Corré los ocho reclamos y armá una tabla: reclamo, llamadas, decisión, motivo."
+      ],
+      "listo": "Salió si R1 a R6 dan exactamente lo mismo que antes (la salida original del juguete), R7 sale \"escalar\" con un motivo que nombra la cobertura y R8 sale \"escalar\" con un motivo que nombra la cantidad de reclamos. Si alguno de R1 a R6 cambió, una regla nueva quedó en un lugar que pisa a otra.",
+      "solucion": "Las dos reglas nuevas van **después** de \"faltan datos\" y \"póliza no vigente\" (necesitan la póliza y los datos) y pueden ir antes o después de las demás reglas de escalado: todas escalan, solo cambia el motivo que se informa. Lo importante es que vayan **antes de derivar**.\n\n```python\n    if reclamo[\"tipo\"] == \"granizo\" and poliza[\"cobertura\"] != \"todo riesgo\":\n        return \"escalar\", \"granizo sin cobertura todo riesgo\"\n    if reclamo.get(\"reclamos_mes\", 0) >= 3:\n        return \"escalar\", f\"{reclamo['reclamos_mes']} reclamos en el mes\"\n```\n\nUbicadas justo después de la regla de póliza no vigente, R1 a R6 no cambian: R1 tiene póliza todo riesgo (no le aplica la de granizo) y ninguno trae `reclamos_mes`. Fijate que R2 (granizo con AU-1002, terceros completo) **sigue saliendo \"aclarar\"**, porque la regla de faltan datos va primero: cuando el cliente diga el monto, va a escalar por cobertura. Ese efecto del orden es justamente lo que el paso 3 te pide pensar."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Un agente de admisión es un bucle que **siempre mira `stop_reason`** antes de usar una respuesta: `tool_use` se ejecuta y se devuelve con `tool_result` (e `is_error` si falló), `end_turn` se usa, `max_tokens` se repite, `refusal` se escala, y todo lo inesperado también. Encima de ese bucle va la parte que lo hace confiable: una política en **código**, en orden, que decide **pedir aclaración** cuando falta un dato (nunca inventarlo), **derivar** lo completo y de rutina, y **escalar** a una persona, con todo el contexto, lo que tiene riesgo o duda."
+    }
+  ],
+  "resumen": [
+    "La **admisión de reclamos** recibe, completa, clasifica y deriva; no decide el pago, prepara el caso.",
+    "Cada respuesta trae `stop_reason`: `end_turn`, `tool_use`, `max_tokens`, `stop_sequence`, `pause_turn`, `refusal` y `model_context_window_exceeded`; un `refusal` llega con HTTP 200.",
+    "En `tool_use`, el harness ejecuta y devuelve `tool_result` con el mismo `tool_use_id`, primero y sin texto al lado; si falla, `is_error: true`.",
+    "Las herramientas se definen con `name`, `description` e `input_schema`; `strict: true` y los `enum` hacen difícil equivocarse.",
+    "La política va en **código**: aclarar si falta un dato, escalar si hay riesgo (lesionados, monto, póliza vencida, tipo sin cola) y derivar lo de rutina.",
+    "Escalar bien es pasar el caso con todo el contexto y un motivo; el tope de escalado es una decisión de negocio con costo humano medible."
+  ],
+  "glosario": [
+    {
+      "es": "Admisión de reclamos",
+      "en": "claims intake",
+      "def": "Primera etapa de un reclamo: recibir el relato, completar datos, clasificar y derivar, sin decidir el pago."
+    },
+    {
+      "es": "Motivo de parada",
+      "en": "stop_reason",
+      "def": "Campo de cada respuesta de la API que dice por qué el modelo dejó de generar: end_turn, tool_use, max_tokens, refusal, entre otros."
+    },
+    {
+      "es": "Resultado de herramienta con error",
+      "en": "tool error result",
+      "def": "Bloque tool_result con is_error en true y el motivo de la falla, para que el modelo sepa que la herramienta no funcionó."
+    },
+    {
+      "es": "Turno pausado",
+      "en": "pause_turn",
+      "def": "Motivo de parada que indica que un bucle de herramientas del servidor llegó a su límite de iteraciones; se reenvía el contenido para seguir."
+    },
+    {
+      "es": "Pedido de aclaración",
+      "en": "clarifying question",
+      "def": "Pregunta que el agente le hace a la persona cuando falta un dato obligatorio o es ambiguo, en vez de inventarlo."
+    },
+    {
+      "es": "Escalamiento a una persona",
+      "en": "human escalation",
+      "def": "Pasar un caso a una persona cuando supera lo que el agente puede decidir con seguridad, con todo el contexto reunido y el motivo."
+    },
+    {
+      "es": "Enrutamiento",
+      "en": "routing",
+      "def": "Patrón que clasifica una entrada y la manda a la tarea o cola especializada que le corresponde."
+    },
+    {
+      "es": "Uso estricto de herramientas",
+      "en": "strict tool use",
+      "def": "Opción strict: true en la definición de una herramienta que garantiza que las llamadas cumplan exactamente su esquema."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "La API devuelve HTTP 200 con `stop_reason: \"refusal\"`. ¿Qué debería hacer el bucle de admisión?",
+      "opciones": [
+        "Tratarlo como error de red y reintentar igual",
+        "Usar el texto que vino como respuesta final",
+        "No reintentar idéntico: registrar el motivo y escalar el caso (o probar un modelo alternativo, como sugiere la documentación)",
+        "Subir max_tokens"
+      ],
+      "correcta": 2,
+      "explicacion": "Un `refusal` **no es un error HTTP**: viene en una respuesta exitosa. La documentación sugiere leer `stop_details` y reintentar con un modelo alternativo; en un agente de reclamos, la política de esta lección es escalar."
+    },
+    {
+      "pregunta": "Tu harness devuelve los resultados así: `[{\"type\": \"text\", \"text\": \"Acá va:\"}, {\"type\": \"tool_result\", ...}]`. ¿Qué está mal?",
+      "opciones": [
+        "Nada",
+        "Los tool_result tienen que ir primero, y mejor sin texto al lado: el texto pegado provoca respuestas vacías",
+        "Falta is_error: true siempre",
+        "El tool_result va en el mensaje del asistente"
+      ],
+      "correcta": 1,
+      "explicacion": "*Handle tool calls*: en el mensaje con resultados, los `tool_result` van **primero**. Y *Handling stop reasons* explica que el texto inmediatamente después de los resultados enseña al modelo a cortar, causando respuestas vacías con `end_turn`."
+    },
+    {
+      "pregunta": "El cliente escribe \"me cayó granizo en el auto\", sin monto. El esquema de `registrar` exige `monto` como número obligatorio, sin `null`. ¿Cuál es el riesgo?",
+      "opciones": [
+        "Ninguno: strict lo impide",
+        "Que el modelo, obligado a poner un número, invente un monto en vez de dejar que el harness pida aclaración",
+        "Que la API devuelva max_tokens",
+        "Que el reclamo se derive a robos"
+      ],
+      "correcta": 1,
+      "explicacion": "Un esquema que no deja decir \"no sé\" empuja a inventar. Por eso en la lección `monto` admite `null` y la regla 1 de la política **pide aclaración**."
+    },
+    {
+      "pregunta": "En el juguete, ¿por qué R3 (choque de $ 600.000) escala aunque su monto está muy por debajo del tope de $ 2.000.000?",
+      "opciones": [
+        "Porque la póliza está vencida",
+        "Porque falta la fecha",
+        "Porque hay lesionados, y esa regla va antes que la de monto",
+        "Porque el tipo choque no tiene cola"
+      ],
+      "correcta": 2,
+      "explicacion": "La política se recorre **en orden** y la primera regla que se cumple decide: la de lesionados (3) va antes que la de monto (4) y que derivar (6)."
+    },
+    {
+      "pregunta": "Con 1.000 reclamos por mes, 20 minutos por escalado y un 8 % que supera el tope, ¿cuántas horas de revisión por mes genera la regla de monto?",
+      "opciones": [
+        "Unas 8",
+        "Unas 16,7",
+        "Unas 26,7",
+        "Unas 160"
+      ],
+      "correcta": 2,
+      "explicacion": "1.000 × 8 % = 80 casos; 80 × 20 min = 1.600 min ≈ **26,7 horas**. Es la cuenta del ejemplo resuelto (con porcentajes ilustrativos)."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Udacity: Harness Engineering with Claude and Claude Code (temario)",
+      "url": "https://www.udacity.com/course/claude-harness-engineering--cd15315"
+    },
+    {
+      "nombre": "Claude API docs: Handling stop reasons",
+      "url": "https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons"
+    },
+    {
+      "nombre": "Claude API docs: Tool use with Claude",
+      "url": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview"
+    },
+    {
+      "nombre": "Claude API docs: Handle tool calls",
+      "url": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls"
+    },
+    {
+      "nombre": "Anthropic: Building effective agents",
+      "url": "https://www.anthropic.com/engineering/building-effective-agents"
+    },
+    {
+      "nombre": "Claude Code docs: How the agent loop works (Agent SDK)",
+      "url": "https://code.claude.com/docs/en/agent-sdk/agent-loop.md"
+    },
+    {
+      "nombre": "Claude Code docs: Handle approvals and user input (AskUserQuestion)",
+      "url": "https://code.claude.com/docs/en/agent-sdk/user-input.md"
+    }
+  ],
+  "verificado": "2026-12-17",
+  "videos": [
+    {
+      "titulo": "Agent Loops: cómo funcionan realmente",
+      "url": "https://www.youtube.com/watch?v=ePyAPc7UfjM",
+      "idioma": "es",
+      "tema": "El bucle de un agente",
+      "verificado": "2026-12-17"
+    },
+    {
+      "titulo": "15. The Agentic Loop — Claude Certified Architect",
+      "url": "https://www.youtube.com/watch?v=yQV8KcxoQjk",
+      "idioma": "en",
+      "tema": "El bucle agéntico de Claude",
+      "verificado": "2026-12-17"
+    },
+    {
+      "titulo": "#4 The Agentic Loop",
+      "url": "https://www.youtube.com/watch?v=dqbJs62Xj6Q",
+      "idioma": "en",
+      "tema": "El bucle agéntico",
+      "verificado": "2026-12-17"
+    }
+  ]
+}

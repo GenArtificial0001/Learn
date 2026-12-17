@@ -1,6 +1,6 @@
 # Harness de agentes (programas 31 a 35)
 
-- **Estado:** En curso · 3 de 5 programas publicados (16 lecciones, C-3101 a C-3309); faltan 34 (Udemy, Masterclass) y 35 (Udacity)
+- **Estado:** Hecha · 5 de 5 programas publicados (34 lecciones, C-3101 a C-3508)
 - **Desde:** 17/12/2026 · **Última revisión:** 17/12/2026
 - **Decisión:** [0016](../decisiones/0016-harness-como-curso-aparte.md)
 - **Relacionada:** [sdd.md](sdd.md) (el curso de spec-driven development, que este enlaza sin repetir)
@@ -20,13 +20,13 @@ SDD dice **qué** construir y con qué criterio de "listo". El harness es todo l
 | 31 | Agent Harness Engineering | DeepLearning.AI (Andrew Ng) | 3 (agrupados por Learn) | C-3101 a C-3103 | Gratis en el contador: la membresía Pro ya se suma en el programa 24 |
 | 32 | AI Agent System Design: Agent Harnesses, Skills & Middleware | Eden Marco, en Coursera | 4 | C-3201 a C-3204 | Gratis en el contador: inscripción gratis y Coursera Plus ya se suma en el programa 23 |
 | 33 | Agentic Harness Engineering: Harness Design for AI Engineers | Fikayo Adepoju, en Udemy | 9 (la introducción va con la primera sección) | C-3301 a C-3309 | US$119,99 de lista |
-| 34 | Harness Engineering Masterclass: AI Coding Agents | Data Science Academy y School of AI, en Udemy | pendiente | pendiente | pendiente (estimado) |
-| 35 | Harness Engineering with Claude and Claude Code | Udacity | pendiente | pendiente | US$999 (pago único de un curso) |
+| 34 | Harness Engineering Masterclass: AI Coding Agents | Data Science Academy y School of AI, en Udemy | 10 (las 10 secciones que Udemy publica de 14) | C-3401 a C-3410 | US$119,99 estimado con el precio de lista de Adepoju |
+| 35 | Harness Engineering with Claude and Claude Code | Udacity | 8 (15 lecciones y el proyecto, agrupados por Learn) | C-3501 a C-3508 | US$999, pago único del programa AI Engineering with Claude, que lo incluye |
 
-- **Precios.** Udemy no deja leer precios desde acá: el de Adepoju (US$119,99, "Original Price") se leyó en coursecouponclub.com, que copia el precio de lista de Udemy; no se usa ningún cupón. El de Udacity (US$999 pago único por curso; US$249 por mes la suscripción) sale de una nota de Gizmodo del 28/9/2026, porque la página de planes de Udacity no carga los montos. La Masterclass no muestra precio en ningún lado: va estimada con el de Adepoju (mismo tema, misma plataforma, duración parecida), según la decisión [0012](../decisiones/0012-precios-estimados.md).
+- **Precios.** Udemy no deja leer precios desde acá: el de Adepoju (US$119,99, "Original Price") se leyó en coursecouponclub.com, que copia el precio de lista de Udemy; no se usa ningún cupón. El de Udacity (US$999 en un pago único; US$249 por mes la suscripción) sale de una nota de Gizmodo del 28/9/2026, porque la página de planes de Udacity no carga los montos. Ojo: esa nota habla del programa **AI Engineering with Claude** (4 cursos, 38 h), y este curso es el primero de los cuatro. Udacity no publica un precio del curso solo, así que el contador toma el del programa que lo incluye (corregido el 17/12/2026; antes esta spec decía "pago único de un curso"). La Masterclass no muestra precio en ningún lado: va estimada con el de Adepoju (mismo tema, misma plataforma, duración parecida), según la decisión [0012](../decisiones/0012-precios-estimados.md).
 - **DeepLearning.AI y Coursera no suman** aunque cobren: sus membresías (Pro y Coursera Plus) ya están en el total una vez. Sumarlas de nuevo contaría dos veces la misma suscripción.
 - **Ejemplo práctico: el propio harness de Learn.** Cada lección tiene bloques "En Learn" con fragmentos textuales del repositorio: `AGENTS.md` y `CLAUDE.md` (`@AGENTS.md`) como instrucciones, la pausa de subidas y las reglas de `UPDATE.md` como restricciones, `tools/validar.py` y las acciones "Validar" y "Videos" como compuertas y bucles de corrección, `STATUS.md`, specs y decisiones como memoria entre sesiones, el kit `tools/modulos/` como subagentes en paralelo, y lo que decide solo el responsable como control humano. Cada lección dice también lo que le falta al harness de Learn.
-- **Exámenes finales** de los programas 31 a 33 en `data/examenes/` (15 preguntas integradoras cada uno).
+- **Exámenes finales** de los programas 31 a 35 en `data/examenes/` (15 preguntas integradoras cada uno).
 
 ## Lo que encontraron las lecciones (y qué se hizo)
 
@@ -52,10 +52,11 @@ SDD dice **qué** construir y con qué criterio de "listo". El harness es todo l
 
 ## Pendiente
 
-- Programas 34 (Masterclass, 10 de 14 secciones visibles; las 4 ocultas no se inventan) y 35 (Udacity, 16 lecciones agrupadas en 8 módulos), con sus exámenes.
+- Las 4 secciones de la Masterclass que Udemy no muestra (11 a 14): si se publican, entran como módulos nuevos con su lección.
 - Si el precio de lista de Udemy de Adepoju (US$119,99) sirve como comparable, el estimado del curso de SDD de Skliar (US$399,99, de InformIT) podría bajar. Lo decide el responsable.
 
 ## Registro de estado
 
 - 17/12/2026: pedido, búsqueda de cursos y respuesta del responsable ("Perfecto incluye precios si lo tienen").
 - 17/12/2026: tanda 14, programas 31 a 33, 16 lecciones con subagentes en paralelo y sus exámenes finales (1.38.0).
+- 17/12/2026: tanda 15, programas 34 y 35, 18 lecciones con subagentes en paralelo y sus exámenes finales (1.39.0). Lo retomó otra sesión de Claude desde la 1.38.1 siguiendo STATUS.md.

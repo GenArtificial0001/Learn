@@ -1,0 +1,428 @@
+{
+  "id": "C-3505",
+  "titulo": "Estrategia de contexto para conversaciones largas",
+  "subtitulo": "Diseñar el contexto de un copiloto de soporte de una tienda: podar salidas, fijar los hechos del caso, comprimir dentro de un presupuesto y armar el contexto en el orden correcto",
+  "modulo": "Udacity · Harness Engineering with Claude and Claude Code · Módulo 5",
+  "programa": "udacity-harness-claude",
+  "minutos": 41,
+  "nivel": "intermedio",
+  "objetivos": [
+    "Explicar por qué una conversación de soporte larga se vuelve cara y menos precisa aunque entre en la ventana de contexto",
+    "Diseñar un presupuesto de tokens por sección y medirlo con el endpoint de conteo de la API",
+    "Podar la salida de cada herramienta con reglas del dominio y usar la limpieza de resultados del lado del servidor sin perder lo crítico",
+    "Mantener un bloque de hechos del caso escrito por código y comprimir solo los hilos resueltos, con resumen propio o con la compactación de la API",
+    "Ordenar el contexto armado para que los datos clave queden cerca de la pregunta y el prefijo estable se pueda cachear"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla el **módulo 5 del curso *Harness Engineering with Claude and Claude Code*, de Udacity** (curso en inglés, nivel intermedio, 16 lecciones y un proyecto). Learn agrupa sus lecciones en 8 módulos; este es la lección 9, *Engineer a Long-Conversation Context Strategy for a Retail Support Copilot*.\n\nEl tema oficial del módulo, tal como lo publicamos:\n\n1. Diseñar la estrategia de contexto de un copiloto de atención al cliente de una tienda: podar la salida de las herramientas, guardar los datos persistentes del caso, comprimir la conversación dentro de un presupuesto de tokens y armar el contexto\n\n**Qué publica Udacity y qué es de Learn.** La página del curso muestra el título de cada lección y una descripción corta. Para esta, un harness de contexto que **recorta la salida verbosa de las herramientas**, **mantiene un bloque persistente con los hechos del caso**, **comprime las conversaciones resueltas dentro de un presupuesto de tokens** y **ordena el contexto para que los datos clave queden donde el modelo mejor los lee**. No publica código, ejercicios ni el contenido de los videos: **el desarrollo, el código y los ejemplos son de Learn**, con la documentación oficial de Anthropic leída el 17/12/2026, su artículo sobre ingeniería de contexto y el paper *Lost in the Middle*.\n\n**Orden.** El problema, el presupuesto de tokens y las cuatro piezas del tema: **podar**, **hechos del caso**, **comprimir** y **armar**. Después, un juguete con las cuatro juntas, una cuenta a mano con precios oficiales, el harness de Learn y un ejercicio. La capa general de contexto (context rot, umbrales, descarga de salidas) ya está en C-3307 y la memoria en archivos en C-3303 y C-3306: acá se aplica todo a una tienda cuyo copiloto tiene que acordarse de lo que prometió."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "El problema: una charla de soporte que no termina",
+      "md": "**Lo intuitivo.** Una tienda online de zapatillas de Buenos Aires. Una clienta pregunta a las 9 por su pedido, a las 9:10 pide cambiar el talle y a las 11 reclama un cobro doble del envío: **una sola conversación**, tres temas, consultas a pedidos, stock y pagos, y promesas en el medio. El copiloto tiene que **acordarse de lo importante** y **no cargar con todo lo demás**.\n\n**Por qué crece.** La API de mensajes es sin estado: en cada llamada el harness vuelve a mandar la conversación. La documentación de Anthropic lo dice sin vueltas: todo lo que va en el pedido cuenta para la ventana, *\"the system prompt, every message in `messages` (including tool results, images, and documents), and your tool definitions\"*, y también la salida que genera el modelo en ese turno, incluido su razonamiento extendido. Cada turno que pasa queda completo en el historial y se vuelve a mandar en el siguiente.\n\n**El que más pesa no es el cliente.** Lo que escribe la persona son pocas líneas; lo que infla el contexto es la **salida de las herramientas**: el JSON de un pedido con doce eventos de seguimiento, el stock de diez talles en quince sucursales. En el juguete de esta lección, 14 llamadas pasan de 66 a 1.884 tokens estimados, casi todo salida cruda.\n\n**Tres costos de no hacer nada.** (1) **Plata**: pagás la entrada entera en cada llamada y el total de una charla crece con el cuadrado de las llamadas. (2) **Calidad**: la documentación lo llama *context rot*, *\"As token count grows, accuracy and recall degrade\"*. (3) **Límites duros**: si la entrada sola supera la ventana, error 400 (*prompt is too long*); en Claude 4.5 y posteriores, si la generación llega al límite se corta con `stop_reason: \"model_context_window_exceeded\"`.\n\n**Cuánto entra hoy.** Según la página de ventanas de contexto (leída el 17/12/2026), Claude Opus 5.5, Sonnet 5.5 y Haiku 5.5, entre otros, tienen **1 millón de tokens**; el resto, 200.000. No cambia los tres costos: la factura y el *context rot* llegan mucho antes. La estrategia se diseña contra un **presupuesto** propio, mucho más chico."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "La estrategia de contexto del copiloto, de punta a punta",
+      "mermaid": "flowchart LR\n  U[\"Mensaje de la clienta\"] --> L[\"Bucle del harness\"]\n  L --> H[\"Herramienta: pedidos, stock, pagos\"]\n  H --> P[\"1. Podar: recorte por herramienta\"]\n  P --> R[\"Turnos recientes del hilo\"]\n  H --> F[\"2. Hechos del caso: los escribe el código\"]\n  R --> D{\"¿Resumen + recientes supera el presupuesto?\"}\n  D -- sí --> C[\"3. Comprimir el hilo resuelto más viejo\"]\n  C --> S[\"Resúmenes de hilos resueltos\"]\n  D -- no --> A[\"4. Armar el contexto\"]\n  S --> A\n  F --> A\n  A --> M[\"Modelo\"]\n  M --> L",
+      "pie": "Esquema de Learn para el tema del módulo. Las cuatro piezas numeradas son las cuatro partes del tema oficial; el juguete de más abajo implementa exactamente este flujo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "El presupuesto de tokens: decidir antes cuánto ocupa cada cosa",
+      "md": "**Lo intuitivo.** Como el presupuesto de un local: antes de escribir el copiloto decidís **cuánto puede ocupar cada sección** del contexto y qué pasa si una se pasa.\n\n**Las secciones.** En un copiloto de soporte hay cinco que conviene separar:\n\n- **Fijo**: instrucciones de sistema, políticas de la tienda y definiciones de herramientas. Cambia poco; se revisa a mano y es candidato a caché.\n- **Hechos del caso**: el bloque con lo que no se puede olvidar (lo vemos en la segunda parte).\n- **Resúmenes** de los hilos ya resueltos.\n- **Turnos recientes**, con las salidas de herramientas ya podadas.\n- **Reserva de salida**: lo que dejás para la respuesta (`max_tokens`), que también cuenta para la ventana.\n\n**Medir en vez de adivinar.** La API tiene un endpoint de conteo, `/v1/messages/count_tokens` (en Python, `client.messages.count_tokens`), que según su documentación es **gratis**, tiene límites propios y devuelve `input_tokens`. Es **una estimación**, y los modelos Claude 4.7 y posteriores usan un tokenizador que produce **alrededor de un 30 % más de tokens** para el mismo texto: contá con el modelo que vas a usar. El juguete usa *caracteres / 4*, que sirve para pensar, no para facturar.\n\n**Cada sección, su remedio.** Lo fijo se reescribe a mano, los hechos no se resumen, los turnos recientes se **comprimen** y las salidas se **podan** al entrar. Un presupuesto que dice solo \"no más de 20.000 tokens\" termina resumiendo la política de devoluciones."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Un presupuesto posible para el copiloto (valores ilustrativos)",
+      "columnas": [
+        "Sección",
+        "Qué lleva",
+        "Presupuesto",
+        "Si se pasa"
+      ],
+      "filas": [
+        [
+          "Fijo",
+          "Sistema, políticas de cambios y reintegros, 5 definiciones de herramientas",
+          "3.000",
+          "Se reescribe a mano; nunca se resume en vivo"
+        ],
+        [
+          "Hechos del caso",
+          "Cliente, pedidos, cambios, promesas, pendientes, escalados",
+          "800",
+          "Se archivan los casos cerrados del bloque"
+        ],
+        [
+          "Resúmenes",
+          "Una o dos líneas por hilo resuelto",
+          "dentro de 12.000",
+          "Se resume el resumen más viejo o se compacta"
+        ],
+        [
+          "Turnos recientes",
+          "Diálogo del hilo abierto y salidas ya podadas",
+          "dentro de 12.000",
+          "Se comprime el hilo resuelto más viejo"
+        ],
+        [
+          "Reserva de salida",
+          "La respuesta del copiloto (max_tokens)",
+          "2.000",
+          "Se corta la respuesta: hay que subir la reserva"
+        ]
+      ],
+      "pie": "Valores ilustrativos de Learn, no de un proveedor. Resúmenes y turnos recientes comparten un tope de 12.000 tokens: es el número que usa la cuenta hecha a mano más abajo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "1. Podar la salida de las herramientas",
+      "md": "**Lo intuitivo.** Para contestar \"¿dónde está mi pedido?\" alcanzan estado, fecha estimada y último escaneo; el sistema devuelve además códigos EAN, doce escaneos y campos internos. Podar es **quedarse con lo que sirve para decidir** antes de que entre al historial.\n\n**Cuatro técnicas, de la más simple a la más fina.**\n\n1. **Proyección de campos**: la lista de campos que se quedan; determinística y segura.\n2. **Cabeza y cola**: los últimos dos eventos y un contador (`eventos_omitidos: 10`), para que el modelo no afirme que \"solo hubo dos escaneos\".\n3. **Agregar en vez de listar**: el stock de 15 sucursales pasa a un número (`talle_42_total`).\n4. **Referencia en vez de contenido**: la salida completa afuera y un identificador en el contexto; el artículo de Anthropic lo llama recuperación *just in time*. La versión con vista previa está en C-3307.\n\n**Quién decide qué se poda.** **Quien conoce el dominio**, no el modelo: para un reclamo de envío importan los movimientos de concepto `envio`, no la auditoría. Por eso en el juguete cada herramienta tiene su propia poda.\n\n**La poda del lado del servidor.** Además de podar al entrar, la API ofrece **edición de contexto** (beta, encabezado `context-management-2025-06-27`). La estrategia `clear_tool_uses_20250919` reemplaza los resultados de herramientas **más viejos** por un texto de marcador, en orden cronológico, antes de que el pedido llegue al modelo; tu cliente conserva el historial completo. Sus parámetros, según la documentación:\n\n- `trigger`: cuándo empieza a limpiar; por defecto, a los **100.000 tokens de entrada** (también se puede expresar en cantidad de usos de herramientas).\n- `keep`: cuántos pares de uso y resultado recientes se conservan; por defecto, **3**.\n- `clear_at_least`: el mínimo de tokens a limpiar por vez; si no se llega, la estrategia no se aplica.\n- `exclude_tools`: herramientas cuyos resultados nunca se limpian.\n- `clear_tool_inputs`: si es `true`, también borra los parámetros de la llamada (por defecto, `false`).\n\n**El detalle del caché.** Limpiar resultados **invalida el prefijo en caché** desde el punto donde se limpió. Por eso existe `clear_at_least`: para que cada limpieza saque suficientes tokens como para justificar volver a escribir el caché. La respuesta trae `context_management.applied_edits` con cuántos usos y cuántos tokens se limpiaron, y el endpoint de conteo acepta el mismo `context_management` para ver el ahorro antes de mandar.\n\n**No compiten.** La poda al entrar es determinística y conoce el dominio; la limpieza del servidor es la red de seguridad. La herramienta de la política de cambios va en `exclude_tools`: es lo que no querés que desaparezca."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Edición de contexto para el copiloto: limpiar resultados viejos, nunca la política",
+      "lenguaje": "json",
+      "codigo": "{\n  \"model\": \"claude-opus-5-5\",\n  \"max_tokens\": 2000,\n  \"system\": \"Sos el copiloto de atención al cliente de una tienda online...\",\n  \"messages\": [\n    {\"role\": \"user\", \"content\": \"Hola, ¿dónde está mi pedido A-1001?\"}\n  ],\n  \"context_management\": {\n    \"edits\": [\n      {\n        \"type\": \"clear_tool_uses_20250919\",\n        \"trigger\": {\"type\": \"input_tokens\", \"value\": 30000},\n        \"keep\": {\"type\": \"tool_uses\", \"value\": 3},\n        \"clear_at_least\": {\"type\": \"input_tokens\", \"value\": 5000},\n        \"exclude_tools\": [\"consultar_politica\"]\n      }\n    ]\n  }\n}",
+      "pie": "Se manda a https://api.anthropic.com/v1/messages con el encabezado anthropic-beta: context-management-2025-06-27. Los nombres de la estrategia y de sus parámetros salen de la página Context editing (leída el 17/12/2026); el ejemplo de esa página usa los mismos valores de trigger, keep y clear_at_least con otras herramientas. El texto de sistema es de Learn; las definiciones de las herramientas consultar_pedido y consultar_politica van en el campo tools, como en cualquier pedido con herramientas, y acá se omiten para mostrar solo la edición. No se ejecutó: necesita una clave de API."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "2. Guardar los datos persistentes del caso",
+      "md": "**Lo intuitivo.** Quien atiende el chat de una tienda tiene una ficha al costado: pedido, qué se prometió, qué quedó pendiente. El **bloque de hechos del caso** es esa ficha, puesta en el contexto en cada llamada.\n\n**Por qué no alcanza con el historial.** Porque se poda, se limpia y se comprime, y un resumen de modelo es bueno para el *hilo* y malo para **datos exactos**: puede redondear $4.500 a \"unos cinco mil\" o confundir el pedido A-1001 con el A-1010.\n\n**Qué va en el bloque.** Lo que **se va a necesitar**, **tiene que ser exacto** y **cambia poco**: id de cliente (no su documento ni su dirección), pedidos y su estado con la fecha de consulta, cambios y reintegros con su número, **promesas hechas** y **pendientes o escalados**.\n\n**Quién lo escribe.** El **código del harness**, desde los resultados de las herramientas: si `crear_cambio` devolvió `CB-77`, se anota `CB-77`. Si el dato sale del modelo (una promesa), que la promesa sea una herramienta (`registrar_promesa`) para que quede estructurada.\n\n**Formato.** Un objeto con campos fijos dentro de una etiqueta (`<hechos_del_caso>...</hechos_del_caso>`): la guía de Anthropic para contextos largos recomienda etiquetas XML para que el modelo no confunda instrucciones, contexto y datos. En el sistema, una regla: *usá solo los datos del bloque de hechos y de las herramientas*.\n\n**De dónde viene.** El artículo *Effective context engineering for AI agents* (Anthropic, 29/09/2025) describe la **toma de notas estructurada**: notas que persisten **fuera** de la ventana y se vuelven a cargar. La documentación de edición de contexto agrega que se puede combinar con la herramienta de memoria (`memory_20250818`): cerca del umbral de limpieza, Claude recibe un aviso para guardar lo importante antes de que se limpien los resultados. Eso deja la decisión en el modelo; el bloque escrito por código no depende de que se acuerde de anotar. Más memoria: C-3306 y E-012."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "3. Comprimir la conversación dentro de un presupuesto",
+      "md": "**Lo intuitivo.** Aunque podes, una charla larga sigue creciendo. Comprimir es **reemplazar un tramo por un resumen** cuando el total se pasa del presupuesto; la pregunta es **qué tramo** y **con qué criterio**.\n\n**Qué tramo: los hilos resueltos, del más viejo al más nuevo.** La descripción del curso habla de comprimir las conversaciones **resueltas**. Tiene sentido: el hilo que está abierto (el reclamo del envío doble) necesita sus turnos completos para seguir; el hilo del estado del pedido ya se cerró y alcanza con una línea: *\"[resuelto] estado del pedido A-1001: entrega estimada 18/12\"*. Y como los datos exactos ya están en el bloque de hechos, el resumen puede ser corto sin riesgo.\n\n**Tres formas de comprimir.**\n\n1. **Ventana deslizante**: tirar los turnos más viejos. Es la más barata y la más peligrosa: tira sin mirar qué tira.\n2. **Resumen por hilo**: cuando un hilo se resuelve, se guarda su resumen (en el juguete, armado con los hechos que dejó, sin llamar a un modelo) y, si el presupuesto se pasa, sus turnos se reemplazan por esa línea.\n3. **Compactación de la API**: el servidor resume la conversación cuando pasa un umbral. Según la documentación (leída el 17/12/2026), la compactación por umbral es beta (encabezado `compact-2026-01-12`), se pide con una edición de tipo `compact_20260112` en `context_management.edits` y tiene estos parámetros: `trigger`, por defecto **150.000 tokens de entrada**, con un mínimo de **50.000**; `instructions`, un prompt de resumen propio que **reemplaza por completo** al de fábrica; y `pause_after_compaction`, que frena la respuesta después del resumen con `stop_reason` igual a `\"compaction\"`. La respuesta empieza con un bloque de tipo `compaction` que hay que devolver en los pedidos siguientes: la API ignora todo lo anterior a ese bloque. Claude Opus 4.5, Sonnet 4.5 y Haiku 4.5 no la admiten (devuelven error 400).\n\n**Qué conservar.** El prompt de fábrica (la documentación muestra un ejemplo y aclara que varía según el modelo) pide *\"anything that would be helpful, including the state, next steps, learnings etc.\"*. Para una tienda conviene uno propio: pedidos, montos, promesas, pendientes, y **no inventar**. El artículo de Anthropic aconseja empezar **maximizando el recuerdo** y después **mejorar la precisión**.\n\n**Cuánto cuesta.** La compactación agrega un paso de muestreo: `input_tokens` y `output_tokens` **no incluyen** esas iteraciones y para facturar hay que sumar `usage.iterations`. Con el resumen por hilo armado desde los hechos, ese costo es cero."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Contar antes y compactar con instrucciones propias (SDK de Python)",
+      "lenguaje": "python",
+      "codigo": "# pip install anthropic   |   necesita ANTHROPIC_API_KEY en el entorno\nimport anthropic\n\nclient = anthropic.Anthropic()\nMODELO = \"claude-opus-5-5\"        # el id que usan los ejemplos de la documentación\n\nINSTRUCCIONES = (\n    \"Resumí la conversación de soporte para seguir atendiendo a la misma clienta. \"\n    \"Conservá exactos: números de pedido, cambios y tickets, montos en pesos, fechas, \"\n    \"promesas hechas y pendientes. Marcá qué hilos quedaron resueltos y cuál sigue abierto. \"\n    \"No agregues datos que no estén en la conversación. Escribí el resumen dentro de <summary></summary>.\"\n)\n\ndef responder(sistema, mensajes):\n    # 1) Medir: el conteo es gratis y es una estimación\n    medida = client.messages.count_tokens(model=MODELO, system=sistema, messages=mensajes)\n    print(\"tokens de entrada estimados:\", medida.input_tokens)\n\n    # 2) Pedir con compactación por umbral (beta)\n    r = client.beta.messages.create(\n        betas=[\"compact-2026-01-12\"],\n        model=MODELO,\n        max_tokens=2000,\n        system=sistema,\n        messages=mensajes,\n        context_management={\"edits\": [{\n            \"type\": \"compact_20260112\",\n            \"trigger\": {\"type\": \"input_tokens\", \"value\": 60000},   # mínimo permitido: 50.000\n            \"instructions\": INSTRUCCIONES,                          # reemplaza al prompt de fábrica\n        }]},\n    )\n    # 3) Devolver la respuesta entera al historial: si trae un bloque \"compaction\",\n    #    la API ignora todo lo anterior a ese bloque en los pedidos siguientes.\n    mensajes.append({\"role\": \"assistant\", \"content\": r.content})\n    return r",
+      "pie": "Nombres de métodos, encabezado beta, tipo de edición y parámetros según las páginas Token counting (https://platform.claude.com/docs/en/build-with-claude/token-counting) y Compaction at a token threshold, leídas el 17/12/2026. Las instrucciones y el umbral de 60.000 son de Learn. No se verificó si compactación y limpieza de resultados se pueden pedir juntas en el mismo pedido, por eso van en ejemplos separados. No se ejecutó: necesita `anthropic` y una clave."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "4. Armar el contexto: el lugar importa",
+      "md": "**Lo intuitivo.** Los mismos tokens en otro **orden** pueden dar otra respuesta. Armar es ordenar las secciones para que el modelo encuentre lo clave y la parte fija se pueda reutilizar.\n\n**La evidencia.** El paper *Lost in the Middle: How Language Models Use Long Contexts* (Liu y otros, 2023) midió que el rendimiento suele ser **más alto cuando la información relevante está al principio o al final** del contexto y **cae de forma marcada cuando está en el medio**, incluso en modelos pensados para contextos largos. La guía de Anthropic para contextos largos (para entradas de 20.000 tokens o más) da dos consejos concretos: poner los documentos y datos largos **arriba**, antes de la consulta, las instrucciones y los ejemplos; y poner la **consulta al final**, porque eso *\"can improve response quality by up to 30 percent in tests\"* (puede mejorar la calidad hasta un 30 % en sus pruebas, sobre todo con varios documentos complejos). La página no dice con qué modelo ni con qué prueba: tomalo como una afirmación del proveedor, no como una medición tuya.\n\n**El orden que usamos.**\n\n1. **Sistema y políticas** (fijo): arriba, siempre igual, para que el prefijo se pueda cachear.\n2. **Resúmenes de hilos resueltos**: contexto de fondo.\n3. **Turnos recientes** del hilo abierto, con las salidas podadas.\n4. **Bloque de hechos del caso**, entre etiquetas, **justo antes** de la pregunta.\n5. **La pregunta actual** de la clienta, al final.\n\n**Por qué los hechos van abajo.** Quedan pegados a la pregunta, en el extremo que mejor se lee, y como **cambian** seguido, arriba invalidarían el caché de todo lo que sigue. Ojo: según la documentación, el prefijo en caché **sigue ocupando la ventana**; el caché cambia lo que pagás, no si cuenta.\n\n**En la API.** Lo fijo va en `system`; los hechos, dentro de su etiqueta, al principio del último mensaje de usuario. Con compactación, el resumen ocupa el lugar de los mensajes resumidos: los hechos se siguen agregando después, en cada llamada."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Juguete que corre: las cuatro piezas en una charla de 14 llamadas",
+      "md": "El código de abajo es un **modelo de juguete**: no llama a ningún modelo (las respuestas están escritas de antemano), pero el armado del contexto es real. La clienta trae tres hilos: estado del pedido A-1001, cambio de talle y cobro doble del envío. Las herramientas devuelven salidas exageradas, como las de un sistema real.\n\nEn cada llamada compara **sin estrategia** (todo crudo) y **con estrategia** (poda, hechos, compresión cuando resumen más recientes pasa de 250 tokens, y armado en orden).\n\n**Qué mirar en la salida.** En la llamada 1 el contexto con estrategia es **más grande** (113 contra 66): el bloque de hechos y las etiquetas tienen un costo fijo. Desde la llamada 2, la primera con salida de herramienta, la poda manda: 895 contra 232. En la llamada 12 el total se pasa del presupuesto y el juguete **comprime el hilo del estado del pedido**: el contexto baja de 365 a 263. Al final, en 14 llamadas se mandan 16.951 tokens sin estrategia contra 3.918 con estrategia, un 77 % menos. Y la última pregunta (\"¿y lo del cambio sigue en pie?\") se contesta con el bloque de hechos (*retiro sin costo del cambio CB-77*), aunque los turnos de ese hilo ya no estén completos."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Copiloto de juguete: poda, hechos, compresión y armado",
+      "lenguaje": "python",
+      "codigo": "# Copiloto de juguete: las respuestas del \"modelo\" están escritas; lo que importa es el contexto.\nimport json\n\ndef tokens(texto):\n    return max(1, len(texto) // 4)          # aproximación gruesa: unos 4 caracteres por token\n\n# --- Herramientas simuladas: devuelven mucho más de lo necesario ---\ndef consultar_pedido(numero):\n    return {\"pedido\": numero, \"estado\": \"en_distribucion\", \"entrega_estimada\": \"2026-12-18\",\n            \"items\": [{\"sku\": \"ZAP-41-NEG\", \"descripcion\": \"Zapatillas urbanas negras talle 41\",\n                       \"precio\": 89999, \"cantidad\": 1, \"ean\": \"7790000000417\"}],\n            \"tracking\": [{\"fecha\": f\"2026-12-{d:02d}\", \"evento\": \"Escaneo en centro de distribución\",\n                          \"sucursal\": \"CD Norte\", \"operador\": f\"OP-{d:03d}\"} for d in range(1, 13)],\n            \"interno\": {\"payload\": \"x\" * 1600}}\n\ndef consultar_stock(sku):\n    return {\"sku\": sku, \"talles\": {str(t): {\"sucursales\": {f\"S{s:02d}\": (t + s) % 4 for s in range(1, 16)}}\n                                   for t in range(36, 46)}}\n\ndef consultar_pagos(pedido):\n    return {\"pedido\": pedido, \"movimientos\": [\n        {\"id\": \"PG-1\", \"concepto\": \"producto\", \"monto\": 89999, \"estado\": \"acreditado\"},\n        {\"id\": \"PG-2\", \"concepto\": \"envio\", \"monto\": 4500, \"estado\": \"acreditado\"},\n        {\"id\": \"PG-3\", \"concepto\": \"envio\", \"monto\": 4500, \"estado\": \"acreditado\"}],\n        \"auditoria\": [{\"evento\": \"conciliacion\", \"detalle\": \"y\" * 120} for _ in range(8)]}\n\n# --- 1) Podar: un recorte por herramienta ---\ndef podar(nombre, salida):\n    if nombre == \"consultar_pedido\":\n        t = salida[\"tracking\"]\n        return {\"estado\": salida[\"estado\"], \"entrega_estimada\": salida[\"entrega_estimada\"],\n                \"items\": [{k: i[k] for k in (\"sku\", \"descripcion\", \"precio\")} for i in salida[\"items\"]],\n                \"ultimos_eventos\": t[-2:], \"eventos_omitidos\": len(t) - 2}\n    if nombre == \"consultar_stock\":\n        return {\"sku\": salida[\"sku\"], \"talle_42_total\": sum(salida[\"talles\"][\"42\"][\"sucursales\"].values())}\n    if nombre == \"consultar_pagos\":\n        return {\"movimientos\": [m for m in salida[\"movimientos\"] if m[\"concepto\"] == \"envio\"],\n                \"auditoria_omitida\": len(salida[\"auditoria\"])}\n    return salida\n\n# --- 2) Hechos del caso: los escribe el código ---\nhechos = {\"cliente_id\": \"C-2087\", \"pedido\": None, \"entrega_estimada\": None,\n          \"cambio\": None, \"promesas\": [], \"pendiente\": None}\n\nSISTEMA = (\"Sos el copiloto de atención al cliente de una tienda online. Respondé en español, \"\n           \"con montos en pesos. Usá solo los datos del bloque <hechos_del_caso> y de las herramientas. \"\n           \"Si un reintegro supera $10.000, derivá a pagos.\")\nPRESUPUESTO = 250                            # tokens para resumen + turnos recientes (sin sistema ni hechos)\n\nhilos = [   # (tema, [(rol, texto o herramienta)], hechos que deja, se resolvió)\n (\"estado del pedido A-1001\", [(\"usuario\", \"Hola, ¿dónde está mi pedido A-1001?\"),\n   (\"herramienta\", (\"consultar_pedido\", \"A-1001\")),\n   (\"ia\", \"Está en distribución; el último escaneo fue en CD Norte el 12/12. Llega el 18/12.\"),\n   (\"usuario\", \"¿Llega antes del viernes?\"), (\"ia\", \"La entrega estimada es el jueves 18/12.\"),\n   (\"usuario\", \"Gracias, listo.\")],\n  {\"pedido\": \"A-1001\", \"entrega_estimada\": \"2026-12-18\"}, True),\n (\"cambio de talle\", [(\"usuario\", \"Las zapatillas me quedan chicas, quiero el 42.\"),\n   (\"herramienta\", (\"consultar_stock\", \"ZAP-42-NEG\")),\n   (\"ia\", \"Hay talle 42. Te genero el cambio CB-77 con retiro sin costo en tu domicilio.\"),\n   (\"usuario\", \"Perfecto, gracias.\")],\n  {\"cambio\": \"CB-77, talle 41 por 42\", \"promesas\": [\"retiro sin costo del cambio CB-77\"]}, True),\n (\"cobro doble del envío\", [(\"usuario\", \"Me cobraron dos veces el envío.\"),\n   (\"herramienta\", (\"consultar_pagos\", \"A-1001\")),\n   (\"ia\", \"Veo dos cobros de envío de $4.500. Pido el reintegro de uno: ticket R-31.\"),\n   (\"usuario\", \"¿Y lo del cambio sigue en pie? ¿Me cobran el retiro?\")],\n  {\"pendiente\": \"reintegro de $4.500 (ticket R-31)\"}, False)]\n\nHERR = {\"consultar_pedido\": consultar_pedido, \"consultar_stock\": consultar_stock,\n        \"consultar_pagos\": consultar_pagos}\n\ndef texto_turno(rol, contenido, poda):\n    if rol != \"herramienta\":\n        return f\"{rol}: {contenido}\"\n    nombre, arg = contenido\n    salida = HERR[nombre](arg)\n    return f\"herramienta {nombre}: \" + json.dumps(podar(nombre, salida) if poda else salida, ensure_ascii=False)\n\ndef ensamblar(resumenes, recientes, pregunta):\n    # Orden: lo estable arriba (cacheable), lo resuelto, lo reciente y, al final, los hechos y la pregunta.\n    return [(\"sistema\", SISTEMA), (\"resumen\", \"\\n\".join(resumenes)), (\"recientes\", \"\\n\".join(recientes)),\n            (\"hechos\", \"<hechos_del_caso>\" + json.dumps(hechos, ensure_ascii=False) + \"</hechos_del_caso>\"),\n            (\"pregunta\", pregunta)]\n\ncrudo, resumenes, resueltos, turno = [], [], [], 0\npregunta, total_crudo, total_admin = \"\", 0, 0\nprint(\"turno | sin estrategia | con estrategia | evento\")\nfor tema, pasos, nuevos, resuelto in hilos:\n    hilo = []\n    for rol, contenido in pasos:\n        turno += 1\n        if rol == \"usuario\":\n            pregunta = contenido\n        crudo.append(texto_turno(rol, contenido, poda=False))\n        hilo.append(texto_turno(rol, contenido, poda=True))\n        recientes = [t for h in resueltos for t in h[1]] + hilo\n        evento = \"\"\n        while tokens(\"\\n\".join(resumenes + recientes)) > PRESUPUESTO and resueltos:\n            viejo = resueltos.pop(0)               # 3) comprimir: solo hilos ya resueltos, el más viejo primero\n            resumenes.append(f\"[resuelto] {viejo[0]}: {viejo[2]}\")\n            recientes = [t for h in resueltos for t in h[1]] + hilo\n            evento = f\"comprimido '{viejo[0]}'\"\n        ctx = ensamblar(resumenes, recientes, pregunta)\n        n_crudo, n_admin = tokens(SISTEMA + \"\\n\".join(crudo)), sum(tokens(t) for _, t in ctx)\n        total_crudo, total_admin = total_crudo + n_crudo, total_admin + n_admin\n        print(f\"{turno:5} | {n_crudo:14} | {n_admin:14} | {evento}\")\n    for k, v in nuevos.items():\n        hechos[k] = hechos[k] + v if isinstance(hechos[k], list) else v\n    if resuelto:\n        resueltos.append((tema, hilo, json.dumps(nuevos, ensure_ascii=False)))\n\nprint(f\"Total de entrada en {turno} llamadas: {total_crudo} contra {total_admin} tokens\")\nprint(\"\\nContexto final, en el orden en que se arma:\")\nfor seccion, texto in ctx:\n    print(f\"  {seccion:9} {tokens(texto):4} tokens\")\nprint(\"La respuesta sale de los hechos:\", hechos[\"promesas\"][0], \"|\", hechos[\"pendiente\"])",
+      "salida": "turno | sin estrategia | con estrategia | evento\n    1 |             66 |            113 | \n    2 |            895 |            232 | \n    3 |            916 |            254 | \n    4 |            925 |            261 | \n    5 |            936 |            272 | \n    6 |            942 |            275 | \n    7 |            956 |            300 | \n    8 |           1407 |            318 | \n    9 |           1427 |            339 | \n   10 |           1434 |            339 | \n   11 |           1445 |            365 | \n   12 |           1849 |            263 | comprimido 'estado del pedido A-1001'\n   13 |           1869 |            283 | \n   14 |           1884 |            304 | \nTotal de entrada en 14 llamadas: 16951 contra 3918 tokens\n\nContexto final, en el orden en que se arma:\n  sistema     55 tokens\n  resumen     22 tokens\n  recientes  160 tokens\n  hechos      54 tokens\n  pregunta    13 tokens\nLa respuesta sale de los hechos: retiro sin costo del cambio CB-77 | reintegro de $4.500 (ticket R-31)",
+      "pie": "Solo biblioteca estándar; corrido con python3 el 17/12/2026. Las herramientas, los pedidos y las respuestas son inventados para el ejemplo. La cuenta de tokens es una aproximación de 4 caracteres por token, no la del tokenizador de Claude."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: cuánto cuesta una charla de 40 llamadas",
+      "md": "Comparamos el mismo copiloto con y sin estrategia. Llamamos *F* a lo fijo de cada llamada, *p* a lo que suma cada llamada al historial y *N* a la cantidad de llamadas al modelo (no de mensajes de la clienta: una pregunta puede generar dos llamadas si hay herramienta). Sin estrategia, la llamada *n* manda *F + n · p* y el total es **N · F + p · N(N+1)/2**: crece con el cuadrado de *N*. Precio de entrada de Claude Sonnet 5.5 según la página oficial de precios leída el 17/12/2026: **US$ 2 por millón de tokens**; lectura de caché, US$ 0,10 por millón. Los tamaños son ilustrativos.",
+      "pasos": [
+        "Sin estrategia: F = 3.000 (sistema, políticas, herramientas). Cada llamada suma en promedio 300 tokens de diálogo y 2.200 de salida cruda de herramientas: p = 2.500.",
+        "Total de entrada en N = 40 llamadas: 40 × 3.000 = 120.000 de lo fijo, más 2.500 × (40 × 41 / 2) = 2.500 × 820 = 2.050.000 del historial. Total: 2.170.000 tokens.",
+        "Costo: 2,17 millones × US$ 2 = US$ 4,34 por charla, solo de entrada.",
+        "Con estrategia: lo fijo sube a 3.800 porque se suma el bloque de hechos (800). La poda baja la salida de herramientas a 300 por llamada: p = 300 + 300 = 600. Resumen más recientes tiene un tope de 12.000 (la tabla del presupuesto).",
+        "El tope se alcanza cuando 600 × n = 12.000, o sea en la llamada 20. Llamadas 1 a 20: 600 × (20 × 21 / 2) = 600 × 210 = 126.000 tokens de historial. Llamadas 21 a 40: 20 × 12.000 = 240.000.",
+        "Total con estrategia: 40 × 3.800 = 152.000 de fijo y hechos, más 126.000 + 240.000 = 366.000 de historial. Total: 518.000 tokens, o sea US$ 1,036 por charla.",
+        "Ahorro: 1 − 518.000 / 2.170.000 = 1 − 0,239 = 76,1 %. Con 1.000 charlas por día: US$ 4.340 contra US$ 1.036 diarios.",
+        "Caché del fijo: sin caché, 3.000 tokens × 40 llamadas = 120.000 tokens a US$ 2 = US$ 0,24. Con caché, a US$ 0,10 por millón son US$ 0,012 más una escritura inicial (a US$ 2,50 por millón, 3.000 tokens = US$ 0,0075). Es poco por charla, pero sale gratis si los hechos van abajo y no rompen el prefijo.",
+        "Verificación de un punto del gráfico: en la llamada 40 sin estrategia, 3.000 + 40 × 2.500 = 103.000 tokens; con estrategia, 3.800 + 12.000 = 15.800."
+      ]
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Tokens de entrada por llamada, con y sin estrategia de contexto",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "5",
+            "10",
+            "15",
+            "20",
+            "25",
+            "30",
+            "35",
+            "40"
+          ],
+          "datasets": [
+            {
+              "label": "Sin estrategia (3.000 + 2.500 por llamada)",
+              "data": [
+                15500,
+                28000,
+                40500,
+                53000,
+                65500,
+                78000,
+                90500,
+                103000
+              ]
+            },
+            {
+              "label": "Con estrategia (3.800 + 600 por llamada, tope 12.000)",
+              "data": [
+                6800,
+                9800,
+                12800,
+                15800,
+                15800,
+                15800,
+                15800,
+                15800
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Llamada al modelo"
+              }
+            },
+            "y": {
+              "title": {
+                "display": true,
+                "text": "Tokens de entrada"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Calculado con las fórmulas del ejemplo resuelto (valores ilustrativos): sin estrategia F + n · p con F = 3.000 y p = 2.500; con estrategia 3.800 + mín(600 · n, 12.000). El área bajo cada curva es el total de la charla."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Un caso real: cómo lo resuelve Claude Code",
+      "md": "Claude Code es un agente que vive de conversaciones largas, y su documentación y el artículo de Anthropic sobre ingeniería de contexto muestran las mismas cuatro piezas, con otros nombres:\n\n- **Poda y limpieza**: el artículo nombra la limpieza de resultados de herramientas viejos como *\"one of the safest lightest touch forms of compaction\"*. En Claude Code, de los servidores MCP solo entran los nombres de las herramientas hasta que se usan.\n- **Hechos persistentes**: el artículo pone como ejemplos de toma de notas estructurada las listas de tareas de Claude Code y un `NOTES.md`; la documentación de memoria agrega `CLAUDE.md`, que se carga en cada sesión, y la memoria automática, de la que se cargan las primeras 200 líneas o 25 KB de `MEMORY.md`.\n- **Compresión**: la compactación cerca del límite de la ventana.\n- **Aislamiento como presupuesto**: los subagentes trabajan en una ventana limpia y, según el artículo, devuelven solo un resumen condensado, *\"often 1,000-2,000 tokens\"*. El trabajo caro pasa en otra ventana.\n\n**No hay una técnica sola**: Claude Code combina las cuatro, y lo que no puede perderse no se confía a un resumen. Su configuración, en C-3506."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes, costos y límites",
+      "md": "- **Resumir los datos exactos.** Un resumen de modelo cambia montos, números de pedido y fechas. Lo exacto va al bloque de hechos, escrito por código.\n- **Comprimir el hilo abierto.** Si resumís lo que la clienta está reclamando ahora, el copiloto pierde el detalle justo cuando lo necesita. Comprimí resueltos, del más viejo al más nuevo.\n- **Podar sin contador.** Si recortás una lista y no decís cuántos elementos sacaste, el modelo puede afirmar que no hay más.\n- **Hechos arriba de todo.** Rompen el caché en cada cambio y quedan lejos de la pregunta. Van abajo, pegados a ella.\n- **Limpiezas chicas que rompen el caché.** Cada limpieza de resultados invalida el prefijo cacheado desde ese punto. Usá `clear_at_least` para limpiar en serio o no limpiar.\n- **Guardar de más en los hechos.** Documento, dirección o tarjeta no hacen falta para un cambio de talle; lo que no está en el contexto no se filtra.\n- **Olvidar que es beta.** Edición de contexto y compactación son beta al 17/12/2026 y sus nombres llevan fecha (`compact_20260112`): fijá la versión y releé la documentación antes de actualizar."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "En Learn: una ficha del caso y un orden de lectura",
+      "md": "Learn, la web donde leés esto, se mantiene con agentes de IA que trabajan en sesiones largas y en tandas. Su harness no tiene un copiloto de soporte, pero resuelve el mismo problema de contexto con archivos:\n\n- **Hechos persistentes en un solo lugar.** `AGENTS.md` abre diciendo *\"Cada dato vive en un solo lugar\"* y su sección 2 es una tabla de **dónde vive cada cosa**, con una regla para los choques: vale el de la tabla y se corrige el otro. Es el equivalente del bloque de hechos escrito por código: un dato, una fuente.\n- **La ficha del caso.** La tabla \"Estado actual\" de `STATUS.md` (cuántas lecciones hay, cuántos módulos faltan) es la ficha que cualquier sesión nueva lee para saber dónde está parada, sin reconstruirlo leyendo el repositorio entero.\n- **Podar al leer.** El orden de lectura de `AGENTS.md` pide del `CHANGELOG.md` solo *las últimas 3 entradas*, no el archivo entero (ese orden ya lo desarmó C-3307).\n- **Un presupuesto, pero de salida.** `tools/modulos/PROMPT_C.md` le fija a cada subagente un largo mínimo de palabras para la lección, con la fórmula para contarlas: limita lo que **produce**, no lo que **lee**.\n- **Aislamiento.** Cada tanda de lecciones se reparte entre subagentes con su propia ventana, que devuelven un informe corto (C-3201 y C-3308)."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "En Learn: dónde vive cada cosa (AGENTS.md, sección 2)",
+      "lenguaje": "markdown",
+      "codigo": "## 2. Dónde vive cada cosa\n\n| Qué | Archivo |\n|---|---|\n| Estado actual, próximo paso y preguntas abiertas | STATUS.md |\n| Reglas, restricciones y convenciones | AGENTS.md (este) |\n| Cómo funciona cada parte y su estado | docs/specs/*.md |\n| Decisiones y sus motivos | docs/decisiones/*.md |\n| Reglas de contenido y paso a paso diario | UPDATE.md |\n| Automatizaciones y horarios | AUTOMATIZACION.md |\n| Historial de versiones (lo ve la web) | CHANGELOG.md |\n| Contenido | data/*.json y data/lecciones/*.json |\n| Cursos certificables | tools/cursos.py (la web arma la misma lista en app.js) |\n| Bancos del examen final | data/examenes/<curso>.json |\n| Códigos de Certificación verificados | data/certificaciones.json |\n\nSi un dato aparece en dos lugares y no coinciden, vale el de esta tabla y se corrige el otro.",
+      "pie": "Copiado textual de AGENTS.md del repositorio de Learn (github.com/GenArtificial0001/Learn/blob/main/AGENTS.md), sección 2 completa."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "En Learn: la ficha del proyecto (STATUS.md, Estado actual)",
+      "lenguaje": "markdown",
+      "codigo": "## Estado actual\n\n| Qué | Cuánto |\n|---|---|\n| Lecciones publicadas | 470 |\n| Temario (L-) | 109 de 109, completo |\n| Práctica \"Aprendé a usar\" (P-) | 66 |\n| Carrera de AI Engineer (E-) | 40 |\n| Módulos de programas (C-) | 251 publicados, 23 pendientes (33 programas) |\n| Temas nuevos salidos de noticias (N-) | 4 |\n| Novedades | 54 |\n| Términos del diccionario | 2.050 |\n| Lecciones con videos elegidos por vistas y \"me gusta\" | todas |\n| Preguntas de cuestionario | 2.477, una tanda por lección |",
+      "pie": "Copiado textual de STATUS.md del repositorio de Learn, tal como estaba el 17/12/2026 (versión 1.38.1). Los números cambian con cada subida."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "En Learn: lo que le falta",
+      "md": "Frente a lo que pide este módulo, al harness de Learn le faltan piezas:\n\n- **La ficha se escribe a mano.** Los números de \"Estado actual\" los actualiza quien termina un paso; `tools/validar.py` no los compara con los datos. El 17/12/2026 la tabla dice 470 lecciones y el índice tiene 470, pero apenas se integre una tanda nueva queda desactualizada hasta que alguien la corrija. Es el error que esta lección evita escribiendo los hechos **por código**.\n- **No hay presupuesto de lectura.** Nada mide cuántos tokens ocupa lo que una sesión lee al arrancar (`AGENTS.md` pesa unos 6,7 KB y `STATUS.md` unos 9 KB, en bytes) ni avisa si crece. `STATUS.md` no tiene tope de largo.\n- **La poda es una instrucción, no código.** \"Las últimas 3 entradas\" del CHANGELOG depende de que el agente lo respete; no hay una herramienta que le entregue solo esas tres.\n- **No hay compresión explícita.** Cuando una sesión se llena, Learn depende de la compactación de la herramienta de IA que se use y de que `STATUS.md` esté al día. No hay instrucciones propias de qué conservar al resumir, como las del ejemplo de esta lección.\n\nLo que sí tiene, y vale para tu copiloto: **lo que no puede perderse está escrito afuera de la conversación**, en un lugar fijo, y se carga siempre."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: la estrategia de contexto de una farmacia online",
+      "md": "Una farmacia online de Córdoba quiere un copiloto que siga la misma charla durante días: stock por sucursal, pedidos con receta y reintegros de obra social.",
+      "pasos": [
+        "Escribí el presupuesto en una tabla como la de la lección: fijo, hechos, resúmenes más recientes y reserva de salida, con números y qué pasa si cada sección se pasa.",
+        "Definí la poda de tres herramientas: `consultar_stock` (devuelve 40 sucursales), `consultar_pedido` (con 15 eventos) y `consultar_reintegro` (con el detalle de la obra social). Para cada una, qué campos quedan y qué contador agregás.",
+        "Diseñá el bloque de hechos: campos, quién escribe cada uno y qué dato personal **no** guardás.",
+        "En el juguete, agregá un cuarto hilo resuelto (una consulta de stock) y bajá `PRESUPUESTO` a 200. Corré y anotá en qué llamadas comprime y qué hilos.",
+        "Cambiá el armado para poner los hechos arriba, después del sistema, y explicá qué cambiaría en el caché aunque los tokens sean los mismos.",
+        "Calculá a mano el costo de entrada de 60 llamadas con F = 4.000, p = 3.000 sin estrategia, y con 4.800 fijos, p = 700 y tope de 15.000, a US$ 2 por millón."
+      ],
+      "listo": "Está listo si tu tabla tiene cinco secciones con remedios distintos; cada poda deja un contador; el bloque de hechos no tiene documento ni dirección; el juguete comprime primero el hilo resuelto más viejo y nunca el abierto; podés explicar por qué los hechos arriba invalidan el prefijo cacheado en cada cambio; y tus cuentas dan 5.730.000 tokens (US$ 11,46) sin estrategia y 1.034.700 tokens (US$ 2,07) con estrategia.",
+      "solucion": "**Cuentas.** Sin estrategia: 60 × 4.000 = 240.000 más 3.000 × (60 × 61 / 2) = 3.000 × 1.830 = 5.490.000; total 5.730.000 tokens, US$ 11,46. Con estrategia: 700 × 21 = 14.700 todavía entra bajo el tope y 700 × 22 = 15.400 ya no, así que las llamadas 1 a 21 suman 700 × (21 × 22 / 2) = 700 × 231 = 161.700 y las 39 llamadas de la 22 a la 60 suman 39 × 15.000 = 585.000. Fijo: 60 × 4.800 = 288.000. Total: **1.034.700 tokens, US$ 2,07**, un 82 % menos.\n\n**Hechos arriba.** El prefijo cacheado es todo lo que va antes del primer cambio. Si los hechos están después del sistema, cada vez que cambian (un pedido nuevo, un reintegro) se invalida el caché de todo lo que viene después; abajo, el sistema y los resúmenes siguen siendo reutilizables.\n\n**Poda.** Por ejemplo, `consultar_stock` → `{\"producto\", \"sucursales_con_stock\": 3 primeras por cercanía, \"sucursales_omitidas\": 37}`."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "En una conversación larga, el contexto no se llena: **se diseña**. Primero un **presupuesto** por sección. Después cuatro piezas, cada una con su trabajo: **podar** lo que entra (por herramienta, con contador), **fijar los hechos del caso** en un bloque que escribe el código y nunca se resume, **comprimir** los hilos ya resueltos cuando el total se pasa, y **armar** el contexto con lo estable arriba y los hechos y la pregunta al final. Así el copiloto se acuerda de lo que prometió, cuesta una fracción y no depende de que un resumen haya sobrevivido."
+    }
+  ],
+  "resumen": [
+    "En una charla de soporte, el contexto crece sobre todo por la **salida cruda de las herramientas**, y sin estrategia el costo de entrada crece con el cuadrado de las llamadas.",
+    "La estrategia empieza por un **presupuesto de tokens** por sección (fijo, hechos, resúmenes, recientes, reserva de salida), medido con el endpoint de conteo.",
+    "**Podar** es quedarse con lo que sirve para decidir, por herramienta y con contador; la API agrega la limpieza de resultados viejos (`clear_tool_uses_20250919`).",
+    "El **bloque de hechos del caso** guarda lo exacto (pedidos, montos, promesas, pendientes), lo escribe el código y nunca se resume.",
+    "**Comprimir** reemplaza hilos resueltos por resúmenes cuando se pasa el presupuesto; la API ofrece compactación por umbral (`compact_20260112`) con instrucciones propias.",
+    "**Armar** el contexto con lo estable arriba y los hechos y la pregunta al final aprovecha dónde lee mejor el modelo y mantiene el caché."
+  ],
+  "glosario": [
+    {
+      "es": "Presupuesto de tokens",
+      "en": "token budget",
+      "def": "Tope que el harness fija para cada sección del contexto, muy por debajo de la ventana, con un remedio distinto si una sección se pasa."
+    },
+    {
+      "es": "Poda de salidas de herramientas",
+      "en": "tool output trimming",
+      "def": "Recortar la salida de una herramienta antes de que entre al historial, quedándose con los campos que sirven y un contador de lo omitido."
+    },
+    {
+      "es": "Limpieza de resultados de herramientas",
+      "en": "tool result clearing",
+      "def": "Reemplazar los resultados de herramientas más viejos por un marcador; en la API de Claude es la estrategia clear_tool_uses_20250919."
+    },
+    {
+      "es": "Edición de contexto",
+      "en": "context editing",
+      "def": "Función beta de la API de Claude que borra contenido elegido del historial antes de que llegue al modelo, sin tocar el historial que guarda el cliente."
+    },
+    {
+      "es": "Bloque de hechos del caso",
+      "en": "case facts block",
+      "def": "Sección estructurada del contexto con los datos exactos de un caso (pedidos, montos, promesas, pendientes), escrita por el código y nunca resumida."
+    },
+    {
+      "es": "Compactación",
+      "en": "compaction",
+      "def": "Resumir la parte vieja de una conversación para seguir dentro del límite; la API de Claude la ofrece del lado del servidor por umbral."
+    },
+    {
+      "es": "Ensamblado de contexto",
+      "en": "context assembly",
+      "def": "Decidir qué secciones entran en cada llamada y en qué orden, por cómo lee el modelo y por el caché."
+    },
+    {
+      "es": "Perdido en el medio",
+      "en": "lost in the middle",
+      "def": "Caída del rendimiento cuando el dato relevante está en el medio de un contexto largo y no al principio o al final."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "En una charla de soporte de 40 llamadas, sin ninguna estrategia, ¿qué es lo que más infla el contexto?",
+      "opciones": [
+        "Los mensajes de la clienta",
+        "La salida cruda de las herramientas que se reenvía en cada llamada",
+        "El prompt de sistema",
+        "La reserva de salida"
+      ],
+      "correcta": 1,
+      "explicacion": "Lo que escribe la persona son pocas líneas; las herramientas devuelven JSON completos que quedan en el historial y se **reenvían en cada llamada**."
+    },
+    {
+      "pregunta": "¿Por qué el bloque de hechos del caso conviene escribirlo con código y no dejarlo en manos de un resumen del modelo?",
+      "opciones": [
+        "Porque el código es más rápido",
+        "Porque un resumen puede cambiar montos, números y fechas, y los hechos tienen que ser exactos",
+        "Porque la API no permite resumir",
+        "Porque el bloque de hechos no cuenta para la ventana"
+      ],
+      "correcta": 1,
+      "explicacion": "Los resúmenes sirven para el hilo de la conversación; los datos **exactos** (pedido A-1001, $4.500, ticket R-31) se anotan desde los resultados de las herramientas."
+    },
+    {
+      "pregunta": "Según la documentación de compactación por umbral, ¿qué pasa si pasás `instructions` con tu propio prompt?",
+      "opciones": [
+        "Se suma al prompt de fábrica",
+        "Reemplaza por completo al prompt de fábrica",
+        "Se ignora en Opus 5.5",
+        "Solo cambia el idioma del resumen"
+      ],
+      "correcta": 1,
+      "explicacion": "La página dice que `instructions` **reemplaza por completo** al prompt de resumen por defecto, no lo complementa. Por eso tu prompt tiene que decir todo lo que hay que conservar."
+    },
+    {
+      "pregunta": "Con F = 3.000 y p = 2.500, ¿cuántos tokens de entrada suman 40 llamadas sin estrategia?",
+      "opciones": [
+        "103.000",
+        "520.000",
+        "2.170.000",
+        "4.340.000"
+      ],
+      "correcta": 2,
+      "explicacion": "N · F + p · N(N+1)/2 = 120.000 + 2.500 × 820 = **2.170.000**. 103.000 es solo la llamada 40."
+    },
+    {
+      "pregunta": "¿Por qué el bloque de hechos va al final, justo antes de la pregunta, y no al principio?",
+      "opciones": [
+        "Porque al principio no entra",
+        "Porque cerca de la pregunta se lee mejor y, como cambia seguido, arriba invalidaría el caché del resto",
+        "Porque la API lo exige",
+        "Porque así cuenta menos tokens"
+      ],
+      "correcta": 1,
+      "explicacion": "Los modelos leen mejor el principio y el final de un contexto largo; y lo que cambia seguido debe ir **después** del prefijo estable para no romper el caché."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Udacity: Harness Engineering with Claude and Claude Code (temario)",
+      "url": "https://www.udacity.com/course/claude-harness-engineering--cd15315"
+    },
+    {
+      "nombre": "Claude API: Context windows",
+      "url": "https://platform.claude.com/docs/en/build-with-claude/context-windows"
+    },
+    {
+      "nombre": "Claude API: Context editing",
+      "url": "https://platform.claude.com/docs/en/build-with-claude/context-editing"
+    },
+    {
+      "nombre": "Claude API: Compaction at a token threshold",
+      "url": "https://platform.claude.com/docs/en/build-with-claude/compaction-threshold"
+    },
+    {
+      "nombre": "Claude API: Long context prompting tips",
+      "url": "https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/long-context-tips"
+    },
+    {
+      "nombre": "Claude API: Pricing",
+      "url": "https://platform.claude.com/docs/en/about-claude/pricing"
+    },
+    {
+      "nombre": "Anthropic: Effective context engineering for AI agents",
+      "url": "https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents"
+    },
+    {
+      "nombre": "Liu y otros: Lost in the Middle (arXiv 2307.03172)",
+      "url": "https://arxiv.org/abs/2307.03172"
+    }
+  ],
+  "verificado": "2026-12-17",
+  "videos": [
+    {
+      "titulo": "Por qué la IA se olvida: la ventana de contexto en ChatGPT y Claude",
+      "url": "https://www.youtube.com/watch?v=qgglLpmikJ0",
+      "idioma": "es",
+      "tema": "La ventana de contexto y por qué el modelo se olvida",
+      "verificado": "2026-12-17"
+    },
+    {
+      "titulo": "Context Engineering for AI Agents: Compaction, Clearing, and Memory",
+      "url": "https://www.youtube.com/watch?v=GPG2X1ExgF4",
+      "idioma": "en",
+      "tema": "Compactación, limpieza y memoria en agentes",
+      "verificado": "2026-12-17"
+    },
+    {
+      "titulo": "Context Window Management for AI Agents: More Isn't Better",
+      "url": "https://www.youtube.com/watch?v=AMv98sFJA9o",
+      "idioma": "en",
+      "tema": "Manejo de la ventana de contexto en agentes",
+      "verificado": "2026-12-17"
+    }
+  ]
+}

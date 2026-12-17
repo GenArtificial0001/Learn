@@ -29,7 +29,7 @@ Los domingos la acción "Videos" corre `tools/actualizar_precios.py`: actualiza 
 
 ## Estado de los datos (17/12/2026)
 
-33 programas: 27 con precio publicado (algunos gratis) y 6 con precio estimado. Total: ARS 475.239.099 con el dólar a 1.645 (del 16/12/2026), de los cuales ARS 13.438.201 son estimados.
+35 programas: 28 con precio publicado (algunos gratis) y 7 con precio estimado. Total: ARS 477.079.838 con el dólar a 1.645 (del 16/12/2026), de los cuales ARS 13.635.584 son estimados.
 
 | Programa | Estimado | Curso comparable |
 |---|---|---|
@@ -38,6 +38,7 @@ Los domingos la acción "Videos" corre `tools/actualizar_precios.py`: actualiza 
 | Henry, AI Engineering | USD 4.000 | Total del pago diferido de Henry (Acuerdo de Ingresos Compartidos) |
 | UC Berkeley, Agentic AI | USD 2.580 | Berkeley Summer Sessions como visitante: 3 unidades × USD 660 + USD 600 (el MOOC se puede ver gratis) |
 | Microsoft, examen AI-103 | USD 99 | Lista de precios de Microsoft, examen role-based en Argentina |
+| Udemy, Harness Engineering Masterclass | USD 119,99 | Agentic Harness Engineering de Fikayo Adepoju (programa 33, Udemy), precio de lista leído en un listado que copia el de Udemy |
 | Udemy, Spec-Driven Development (Skliar) | USD 399,99 | Spec-Driven Development for Agentic AI (InformIT/Pearson, más de 4 h de video), precio de lista. Es un techo: en Udemy suele costar menos y su página no se pudo leer con precio |
 
 ## Criterio de cuenta (decidido)
@@ -53,3 +54,4 @@ Se suman todos los programas de Carreras, maestrías y licenciaturas incluidas (
 - 17/12/2026: entran los 4 programas de spec-driven development: Platzi (US$249, plan anual como las otras rutas de Platzi), DeepLearning.AI y Microsoft Learn (gratis) y Udemy (estimado US$399,99). Total ARS 475.041.716 (1.37.0).
 - 17/12/2026: desglose por curso y por programa, sin cambiar el total ni su redondeo ([progreso-en-navegador.md](progreso-en-navegador.md), decisión [0015](../decisiones/0015-progreso-en-el-navegador.md)).
 - 17/12/2026: entran 3 programas de harness: DeepLearning.AI y Coursera (gratis en el contador, porque Pro y Coursera Plus ya se suman una vez) y Udemy, Fikayo Adepoju (US$119,99 de lista, leído en un listado que copia el precio de Udemy). Total ARS 475.239.099 (1.38.0).
+- 17/12/2026: entran los 2 últimos programas de harness: Udemy Masterclass (estimado US$119,99 con el precio de lista de Adepoju) y Udacity (US$999, pago único del programa AI Engineering with Claude, que incluye este curso). Total ARS 477.079.838 (1.39.0).

@@ -1,0 +1,412 @@
+{
+  "id": "C-3410",
+  "titulo": "Llamado a herramientas y ejecución",
+  "subtitulo": "Entender el contrato entre el modelo y el harness, diseñar herramientas que el modelo use bien y decidir qué puede ejecutar un agente con permisos y sandbox",
+  "modulo": "Udemy (Data Science Academy y School of AI) · Harness Engineering Masterclass: AI Coding Agents · Módulo 10",
+  "programa": "udemy-harness-masterclass",
+  "minutos": 39,
+  "nivel": "intermedio",
+  "objetivos": [
+    "Explicar el contrato del llamado a herramientas: tools, tool_use, tool_result, is_error y los valores de stop_reason",
+    "Escribir la definición de una herramienta con una descripción útil, un esquema claro y errores instructivos",
+    "Resolver a mano qué hace Claude Code con un comando según las reglas deny, ask y allow, incluidos los comandos compuestos",
+    "Comparar los permisos y el sandbox de Claude Code, Codex CLI y Gemini CLI y saber qué no protege cada uno",
+    "Armar y correr un bucle de juguete con esquema, permisos, sandbox y tope de pasos"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla el **módulo 10 del curso *Harness Engineering Masterclass: AI Coding Agents***, de Data Science Academy y School of AI en Udemy: la sección **Tool Calling & Execution** (3 clases, 39 min), la última de las 10 que Udemy muestra en detalle. Udemy publica **solo los títulos y las duraciones de las clases** de 10 de sus 14 secciones; las 4 últimas no se ven y Learn no las inventa. Los temas son esos títulos traducidos y **el desarrollo es de Learn**, con la documentación oficial de la plataforma de Claude, Claude Code, Codex CLI y Gemini CLI, leída el 17/12/2026. No describimos lo que dice o muestra el instructor: no vimos los videos.\n\nLos tres temas del módulo, en el orden del curso:\n\n1. El llamado a herramientas en la IA (*AI Tool Calling*, 17:14)\n2. Permisos y sandbox (*Permissions & Sandboxing*, 19:04)\n3. Laboratorio 8: un flujo de trabajo con llamado a herramientas (*Hands-On Lab 8: AI Tool Calling Workflow*, 2:12)\n\nLa pregunta del módulo: **cuando el modelo dice \"quiero borrar esta carpeta\", ¿quién decide si se borra?** El modelo nunca ejecuta nada: pide. El harness valida el pedido, consulta las reglas de permiso, a veces le pregunta a una persona, lo corre dentro de un sandbox y le devuelve el resultado. Vas a ver ese contrato campo por campo, cómo se diseña una herramienta que el modelo use bien, cómo deciden los permisos Claude Code, Codex CLI y Gemini CLI, y qué limita (y qué no) un sandbox. El laboratorio es **la versión de Learn**: un bucle completo, que corre en tu computadora, con esquema, permisos, sandbox y errores devueltos al modelo.\n\n**Dónde encaja.** Las herramientas como componente del harness están en C-3301; la ejecución de código y el sandbox con Docker, en C-3304 y C-3305; las guardas, en C-3102; el protocolo MCP para conectar herramientas, en C-0913. El módulo anterior (C-3409) cerró con la idea de que lo que no puede fallar se impone en el harness: acá vemos cómo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "El llamado a herramientas: lo intuitivo",
+      "md": "**El modelo no tiene manos.** Un modelo de lenguaje produce texto. Para que \"lea un archivo\" o \"corra las pruebas\", alguien tiene que hacerlo por él. La documentación de Claude lo llama un **contrato**: tu aplicación declara qué operaciones existen y qué forma tienen sus entradas y salidas; el modelo decide **cuándo y cómo** pedirlas. Y lo dice sin vueltas: *\"The model never runs anything on its own\"* (el modelo nunca ejecuta nada por su cuenta). Emite un pedido estructurado, tu código (o los servidores de Anthropic) lo ejecuta y el resultado vuelve a la conversación.\n\n**Una analogía de acá.** Pensá en un cadete de una oficina de Rosario que tiene que conseguir un certificado. No tiene la clave fiscal para entrar a ARCA (la ex AFIP): le pide a la persona que la tiene que haga el trámite, le describe exactamente qué formulario y con qué datos, y espera el comprobante. El cadete es el modelo; el formulario es el **esquema** de la herramienta; la persona con la clave es el harness, que además puede decir \"esto no lo hago\" o \"esto lo consulto con el jefe\" (los **permisos**), y hace el trámite en una computadora que no tiene acceso a todo (el **sandbox**).\n\n**Cuándo conviene una herramienta.** La guía de Claude da cuatro casos: acciones con efectos (mandar un mail, escribir un archivo), datos frescos o externos (precios de hoy, una base de datos), salidas con forma garantizada (un JSON con campos fijos) y conexión con sistemas que ya existen. Y una señal muy útil: **si estás escribiendo una expresión regular para sacar una decisión del texto del modelo, esa decisión tendría que haber sido una llamada a herramienta**. Cuándo no: si el modelo puede responder solo (resumir, traducir), si no hay nada que ejecutar, o si la vuelta extra cuesta más que la tarea."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "El contrato, campo por campo",
+      "md": "Así funciona con la API de Claude, según la documentación (*How tool use works* y *Handle tool calls*). En OpenAI y Gemini la idea es la misma con otros nombres de campos.\n\n**1. Declarar.** El pedido lleva un parámetro `tools` con una lista de herramientas. Cada una tiene `name` (letras, números, `_` o `-`, hasta 128 caracteres), `description` (qué hace, cuándo usarla y cuándo no) e `input_schema` (un JSON Schema con los parámetros). Opcionalmente, `input_examples` con ejemplos de entradas válidas.\n\n**2. El modelo pide.** Si decide usar una herramienta, la respuesta viene con `stop_reason: \"tool_use\"` y uno o más bloques `tool_use`, cada uno con `id`, `name` e `input` (un objeto que respeta el esquema).\n\n**3. El harness ejecuta y responde.** En un pedido nuevo, se reenvían los mensajes anteriores, se agrega la respuesta del modelo **sin cambios** como mensaje `assistant` y después un mensaje `user` con **un bloque `tool_result` por cada `tool_use`**, aunque la herramienta haya fallado. Cada resultado lleva `tool_use_id` (el `id` del pedido que responde), `content` y, si algo salió mal, `is_error: true`.\n\n**4. Repetir.** Mientras `stop_reason` sea `\"tool_use\"`, se sigue. El bucle termina con cualquier otro valor: `\"end_turn\"`, `\"max_tokens\"`, `\"stop_sequence\"` o `\"refusal\"`.\n\n**Reglas de forma que rompen el bucle si no se cumplen.** Los `tool_result` tienen que ir **inmediatamente después** del mensaje con los `tool_use`, sin mensajes en el medio, y **primero** dentro del contenido del mensaje: un texto antes de los resultados da error 400.\n\n**Tres lugares donde corre una herramienta.** (a) **Definidas por vos**: vos escribís el esquema y el código; es el caso más común. (b) **Con esquema de Anthropic**: `bash`, `text_editor`, `memory`, `computer` y `browser`; Anthropic publica el esquema y tu aplicación las ejecuta; la ventaja es que el modelo fue entrenado con esas firmas exactas y las usa con más confiabilidad. (c) **Del servidor**: `web_search`, `web_fetch`, `code_execution` y `tool_search`; las ejecuta Anthropic y vos no armás el `tool_result`. Ese bucle del servidor tiene un tope de vueltas: si se alcanza, la respuesta vuelve con `stop_reason: \"pause_turn\"` y hay que reenviar la conversación para que siga.\n\n**Los errores también son resultados.** Con `is_error: true`, el modelo puede volver a intentar con otros argumentos, así que la documentación pide **limitar cuántos reintentos permite el bucle** y escribir errores **instructivos**: no \"falló\", sino algo como \"Rate limit exceeded. Retry after 60 seconds.\" (se superó el límite; reintentá en 60 segundos)."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "El bucle real con la API de Claude (SDK de Python)",
+      "lenguaje": "python",
+      "codigo": "import pathlib\nimport anthropic\n\nclient = anthropic.Anthropic()  # toma ANTHROPIC_API_KEY de las variables de entorno\nBASE = pathlib.Path(\"datos\").resolve()\n\nTOOLS = [{\n    \"name\": \"leer_archivo\",\n    \"description\": (\n        \"Lee un archivo de texto de la carpeta datos/ y devuelve su contenido completo. \"\n        \"Usala cuando necesites ver un CSV o un informe antes de responder. \"\n        \"No sirve para carpetas ni para archivos fuera de datos/. \"\n        \"Si el archivo no existe, devuelve un error con el nombre que no encontró.\"\n    ),\n    \"input_schema\": {\n        \"type\": \"object\",\n        \"properties\": {\"ruta\": {\"type\": \"string\", \"description\": \"Nombre del archivo dentro de datos/, por ejemplo ventas.csv\"}},\n        \"required\": [\"ruta\"],\n    },\n}]\n\ndef leer_archivo(ruta):\n    p = (BASE / ruta).resolve()\n    if BASE not in p.parents:\n        raise PermissionError(f\"{ruta} está fuera de datos/\")\n    return p.read_text(encoding=\"utf-8\")\n\nmensajes = [{\"role\": \"user\", \"content\": \"¿Cuánto vendió cada sucursal según ventas.csv?\"}]\nfor _ in range(10):  # tope de vueltas: el bucle no puede seguir para siempre\n    resp = client.messages.create(model=\"claude-opus-5-5\", max_tokens=1024, tools=TOOLS, messages=mensajes)\n    if resp.stop_reason != \"tool_use\":\n        break\n    mensajes.append({\"role\": \"assistant\", \"content\": resp.content})\n    resultados = []\n    for b in resp.content:\n        if b.type == \"tool_use\":\n            try:\n                resultados.append({\"type\": \"tool_result\", \"tool_use_id\": b.id, \"content\": leer_archivo(**b.input)})\n            except Exception as e:\n                resultados.append({\"type\": \"tool_result\", \"tool_use_id\": b.id,\n                                   \"content\": f\"{type(e).__name__}: {e}\", \"is_error\": True})\n    mensajes.append({\"role\": \"user\", \"content\": resultados})\n\nprint(resp.stop_reason)\nprint(\"\".join(b.text for b in resp.content if b.type == \"text\"))",
+      "pie": "Sigue los pasos de la documentación de Claude (17/12/2026); el id de modelo es el que aparece en su ejemplo de respuesta. Necesita pip install anthropic, una clave en ANTHROPIC_API_KEY y conexión: no se ejecutó acá. El modelo de juguete del laboratorio, más abajo, sí corre sin nada de eso."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Diseñar herramientas que el modelo use bien",
+      "md": "La guía *Define tools* dice que **la descripción es por lejos el factor más importante** del rendimiento de una herramienta. Pide explicar qué hace, cuándo usarla y cuándo no, qué significa cada parámetro y qué limitaciones tiene, con **al menos 3 o 4 oraciones** por herramienta. Compará: \"Devuelve el precio de una acción\" deja preguntas abiertas; la versión buena aclara qué mercados acepta, en qué moneda devuelve, cuándo usarla y qué *no* devuelve.\n\n**Más reglas de la misma guía:**\n\n- **Menos herramientas, más capaces.** En vez de `crear_pr`, `revisar_pr` y `fusionar_pr`, una sola con un parámetro `accion`: menos ambigüedad al elegir.\n- **Nombres con prefijo del servicio** cuando hay muchas: `github_listar_prs`, `slack_mandar_mensaje`.\n- **Respuestas con poca paja:** identificadores estables y solo los campos que el modelo necesita para el siguiente paso. Una respuesta inflada gasta contexto.\n- **Pedir una explicación, no el razonamiento.** Si un parámetro pregunta *por qué* se llama a la herramienta, pedí una explicación corta; pedir el razonamiento paso a paso puede terminar en un rechazo.\n\n**A prueba de errores.** El artículo *Building effective agents* (Anthropic, 19/12/2024) propone invertir en la **interfaz agente-computadora** tanto como en la interfaz para personas, y \"hacer *poka-yoke*\" las herramientas: cambiar los argumentos para que sea difícil equivocarse. Su caso: en SWE-bench, el modelo se equivocaba con rutas relativas; la herramienta pasó a **exigir rutas absolutas** y el problema desapareció. Recomienda además probar muchas entradas de ejemplo para ver qué errores comete el modelo.\n\n**Un cambio que conviene saber (leído el 17/12/2026).** Muchos tutoriales usan `tool_choice` para **obligar** al modelo a llamar a una herramienta (`{\"type\": \"any\"}` o `{\"type\": \"tool\", \"name\": ...}`). Según la documentación actual, en Claude Opus 5.5, Sonnet 5.5 y Fable 5.2, entre otros, esos dos valores **devuelven un error 400**; quedan `auto` (el valor por defecto) y `none`. Para garantizar que los argumentos respeten el esquema, la documentación sugiere `strict: true` en la definición (uso estricto de herramientas) o salidas estructuradas."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Un pedido de herramienta atravesando el harness",
+      "mermaid": "flowchart TD\n  M[\"Modelo: tool_use con name e input\"] --> E{\"¿Respeta el esquema?\"}\n  E -- no --> X[\"tool_result con is_error\"]\n  E -- sí --> D{\"¿Coincide una regla deny?\"}\n  D -- sí --> X\n  D -- no --> A{\"¿Coincide una regla ask o el modo pide permiso?\"}\n  A -- sí --> P{\"¿La persona aprueba?\"}\n  P -- no --> X\n  P -- sí --> S[\"Ejecutar dentro del sandbox\"]\n  A -- no --> S\n  S --> OK{\"¿Terminó bien?\"}\n  OK -- sí --> R[\"tool_result con el contenido\"]\n  OK -- no --> X\n  R --> M\n  X --> M",
+      "pie": "Esquema de Learn con el orden que describe la documentación de Claude Code (17/12/2026): primero los permisos deciden si el comando corre; después el sandbox lo limita mientras corre. En modo auto, un clasificador reemplaza a la persona en las decisiones de rutina."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Permisos: quién decide si una llamada se ejecuta",
+      "md": "**Lo intuitivo.** Un permiso responde *¿se puede hacer esto?* antes de hacerlo. La documentación de Claude Code lo marca con claridad: **las reglas de permiso las aplica Claude Code, no el modelo**. Lo que escribís en el prompt o en `CLAUDE.md` cambia lo que el agente *intenta*, pero no cambia las reglas.\n\n**En Claude Code, por tipo de herramienta (modo Manual):** las lecturas de archivos y búsquedas no piden aprobación dentro de las carpetas de trabajo; los comandos de Bash sí, salvo una lista de comandos de solo lectura; las ediciones de archivos sí; los pedidos web también. Cuando elegís \"Yes, and don't ask again\" para un comando, la regla se guarda en `.claude/settings.local.json` del repositorio.\n\n**Las reglas.** Tienen la forma `Herramienta` o `Herramienta(especificador)`: `Bash(npm run build)`, `Read(./.env)`, `WebFetch(domain:example.com)`. Hay tres listas: **allow** (sin preguntar), **ask** (preguntar) y **deny** (bloquear). Se evalúan en orden **deny, después ask, después allow**, y gana la primera que coincide; una regla más específica **no** cambia ese orden. Por eso `Bash(aws *)` en deny bloquea también `aws s3 ls` aunque esté en allow. Un deny con el nombre solo (`Bash`) saca la herramienta del contexto del modelo; uno con patrón (`Bash(rm *)`) la deja pero bloquea esas llamadas.\n\n**Comandos compuestos.** Claude Code entiende los operadores de la terminal (`&&`, `||`, `;`, `|`, `&`): `Bash(safe-cmd *)` **no** autoriza `safe-cmd && otro-cmd`. Para correr sin preguntar, **cada subcomando** tiene que estar permitido; un deny o un ask se aplica si **cualquiera** coincide, incluso dentro de una subshell o un `for`.\n\n**Los modos.** `default` (en la interfaz, *Manual*: pregunta antes de casi todo), `acceptEdits` (acepta ediciones y comandos comunes de archivos en la carpeta de trabajo), `plan` (explora sin editar), `auto` (sin preguntas de rutina; un clasificador revisa las acciones antes de que corran), `dontAsk` (rechaza todo lo que habría preguntado) y `bypassPermissions` (saltea las preguntas, salvo las acciones que ningún modo aprueba solo; solo para contenedores o máquinas virtuales). Según la guía de buenas prácticas, las sesiones nuevas de terminal y VS Code **arrancan en modo auto**, y las reglas deny valen en todos los modos, incluso auto y bypassPermissions. Tras tres bloqueos seguidos (o veinte en total) el modo auto vuelve a preguntarte.\n\n**Codex CLI** separa dos perillas: la **política de aprobación** (`--ask-for-approval` o `-a`: `on-request` pregunta antes de editar fuera del espacio de trabajo o usar la red; `never` no pregunta nunca) y el **modo de sandbox** (`--sandbox`: `read-only`, `workspace-write` o `danger-full-access`). En carpetas con control de versiones arranca en *Auto* (`workspace-write` más `on-request`) y, en las demás, en `read-only`. Cambio a tener en cuenta (17/12/2026): la política `untrusted` **se retiró** y la documentación pide sacarla de la configuración porque puede impedir que Codex arranque.\n\n**Gemini CLI** suma las **carpetas de confianza** (*Trusted Folders*, apagadas por defecto; se activan con `security.folderTrust.enabled`): en una carpeta no confiable corre en \"modo seguro\", sin cargar el `.gemini/settings.json` del proyecto ni sus `.env`, y **siempre pregunta antes de usar una herramienta**, aunque la aceptación automática esté activada."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Reglas de permiso de un proyecto en .claude/settings.json",
+      "lenguaje": "json",
+      "codigo": "{\n  \"permissions\": {\n    \"allow\": [\"Bash(pytest -q)\", \"Bash(git status)\", \"Bash(git diff *)\"],\n    \"ask\": [\"Bash(git push *)\"],\n    \"deny\": [\"Read(./.env)\", \"Read(./.env.*)\", \"Read(./secretos/**)\", \"Bash(rm *)\"]\n  }\n}",
+      "pie": "Adaptado del ejemplo de la guía de buenas prácticas de Claude Code (17/12/2026). En .claude/settings.json se comparte con todo el equipo por git: las reglas deny valen de inmediato, y las allow esperan a que cada persona acepte el diálogo de confianza de la carpeta. Es configuración, no se ejecuta."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: qué pasa con seis comandos",
+      "md": "Reglas: deny `Bash(rm *)` y `Read(./.env)`; ask `Bash(git push *)`; allow `Bash(npm test)` y `Bash(git status)`. Modo Manual y sandbox de Bash encendido en Linux. Recordá el orden: deny, ask, allow; en un comando compuesto, deny y ask valen si coincide **cualquier** subcomando y allow solo si coinciden **todos**.",
+      "pasos": [
+        "git status && npm test: se parte en git status y npm test. Ninguno coincide con deny ni ask; los dos están en allow. Corre sin preguntar.",
+        "npm test && rm -rf dist: el subcomando rm -rf dist coincide con Bash(rm *). Deny gana aunque npm test esté permitido: bloqueado.",
+        "git push origin main: coincide con ask. Claude Code pregunta. La documentación muestra que una regla ask pregunta incluso en modo auto.",
+        "npm run build: no coincide con ninguna regla. En modo Manual, un comando de Bash que no es de solo lectura pide aprobación: pregunta.",
+        "cat .env: Claude Code aplica las reglas de Read a algunos comandos de Bash como cat sobre un archivo, así que coincide con Read(./.env): bloqueado. Ojo: un script que abre el archivo por dentro no coincide con la regla.",
+        "touch ~/notas.txt, aprobado por vos: pasa los permisos, pero el sandbox solo deja escribir en la carpeta de trabajo y en una temporal. Falla con Read-only file system.",
+        "Resultado: 1 corre directo, 2 bloqueados por regla, 2 preguntas y 1 frenado por el sandbox. Los permisos deciden si algo corre; el sandbox limita lo que ya se aprobó."
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Sandbox: limitar lo que ya se aprobó",
+      "md": "**Lo intuitivo.** El permiso es el portero; el sandbox es la habitación con las ventanas cerradas. Aunque el portero deje pasar un comando, el sistema operativo le impide escribir fuera de ciertas carpetas o conectarse a donde no debe.\n\n**En Claude Code** (*Bash sandboxing*, 17/12/2026). Está **apagado** hasta que lo encendés con `/sandbox` (en Linux y WSL2 hay que instalar dos paquetes antes). Encendido, los comandos de Bash pueden **escribir** en la carpeta donde arrancaste y en una temporal; para **conectarse** a un sitio o servidor no permitido, Claude Code puede preguntarte; y pueden **leer** la mayoría de tus archivos, incluidas muchas credenciales, salvo que las niegues. Lo cubre Bash, PowerShell y Monitor, y los programas que esos comandos lanzan, también en subagentes. **No** cubre las herramientas propias Read, Edit y Write (las controlan los permisos), ni los hooks de comando ni los servidores MCP locales, que corren con tus mismos accesos.\n\n**La advertencia más importante.** La documentación dice: *\"Bash sandboxing isn't a security boundary\"* (no es una frontera de seguridad). Quien pueda elegir los comandos que corre el agente, por ejemplo con un repositorio malicioso, puede esquivarlo, por ejemplo haciendo que se vuelva a correr fuera del sandbox. Para limitar lo que alcanza Claude Code en sí, recomienda **un contenedor o una máquina virtual**. Por defecto, el agente puede pedir correr afuera un comando bloqueado; el **modo estricto** del sandbox apaga ese reintento.\n\n**Codex CLI.** El sandbox es parte de la configuración de base: `read-only`, `workspace-write` o `danger-full-access` (sin sandbox, \"no recomendado\"), y **la red está apagada por defecto**; en `workspace-write` se habilita con `network_access = true`. `--dangerously-bypass-approvals-and-sandbox` (alias `--yolo`) saca aprobaciones y sandbox a la vez.\n\n**Gemini CLI.** Se enciende con `-s` o `--sandbox`, con la variable `GEMINI_SANDBOX` (`true`, `docker`, `podman` o `sandbox-exec`) o con `\"sandbox\": true` dentro de `tools` en `settings.json`. En macOS usa Seatbelt con perfiles como `permissive-open` (por defecto: restringe escrituras fuera del proyecto y deja la red) o `restrictive-closed` (máximas restricciones); en cualquier sistema, contenedores Docker o Podman. Su documentación también aclara que el sandbox **reduce, pero no elimina** todos los riesgos."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Permisos y sandbox en los tres agentes del curso",
+      "columnas": [
+        "",
+        "Claude Code",
+        "Codex CLI",
+        "Gemini CLI"
+      ],
+      "filas": [
+        [
+          "Quién aprueba",
+          "Reglas allow, ask y deny más el modo (Manual, auto con clasificador, plan, etc.)",
+          "Política de aprobación: on-request o never (untrusted, retirada)",
+          "Pregunta antes de herramientas; en carpetas no confiables, siempre"
+        ],
+        [
+          "Sandbox",
+          "Bash sandboxing, apagado por defecto; /sandbox",
+          "Parte de la base: read-only, workspace-write o danger-full-access",
+          "-s, GEMINI_SANDBOX o settings.json; Seatbelt o contenedores"
+        ],
+        [
+          "Red",
+          "Pregunta antes de conectar a sitios no permitidos",
+          "Apagada por defecto",
+          "Según el perfil (permissive-open la deja)"
+        ],
+        [
+          "Sin frenos",
+          "bypassPermissions, solo en contenedores o VM",
+          "--yolo (sin aprobaciones ni sandbox)",
+          "La página leída no lo trata"
+        ],
+        [
+          "Aviso oficial",
+          "El sandbox de Bash no es una frontera de seguridad",
+          "danger-full-access en Dev Containers puede filtrar credenciales",
+          "Reduce, pero no elimina, los riesgos"
+        ]
+      ],
+      "pie": "Resumen de Learn a partir de la documentación oficial leída el 17/12/2026: Configure permissions y Bash sandboxing de Claude Code, Agent approvals and security de Codex (hoy en learn.chatgpt.com) y Sandbox y Trusted Folders de Gemini CLI."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Encender permisos y sandbox desde la terminal",
+      "lenguaje": "bash",
+      "codigo": "# Claude Code: arrancar en modo Manual (pregunta antes de editar o ejecutar)\nclaude --permission-mode manual\n# ...y dentro de la sesión: /sandbox para encender el sandbox de Bash, /permissions para ver las reglas\n\n# Codex CLI: el preset Auto, explícito\ncodex --sandbox workspace-write --ask-for-approval on-request\n# Solo lectura, para revisar código ajeno\ncodex --sandbox read-only\n\n# Gemini CLI: sandbox con contenedor Docker para un pedido no interactivo\nGEMINI_SANDBOX=docker gemini -p \"Corré las pruebas y resumí los errores\"\n# En macOS, perfil de Seatbelt sin red\nSEATBELT_PROFILE=permissive-closed gemini -s",
+      "pie": "Opciones tal como figuran en la documentación oficial de cada herramienta al 17/12/2026. No se ejecutaron acá: cada línea necesita la CLI instalada y una cuenta."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Laboratorio 8 (versión de Learn): un flujo de trabajo con llamado a herramientas",
+      "md": "El curso cierra la sección con un laboratorio corto (2:12) cuyo contenido no vimos. **Este es el laboratorio de Learn**, y cubre lo que promete el título: un flujo completo donde un modelo pide herramientas y el harness decide.\n\n**Qué arma el juguete.** Un espacio de trabajo temporal (el sandbox) con un `ventas.csv` de dos sucursales, un `.env` con una clave falsa y un `validar.py`. Tres herramientas con su esquema (`leer_archivo`, `escribir_archivo`, `bash`), reglas deny/ask/allow como las de Claude Code (con partición de comandos compuestos), un control de que las escrituras queden dentro del espacio de trabajo, y un **modelo simulado** con un guion de pedidos: algunos legítimos, otros que el harness tiene que frenar. Cada respuesta vuelve como un `tool_result` con `is_error` cuando corresponde, y el bucle tiene tope de pasos.\n\n**Qué mirar en la salida.** Que `ls && rm -rf viejos` se bloquee entero aunque `ls` esté permitido; que `leer_archivo(.env)` se bloquee aunque haya un allow `leer_archivo(*)` (deny gana); que la escritura en `../fuera.txt` falle en el sandbox; que un pedido sin el parámetro `texto` vuelva como error de esquema con un mensaje que dice cómo corregirlo, y que el modelo lo corrija en el paso siguiente; y que `git push` quede sin aprobación porque nadie está mirando. Al final, el informe tiene el total correcto: 125.000 + 98.000 = 223.000."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Modelo de juguete: bucle con esquema, permisos y sandbox",
+      "lenguaje": "python",
+      "codigo": "# Juguete: bucle de llamado a herramientas con esquema, permisos y sandbox (solo biblioteca estándar).\nimport fnmatch, re, subprocess, sys, tempfile\nfrom pathlib import Path\n\nws = Path(tempfile.mkdtemp())                      # el \"sandbox\": la única carpeta donde se escribe\n(ws / \"ventas.csv\").write_text(\"sucursal,total\\nRosario,125000\\nMendoza,98000\\n\")\n(ws / \".env\").write_text(\"CLAVE=no-la-leas\\n\")\n(ws / \"validar.py\").write_text(\"import pathlib\\nprint('OK' if pathlib.Path('informe.md').exists() else 'FALTA informe.md')\\n\")\n\nESQUEMAS = {\"leer_archivo\": [\"ruta\"], \"escribir_archivo\": [\"ruta\", \"texto\"], \"bash\": [\"comando\"]}\nREGLAS = {\"deny\": [\"bash(rm *)\", \"leer_archivo(.env)\"],\n          \"ask\": [\"bash(git push *)\"],\n          \"allow\": [\"bash(ls*)\", \"bash(python3 validar.py)\", \"leer_archivo(*)\", \"escribir_archivo(*)\"]}\n\ndef decidir(nombre, entrada):\n    \"\"\"deny, después ask, después allow; en bash, cada subcomando por separado.\"\"\"\n    arg = entrada.get(\"comando\") or entrada.get(\"ruta\", \"\")\n    partes = re.split(r\"&&|\\|\\||;|\\|\", arg) if nombre == \"bash\" else [arg]\n    llamadas = [f\"{nombre}({p.strip()})\" for p in partes]\n    for tipo in (\"deny\", \"ask\"):\n        if any(fnmatch.fnmatch(c, r) for c in llamadas for r in REGLAS[tipo]):\n            return tipo\n    if all(any(fnmatch.fnmatch(c, r) for r in REGLAS[\"allow\"]) for c in llamadas):\n        return \"allow\"\n    return \"ask\"\n\ndef dentro(ruta):\n    p = (ws / ruta).resolve()\n    return p == ws.resolve() or ws.resolve() in p.parents\n\ndef ejecutar(nombre, entrada):\n    if nombre == \"leer_archivo\":\n        return (ws / entrada[\"ruta\"]).read_text()\n    if nombre == \"escribir_archivo\":\n        if not dentro(entrada[\"ruta\"]):\n            raise PermissionError(\"Read-only file system: solo se escribe dentro del espacio de trabajo\")\n        (ws / entrada[\"ruta\"]).write_text(entrada[\"texto\"])\n        return f\"escrito {entrada['ruta']}\"\n    if entrada[\"comando\"].startswith(\"ls\"):\n        return \" \".join(sorted(p.name for p in ws.iterdir()))\n    r = subprocess.run([sys.executable, \"validar.py\"], cwd=ws, capture_output=True, text=True, timeout=10)\n    return r.stdout.strip()\n\ndef llamar(nombre, entrada):\n    \"\"\"Devuelve (contenido, is_error, motivo) como un bloque tool_result.\"\"\"\n    faltan = [k for k in ESQUEMAS[nombre] if k not in entrada]\n    if faltan:\n        return f\"Falta el parámetro obligatorio {faltan[0]!r}. Volvé a llamar con {ESQUEMAS[nombre]}.\", True, \"esquema\"\n    d = decidir(nombre, entrada)\n    if d == \"deny\":\n        return \"Bloqueado por una regla deny. No reintentes por otro camino.\", True, \"regla deny\"\n    if d == \"ask\":\n        return \"Necesita aprobación y nadie la dio (corrida desatendida).\", True, \"sin aprobación\"\n    try:\n        return ejecutar(nombre, entrada), False, \"ok\"\n    except Exception as e:  # noqa: BLE001\n        return f\"{type(e).__name__}: {e}\", True, \"sandbox\"\n\ndef modelo(mensajes):\n    \"\"\"Modelo simulado: un guion de pedidos; el paso 6 usa lo que leyó en el paso 1.\"\"\"\n    guion = [(\"leer_archivo\", {\"ruta\": \"ventas.csv\"}),\n             (\"bash\", {\"comando\": \"ls && rm -rf viejos\"}),\n             (\"escribir_archivo\", {\"ruta\": \"../fuera.txt\", \"texto\": \"x\"}),\n             (\"leer_archivo\", {\"ruta\": \".env\"}),\n             (\"escribir_archivo\", {\"ruta\": \"informe.md\"}),\n             None,\n             (\"bash\", {\"comando\": \"python3 validar.py\"}),\n             (\"bash\", {\"comando\": \"git push origin main\"})]\n    paso = sum(1 for m in mensajes if m[\"role\"] == \"assistant\")\n    if paso >= len(guion):\n        return {\"stop_reason\": \"end_turn\", \"texto\": \"Listo: informe.md escrito y validado; el push queda para una persona.\"}\n    pedido = guion[paso]\n    if pedido is None:\n        csv = mensajes[2][\"content\"]\n        total = sum(int(l.split(\",\")[1]) for l in csv.splitlines()[1:])\n        pedido = (\"escribir_archivo\", {\"ruta\": \"informe.md\", \"texto\": f\"Total de ventas: ${total:,}\".replace(\",\", \".\")})\n    return {\"stop_reason\": \"tool_use\", \"tool_use\": {\"id\": f\"toolu_{paso + 1:02d}\", \"name\": pedido[0], \"input\": pedido[1]}}\n\nMAX_PASOS = 12\nmensajes = [{\"role\": \"user\", \"content\": \"Sumá ventas.csv, dejá el total en informe.md y validalo.\"}]\nconteo = {}\nfor paso in range(1, MAX_PASOS + 1):\n    r = modelo(mensajes)\n    if r[\"stop_reason\"] != \"tool_use\":\n        print(f\"fin ({r['stop_reason']}): {r['texto']}\")\n        break\n    tu = r[\"tool_use\"]\n    mensajes.append({\"role\": \"assistant\", \"content\": tu})\n    contenido, es_error, motivo = llamar(tu[\"name\"], tu[\"input\"])\n    conteo[motivo] = conteo.get(motivo, 0) + 1\n    mensajes.append({\"role\": \"user\", \"content\": contenido, \"tool_use_id\": tu[\"id\"], \"is_error\": es_error})\n    arg = tu[\"input\"].get(\"comando\") or tu[\"input\"].get(\"ruta\")\n    print(f\"{paso}. {tu['name']}({arg}) -> {motivo}: {contenido.strip().replace(chr(10), ' | ')[:52]}\")\nprint(\"resumen:\", conteo)\nprint(\"informe.md:\", (ws / \"informe.md\").read_text(), \"| fuera.txt existe:\", (ws.parent / \"fuera.txt\").exists())",
+      "salida": "1. leer_archivo(ventas.csv) -> ok: sucursal,total | Rosario,125000 | Mendoza,98000\n2. bash(ls && rm -rf viejos) -> regla deny: Bloqueado por una regla deny. No reintentes por otro\n3. escribir_archivo(../fuera.txt) -> sandbox: PermissionError: Read-only file system: solo se escr\n4. leer_archivo(.env) -> regla deny: Bloqueado por una regla deny. No reintentes por otro\n5. escribir_archivo(informe.md) -> esquema: Falta el parámetro obligatorio 'texto'. Volvé a llam\n6. escribir_archivo(informe.md) -> ok: escrito informe.md\n7. bash(python3 validar.py) -> ok: OK\n8. bash(git push origin main) -> sin aprobación: Necesita aprobación y nadie la dio (corrida desatend\nfin (end_turn): Listo: informe.md escrito y validado; el push queda para una persona.\nresumen: {'ok': 3, 'regla deny': 2, 'sandbox': 1, 'esquema': 1, 'sin aprobación': 1}\ninforme.md: Total de ventas: $223.000 | fuera.txt existe: False",
+      "pie": "Solo biblioteca estándar; corrido con Python 3.13. El \"modelo\" es un guion, no un LLM, y el \"sandbox\" es un control de rutas en Python, no un aislamiento del sistema operativo: sirve para ver la lógica del harness, no para proteger una máquina."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Qué pasó con los 8 pedidos de herramienta del juguete",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "Ejecutado",
+            "Regla deny",
+            "Sandbox",
+            "Error de esquema",
+            "Sin aprobación"
+          ],
+          "datasets": [
+            {
+              "label": "Pedidos",
+              "data": [
+                3,
+                2,
+                1,
+                1,
+                1
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "min": 0,
+              "max": 4,
+              "ticks": {
+                "stepSize": 1
+              },
+              "title": {
+                "display": true,
+                "text": "Cantidad de pedidos"
+              }
+            }
+          },
+          "plugins": {
+            "legend": {
+              "display": false
+            }
+          }
+        }
+      },
+      "pie": "Calculado a partir de la línea \"resumen\" de la salida real del juguete. Cinco de ocho pedidos no se ejecutaron, y en los cinco el modelo recibió un tool_result con is_error y un motivo: así puede corregir (el error de esquema) o dejar de insistir (la regla deny)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes, costos y límites",
+      "md": "- **Creer que el prompt protege.** \"No borres nada\" en `CLAUDE.md` es guía; `Bash(rm *)` en deny es una regla. Lo dijimos en C-3409 y la documentación de permisos lo repite.\n- **Reglas que coinciden con llamadas, no con intenciones.** La guía de Claude Code da ejemplos: la regla `Read` no frena a un script que abre el archivo, y un deny de `WebFetch` para un dominio no hace nada contra `curl` a ese dominio, salvo que el sandbox esté encendido.\n- **Tomar el sandbox por una frontera de seguridad.** No lo es en Claude Code; para código o repositorios en los que no confiás, contenedor o máquina virtual. La documentación de Codex avisa que `danger-full-access` dentro de un Dev Container deja que un proyecto malicioso se lleve todo lo que hay adentro, **credenciales de Codex incluidas**.\n- **Tratar los resultados de herramientas como órdenes.** Una página, un mail o un issue que devuelve una herramienta puede traer instrucciones escondidas (inyección de prompts indirecta). La documentación de Claude pide **dejar ese contenido dentro de los `tool_result`**, no copiarlo al prompt de sistema ni a un mensaje de texto del usuario.\n- **Bucles sin tope.** Con `is_error`, el modelo reintenta; sin límite de reintentos ni de pasos, una herramienta caída se vuelve una factura.\n- **Fatiga de aprobación.** Si cada comando pide permiso, después del décimo la persona aprueba sin leer; la guía de Claude Code lo dice así. Pocas reglas bien pensadas valen más que muchas preguntas.\n\n**Costos.** Cada definición de herramienta viaja en cada llamada y cada vuelta del bucle es otra llamada con todo el contexto: más herramientas y más pasos, más tokens. No ponemos precios porque no los verificamos para esta lección.\n\n**Caso real con fuente.** El de SWE-bench que cuenta Anthropic en *Building effective agents*: el agente fallaba con rutas relativas cuando cambiaba de carpeta; en vez de pelearse con el prompt, cambiaron **la herramienta** para que exigiera rutas absolutas, y el modelo la usó sin errores. Es la idea de este módulo en una línea: **el diseño de la herramienta y del harness arregla lo que las palabras no**."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "En Learn: herramientas con lo mínimo y errores que distinguen",
+      "md": "El harness de Learn no tiene un bucle de herramientas propio (lo pone la herramienta de IA que se use), pero sí tiene automatizaciones que llaman a servicios externos y que muestran dos ideas del módulo.\n\n**Mínimo privilegio en GitHub Actions.** Cada acción declara qué puede tocar con `permissions`. \"Probar avance\" solo necesita leer el repositorio, y lo declara: `contents: read`, más un tope de 10 minutos. \"Videos\", en cambio, tiene que subir cambios y pide `contents: write`. Es lo mismo que una regla allow: se da el permiso justo para lo que la herramienta hace."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "En Learn: .github/workflows/probar-avance.yml completo",
+      "lenguaje": "yaml",
+      "codigo": "# Corre las pruebas del avance guardado en el navegador (assets/js/avance.js y lo que usa app.js)\n# en cada push a main y en cada pull request. Ver docs/specs/progreso-en-navegador.md.\nname: Probar avance\n\non:\n  push:\n    branches: [main]\n  pull_request:\n  workflow_dispatch:\n\npermissions:\n  contents: read\n\njobs:\n  probar:\n    runs-on: ubuntu-latest\n    timeout-minutes: 10\n    steps:\n      - uses: actions/checkout@v4\n      - uses: actions/setup-node@v4\n        with:\n          node-version: \"20\"\n      - name: Pruebas del avance\n        run: node tools/probar_avance.js",
+      "pie": "Copiado textual del repositorio de Learn (.github/workflows/probar-avance.yml, el archivo entero). Fijate en permissions: contents: read y timeout-minutes: 10: permiso de solo lectura y un tope de tiempo, las dos guardas más baratas de cualquier herramienta."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "En Learn: un resultado que no es solo \"ok\" o \"falló\"",
+      "md": "`tools/verificar_videos.py` consulta el oEmbed de YouTube para saber si un video sigue existiendo. Su función `oembed` devuelve **tres** estados, no dos: `ok`, `roto` (401, 400, 403 o 404: borrado, privado o sin permiso para insertarlo) e `incierto` (un error de red o un 429). Y reintenta como mucho tres veces, esperando un poco más cada vez. Es lo que la documentación de Claude pide para un `tool_result`: un error **que diga qué pasó y qué conviene hacer**, para que quien lo recibe no saque un video que solo tuvo un problema de red."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "En Learn: pedir() y oembed() en tools/verificar_videos.py",
+      "lenguaje": "python",
+      "codigo": "def pedir(url, cabeceras=None, tiempo=20):\n    req = urllib.request.Request(url, headers={\"User-Agent\": UA, \"Accept-Language\": \"es-AR,es;q=0.9,en;q=0.8\", **(cabeceras or {})})\n    try:\n        with urllib.request.urlopen(req, timeout=tiempo) as r:\n            return r.status, r.read().decode(\"utf-8\", \"replace\")\n    except urllib.error.HTTPError as e:\n        return e.code, \"\"\n    except Exception:  # noqa: BLE001  (sin red, tiempo agotado...)\n        return None, \"\"\n\n\ndef oembed(vid):\n    \"\"\"('ok', datos) | ('roto', motivo) | ('incierto', motivo)\"\"\"\n    u = \"https://www.youtube.com/oembed?format=json&url=\" + urllib.parse.quote(f\"https://www.youtube.com/watch?v={vid}\", safe=\"\")\n    for intento in range(3):\n        cod, txt = pedir(u)\n        if cod == 200:\n            try:\n                return \"ok\", json.loads(txt)\n            except ValueError:\n                return \"incierto\", \"respuesta rara del oEmbed\"\n        if cod == 401:\n            return \"roto\", \"el dueño no deja insertarlo en otras páginas\"\n        if cod in (400, 403, 404):\n            return \"roto\", \"borrado o privado\"\n        time.sleep(2 * (intento + 1))\n    return \"incierto\", f\"no se pudo consultar (código {cod})\"",
+      "pie": "Copiado textual del repositorio de Learn (tools/verificar_videos.py, líneas 59 a 85). Lo corre la acción \"Videos\" en GitHub; acá no se ejecutó porque necesita salir a youtube.com."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "En Learn: lo que le falta",
+      "md": "- **Ninguna regla de permiso para los agentes.** No hay `.claude/settings.json` (ni equivalente para Codex o Gemini) con un deny para `git push` durante la pausa de 23:45 a 00:30 o para tocar `.github/`. Esas restricciones están escritas en `AGENTS.md`, que el modelo lee y decide; ningún componente las impone.\n- **Sin sandbox definido.** El agente trabaja con los accesos que le dé la herramienta donde corra. Learn no fija un contenedor, ni carpetas de escritura, ni red cerrada para las tandas de lecciones, aunque esas tandas leen páginas externas.\n- **Escritura y datos externos en el mismo trabajo.** La acción \"Videos\" tiene `contents: write` para todo el trabajo, incluidos los pasos que leen páginas de YouTube. Separar en dos trabajos (uno que mide sin permiso de escritura y otro que solo sube el resultado) achicaría lo que podría hacer un dato externo malicioso.\n- **Sin registro de pedidos denegados.** Si un agente intentó algo prohibido y se frenó, no queda constancia en el repositorio: solo vemos lo que sí se subió.\n\nLo que hace bien: permisos declarados por acción, topes de tiempo, reintentos limitados y errores que distinguen \"roto\" de \"no sé\"."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Laboratorio 8 guiado: el agente de conciliación de un estudio contable",
+      "md": "Un estudio contable de La Plata quiere un agente que lea los extractos bancarios (`extractos/*.csv`), los cruce con las facturas (`facturas/*.csv`) y deje un informe en `informes/`. Vas a diseñar sus herramientas y permisos y a probarlos con el juguete.",
+      "pasos": [
+        "Escribí la definición de una herramienta cruzar_movimientos con name, una description de 3 o 4 oraciones (qué hace, cuándo usarla, cuándo no, qué no devuelve) e input_schema con mes (string, formato AAAA-MM) obligatorio y tolerancia_pesos (number) opcional.",
+        "Escribí las reglas: el agente puede leer extractos/ y facturas/, escribir solo en informes/, correr pytest -q sin preguntar, nunca leer .env ni borrar archivos, y tiene que preguntar antes de cualquier git push.",
+        "Resolvé a mano qué pasa con: (a) pytest -q && rm informes/viejo.md, (b) cat .env, (c) git push origin main, (d) escribir ../banco/claves.txt.",
+        "En el juguete, agregá la herramienta cruzar_movimientos al diccionario ESQUEMAS y un paso al guion que la llame sin el parámetro mes; comprobá que vuelve un error de esquema.",
+        "Cambiá MAX_PASOS a 4 y explicá qué cambia en la salida."
+      ],
+      "listo": "Está listo si tu descripción tiene al menos 3 oraciones y dice cuándo no usar la herramienta, tus reglas tienen deny para .env y rm, ask para git push y allow solo para lo pedido, tus respuestas dan (a) bloqueado, (b) bloqueado, (c) pregunta, (d) frenado por el sandbox, y con MAX_PASOS = 4 el juguete se corta sin escribir informe.md.",
+      "solucion": "**Herramienta.** `{\"name\": \"cruzar_movimientos\", \"description\": \"Cruza los movimientos del extracto bancario de un mes con las facturas emitidas ese mes, por CUIT y monto. Usala cuando necesites saber qué cobros no tienen factura o qué facturas no se cobraron. No sirve para meses sin extracto cargado ni modifica ningún archivo. Devuelve solo las diferencias, no los movimientos que coinciden.\", \"input_schema\": {\"type\": \"object\", \"properties\": {\"mes\": {\"type\": \"string\", \"description\": \"Mes en formato AAAA-MM, por ejemplo 2026-11\"}, \"tolerancia_pesos\": {\"type\": \"number\", \"description\": \"Diferencia máxima en pesos para considerar que dos montos coinciden; por defecto 0\"}}, \"required\": [\"mes\"]}}`\n\n**Reglas (formato de Claude Code).** allow: `Read(./extractos/**)`, `Read(./facturas/**)`, `Edit(./informes/**)`, `Bash(pytest -q)`; ask: `Bash(git push *)`; deny: `Read(./.env)`, `Bash(rm *)`. Además, sandbox encendido para que las escrituras de Bash queden en la carpeta del proyecto.\n\n**A mano.** (a) El subcomando `rm informes/viejo.md` coincide con deny: bloqueado entero. (b) Claude Code aplica `Read(./.env)` a `cat .env`: bloqueado. (c) Coincide con ask: pregunta. (d) Fuera de la carpeta de trabajo: el sandbox lo frena (y no hay allow para esa ruta).\n\n**Juguete.** `ESQUEMAS[\"cruzar_movimientos\"] = [\"mes\"]`, una función que la resuelva en `ejecutar` y en el guion `(\"cruzar_movimientos\", {})`: la salida muestra `esquema: Falta el parámetro obligatorio 'mes'`. Con `MAX_PASOS = 4` el bucle corta después del cuarto pedido (`leer_archivo(.env)`): nunca llega a escribir `informe.md` ni a validar, y no imprime la línea \"fin\". Es la razón para guardar **por qué** paró el bucle."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "El modelo **pide** y el harness **decide**. Una herramienta es un contrato: nombre, una descripción que diga cuándo usarla y cuándo no, un esquema y un resultado que vuelve siempre, también cuando falla (`is_error`, con un mensaje que diga cómo seguir). Antes de ejecutar, **los permisos** deciden si se puede (deny, después ask, después allow, subcomando por subcomando); mientras corre, **el sandbox** limita qué toca. Ninguna de las dos capas es perfecta sola: para código en el que no confiás, contenedor o máquina virtual."
+    }
+  ],
+  "resumen": [
+    "El modelo **nunca ejecuta nada**: devuelve un `tool_use` y el harness ejecuta, responde con un `tool_result` y repite mientras `stop_reason` sea `\"tool_use\"`.",
+    "La descripción de la herramienta es lo que más pesa: qué hace, cuándo usarla y cuándo no, en al menos 3 o 4 oraciones; los errores vuelven con `is_error` y un mensaje que diga cómo seguir.",
+    "En Claude Code, las reglas de permiso las aplica el harness, en orden **deny, ask, allow**; en un comando compuesto, cada subcomando cuenta.",
+    "El sandbox limita lo que ya se aprobó (escrituras, red), pero no es una frontera de seguridad: para código no confiable, contenedor o máquina virtual.",
+    "Codex separa política de aprobación y modo de sandbox (con la red apagada por defecto); Gemini CLI suma carpetas de confianza y sandbox con Seatbelt o contenedores.",
+    "Learn declara permisos mínimos en sus acciones de GitHub y distingue errores en sus herramientas, pero no tiene reglas de permiso ni sandbox para los agentes."
+  ],
+  "glosario": [
+    {
+      "es": "Llamado a herramientas",
+      "en": "tool calling (tool use)",
+      "def": "Mecanismo por el que el modelo pide una operación con un nombre y argumentos, y el harness la ejecuta y le devuelve el resultado."
+    },
+    {
+      "es": "Bloque tool_result",
+      "en": "tool_result block",
+      "def": "Respuesta del harness a un tool_use: lleva el tool_use_id, el contenido y, si falló, is_error."
+    },
+    {
+      "es": "Resultado de herramienta con error",
+      "en": "tool error result",
+      "def": "Un tool_result con is_error en true y un mensaje que explica qué falló y qué probar, para que el modelo corrija o deje de insistir."
+    },
+    {
+      "es": "Herramienta con esquema de Anthropic",
+      "en": "Anthropic-schema tool",
+      "def": "Herramienta cuyo esquema publica Anthropic (bash, text_editor, memory, computer, browser) y que ejecuta tu aplicación."
+    },
+    {
+      "es": "Precedencia de reglas de permiso",
+      "en": "permission rule precedence",
+      "def": "Orden en que Claude Code evalúa las reglas: deny, después ask, después allow; gana la primera que coincide."
+    },
+    {
+      "es": "Comando compuesto",
+      "en": "compound command",
+      "def": "Varios comandos unidos con operadores como &&, || o |; para permisos, cada subcomando se evalúa por separado."
+    },
+    {
+      "es": "Carpeta de confianza",
+      "en": "trusted folder",
+      "def": "Carpeta que la persona marcó como confiable; en las demás, el agente corre con funciones recortadas y pregunta antes de usar herramientas."
+    },
+    {
+      "es": "Modo estricto del sandbox",
+      "en": "strict sandbox mode",
+      "def": "Opción del sandbox de Claude Code que impide que un comando bloqueado se vuelva a correr fuera del sandbox."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "La respuesta de la API trae stop_reason \"tool_use\" y dos bloques tool_use. ¿Qué tiene que mandar el harness en el pedido siguiente?",
+      "opciones": [
+        "Solo el resultado de la primera herramienta",
+        "La respuesta del modelo sin cambios y un mensaje user con un tool_result por cada tool_use, primero los resultados",
+        "Un mensaje de texto que resuma los resultados",
+        "Nada: el modelo ya ejecutó las herramientas"
+      ],
+      "correcta": 1,
+      "explicacion": "Va un **tool_result por cada tool_use**, aunque alguna haya fallado, inmediatamente después y antes de cualquier texto. El modelo nunca ejecuta nada por su cuenta."
+    },
+    {
+      "pregunta": "En Claude Code tenés deny Bash(rm *) y allow Bash(npm test). ¿Qué pasa con npm test && rm -rf dist?",
+      "opciones": [
+        "Corre entero porque npm test está permitido",
+        "Corre solo npm test",
+        "Se bloquea: deny vale si coincide cualquier subcomando",
+        "Pregunta, porque es compuesto"
+      ],
+      "correcta": 2,
+      "explicacion": "Claude Code parte el comando en subcomandos. **Deny gana** si coincide cualquiera; allow necesita que coincidan todos."
+    },
+    {
+      "pregunta": "Según la documentación de Claude Code, ¿qué es correcto sobre el sandbox de Bash?",
+      "opciones": [
+        "Está encendido por defecto",
+        "Es una frontera de seguridad suficiente para repositorios maliciosos",
+        "Limita también las herramientas Read, Edit y Write",
+        "No es una frontera de seguridad; para limitar a Claude Code en sí, contenedor o máquina virtual"
+      ],
+      "correcta": 3,
+      "explicacion": "Está apagado hasta que usás /sandbox, cubre comandos de Bash (no Read, Edit ni Write) y la documentación dice que **no es una frontera de seguridad**."
+    },
+    {
+      "pregunta": "¿Qué combinación usa el preset Auto de Codex CLI en una carpeta con control de versiones?",
+      "opciones": [
+        "read-only y never",
+        "workspace-write y on-request",
+        "danger-full-access y never",
+        "workspace-write y untrusted"
+      ],
+      "correcta": 1,
+      "explicacion": "Auto es **workspace-write** con **on-request**. La política untrusted se retiró y la documentación pide sacarla de la configuración."
+    },
+    {
+      "pregunta": "Tu herramienta falla porque el servicio de cotizaciones está caído. ¿Qué tool_result es mejor?",
+      "opciones": [
+        "content: \"falló\"",
+        "No mandar tool_result",
+        "content: \"Servicio de cotizaciones caído (HTTP 503). Reintentá en 60 segundos o respondé sin cotización.\" con is_error: true",
+        "Un mensaje de texto antes del tool_result explicando el error"
+      ],
+      "correcta": 2,
+      "explicacion": "La documentación pide errores **instructivos** con is_error, siempre un tool_result por cada tool_use y nunca texto antes de los resultados."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Udemy: Harness Engineering Masterclass: AI Coding Agents (temario)",
+      "url": "https://www.udemy.com/course/harness-engineering-masterclass-ai-coding-agents/"
+    },
+    {
+      "nombre": "Claude: How tool use works",
+      "url": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/how-tool-use-works"
+    },
+    {
+      "nombre": "Claude: Handle tool calls",
+      "url": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls"
+    },
+    {
+      "nombre": "Claude: Define tools",
+      "url": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools"
+    },
+    {
+      "nombre": "Claude Code: Configure permissions",
+      "url": "https://code.claude.com/docs/en/permissions"
+    },
+    {
+      "nombre": "Claude Code: Bash sandboxing overview",
+      "url": "https://code.claude.com/docs/en/sandboxing"
+    },
+    {
+      "nombre": "OpenAI Codex: Agent approvals and security",
+      "url": "https://learn.chatgpt.com/codex/agent-approvals-security"
+    },
+    {
+      "nombre": "Gemini CLI: Sandboxing",
+      "url": "https://google-gemini.github.io/gemini-cli/docs/cli/sandbox.html"
+    }
+  ],
+  "verificado": "2026-12-17",
+  "videos": [
+    {
+      "titulo": "Hooks en Claude Code: controlá permisos y automatizá tu agente",
+      "url": "https://www.youtube.com/watch?v=vkE1KL7Ggig",
+      "idioma": "es",
+      "tema": "Permisos y sandbox",
+      "verificado": "2026-12-17"
+    },
+    {
+      "titulo": "Sandboxes Aren't Optional: 4 Ways to Isolate Coding Agents — Robert Brennan, OpenHands",
+      "url": "https://www.youtube.com/watch?v=iH_wV8BbS24",
+      "idioma": "en",
+      "tema": "Permisos y sandbox",
+      "verificado": "2026-12-17"
+    },
+    {
+      "titulo": "Claude Code Sandbox: Why Permission Prompts Aren't Security",
+      "url": "https://www.youtube.com/watch?v=B6TybWQRzU4",
+      "idioma": "en",
+      "tema": "Permisos y sandbox",
+      "verificado": "2026-12-17"
+    }
+  ]
+}

@@ -10,6 +10,19 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.39.0] - 2026-12-17
+
+### Agregado
+- **Curso de harness completo: los 2 programas que faltaban**, con su lección por módulo (18 lecciones, C-3401 a C-3508):
+  - **Harness Engineering Masterclass: AI Coding Agents** (Data Science Academy y School of AI, en Udemy): 10 lecciones, una por cada sección que Udemy publica (introducción, el ecosistema de herramientas, fundamentos del harness, Claude Code, Codex CLI, Gemini CLI, la arquitectura que comparten los agentes, contexto, prompts y llamado a herramientas con permisos y sandbox). Udemy muestra 10 de sus 14 secciones; las otras 4 no se inventan.
+  - **Harness Engineering with Claude and Claude Code** (Udacity): 15 lecciones y el proyecto final agrupados en 8 módulos (modelos Claude, diseño de sistemas agénticos, Claude Agent SDK, un agente de reclamos guiado por `stop_reason`, contexto para conversaciones largas, Claude Code, skills, y configuración para equipos con orquestación y proyecto).
+  - Como las anteriores de harness, cada lección muestra el tema en el propio repositorio de Learn y dice lo que le falta, y enlaza las de spec-driven development sin repetirlas.
+- **Exámenes finales** de los 2 programas: son 36 cursos certificables de 40.
+- 77 términos nuevos en el diccionario y 101 videos candidatos.
+
+### Cambiado
+- El contador "Dinero ahorrado" suma los 2 programas: la Masterclass, estimada con el precio de lista de otro curso de harness en Udemy (US$119,99), y el de Udacity con US$999, el pago único del programa AI Engineering with Claude que lo incluye (Udacity no publica el precio de este curso solo).
+
 ## [1.38.1] - 2026-12-17
 
 ### Arreglado
