@@ -21,7 +21,7 @@ El formato de cada candidato y de cada video, y la fórmula del puntaje, están 
 
 ## Estado de los datos (17/12/2026)
 
-Las 405 lecciones que tenían candidatos al cierre de la 1.31.2 tienen sus videos elegidos con la API. Las 16 de la tanda 1.32.0 (C-1803 a C-2103) todavía no: la corrida de la acción falló porque C-2004 tenía un candidato en portugués. Se sacó en la 1.33.3 (junto con otro de C-0812) y la acción vuelve a correr al subirla.
+Las 421 lecciones tienen sus videos elegidos con la API (`elegidos_con: api`), al 17/12/2026.
 
 ## Registro de estado
 

@@ -8,14 +8,14 @@ Este archivo es para retomar el proyecto sin contexto previo, sea una persona o 
 
 Esta sección se actualiza al terminar cada paso, aunque sea chico, y se sube a `main` en el momento.
 
-**Último commit de trabajo:** el de la versión 1.33.5 (precios estimados en el contador). Antes: `f419145` (1.33.4) y `744bc0c` (1.33.3, harness). Confirmalo con `git log --oneline -3`.
+**Último commit de trabajo:** `823a427` (1.33.5, precios estimados en el contador). Después solo este ajuste de STATUS.md. Antes: `b98aa52` (videos, automático) y `f419145` (1.33.4). Confirmalo con `git log --oneline -3`.
 
 **Si es tu primera vez acá:** leé [AGENTS.md](AGENTS.md) antes de tocar nada.
 
 **Qué se estaba haciendo y en qué paso exacto:**
 - La Certificación está **frenada a propósito** esperando que el responsable de Learn apruebe el alcance (pregunta 1 de "Preguntas abiertas"). No escribas preguntas de examen ni el PDF hasta tener ese sí.
 - Los módulos de programas van por **C-2103** (Microsoft AI-103, módulo 3). El próximo es **C-2104**. Quedan 39, listados en `tools/pendientes_programas.txt` (el primero de la lista es el próximo).
-- Al subir la 1.33.3 corrió la acción "Videos" para elegir los videos de C-1803 a C-2103 (la corrida anterior falló por un candidato en portugués, ya sacado). Si falla de nuevo, el log de la pestaña Actions dice en qué lección.
+- La acción "Videos" ya eligió por vistas y "me gusta" los videos de las 421 lecciones (commit `b98aa52`).
 - No hay ningún archivo a medio editar: todo lo hecho está subido.
 
 **Siguiente paso concreto:**
