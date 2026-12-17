@@ -2,13 +2,13 @@
 
 Este archivo es para retomar el proyecto sin contexto previo, sea una persona o una IA. Dice qué es Learn, cómo está hoy, qué se decidió y por qué, qué falta decidir y qué sigue. Se actualiza con cada subida a `main`, igual que [CHANGELOG.md](CHANGELOG.md).
 
-**Última actualización:** 17/12/2026 18:05 (Argentina) · versión 1.40.0
+**Última actualización:** 17/12/2026 18:57 (Argentina) · versión 1.40.1
 
 ## Cómo retomar (leé esto primero)
 
 Esta sección se actualiza al terminar cada paso, aunque sea chico, y se sube a `main` en el momento.
 
-**Último commit de trabajo:** el de la 1.40.0 (los 23 módulos que faltaban, C-2309 a C-2611, y 4 exámenes finales). Antes: `e2dbef3` (1.39.0). Confirmalo con `git log --oneline -3`.
+**Último commit de trabajo:** el de la 1.40.1 (suscriptores del canal como desempate al elegir videos, decisión [0017](docs/decisiones/0017-suscriptores-solo-desempatan.md)). Antes: el de la 1.40.0 (los 23 módulos que faltaban). Confirmalo con `git log --oneline -3`.
 
 **Si es tu primera vez acá:** leé [AGENTS.md](AGENTS.md) antes de tocar nada.
 
@@ -18,7 +18,7 @@ Esta sección se actualiza al terminar cada paso, aunque sea chico, y se sube a 
 - **Avance guardado en el navegador (1.38.0).** "Continuar donde quedaste", posición de lectura y avance y ahorro por curso, en `learn.avance` (localStorage). Spec: [docs/specs/progreso-en-navegador.md](docs/specs/progreso-en-navegador.md), decisión [0015](docs/decisiones/0015-progreso-en-el-navegador.md). Pruebas: `node tools/probar_avance.js` (también corre en la acción "Probar avance"). Probada en el sitio publicado el 17/12/2026; falta un celular real y Safari.
 - **Certificación: publicada como prototipo (1.34.0).** Sección Certificación con los 40 cursos, exámenes de módulo, examen final (bancos en `data/examenes/`, los 40 cursos), PDF con jsPDF y página Verificar con `data/certificaciones.json` vacía. Spec: [docs/specs/certificacion.md](docs/specs/certificacion.md). Cuando un programa termine sus módulos, `validar.py` avisa que le falta el banco del examen final: escribirlo como dice la spec.
 - **Módulos de programas: hechos (1.40.0).** Los 292 módulos de los 35 programas tienen su lección; `tools/pendientes_programas.txt` quedó sin ids. Los últimos 23 (C-2309 a C-2611: IBM, DeepLearning.AI, Hugging Face y Anthropic Academy) entraron con el examen final de esos 4 programas. Spec: [docs/specs/modulos-programas.md](docs/specs/modulos-programas.md).
-- La acción "Videos" elige sola los videos de las lecciones nuevas al subir `data/videos_candidatos.json`; las anteriores ya los tienen.
+- La acción "Videos" elige sola los videos de las lecciones nuevas al subir `data/videos_candidatos.json`; las anteriores ya los tienen. Desde la 1.40.1 los suscriptores del canal solo desempatan (puntaje dentro del 3 %); las lecciones ya elegidas no se re-eligen.
 - No hay ningún archivo a medio editar: todo lo hecho está subido.
 
 **Siguiente paso concreto:**
@@ -30,7 +30,7 @@ Esta sección se actualiza al terminar cada paso, aunque sea chico, y se sube a 
 git pull origin main
 python3 tools/validar.py                 # tiene que terminar en "OK: datos válidos"
 python3 tools/paginas.py                 # después de tocar index.html o el ?v=
-python3 tools/verificar_videos.py --elegir          # elige los 3 mejores videos por vistas y "me gusta"
+python3 tools/verificar_videos.py --elegir          # elige los 3 mejores videos por vistas y "me gusta" (suscriptores solo desempatan)
 python3 tools/verificar_videos.py --solo C-2104,C-2105   # solo esas lecciones (ids separados por coma)
 python3 tools/verificar_videos.py --sin-red         # solo revisa formato, sin conectarse
 python3 tools/verificar_videos.py --diagnostico ID_DE_YOUTUBE   # muestra qué ve de un video
@@ -41,7 +41,7 @@ python3 tools/actualizar_precios.py      # dólar oficial y precios de los progr
 
 **Qué dependía de la sesión de Claude que trabajó hasta acá y deja de andar si cambiás de IA:**
 - **Actualización diaria de las 00:00.** Hoy la rutina programada no puede subir a `main`: solo deja un aviso en el chat a las 00:00, y la sesión de Claude que lleva el proyecto hace la actualización completa. Si cambiás de IA, nadie la hace: hay que hacerla a mano (o con la otra IA) siguiendo [UPDATE.md](UPDATE.md) paso a paso.
-- **Búsqueda de videos para lecciones nuevas.** La acción de GitHub elige y revisa, pero los candidatos los busca quien escribe la lección (UPDATE.md, sección Videos de YouTube). Nunca inventes un id de YouTube, vistas ni "me gusta".
+- **Búsqueda de videos para lecciones nuevas.** La acción de GitHub elige y revisa, pero los candidatos los busca quien escribe la lección (UPDATE.md, sección Videos de YouTube). Nunca inventes un id de YouTube, vistas, "me gusta" ni suscriptores.
 - **La pausa de subidas**: no subas a `main` entre las 23:45 y las 00:30 (Argentina), para no chocar con la actualización diaria.
 - Lo que corre en GitHub (acción "Videos", revisión de precios, GitHub Pages) sigue funcionando igual con cualquier IA.
 

@@ -10,6 +10,11 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.40.1] - 2026-12-17
+
+### Cambiado
+- **Videos de YouTube: los suscriptores del canal desempatan.** La elección sigue siendo por vistas y "me gusta"; ahora también se miden los suscriptores del canal de cada video, y entre dos videos casi empatados (puntaje dentro del 3 %) pasa adelante el de un canal con más suscriptores. Si un canal oculta la cifra, no hay desempate. Así no quedan afuera los canales chicos pero buenos. Vale para las lecciones que se elijan desde ahora; los videos ya elegidos se quedan como están.
+
 ## [1.40.0] - 2026-12-17
 
 ### Agregado

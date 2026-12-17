@@ -52,7 +52,7 @@ def validar_videos(donde, videos):
             errores.append(f"{donde}: video con 'idioma' distinto de es o en")
         if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(v.get("verificado", ""))):
             errores.append(f"{donde}: video sin fecha 'verificado' (AAAA-MM-DD en que se comprobó que existe)")
-        for k in ("vistas", "me_gusta"):
+        for k in ("vistas", "me_gusta", "suscriptores"):
             if k in v and not (isinstance(v[k], int) and v[k] >= 0):
                 errores.append(f"{donde}: video con '{k}' que no es un número entero (lo mide tools/verificar_videos.py; nunca a mano)")
         if ("vistas" in v) != ("medido" in v):

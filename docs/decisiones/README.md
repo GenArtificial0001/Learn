@@ -20,3 +20,4 @@ Un archivo por decisión, numerado en orden. Cada uno dice el contexto, la decis
 | [0014](0014-sdd-como-programas-de-referencia.md) | Spec-driven development como programas de referencia, con Learn como ejemplo | 17/12/2026 | Vigente |
 | [0015](0015-progreso-en-el-navegador.md) | Progreso por curso y "Continuar donde quedaste" guardados en el navegador | 17/12/2026 | Vigente |
 | [0016](0016-harness-como-curso-aparte.md) | Harness de agentes como curso aparte, con programas de referencia y Learn como ejemplo | 17/12/2026 | Vigente |
+| [0017](0017-suscriptores-solo-desempatan.md) | Los suscriptores del canal solo desempatan entre videos parecidos | 17/12/2026 | Vigente |

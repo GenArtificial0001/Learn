@@ -15,7 +15,7 @@ Web didáctica y **auto actualizable** para aprender Inteligencia Artificial en 
 - **Fuentes**: canales de YouTube, podcasts, newsletters, repositorios y comunidades para estar al día con IA, con filtros por formato, idioma y nivel.
 - **Versión y cambios**: el pie muestra la versión y la página Cambios lee `CHANGELOG.md`.
 - **Progreso**: cómo crece la web y cuánto estudiaste vos, curso por curso, con el ahorro de cada uno y "Continuar donde quedaste" (todo guardado en tu navegador).
-- **Videos de YouTube** en cada lección, embebidos: se ve la miniatura y el reproductor carga solo al tocarla. Se eligen entre varios candidatos por vistas y "me gusta", y una acción de GitHub los revisa cada domingo.
+- **Videos de YouTube** en cada lección, embebidos: se ve la miniatura y el reproductor carga solo al tocarla. Se eligen entre varios candidatos por vistas y "me gusta" (los suscriptores del canal solo desempatan), y una acción de GitHub los revisa cada domingo.
 - Se actualiza **todos los días a las 00:00** (hora de Argentina). Todas las automatizaciones están en [AUTOMATIZACION.md](AUTOMATIZACION.md).
 
 ## Cómo está armada

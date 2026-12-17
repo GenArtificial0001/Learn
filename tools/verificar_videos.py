@@ -5,7 +5,7 @@ Qué hace:
     200 = existe y se puede insertar en la página; 401 = el dueño no deja insertarlo; 400/403/404 = borrado o privado.
   Los que no se pueden ver o insertar cuentan como ROTOS. Un error de red (429, 5xx, sin conexión) NO cuenta
   como roto: se deja el video y se vuelve a mirar la semana siguiente.
-- Mide vistas y "me gusta":
+- Mide vistas y "me gusta", y con la API también los suscriptores del canal (solo para desempatar):
     con la variable YOUTUBE_API_KEY (secreto del repo) usa la API de datos de YouTube (lo más confiable);
     sin clave, lee la página del video (puede fallar; entonces quedan sin cifra, nunca se inventan).
 - Si un video está roto, lo saca y pone en su lugar el mejor candidato sin usar de data/videos_candidatos.json.
@@ -19,6 +19,8 @@ Modos:
                                                no se eligieron por cifras: entre todos sus candidatos que se
                                                pueden insertar, gana el de más vistas y mejor proporción de
                                                "me gusta" (ver puntaje()), primero los que están en español.
+                                               Los suscriptores del canal solo desempatan entre videos con
+                                               puntaje casi igual (ver ordenar() y DESEMPATE).
 Opciones: --solo L-001,L-002 (solo esas lecciones), --sin-red (no consulta nada; para probar el formato).
 """
 import datetime
@@ -40,6 +42,9 @@ CANDIDATOS = DATA / "videos_candidatos.json"
 ROTOS = DATA / "videos_rotos.json"
 MAX_VIDEOS = 3
 MIN_VISTAS_ES = 1000  # un video en español con menos vistas que esto no pasa adelante de uno en inglés
+# Regla de Jorge (17/12/2026): los suscriptores del canal solo desempatan. Un video pasa adelante de otro
+# por tener un canal con más suscriptores solo si su puntaje es al menos el 97 % del puntaje del otro.
+DESEMPATE = 0.97
 URL_OK = re.compile(r"https://www\.youtube\.com/watch\?v=([A-Za-z0-9_-]{11})")
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 HOY = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=-3))).date().isoformat()
@@ -86,10 +91,12 @@ def oembed(vid):
 
 
 def cifras_api(ids, clave):
-    """{id: (vistas, me_gusta, insertable)} con la API de datos de YouTube."""
+    """{id: (vistas, me_gusta, insertable, suscriptores_del_canal)} con la API de datos de YouTube.
+    suscriptores_del_canal es None si el canal los oculta o no se pudieron leer (nunca se inventa)."""
     res = {}
+    canales = {}
     for k in range(0, len(ids), 50):
-        q = urllib.parse.urlencode({"part": "statistics,status", "id": ",".join(ids[k:k + 50]), "key": clave})
+        q = urllib.parse.urlencode({"part": "statistics,status,snippet", "id": ",".join(ids[k:k + 50]), "key": clave})
         cod, txt = pedir("https://www.googleapis.com/youtube/v3/videos?" + q)
         if cod != 200:
             print(f"aviso: la API de YouTube respondió {cod}; sigo sin cifras para este grupo")
@@ -99,6 +106,25 @@ def cifras_api(ids, clave):
             vistas = int(st["viewCount"]) if "viewCount" in st else None
             gusta = int(st["likeCount"]) if "likeCount" in st else None
             res[it["id"]] = (vistas, gusta, ss.get("embeddable", True) and ss.get("privacyStatus") == "public")
+            canales[it["id"]] = it.get("snippet", {}).get("channelId")
+    subs = suscriptores_api(sorted({c for c in canales.values() if c}), clave)
+    return {vid: t + (subs.get(canales.get(vid)),) for vid, t in res.items()}
+
+
+def suscriptores_api(ids_canal, clave):
+    """{id_de_canal: suscriptores} con channels.list. Si el canal oculta la cifra, no entra (queda None)."""
+    res = {}
+    for k in range(0, len(ids_canal), 50):
+        q = urllib.parse.urlencode({"part": "statistics", "id": ",".join(ids_canal[k:k + 50]), "key": clave})
+        cod, txt = pedir("https://www.googleapis.com/youtube/v3/channels?" + q)
+        if cod != 200:
+            print(f"aviso: la API de YouTube respondió {cod} al pedir canales; sigo sin suscriptores para este grupo")
+            continue
+        for it in json.loads(txt).get("items", []):
+            st = it.get("statistics", {})
+            if st.get("hiddenSubscriberCount") or "subscriberCount" not in st:
+                continue
+            res[it["id"]] = int(st["subscriberCount"])
     return res
 
 
@@ -141,6 +167,26 @@ def puntaje(v):
 def clave_orden(v, pos):
     es = v.get("idioma") == "es" and (v.get("vistas") is None or v["vistas"] >= MIN_VISTAS_ES)
     return (0 if es else 1, -puntaje(v), pos)
+
+
+def ordenar(vivos):
+    """vivos = [(clave_orden, video)]. Ordena por idioma y puntaje; después, dentro del mismo idioma, un video
+    sube por encima de otro solo si su canal tiene más suscriptores y su puntaje es al menos DESEMPATE (97 %)
+    del puntaje del otro. Si alguno de los dos canales oculta los suscriptores (o no hay cifra), no hay
+    desempate y queda el orden por puntaje. Nunca sube por encima de uno al que le lleva más del 3 %."""
+    res = []
+    for k, v in sorted(vivos, key=lambda x: x[0]):
+        i = len(res)
+        while i > 0:
+            k0, v0 = res[i - 1]
+            p, p0 = puntaje(v), puntaje(v0)
+            s, s0 = v.get("suscriptores"), v0.get("suscriptores")
+            if k0[0] == k[0] and p > 0 and p0 > 0 and p >= DESEMPATE * p0 and s is not None and s0 is not None and s > s0:
+                i -= 1
+            else:
+                break
+        res.insert(i, (k, v))
+    return res
 
 
 def diagnostico_api(vid):
@@ -228,9 +274,13 @@ def main():
         if sin_red:
             return
         if vid in api:
-            vistas, gusta, _ = api[vid]
+            vistas, gusta, _, subs = api[vid]
+            if subs is not None:
+                v["suscriptores"] = subs  # del canal; solo desempata (ver ordenar())
+            else:
+                v.pop("suscriptores", None)  # el canal los oculta o no se pudieron leer: no queda una cifra vieja
         else:
-            vistas, gusta = cifras_pagina(vid)
+            vistas, gusta = cifras_pagina(vid)  # sin API no se miden suscriptores (se deja lo que había)
             time.sleep(1.5)
         if vistas is not None:
             v["vistas"] = vistas
@@ -296,7 +346,7 @@ def main():
                     v["verificado"] = HOY  # se acaba de comprobar que existe
                 medir(v)
                 vivos.append((clave_orden(v, pos), v))
-            vivos.sort(key=lambda x: x[0])
+            vivos = ordenar(vivos)
             nuevos = [v for _, v in vivos[:MAX_VIDEOS]]
             if [v["url"] for v in nuevos] != [v["url"] for v in quedan] or nuevos != quedan:
                 quedan, cambio = nuevos, True
@@ -307,9 +357,9 @@ def main():
                 cambio = True
         else:
             for v in quedan:
-                antes = (v.get("vistas"), v.get("me_gusta"))
+                antes = (v.get("vistas"), v.get("me_gusta"), v.get("suscriptores"))
                 medir(v)
-                if (v.get("vistas"), v.get("me_gusta")) != antes:
+                if (v.get("vistas"), v.get("me_gusta"), v.get("suscriptores")) != antes:
                     cambio = True
             while len(quedan) < MAX_VIDEOS and len(quedan) < len(actuales):
                 libres = [c for c in reserva if c["url"] not in usados and c["url"] not in {v["url"] for v in quedan}]

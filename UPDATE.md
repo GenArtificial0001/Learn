@@ -175,7 +175,7 @@ Formato de cada término (en la lista `terminos`; el orden no importa, la web lo
 
 ## Videos de YouTube (todas las corridas)
 
-Regla de Jorge (16/12/2026): *"enlaces de videos de YouTube relacionados con los temas para comprender mucho más cada tema porque a veces la teoría no se entiende"*, embebidos en la página, elegidos por **más vistas y más "me gusta"**, y con los enlaces revisados todas las semanas.
+Regla de Jorge (16/12/2026): *"enlaces de videos de YouTube relacionados con los temas para comprender mucho más cada tema porque a veces la teoría no se entiende"*, embebidos en la página, elegidos por **más vistas y más "me gusta"**, y con los enlaces revisados todas las semanas. Regla de Jorge (17/12/2026): la cantidad de **suscriptores del canal** también cuenta, pero **solo para desempatar** entre videos parecidos (decisión [0017](docs/decisiones/0017-suscriptores-solo-desempatan.md)).
 
 Cómo se ve: cada lección muestra hasta 3 videos en el recuadro "Videos para entenderlo mejor", antes de las fuentes. Se ve la **miniatura**, y el reproductor (de `youtube-nocookie.com`) se carga **recién al tocarla**, así la lección no baja varios reproductores de golpe en el celular. Cada video tiene además "Abrir en YouTube".
 
@@ -186,9 +186,9 @@ Cómo se ve: cada lección muestra hasta 3 videos en el recuadro "Videos para en
 ```
 
 - **Solo videos que existen y tratan ese tema.** Buscá con una búsqueda web limitada a `youtube.com` y usá la URL y el título **tal como los devuelve el resultado**. El título tiene que mostrar que trata el tema de la lección. **Nunca inventes ni completes un id** (son 11 caracteres; uno mal lleva a otro video).
-- Filtro de relevancia antes que nada: que trate el tema, que no sea clickbait, short, venta de cursos, compilado ni otro tema. Preferí **español** y canales serios (universidades, divulgadores conocidos, laboratorios, documentación oficial); en inglés si no hay buenos en español.
+- Filtro de relevancia antes que nada: que trate el tema, que no sea clickbait, short, venta de cursos, compilado ni otro tema. Preferí **español** y canales serios (universidades, divulgadores conocidos, laboratorios, documentación oficial); en inglés si no hay buenos en español. No descartes un canal chico si el video es bueno: los suscriptores solo desempatan al final, y un buen video de un canal chico puede ganar.
 - La URL va limpia: `https://www.youtube.com/watch?v=` + id, sin `&t=`, `&list=`, `si=` ni nada más (el validador lo controla). Nada de `/shorts/`, listas ni canales.
-- `verificado`: el día en que lo viste en un resultado de búsqueda. **Nunca escribas vistas ni "me gusta" a mano**: los mide el programa.
+- `verificado`: el día en que lo viste en un resultado de búsqueda. **Nunca escribas vistas, "me gusta" ni suscriptores a mano**: los mide el programa.
 - Si no hay ningún candidato bueno, la lección va sin videos: mejor ninguno que uno dudoso.
 
 **2. Poner los provisorios en la lección.** Copiá a la lección (campo `videos`) hasta 3 de esos candidatos, primero los que están en español. Así la lección sale con videos desde el primer momento.
@@ -196,8 +196,9 @@ Cómo se ve: cada lección muestra hasta 3 videos en el recuadro "Videos para en
 **3. La elección por vistas y "me gusta" (la hace GitHub, sin gastar tokens).** Al subir un cambio en `data/videos_candidatos.json`, la acción **"Videos"** (`.github/workflows/videos.yml`) corre `python3 tools/verificar_videos.py --elegir`, que, para cada lección que todavía no se eligió por cifras:
 
 - comprueba cada candidato con el **oEmbed** de YouTube: 200 = existe y se puede insertar; 401 = el dueño no deja insertarlo; 400/403/404 = borrado o privado. Los que no se pueden insertar **no entran** (y quedan en `descartados`);
-- mide **vistas** y **"me gusta"** (con la API de datos de YouTube si el repo tiene el secreto `YOUTUBE_API_KEY`; si no, leyendo la página del video, que a veces no da la cifra: entonces queda sin cifra, nunca se inventa);
+- mide **vistas** y **"me gusta"**, y con la API también los **suscriptores del canal** (`suscriptores`; si el canal los oculta, queda sin cifra) (con la API de datos de YouTube si el repo tiene el secreto `YOUTUBE_API_KEY`; si no, leyendo la página del video, que a veces no da la cifra: entonces queda sin cifra, nunca se inventa);
 - ordena: primero los que están en español (con al menos 1.000 vistas), y dentro de cada idioma por **puntaje = log10(1 + vistas) × (1 + 10 × proporción de "me gusta", hasta 10 %)**, así gana lo más visto pero una buena proporción de "me gusta" pesa (no gana solo lo más viejo);
+- **desempate por suscriptores**: dentro del mismo idioma, un video pasa adelante de otro por tener un canal con más suscriptores solo si su puntaje es al menos el 97 % del otro. Si alguno de los dos canales oculta la cifra, no hay desempate;
 - deja los 3 mejores en la lección con `vistas`, `me_gusta`, `medido` (fecha de la medición) y `canal` (lo da el oEmbed). Si hubo cifras para comparar, marca la lección con `"videos_elegidos": "AAAA-MM-DD"`, y desde ahí la revisión semanal solo cambia los que se rompan. Para volver a elegir una lección, borrá ese campo.
 
 **4. La revisión semanal (domingos).** Ver [AUTOMATIZACION.md](AUTOMATIZACION.md): la acción "Videos" corre los domingos a las 2:00 y la rutina de Claude a las 3:00. Si un video **anda, se queda el mismo**; si está roto, se cambia por el mejor candidato de reserva. Lo que no se pudo reemplazar queda en `data/videos_rotos.json` (`necesitan_busqueda`) y la rutina busca candidatos nuevos solo para eso.
@@ -206,11 +207,11 @@ Formato de cada video en la lección (el validador lo controla):
 
 ```json
 "videos": [
-  {"titulo": "…", "canal": "…", "url": "https://www.youtube.com/watch?v=XXXXXXXXXXX", "idioma": "es", "tema": "…", "verificado": "2026-12-16", "vistas": 123456, "me_gusta": 4567, "medido": "2026-12-16"}
+  {"titulo": "…", "canal": "…", "url": "https://www.youtube.com/watch?v=XXXXXXXXXXX", "idioma": "es", "tema": "…", "verificado": "2026-12-16", "vistas": 123456, "me_gusta": 4567, "suscriptores": 250000, "medido": "2026-12-16"}
 ]
 ```
 
-`canal`, `tema`, `vistas`, `me_gusta` y `medido` son opcionales (`vistas` siempre con `medido`). Sumar `videos` a una lección ya publicada está permitido en cualquier lección (L-, N-, C-, E- y P-), aunque la rutina no toque su contenido.
+`canal`, `tema`, `vistas`, `me_gusta`, `suscriptores` (del canal) y `medido` son opcionales (`vistas` siempre con `medido`). Sumar `videos` a una lección ya publicada está permitido en cualquier lección (L-, N-, C-, E- y P-), aunque la rutina no toque su contenido.
 
 ## 4. Marcar el progreso
 

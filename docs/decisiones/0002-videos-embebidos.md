@@ -1,7 +1,7 @@
 # 0002 · Videos de YouTube embebidos y elegidos por vistas y "me gusta"
 
 - **Fecha:** 16/12/2026
-- **Estado:** Vigente
+- **Estado:** Vigente (los suscriptores del canal como desempate: [0017](0017-suscriptores-solo-desempatan.md))
 
 **Contexto.** A veces la teoría sola no se entiende; hacía falta material audiovisual por tema.
 
