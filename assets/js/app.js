@@ -1373,6 +1373,13 @@
       if (el && v) el.innerHTML = `Versión <a href="#/cambios">${esc(v.version)}</a> (${esc(fechaLarga(v.fecha))}).`;
     }).catch(() => {});
   }
+  // la empresa dueña de la marca sale de data/emisor.json; vacía, no se muestra nada
+  function pieEmpresa() {
+    cargar("data/emisor.json").then((e) => {
+      const el = document.getElementById("empresa-web");
+      if (el && e && e.empresa) el.innerHTML = `<br>${esc(e.marca || "Learn")}, una marca de ${esc(e.empresa)}.`;
+    }).catch(() => {});
+  }
 
   async function vistaCambios() {
     const { versiones, intro } = await cambios();
@@ -1571,6 +1578,7 @@
       else app.innerHTML = '<h1>No encontrado</h1><p><a href="#/">Volver al inicio</a></p>';
       if (r !== "inicio") datos().then((d) => pieActualizacion(d.progreso)).catch(() => {});
       pieVersion();
+      pieEmpresa();
       pintarBarraCurso();
       document.title = (document.querySelector("#app h1")?.textContent || "Learn") + " · Learn";
       if (hayVoz()) avisarNoticiaQueSuena();

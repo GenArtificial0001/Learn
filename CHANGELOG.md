@@ -10,6 +10,11 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.33.1] - 2026-12-17
+
+### Cambiado
+- Se sacó del pie la línea sobre la empresa dueña de la marca: todavía no está inscripta. Su nombre queda en blanco en data/emisor.json y el pie lo muestra solo cuando se complete.
+
 ## [1.33.0] - 2026-12-17
 
 ### Agregado
@@ -19,7 +24,6 @@ Las fechas y horas son de Argentina (UTC-3).
   - Los precios en dólares se pasan a pesos con el dólar oficial vendedor (DolarApi), con su fecha.
   - El precio de Learn está en un solo lugar (`precio_learn` en data/carreras.json). Cuando Learn cobre, se carga ahí y el contador lo resta solo.
   - El texto aclara que es un valor de referencia: las universidades dan títulos oficiales y las escuelas sus propios certificados; Learn no da títulos oficiales.
-- El pie de la web dice que Learn es una marca de Futur@.
 - **Revisión semanal de precios**: los domingos, la acción "Videos" actualiza el dólar, confirma en cada página oficial que el precio sigue publicado y marca "a revisar" los que ya no aparecen. Nunca cambia un monto sola. El resumen queda en data/precios_revision.json.
 
 ## [1.32.0] - 2026-12-17
