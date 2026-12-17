@@ -1,0 +1,433 @@
+{
+  "id": "C-2004",
+  "titulo": "Dominio 4: Eficiencia operativa y optimización (12 %)",
+  "subtitulo": "Bajar el costo por respuesta con cachés y buenos prompts, mejorar la latencia que siente el usuario y monitorear tokens, calidad y agentes",
+  "modulo": "Amazon Web Services · AWS Certified Generative AI Developer – Professional (AIP-C01) · Módulo 4",
+  "programa": "aws-aip-c01",
+  "minutos": 35,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Calcular el costo de una app por tokens y reducirlo con control de contexto, modelos por niveles, lotes y cachés",
+    "Configurar prompt caching en Bedrock y saber cuándo conviene y cuándo sale más caro",
+    "Elegir el umbral de una caché semántica a partir del balance entre aciertos y exactitud",
+    "Mejorar la latencia percibida y el throughput con streaming, paralelismo, latencia optimizada y manejo de cuotas",
+    "Ajustar temperatura, top-p y top-k según el caso de uso",
+    "Monitorear métricas de Bedrock, tokens, percentiles, herramientas, agentes y alucinaciones con golden datasets"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla el **Dominio 4 del examen AWS Certified Generative AI Developer – Professional (AIP-C01)**: *Eficiencia operativa y optimización de aplicaciones de IA generativa*. Vale el **12 %** del contenido puntuado: con 65 preguntas que cuentan, son unas **8 preguntas** (65 × 0,12 = 7,8). Es poco peso en el examen y muchísimo en la vida real: es la diferencia entre un piloto que funciona y uno que la empresa puede pagar.\n\nLa guía oficial lo divide en tres tareas (4.1 a 4.3). Las seguimos en ese orden:\n\n1. Costos: eficiencia de tokens, selección costo-capacidad, batching, autoescalado, caché semántica y prompt caching\n2. Rendimiento: latencia vs. costo, streaming, rendimiento de la recuperación, parámetros de muestreo y throughput\n3. Monitoreo: observabilidad integral, métricas de tokens, tasa de alucinación, observabilidad de herramientas y multiagente, golden datasets\n\nVas a ver tres juguetes que corren (costos y cachés, parámetros de muestreo y monitoreo con golden dataset) y el código real para usar prompt caching en Bedrock y publicar métricas propias en CloudWatch. Los precios de los ejemplos son **ilustrativos**: los reales dependen del modelo y de la región y están en la página de precios de Bedrock."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "1. Costos: de dónde sale la factura",
+      "md": "La factura de una app sobre modelos fundacionales se explica con una fórmula corta: $\\text{costo} = \\sum (\\text{tokens de entrada} \\times p_{in} + \\text{tokens de salida} \\times p_{out})$. Los tokens de salida suelen costar varias veces más que los de entrada, y la entrada suele ser mucho más grande (instrucciones, documentos, historial). Optimizar es atacar los dos términos.\n\n**Eficiencia de tokens (4.1.1).** Las técnicas que nombra la guía:\n\n- **Estimar y registrar tokens**: no se optimiza lo que no se mide. La respuesta de Converse trae `usage.inputTokens` y `usage.outputTokens` en cada llamada.\n- **Optimizar la ventana de contexto**: mandar solo lo necesario. Cinco fragmentos de RAG relevantes valen más que veinte \"por las dudas\".\n- **Controlar el tamaño de la respuesta**: `maxTokens` en `inferenceConfig` y una instrucción explícita (\"respondé en tres oraciones\"). Si `stopReason` es `max_tokens`, la respuesta se cortó.\n- **Comprimir el prompt**: sacar ejemplos redundantes, instrucciones repetidas, formato decorativo.\n- **Podar el contexto**: en un chat largo, quedarse con los últimos turnos que entran en un presupuesto, o resumir los viejos.\n\n**Elegir modelo por costo y capacidad (4.1.2).** Evaluar el balance costo-capacidad, usar **modelos por niveles** según la complejidad de la consulta (el modelo chico para clasificar, el grande para redactar un dictamen), balancear costo de inferencia contra calidad y medir la **relación precio-rendimiento**: costo por respuesta correcta, no costo por token. Un modelo que cuesta la mitad pero acierta el 60 % en vez del 90 % puede salir más caro cuando sumás retrabajo.\n\n**Aprovechar los recursos (4.1.3).** **Batching**: agrupar pedidos. En Bedrock, la **inferencia por lotes** recibe archivos de entrada en S3 (en formato de InvokeModel o de Converse), procesa en forma asíncrona y deja los resultados en S3; sirve para miles de resúmenes o clasificaciones que nadie espera en tiempo real. No funciona con modelos aprovisionados y, con el formato Converse, no admite herramientas. **Planificación de capacidad**, **monitoreo de uso**, **autoescalado** (en endpoints de SageMaker AI, más instancias cuando sube la carga) y **optimizar el Provisioned Throughput** (si lo usás al 30 %, estás pagando capacidad ociosa).\n\n**Cachés inteligentes (4.1.4).** La consulta más barata es la que no llega al modelo. Cinco técnicas, de la más simple a la más fina:\n\n- **Hash determinista del pedido / huella del resultado**: normalizás el pedido (minúsculas, espacios), le calculás un hash junto con el modelo y la temperatura, y si ya lo respondiste devolvés lo guardado. Solo sirve para pedidos idénticos, y conviene con temperatura baja.\n- **Caché en el borde** (*edge caching*): respuestas que no cambian, servidas desde una CDN.\n- **Caché semántica**: guardás el embedding de cada pregunta; si llega una **parecida** por encima de un umbral de similitud, devolvés la respuesta guardada. Más aciertos, con riesgo de devolver una respuesta a una pregunta distinta.\n- **Prompt caching**: no evita la llamada, pero el modelo reutiliza el procesamiento de un **prefijo** que se repite (instrucciones largas, un manual, ejemplos). Más abajo lo vemos en detalle."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Prompt caching en Bedrock, con los detalles que preguntan",
+      "md": "Según la documentación de Bedrock:\n\n- Hay caching **implícito** (automático, sin marcas: solo tenés que poner lo estático al principio) y **explícito**, donde marcás **puntos de caché** (`cachePoint` en Converse) que cierran un tramo cacheable.\n- Los puntos pueden ir en `tools`, `system` o `messages`, que se procesan **en ese orden**: si cambiás algo anterior, se invalida la caché de lo que sigue. Por eso lo fijo va primero y lo variable al final.\n- Cada punto necesita un prefijo acumulado de un **mínimo de tokens** que depende del modelo (hoy entre 512 y 4.096). Si no llega, la llamada funciona igual pero no se cachea.\n- Los modelos Claude admiten **hasta 4** puntos de caché.\n- La caché vive **5 minutos** en muchos modelos, y el plazo se renueva con cada acierto; algunos admiten **1 hora** (`\"ttl\": \"1h\"`).\n- La escritura en caché se cobra a una tarifa propia, que según el modelo puede ser **mayor** que la de entrada normal; la lectura se cobra a una tarifa reducida. Los tokens leídos de caché **no cuentan** para la cuota de tokens por minuto.\n- En la respuesta, `inputTokens` cuenta **solo lo no cacheado**: la entrada total es `inputTokens + cacheReadInputTokens + cacheWriteInputTokens`.\n- No está disponible en la **inferencia por lotes**, y el cacheo no está garantizado: hay que mirar esos campos para saber si hubo acierto.\n\nLa cuenta del juguete de abajo (precios ilustrativos, con lectura de caché al 10 % del precio de entrada y escritura al 125 %) da un **67 % de ahorro** en una charla de 20 turnos con un prefijo fijo de 6.000 tokens."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: prompt caching, huella, caché semántica y poda",
+      "lenguaje": "python",
+      "codigo": "import hashlib, re\nimport numpy as np\n\n# Precios ILUSTRATIVOS en US$ por millón de tokens\nP_IN, P_OUT = 3.0, 15.0\nP_CACHE_W, P_CACHE_R = 3.75, 0.30          # escritura y lectura de caché (supuestos)\n\ndef tokens(texto):                          # estimación gruesa: 1 token cada 4 caracteres\n    return max(1, len(texto) // 4)\n\n# 1) Prompt caching: prefijo fijo de 6.000 tokens + 300 de pregunta, 20 turnos\nprefijo, pregunta, salida, turnos = 6000, 300, 250, 20\nsin = turnos * ((prefijo + pregunta) * P_IN + salida * P_OUT) / 1e6\ncon = (prefijo * P_CACHE_W + (turnos - 1) * prefijo * P_CACHE_R\n       + turnos * (pregunta * P_IN + salida * P_OUT)) / 1e6\nprint(f\"20 turnos  sin caché: US$ {sin:.4f} | con prompt caching: US$ {con:.4f} | ahorro {1 - con / sin:.0%}\")\n\n# 2) Caché exacta por huella (hash del pedido normalizado)\ndef huella(modelo, prompt, temp):\n    norm = re.sub(r\"\\s+\", \" \", prompt.strip().lower())\n    return hashlib.sha256(f\"{modelo}|{temp}|{norm}\".encode()).hexdigest()[:12]\nprint(\"Huellas iguales:\", huella(\"m1\", \"¿Horario de  atención?\", 0) == huella(\"m1\", \"¿horario de atención?\", 0))\n\n# 3) Caché semántica de juguete: embedding por conceptos y umbral de similitud\nCONCEPTOS = {\"horario\": {\"horario\", \"hora\", \"abren\", \"cierran\", \"atención\"},\n             \"sucursal\": {\"sucursal\", \"local\"},\n             \"envio\": {\"envío\", \"envíos\", \"despacho\"},\n             \"costo\": {\"costo\", \"precio\", \"cuánto\"}}\ndef emb(t):\n    pal = re.findall(r\"\\w+\", t.lower())\n    v = np.array([sum(p in g for p in pal) for g in CONCEPTOS.values()], dtype=float)\n    return v / (np.linalg.norm(v) or 1.0)\ncache = {\"¿cuál es el horario de atención de la sucursal?\": \"De 8 a 17 h.\"}\ndef consultar(q, umbral):\n    mejor = max(cache, key=lambda k: float(emb(k) @ emb(q)))\n    s = float(emb(mejor) @ emb(q))\n    return (cache[mejor] if s >= umbral else \"modelo\"), round(s, 2)\nfor q in [\"horario de atención sucursal\", \"¿a qué hora abren y cierran?\",\n          \"¿cuál es el horario de envíos?\", \"¿cuál es el costo del envío?\"]:\n    print(f\"{q:32} | umbral 0.8: {consultar(q, 0.8)} | umbral 0.5: {consultar(q, 0.5)}\")\n\n# 4) Poda de contexto: quedarse con los últimos turnos que entran en el presupuesto\nhistorial = [f\"turno {i}: \" + \"x\" * 400 for i in range(1, 31)]   # 30 turnos de ~100 tokens\npresupuesto, usados, podado = 1000, 0, []\nfor m in reversed(historial):\n    if usados + tokens(m) > presupuesto:\n        break\n    podado.insert(0, m); usados += tokens(m)\nprint(f\"Historial: {sum(map(tokens, historial))} tokens -> podado a {usados} ({len(podado)} turnos, desde '{podado[0][:8]}')\")",
+      "salida": "20 turnos  sin caché: US$ 0.4530 | con prompt caching: US$ 0.1497 | ahorro 67%\nHuellas iguales: True\nhorario de atención sucursal     | umbral 0.8: ('De 8 a 17 h.', 1.0) | umbral 0.5: ('De 8 a 17 h.', 1.0)\n¿a qué hora abren y cierran?     | umbral 0.8: ('De 8 a 17 h.', 0.89) | umbral 0.5: ('De 8 a 17 h.', 0.89)\n¿cuál es el horario de envíos?   | umbral 0.8: ('modelo', 0.63) | umbral 0.5: ('De 8 a 17 h.', 0.63)\n¿cuál es el costo del envío?     | umbral 0.8: ('modelo', 0.0) | umbral 0.5: ('modelo', 0.0)\nHistorial: 3060 tokens -> podado a 918 (9 turnos, desde 'turno 22')",
+      "pie": "Biblioteca estándar y NumPy. Precios en US$ por millón de tokens, ilustrativos (no son los de ningún modelo concreto). La estimación de 1 token cada 4 caracteres es gruesa. El embedding por conceptos es de juguete."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Qué muestra el juguete",
+      "md": "1. **Prompt caching.** De US$ 0,453 a US$ 0,150 por conversación: el prefijo de 6.000 tokens se paga caro una vez (escritura) y barato 19 veces (lectura).\n2. **Huella.** \"¿Horario de  atención?\" y \"¿horario de atención?\" dan la misma huella después de normalizar: la segunda no llega al modelo.\n3. **Caché semántica.** \"¿A qué hora abren y cierran?\" acierta con 0,89 de similitud aunque no comparte casi ninguna palabra con la pregunta guardada: es el beneficio. Pero mirá \"¿cuál es el horario de envíos?\": con umbral 0,5 devuelve \"De 8 a 17 h.\", que es el horario de la sucursal, no el de los envíos. Es un **falso acierto**, y el umbral es la perilla entre ahorro y exactitud.\n4. **Poda.** Un historial de 3.060 tokens se reduce a 918, quedándose con los 9 turnos más recientes que entran en un presupuesto de 1.000."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Caché semántica real: umbral de similitud, aciertos de caché y exactitud",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "0,99",
+            "0,9",
+            "0,8",
+            "0,75",
+            "0,5"
+          ],
+          "datasets": [
+            {
+              "label": "Aciertos de caché (%)",
+              "data": [
+                23.5,
+                74.5,
+                87.6,
+                90.3,
+                94.3
+              ]
+            },
+            {
+              "label": "Exactitud de las respuestas (%)",
+              "data": [
+                92.1,
+                92.3,
+                91.8,
+                91.2,
+                87.5
+              ]
+            },
+            {
+              "label": "Ahorro de costo total (%)",
+              "data": [
+                15.8,
+                72.5,
+                84.6,
+                86.3,
+                88.0
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Umbral de similitud"
+              }
+            },
+            "y": {
+              "title": {
+                "display": true,
+                "text": "Porcentaje"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Datos del blog de bases de datos de AWS \"Lower cost and latency for AI using Amazon ElastiCache as a semantic cache with Amazon Bedrock\": 63.796 consultas del conjunto SemBenchmarkLmArena con Claude 3 Haiku; el ahorro incluye embeddings, inferencia y la instancia de ElastiCache. Fijate que bajar el umbral de 0,75 a 0,5 casi no suma ahorro y le resta casi 4 puntos de exactitud."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "2. Rendimiento: latencia, recuperación, muestreo y throughput",
+      "md": "**Latencia contra costo (4.2.1).** Lo que siente el usuario no es el tiempo total sino **cuándo empieza a ver algo**. Las herramientas de la guía:\n\n- **Precalcular** las consultas previsibles (el resumen diario de ventas se genera a las 6 de la mañana, no cuando el gerente lo pide).\n- **Modelos optimizados para latencia** en Bedrock: se activan con `performanceConfig` y `\"latency\": \"optimized\"` en la llamada. Está en vista previa y para pocos modelos y regiones (vía inferencia entre regiones); cuando se agota la cuota optimizada, el pedido se atiende en modo estándar y se cobra a precio estándar.\n- **Pedidos en paralelo**: si un flujo necesita extraer datos de cinco documentos independientes, son cinco llamadas simultáneas, no una detrás de la otra.\n- **Streaming**: la métrica `TimeToFirstToken` de CloudWatch mide justamente el tiempo hasta el primer token en `ConverseStream`.\n- **Benchmarks de rendimiento** propios, con tu carga real.\n\n**Recuperación más rápida y más relevante (4.2.2).** Optimizar el índice (tipo de índice vectorial, shards), **preprocesar la consulta** (corregir, expandir, sacar palabras vacías) y **búsqueda híbrida con puntaje propio** (por ejemplo, darle más peso a la coincidencia exacta cuando la pregunta trae un código). Cada fragmento que no aporta suma tokens y latencia.\n\n**Throughput (4.2.3 y 4.2.5).** Cuánto procesás por minuto. Bedrock mide cuotas en **tokens por minuto (TPM)** y pedidos por minuto; si cada pedido usa 1.800 tokens de entrada y 350 de salida, una cuota de 400.000 TPM da para unos 186 pedidos por minuto (cuenta simplificada: la forma exacta en que se descuenta la cuota depende del servicio). Para subir el throughput: optimizar tokens por pedido, **inferencia por lotes** para lo no urgente, administrar la **concurrencia** de invocaciones (no lanzar 500 llamadas juntas si la cuota da para 186), y **planificar capacidad** con los patrones de prompt y respuesta medidos. El autoescalado tiene que estar ajustado a cómo es el tráfico de IA generativa: picos cortos y pedidos largos.\n\n**Parámetros del modelo (4.2.4).** Configurar por caso de uso y validar con **A/B testing**. La **temperatura** controla cuánto se favorecen las opciones más probables; **top-p** (*nucleus*) limita la elección al grupo más chico de tokens cuya probabilidad acumulada supera p; **top-k** la limita a los k más probables. `temperature` y `topP` van en `inferenceConfig`; `top_k`, cuando el modelo lo admite, va en `additionalModelRequestFields`. Regla práctica: extracción de datos y clasificación, temperatura baja; redacción creativa, más alta.\n\n**Rendimiento del sistema completo (4.2.6).** Perfilar las llamadas (¿qué parte del prompt es la más larga?, ¿qué tipo de pregunta genera respuestas más largas?), optimizar las consultas al vector store, técnicas de latencia propias de la inferencia de LLM (respuestas más cortas, menos tokens de entrada, caché) y comunicación eficiente entre servicios (menos saltos de red, conexiones reutilizadas)."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: temperatura, top-p, top-k y cuota de tokens",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\n# Logits ilustrativos del próximo token después de \"El pedido llega el ...\"\ntokens = [\"lunes\", \"martes\", \"miércoles\", \"jueves\", \"viernes\", \"nunca\"]\nlogits = np.array([2.0, 1.6, 1.0, 0.6, 0.3, -1.0])\n\ndef probs(logits, temperatura):\n    z = logits / temperatura\n    e = np.exp(z - z.max())\n    return e / e.sum()\n\ndef nucleo(p, top_p):\n    orden = np.argsort(-p)\n    acum = np.cumsum(p[orden])\n    k = int(np.searchsorted(acum, top_p) + 1)      # tokens hasta superar top_p\n    return [tokens[i] for i in orden[:k]]\n\nfor T in (0.2, 1.0, 1.5):\n    p = probs(logits, T)\n    print(f\"T={T}: \" + \" \".join(f\"{t}={x:.2f}\" for t, x in zip(tokens, p)),\n          f\"| top_p=0.9 deja {nucleo(p, 0.9)}\")\n\np = probs(logits, 1.0)\nprint(\"top_k=2 deja:\", [tokens[i] for i in np.argsort(-p)[:2]])\n\n# Throughput: cuántas respuestas por minuto entran en una cuota de tokens por minuto (TPM)\ntpm, ent, sal = 400_000, 1_800, 350\nprint(f\"Cuota {tpm} TPM con {ent}+{sal} tokens por pedido -> {tpm // (ent + sal)} pedidos por minuto\")",
+      "salida": "T=0.2: lunes=0.87 martes=0.12 miércoles=0.01 jueves=0.00 viernes=0.00 nunca=0.00 | top_p=0.9 deja ['lunes', 'martes']\nT=1.0: lunes=0.40 martes=0.27 miércoles=0.15 jueves=0.10 viernes=0.07 nunca=0.02 | top_p=0.9 deja ['lunes', 'martes', 'miércoles', 'jueves']\nT=1.5: lunes=0.32 martes=0.24 miércoles=0.16 jueves=0.13 viernes=0.10 nunca=0.04 | top_p=0.9 deja ['lunes', 'martes', 'miércoles', 'jueves', 'viernes']\ntop_k=2 deja: ['lunes', 'martes']\nCuota 400000 TPM con 1800+350 tokens por pedido -> 186 pedidos por minuto",
+      "pie": "Solo NumPy. Los logits son ilustrativos. Fijate cómo con T = 0,2 casi toda la probabilidad se concentra en \"lunes\" y top-p 0,9 deja solo dos opciones; con T = 1,5 la distribución se aplana y entran cinco."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Palancas de costo y de latencia: qué mueve cada una",
+      "columnas": [
+        "Palanca",
+        "Costo",
+        "Latencia",
+        "Riesgo o límite"
+      ],
+      "filas": [
+        [
+          "Prompt caching",
+          "Baja mucho la entrada repetida",
+          "Baja (el prefijo no se reprocesa)",
+          "Mínimo de tokens por punto; plazo de 5 min o 1 h; no en lotes"
+        ],
+        [
+          "Caché semántica",
+          "Evita llamadas enteras",
+          "Muy baja en aciertos",
+          "Falsos aciertos si el umbral es bajo; respuestas viejas"
+        ],
+        [
+          "Modelo más chico o por niveles",
+          "Baja",
+          "Suele bajar",
+          "Menos calidad en tareas difíciles"
+        ],
+        [
+          "Inferencia por lotes",
+          "Para volumen no urgente",
+          "Alta (asíncrona)",
+          "No para usuarios esperando; sin modelos aprovisionados"
+        ],
+        [
+          "Streaming",
+          "Igual",
+          "Baja la percibida (primer token)",
+          "No acorta el tiempo total"
+        ],
+        [
+          "Menos fragmentos de RAG + reranker",
+          "Baja la entrada",
+          "Baja",
+          "Si recortás de más, falta contexto"
+        ],
+        [
+          "Latencia optimizada",
+          "Puede ser distinto",
+          "Baja",
+          "Vista previa, pocos modelos y regiones"
+        ],
+        [
+          "Provisioned Throughput",
+          "Fijo por hora",
+          "Estable bajo carga",
+          "Capacidad ociosa pagada si se usa poco"
+        ]
+      ],
+      "pie": "Síntesis propia a partir de las tareas 4.1 y 4.2 de la guía y de la documentación de prompt caching, inferencia por lotes e inferencia optimizada para latencia de Bedrock."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "3. Monitoreo: ver lo que pasa adentro",
+      "md": "Una app de IA generativa puede estar \"arriba\" (responde 200 OK) y al mismo tiempo **mal** (inventa, se pone lenta, gasta el triple). Por eso la tarea 4.3 pide bastante más que la salud del servidor.\n\n**Observabilidad integral (4.3.1).** Cuatro capas: **métricas operativas** (pedidos, errores, latencia), **trazas de rendimiento** (dónde se fue el tiempo en cada salto), **trazas de la interacción con el modelo** (qué prompt, qué respuesta, cuántos tokens) y **métricas de impacto de negocio** en tableros propios (reclamos resueltos sin derivar, tiempo ahorrado por operador).\n\n**Métricas específicas de IA generativa (4.3.2).** En el espacio de nombres `AWS/Bedrock` de CloudWatch, con dimensión `ModelId`, Bedrock publica entre otras `Invocations`, `InvocationLatency`, `InvocationClientErrors`, `InvocationServerErrors`, `InvocationThrottles`, `InputTokenCount`, `OutputTokenCount`, `TimeToFirstToken`, `CacheReadInputTokenCount`, `CacheWriteInputTokenCount` y `EstimatedTPMQuotaUsage` (esta última es una aproximación: la documentación pide no usarla como único indicador de cuota). La guía agrega seguir la **efectividad de los prompts**, la **tasa de alucinación** y la **calidad de respuesta**, con **detección de anomalías** para ráfagas de tokens y deriva de las respuestas, **registros de invocación** para analizar pedido y respuesta en detalle, y **detección de anomalías de costo**.\n\n**Observabilidad accionable (4.3.3).** Tableros operativos, visualizaciones de impacto de negocio, monitoreo de cumplimiento, **trazabilidad forense** y registro de auditoría, seguimiento de la interacción de los usuarios y de los **patrones de comportamiento del modelo**.\n\n**Herramientas y multiagente (4.3.4).** En un agente, el modelo es solo una parte: hay que medir **cada herramienta** (cuántas veces se llama, cuánto tarda, cuántas veces falla), la **coordinación entre agentes** (quién le pasó qué a quién, cuántas vueltas) y armar **líneas base de uso** para detectar anomalías: si un agente que llamaba 3 veces por tarea a `buscar_pedido` empieza a llamarla 40, algo cambió.\n\n**El vector store también se monitorea (4.3.5).** Rendimiento de las consultas vectoriales, rutinas automáticas de optimización del índice y validación de la calidad de los datos (documentos sin texto, duplicados, metadatos vacíos).\n\n**Modos de falla propios de la IA generativa (4.3.6).** Los sistemas clásicos de ML fallan con una predicción mala; estos fallan **con confianza y con buena redacción**. Herramientas: **golden datasets** para detectar alucinaciones (preguntas con respuesta conocida que se corren en forma periódica), **comparación de salidas** (*output diffing*) para analizar la consistencia (misma pregunta, ¿misma respuesta hoy que ayer?), **rastreo del camino de razonamiento** para encontrar errores lógicos y pipelines de observabilidad especializados."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: golden dataset, percentiles, anomalías y herramientas",
+      "lenguaje": "python",
+      "codigo": "import statistics as st\n\n# 1) Golden dataset: preguntas con respuesta conocida y hechos que la respuesta NO puede inventar\nGOLDEN = [\n    {\"q\": \"¿Plazo de devolución?\", \"esperado\": \"30 días\", \"resp\": \"Tenés 30 días con factura.\"},\n    {\"q\": \"¿Envío a Córdoba?\", \"esperado\": \"3 días\", \"resp\": \"Tarda 3 días hábiles.\"},\n    {\"q\": \"¿Envío a Montevideo?\", \"esperado\": \"5 días\", \"resp\": \"Tarda 3 días hábiles.\"},\n    {\"q\": \"¿Reintegro por duelo?\", \"esperado\": \"no figura\", \"resp\": \"Sí, reintegro total en 90 días.\"},\n    {\"q\": \"¿Torque del AX-220?\", \"esperado\": \"12 Nm\", \"resp\": \"12 Nm.\"},\n]\ndef evaluar(c):\n    if c[\"esperado\"] == \"no figura\":\n        return \"ok\" if \"no\" in c[\"resp\"].lower() else \"alucinación\"\n    return \"ok\" if c[\"esperado\"] in c[\"resp\"] else \"incorrecta\"\nres = [evaluar(c) for c in GOLDEN]\nprint(\"Golden:\", res, f\"| exactitud {res.count('ok')/len(res):.0%} | tasa de alucinación {res.count('alucinación')/len(res):.0%}\")\n\n# 2) Latencia: promedio vs percentiles (ms); un pedido lento cambia mucho el p95\nlat = [820, 790, 900, 860, 1100, 950, 870, 8400, 910, 880, 930, 840, 1010, 890, 860, 905, 875, 990, 860, 940]\nq = st.quantiles(lat, n=100)\nprint(f\"Latencia: promedio {st.mean(lat):.0f} ms | p50 {q[49]:.0f} ms | p95 {q[94]:.0f} ms\")\n\n# 3) Anomalía de tokens por hora: z-score contra la línea base\nbase = [52000, 49000, 51000, 50500, 48000, 53000, 50000, 49500]\nmu, sd = st.mean(base), st.stdev(base)\nfor hora, t in [(\"10 h\", 51500), (\"11 h\", 54500), (\"12 h\", 142000)]:\n    z = (t - mu) / sd\n    print(f\"{hora}: {t} tokens, z = {z:5.1f} -> {'ALERTA' if abs(z) > 3 else 'normal'}\")\n\n# 4) Observabilidad de herramientas en un sistema multiagente\nllamadas = [(\"buscar_pedido\", 120, True), (\"buscar_pedido\", 140, True), (\"emitir_nc\", 900, False),\n            (\"buscar_pedido\", 2600, True), (\"emitir_nc\", 850, True), (\"buscar_pedido\", 130, False)]\nfor h in sorted({n for n, _, _ in llamadas}):\n    xs = [(ms, ok) for n, ms, ok in llamadas if n == h]\n    print(f\"{h:14} llamadas={len(xs)} error={1 - sum(ok for _, ok in xs)/len(xs):.0%} \"\n          f\"latencia máx={max(ms for ms, _ in xs)} ms\")",
+      "salida": "Golden: ['ok', 'ok', 'incorrecta', 'alucinación', 'ok'] | exactitud 60% | tasa de alucinación 20%\nLatencia: promedio 1279 ms | p50 895 ms | p95 8035 ms\n10 h: 51500 tokens, z =   0.7 -> normal\n11 h: 54500 tokens, z =   2.5 -> normal\n12 h: 142000 tokens, z =  56.6 -> ALERTA\nbuscar_pedido  llamadas=4 error=25% latencia máx=2600 ms\nemitir_nc      llamadas=2 error=50% latencia máx=900 ms",
+      "pie": "Solo biblioteca estándar. Datos ilustrativos. El evaluador del golden dataset es de juguete (busca la respuesta esperada como texto); en producción se usa un juez o reglas por campo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Qué muestra el juguete de monitoreo",
+      "md": "1. **Golden dataset.** De cinco preguntas, tres bien, una **incorrecta** (Montevideo con el plazo de Córdoba: un error de recuperación) y una **alucinación** (un reintegro que no existe). Separar \"incorrecta\" de \"alucinación\" importa porque se arreglan distinto: la primera con filtros de metadatos, la segunda con grounding.\n2. **Percentiles.** El promedio dice 1.279 ms y parece aceptable; el p50 es 895 ms, pero el **p95 es de 8 segundos**. Un solo pedido de 8,4 s arrastra el promedio y el p95 muestra que el 5 % de los usuarios espera muchísimo. Alarmá por percentiles, no por promedio.\n3. **Anomalías.** Con una línea base de 50.375 tokens por hora y desvío de 1.620, una hora con 54.500 da z = 2,5 (normal con umbral 3) y una con 142.000 da z = 56,6: alerta. Puede ser un agente en bucle o un abuso.\n4. **Herramientas.** `buscar_pedido` suele tardar 130 ms pero tuvo un pico de 2,6 s; `emitir_nc` falla en la mitad de las llamadas. Sin métricas por herramienta, todo eso se ve como \"el agente anda lento\"."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Prompt caching real y métricas propias en CloudWatch",
+      "lenguaje": "python",
+      "codigo": "# cache_y_metricas.py  -- pip install boto3\nimport boto3\n\nllm = boto3.client(\"bedrock-runtime\")\ncw = boto3.client(\"cloudwatch\")\n\nMANUAL = open(\"politicas_comerciales.txt\", encoding=\"utf-8\").read()   # miles de tokens que no cambian\n\ndef preguntar(pregunta: str) -> str:\n    r = llm.converse(\n        modelId=\"MODEL_ID_CON_PROMPT_CACHING\",\n        system=[{\"text\": \"Respondé solo con las políticas de abajo.\\n\\n\" + MANUAL},\n                {\"cachePoint\": {\"type\": \"default\"}}],              # todo lo anterior se cachea\n        messages=[{\"role\": \"user\", \"content\": [{\"text\": pregunta}]}],\n        inferenceConfig={\"maxTokens\": 300, \"temperature\": 0.1},\n    )\n    u = r[\"usage\"]\n    leidos = u.get(\"cacheReadInputTokens\", 0)\n    escritos = u.get(\"cacheWriteInputTokens\", 0)\n    total = u[\"inputTokens\"] + leidos + escritos                        # inputTokens excluye lo cacheado\n    cw.put_metric_data(Namespace=\"Soporte/GenAI\", MetricData=[\n        {\"MetricName\": \"TasaAciertoCache\", \"Value\": leidos / total if total else 0, \"Unit\": \"None\"},\n        {\"MetricName\": \"TokensSalida\", \"Value\": u[\"outputTokens\"], \"Unit\": \"Count\"},\n    ])\n    return r[\"output\"][\"message\"][\"content\"][0][\"text\"]\n\nprint(preguntar(\"¿Cuál es el plazo para devolver un producto?\"))\nprint(preguntar(\"¿Hacen envíos a Uruguay?\"))      # la segunda debería leer el prefijo de la caché",
+      "pie": "Necesita `pip install boto3`, credenciales, un modelo con prompt caching y un archivo de políticas que supere el mínimo de tokens del modelo: no se ejecutó acá. `cachePoint`, `cacheReadInputTokens` y `cacheWriteInputTokens` y la fórmula de entrada total según la documentación de prompt caching de Bedrock; `put_metric_data` publica métricas propias en un espacio de nombres tuyo."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Consulta de CloudWatch Logs Insights: tokens por quien llama",
+      "lenguaje": "texto",
+      "codigo": "fields identity.arn as principal,\n       input.inputTokenCount as inTokens,\n       output.outputTokenCount as outTokens\n| stats sum(inTokens) as totalInput,\n        sum(outTokens) as totalOutput,\n        count() as calls\n        by principal\n| sort totalInput desc",
+      "pie": "Ejemplo de la documentación de registro de invocaciones de Bedrock. Corre sobre el grupo de logs de invocaciones (que tiene que estar activado) y muestra qué rol o usuario consume más tokens: el primer paso para detectar una anomalía de costo."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: caché, percentiles y cuota",
+      "md": "Tres cuentas para el examen. Con prompt caching, el costo de entrada de $n$ turnos con un prefijo de $P$ tokens es $P \\cdot p_w + (n-1) \\cdot P \\cdot p_r + n \\cdot q \\cdot p_{in}$, donde $p_w$ y $p_r$ son los precios de escritura y lectura de caché y $q$ los tokens variables de cada turno.",
+      "pasos": [
+        "Sin caché, cada turno manda 6.000 + 300 = 6.300 tokens de entrada a US$ 3 por millón: 6.300 × 3 / 10⁶ = US$ 0,0189. La salida, 250 × 15 / 10⁶ = US$ 0,00375. Por turno: US$ 0,02265; por 20 turnos: US$ 0,453.",
+        "Con caché: escritura del prefijo una vez, 6.000 × 3,75 / 10⁶ = US$ 0,0225. Lecturas en los otros 19 turnos: 19 × 6.000 × 0,30 / 10⁶ = US$ 0,0342.",
+        "La parte variable no cambia: 20 × (300 × 3 + 250 × 15) / 10⁶ = 20 × 4.650 / 10⁶ = US$ 0,093.",
+        "Total con caché: 0,0225 + 0,0342 + 0,093 = US$ 0,1497. Ahorro: 1 − 0,1497 / 0,453 = 67 %. Coincide con el juguete.",
+        "Fijate qué pasa si hay un solo turno: con caché pagás 6.000 × 3,75 en vez de 6.000 × 3: **sale más caro**. La caché conviene cuando el prefijo se reutiliza antes de que venza.",
+        "Percentiles: 20 latencias ordenadas; el p50 es el valor del medio (entre el 10.º y el 11.º, unos 895 ms) y el p95 queda cerca del máximo porque solo 1 de 20 (el 5 %) es lento.",
+        "Cuota: 400.000 TPM / (1.800 + 350) tokens por pedido = 186,0 → 186 pedidos por minuto. Si con prompt caching 1.500 de esos 1.800 tokens se leen de caché y no cuentan para la cuota, cada pedido descuenta unos 650 y entran unos 615 pedidos por minuto (cuenta simplificada)."
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes, costos y límites",
+      "md": "- **Poner lo variable antes que lo fijo.** Una fecha o un nombre de usuario al principio del system prompt invalida la caché en cada pedido.\n- **Prompt caching para un solo turno.** La escritura puede costar más que la entrada normal: sin reutilización, perdés plata.\n- **Leer `inputTokens` como entrada total.** Excluye lo cacheado: sumá `cacheReadInputTokens` y `cacheWriteInputTokens`.\n- **Umbral de caché semántica \"por ahorro\".** En los datos de AWS, bajar de 0,75 a 0,5 sumó menos de 2 puntos de ahorro y restó casi 4 de exactitud.\n- **Caché sin vencimiento.** Las respuestas sobre precios o stock se vuelven falsas; poné un TTL acorde a cuánto cambia el dato.\n- **Alarmas por promedio.** Esconden la cola: alarmá por p95 o p99 y por `TimeToFirstToken` en los chats.\n- **Usar `EstimatedTPMQuotaUsage` como verdad.** Es una aproximación; el throttling real se ve en `InvocationThrottles`.\n- **Monitorear solo el modelo.** En un agente, la herramienta que falla la mitad de las veces es tu problema, no el modelo.\n- **No tener golden dataset.** Sin preguntas con respuesta conocida, una regresión de calidad se descubre por los reclamos."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Caso real: ArisGlobal y el prompt que crecía",
+      "md": "ArisGlobal, que hace software de farmacovigilancia, contó en el blog de AWS Machine Learning cómo bajó el costo de su motor NavaX en Bedrock. NavaX extrae unos **130 campos** de reportes de eventos adversos en PDF de 10 a 200 páginas, con varias llamadas al modelo por caso. Al sumar clientes farmacéuticos, cada uno con sus reglas y ejemplos, el **prefijo compartido** del prompt creció cerca de un **150 % en 6 meses** y el costo de inferencia por caso, **más de un 200 %**.\n\nEl error de diseño era de orden: cacheaban el documento de cada caso, que casi no se reutiliza, mientras el prefijo compartido (reglas, esquema, ejemplos) se reprocesaba completo en cada pedido. La solución fue **dar vuelta el orden**: primero el prefijo estable, después **un punto de caché**, y al final el documento del caso, sin cachear. Mantuvieron el perfil geográfico de la UE de inferencia entre regiones y los guardrails para enmascarar datos de salud.\n\nResultados informados por la empresa: **65 %** de los tokens de entrada servidos desde la caché, hasta **25 %** menos de latencia de punta a punta en pedidos cacheados, alrededor de **50 %** menos de costo efectivo de entrada y cerca de **40 %** menos de gasto mensual total, con más de 19.000 millones de tokens por mes. Además, monitorean en CloudWatch lecturas y escrituras de caché y recomiendan **alertar si la tasa de aciertos baja de forma sostenida del 65 %**, su línea base. El artículo aclara que los resultados dependen de la estructura del prompt y del tráfico."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "El orden del prompt decide qué se cachea",
+      "mermaid": "flowchart TB\n  subgraph MAL[\"Antes: casi sin reutilización\"]\n    A1[\"Documento del caso\"] --> A2[\"Punto de caché\"]\n    A2 --> A3[\"Reglas, esquema y ejemplos compartidos\"]\n  end\n  subgraph BIEN[\"Después: el prefijo estable se reutiliza\"]\n    B1[\"Reglas, esquema y ejemplos compartidos\"] --> B2[\"Punto de caché\"]\n    B2 --> B3[\"Documento del caso, sin cachear\"]\n  end\n  MAL --> D{\"¿Lo que va antes del punto se repite entre pedidos?\"}\n  BIEN --> D\n  D -- no --> X[\"Se paga la escritura y casi no hay lecturas\"]\n  D -- sí --> Y[\"Lecturas baratas en cada pedido\"]",
+      "pie": "Elaboración propia a partir del caso de ArisGlobal publicado en el blog de AWS Machine Learning y de la documentación de prompt caching de Bedrock (los tramos se procesan en orden tools, system, messages)."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Optimizá el asistente de una mesa de ayuda",
+      "md": "Una mesa de ayuda interna de una empresa de logística de Buenos Aires atiende 12.000 consultas por día. Cada consulta manda un system prompt de 5.000 tokens (procedimientos), 6 fragmentos de RAG de 300 tokens y la pregunta (100 tokens); la respuesta promedio es de 400 tokens. Un 30 % de las preguntas se repiten casi iguales.",
+      "pasos": [
+        "Calculá los tokens de entrada y salida por día sin ninguna optimización.",
+        "Con precios ilustrativos de US$ 3 (entrada) y US$ 15 (salida) por millón, calculá el costo diario.",
+        "Aplicá prompt caching al system prompt (lectura a US$ 0,30; ignorá las escrituras, que son pocas con tráfico constante) y recalculá.",
+        "Bajá de 6 a 3 fragmentos con un reranker y recalculá.",
+        "Proponé una caché semántica para las repetidas: qué umbral elegís y por qué, usando el gráfico de la lección.",
+        "Elegí tres métricas de CloudWatch y una métrica propia, cada una con su alarma.",
+        "Diseñá un golden dataset de 10 preguntas y decí cada cuánto lo corrés."
+      ],
+      "listo": "Está bien si: los tokens de entrada diarios dan 82,8 millones y los de salida 4,8 millones; el costo base da US$ 320,40 por día; con caché baja a US$ 158,40; con reranker baja a US$ 126 (más el costo del reranking); el umbral de caché semántica está entre 0,75 y 0,9 con una justificación de exactitud; las alarmas usan percentiles o throttling y no promedios; y el golden dataset incluye al menos una pregunta sin respuesta en los documentos.",
+      "solucion": "**Tokens por consulta**: 5.000 + 6 × 300 + 100 = 6.900 de entrada; 400 de salida. Por día: 12.000 × 6.900 = **82,8 millones** de entrada y 12.000 × 400 = **4,8 millones** de salida.\n\n**Costo base**: 82,8 × 3 = US$ 248,40 + 4,8 × 15 = US$ 72 → **US$ 320,40 por día**.\n\n**Con prompt caching**: el system prompt pasa a lectura: 12.000 × 5.000 = 60 millones × 0,30 = US$ 18. El resto de la entrada, 12.000 × 1.900 = 22,8 millones × 3 = US$ 68,40. Salida igual, US$ 72. Total **US$ 158,40** (−51 %).\n\n**Con reranker (3 fragmentos)**: se recortan 3 × 300 = 900 tokens por consulta: 12.000 × 900 × 3 / 10⁶ = US$ 32,40 menos. Total 158,40 − 32,40 = **US$ 126** por día (−61 % contra el original), sin contar el reranking, que se cobra aparte.\n\n**Caché semántica**: umbral 0,8 a 0,9. En los datos de AWS, 0,9 dio 74,5 % de aciertos con 92,3 % de exactitud y 0,8 dio 87,6 % con 91,8 %; por debajo de 0,75 la exactitud cae más rápido que lo que sube el ahorro. TTL de un día para procedimientos que cambian poco.\n\n**Métricas**: `InvocationThrottles` > 0 durante 5 minutos; `TimeToFirstToken` p95 > 2.000 ms; `InvocationServerErrors` > 1 % de `Invocations`; propia: tasa de aciertos de caché < 50 % sostenida (como hace ArisGlobal con su línea base).\n\n**Golden dataset**: 10 preguntas con respuesta esperada (procedimientos de despacho, horarios de corte, documentación de importación), 2 sin respuesta en los documentos para medir alucinación; se corre todos los días y en cada cambio de prompt, modelo o índice."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Optimizar una app de IA generativa es **dejar de pagar dos veces por lo mismo y medir lo que de verdad importa**. Lo fijo va primero y se cachea; lo repetido no llega al modelo; lo urgente va en streaming y lo no urgente en lotes. Y se monitorea en capas: tokens y costo, latencia por percentil y primer token, herramientas y agentes, y un **golden dataset** que te avisa cuando el sistema empieza a equivocarse con confianza."
+    }
+  ],
+  "resumen": [
+    "El Dominio 4 vale el **12 %** del examen AIP-C01, unas 8 de las 65 preguntas puntuadas.",
+    "El costo sale de los tokens: se baja controlando contexto y respuesta, eligiendo modelos por nivel, usando **inferencia por lotes** para lo no urgente y cachés.",
+    "El **prompt caching** reutiliza un prefijo fijo (lo estable va primero); la **caché semántica** evita llamadas con un umbral que balancea ahorro y exactitud.",
+    "La latencia percibida baja con **streaming**, pedidos en paralelo y precálculo; temperatura, **top-p** y top-k se ajustan por caso de uso.",
+    "Se monitorea con métricas de `AWS/Bedrock` (tokens, throttling, `TimeToFirstToken`, caché), percentiles, métricas por herramienta y un **golden dataset** para detectar alucinaciones."
+  ],
+  "glosario": [
+    {
+      "es": "Prompt caching",
+      "en": "Prompt caching",
+      "def": "Reutilizar el procesamiento de un prefijo repetido del prompt para cobrar y tardar menos en los pedidos siguientes."
+    },
+    {
+      "es": "Caché semántica",
+      "en": "Semantic cache",
+      "def": "Caché que devuelve una respuesta guardada cuando llega una pregunta parecida por encima de un umbral de similitud."
+    },
+    {
+      "es": "Huella de pedido",
+      "en": "Request fingerprinting",
+      "def": "Hash del pedido normalizado para detectar pedidos idénticos y no volver a llamar al modelo."
+    },
+    {
+      "es": "Punto de caché",
+      "en": "Cache checkpoint",
+      "def": "Marca que cierra el tramo del prompt que se cachea; en Converse se escribe cachePoint."
+    },
+    {
+      "es": "Inferencia por lotes",
+      "en": "Batch inference",
+      "def": "Procesar muchos pedidos en forma asíncrona desde archivos en S3, sin respuesta en tiempo real."
+    },
+    {
+      "es": "Top-p",
+      "en": "Nucleus sampling",
+      "def": "Elegir el próximo token solo entre los más probables cuya probabilidad acumulada supera p."
+    },
+    {
+      "es": "Tiempo hasta el primer token",
+      "en": "Time to first token",
+      "def": "Tiempo entre el pedido y la llegada del primer token en una respuesta con streaming."
+    },
+    {
+      "es": "Golden dataset",
+      "en": "Golden dataset",
+      "def": "Conjunto fijo de preguntas con respuesta conocida que se corre en forma periódica para detectar regresiones."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Tu app agrega la fecha y el nombre del usuario al principio del system prompt y el prompt caching casi nunca acierta. ¿Por qué?",
+      "opciones": [
+        "Porque el modelo no soporta caché",
+        "Porque lo variable al principio cambia el prefijo y se invalida todo lo que viene después",
+        "Porque el TTL es de 1 segundo",
+        "Porque los tokens de caché cuentan doble"
+      ],
+      "correcta": 1,
+      "explicacion": "La caché funciona sobre el **prefijo**: si algo cambia al principio, se invalida lo que sigue. Lo fijo va primero y lo variable al final."
+    },
+    {
+      "pregunta": "La respuesta de Converse trae inputTokens = 200, cacheReadInputTokens = 5.000 y cacheWriteInputTokens = 0. ¿Cuál es la entrada total?",
+      "opciones": [
+        "200",
+        "5.000",
+        "5.200",
+        "4.800"
+      ],
+      "correcta": 2,
+      "explicacion": "`inputTokens` excluye lo cacheado: total = 200 + 5.000 + 0 = **5.200**."
+    },
+    {
+      "pregunta": "Necesitás clasificar 2 millones de reclamos históricos y nadie espera el resultado en el momento. ¿Qué usás?",
+      "opciones": [
+        "Streaming con ConverseStream",
+        "Inferencia por lotes de Bedrock con archivos en S3",
+        "Provisioned Throughput con compromiso de 6 meses",
+        "Latencia optimizada"
+      ],
+      "correcta": 1,
+      "explicacion": "La **inferencia por lotes** procesa en forma asíncrona desde S3 y deja los resultados en S3; es para volumen sin urgencia."
+    },
+    {
+      "pregunta": "Las alarmas de latencia por promedio están en verde, pero los usuarios se quejan. ¿Qué cambiarías primero?",
+      "opciones": [
+        "Alarmar por p95 y por TimeToFirstToken",
+        "Subir la temperatura",
+        "Desactivar el registro de invocaciones",
+        "Pasar a inferencia por lotes"
+      ],
+      "correcta": 0,
+      "explicacion": "El promedio esconde la cola; el **p95** y el tiempo hasta el primer token muestran lo que sienten los usuarios."
+    },
+    {
+      "pregunta": "Según los datos de AWS sobre caché semántica, ¿qué pasó al bajar el umbral de similitud de 0,75 a 0,5?",
+      "opciones": [
+        "El ahorro se duplicó",
+        "El ahorro subió menos de 2 puntos y la exactitud bajó casi 4",
+        "La exactitud subió",
+        "Los aciertos bajaron"
+      ],
+      "correcta": 1,
+      "explicacion": "De 86,3 % a 88,0 % de ahorro y de 91,2 % a 87,5 % de exactitud: **más falsos aciertos por poco ahorro extra**."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "AWS: Guía del examen AIP-C01, Dominio 4",
+      "url": "https://docs.aws.amazon.com/aws-certification/latest/ai-professional-01/ai-professional-01-domain4.html"
+    },
+    {
+      "nombre": "Amazon Bedrock: prompt caching",
+      "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html"
+    },
+    {
+      "nombre": "Amazon Bedrock: métricas de CloudWatch de bedrock-runtime",
+      "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/monitoring-runtime-metrics.html"
+    },
+    {
+      "nombre": "Amazon Bedrock: inferencia por lotes",
+      "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/batch-inference.html"
+    },
+    {
+      "nombre": "Amazon Bedrock: inferencia optimizada para latencia",
+      "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/latency-optimized-inference.html"
+    },
+    {
+      "nombre": "Amazon Bedrock: registro de invocaciones del modelo",
+      "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-invocation-logging.html"
+    },
+    {
+      "nombre": "AWS Database Blog: Lower cost and latency for AI using Amazon ElastiCache as a semantic cache with Amazon Bedrock",
+      "url": "https://aws.amazon.com/blogs/database/lower-cost-and-latency-for-ai-using-amazon-elasticache-as-a-semantic-cache-with-amazon-bedrock/"
+    },
+    {
+      "nombre": "AWS Machine Learning Blog: How ArisGlobal scaled generative AI inference on Amazon Bedrock",
+      "url": "https://aws.amazon.com/blogs/machine-learning/how-arisglobal-scaled-generative-ai-inference-on-amazon-bedrock/"
+    }
+  ],
+  "verificado": "2026-12-16",
+  "videos": [
+    {
+      "titulo": "Prompt Caching in Amazon Bedrock: Hands-on Tutorial with Claude 3.7",
+      "url": "https://www.youtube.com/watch?v=TkO9FOXcOhI",
+      "idioma": "en",
+      "tema": "Prompt caching en Bedrock paso a paso",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "Operational Efficiency & Optimization in Gen AI on AWS",
+      "url": "https://www.youtube.com/watch?v=m_nX0fTLYmI",
+      "idioma": "en",
+      "tema": "Repaso del dominio de eficiencia y optimización",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "CloudWatch GenAI Observability for Amazon Bedrock and Bedrock AgentCore - March 2026",
+      "url": "https://www.youtube.com/watch?v=fEYPUNOjnGs",
+      "idioma": "en",
+      "tema": "Observabilidad de IA generativa con CloudWatch",
+      "verificado": "2026-12-16"
+    }
+  ]
+}

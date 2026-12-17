@@ -10,6 +10,17 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.32.0] - 2026-12-17
+
+### Agregado
+- **16 lecciones nuevas de módulos de programas**:
+  - Johns Hopkins MS in AI: C-1803 (Introducción a la IA agéntica), C-1804 (LLM: teoría y práctica) y C-1805 (Introducción a la IA generativa).
+  - Duke AIPI: C-1901 a C-1905, del curso previo al proyecto con la industria. C-1904 avisa que la página de cursos y el boletín de Duke no dicen lo mismo sobre cuántas electivas se eligen.
+  - Certificación AWS AIP-C01: C-2001 a C-2005, los cinco dominios del examen.
+  - Microsoft AI-103: C-2101 a C-2103 (planificar y gestionar, IA generativa y agéntica, visión por computadora).
+  - Las 16 traen 3 videos de YouTube; la revisión automática los comprueba y elige por vistas y "me gusta".
+- 86 términos nuevos en el diccionario (1.904 en total).
+
 ## [1.31.2] - 2026-12-17
 
 ### Arreglado
