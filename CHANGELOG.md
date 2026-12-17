@@ -10,6 +10,20 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.24.0] - 2026-12-16
+
+### Agregado
+- **16 lecciones nuevas de módulo de programas**, con los temas oficiales de cada módulo en orden, explicación propia, código que corre con su salida, diagramas, gráfico, ejemplo resuelto, ejercicio con solución, glosario, cuestionario, fuentes y videos:
+  - Platzi AI Software Engineer: C-0903 (Git y GitHub, 42 clases sacadas del temario oficial), C-0904 (Fundamentos de Python), C-0905 (Python intermedio), C-0906 (Python POO), C-0908 (Prompt engineering), C-0909 (Fundamentos de LLMs), C-0910 (Configuración de APIs de LLMs), C-0911 (Herramientas de IA para developers), C-0914 (RAG con Microsoft Azure), C-0915 (Arquitectura de software aplicada), C-0916 (Claude API), C-0917 (Devin AI) y C-0918 (OpenAI API).
+  - Stanford CS 329Z: C-1001 (Fundamentos y panorama), C-1002 (LLMs para quienes construyen) y C-1003 (RAG).
+- 75 conceptos nuevos en el diccionario (1.233 en total) y 87 videos candidatos más.
+
+### Para revisar
+- Nombres de modelos y fechas de baja de OpenAI en C-0909, C-0910 y C-0918 salen de su documentación del 16-12-2026 y van a cambiar.
+- C-0917 usa los temas que ya estaban cargados; la página oficial de Devin AI en Platzi hoy muestra 22 clases con otros títulos.
+- Kilo Deploy (C-0911) está en fin de vida y se explica como caso, no como paso a repetir.
+- Quedan 167 módulos de programas por escribir en `tools/pendientes_programas.txt`.
+
 ## [1.23.0] - 2026-12-16
 
 ### Agregado

@@ -1,0 +1,417 @@
+{
+  "id": "C-1002",
+  "titulo": "LLMs para quienes construyen (28 sep)",
+  "subtitulo": "Vas a poder elegir decodificación, contexto, salida estructurada y cómputo de razonamiento sabiendo qué pasa dentro del modelo",
+  "modulo": "Stanford University · CS 329Z: Engineering AI Agents · Módulo 2",
+  "programa": "stanford-cs329z",
+  "minutos": 24,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Explicar cómo un modelo de lenguaje asigna probabilidades y cómo greedy, temperatura, top-k, top-p y búsqueda en haz eligen el próximo token",
+    "Relacionar la atención softmax, la atención lineal y el largo de entrenamiento con el costo y la calidad en contextos largos",
+    "Describir el camino de preentrenamiento, midtraining y postentrenamiento (instrucciones, RLHF, RLVR) y qué comportamientos deja en el modelo",
+    "Distinguir prefill y decode y decidir cuándo conviene escalar en tiempo de prueba con razonamiento, muestreo repetido o autoconsistencia",
+    "Garantizar salidas válidas con decodificación restringida y contratos tipados",
+    "Aplicar prácticas de ingeniería de contexto: herramientas mínimas, recuperación a demanda, caché KV y compactación"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla el **módulo 2 de CS 329Z: Engineering AI Agents**, el curso de posgrado de **Stanford University** dictado por Diyi Yang, Michael Ryan y John Yang. Es la clase del lunes 28 de septiembre, *LLMs for Builders* (LLMs para quienes construyen). El tema del módulo es uno:\n\n1. Lo que hay que saber de los modelos para usarlos como componente\n\nLa página oficial del curso lo baja a seis subtemas, que seguimos en este orden: estrategias de **decodificación**; **atención** en el transformer (incluidas las variantes lineales e híbridas) y el **largo de contexto**; el camino que va del **preentrenamiento al postentrenamiento**; la **inferencia** y el escalado en tiempo de prueba; la **salida estructurada** con decodificación restringida; y la **ingeniería de contexto**.\n\nLa idea del módulo no es que entrenes un modelo (eso es CS336 o CS224N), sino que entiendas qué hay debajo para tomar buenas decisiones cuando el modelo es una pieza de tu agente: qué temperatura usar, por qué un contexto larguísimo sale caro y rinde peor, por qué un modelo adula, cuándo conviene gastar más tokens pensando y cómo garantizar que la salida sea JSON válido. Las diapositivas oficiales lo plantean con dos objetivos: explicar las decisiones de diseño al entrenar y al servir un LLM, y conectarlas con los límites que afectan a las aplicaciones."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Qué es un modelo de lenguaje, visto desde afuera",
+      "md": "Para quien construye, un **modelo de lenguaje** es una función que, dado un texto, devuelve una **distribución de probabilidad** sobre el próximo **token** (un pedazo de palabra). La probabilidad de una frase completa es el producto de las probabilidades de cada token dado lo anterior:\n\n$P(x_1,\\dots,x_n) = \\prod_t P(x_t \\mid x_1,\\dots,x_{t-1})$\n\nEsos productos dan números ridículamente chicos (una frase de cuatro tokens puede tener probabilidad 0,00012), así que en la práctica se suman **logaritmos**: en vez de multiplicar 0,05 × 0,02 × 0,30 × 0,40 se suman sus logaritmos naturales y da −9,03. Es lo mismo, pero no se va a cero en la computadora.\n\nEl curso separa dos familias. Un modelo **discriminativo** (regresión logística, SVM) aprende a separar clases. Un modelo **generativo** (los de difusión, los LLM) aprende cómo se distribuyen los datos, y por eso se puede **muestrear**: pedirle que \"invente\" el siguiente token según esas probabilidades. Todo lo que hace un agente (escribir un plan, llamar una herramienta, responder) sale de repetir ese paso, un token por vez."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Estrategias de decodificación: cómo se elige el próximo token",
+      "md": "Tener la distribución no alcanza: hay que decidir qué token sale. A eso se le llama **decodificación** y cada estrategia es una perilla que vas a encontrar en cualquier API.\n\n- **Greedy (voraz)**: siempre el más probable. Es determinista y barato, pero en textos largos tiende a repetirse. En la biblioteca `transformers` de Hugging Face es la estrategia por defecto.\n- **Muestreo con temperatura**: se dividen los *logits* (los puntajes antes del softmax) por una temperatura $T$ y se vuelve a normalizar. Con $T<1$ la distribución se afila y gana el favorito; con $T>1$ se aplana y aparecen opciones raras. En términos de probabilidades, equivale a elevar cada una a la $1/T$ y renormalizar.\n- **Top-k**: se queda con los $k$ tokens más probables y renormaliza. Corta la cola larga de disparates.\n- **Top-p o núcleo (*nucleus*)**: se queda con el conjunto mínimo de tokens cuya probabilidad acumulada llega a $p$. A diferencia de top-k, se adapta: si el modelo está seguro, el núcleo tiene uno o dos tokens; si duda, tiene muchos.\n- **Búsqueda en haz (*beam search*)**: mantiene varias secuencias candidatas a la vez y devuelve la de mayor probabilidad total. Cuesta más tiempo y memoria.\n\nLa guía práctica del curso: **matemática y código piden temperatura baja**, porque hay una respuesta correcta y la creatividad suma errores; **escritura creativa pide más diversidad**. En un agente esto se traduce en algo concreto: el paso que elige una herramienta o arma un JSON va con temperatura baja; el paso que propone ideas o genera variantes para después votar, con temperatura más alta."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: temperatura, top-k, top-p y probabilidad de una frase",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\n# Distribución de juguete para el próximo token después de \"La clase fue sobre\"\ntokens = [\"agentes\", \"modelos\", \"datos\", \"la\", \"pizza\"]\np = np.array([0.40, 0.30, 0.15, 0.10, 0.05])\nlogits = np.log(p)                      # trabajamos con logits, como el modelo\n\ndef softmax(z):\n    z = z - z.max()                     # estabilidad numérica\n    e = np.exp(z)\n    return e / e.sum()\n\ndef con_temperatura(logits, T):\n    return softmax(logits / T)\n\ndef top_k(probs, k):\n    q = np.zeros_like(probs)\n    idx = np.argsort(probs)[::-1][:k]\n    q[idx] = probs[idx]\n    return q / q.sum()\n\ndef top_p(probs, umbral):\n    orden = np.argsort(probs)[::-1]\n    acumulada = np.cumsum(probs[orden])\n    corte = np.searchsorted(acumulada, umbral) + 1   # núcleo mínimo que llega al umbral\n    q = np.zeros_like(probs)\n    q[orden[:corte]] = probs[orden[:corte]]\n    return q / q.sum()\n\nfor T in (0.5, 1.0, 1.5):\n    print(f\"T={T}:\", np.round(con_temperatura(logits, T), 3))\nprint(\"greedy ->\", tokens[int(np.argmax(p))])\nprint(\"top-k=2:\", np.round(top_k(p, 2), 3))\nprint(\"top-p=0.8:\", np.round(top_p(p, 0.8), 3))\n\n# Muestreo repetido: qué tan variadas salen 1.000 respuestas\nrng = np.random.default_rng(0)\nfor nombre, q in [(\"T=0.5\", con_temperatura(logits, 0.5)), (\"T=1.5\", con_temperatura(logits, 1.5))]:\n    muestras = rng.choice(len(tokens), size=1000, p=q)\n    print(nombre, \"-> 'pizza' salió\", int((muestras == 4).sum()), \"veces de 1000\")\n\n# Probabilidad de una secuencia: producto de condicionales, mejor como suma de logs\ncondicionales = [0.05, 0.02, 0.30, 0.40]   # P(La), P(clase|La), P(fue|La clase), P(sobre|...)\nprint(\"producto:\", f\"{np.prod(condicionales):.3e}\")\nprint(\"suma de logs:\", round(float(np.sum(np.log(condicionales))), 3))",
+      "salida": "T=0.5: [0.561 0.316 0.079 0.035 0.009]\nT=1.0: [0.4  0.3  0.15 0.1  0.05]\nT=1.5: [0.334 0.276 0.174 0.133 0.084]\ngreedy -> agentes\ntop-k=2: [0.571 0.429 0.    0.    0.   ]\ntop-p=0.8: [0.471 0.353 0.176 0.    0.   ]\nT=0.5 -> 'pizza' salió 10 veces de 1000\nT=1.5 -> 'pizza' salió 81 veces de 1000\nproducto: 1.200e-04\nsuma de logs: -9.028",
+      "pie": "Solo NumPy. La distribución es inventada para el ejemplo. Fijate en el muestreo: con T=0,5 el token absurdo (\"pizza\") sale 10 veces de 1.000; con T=1,5, 81 veces. Esa es la razón para bajar la temperatura en pasos que tienen que ser exactos."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Cómo cambia la distribución con la temperatura",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "agentes",
+            "modelos",
+            "datos",
+            "la",
+            "pizza"
+          ],
+          "datasets": [
+            {
+              "label": "T = 0,5",
+              "data": [
+                0.561,
+                0.316,
+                0.079,
+                0.035,
+                0.009
+              ]
+            },
+            {
+              "label": "T = 1,0 (original)",
+              "data": [
+                0.4,
+                0.3,
+                0.15,
+                0.1,
+                0.05
+              ]
+            },
+            {
+              "label": "T = 2,0",
+              "data": [
+                0.3,
+                0.26,
+                0.184,
+                0.15,
+                0.106
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Próximo token"
+              }
+            },
+            "y": {
+              "title": {
+                "display": true,
+                "text": "Probabilidad"
+              },
+              "min": 0,
+              "max": 0.6
+            }
+          }
+        }
+      },
+      "pie": "Valores calculados con el juguete de arriba: cada probabilidad elevada a 1/T y renormalizada. La distribución original es ilustrativa, no sale de un modelo real."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: temperatura, núcleo y pérdida",
+      "md": "Tomá la distribución del juguete: agentes 0,40; modelos 0,30; datos 0,15; la 0,10; pizza 0,05. Vamos a aplicar $T = 0{,}5$, después top-p con $p = 0{,}8$, y al final calcular la pérdida de entrenamiento si el token correcto era \"agentes\".",
+      "pasos": [
+        "Con $T = 0{,}5$, cada probabilidad se eleva a $1/T = 2$: 0,16; 0,09; 0,0225; 0,01; 0,0025.",
+        "Se suman: 0,16 + 0,09 + 0,0225 + 0,01 + 0,0025 = 0,285.",
+        "Se divide cada una por 0,285: agentes 0,561; modelos 0,316; datos 0,079; la 0,035; pizza 0,009. Coincide con la salida del juguete. El favorito pasó de 40 % a 56 %.",
+        "Ahora top-p = 0,8 sobre la distribución original. Ordenada, la acumulada es 0,40; 0,70; 0,85. La primera que llega a 0,8 es la tercera, así que el núcleo tiene tres tokens.",
+        "Se renormaliza dentro del núcleo: 0,40 / 0,85 = 0,471; 0,30 / 0,85 = 0,353; 0,15 / 0,85 = 0,176. \"la\" y \"pizza\" quedan en cero.",
+        "Pérdida de entropía cruzada si el token correcto era \"agentes\": $-\\ln(0{,}40) = 0{,}916$. Si el modelo le hubiera dado 0,05, la pérdida sería $-\\ln(0{,}05) = 3{,}0$: equivocarse con confianza se castiga mucho más.",
+        "Conclusión práctica: temperatura y núcleo no cambian lo que el modelo sabe, solo cuánto riesgo tomás al elegir. Si tu agente arma comandos de bash, cada token raro que dejes entrar es un error posible."
+      ]
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Las mismas perillas en una biblioteca real (Hugging Face transformers)",
+      "lenguaje": "python",
+      "codigo": "# pip install transformers torch   -- descarga el modelo la primera vez\nfrom transformers import AutoTokenizer, AutoModelForCausalLM\n\nnombre = \"gpt2\"                       # modelo chico, solo para ver el efecto\ntok = AutoTokenizer.from_pretrained(nombre)\nmodelo = AutoModelForCausalLM.from_pretrained(nombre)\nentrada = tok(\"The class was about\", return_tensors=\"pt\")\n\ngreedy = modelo.generate(**entrada, max_new_tokens=20)                 # por defecto: greedy\nmuestreo = modelo.generate(**entrada, max_new_tokens=20, do_sample=True,\n                           temperature=0.7, top_k=50, top_p=0.9)\nhaz = modelo.generate(**entrada, max_new_tokens=20, num_beams=4)      # beam search\n\nfor nombre_estrategia, salida in [(\"greedy\", greedy), (\"muestreo\", muestreo), (\"haz\", haz)]:\n    print(nombre_estrategia, \"->\", tok.decode(salida[0], skip_special_tokens=True))",
+      "pie": "Según la guía de estrategias de generación de Hugging Face: greedy es lo predeterminado, el muestreo se activa con `do_sample=True` y la búsqueda en haz con `num_beams` mayor que 1. Necesita instalar `transformers` y `torch` y bajar el modelo, así que no se ejecutó acá."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Arquitectura: atención, su costo y el largo de contexto",
+      "md": "Casi todos los LLM que vas a usar son **transformers de solo decodificador**: cada token se convierte en un vector (más información de posición), pasa por N bloques iguales y al final una capa lo proyecta sobre todo el vocabulario con un softmax. Cada bloque tiene **autoatención causal multicabeza**, normalización, conexiones residuales y una red *feed-forward*.\n\n**La atención, en una línea.** De cada token salen tres vectores: consulta $Q$, clave $K$ y valor $V$. El resultado es $\\text{softmax}(QK^\\top/\\sqrt{d_k})\\,V$: cada token compara su consulta con las claves de todos los anteriores, convierte esas similitudes en pesos y promedia los valores. La máscara causal impide mirar hacia adelante. Con varias cabezas se repite con pesos distintos y se concatenan los resultados.\n\n**El precio.** La atención se paraleliza muy bien en GPU (por eso desplazó a las redes recurrentes), pero compara cada token con todos: con $n$ tokens son del orden de $n^2$ pares. Pasar de 10.000 a 100.000 tokens multiplica por 100 ese trabajo. Además, al generar, el modelo guarda las claves y valores de todo lo anterior en la **caché KV**, que crece linealmente con el contexto y ocupa memoria de GPU.\n\n**Atención lineal e híbridos.** La atención lineal saca el softmax y cambia el orden de las multiplicaciones: calcula primero el producto de claves y valores y lo acumula en un **estado de tamaño fijo**, como una red recurrente (la idea del paper de Katharopoulos y otros, de 2020, que presenta los transformers como RNN). El costo pasa a ser lineal en $n$ y la memoria constante. A cambio, comprimir todo en un estado fijo hace que le cueste más recordar detalles de contextos largos; el curso cita el benchmark RULER para mostrarlo. Por eso los modelos recientes **mezclan** capas de atención completa con capas lineales.\n\n**¿De dónde sale el límite de contexto?** La arquitectura no pone un tope duro. El límite práctico es el largo con el que se entrenó el modelo, porque tiene que haber aprendido a usar sus codificaciones de posición en ese rango. Un modelo que \"acepta\" un millón de tokens no necesariamente los usa bien."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: atención causal, atención lineal y memoria de la caché KV",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\nrng = np.random.default_rng(1)\nn, d = 4, 8                                   # 4 tokens, vectores de dimensión 8\nX = rng.normal(size=(n, d))\nWQ, WK, WV = (rng.normal(size=(d, d)) / np.sqrt(d) for _ in range(3))\nQ, K, V = X @ WQ, X @ WK, X @ WV\n\n# Atención softmax causal: cada token mira solo hacia atrás\npuntajes = Q @ K.T / np.sqrt(d)               # matriz n x n: n^2 comparaciones\nmascara = np.triu(np.ones((n, n), dtype=bool), k=1)\npuntajes[mascara] = -np.inf\npesos = np.exp(puntajes - puntajes.max(axis=1, keepdims=True))\npesos /= pesos.sum(axis=1, keepdims=True)\nsalida = pesos @ V\nprint(\"pesos de atención (fila = token que mira):\")\nprint(np.round(pesos, 2))\n\n# Atención lineal causal: sin softmax, con un estado S de tamaño fijo d x d\nphi = lambda x: np.where(x > 0, x + 1, np.exp(x))   # mapa positivo (elu + 1)\nS = np.zeros((d, d)); z = np.zeros(d)\nfor t in range(n):\n    S += np.outer(phi(K[t]), V[t])            # el estado no crece con t\n    z += phi(K[t])\n    y = phi(Q[t]) @ S / (phi(Q[t]) @ z)\nprint(\"estado de la atención lineal:\", S.shape, \"-> igual para 4 o para 1 millón de tokens\")\n\n# Cuánto crece cada cosa con el largo del contexto\nfor tokens in (1_000, 10_000, 100_000):\n    print(f\"{tokens:>7} tokens: pares de atención = {tokens**2:.1e}\")\n\n# Memoria de la caché KV (modelo ilustrativo: 32 capas, 8 cabezas KV de 128, fp16)\ncapas, cabezas_kv, dim_cabeza, bytes_por_valor = 32, 8, 128, 2\npor_token = 2 * capas * cabezas_kv * dim_cabeza * bytes_por_valor   # K y V\nfor tokens in (8_000, 128_000):\n    print(f\"caché KV con {tokens:>6} tokens: {por_token * tokens / 2**30:.2f} GiB\")",
+      "salida": "pesos de atención (fila = token que mira):\n[[1.   0.   0.   0.  ]\n [0.52 0.48 0.   0.  ]\n [0.32 0.4  0.29 0.  ]\n [0.1  0.82 0.08 0.  ]]\nestado de la atención lineal: (8, 8) -> igual para 4 o para 1 millón de tokens\n   1000 tokens: pares de atención = 1.0e+06\n  10000 tokens: pares de atención = 1.0e+08\n 100000 tokens: pares de atención = 1.0e+10\ncaché KV con   8000 tokens: 0.98 GiB\ncaché KV con 128000 tokens: 15.62 GiB",
+      "pie": "Solo NumPy. La última fila muestra 0. en la diagonal por redondeo: el valor real es 0,003. La configuración de la caché KV (32 capas, 8 cabezas KV de dimensión 128, 2 bytes por valor) es ilustrativa; la fórmula es 2 (K y V) × capas × cabezas KV × dimensión × bytes × tokens."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Del preentrenamiento al postentrenamiento",
+      "md": "Saber cómo se entrenó un modelo explica muchas de sus manías.\n\n**Pérdida.** Todo el entrenamiento minimiza la **entropía cruzada**: $-\\log P(\\text{token correcto})$, promediada sobre billones de posiciones. Es lo que calculamos a mano más arriba.\n\n**Preentrenamiento.** El modelo aprende a predecir el siguiente token sobre texto masivo de la web, libros y código. La parte difícil es la **curaduría de datos**: extraer texto del HTML, identificar el idioma, aplicar filtros por reglas y de calidad, y **deduplicar**. El curso muestra conjuntos públicos como The Pile (800 GB) o DataComp-LM, y trabajos sobre cómo elegir las **proporciones** de cada dominio en la mezcla.\n\n**Midtraining.** Una etapa intermedia que corre la mezcla hacia dominios objetivo, como matemática y código, antes del ajuste final. La evidencia que cita el curso indica que meter datos del dominio ya en el preentrenamiento suele ayudar más que dejarlos solo para el final.\n\n**Postentrenamiento.** Convierte un predictor de texto en un asistente:\n\n- **Ajuste por instrucciones**: ejemplos de instrucción y respuesta.\n- **Aprendizaje por preferencias humanas (RLHF)**, al estilo InstructGPT: personas comparan respuestas y el modelo aprende a preferir las elegidas. El curso marca sus problemas: anotadores poco confiables, preferencias que varían y una optimización que puede premiar la **adulación** y el tono autoritario. Si tu agente te da la razón demasiado rápido, parte de la explicación está acá.\n- **RL con recompensas verificables (RLVR)**: la recompensa sale de algo que se puede chequear, como tests unitarios, pruebas en Lean, coincidencia exacta o el estado de un sistema. Funciona muy bien en matemática y código, pero el verificador tiene que estar bien diseñado o el modelo aprende a engañarlo.\n- **Entrenamiento específico para agentes**: por ejemplo, SWE-smith genera a escala tareas de ingeniería de software para entrenar agentes de código.\n\nPara vos, como constructor, la consecuencia es elegir modelos según **en qué fueron postentrenados**: uno ajustado con RLVR en código va a ser mejor arreglando tests que redactando un mail diplomático."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "El camino de un LLM: de los datos a la respuesta",
+      "mermaid": "flowchart LR\n  A[\"Texto web, libros y código\"] --> B[\"Extracción, idioma, filtros y deduplicación\"]\n  B --> C[\"Preentrenamiento: predecir el próximo token\"]\n  C --> D[\"Midtraining: más matemática y código\"]\n  D --> E[\"Ajuste por instrucciones\"]\n  E --> F[\"Preferencias humanas: RLHF\"]\n  E --> G[\"Recompensas verificables: RLVR\"]\n  F --> H[\"Modelo listo para servir\"]\n  G --> H\n  H --> I[\"Prefill: lee todo el prompt en paralelo\"]\n  I --> J[\"Decode: un token por vez con la caché KV\"]\n  J --> K{\"¿Terminó?\"}\n  K -- no --> J\n  K -- sí --> L[\"Respuesta para tu agente\"]",
+      "pie": "Resumen de las secciones de entrenamiento e inferencia de la clase 2 de CS 329Z."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Inferencia: prefill, decode y escalado en tiempo de prueba",
+      "md": "**Dos fases con cuellos de botella distintos.** En el **prefill** el modelo procesa todo el prompt de una vez y en paralelo: está más cerca de estar limitado por cómputo. En el **decode** genera un token por vez y en cada paso tiene que leer los pesos y la caché KV desde la memoria: está limitado por **ancho de banda de memoria** (el curso lo muestra con el modelo *roofline*). Por eso un prompt largo se paga sobre todo en tiempo al primer token, y una respuesta larga, en tiempo total. En un agente que hace 30 pasos, cada paso repite las dos fases.\n\n**Decodificación especulativa.** Un modelo chico \"borrador\" propone varios tokens y el modelo grande los verifica de una sola pasada; los que acepta salen casi gratis. Rinde más en dominios predecibles, como código repetitivo.\n\n**Escalado en tiempo de prueba (*test-time scaling*).** En vez de un modelo más grande, gastás más cómputo al responder:\n\n- **Cadena de pensamiento**: pedir el razonamiento paso a paso mejora problemas de varios pasos.\n- **Modelos de razonamiento**: están entrenados para escribir tokens de pensamiento y revisar su trabajo. El ejemplo del curso es una campera de US$ 80 que sube 25 % y después baja 25 %: el precio final es US$ 75, no 80, y el modelo se da cuenta al revisar.\n- **Control del esfuerzo**: varios modelos exponen niveles. Según la clase, GPT-OSS acepta esfuerzo bajo, medio o alto desde el prompt de sistema, y otros penalizan en el entrenamiento las respuestas que se pasan del presupuesto.\n- **Muestreo repetido**: generar muchas respuestas mejora mucho los resultados **si tenés un verificador** (un test, un compilador) que elija la buena.\n- **Autoconsistencia**: si no hay verificador, se muestrean varios razonamientos con temperatura y se vota la respuesta más frecuente.\n\nEl costo es lineal: cinco muestras cuestan cinco veces los tokens de salida. Vale la pena en pasos críticos y verificables, no en cada saludo."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Decisiones del modelo y qué hacés con ellas en tu agente",
+      "columnas": [
+        "Decisión de diseño",
+        "Qué limita o provoca",
+        "Qué hacés como constructor"
+      ],
+      "filas": [
+        [
+          "Decodificación por muestreo",
+          "Variación entre corridas; tokens raros con temperatura alta",
+          "Temperatura baja en pasos exactos (herramientas, JSON, código); más alta donde querés variedad"
+        ],
+        [
+          "Atención softmax completa",
+          "Costo del orden de n² y caché KV que crece con el contexto",
+          "No llenar la ventana porque sí; recuperar solo lo relevante"
+        ],
+        [
+          "Atención lineal o híbrida",
+          "Contexto largo más barato, pero peor memoria de detalles",
+          "Probar con tus propios casos largos antes de confiar en el número de la ficha"
+        ],
+        [
+          "Largo de entrenamiento",
+          "El modelo usa bien solo el rango que vio al entrenar",
+          "Medir el rendimiento real con contextos del tamaño que vas a usar"
+        ],
+        [
+          "RLHF",
+          "Adulación y tono seguro aunque no tenga razón",
+          "Pedir evidencia, verificar con herramientas y no aceptar el sí fácil"
+        ],
+        [
+          "RLVR en código y matemática",
+          "Muy bueno donde hay verificador; puede explotar verificadores flojos",
+          "Elegir modelo según la tarea; diseñar tests difíciles de engañar"
+        ],
+        [
+          "Decode limitado por memoria",
+          "Las respuestas largas tardan y cuestan",
+          "Pedir salidas cortas y estructuradas; usar modelos chicos en pasos simples"
+        ]
+      ],
+      "pie": "Elaboración propia a partir de las diapositivas de la clase 2 de CS 329Z."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Salida estructurada con decodificación restringida",
+      "md": "Un agente es un sistema compuesto: el modelo le pasa datos a un parser, a una herramienta, a otro modelo. El curso lo dice así: los componentes necesitan un **contrato compartido** de entrada y salida. Si el modelo devuelve `\"Reunion!\"` cuando tu código espera `\"reunion\"`, el sistema se rompe aunque el modelo \"haya entendido\".\n\nHay tres niveles de garantía:\n\n1. **Pedirlo en el prompt** (\"respondé en JSON\"). Funciona casi siempre, que en producción es lo mismo que decir que falla todos los días.\n2. **Validar y reintentar**: parsear, y si falla, devolverle el error al modelo. Sirve, pero gasta llamadas.\n3. **Decodificación restringida**: en cada paso se **enmascaran** los tokens que harían inválida la salida, de modo que el modelo solo puede elegir entre los que respetan la gramática. SGLang, uno de los sistemas que cita el curso, lo implementa con **máquinas de estados finitos** que siguen el esquema. Así la salida cumple el formato por construcción.\n\nOjo: la restricción garantiza la **forma**, no la **verdad**. Un JSON perfecto puede traer un email equivocado. Y si el esquema es muy rígido o está mal pensado, obligás al modelo a elegir entre opciones que no le cierran.\n\n**Firmas de DSPy.** El curso muestra las *signatures* de DSPy: declarás campos de entrada y salida con tipos (por ejemplo, un nombre `str`, un email que puede ser `None` y una intención que es un `Literal` con tres valores) y el framework se encarga de pedir y parsear. **Clasificadores** chicos sobre embeddings (el curso los llama modelos \"Sistema 1\") también sirven para decisiones rápidas del agente, como enrutar un pedido, sin pagar un LLM grande."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: decodificación restringida y voto por mayoría",
+      "lenguaje": "python",
+      "codigo": "import json\nfrom math import comb\n\n# --- Decodificación restringida: el campo \"intencion\" solo puede ser uno de estos valores ---\nPERMITIDOS = [\"reunion\", \"presentacion\", \"seguimiento\"]\n\ndef modelo_de_juguete(prefijo):\n    \"\"\"Devuelve probabilidades del próximo 'token' (acá, una letra o fin '$').\"\"\"\n    if prefijo == \"\":\n        return {\"R\": 0.5, \"r\": 0.3, \"s\": 0.2}       # al modelo le gusta la mayúscula\n    if prefijo.lower() == \"reunion\":\n        return {\"!\": 0.6, \"$\": 0.4}                 # y agregar signos\n    siguiente = {\"r\": \"e\", \"re\": \"u\", \"reu\": \"n\", \"reun\": \"i\", \"reuni\": \"o\", \"reunio\": \"n\",\n                 \"s\": \"e\", \"se\": \"g\", \"seg\": \"u\", \"segu\": \"i\", \"segui\": \"m\", \"seguim\": \"i\",\n                 \"seguimi\": \"e\", \"seguimie\": \"n\", \"seguimien\": \"t\", \"seguimient\": \"o\"}\n    letra = siguiente.get(prefijo.lower())\n    return {letra: 1.0} if letra else {\"$\": 1.0}\n\ndef decodificar(restringido):\n    salida = \"\"\n    while True:\n        probs = modelo_de_juguete(salida)\n        if restringido:   # máscara: solo tokens que dejan un prefijo de algún valor permitido\n            validos = {t: p for t, p in probs.items()\n                       if (t == \"$\" and salida in PERMITIDOS)\n                       or (t != \"$\" and any(v.startswith(salida + t) for v in PERMITIDOS))}\n            probs = validos\n        token = max(probs, key=probs.get)        # greedy sobre lo que quedó\n        if token == \"$\":\n            return salida\n        salida += token\n\nfor modo in (False, True):\n    valor = decodificar(modo)\n    print(\"restringido\" if modo else \"libre      \", \"->\", json.dumps({\"intencion\": valor}),\n          \"válido:\", valor in PERMITIDOS)\n\n# --- Autoconsistencia: votar por mayoría entre n muestras independientes ---\ndef prob_mayoria_correcta(p, n):\n    return sum(comb(n, k) * p**k * (1 - p)**(n - k) for k in range(n // 2 + 1, n + 1))\n\nfor n in (1, 5, 15):\n    print(f\"p=0.6, n={n:>2}: la mayoría acierta con prob. {prob_mayoria_correcta(0.6, n):.3f}\")",
+      "salida": "libre       -> {\"intencion\": \"Reunion!\"} válido: False\nrestringido -> {\"intencion\": \"reunion\"} válido: True\np=0.6, n= 1: la mayoría acierta con prob. 0.600\np=0.6, n= 5: la mayoría acierta con prob. 0.683\np=0.6, n=15: la mayoría acierta con prob. 0.787",
+      "pie": "Solo biblioteca estándar. El \"modelo\" elige letra por letra; la máscara solo deja pasar tokens que mantienen la salida como prefijo de un valor permitido. La cuenta de autoconsistencia supone respuestas independientes y solo dos resultados posibles (bien o mal), que es el caso más exigente: si los errores se reparten entre muchas respuestas distintas, votar ayuda todavía más."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Contrato tipado con una firma de DSPy",
+      "lenguaje": "python",
+      "codigo": "# pip install dspy   -- necesita una clave de API del proveedor del modelo\nfrom typing import Literal, Optional\nimport dspy\n\ndspy.configure(lm=dspy.LM(\"openai/gpt-4o-mini\"))   # cambialo por el modelo que uses\n\n\nclass ExtraerContacto(dspy.Signature):\n    \"\"\"Extraé los datos de contacto y la intención de un mail.\"\"\"\n    mail: str = dspy.InputField()\n    nombre: str = dspy.OutputField()\n    email: Optional[str] = dspy.OutputField()\n    intencion: Literal[\"reunion\", \"presentacion\", \"seguimiento\"] = dspy.OutputField()\n\n\nextraer = dspy.Predict(ExtraerContacto)\nr = extraer(mail=\"Hola, soy Ana Ruiz (ana@ejemplo.com). ¿Nos juntamos el jueves para ver el piloto?\")\nprint(r.nombre, r.email, r.intencion)",
+      "pie": "Adaptación al español del ejemplo de extracción de contactos de la clase (campos nombre, email opcional e intención como Literal). Necesita instalar `dspy` y una clave de API; no se ejecutó acá."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Ingeniería de contexto",
+      "md": "El último subtema junta todo lo anterior. La clase se apoya en el artículo de Anthropic *Effective context engineering for AI agents* (29 de septiembre de 2025), que define la **ingeniería de contexto** como curar **todos** los tokens que el modelo ve en cada llamada (prompt de sistema, historial, memorias, resultados de herramientas, archivos), no solo redactar la instrucción. La pregunta guía es qué configuración de contexto tiene más chances de producir el comportamiento que querés.\n\n**Por qué más no es mejor.** El artículo habla de un **presupuesto de atención**: con $n$ tokens hay $n^2$ relaciones de a pares, y a medida que el contexto crece, la capacidad del modelo para capturarlas se estira. A ese deterioro se lo llama **context rot**: la capacidad de recordar con precisión lo que está en el contexto baja cuando la ventana se llena. El curso lo muestra con el benchmark OOLONG de razonamiento en contexto largo.\n\n**Prácticas concretas que aparecen en la clase y en el artículo:**\n\n- **Prompt de sistema a la altura justa**: ni reglas *if-else* frágiles ni vaguedades. Empezar mínimo y agregar instrucciones solo cuando ves una falla.\n- **Pocas herramientas, bien separadas.** El curso cita al agente de código Pi, que trabaja con solo cuatro: leer, escribir, editar y bash.\n- **Recuperar justo a tiempo** en vez de precargar todo: guardar referencias livianas (rutas, consultas) y traer el contenido con herramientas. Es el tema de la clase siguiente (RAG).\n- **Respetar la caché KV**: agregar mensajes al final. Si editás algo del principio, cambian las posiciones y se invalida la caché, y pagás de nuevo todo el prefill.\n- **Compactación**: cuando la charla se acerca al límite, resumir y seguir en una ventana nueva. La decisión difícil es qué conservar: si guardás demasiado, vas a tener que compactar seguido; si tirás demasiado, perdés algo crítico.\n- **Medir**: no hay una forma correcta de armar el contexto; las decisiones se validan con evals. La tarea 1 del curso, *Construir un harness agéntico*, es justamente para experimentar con esto.\n\nLa clase cierra mencionando los **modelos de lenguaje recursivos** (RLM) como otra filosofía: en vez de meter todo en una ventana, el modelo trata el contexto como algo que puede examinar y procesar en partes."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Caso real: cómo arma el contexto Claude Code",
+      "md": "El artículo de Anthropic describe un enfoque híbrido en **Claude Code**: algunos archivos de instrucciones (`CLAUDE.md`) se cargan desde el principio, y el resto del repositorio se explora a demanda con herramientas como `glob` y `grep`. Así el agente no gasta la ventana en miles de archivos que no va a tocar, pero arranca sabiendo las reglas del proyecto.\n\nEl mismo texto cuenta otras dos técnicas usadas en agentes largos: **notas estructuradas** fuera de la ventana (un archivo de pendientes que el agente relee) y **subagentes** que trabajan con contexto limpio y devuelven un resumen condensado, a menudo de 1.000 a 2.000 tokens, al agente principal.\n\n**Cuentas rápidas para dimensionar.** Con el modelo ilustrativo del juguete, cada token de contexto ocupa 128 KiB de caché KV: 128.000 tokens son 15,6 GiB solo de caché, por conversación. Y si un agente de 30 pasos arrastra 40.000 tokens de historial en cada llamada, manda 1,2 millones de tokens de entrada en una sola tarea. Recortar el contexto a la mitad no es un detalle estético: es la mitad de la factura y, por el *context rot*, muchas veces mejores respuestas."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes, costos y límites",
+      "md": "- **Usar temperatura alta en todo** \"para que sea más natural\": en pasos de herramientas, un token raro es un comando roto.\n- **Creer que temperatura 0 es determinismo total**: reduce mucho la variación, pero el procesamiento en lotes y la aritmética de punto flotante del servidor pueden cambiar resultados entre corridas. Diseñá el agente para tolerarlo.\n- **Confiar en el número de la ficha del contexto**: que un modelo acepte un contexto enorme no dice cuánto recuerda de lo que está en el medio. Probalo con tus datos.\n- **Editar el principio del historial en cada turno** (por ejemplo, poner la fecha y hora arriba del todo): invalida la caché y encarece cada llamada.\n- **Pedir JSON solo por prompt en producción**: usá salida estructurada nativa o decodificación restringida y validá igual el contenido.\n- **Gastar razonamiento en todo**: el esfuerzo alto multiplica tokens y latencia; reservalo para pasos difíciles y verificables.\n- **Tomar la seguridad del modelo como verdad**: el postentrenamiento con preferencias puede premiar el tono seguro. Pedí que cite la fuente o la herramienta de la que sacó el dato."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: configurar el modelo de un agente que lee remitos",
+      "md": "Tu agente lee remitos escaneados de un depósito, extrae proveedor, número y cantidad de bultos, y decide si el remito coincide con la orden de compra. Usá la distribución del juguete (0,40; 0,30; 0,15; 0,10; 0,05) y un modelo ilustrativo de 40 capas, 8 cabezas KV de dimensión 128 y 2 bytes por valor.",
+      "pasos": [
+        "Calculá a mano la distribución con temperatura 2 y la que queda con top-k = 3. Decí cuál usarías para el paso de extracción y por qué.",
+        "Calculá cuánta memoria de caché KV ocupa una conversación de 32.000 tokens con ese modelo.",
+        "Escribí el contrato de salida del paso de extracción: campos, tipos y valores permitidos para el resultado de la comparación.",
+        "Para la decisión \"coincide o no coincide\", un modelo acierta 70 % de las veces. Calculá con qué probabilidad acierta la mayoría de 3 muestras independientes.",
+        "Proponé dos medidas de ingeniería de contexto para que el agente procese 200 remitos seguidos sin degradarse."
+      ],
+      "listo": "Está bien si: la distribución con T = 2 da 0,300; 0,260; 0,184; 0,150; 0,106 y la de top-k = 3 da 0,471; 0,353; 0,176; la caché da cerca de 4,9 GiB; el contrato tiene tipos cerrados (por ejemplo un Literal para el resultado); la mayoría de 3 da 0,784; y las medidas de contexto no consisten en \"meter todo en la ventana\".",
+      "solucion": "**1. Distribuciones.** Con $T = 2$ cada probabilidad se eleva a 0,5: 0,6325; 0,5477; 0,3873; 0,3162; 0,2236, que suman 2,1073. Normalizando: **0,300; 0,260; 0,184; 0,150; 0,106**. Con top-k = 3 quedan 0,40; 0,30; 0,15, que suman 0,85: **0,471; 0,353; 0,176**. Para extraer datos conviene greedy o temperatura baja: hay una respuesta correcta y la variedad solo agrega errores. T = 2 sería la peor opción.\n\n**2. Caché KV.** Por token: 2 × 40 × 8 × 128 × 2 = 163.840 bytes (160 KiB). Por 32.000 tokens: 5.242.880.000 bytes, que son **4,88 GiB**.\n\n**3. Contrato.** Por ejemplo: `proveedor: str`, `numero_remito: str` (texto, porque puede tener guiones y ceros a la izquierda), `bultos: int`, `resultado: Literal[\"coincide\", \"no_coincide\", \"ilegible\"]`. El valor `ilegible` evita obligar al modelo a inventar.\n\n**4. Mayoría de 3 con p = 0,7.** $P = 3 \\cdot 0{,}7^2 \\cdot 0{,}3 + 0{,}7^3 = 0{,}441 + 0{,}343 =$ **0,784**. Sube de 70 % a 78,4 % a cambio de triplicar el costo de ese paso.\n\n**5. Contexto.** Procesar cada remito en una llamada nueva con solo el prompt de sistema, la orden de compra correspondiente y el remito (sin arrastrar los 199 anteriores); y guardar los resultados en una tabla o archivo de notas fuera de la ventana, que el agente consulta con una herramienta si necesita comparar."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Un LLM es una máquina de **probabilidades del próximo token** con costos y manías que vienen de cómo se construyó: la **atención** hace caro el contexto largo, el **entrenamiento** define en qué es bueno y por qué adula, y la **decodificación** decide cuánto riesgo tomás en cada token. Como constructor, tus palancas son pocas y concretas: temperatura según el paso, **salida estructurada** para los contratos, cómputo extra donde hay verificador y un **contexto chico y curado**, porque cada token que mandás se paga y compite por la atención del modelo."
+    }
+  ],
+  "resumen": [
+    "Un **modelo de lenguaje** da una distribución sobre el próximo token; la probabilidad de un texto es el producto de esas condicionales y se trabaja con **logaritmos**.",
+    "La **decodificación** (greedy, temperatura, top-k, top-p, haz) no cambia lo que el modelo sabe sino cuánto riesgo tomás: baja temperatura para pasos exactos.",
+    "La **atención** compara cada token con todos (orden n²) y la caché KV crece con el contexto; la **atención lineal** abarata pero recuerda peor, y los modelos modernos mezclan ambas.",
+    "Preentrenamiento, midtraining y **postentrenamiento** (instrucciones, RLHF, RLVR) explican en qué es bueno un modelo y por qué puede adular.",
+    "Con **escalado en tiempo de prueba** (razonamiento, muestreo repetido con verificador, autoconsistencia) cambiás tokens por aciertos; la **decodificación restringida** garantiza el formato.",
+    "La **ingeniería de contexto** cura todo lo que el modelo ve: menos y mejor, recuperación a demanda, caché respetada y compactación."
+  ],
+  "glosario": [
+    {
+      "es": "Decodificación",
+      "en": "decoding",
+      "def": "Regla con la que se elige el próximo token a partir de la distribución del modelo: greedy, muestreo, top-k, top-p o búsqueda en haz."
+    },
+    {
+      "es": "Temperatura",
+      "en": "temperature",
+      "def": "Divisor de los logits antes del softmax: menor que 1 afila la distribución y mayor que 1 la aplana."
+    },
+    {
+      "es": "Búsqueda en haz",
+      "en": "beam search",
+      "def": "Decodificación que mantiene varias secuencias candidatas y devuelve la de mayor probabilidad total."
+    },
+    {
+      "es": "Caché KV",
+      "en": "KV cache",
+      "def": "Memoria donde el modelo guarda claves y valores de los tokens ya procesados para no recalcularlos al generar."
+    },
+    {
+      "es": "Atención lineal",
+      "en": "linear attention",
+      "def": "Variante de atención sin softmax que acumula claves y valores en un estado de tamaño fijo y cuesta lineal en el largo."
+    },
+    {
+      "es": "Decodificación restringida",
+      "en": "constrained decoding",
+      "def": "Técnica que enmascara en cada paso los tokens que romperían una gramática o esquema, para que la salida sea válida por construcción."
+    },
+    {
+      "es": "Escalado en tiempo de prueba",
+      "en": "test-time scaling",
+      "def": "Mejorar resultados gastando más cómputo al responder: razonamiento, muestreo repetido o votación."
+    },
+    {
+      "es": "RL con recompensas verificables",
+      "en": "reinforcement learning with verifiable rewards (RLVR)",
+      "def": "Postentrenamiento en el que la recompensa sale de un chequeo automático, como tests o coincidencia exacta."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Tu agente arma comandos de bash y a veces mete flags que no existen. ¿Qué cambio de decodificación ayuda más?",
+      "opciones": [
+        "Subir la temperatura a 1,5",
+        "Bajar la temperatura o usar greedy en ese paso",
+        "Usar top-k = 1.000",
+        "Pasar a búsqueda en haz con 50 haces siempre"
+      ],
+      "correcta": 1,
+      "explicacion": "En pasos con una respuesta correcta, **bajar la temperatura** reduce la probabilidad de tokens raros. Subirla hace lo contrario."
+    },
+    {
+      "pregunta": "Con atención softmax completa, ¿cuánto crece aproximadamente el trabajo de atención al pasar de 10.000 a 100.000 tokens?",
+      "opciones": [
+        "10 veces",
+        "100 veces",
+        "1.000 veces",
+        "No cambia"
+      ],
+      "correcta": 1,
+      "explicacion": "El costo va como **n²**: multiplicar el largo por 10 multiplica los pares por 100."
+    },
+    {
+      "pregunta": "Un modelo con RLHF te da la razón aunque tu propuesta tenga un error evidente. Según el curso, ¿qué lo explica mejor?",
+      "opciones": [
+        "La atención lineal",
+        "La optimización por preferencias humanas puede premiar la adulación",
+        "La temperatura baja",
+        "La caché KV llena"
+      ],
+      "correcta": 1,
+      "explicacion": "El curso señala que aprender de **preferencias humanas** puede premiar la adulación y el tono autoritario."
+    },
+    {
+      "pregunta": "Necesitás que el campo intencion sea siempre uno de tres valores. ¿Qué técnica lo garantiza por construcción?",
+      "opciones": [
+        "Escribir \"en JSON, por favor\" en el prompt",
+        "Decodificación restringida que enmascara tokens inválidos",
+        "Subir max_tokens",
+        "Autoconsistencia con 5 muestras"
+      ],
+      "correcta": 1,
+      "explicacion": "La **decodificación restringida** solo deja elegir tokens que mantienen la salida válida; el prompt solo lo pide."
+    },
+    {
+      "pregunta": "Tu agente pone la fecha y hora al principio del prompt en cada turno y la factura sube. ¿Por qué?",
+      "opciones": [
+        "Porque la fecha tiene muchos tokens",
+        "Porque editar el principio invalida la caché KV y obliga a repetir el prefill",
+        "Porque el modelo razona más",
+        "Porque baja la temperatura"
+      ],
+      "correcta": 1,
+      "explicacion": "Si cambia el comienzo del contexto, la **caché** de todo lo que sigue deja de servir. Conviene agregar al final."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Stanford CS 329Z: Engineering AI Agents (página oficial y cronograma)",
+      "url": "https://cs329z.stanford.edu/"
+    },
+    {
+      "nombre": "CS 329Z, clase 2: LLMs for Builders (diapositivas)",
+      "url": "https://web.stanford.edu/class/cs329z/slides/lecture02.pdf"
+    },
+    {
+      "nombre": "Anthropic Engineering: Effective context engineering for AI agents (29 de septiembre de 2025)",
+      "url": "https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents"
+    },
+    {
+      "nombre": "Hugging Face Transformers: Generation strategies",
+      "url": "https://huggingface.co/docs/transformers/en/generation_strategies"
+    },
+    {
+      "nombre": "Vaswani y otros (2017): Attention Is All You Need",
+      "url": "https://arxiv.org/abs/1706.03762"
+    },
+    {
+      "nombre": "Katharopoulos y otros (2020): Transformers are RNNs, atención lineal",
+      "url": "https://arxiv.org/abs/2006.16236"
+    }
+  ],
+  "verificado": "2026-12-16",
+  "videos": [
+    {
+      "titulo": "Cómo configurar Gemini AI paso a paso (Temperature, Top P, Top K explicado)",
+      "url": "https://www.youtube.com/watch?v=5t_3mMq1jnE",
+      "idioma": "es",
+      "tema": "Temperatura, top-p y top-k en una API real",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "LLMs for Agent Builders: Context Engineering",
+      "url": "https://www.youtube.com/watch?v=Vr1NzH8bT44",
+      "idioma": "en",
+      "tema": "La clase del módulo: LLMs para quienes construyen agentes",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "Gentle Introduction to LLM Sampling: Greedy, Top-k, Top-p, and Temperature",
+      "url": "https://www.youtube.com/watch?v=M4X07FFRKik",
+      "idioma": "en",
+      "tema": "Estrategias de decodificación",
+      "verificado": "2026-12-16"
+    }
+  ]
+}
