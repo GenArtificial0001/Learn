@@ -2,13 +2,13 @@
 
 Este archivo es para retomar el proyecto sin contexto previo, sea una persona o una IA. Dice qué es Learn, cómo está hoy, qué se decidió y por qué, qué falta decidir y qué sigue. Se actualiza con cada subida a `main`, igual que [CHANGELOG.md](CHANGELOG.md).
 
-**Última actualización:** 17/12/2026 17:26 (Argentina) · versión 1.39.0
+**Última actualización:** 17/12/2026 18:05 (Argentina) · versión 1.40.0
 
 ## Cómo retomar (leé esto primero)
 
 Esta sección se actualiza al terminar cada paso, aunque sea chico, y se sube a `main` en el momento.
 
-**Último commit de trabajo:** el de la 1.39.0 (harness completo: programas 34 y 35, 18 lecciones y exámenes). Antes: `4a83d6d` (1.38.1). Confirmalo con `git log --oneline -3`.
+**Último commit de trabajo:** el de la 1.40.0 (los 23 módulos que faltaban, C-2309 a C-2611, y 4 exámenes finales). Antes: `e2dbef3` (1.39.0). Confirmalo con `git log --oneline -3`.
 
 **Si es tu primera vez acá:** leé [AGENTS.md](AGENTS.md) antes de tocar nada.
 
@@ -16,13 +16,13 @@ Esta sección se actualiza al terminar cada paso, aunque sea chico, y se sube a 
 - **Spec-driven development: hecho (1.37.0).** 4 programas de referencia nuevos en Carreras (27 Platzi, 28 DeepLearning.AI, 29 Microsoft Learn, 30 Udemy), completos y certificables. Spec: [docs/specs/sdd.md](docs/specs/sdd.md), decisión [0014](docs/decisiones/0014-sdd-como-programas-de-referencia.md).
 - **Curso de harness: hecho, 5 de 5 programas (1.38.0 y 1.39.0).** 31 DeepLearning.AI, 32 Coursera (Eden Marco), 33 Udemy (Fikayo Adepoju), 34 Udemy (Harness Engineering Masterclass, 10 módulos, C-3401 a C-3410) y 35 Udacity (Harness Engineering with Claude and Claude Code, 8 módulos, C-3501 a C-3508), todos completos y certificables. El precio de Udacity (US$999) es el del programa AI Engineering with Claude que incluye el curso; la spec lo aclara. Spec: [docs/specs/harness.md](docs/specs/harness.md), decisión [0016](docs/decisiones/0016-harness-como-curso-aparte.md).
 - **Avance guardado en el navegador (1.38.0).** "Continuar donde quedaste", posición de lectura y avance y ahorro por curso, en `learn.avance` (localStorage). Spec: [docs/specs/progreso-en-navegador.md](docs/specs/progreso-en-navegador.md), decisión [0015](docs/decisiones/0015-progreso-en-el-navegador.md). Pruebas: `node tools/probar_avance.js` (también corre en la acción "Probar avance"). Probada en el sitio publicado el 17/12/2026; falta un celular real y Safari.
-- **Certificación: publicada como prototipo (1.34.0).** Sección Certificación con los 40 cursos, exámenes de módulo, examen final (bancos en `data/examenes/`, 36 cursos), PDF con jsPDF y página Verificar con `data/certificaciones.json` vacía. Spec: [docs/specs/certificacion.md](docs/specs/certificacion.md). Cuando un programa termine sus módulos, `validar.py` avisa que le falta el banco del examen final: escribirlo como dice la spec.
-- Los módulos de programas van por **C-2308** (IBM AI Engineering, módulo 8). El próximo es **C-2309**. Quedan 23, listados en `tools/pendientes_programas.txt` (el primero de la lista es el próximo).
+- **Certificación: publicada como prototipo (1.34.0).** Sección Certificación con los 40 cursos, exámenes de módulo, examen final (bancos en `data/examenes/`, los 40 cursos), PDF con jsPDF y página Verificar con `data/certificaciones.json` vacía. Spec: [docs/specs/certificacion.md](docs/specs/certificacion.md). Cuando un programa termine sus módulos, `validar.py` avisa que le falta el banco del examen final: escribirlo como dice la spec.
+- **Módulos de programas: hechos (1.40.0).** Los 292 módulos de los 35 programas tienen su lección; `tools/pendientes_programas.txt` quedó sin ids. Los últimos 23 (C-2309 a C-2611: IBM, DeepLearning.AI, Hugging Face y Anthropic Academy) entraron con el examen final de esos 4 programas. Spec: [docs/specs/modulos-programas.md](docs/specs/modulos-programas.md).
 - La acción "Videos" elige sola los videos de las lecciones nuevas al subir `data/videos_candidatos.json`; las anteriores ya los tienen.
 - No hay ningún archivo a medio editar: todo lo hecho está subido.
 
 **Siguiente paso concreto:**
-1. Seguir los módulos: `python3 tools/modulos/armar_entrada.py`, escribir de C-2309 en adelante siguiendo `tools/modulos/PROMPT_C.md` y `tools/modulos/AGREGADO.md`, integrar con `python3 tools/modulos/integrar.py C-2309 ...` y cerrar la tanda (CHANGELOG, `?v=`, `paginas.py`, `validar.py`, subir). Detalle en [tools/modulos/LEEME.md](tools/modulos/LEEME.md) y [docs/specs/modulos-programas.md](docs/specs/modulos-programas.md).
+1. No queda trabajo de módulos. Lo que sigue es la actualización diaria (UPDATE.md) y las preguntas abiertas de más abajo, que decide el responsable de Learn. Si se suma un programa nuevo, entra completo: cada módulo con su lección y el banco de su examen final (kit en [tools/modulos/LEEME.md](tools/modulos/LEEME.md)).
 
 **Comandos que vas a usar:**
 
@@ -62,20 +62,20 @@ Antes de subir cualquier cambio: `python3 tools/validar.py` tiene que terminar e
 
 | Qué | Cuánto |
 |---|---|
-| Lecciones publicadas | 488 |
+| Lecciones publicadas | 511 |
 | Temario (L-) | 109 de 109, completo |
 | Práctica "Aprendé a usar" (P-) | 66 |
 | Carrera de AI Engineer (E-) | 40 |
-| Módulos de programas (C-) | 269 publicados, 23 pendientes (35 programas) |
+| Módulos de programas (C-) | 292 publicados, 0 pendientes (35 programas) |
 | Temas nuevos salidos de noticias (N-) | 4 |
 | Novedades | 54 |
-| Términos del diccionario | 2.127 |
+| Términos del diccionario | 2.212 |
 | Lecciones con videos elegidos por vistas y "me gusta" | todas |
-| Preguntas de cuestionario | 2.567, una tanda por lección |
+| Preguntas de cuestionario | 2.682, una tanda por lección |
 
 **Pendiente con números**
 
-- 23 módulos de programas sin lección. La lista exacta está en [`tools/pendientes_programas.txt`](tools/pendientes_programas.txt), que solo se achica. Faltan C-2309 en adelante: IBM AI Engineering (5), DeepLearning.AI, Hugging Face y Anthropic Academy. Se escriben en tandas de 8 a 17 lecciones con subagentes en paralelo (2 o 3 módulos cada uno), con el mismo formato y detalle que las anteriores.
+- Módulos de programas: ninguno pendiente desde la 1.40.0.
 - Certificación de Learn: prototipo publicado (exámenes, PDF y Verificar). La firma ya está (Jorge Oscar Gamez · Ingeniero Informático). Falta definir por dónde se mandan los códigos a verificar.
 
 ## Decisiones y specs
@@ -92,5 +92,4 @@ Antes de subir cualquier cambio: `python3 tools/validar.py` tiene que terminar e
 
 ## Próximos pasos
 
-1. Seguir con los 23 módulos pendientes desde C-2309, en tandas validadas y anotadas en el CHANGELOG.
-2. Mantener la actualización diaria de las 00:00 (a mano si cambiás de IA, ver "Cómo retomar") y la pausa de subidas.
+1. Mantener la actualización diaria de las 00:00 (a mano si cambiás de IA, ver "Cómo retomar") y la pausa de subidas.

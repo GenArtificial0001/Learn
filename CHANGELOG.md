@@ -10,6 +10,17 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.40.0] - 2026-12-17
+
+### Agregado
+- **Módulos de programas completos: los 23 que faltaban**, cada uno con su lección (C-2309 a C-2611). Con esto los 35 programas de Carreras tienen todos sus módulos desarrollados:
+  - **IBM AI Engineering** (5): modelado de lenguaje con transformers, ingeniería y fine-tuning de transformers, fine-tuning avanzado de LLMs, agentes con RAG y LangChain, y el proyecto de aplicaciones de IA generativa con RAG y LangChain.
+  - **Ruta de AI Engineering de DeepLearning.AI** (5): Agentic AI, Retrieval Augmented Generation, Context Engineering, evaluación y mejora de aplicaciones agénticas, y MCP para apps con contexto.
+  - **Hugging Face** (2): AI Agents Course y LLM Course.
+  - **Anthropic Academy, Building with the Claude API** (11): introducción, acceso por API, evaluación de prompts, técnicas de prompt engineering, uso de herramientas, RAG, funciones de Claude, Model Context Protocol, apps de Anthropic, agentes y workflows, y evaluación final. Usan los modelos y parámetros vigentes (Opus 5.5, Sonnet 5.5, Haiku 5.5) y explican qué cambió respecto de los cursos grabados con modelos anteriores (temperatura, *prefill*, pensamiento manual, `tool_choice` forzado).
+- **Exámenes finales** de esos 4 programas: los 40 cursos de Certificación tienen examen final.
+- 85 términos nuevos en el diccionario y 121 videos candidatos.
+
 ## [1.39.0] - 2026-12-17
 
 ### Agregado

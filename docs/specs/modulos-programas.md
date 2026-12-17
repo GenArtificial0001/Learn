@@ -1,6 +1,6 @@
 # Módulos de programas (lecciones C-)
 
-- **Estado:** En curso · 269 publicadas, 23 pendientes
+- **Estado:** Hecha · 292 publicadas, 0 pendientes
 - **Desde:** 16/12/2026 · **Última revisión:** 17/12/2026
 - **Decisión:** [0001](../decisiones/0001-nunca-solo-el-titulo.md)
 
@@ -14,9 +14,9 @@ El kit y el paso a paso están en [tools/modulos/LEEME.md](../../tools/modulos/L
 
 ## Dónde quedó
 
-- Última publicada en la lista de pendientes: C-2308 (versión 1.36.0). Los programas 27 a 30 (spec-driven development) entraron completos en la 1.37.0, cada módulo con su lección.
-- Próxima: C-2309.
-- Programas con módulos pendientes: IBM AI Engineering, DeepLearning.AI (ruta de AI Engineering), Hugging Face y Anthropic Academy. Estos no se pueden certificar hasta completarlos.
+- Última publicada en la lista de pendientes: C-2611 (versión 1.40.0). Con eso la lista quedó vacía: los 35 programas tienen todos sus módulos con lección.
+- Próxima: ninguna.
+- Programas con módulos pendientes: ninguno. Un programa nuevo entra completo, con cada módulo y su lección.
 - `tools/validar.py` frena si "Próxima" o la cantidad de pendientes de esta spec no coinciden con `tools/pendientes_programas.txt`.
 
 ## Registro de estado
@@ -29,3 +29,4 @@ El kit y el paso a paso están en [tools/modulos/LEEME.md](../../tools/modulos/L
 - 17/12/2026: tanda 13 (17 lecciones, C-2701 a C-3008): programas nuevos de spec-driven development de Platzi, DeepLearning.AI, Microsoft Learn y Udemy, completos. Ver [sdd.md](sdd.md). Quedan 23 (1.37.0).
 - 17/12/2026: tanda 14 (16 lecciones, C-3101 a C-3309): programas nuevos de harness de DeepLearning.AI, Coursera (Eden Marco) y Udemy (Fikayo Adepoju), completos. Ver [harness.md](harness.md). Quedan 23 (1.38.0).
 - 17/12/2026: tanda 15 (18 lecciones, C-3401 a C-3508): programas nuevos de harness de Udemy (Masterclass) y Udacity, completos. Ver [harness.md](harness.md). Quedan 23 (1.39.0).
+- 17/12/2026: tanda 16 (23 lecciones, C-2309 a C-2611): se terminan IBM AI Engineering, la ruta de AI Engineering de DeepLearning.AI, los cursos de Hugging Face y Anthropic Academy. Quedan 0 (1.40.0).

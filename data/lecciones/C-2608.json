@@ -1,0 +1,374 @@
+{
+  "id": "C-2608",
+  "titulo": "Model Context Protocol",
+  "subtitulo": "Construí un servidor MCP con herramientas, recursos y prompts, probalo con el Inspector y conectalo a Claude con tu propio cliente",
+  "modulo": "Anthropic Academy · Building with the Claude API · Módulo 8",
+  "programa": "anthropic-academy-claude-api",
+  "minutos": 36,
+  "nivel": "intermedio",
+  "objetivos": [
+    "Explicar el rol del host, del cliente y del servidor MCP y cómo cambió el protocolo en la revisión 2026-07-28",
+    "Definir herramientas con el SDK de Python v2 a partir de funciones, tipos y docstrings",
+    "Probar un servidor con el MCP Inspector en sus modos web y CLI",
+    "Definir recursos directos, plantillas de recurso y prompts, y distinguir quién controla cada primitiva",
+    "Escribir un cliente que conecte un servidor MCP con Claude usando herramientas, @menciones y /comandos"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla el **módulo 8 del curso *Building with the Claude API* de Anthropic Academy**: **Model Context Protocol** (MCP). La página oficial lista estas clases: *Introducing MCP*, *MCP clients*, *Project setup*, *Defining tools with MCP*, *The server inspector*, *Implementing a client*, *Defining resources*, *Accessing resources*, *Defining prompts*, *Prompts in the client*, *MCP review* y un cuestionario.\n\nLa página publica solo los títulos de las clases (son videos), no su contenido ni el código del proyecto. Lo que sigue es desarrollo de Learn, con la documentación oficial de MCP y del SDK de Python leída el 17/12/2026. Importa aclararlo porque MCP cambió mucho desde que se grabó el curso: la revisión **2026-07-28** del protocolo lo volvió sin estado y la **versión 2 del SDK de Python** renombró las clases principales. Usamos lo vigente y te marcamos lo viejo.\n\nLos temas oficiales del módulo, en orden:\n\n1. Clientes\n2. Herramientas\n3. Inspector\n4. Resources y prompts\n\nEl hilo conductor es un proyecto: un **servidor MCP de documentos** para una cooperativa (actas, reglamento, presupuesto) con herramientas para leer y editar, recursos para traer documentos al contexto con una @mención y prompts que el usuario dispara con un /comando; y un **cliente propio** que conecta ese servidor con Claude. Si ya viste MCP desde el lado del uso, la lección **P-017** muestra cómo conectarlo a Claude Code; y **E-019** cubre la especificación con más detalle."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Introducción: qué problema resuelve MCP",
+      "md": "Cuando el curso llega a este módulo ya sabés darle herramientas a Claude: definís un nombre, una descripción y un `input_schema`, Claude responde con `stop_reason: \"tool_use\"` y tu código ejecuta y devuelve un `tool_result`. Funciona, pero tiene un costo escondido: **cada aplicación escribe sus propias herramientas para cada sistema**. Si tu chatbot, tu Claude Code y la app de un compañero quieren leer el mismo Google Drive, son tres implementaciones distintas del mismo conector.\n\n**MCP** es un protocolo abierto que separa esas dos cosas. De un lado, un **servidor MCP** que sabe hablar con un sistema (tus documentos, una base de datos, GitHub) y expone lo que ofrece en un formato estándar. Del otro, cualquier **aplicación de IA** que entienda MCP y pueda usar ese servidor sin escribir nada específico. Con 4 aplicaciones y 10 sistemas pasás de hasta 40 integraciones a 4 clientes más 10 servidores.\n\nUna aclaración que evita confusiones: MCP **no reemplaza** el *tool use* de la API de Claude. Lo usa por debajo. El servidor MCP describe herramientas; tu aplicación las traduce al formato de herramientas de Claude, y cuando Claude pide una, la aplicación se la encarga al servidor. Además la documentación de herramientas de Anthropic menciona el **MCP connector**, que permite conectar servidores MCP remotos directamente desde la API de mensajes, sin escribir un cliente aparte. En este módulo escribimos el cliente a mano para entender qué pasa."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Integraciones necesarias con y sin un protocolo común",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "5 sistemas",
+            "10 sistemas",
+            "15 sistemas",
+            "20 sistemas"
+          ],
+          "datasets": [
+            {
+              "label": "Sin protocolo: 4 apps × sistemas",
+              "data": [
+                20,
+                40,
+                60,
+                80
+              ]
+            },
+            {
+              "label": "Con MCP: 4 clientes + servidores",
+              "data": [
+                9,
+                14,
+                19,
+                24
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "beginAtZero": true,
+              "title": {
+                "display": true,
+                "text": "Integraciones a escribir y mantener"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Valores calculados: N × M contra N + M con N = 4 aplicaciones. Es un tope teórico; en la práctica no todas las apps necesitan todos los sistemas."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 1: Clientes",
+      "md": "**Los tres participantes.** La documentación oficial de arquitectura define:\n\n- **Host**: la aplicación de IA que ve el usuario (Claude Code, Claude Desktop, VS Code o tu programa). Es la que habla con el modelo.\n- **Cliente MCP**: un componente **dentro del host** que mantiene **una conexión dedicada con un servidor**. Si el host se conecta a tres servidores, crea tres clientes.\n- **Servidor MCP**: el programa que ofrece contexto. Puede correr en tu máquina o en la nube.\n\nOjo con la palabra: en MCP, \"cliente\" no es \"la app\", es la pieza que conecta la app con **un** servidor.\n\n**Las dos capas.** La **capa de datos** es el idioma: mensajes **JSON-RPC 2.0** (`jsonrpc`, `id`, `method`, `params` y una respuesta con `result` o `error`). La **capa de transporte** es el canal: **stdio** (el host lanza el servidor como subproceso y se hablan por entrada y salida estándar, ideal para servidores locales con un solo cliente) o **Streamable HTTP** (pedidos POST con eventos opcionales, para servidores remotos con muchos clientes, con tokens bearer y OAuth recomendado).\n\n**Qué cambió en 2026.** Desde la revisión **2026-07-28**, MCP es **sin estado**: ya no hay un apretón de manos inicial ni sesión. Cada pedido lleva en su campo `_meta` la versión del protocolo, las capacidades del cliente y su identidad. Para saber qué ofrece un servidor existe el pedido **`server/discover`**, que todo servidor debe implementar y que el cliente puede mandar antes que nada. Si ves tutoriales con `initialize` y `ClientSession`, son de la versión anterior; el SDK v2 todavía habla con servidores viejos (prueba `server/discover` y, si falla, cae al `initialize`). Además, la revisión marcó como **obsoletas** las capacidades de *sampling* (que el servidor le pida completions al modelo del cliente) y de *logging* por el protocolo, y quitó `ping`.\n\n**Qué hace un cliente, en concreto.** Con el SDK de Python v2 hay una sola clase, `Client`, y se le pasa a qué conectarse: un `StdioServerParameters` (comando y argumentos para lanzar el servidor), una URL (Streamable HTTP) o el objeto servidor mismo (conexión en memoria, ideal para tests). Adentro de un `async with Client(...) as client:` tenés métodos con nombres que calcan el protocolo: `list_tools()` y `call_tool(nombre, argumentos)`; `list_resources()`, `list_resource_templates()` y `read_resource(uri)`; `list_prompts()` y `get_prompt(nombre, argumentos)`. Al conectar ya quedan disponibles `server_info`, `server_capabilities` y `protocol_version`.\n\nEl trabajo del cliente que escribimos para Claude es de **traductor**: toma las herramientas del servidor y las convierte al formato de Claude (en v2 los atributos van en snake_case: `tool.input_schema`), y cuando Claude devuelve un bloque `tool_use`, llama `call_tool` y arma el `tool_result`. El código completo está al final, después de que tengamos el servidor."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Host, cliente, servidor y quién controla cada primitiva",
+      "mermaid": "flowchart LR\n  U[\"Usuario\"] -->|elige /prompts| H\n  subgraph H[\"Host: tu app con Claude\"]\n    M[\"Claude\"]\n    A[\"Lógica de la app\"]\n    C[\"Cliente MCP\"]\n  end\n  M -->|elige herramientas| C\n  A -->|elige recursos con @| C\n  C <-->|JSON-RPC por stdio o HTTP| S[\"Servidor MCP de documentos\"]\n  S --> T[\"Herramientas: leer y editar\"]\n  S --> R[\"Recursos: docs://documentos\"]\n  S --> P[\"Prompts: resumir y formatear\"]",
+      "pie": "Basado en la arquitectura oficial de MCP y en la tabla de la página de conceptos del servidor: las herramientas las controla el modelo, los recursos la aplicación y los prompts el usuario."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 2: Herramientas",
+      "md": "**Armar el proyecto (*Project setup*).** El SDK oficial de Python se instala con el extra de línea de comandos: `pip install \"mcp[cli]\"` o, con uv, `uv add \"mcp[cli]\"`. El extra te da el comando `mcp` con atajos como `mcp dev` (abre el Inspector, tema 3) y `mcp run`. Para el cliente con Claude sumás `anthropic`.\n\n**Definir herramientas.** En el SDK v2 el servidor es un objeto `MCPServer` (en la versión 1 se llamaba `FastMCP`, y la ruta de importación vieja `mcp.server.fastmcp` **ya no existe**). Una herramienta es una función de Python con el decorador `@mcp.tool()`, y el SDK hace el resto:\n\n- el **nombre** sale del nombre de la función;\n- la **descripción** sale del *docstring*;\n- el **esquema JSON** de entrada sale de las anotaciones de tipo. Con `Annotated[str, Field(description=...)]` le agregás una descripción a cada argumento; con `Field(ge=1, le=50)` el esquema incluye mínimo y máximo; con `Literal[...]` arma un enum; y los argumentos con valor por defecto son opcionales.\n\nEsto no es decoración: **es lo único que ve Claude** para decidir si usa la herramienta y con qué argumentos. Un docstring vago (\"procesa datos\") produce elecciones malas. Uno concreto (\"Reemplaza la primera aparición de un fragmento exacto de texto\") produce buenas.\n\n**Validación y errores.** Si un argumento viola el esquema (por ejemplo, un número mayor que el `le` permitido), el SDK devuelve un error de herramienta **antes de ejecutar tu función**, y el modelo lo recibe como resultado y puede reintentar. Para errores de negocio (el documento no existe, el texto a reemplazar no aparece), devolvé un mensaje claro que le diga al modelo qué hacer: \"No existe 'actas'. Ids válidos: acta-0312, reglamento\".\n\n**Más detalles útiles.** Si la función se declara con tipo de retorno (por ejemplo `-> str`), el resultado trae además `structured_content`, datos tipados para la aplicación, mientras que `content` es lo que lee el modelo. Las **anotaciones** de herramienta (`read_only_hint`, `destructive_hint`, `idempotent_hint`, `open_world_hint`) le avisan al cliente si la herramienta cambia algo; la documentación aclara que son **pistas, no controles de seguridad**. Y el parámetro `instructions=` del servidor orienta al modelo sobre cómo combinar herramientas, pero también es solo una guía: lo importante, validalo dentro de la herramienta. Para entrada y salida, usá `async def` si la herramienta espera red o disco; las funciones comunes corren en un hilo aparte."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Servidor MCP completo: herramientas, recursos y prompts (SDK de Python v2)",
+      "lenguaje": "python",
+      "codigo": "# server.py  -- pip install \"mcp[cli]\"   |   probar: uv run mcp dev server.py\nfrom typing import Annotated\nfrom pydantic import Field\nfrom mcp.server import MCPServer\nfrom mcp.server.mcpserver.prompts.base import Message, UserMessage\n\nmcp = MCPServer(\"Documentos de la cooperativa\",\n                instructions=\"Antes de editar un documento, leelo completo.\")\n\nDOCS = {\n    \"acta-0312\": \"Acta de la asamblea del 12/3. Se aprobó el balance 2025 y la compra de 2 heladeras.\",\n    \"reglamento\": \"Reglamento interno. Art. 4: la cuota social se paga antes del día 10 de cada mes.\",\n    \"presupuesto\": \"Presupuesto 2027. Mantenimiento: 1.200.000 pesos. Capacitación: 350.000 pesos.\",\n}\n\n# ---------------- Herramientas: las elige el MODELO ----------------\n@mcp.tool()\ndef leer_documento(\n    doc_id: Annotated[str, Field(description=\"Id del documento, por ejemplo acta-0312\")],\n) -> str:\n    \"\"\"Devuelve el texto completo de un documento de la cooperativa.\"\"\"\n    return DOCS.get(doc_id, f\"No existe {doc_id!r}. Ids válidos: {', '.join(DOCS)}\")\n\n@mcp.tool()\ndef editar_documento(\n    doc_id: Annotated[str, Field(description=\"Id del documento a editar\")],\n    viejo: Annotated[str, Field(description=\"Texto exacto que hay que reemplazar\")],\n    nuevo: Annotated[str, Field(description=\"Texto que va en su lugar\")],\n) -> str:\n    \"\"\"Reemplaza la primera aparición de un fragmento exacto de texto en un documento.\"\"\"\n    texto = DOCS.get(doc_id)\n    if texto is None:\n        return f\"No existe {doc_id!r}.\"\n    if viejo not in texto:\n        return \"El texto a reemplazar no aparece en el documento. Leelo de nuevo.\"\n    DOCS[doc_id] = texto.replace(viejo, nuevo, 1)\n    return \"Documento actualizado.\"\n\n# ---------------- Recursos: los elige la APLICACIÓN ----------------\n@mcp.resource(\"docs://documentos\", mime_type=\"application/json\")\ndef lista_de_documentos() -> list[str]:\n    \"\"\"Ids de todos los documentos disponibles.\"\"\"\n    return list(DOCS)                      # lo que no es str ni bytes viaja como texto JSON\n\n@mcp.resource(\"docs://documentos/{doc_id}\", mime_type=\"text/plain\")\ndef documento(doc_id: str) -> str:         # el nombre del placeholder y del parámetro coinciden\n    \"\"\"Contenido de un documento.\"\"\"\n    return DOCS.get(doc_id, \"\")\n\n# ---------------- Prompts: los elige el USUARIO ----------------\n@mcp.prompt(title=\"Resumir un documento\")\ndef resumir(doc_id: Annotated[str, Field(description=\"Id del documento a resumir\")]) -> list[Message]:\n    texto = DOCS.get(doc_id, \"\")\n    return [UserMessage(f\"Resumí en 5 viñetas el documento {doc_id}. Marcá montos y fechas.\\n\"\n                        f\"<documento>\\n{texto}\\n</documento>\")]\n\n@mcp.prompt(title=\"Formatear en Markdown\")\ndef formatear(doc_id: str) -> str:\n    \"\"\"Pide reescribir un documento en Markdown prolijo usando las herramientas.\"\"\"\n    return (f\"Leé el documento {doc_id} con leer_documento, reescribilo en Markdown con títulos \"\n            f\"y listas, y guardá el resultado con editar_documento. Mostrame el texto final.\")\n\nif __name__ == \"__main__\":\n    mcp.run()                              # sin argumentos: transporte stdio",
+      "pie": "Requiere `pip install \"mcp[cli]\"`; no se ejecutó acá (no se instalan paquetes en este entorno). Clases, decoradores e importaciones según las páginas What's new, Tools, Resources y Prompts del SDK oficial de Python (17/12/2026). Los documentos están en un diccionario en memoria: en un proyecto real vendrían de una base o de archivos."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 3: Inspector",
+      "md": "Antes de conectar el servidor a Claude conviene probarlo solo, sin modelo de por medio: si algo falla, sabés que es el servidor y no la elección del modelo. Para eso está el **MCP Inspector**, la herramienta oficial para probar y depurar servidores.\n\n**Qué es hoy.** Un único paquete, `@modelcontextprotocol/inspector`, con **tres clientes en un mismo binario**: la versión **web** (la más completa, se abre en el navegador), la **CLI** (`--cli`, para scripts, integración continua y agentes de código) y la **TUI** (`--tui`, una interfaz de terminal). Requiere **Node 22.19.0 o más nuevo** y corre con `npx`, sin instalar nada. Los tres comparten el mismo núcleo: mismos transportes, misma configuración y misma negociación de versión del protocolo (la vieja y la de 2026-07-28).\n\n**Cómo se lanza.** Le pasás el comando que inicia tu servidor y él lo levanta por stdio: `npx @modelcontextprotocol/inspector python server.py`. Desde el SDK de Python hay un atajo: `uv run mcp dev server.py` abre tu servidor dentro del Inspector (necesita `npx` en el PATH y acepta `--with paquete` para sumar dependencias). Para un servidor remoto usás `--server-url` y `--transport http`. La versión web imprime una URL con un token propio de esa ejecución.\n\n**Qué mirar.** En la versión web tenés pestañas para herramientas, recursos y prompts, y un panel que muestra el intercambio JSON-RPC crudo. El circuito de prueba que recomendamos:\n\n1. **Listar** herramientas, recursos, plantillas y prompts. ¿Están todos? ¿Las descripciones se entienden sin leer el código?\n2. **Llamar** cada herramienta con un caso válido y uno inválido. El inválido tiene que devolver un error claro, no colgar el servidor.\n3. **Leer** cada recurso y probar la plantilla con un id que existe y uno que no.\n4. **Pedir** cada prompt con y sin sus argumentos obligatorios.\n5. **Mirar** los mensajes crudos: ahí se ve qué esquema generó el SDK a partir de tus anotaciones.\n\n**La CLI para automatizar.** `--cli` imprime en formato legible por máquina: con `--method tools/list` ves el catálogo y con `--method tools/call --tool-name ... --tool-arg clave=valor --format json` llamás una herramienta. Sirve para un test en CI que falle si alguien rompe el servidor.\n\n**Un error clásico que el Inspector destapa:** con transporte stdio, la salida estándar **es el canal del protocolo**. Un `print(\"debug\")` en el servidor mete texto que no es JSON-RPC y rompe la conexión. La documentación de MCP sugiere escribir logs en `stderr`. **Y un cuidado de seguridad:** el Inspector guarda secretos (tokens OAuth, variables de entorno de stdio) en el llavero del sistema; en máquinas sin llavero (contenedores, Linux sin Secret Service, SSH) los guarda en `~/.mcp-inspector/secrets.json` **sin cifrar** si no le das una clave."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Las formas de abrir el Inspector",
+      "lenguaje": "bash",
+      "codigo": "# Requiere Node 22.19.0 o más nuevo (corre con npx, sin instalar nada)\n\n# A) Atajo del SDK de Python: abre tu servidor dentro del Inspector web (por stdio)\nuv run mcp dev server.py\n\n# B) El Inspector directo, pasándole el comando que lanza tu servidor\nnpx @modelcontextprotocol/inspector python server.py\n\n# C) Modo CLI: listar herramientas y salir (sirve para CI y scripts)\nnpx @modelcontextprotocol/inspector --cli python server.py --method tools/list\n\n# D) Llamar una herramienta desde la terminal y quedarte con el resultado en JSON\nnpx @modelcontextprotocol/inspector --cli python server.py \\\n  --method tools/call --tool-name leer_documento --tool-arg doc_id=reglamento --format json\n\n# E) Interfaz de terminal, cuando no tenés navegador\nnpx @modelcontextprotocol/inspector --tui python server.py\n\n# F) Un servidor remoto por Streamable HTTP\nnpx @modelcontextprotocol/inspector --server-url https://api.example.com/mcp --transport http",
+      "pie": "Comandos según la página MCP Inspector de la documentación oficial y la página Running your server del SDK de Python (17/12/2026). La URL del último ejemplo es la de la documentación, no un servidor real."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 4: Resources y prompts",
+      "md": "Hasta acá el servidor solo tenía herramientas, que **elige el modelo**. MCP define otras dos primitivas de servidor, y la diferencia clave es **quién decide usarlas**. La documentación oficial lo resume en una tabla: herramientas, el **modelo**; recursos, la **aplicación**; prompts, el **usuario**.\n\n**Recursos: datos que la aplicación trae al contexto.** Un recurso es información de solo lectura (el contenido de un archivo, el esquema de una base, una lista) con una **URI única**, por ejemplo `docs://documentos/acta-0312`, y un tipo MIME. Hay dos formas:\n\n- **Recursos directos**, con URI fija: `docs://documentos` devuelve la lista de ids. Se listan con `resources/list`.\n- **Plantillas de recurso**, con URI parametrizada: `docs://documentos/{doc_id}`. Se listan aparte con `resources/templates/list`. Si el servidor declara la capacidad de *completions*, el cliente puede pedir sugerencias de valores (escribís \"ac\" y te propone \"acta-0312\") con `completion/complete`.\n\nSe leen con `resources/read`. En el SDK v2 (*Defining resources*): `@mcp.resource(\"docs://documentos/{doc_id}\")`, donde **el nombre del placeholder y el del parámetro tienen que coincidir** (si no, da `ValueError` al importar); `mime_type` es `text/plain` por defecto; un `str` viaja como texto, `bytes` como base64 y cualquier otra cosa como texto JSON; y **la función corre al leer, no al listar**.\n\n¿Para qué sirve si ya hay una herramienta `leer_documento`? Para cosas que la **aplicación** decide sin gastar un turno del modelo (*Accessing resources*). El patrón típico es la **@mención**: el usuario escribe \"@acta-0312 ¿qué se aprobó?\", la app lee el recurso y lo mete en el prompt antes de llamar a Claude. Claude recibe el documento ya puesto, sin tener que pedir una herramienta, y te ahorrás una ida y vuelta. También sirve para autocompletar: con `docs://documentos` la app arma el menú de documentos que aparece al tipear \"@\".\n\n**Prompts: plantillas que el usuario elige.** Un prompt MCP es una plantilla de instrucciones preparada por quien conoce el sistema, con argumentos. Se listan con `prompts/list` y se piden con `prompts/get`, que devuelve una lista de **mensajes** listos para mandar al modelo. Las aplicaciones suelen mostrarlos como **comandos con barra** (escribís \"/\" y aparecen `/resumir`, `/formatear`), paletas de comandos o botones. En el SDK (*Defining prompts*): `@mcp.prompt()`; el nombre sale de la función y la descripción del docstring; si devuelve un `str` se convierte en un mensaje de usuario, y si devuelve una lista de `UserMessage` y `AssistantMessage` arma una conversación de varios turnos. Los argumentos **no tienen tipo**: todos viajan como texto, así que el formato esperado va en la descripción; los que tienen valor por defecto son opcionales; y si falta uno obligatorio, el pedido entero falla con el error JSON-RPC **-32602**.\n\n**Prompts en el cliente.** Del lado del cliente es simple: `await client.get_prompt(\"resumir\", {\"doc_id\": \"acta-0312\"})` devuelve `.messages`, cada uno con `role` y `content`, y tu app los manda a Claude como primeros mensajes. La gracia es que el que escribió el servidor sabe cómo pedir un buen resumen de un acta (qué marcar, qué formato), y el usuario solo elige la plantilla.\n\nEl juguete de abajo imita un servidor MCP por dentro, sin el SDK, para que veas los mensajes y los tres caminos: la @mención (aplicación), el /comando (usuario) y la herramienta (modelo)."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Las tres primitivas del servidor",
+      "columnas": [
+        "Primitiva",
+        "Quién decide usarla",
+        "Métodos del protocolo",
+        "En el SDK v2",
+        "Cómo aparece en la app"
+      ],
+      "filas": [
+        [
+          "Herramientas",
+          "El modelo",
+          "tools/list, tools/call",
+          "@mcp.tool(); client.call_tool(nombre, args)",
+          "Claude la pide en un tool_use; la app puede pedir aprobación"
+        ],
+        [
+          "Recursos",
+          "La aplicación",
+          "resources/list, resources/templates/list, resources/read",
+          "@mcp.resource(uri); client.read_resource(uri)",
+          "@menciones, selector de archivos, contexto automático"
+        ],
+        [
+          "Prompts",
+          "El usuario",
+          "prompts/list, prompts/get",
+          "@mcp.prompt(); client.get_prompt(nombre, args)",
+          "Comandos con barra, paletas, botones"
+        ]
+      ],
+      "pie": "Según la página de conceptos del servidor de la documentación de MCP (revisión 2026-07-28) y las páginas del SDK de Python v2, leídas el 17/12/2026."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: un servidor MCP por dentro y sus tres caminos",
+      "lenguaje": "python",
+      "codigo": "import json, re\n\n# ---------- Servidor de juguete: habla JSON-RPC 2.0 como un servidor MCP ----------\nDOCS = {\"acta-0312\": \"Acta del 12/3: se aprobó el balance 2025 y la compra de 2 heladeras.\",\n        \"reglamento\": \"Art. 4: la cuota social se paga antes del día 10 de cada mes.\"}\nTOOLS = [{\"name\": \"leer_documento\", \"description\": \"Devuelve el texto de un documento.\",\n          \"inputSchema\": {\"type\": \"object\", \"properties\": {\"doc_id\": {\"type\": \"string\"}},\n                          \"required\": [\"doc_id\"]}}]\nRECURSOS = [{\"uri\": \"docs://documentos\", \"name\": \"lista\", \"mimeType\": \"application/json\"}]\nPLANTILLAS = [{\"uriTemplate\": \"docs://documentos/{doc_id}\", \"name\": \"documento\", \"mimeType\": \"text/plain\"}]\nPROMPTS = [{\"name\": \"resumir\", \"description\": \"Resume un documento\",\n            \"arguments\": [{\"name\": \"doc_id\", \"required\": True}]}]\n\ndef leer(uri):\n    if uri == \"docs://documentos\":\n        return json.dumps(list(DOCS))\n    for p in PLANTILLAS:                                 # {doc_id} -> grupo con nombre\n        patron = \"^\" + re.sub(r\"\\{(\\w+)\\}\", r\"(?P<\\1>[^/]+)\", p[\"uriTemplate\"]) + \"$\"\n        m = re.match(patron, uri)\n        if m and m[\"doc_id\"] in DOCS:\n            return DOCS[m[\"doc_id\"]]\n    raise KeyError(uri)\n\ndef atender(pedido):\n    m, p, rid = pedido[\"method\"], pedido.get(\"params\", {}), pedido[\"id\"]\n    ok = lambda r: {\"jsonrpc\": \"2.0\", \"id\": rid, \"result\": {\"resultType\": \"complete\", **r}}\n    err = lambda c, msg: {\"jsonrpc\": \"2.0\", \"id\": rid, \"error\": {\"code\": c, \"message\": msg}}\n    if m == \"server/discover\":\n        return ok({\"supportedVersions\": [\"2026-07-28\"],\n                   \"capabilities\": {\"tools\": {}, \"resources\": {}, \"prompts\": {}}})\n    if m == \"tools/list\":\n        return ok({\"tools\": TOOLS})\n    if m == \"tools/call\":\n        texto = DOCS.get(p[\"arguments\"][\"doc_id\"], \"No existe ese documento.\")\n        return ok({\"content\": [{\"type\": \"text\", \"text\": texto}]})\n    if m == \"resources/list\":\n        return ok({\"resources\": RECURSOS})\n    if m == \"resources/templates/list\":\n        return ok({\"resourceTemplates\": PLANTILLAS})\n    if m == \"resources/read\":\n        try:\n            return ok({\"contents\": [{\"uri\": p[\"uri\"], \"text\": leer(p[\"uri\"])}]})\n        except KeyError:\n            return err(-32002, \"Recurso no encontrado\")\n    if m == \"prompts/list\":\n        return ok({\"prompts\": PROMPTS})\n    if m == \"prompts/get\":\n        if \"doc_id\" not in p.get(\"arguments\", {}):\n            return err(-32602, \"Falta el argumento requerido doc_id\")\n        d = p[\"arguments\"][\"doc_id\"]\n        return ok({\"messages\": [{\"role\": \"user\", \"content\": {\"type\": \"text\",\n                   \"text\": f\"Resumí en 3 viñetas:\\n<doc>{DOCS[d]}</doc>\"}}]})\n    return err(-32601, f\"Método desconocido: {m}\")\n\n# ---------- Cliente de juguete ----------\nn = 0\ndef pedir(metodo, **params):\n    global n\n    n += 1\n    resp = atender({\"jsonrpc\": \"2.0\", \"id\": n, \"method\": metodo, \"params\": params})\n    return resp.get(\"result\", resp.get(\"error\"))\n\nprint(\"discover   ->\", pedir(\"server/discover\")[\"capabilities\"])\nprint(\"tools      ->\", [t[\"name\"] for t in pedir(\"tools/list\")[\"tools\"]])\nprint(\"plantillas ->\", [t[\"uriTemplate\"] for t in pedir(\"resources/templates/list\")[\"resourceTemplates\"]])\n\n# @mención: la APLICACIÓN lee el recurso y lo mete en el prompt\nr = pedir(\"resources/read\", uri=\"docs://documentos/acta-0312\")\nprint(\"@acta-0312 ->\", r[\"contents\"][0][\"text\"])\nprint(\"@inexist.  ->\", pedir(\"resources/read\", uri=\"docs://documentos/nada\"))\n\n# /comando: el USUARIO elige un prompt\nprint(\"/resumir   ->\", pedir(\"prompts/get\", name=\"resumir\", arguments={\"doc_id\": \"reglamento\"})[\"messages\"][0][\"content\"][\"text\"])\nprint(\"/resumir() ->\", pedir(\"prompts/get\", name=\"resumir\", arguments={}))\n\n# herramienta: el MODELO pide la llamada (acá simulamos su decisión)\ndecision = {\"name\": \"leer_documento\", \"input\": {\"doc_id\": \"reglamento\"}}\nr = pedir(\"tools/call\", name=decision[\"name\"], arguments=decision[\"input\"])\nprint(\"tool_use   ->\", r[\"content\"][0][\"text\"])\nprint(\"ping       ->\", pedir(\"ping\"))",
+      "salida": "discover   -> {'tools': {}, 'resources': {}, 'prompts': {}}\ntools      -> ['leer_documento']\nplantillas -> ['docs://documentos/{doc_id}']\n@acta-0312 -> Acta del 12/3: se aprobó el balance 2025 y la compra de 2 heladeras.\n@inexist.  -> {'code': -32002, 'message': 'Recurso no encontrado'}\n/resumir   -> Resumí en 3 viñetas:\n<doc>Art. 4: la cuota social se paga antes del día 10 de cada mes.</doc>\n/resumir() -> {'code': -32602, 'message': 'Falta el argumento requerido doc_id'}\ntool_use   -> Art. 4: la cuota social se paga antes del día 10 de cada mes.\nping       -> {'code': -32601, 'message': 'Método desconocido: ping'}",
+      "pie": "Solo biblioteca estándar; corrido acá. Imita los métodos del protocolo con diccionarios, sin el SDK. El código -32602 por argumento faltante es el que documenta el SDK para prompts; -32601 (método desconocido) es el estándar de JSON-RPC; el -32002 para recurso inexistente y los nombres de algunos campos del resultado son elección del juguete, no copiados de la especificación. La última línea muestra que `ping` ya no existe en la revisión 2026-07-28."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: qué viaja en \"@acta-0312 ¿qué se aprobó?\"",
+      "md": "Seguimos, mensaje por mensaje, un turno del cliente final con el servidor de documentos. Contamos idas y vueltas a Claude, que es lo que cuesta tiempo y dinero.",
+      "pasos": [
+        "La app ve una palabra que empieza con @ y la convierte en URI: docs://documentos/acta-0312. Todavía no llamó a Claude.",
+        "El cliente MCP manda resources/read con esa URI. El servidor compara con la plantilla docs://documentos/{doc_id}: el tramo después de la última barra es doc_id = acta-0312. Devuelve el texto del acta en contents[0].text.",
+        "La app arma un único mensaje de usuario: <documento id='acta-0312'> ... </documento> seguido de la pregunta. Llama a Claude una vez, con las dos herramientas declaradas por si las necesita.",
+        "Claude ya tiene el acta en el contexto: responde \"Se aprobó el balance 2025 y la compra de 2 heladeras\" con stop_reason end_turn. Total: 1 lectura de recurso y 1 llamada a Claude.",
+        "Comparación: sin @mención, el usuario pregunta \"¿qué se aprobó en el acta del 12 de marzo?\". Claude no tiene el texto: responde con un tool_use de leer_documento con doc_id acta-0312 (llamada 1).",
+        "El cliente ejecuta tools/call, arma el tool_result y vuelve a llamar a Claude con todo el historial (llamada 2). Ahora sí responde. Son 2 llamadas a Claude y la primera repite todo el contexto de entrada.",
+        "Conclusión: el recurso ahorró una llamada al modelo porque la app ya sabía qué documento hacía falta. Cuando no lo sabe, la herramienta deja que el modelo lo descubra. Por eso un buen servidor suele ofrecer las dos."
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Implementar el cliente con Claude",
+      "md": "Con el servidor probado en el Inspector, el último paso del módulo (*Implementing a client* y *Prompts in the client*) es escribir el host: un programa de terminal que conecta el servidor con Claude y soporta los tres caminos.\n\nEl cliente de abajo hace cuatro cosas por turno:\n\n1. **Traduce el catálogo.** Cada herramienta MCP pasa al formato de Claude: `name`, `description` e `input_schema` (que en MCP se llama `inputSchema` y en el SDK v2 se lee como `tool.input_schema`).\n2. **Atiende los /comandos** pidiendo el prompt al servidor con `get_prompt` y usando sus mensajes como inicio de la conversación.\n3. **Resuelve las @menciones** leyendo los recursos con `read_resource` y anteponiendo su texto al pedido.\n4. **Corre el bucle de herramientas:** mientras Claude responda con `stop_reason: \"tool_use\"`, ejecuta cada `tool_use` con `call_tool`, arma los `tool_result` con el mismo `tool_use_id` y vuelve a llamar.\n\nDetalles que evitan errores: devolvé siempre el `content` completo del asistente al historial (si hay bloques de pensamiento tienen que viajar intactos, como viste en el módulo 7); leé la respuesta final buscando el bloque de tipo `text` en lugar de tomar el primero; y abrí la conexión MCP **una sola vez** para toda la sesión, no en cada turno. Si el servidor estuviera en la nube, lo único que cambia es la línea del `Client`: le pasás la URL `https://.../mcp` en lugar del `StdioServerParameters`."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Cliente de terminal: Claude + servidor MCP con @menciones y /comandos",
+      "lenguaje": "python",
+      "codigo": "# cliente.py  -- pip install \"mcp[cli]\" anthropic   |   uso: python cliente.py\nimport anyio\nimport anthropic\nfrom mcp import Client, StdioServerParameters\n\nclaude = anthropic.Anthropic()                                  # lee ANTHROPIC_API_KEY\nSERVIDOR = StdioServerParameters(command=\"python\", args=[\"server.py\"])\n\nasync def turno(mcp: Client, pedido: str) -> str:\n    # 1) Herramientas MCP -> formato de herramientas de Claude\n    tools = [{\"name\": t.name, \"description\": t.description or \"\", \"input_schema\": t.input_schema}\n             for t in (await mcp.list_tools()).tools]\n\n    # 2) Prompts: \"/resumir acta-0312\" -> el usuario eligió una plantilla del servidor\n    if pedido.startswith(\"/\"):\n        nombre, doc_id = pedido[1:].split(maxsplit=1)\n        p = await mcp.get_prompt(nombre, {\"doc_id\": doc_id})\n        mensajes = [{\"role\": m.role, \"content\": m.content.text} for m in p.messages]\n    else:\n        # 3) Recursos: cada \"@id\" del pedido se lee y se agrega como contexto\n        contexto = \"\"\n        for palabra in pedido.split():\n            if palabra.startswith(\"@\"):\n                r = await mcp.read_resource(f\"docs://documentos/{palabra[1:]}\")\n                contexto += f\"<documento id='{palabra[1:]}'>\\n{r.contents[0].text}\\n</documento>\\n\"\n        mensajes = [{\"role\": \"user\", \"content\": contexto + pedido}]\n\n    # 4) Bucle de herramientas: Claude elige, el cliente MCP ejecuta\n    while True:\n        r = claude.messages.create(model=\"claude-sonnet-5-5\", max_tokens=4096,\n                                   tools=tools, messages=mensajes)\n        mensajes.append({\"role\": \"assistant\", \"content\": r.content})\n        if r.stop_reason != \"tool_use\":\n            return next(b.text for b in r.content if b.type == \"text\")\n        resultados = []\n        for b in r.content:\n            if b.type == \"tool_use\":\n                res = await mcp.call_tool(b.name, b.input)\n                texto = \"\\n\".join(c.text for c in res.content if c.type == \"text\")\n                resultados.append({\"type\": \"tool_result\", \"tool_use_id\": b.id, \"content\": texto})\n        mensajes.append({\"role\": \"user\", \"content\": resultados})\n\nasync def main() -> None:\n    async with Client(SERVIDOR) as mcp:                          # lanza server.py por stdio\n        print(\"Documentos:\", (await mcp.read_resource(\"docs://documentos\")).contents[0].text)\n        while (pedido := input(\"> \").strip()) not in (\"\", \"salir\"):\n            print(await turno(mcp, pedido))\n\nif __name__ == \"__main__\":\n    anyio.run(main)",
+      "pie": "Requiere `pip install \"mcp[cli]\" anthropic`, ANTHROPIC_API_KEY y `server.py` en la misma carpeta; no se ejecutó acá. Métodos del cliente (`list_tools`, `call_tool`, `read_resource`, `get_prompt`) y atributos (`input_schema`, `contents`, `messages`) según la página Clients del SDK de Python v2; formato de herramientas y de `tool_result` según la documentación de tool use de Claude (17/12/2026)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes, seguridad y repaso",
+      "md": "**Errores frecuentes:**\n\n- **Seguir un tutorial de 2025 con el SDK nuevo.** `from mcp.server.fastmcp import FastMCP` ya no importa; es `from mcp.server import MCPServer`. `ClientSession` e `initialize()` se reemplazan por `Client`.\n- **Imprimir en stdout** desde un servidor stdio. Rompe el protocolo; usá `stderr`.\n- **Docstrings pobres.** El modelo elige herramientas por su descripción; si dos herramientas se describen parecido, va a confundirlas.\n- **Confundir las primitivas.** Si querés que el usuario dispare un flujo armado, es un prompt; si la app ya sabe qué dato hace falta, es un recurso; si el modelo tiene que decidir, es una herramienta.\n- **Placeholder y parámetro con distinto nombre** en una plantilla de recurso: falla al importar el servidor.\n\n**Seguridad.** Un servidor MCP es código que ejecuta acciones con tus credenciales. La página de conceptos recomienda que la aplicación mantenga al usuario en control: mostrar qué herramientas hay, pedir aprobación antes de ejecutar acciones y registrar cada llamada con su resultado. En nuestro servidor, `editar_documento` cambia datos: un host serio debería pedir confirmación antes de ejecutarla. Las anotaciones como `destructive_hint` ayudan a decidir cuándo pedirla, pero no reemplazan la validación dentro de la herramienta. Para servidores remotos, la documentación recomienda OAuth para obtener los tokens. Y nunca instales un servidor MCP de origen dudoso: tiene acceso a lo que vos le des.\n\n**Repaso del módulo (*MCP review*).** MCP separa **quién sabe hacer algo** (el servidor) de **quién lo usa** (cualquier host). El host crea **un cliente por servidor**, que habla JSON-RPC por stdio o Streamable HTTP. El servidor expone **herramientas** (las elige el modelo), **recursos** (los elige la app) y **prompts** (los elige el usuario). El **Inspector** prueba todo eso sin modelo. Y desde la revisión 2026-07-28 el protocolo es sin estado, con `server/discover` en lugar del apretón de manos.\n\n**Un caso real.** La documentación de arquitectura de MCP usa como ejemplo a VS Code: cuando se conecta al servidor MCP de Sentry (remoto, por Streamable HTTP, que corre en la plataforma de Sentry) y al servidor de archivos local (por stdio), crea dos objetos cliente, uno por servidor. Es el mismo patrón que el cliente de esta lección, con una sola diferencia: VS Code ya trae el host hecho."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Proyecto: servidor MCP de turnos para un consultorio",
+      "md": "Vas a construir un servidor MCP para un consultorio chico (turnos de la semana y obras sociales que atiende) y conectarlo a Claude con el cliente de la lección.",
+      "pasos": [
+        "Creá `turnos.py` con `MCPServer(\"Consultorio\")` y dos diccionarios en memoria: turnos (día y hora, libre u ocupado con un nombre) y obras sociales aceptadas.",
+        "Agregá dos herramientas: `buscar_turnos_libres(dia: str)` y `reservar_turno(dia: str, hora: str, paciente: str)`. Describí cada argumento con `Annotated` y `Field(description=...)`, y que reservar un turno ocupado devuelva un mensaje claro.",
+        "Agregá un recurso directo `consultorio://obras-sociales` y una plantilla `consultorio://turnos/{dia}` (fijate que el parámetro se llame `dia`).",
+        "Agregá un prompt `confirmar_turno(paciente, dia, hora)` que devuelva un `UserMessage` pidiendo redactar un WhatsApp de confirmación amable y corto.",
+        "Probalo con `uv run mcp dev turnos.py`: listá todo, reservá un turno libre y uno ocupado, leé la plantilla con un día válido y uno inválido, y pedí el prompt sin un argumento.",
+        "Escribí un test de CI con el Inspector en modo `--cli` que llame `tools/list` y falle si no aparecen las dos herramientas.",
+        "Adaptá `cliente.py`: que `@obras` lea el recurso de obras sociales y que `/confirmar_turno` pida los tres argumentos. Pedile a Claude: \"@obras ¿atienden OSDE? si sí, reservá el martes a las 10 para Ana Pérez\"."
+      ],
+      "listo": "Está bien si: el Inspector muestra 2 herramientas, 1 recurso, 1 plantilla y 1 prompt con descripciones claras; reservar un turno ocupado devuelve un mensaje y no una excepción; el prompt sin argumentos falla con -32602; tu test de CLI pasa; y en la charla con Claude ves exactamente un `tools/call` a `reservar_turno` después de que la app ya inyectó las obras sociales.",
+      "solucion": "**Puntos donde se suele trabar.**\n\n- **Plantilla:** `@mcp.resource(\"consultorio://turnos/{dia}\")` con `def turnos_del_dia(dia: str) -> str`. Si escribís `{fecha}` en la URI y `dia` en la función, el servidor ni siquiera arranca (ValueError al importar).\n- **Recurso que no es texto:** si `consultorio://obras-sociales` devuelve una lista de Python, viaja como JSON; declarale `mime_type=\"application/json\"`.\n- **Reserva:** validá dentro de la herramienta, no en el `instructions` del servidor: `if turnos[dia][hora] is not None: return f\"El turno de las {hora} del {dia} ya está ocupado. Libres: ...\"`. Listar los libres en el error ayuda a que Claude proponga otro sin otra llamada.\n- **Prompt:** devolvé `[UserMessage(f\"Redactá un WhatsApp breve y cordial para {paciente} confirmando su turno del {dia} a las {hora}.\")]`.\n- **Test de CLI:** `npx @modelcontextprotocol/inspector --cli python turnos.py --method tools/list --format json` y buscá los dos nombres en la salida (por ejemplo con `grep`); si alguno falta, salí con código distinto de cero.\n- **Seguridad:** `reservar_turno` cambia datos. Antes de ejecutarla, el cliente debería mostrar día, hora y paciente y pedir un sí. Es una línea con `input()` antes del `call_tool` cuando el nombre de la herramienta es `reservar_turno`."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "MCP es un contrato: el **servidor** describe una vez lo que sabe hacer y cualquier **host** lo usa a través de **un cliente por servidor**. Lo que hace a un buen servidor es elegir bien la primitiva: **herramientas** para lo que decide el modelo, **recursos** para lo que la aplicación ya sabe que necesita (y se ahorra una llamada) y **prompts** para los flujos que el usuario dispara a propósito. Probalo con el **Inspector** antes de sumarle un modelo, y escribí descripciones pensando en que son lo único que Claude va a leer."
+    }
+  ],
+  "resumen": [
+    "**MCP** separa al servidor, que expone capacidades en un formato estándar, de la aplicación que las usa: convierte N × M integraciones en N + M.",
+    "El **host** crea **un cliente por servidor**; los mensajes son **JSON-RPC 2.0** por stdio o Streamable HTTP, y desde la revisión 2026-07-28 el protocolo es sin estado, con `server/discover`.",
+    "Con el SDK de Python v2 (`MCPServer`, antes `FastMCP`), una **herramienta** es una función con `@mcp.tool()`: nombre, docstring y tipos forman lo que lee el modelo.",
+    "El **Inspector** (`npx @modelcontextprotocol/inspector` o `uv run mcp dev`) prueba herramientas, recursos y prompts sin modelo, en versión web, CLI o terminal.",
+    "Los **recursos** los elige la aplicación (por ejemplo con @menciones) y los **prompts** el usuario (con /comandos); el cliente los usa con `read_resource` y `get_prompt`."
+  ],
+  "glosario": [
+    {
+      "es": "Cliente MCP",
+      "en": "MCP client",
+      "def": "Componente del host que mantiene una conexión dedicada con un servidor MCP."
+    },
+    {
+      "es": "Recurso MCP",
+      "en": "MCP resource",
+      "def": "Dato de solo lectura identificado por una URI que la aplicación trae al contexto."
+    },
+    {
+      "es": "Plantilla de recurso",
+      "en": "resource template",
+      "def": "URI con parámetros, como docs://documentos/{doc_id}, que define una familia de recursos."
+    },
+    {
+      "es": "Prompt MCP",
+      "en": "MCP prompt",
+      "def": "Plantilla de mensajes con argumentos que el usuario elige, por ejemplo con un comando con barra."
+    },
+    {
+      "es": "MCP Inspector",
+      "en": "MCP Inspector",
+      "def": "Herramienta oficial para probar y depurar servidores MCP en el navegador, la línea de comandos o la terminal."
+    },
+    {
+      "es": "Descubrimiento del servidor",
+      "en": "server discovery",
+      "def": "Pedido server/discover con el que un cliente conoce versiones, capacidades e identidad de un servidor."
+    },
+    {
+      "es": "Autocompletado de argumentos",
+      "en": "argument completion",
+      "def": "Método completion/complete con el que el servidor sugiere valores para parámetros de plantillas y prompts."
+    },
+    {
+      "es": "Anotaciones de herramienta",
+      "en": "tool annotations",
+      "def": "Pistas como read_only_hint o destructive_hint que avisan si una herramienta cambia algo; no son controles de seguridad."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Tu app se conecta a un servidor MCP de documentos y a uno de una base de datos. ¿Cuántos clientes MCP crea?",
+      "opciones": [
+        "Uno para todos",
+        "Dos, uno por servidor",
+        "Ninguno: la app es el cliente",
+        "Tres, contando el del modelo"
+      ],
+      "correcta": 1,
+      "explicacion": "El host crea **un cliente por servidor**, y cada uno mantiene su propia conexión."
+    },
+    {
+      "pregunta": "El usuario escribe \"@acta-0312 ¿qué se aprobó?\" y la app trae el documento antes de llamar a Claude. ¿Qué primitiva conviene?",
+      "opciones": [
+        "Una herramienta",
+        "Un recurso",
+        "Un prompt",
+        "Sampling"
+      ],
+      "correcta": 1,
+      "explicacion": "Los **recursos** los controla la aplicación: los lee y los pone en el contexto sin gastar un turno del modelo."
+    },
+    {
+      "pregunta": "Definís `@mcp.resource(\"docs://documentos/{doc_id}\")` sobre `def documento(id: str)`. ¿Qué pasa?",
+      "opciones": [
+        "Funciona: el SDK adivina el parámetro",
+        "Falla al importar con ValueError porque el placeholder y el parámetro no coinciden",
+        "Devuelve siempre vacío",
+        "Lo convierte en herramienta"
+      ],
+      "correcta": 1,
+      "explicacion": "En el SDK v2 el **nombre del placeholder** y el del parámetro tienen que ser iguales."
+    },
+    {
+      "pregunta": "Seguís un tutorial que hace `from mcp.server.fastmcp import FastMCP` y te da error con el SDK actual. ¿Qué cambió?",
+      "opciones": [
+        "Hay que instalar FastMCP aparte",
+        "En la versión 2 la clase se llama MCPServer y se importa de mcp.server",
+        "MCP dejó de tener servidores en Python",
+        "Hay que usar initialize() antes"
+      ],
+      "correcta": 1,
+      "explicacion": "El SDK v2 renombró **FastMCP a MCPServer** y eliminó la ruta de importación vieja."
+    },
+    {
+      "pregunta": "¿Para qué sirve el modo `--cli` del MCP Inspector?",
+      "opciones": [
+        "Para editar el código del servidor",
+        "Para listar o llamar herramientas desde scripts e integración continua con salida legible por máquina",
+        "Para desplegar el servidor en la nube",
+        "Para entrenar al modelo"
+      ],
+      "correcta": 1,
+      "explicacion": "La **CLI** del Inspector es un cliente scriptable: sirve para pruebas automáticas, pipelines y agentes de código."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Anthropic Academy: Building with the Claude API (temario)",
+      "url": "https://anthropic.skilljar.com/claude-with-the-anthropic-api"
+    },
+    {
+      "nombre": "Model Context Protocol: Architecture overview",
+      "url": "https://modelcontextprotocol.io/docs/learn/architecture"
+    },
+    {
+      "nombre": "Model Context Protocol: Understanding MCP servers",
+      "url": "https://modelcontextprotocol.io/docs/2026-07-28/learn/server-concepts.md"
+    },
+    {
+      "nombre": "Model Context Protocol: MCP Inspector",
+      "url": "https://modelcontextprotocol.io/docs/tools/inspector"
+    },
+    {
+      "nombre": "MCP Python SDK: What's new in v2",
+      "url": "https://py.sdk.modelcontextprotocol.io/whats-new/"
+    },
+    {
+      "nombre": "MCP Python SDK: Clients",
+      "url": "https://py.sdk.modelcontextprotocol.io/client/"
+    },
+    {
+      "nombre": "MCP Python SDK: Tools",
+      "url": "https://py.sdk.modelcontextprotocol.io/servers/tools/"
+    },
+    {
+      "nombre": "Claude Docs: Tool use overview",
+      "url": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview"
+    }
+  ],
+  "verificado": "2026-12-17",
+  "videos": [
+    {
+      "titulo": "fastMCP: Crear servidores MCP y depurar herramientas de IA en Python.",
+      "url": "https://www.youtube.com/watch?v=-NPAxeEKwAQ",
+      "idioma": "es",
+      "tema": "Crear y depurar un servidor MCP en Python",
+      "verificado": "2026-12-17"
+    },
+    {
+      "titulo": "LLMOps: MCP. Introducción y ejemplo en Python.Cliente y Servidor MCP #machinelearning #datascience",
+      "url": "https://www.youtube.com/watch?v=PpRfyOVL_Gs",
+      "idioma": "es",
+      "tema": "Cliente y servidor MCP en Python",
+      "verificado": "2026-12-17"
+    },
+    {
+      "titulo": "MCP Resources",
+      "url": "https://www.youtube.com/watch?v=M3MnRc77yO8",
+      "idioma": "en",
+      "tema": "Recursos en MCP",
+      "verificado": "2026-12-17"
+    }
+  ]
+}

@@ -1,0 +1,417 @@
+{
+  "id": "C-2310",
+  "titulo": "Generative AI Engineering and Fine-Tuning Transformers",
+  "subtitulo": "Cargá modelos preentrenados, ajustalos con PyTorch y Hugging Face, y bajá el costo con adaptadores, LoRA y QLoRA",
+  "modulo": "IBM (en Coursera) · IBM AI Engineering Professional Certificate · Módulo 10",
+  "programa": "ibm-ai-engineering",
+  "minutos": 37,
+  "nivel": "intermedio",
+  "objetivos": [
+    "Cargar modelos del Hub de Hugging Face, hacer inferencia y distinguir el rol de Hugging Face y de PyTorch",
+    "Hacer un ajuste fino completo con PyTorch o con Trainer y estimar su costo de memoria",
+    "Explicar y comparar adaptadores, soft prompts y LoRA como métodos PEFT",
+    "Programar LoRA a mano y configurarlo con PEFT: rango, alpha, módulos objetivo y fusión",
+    "Cargar un modelo en 4 bits NF4 con doble cuantización y ajustarlo con QLoRA"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla el **módulo 10 del IBM AI Engineering Professional Certificate** (en Coursera): el curso *Generative AI Engineering and Fine-Tuning Transformers*, de nivel intermedio y unas 8 horas, dictado por Joseph Santarcangelo, Ashutosh Sagar y Fateme Akbari. Viene después del módulo 9 (lección C-2309), donde armaste transformers desde cero; acá partís de modelos ya entrenados y los adaptás a tu tarea sin pagar el costo de entrenarlos de nuevo.\n\nEl tema oficial, tal como lo publicamos:\n\n1. **Fine-tuning eficiente (LoRA, QLoRA) con Hugging Face y PyTorch**\n\nEn la página del curso, ese tema se reparte en dos módulos. **Transformers and Fine-Tuning** (unas 4 horas) compara Hugging Face y PyTorch, muestra cómo cargar modelos preentrenados y hacer inferencia, y explica preentrenamiento y ajuste fino, con videos de *fine-tuning* en PyTorch y en Hugging Face y laboratorios de carga e inferencia, preentrenamiento (opcional) y ajuste fino. **Parameter Efficient Fine-Tuning (PEFT)** (unas 4 horas) cubre métodos eficientes en parámetros: adaptadores, **LoRA** (*low-rank adaptation*), cuantización y **QLoRA**, más una lectura sobre *soft prompts*, otra sobre consideraciones éticas del ajuste fino, laboratorios de adaptadores y de LoRA en PyTorch y uno opcional de QLoRA con Hugging Face.\n\nCoursera publica títulos y duraciones, no el guion de los videos: el desarrollo que sigue es de Learn. Va en el orden del curso: cargar e inferir, ajustar todo el modelo, por qué eso es caro, y las tres familias de PEFT hasta QLoRA. Nos apoyamos en los papers de LoRA, QLoRA, adaptadores y *prompt tuning*, y en la documentación de Hugging Face (Transformers, PEFT y bitsandbytes)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Hugging Face y PyTorch: quién hace qué",
+      "md": "Antes de ajustar nada conviene tener claro el reparto. **PyTorch** es la biblioteca de tensores y redes: te da `nn.Linear`, el cálculo automático de gradientes, los optimizadores y el bucle de entrenamiento que escribís vos. Es el nivel del módulo 9. **Hugging Face** es un ecosistema encima: el **Hub**, donde se publican modelos y conjuntos de datos con un identificador (`openai-community/gpt2`, `google-bert/bert-base-uncased`); la biblioteca **Transformers**, que sabe descargar cualquiera de esos modelos con su tokenizador y armarlo como un módulo de PyTorch; **Datasets** para cargar y procesar datos; y **PEFT** para los métodos eficientes de este módulo.\n\nNo compiten: un modelo de Transformers **es** un `nn.Module` de PyTorch. Podés cargarlo con Hugging Face y entrenarlo con tu propio bucle, o dejar que la clase `Trainer` escriba el bucle por vos. La regla práctica:\n\n- Querés **probar rápido** un modelo: `pipeline`.\n- Querés **ajustar con lo estándar** (evaluación por época, guardar el mejor, precisión mixta, acumulación de gradientes): `Trainer`.\n- Querés **control fino** de cada paso, o una arquitectura propia: PyTorch puro.\n\n**Cargar e inferir.** El `pipeline` junta tres pasos que de otro modo hacés a mano: tokenizar el texto, pasar los ids por el modelo y convertir la salida en algo legible. Para elegir dónde corre: `device=0` usa la primera GPU, `device=\"mps\"` el chip de Apple y `device_map=\"auto\"` deja que Accelerate reparta el modelo entre lo que haya.\n\n**Preentrenar y ajustar.** Como cuenta el capítulo 1 del curso de LLMs de Hugging Face, el **preentrenamiento** parte de pesos al azar y aprende de cantidades enormes de texto sin etiquetas, durante semanas; el **ajuste fino** arranca de un modelo preentrenado y sigue entrenando con un conjunto más chico y específico, con menos datos, tiempo y cómputo, y suele dar mejor resultado que entrenar desde cero salvo que tengas muchísimos datos. Esto es **aprendizaje por transferencia**: lo que el modelo aprendió del idioma en general se reaprovecha para tu tarea."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Cargar un modelo e inferir con pipeline",
+      "lenguaje": "python",
+      "codigo": "# pip install transformers torch accelerate  -- no se ejecutó acá (descarga modelos)\nfrom transformers import pipeline\n\n# 1) Inferencia en una línea: el pipeline elige tokenizador, modelo y pospreproceso\ngenerador = pipeline(task=\"text-generation\", model=\"openai-community/gpt2\")\nprint(generador(\"the secret to baking a good cake is\",\n                num_return_sequences=2, return_full_text=False))\n\n# 2) Si hay GPU: device=0 usa la primera; device_map=\"auto\" reparte con Accelerate\ngenerador = pipeline(task=\"text-generation\", model=\"google/gemma-2-2b\", device_map=\"auto\")",
+      "pie": "Necesita `pip install transformers torch accelerate` y descarga los modelos; no se ejecutó acá. Tareas, ids y argumentos según el tutorial de pipelines de Hugging Face."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Ajuste fino completo: con PyTorch y con Trainer",
+      "md": "El **ajuste fino completo** (*full fine-tuning*) actualiza **todos** los pesos del modelo. En PyTorch puro el bucle es el de siempre: para cada lote, pasada hacia adelante, pérdida, `loss.backward()`, `optimizer.step()`, `optimizer.zero_grad()`. Lo que cambia respecto de entrenar desde cero son tres decisiones:\n\n1. **Tasa de aprendizaje chica.** El modelo ya sabe mucho; un paso grande lo arruina. Valores del orden de 1e-5 a 5e-5 son habituales; el ejemplo oficial de Hugging Face usa 2e-5.\n2. **Cabeza nueva.** Si la tarea es clasificar reclamos en tres clases, al modelo preentrenado le falta una capa de salida de tamaño 3: se agrega con pesos al azar y se entrena junto con el resto.\n3. **Pocas épocas.** Con conjuntos chicos, el modelo memoriza rápido. Se evalúa en cada época y se guarda el mejor.\n\nHay una variante intermedia que vale la pena conocer antes de PEFT: **congelar** las capas de abajo (`requires_grad = False`) y entrenar solo las últimas y la cabeza. Es barato, pero cuanto más congelás, menos se adapta el modelo.\n\nCon `Trainer` todo eso se declara en `TrainingArguments`. El ejemplo de la documentación ajusta `Qwen/Qwen3-0.6B` para que escriba horóscopos: tokeniza con truncado a 512 tokens, separa 10 % para evaluar, y entrena 3 épocas con lote 2 por dispositivo y **acumulación de 8 pasos** (lote efectivo 16), *gradient checkpointing*, bf16, evaluación y guardado por época y carga del mejor modelo al final. El *collator* `DataCollatorForLanguageModeling(tokenizer, mlm=False)` arma las etiquetas para modelado causal; con `mlm=True` haría el enmascarado de BERT que viste en el módulo 9.\n\n**El problema.** Todo esto funciona, pero cada paso del optimizador necesita, por **cada** parámetro, el peso, su gradiente y el estado del optimizador. Con Adam son dos números más por parámetro (media y varianza móviles). El ejemplo resuelto que sigue hace la cuenta para un modelo de 7.000 millones de parámetros, y el resultado explica por qué existe el resto del módulo."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Ajuste fino completo con Trainer (ejemplo oficial)",
+      "lenguaje": "python",
+      "codigo": "# pip install transformers datasets torch accelerate  -- no se ejecutó acá\nfrom datasets import load_dataset\nfrom transformers import (AutoModelForCausalLM, AutoTokenizer,\n                          DataCollatorForLanguageModeling, Trainer, TrainingArguments)\n\nmodel_name = \"Qwen/Qwen3-0.6B\"\ntokenizer = AutoTokenizer.from_pretrained(model_name)\ndataset = load_dataset(\"karthiksagarn/astro_horoscope\", split=\"train\")\n\ndef tokenize(batch):\n    return tokenizer(batch[\"horoscope\"], truncation=True, max_length=512)\n\ndataset = dataset.map(tokenize, batched=True, remove_columns=dataset.column_names)\ndataset = dataset.train_test_split(test_size=0.1)\n\nmodel = AutoModelForCausalLM.from_pretrained(model_name, dtype=\"auto\")\n\ntraining_args = TrainingArguments(\n    output_dir=\"qwen3-finetuned\",\n    num_train_epochs=3,\n    per_device_train_batch_size=2,\n    gradient_accumulation_steps=8,      # lote efectivo de 16 por dispositivo\n    gradient_checkpointing=True,        # menos memoria, un poco más lento\n    bf16=True,\n    learning_rate=2e-5,                 # chico: el modelo ya sabe mucho\n    logging_steps=10,\n    eval_strategy=\"epoch\",\n    save_strategy=\"epoch\",\n    load_best_model_at_end=True,\n)\n\ntrainer = Trainer(\n    model=model,\n    args=training_args,\n    train_dataset=dataset[\"train\"],\n    eval_dataset=dataset[\"test\"],\n    processing_class=tokenizer,\n    data_collator=DataCollatorForLanguageModeling(tokenizer, mlm=False),  # causal, no MLM\n)\ntrainer.train()",
+      "pie": "Código de la guía de entrenamiento de Transformers (modelo Qwen/Qwen3-0.6B y dataset karthiksagarn/astro_horoscope); los comentarios son de Learn. Necesita GPU con bf16 e internet; no se ejecutó acá."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: cuánta memoria y cuántos parámetros",
+      "md": "Cuentas aproximadas, solo de pesos y estado del optimizador (sin activaciones, que dependen del largo y del lote). El supuesto de 16 bytes por parámetro es la receta habitual de precisión mixta con Adam: pesos y gradientes en bf16, más una copia de los pesos y dos momentos de Adam en fp32. Los tamaños de capa y la cantidad de bloques son ilustrativos.",
+      "pasos": [
+        "Ajuste completo de un modelo de 7.000 millones de parámetros: 2 + 2 + 4 + 8 = 16 bytes por parámetro. 7 × 10⁹ × 16 = 112 × 10⁹ bytes ≈ 112 GB. No entra en ninguna GPU de un solo chip común.",
+        "Ahora LoRA en una matriz de 4.096 × 4.096: la capa tiene 4.096² = 16.777.216 parámetros.",
+        "Con rango r = 16, LoRA agrega A (16 × 4.096) y B (4.096 × 16): 2 × 16 × 4.096 = 131.072 parámetros, el 0,78 % de la capa.",
+        "Si ponés LoRA en 4 proyecciones de cada uno de 32 bloques: 32 × 4 × 131.072 = 16.777.216 parámetros entrenables. Guardados en bf16 (2 bytes) son unos 34 MB: eso es todo lo que pesa tu adaptador.",
+        "Memoria con LoRA: los pesos base congelados en bf16 ocupan 7 × 10⁹ × 2 = 14 GB y no llevan gradiente ni Adam. El adaptador con su optimizador: 16.777.216 × 16 ≈ 0,27 GB. Total ≈ 14,3 GB más activaciones.",
+        "Con QLoRA, los pesos base en 4 bits ocupan 7 × 10⁹ × 0,5 = 3,5 GB, más unas décimas de bit por parámetro de escalas. Total ≈ 3,8 GB más activaciones: entra en una GPU de 16 GB.",
+        "El script `cuentas.py` de abajo repite estas cuentas y da los mismos números."
+      ]
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Las mismas cuentas en Python",
+      "lenguaje": "python",
+      "codigo": "# Cuentas del ejemplo resuelto: parámetros y memoria\nd = 4096\nr = 16\ncompleta = d * d\nlora = r * d + d * r\nprint(f\"Capa {d}x{d}: {completa:,} parámetros | LoRA r={r}: {lora:,} ({lora / completa:.2%})\")\n\ncapas, matrices = 32, 4            # supuesto ilustrativo: 32 bloques, LoRA en 4 proyecciones\ntotal_lora = capas * matrices * lora\nprint(f\"LoRA en {capas} bloques x {matrices} proyecciones: {total_lora:,} parámetros\")\nprint(f\"Adaptador guardado en bf16: {total_lora * 2 / 1e6:.0f} MB\")\n\nn = 7e9                             # modelo de 7.000 millones de parámetros\nbytes_por_param = {\"pesos bf16\": 2, \"gradientes bf16\": 2, \"copia fp32 de pesos\": 4, \"Adam (m y v en fp32)\": 8}\ntotal = sum(bytes_por_param.values())\nfor k, b in bytes_por_param.items():\n    print(f\"  {k:22s} {n * b / 1e9:6.0f} GB\")\nprint(f\"Ajuste fino completo: {total} bytes por parámetro -> {n * total / 1e9:.0f} GB\")\nprint(f\"LoRA: pesos bf16 congelados {n * 2 / 1e9:.0f} GB + adaptador y su Adam \"\n      f\"{total_lora * total / 1e9:.2f} GB\")\nprint(f\"QLoRA: pesos en 4 bits {n * 0.5 / 1e9:.1f} GB + adaptador y su Adam \"\n      f\"{total_lora * total / 1e9:.2f} GB\")",
+      "salida": "Capa 4096x4096: 16,777,216 parámetros | LoRA r=16: 131,072 (0.78%)\nLoRA en 32 bloques x 4 proyecciones: 16,777,216 parámetros\nAdaptador guardado en bf16: 34 MB\n  pesos bf16                 14 GB\n  gradientes bf16            14 GB\n  copia fp32 de pesos        28 GB\n  Adam (m y v en fp32)       56 GB\nAjuste fino completo: 16 bytes por parámetro -> 112 GB\nLoRA: pesos bf16 congelados 14 GB + adaptador y su Adam 0.27 GB\nQLoRA: pesos en 4 bits 3.5 GB + adaptador y su Adam 0.27 GB",
+      "pie": "Solo Python. Es una estimación de pesos y optimizador; las activaciones, el caché y la fragmentación de memoria suman aparte."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "PEFT: entrenar poquito y dejar el resto quieto",
+      "md": "La biblioteca PEFT de Hugging Face se presenta así: métodos que **solo ajustan una cantidad chica de parámetros (extra)**, bajando mucho el costo de cómputo y de almacenamiento, con un rendimiento comparable al de un modelo ajustado por completo. El curso recorre tres familias:\n\n**1. Adaptadores.** Houlsby y otros (2019) insertan dentro de cada bloque del transformer un **cuello de botella** chico: una capa que baja la dimensión (por ejemplo, de 768 a 16), una no linealidad, otra que sube de nuevo, y una suma residual. Solo se entrenan esos módulos. En su paper, con BERT sobre 26 tareas de clasificación, los adaptadores quedaron **a 0,4 % del ajuste completo en GLUE agregando cerca de 3,6 % de parámetros por tarea**. Ventaja: un solo modelo base y un adaptador chico por cliente o tarea. Desventaja: son capas extra en serie, así que agregan algo de **latencia** en inferencia.\n\n**2. Soft prompts (prompt tuning).** En lugar de tocar capas, se agregan al principio de la entrada unos cuantos vectores **entrenables** que no corresponden a ninguna palabra. El modelo queda congelado y el \"prompt\" se aprende por retropropagación. Lester y otros (2021) muestran que esto se vuelve competitivo con el ajuste completo a medida que el modelo crece, y que por encima de los miles de millones de parámetros **cierra la brecha**; además lo presentan como una simplificación del *prefix tuning*. Es lo más barato que hay, pero con modelos chicos rinde menos.\n\n**3. Reparametrización de bajo rango: LoRA.** La familia que hoy domina, y el centro del módulo. La sección siguiente la desarma.\n\nLos tres comparten una idea: el modelo base **no se modifica**. Eso tiene una consecuencia práctica enorme: si tenés diez clientes, guardás un modelo base y diez archivos de pocos megas, en lugar de diez copias de 14 GB."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Un adaptador y una capa LoRA escritos a mano en PyTorch",
+      "lenguaje": "python",
+      "codigo": "# pip install torch  -- no se ejecutó acá\nimport torch\nimport torch.nn as nn\n\nclass Adaptador(nn.Module):\n    \"\"\"Cuello de botella tipo Houlsby: baja, no linealidad, sube y suma residual.\"\"\"\n    def __init__(self, d_model, d_chico=16):\n        super().__init__()\n        self.bajar = nn.Linear(d_model, d_chico)\n        self.subir = nn.Linear(d_chico, d_model)\n        nn.init.zeros_(self.subir.weight)      # arranca como identidad\n        nn.init.zeros_(self.subir.bias)\n\n    def forward(self, x):\n        return x + self.subir(torch.relu(self.bajar(x)))\n\nclass LinealLoRA(nn.Module):\n    \"\"\"Envuelve una capa lineal congelada y le suma (alpha / r) · B · A.\"\"\"\n    def __init__(self, base: nn.Linear, r=8, alpha=16):\n        super().__init__()\n        self.base = base\n        for p in self.base.parameters():\n            p.requires_grad = False            # congelar\n        self.A = nn.Parameter(torch.randn(r, base.in_features) * 0.01)\n        self.B = nn.Parameter(torch.zeros(base.out_features, r))\n        self.escala = alpha / r\n\n    def forward(self, x):\n        return self.base(x) + self.escala * (x @ self.A.T) @ self.B.T\n\ncapa = LinealLoRA(nn.Linear(768, 768), r=8)\nentrenables = sum(p.numel() for p in capa.parameters() if p.requires_grad)\nprint(entrenables)   # 8·768 + 768·8 = 12.288, contra 590.592 de la capa completa",
+      "pie": "Necesita `pip install torch`; no se ejecutó acá. Es la idea de los laboratorios Adapters with PyTorch y LoRA with PyTorch del curso, escrita por Learn; la cuenta del comentario es 2 × 8 × 768 = 12.288 contra 768 × 768 + 768 = 590.592."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Una capa con LoRA: el camino congelado y el atajo de bajo rango",
+      "mermaid": "flowchart LR\n  X[\"Entrada x (d_in)\"] --> W[\"W0 congelada: d_out × d_in\"]\n  X --> A[\"A entrenable: r × d_in, arranca al azar\"]\n  A --> B[\"B entrenable: d_out × r, arranca en cero\"]\n  B --> E[\"Escala alpha / r\"]\n  W --> S[\"Suma\"]\n  E --> S\n  S --> H[\"Salida h = W0·x + (alpha/r)·B·A·x\"]\n  S --> D{\"¿Vas a servir el modelo?\"}\n  D -- sí --> F[\"Fusionar: W = W0 + (alpha/r)·B·A, sin latencia extra\"]\n  D -- no --> G[\"Guardar solo A y B: pocos MB\"]",
+      "pie": "Esquema de Learn basado en el paper de LoRA y en la guía de LoRA de PEFT (inicialización por defecto: A con Kaiming uniforme, B en cero; escala lora_alpha / r)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "LoRA por dentro",
+      "md": "**La intuición.** Cuando ajustás un modelo a una tarea nueva, el cambio de pesos $\\Delta W$ no necesita ser una matriz \"llena\" de información. La hipótesis del paper de LoRA es que ese cambio tiene **rango bajo**: se puede escribir como el producto de dos matrices finitas. Pensalo como un ajuste de ecualizador: no hace falta mover cada una de las mil perillas por separado si en realidad estás subiendo los graves y bajando los agudos; con dos controles alcanza.\n\n**La fórmula.** Para una capa lineal con pesos $W_0 \\in \\mathbb{R}^{d_{out} \\times d_{in}}$, LoRA congela $W_0$ y aprende\n\n$$h = W_0 x + \\frac{\\alpha}{r} B A x, \\qquad A \\in \\mathbb{R}^{r \\times d_{in}},\\; B \\in \\mathbb{R}^{d_{out} \\times r},\\; r \\ll \\min(d_{in}, d_{out})$$\n\nLos parámetros entrenables pasan de $d_{in} \\cdot d_{out}$ a $r(d_{in} + d_{out})$.\n\n**Las piezas, una por una:**\n\n- **Inicialización.** $A$ arranca con valores al azar y $B$ en **cero**, así que al principio $BA = 0$ y el modelo es exactamente el original. El entrenamiento parte de un lugar seguro. En PEFT es `init_lora_weights=True`, el valor por defecto; con `False` las dos arrancan al azar y la documentación aclara que eso es solo para depurar.\n- **Rango $r$.** Cuánta capacidad tiene el cambio. En PEFT el valor por defecto es `r=8`. El juguete de abajo lo muestra: si el cambio ideal tiene rango 2, con $r = 1$ la pérdida se estanca en 1,14e-02 y con $r \\geq 2$ baja a prácticamente cero.\n- **Escala $\\alpha / r$.** `lora_alpha` multiplica la actualización (por defecto `lora_alpha=8`). Dividir por $r$ hace que, si cambiás el rango, no tengas que reajustar toda la tasa de aprendizaje. Con `use_rslora=True` PEFT usa $\\alpha / \\sqrt{r}$ (*rank-stabilized LoRA*).\n- **Dónde ponerlo.** `target_modules` elige las capas por nombre; el ejemplo de PEFT usa `[\"query\", \"value\"]` y la guía dice que por defecto LoRA apunta a las proyecciones de consulta y valor. Para el estilo QLoRA se usa `\"all-linear\"`, todas las lineales salvo la de salida. Los nombres cambian según el modelo: imprimí `model` y mirá cómo se llaman sus capas.\n- **Fusionar.** Como $W_0 + \\frac{\\alpha}{r}BA$ es una matriz del mismo tamaño que $W_0$, para servir el modelo podés sumarla una vez y listo. El paper lo destaca: a diferencia de los adaptadores, **LoRA no agrega latencia de inferencia**. En PEFT se hace con `merge_and_unload()`, que no modifica el modelo en el lugar: tenés que reasignar el resultado. Si querés poder deshacerlo, `merge_adapter()` y `unmerge_adapter()`.\n\n**El resultado del paper.** Frente a GPT-3 175B ajustado por completo con Adam, LoRA redujo los parámetros entrenables **10.000 veces** y la memoria de GPU **3 veces**, con calidad igual o mejor en RoBERTa, DeBERTa, GPT-2 y GPT-3.\n\n**Variante a conocer: DoRA.** Con `use_dora=True`, PEFT descompone la actualización en **magnitud** y **dirección**. La documentación aclara que solo admite capas Linear y Conv2D y que tiene más costo que LoRA común, por lo que recomienda fusionar para inferencia."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: LoRA en NumPy, rango, entrenamiento y fusión",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\nrng = np.random.default_rng(0)\nd_in = d_out = 64\n\n# Capa \"preentrenada\" congelada y una tarea nueva cuyo cambio ideal tiene rango 2\nW0 = rng.standard_normal((d_out, d_in)) / np.sqrt(d_in)\nW0_original = W0.copy()\ndelta_real = (rng.standard_normal((d_out, 2)) @ rng.standard_normal((2, d_in))) / d_in\nX = rng.standard_normal((512, d_in))\nY = X @ (W0 + delta_real).T\n\ndef entrenar(r, alpha, pasos=300, lr=2.0, ver=False):\n    escala = alpha / r\n    A = rng.standard_normal((r, d_in)) * 0.01   # A chica al azar\n    B = np.zeros((d_out, r))                     # B en cero: arranca sin cambiar nada\n    salida = lambda X: X @ W0.T + escala * (X @ A.T) @ B.T\n    if ver:\n        print(\"¿Arranca igual que el modelo base?\", np.allclose(salida(X), X @ W0.T))\n    for paso in range(1, pasos + 1):\n        err = salida(X) - Y\n        g = 2 * err / err.size                   # derivada del error cuadrático medio\n        gB = escala * g.T @ (X @ A.T)\n        gA = escala * (g @ B).T @ X\n        B -= lr * gB\n        A -= lr * gA\n        if ver and paso in (1, 10, 50, 100, 300):\n            print(f\"  paso {paso:3d}  pérdida {(err ** 2).mean():.2e}\")\n    return A, B, escala, ((salida(X) - Y) ** 2).mean()\n\nprint(f\"Parámetros de la capa: {W0.size}\")\nA, B, escala, _ = entrenar(r=4, alpha=8, ver=True)\nprint(f\"Entrenables con r=4: {A.size + B.size} ({(A.size + B.size) / W0.size:.1%})\")\n\n# Fusionar: W = W0 + (alpha/r)·B·A. Misma salida y ninguna latencia extra\nW_fusion = W0 + escala * B @ A\nprint(\"¿La capa fusionada da lo mismo?\", np.allclose(X @ W_fusion.T, X @ W0.T + escala * (X @ A.T) @ B.T))\nprint(\"Rango del cambio aprendido:\", np.linalg.matrix_rank(escala * B @ A, tol=1e-6))\nprint(\"¿W0 quedó sin tocar?\", np.array_equal(W0, W0_original))\n\n# ¿Qué pasa si el rango se queda corto?\nfor r in (1, 2, 4, 8):\n    *_, final = entrenar(r=r, alpha=2 * r)\n    print(f\"r={r}: pérdida final {final:.2e}\")",
+      "salida": "Parámetros de la capa: 4096\n¿Arranca igual que el modelo base? True\n  paso   1  pérdida 3.55e-02\n  paso  10  pérdida 3.54e-02\n  paso  50  pérdida 1.28e-03\n  paso 100  pérdida 7.48e-07\n  paso 300  pérdida 1.03e-15\nEntrenables con r=4: 512 (12.5%)\n¿La capa fusionada da lo mismo? True\nRango del cambio aprendido: 2\n¿W0 quedó sin tocar? True\nr=1: pérdida final 1.14e-02\nr=2: pérdida final 1.14e-15\nr=4: pérdida final 8.82e-16\nr=8: pérdida final 4.76e-16",
+      "pie": "Solo NumPy, con gradientes escritos a mano. La tarea está armada para que el cambio ideal tenga rango 2: por eso r = 1 se queda corto y r ≥ 2 llega al mínimo. Fijate que el paso 1 y el 10 casi no bajan: con B en cero, el gradiente de A arranca en cero y primero tiene que crecer B."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "LoRA con PEFT: configurar, entrenar y fusionar",
+      "lenguaje": "python",
+      "codigo": "# pip install transformers peft torch  -- no se ejecutó acá\nfrom peft import LoraConfig, PeftModel, get_peft_model\nfrom transformers import AutoModelForCausalLM\n\n# --- Entrenar: envolver el modelo base con adaptadores LoRA ---\nconfig = LoraConfig(\n    r=16,                         # rango de las matrices A y B\n    lora_alpha=16,                # escala = lora_alpha / r (o / raíz de r con use_rslora=True)\n    target_modules=[\"query\", \"value\"],   # nombres del ejemplo oficial; cambian según el modelo\n    lora_dropout=0.1,\n    bias=\"none\",\n    modules_to_save=[\"classifier\"],      # la cabeza nueva sí se entrena completa\n)\nmodel = get_peft_model(model, config)    # `model` = un modelo de clasificación ya cargado\nmodel.print_trainable_parameters()\n# Ejemplo de la documentación de PEFT:\n# trainable params: 667,493 || all params: 86,543,818 || trainable%: 0.7712775047664294\n\n# --- Servir: cargar el adaptador y fusionarlo para no sumar latencia ---\nbase_model = AutoModelForCausalLM.from_pretrained(\"mistralai/Mistral-7B-v0.1\")\nmodel = PeftModel.from_pretrained(base_model, \"alignment-handbook/zephyr-7b-sft-lora\")\nmodel = model.merge_and_unload()   # no es in-place: hay que reasignar",
+      "pie": "Necesita `pip install transformers peft torch`; no se ejecutó acá. LoraConfig, get_peft_model, print_trainable_parameters (con la salida de ejemplo de la documentación), PeftModel.from_pretrained y merge_and_unload según la guía de LoRA de PEFT."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "De la cuantización a QLoRA",
+      "md": "LoRA resolvió los gradientes y el optimizador, pero los **pesos base** siguen ocupando 14 GB en bf16 para un modelo de 7.000 millones. La siguiente idea es guardarlos con menos bits.\n\n**Cuantizar** es representar cada número con pocos niveles posibles. Con 4 bits hay 16 niveles. La receta básica por bloques: tomás un grupo de pesos, buscás el de mayor valor absoluto, dividís todo por él para que quede entre −1 y 1, y a cada peso le asignás el nivel más cercano. Guardás un índice de 4 bits por peso y una **escala** por bloque. Para usar el peso, multiplicás el nivel por la escala (*descuantizar*).\n\n**QLoRA** (Dettmers y otros, 2023) combina eso con LoRA: el modelo base queda **congelado en 4 bits** y los gradientes pasan a través de él hasta los adaptadores LoRA, que sí están en 16 bits. Con eso, según el paper, se puede ajustar un modelo de **65.000 millones de parámetros en una sola GPU de 48 GB** sin perder rendimiento frente al ajuste en 16 bits. Tres innovaciones lo hacen posible:\n\n1. **NF4 (NormalFloat de 4 bits).** Los pesos de un modelo entrenado tienen forma de campana: muchos cerca de cero, pocos en los extremos. Si los 16 niveles están igualmente espaciados, desperdiciás niveles en los extremos casi vacíos. NF4 ubica los niveles según los cuantiles de una normal, así que cada nivel recibe una cantidad parecida de pesos. El paper lo describe como óptimo en teoría de la información para pesos con distribución normal, y Hugging Face recomienda usarlo para entrenar modelos base en 4 bits.\n2. **Doble cuantización.** Las escalas de cada bloque también ocupan memoria. La solución es cuantizar las escalas. La documentación de Hugging Face dice que esto ahorra unos **0,4 bits por parámetro** sin costo de rendimiento, y da un ejemplo: con eso se puede ajustar Llama-13b en una NVIDIA T4 de 16 GB, con secuencias de 1.024 tokens, lote 1 y acumulación de 4 pasos.\n3. **Optimizadores paginados.** Mueven estados del optimizador entre la memoria de la GPU y la de la CPU cuando hay picos, para que el entrenamiento no se corte por falta de memoria.\n\n**Cómputo.** Los pesos se guardan en 4 bits, pero las cuentas se hacen descuantizando a un tipo de 16 bits: eso es `bnb_4bit_compute_dtype`. La documentación sugiere bf16 para acelerar, porque el valor por defecto es float32.\n\n**Una restricción que tenés que saber.** Según Hugging Face, con modelos cargados en 8 o 4 bits **solo se pueden entrenar parámetros extra**. Por eso QLoRA y cuantización van de la mano con PEFT: no podés hacer ajuste completo sobre pesos cuantizados.\n\nEl juguete de abajo compara 16 niveles uniformes contra 16 niveles por cuantiles (la idea de NF4, **no** sus valores exactos) sobre pesos con forma de normal, y hace la cuenta de cuánto ahorra cuantizar las escalas."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: 4 bits uniformes contra 4 bits por cuantiles, y doble cuantización",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nfrom statistics import NormalDist\n\nrng = np.random.default_rng(42)\npesos = rng.normal(0, 0.02, size=64 * 1024)      # pesos con forma de campana, como los de un LLM\n\ndef cuantizar(w, niveles, bloque=64):\n    \"\"\"Cuantización por bloques con escala absmax: guarda un índice de 4 bits por peso\n    y una escala por bloque.\"\"\"\n    w = w.reshape(-1, bloque)\n    escala = np.abs(w).max(axis=1, keepdims=True)\n    normal = w / escala                                  # queda entre -1 y 1\n    idx = np.abs(normal[..., None] - niveles).argmin(axis=-1)\n    return (niveles[idx] * escala).ravel(), escala\n\n# 16 niveles igualmente espaciados entre -1 y 1\nuniformes = np.linspace(-1, 1, 16)\n# 16 niveles en cuantiles de una normal (idea de NF4; NO son los valores exactos de NF4)\nnd = NormalDist()\nq = np.array([nd.inv_cdf(p) for p in np.linspace(0.02, 0.98, 16)])\npor_cuantiles = q / np.abs(q).max()\n\nfor nombre, niv in [(\"uniforme 4 bits\", uniformes), (\"por cuantiles 4 bits\", por_cuantiles)]:\n    rec, esc = cuantizar(pesos, niv)\n    ecm = ((rec - pesos) ** 2).mean()\n    print(f\"{nombre:22s} error cuadrático medio {ecm:.3e}\")\n\n# Cuánto pesa guardar las escalas\nbloque = 64\nbits_escala_fp32 = 32 / bloque\nprint(f\"Escala fp32 cada {bloque} pesos: +{bits_escala_fp32:.3f} bits por parámetro\")\n# Doble cuantización: escalas en 8 bits, con una escala fp32 cada 256 escalas\nbits_doble = 8 / bloque + 32 / (bloque * 256)\nprint(f\"Con doble cuantización: +{bits_doble:.3f} bits por parámetro \"\n      f\"(ahorro {bits_escala_fp32 - bits_doble:.3f})\")\n\n# Memoria de solo los pesos para un modelo de 7.000 millones de parámetros\nn = 7e9\nfor etiqueta, bits in [(\"fp32\", 32), (\"bf16\", 16), (\"int8\", 8), (\"4 bits + escalas\", 4 + bits_doble)]:\n    print(f\"{etiqueta:18s} {n * bits / 8 / 1e9:6.1f} GB\")",
+      "salida": "uniforme 4 bits        error cuadrático medio 4.131e-06\npor cuantiles 4 bits   error cuadrático medio 3.789e-06\nEscala fp32 cada 64 pesos: +0.500 bits por parámetro\nCon doble cuantización: +0.127 bits por parámetro (ahorro 0.373)\nfp32                 28.0 GB\nbf16                 14.0 GB\nint8                  7.0 GB\n4 bits + escalas      3.6 GB",
+      "pie": "Solo NumPy y biblioteca estándar. Los niveles por cuantiles ilustran la idea de NF4 pero no son su tabla real; bloques de 64 pesos y 256 escalas por segundo nivel son supuestos del juguete. El ahorro de 0,373 bits por parámetro es coherente con los cerca de 0,4 bits que cita Hugging Face."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Memoria de solo los pesos de un modelo de 7.000 millones de parámetros",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "fp32",
+            "bf16",
+            "int8",
+            "4 bits + escalas"
+          ],
+          "datasets": [
+            {
+              "label": "GB de pesos",
+              "data": [
+                28.0,
+                14.0,
+                7.0,
+                3.6
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "title": {
+                "display": true,
+                "text": "GB"
+              }
+            },
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Precisión de los pesos"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Calculado como 7 × 10⁹ × bits por peso / 8 (salida del juguete de cuantización). Solo pesos: sin activaciones ni optimizador. El paso de bf16 a int8 coincide con lo que dice Hugging Face: cuantizar a 8 bits reduce la memoria a la mitad."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "QLoRA con Transformers, bitsandbytes y PEFT",
+      "lenguaje": "python",
+      "codigo": "# pip install transformers peft bitsandbytes accelerate torch  -- no se ejecutó acá\n# Necesita GPU NVIDIA (bitsandbytes con NF4 pide arquitectura Pascal o más nueva)\nimport torch\nfrom peft import LoraConfig, get_peft_model\nfrom transformers import AutoModelForCausalLM, BitsAndBytesConfig\n\nbnb = BitsAndBytesConfig(\n    load_in_4bit=True,\n    bnb_4bit_quant_type=\"nf4\",              # NF4: pensado para pesos con forma de normal\n    bnb_4bit_use_double_quant=True,         # cuantiza también las constantes de cuantización\n    bnb_4bit_compute_dtype=torch.bfloat16,  # las cuentas se hacen en bf16\n)\nmodel = AutoModelForCausalLM.from_pretrained(\n    \"facebook/opt-350m\", device_map=\"auto\", quantization_config=bnb, dtype=\"auto\")\nprint(model.get_memory_footprint())          # bytes que ocupa el modelo\n\nconfig = LoraConfig(r=16, lora_alpha=32, lora_dropout=0.05,\n                    target_modules=\"all-linear\")   # estilo QLoRA: todas las capas lineales\nmodel = get_peft_model(model, config)\nmodel.print_trainable_parameters()\n# Los pesos base quedan congelados en 4 bits; solo A y B se entrenan (en bf16).",
+      "pie": "Necesita `pip install transformers peft bitsandbytes accelerate torch` y una GPU NVIDIA; no se ejecutó acá. BitsAndBytesConfig (load_in_4bit, bnb_4bit_quant_type, bnb_4bit_use_double_quant, bnb_4bit_compute_dtype), get_memory_footprint y el requisito de arquitectura Pascal o posterior según la guía de bitsandbytes de Transformers; target_modules=\"all-linear\" según la guía de LoRA de PEFT."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Qué entrena cada método y qué te cuesta",
+      "columnas": [
+        "Método",
+        "Qué se entrena",
+        "Cuánto (orden)",
+        "Latencia extra al servir",
+        "Cuándo usarlo"
+      ],
+      "filas": [
+        [
+          "Ajuste fino completo",
+          "Todos los pesos",
+          "100 % por tarea",
+          "No",
+          "Tenés GPU de sobra, muchos datos y una sola tarea"
+        ],
+        [
+          "Congelar capas",
+          "Las últimas capas y la cabeza",
+          "Lo que elijas descongelar",
+          "No",
+          "Prueba rápida y barata con modelos chicos"
+        ],
+        [
+          "Adaptadores",
+          "Cuellos de botella dentro de cada bloque",
+          "Cerca de 3,6 % por tarea en el paper de Houlsby",
+          "Sí, capas en serie",
+          "Muchas tareas sobre un mismo modelo"
+        ],
+        [
+          "Soft prompts",
+          "Unos vectores al principio de la entrada",
+          "Mínimo",
+          "Algo: la entrada es más larga",
+          "Modelos muy grandes y tareas parecidas entre sí"
+        ],
+        [
+          "LoRA",
+          "Matrices A y B de rango r en capas elegidas",
+          "Menos de 1 % en el ejemplo de PEFT",
+          "No, si fusionás",
+          "La opción por defecto hoy"
+        ],
+        [
+          "QLoRA",
+          "A y B, con el modelo base en 4 bits NF4",
+          "Igual que LoRA",
+          "No, si fusionás sobre un modelo en 16 bits",
+          "Modelos grandes con una sola GPU"
+        ]
+      ],
+      "pie": "Fuentes: papers de adaptadores, prompt tuning, LoRA y QLoRA, y documentación de PEFT (0,77 % entrenable en su ejemplo de print_trainable_parameters)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes, ética y un caso real",
+      "md": "**Errores comunes.**\n\n- **`target_modules` con nombres que no existen.** Cada arquitectura llama distinto a sus capas. Si el nombre no coincide, PEFT no encuentra dónde poner LoRA y falla; si coincide con menos capas de las que creías, entrenás casi nada. Mirá siempre la salida de `print_trainable_parameters()`.\n- **Olvidar la cabeza nueva.** En clasificación, la capa de salida no existe en el modelo base: tiene que ir en `modules_to_save`, como en el ejemplo de PEFT, o queda congelada con pesos al azar.\n- **No reasignar `merge_and_unload()`.** Devuelve un modelo nuevo; si no lo guardás en una variable, seguís sirviendo el modelo sin fusionar.\n- **Tasa de aprendizaje de ajuste completo con LoRA.** Como entrenás poquitos parámetros que arrancan en cero, suele hacer falta una tasa más alta que en el ajuste completo. Probá varias y medí.\n- **Evaluar solo la tarea nueva.** El modelo puede ganar en tu tarea y perder en otras cosas que antes hacía bien. Guardá un conjunto de control de lo que no querés romper.\n- **Problemas de entorno.** Una reseña del curso cuenta que los laboratorios fallaban por versiones de paquetes. Fijá versiones en un `requirements.txt` y anotá con qué versión de PEFT y Transformers corriste.\n\n**Ética.** El módulo incluye una lectura sobre consideraciones éticas del ajuste fino. Sin atribuirle su contenido, tres preguntas que conviene hacerse siempre: ¿tenés derecho a usar esos datos para entrenar (licencia del modelo base, datos de clientes, datos personales)? ¿El ajuste borró protecciones del modelo base o le metió sesgos de tus datos? ¿Quién responde si el modelo ajustado dice algo dañino? Un adaptador entrenado con reclamos reales de clientes argentinos, por ejemplo, puede filtrar nombres o direcciones si no los anonimizás antes.\n\n**Caso real: Guanaco.** Con QLoRA, los autores ajustaron **más de 1.000 modelos** sobre 8 conjuntos de instrucciones. Su mejor familia, **Guanaco**, llegó al **99,3 %** del nivel de ChatGPT en el benchmark Vicuna con **24 horas de entrenamiento en una sola GPU**. El mismo paper advierte que los benchmarks de chatbots de ese momento podían no medir bien el rendimiento, así que tomá esa cifra como lo que es: una comparación en un benchmark puntual.\n\nPara seguir: L-048 desarrolla PEFT y LoRA desde el temario general, L-049 lleva el ajuste fino a la práctica y E-032 discute cuándo conviene ajustar y cuándo destilar."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Proyecto guiado: clasificador de reclamos con LoRA y con QLoRA",
+      "md": "Vas a ajustar un mismo modelo preentrenado de tres formas y comparar calidad, memoria y tamaño de lo que guardás. Usá un corpus de 1.000 reclamos de envíos etiquetados en demora, rotura y factura (podés generarlo o anonimizar uno real).",
+      "pasos": [
+        "Elegí un modelo de clasificación chico del Hub y cargalo con su tokenizador. Imprimí `model` y anotá cómo se llaman sus proyecciones de atención.",
+        "Línea base: congelá todo menos la cabeza, entrená 3 épocas y anotá la precisión en el 20 % de prueba.",
+        "Ajuste completo con `Trainer` (tasa 2e-5, 3 épocas, evaluación por época). Anotá precisión, tiempo y tamaño de la carpeta guardada.",
+        "LoRA: `LoraConfig(r=8, lora_alpha=16, target_modules=[...], modules_to_save=[...])`, `get_peft_model` y `print_trainable_parameters()`. Probá tasas 2e-5, 2e-4 y 1e-3.",
+        "Repetí LoRA con r = 2 y r = 32 y graficá precisión contra r.",
+        "QLoRA: cargá el mismo modelo con `BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type=\"nf4\", bnb_4bit_use_double_quant=True, bnb_4bit_compute_dtype=torch.bfloat16)` y repetí el mejor LoRA. Anotá `get_memory_footprint()` antes y después.",
+        "Fusioná el mejor LoRA con `merge_and_unload()` sobre el modelo en 16 bits y verificá que las predicciones de 50 reclamos son idénticas antes y después de fusionar."
+      ],
+      "listo": "Salió bien si: tenés una tabla con las cinco variantes (cabeza sola, completo, LoRA r=2, 8 y 32, QLoRA) con precisión, memoria y tamaño guardado; el porcentaje entrenable de LoRA que imprime PEFT coincide con tu cuenta r × (d_in + d_out) por capa más la cabeza; el adaptador pesa megas y el ajuste completo, cientos de megas o más; QLoRA reduce la memoria del modelo a una fracción y queda cerca de LoRA en precisión; y la fusión no cambia ninguna predicción.",
+      "solucion": "**Cómo verificar el porcentaje.** Si el modelo tiene 12 bloques y ponés LoRA con r = 8 en dos proyecciones de 768 × 768 por bloque: 12 × 2 × 8 × (768 + 768) = 294.912 parámetros, más la cabeza (768 × 3 + 3 = 2.307). Dividí por el total que imprime PEFT y compará.\n\n**Qué esperar.** Con 1.000 ejemplos, la cabeza sola suele quedar varios puntos abajo; LoRA y ajuste completo suelen quedar cerca entre sí. Si LoRA con tasa 2e-5 casi no aprende, no es un error: probá 2e-4 o más, porque A y B arrancan en cero y necesitan pasos más grandes. Si r = 32 no mejora sobre r = 8, el cambio que necesita tu tarea tiene rango bajo, como en el juguete.\n\n**Verificar la fusión.**\n\n```python\nmodelo.eval()\nwith torch.no_grad():\n    antes = modelo(**lote).logits.argmax(-1)\n    fusionado = modelo.merge_and_unload()\n    despues = fusionado(**lote).logits.argmax(-1)\nprint(bool((antes == despues).all()))   # True\n```\n\nHacelo sobre el modelo en 16 bits: si fusionás sobre pesos en 4 bits, la suma hay que volver a redondearla a 4 bits y se pierde precisión."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Ajustar todo un modelo cuesta unos **16 bytes por parámetro** entre pesos, gradientes y Adam: 112 GB para 7.000 millones. **PEFT** congela el modelo base y entrena solo un agregado chico. **LoRA** escribe el cambio de cada capa como $\\frac{\\alpha}{r}BA$, con $B$ en cero al arrancar, entrena menos del 1 % de los parámetros y al final se **fusiona** sin sumar latencia. **QLoRA** guarda además el modelo base en **4 bits NF4**, con doble cuantización y optimizadores paginados, y así un modelo grande se ajusta en una sola GPU. Hugging Face pone las piezas (`pipeline`, `Trainer`, `LoraConfig`, `BitsAndBytesConfig`) y PyTorch es lo que corre debajo."
+    }
+  ],
+  "resumen": [
+    "Hugging Face (Hub, Transformers, Datasets, PEFT) se monta sobre PyTorch: un modelo de Transformers es un nn.Module, y `pipeline` y `Trainer` ahorran el código repetitivo.",
+    "El **ajuste fino completo** actualiza todos los pesos y con Adam en precisión mixta cuesta unos 16 bytes por parámetro: 112 GB para un modelo de 7.000 millones.",
+    "**PEFT** congela el modelo base y entrena un agregado chico: **adaptadores** (cuellos de botella en serie), **soft prompts** (vectores entrenables en la entrada) o **LoRA**.",
+    "**LoRA** suma (α/r)·B·A a cada capa elegida, con B en cero al arrancar; entrena menos del 1 % de los parámetros, guarda pocos MB y se fusiona sin latencia extra.",
+    "**QLoRA** congela el modelo base en 4 bits **NF4**, cuantiza también las escalas y pagina el optimizador; así se ajustó un modelo de 65.000 millones en una GPU de 48 GB.",
+    "Con modelos en 8 o 4 bits solo se entrenan parámetros extra, así que cuantización y PEFT van juntos; los nombres de `target_modules` dependen de cada modelo."
+  ],
+  "glosario": [
+    {
+      "es": "Ajuste fino completo",
+      "en": "full fine-tuning",
+      "def": "Seguir entrenando todos los pesos de un modelo preentrenado con datos de una tarea."
+    },
+    {
+      "es": "DoRA",
+      "en": "weight-decomposed low-rank adaptation",
+      "def": "Variante de LoRA que separa la actualización de pesos en magnitud y dirección."
+    },
+    {
+      "es": "Adaptador",
+      "en": "adapter",
+      "def": "Módulo de cuello de botella que se inserta en cada bloque y es lo único que se entrena."
+    },
+    {
+      "es": "LoRA",
+      "en": "low-rank adaptation",
+      "def": "Método que aprende el cambio de pesos de una capa como el producto de dos matrices de rango bajo."
+    },
+    {
+      "es": "Rango de LoRA",
+      "en": "LoRA rank",
+      "def": "El parámetro r: dimensión interna de A y B, que fija cuánta capacidad tiene el cambio."
+    },
+    {
+      "es": "QLoRA",
+      "en": "QLoRA",
+      "def": "LoRA sobre un modelo base congelado y cuantizado en 4 bits NF4."
+    },
+    {
+      "es": "NF4",
+      "en": "4-bit NormalFloat",
+      "def": "Tipo de dato de 4 bits con niveles pensados para pesos con distribución normal."
+    },
+    {
+      "es": "Soft prompt",
+      "en": "soft prompt",
+      "def": "Vectores entrenables que se anteponen a la entrada de un modelo congelado."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Una capa de 4.096 × 4.096 recibe LoRA con r = 16. ¿Cuántos parámetros entrenables agrega?",
+      "opciones": [
+        "16.777.216",
+        "131.072",
+        "65.536",
+        "4.096"
+      ],
+      "correcta": 1,
+      "explicacion": "A tiene 16 × 4.096 y B 4.096 × 16: **2 × 16 × 4.096 = 131.072**, el 0,78 % de la capa."
+    },
+    {
+      "pregunta": "¿Por qué LoRA inicializa B en cero?",
+      "opciones": [
+        "Para ahorrar memoria",
+        "Para que al arrancar BA = 0 y el modelo sea exactamente el original",
+        "Porque los gradientes de B no existen",
+        "Para que la fusión sea imposible"
+      ],
+      "correcta": 1,
+      "explicacion": "Con **B = 0** el producto BA vale cero y el entrenamiento parte del modelo preentrenado sin alterarlo; A va al azar para que el gradiente de B no sea nulo."
+    },
+    {
+      "pregunta": "Querés servir un modelo con LoRA sin sumar latencia. ¿Qué hacés?",
+      "opciones": [
+        "Lo dejás con los adaptadores separados",
+        "Fusionás W0 + (α/r)·B·A con merge_and_unload y reasignás el resultado",
+        "Lo cuantizás a 2 bits",
+        "Le sacás la cabeza de clasificación"
+      ],
+      "correcta": 1,
+      "explicacion": "La suma da una matriz del mismo tamaño que W0, así que **fusionar** elimina el costo extra. `merge_and_unload()` no es in-place: hay que guardar lo que devuelve."
+    },
+    {
+      "pregunta": "¿Qué aporta NF4 frente a 16 niveles igualmente espaciados?",
+      "opciones": [
+        "Usa 8 bits en lugar de 4",
+        "Ubica los niveles según los cuantiles de una normal, donde están la mayoría de los pesos",
+        "Elimina la necesidad de escalas",
+        "Permite ajustar todos los pesos en 4 bits"
+      ],
+      "correcta": 1,
+      "explicacion": "Los pesos tienen forma de campana; **NF4** reparte los niveles según esa forma y comete menos error con los mismos 4 bits."
+    },
+    {
+      "pregunta": "Cargaste un modelo en 4 bits con bitsandbytes. ¿Qué podés entrenar?",
+      "opciones": [
+        "Todos los pesos, como siempre",
+        "Solo parámetros extra, como adaptadores LoRA",
+        "Nada: es solo para inferencia",
+        "Solo las capas de normalización"
+      ],
+      "correcta": 1,
+      "explicacion": "La documentación de Hugging Face aclara que con 8 o 4 bits **solo se entrenan parámetros extra**: por eso QLoRA usa LoRA encima del modelo cuantizado."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Coursera: Generative AI Engineering and Fine-Tuning Transformers (IBM)",
+      "url": "https://www.coursera.org/learn/generative-ai-engineering-and-fine-tuning-transformers?specialization=ai-engineer"
+    },
+    {
+      "nombre": "Coursera: IBM AI Engineering Professional Certificate",
+      "url": "https://www.coursera.org/professional-certificates/ai-engineer"
+    },
+    {
+      "nombre": "Hu y otros (2021): LoRA, Low-Rank Adaptation of Large Language Models",
+      "url": "https://arxiv.org/abs/2106.09685"
+    },
+    {
+      "nombre": "Dettmers y otros (2023): QLoRA, Efficient Finetuning of Quantized LLMs",
+      "url": "https://arxiv.org/abs/2305.14314"
+    },
+    {
+      "nombre": "Houlsby y otros (2019): Parameter-Efficient Transfer Learning for NLP",
+      "url": "https://arxiv.org/abs/1902.00751"
+    },
+    {
+      "nombre": "Lester y otros (2021): The Power of Scale for Parameter-Efficient Prompt Tuning",
+      "url": "https://arxiv.org/abs/2104.08691"
+    },
+    {
+      "nombre": "Hugging Face PEFT: guía de LoRA",
+      "url": "https://huggingface.co/docs/peft/en/developer_guides/lora"
+    },
+    {
+      "nombre": "Hugging Face Transformers: bitsandbytes",
+      "url": "https://huggingface.co/docs/transformers/en/quantization/bitsandbytes"
+    }
+  ],
+  "verificado": "2026-12-17",
+  "videos": [
+    {
+      "titulo": "Transformando la inteligencia artificial: Finetuning con Q-LORA Explicado",
+      "url": "https://www.youtube.com/watch?v=qLiu9o3XttA",
+      "idioma": "es",
+      "tema": "QLoRA",
+      "verificado": "2026-12-17"
+    },
+    {
+      "titulo": "LoRA & QLoRA Fine-tuning Explained In-Depth",
+      "url": "https://www.youtube.com/watch?v=t1caDsMzWBk",
+      "idioma": "en",
+      "tema": "LoRA y QLoRA",
+      "verificado": "2026-12-17"
+    },
+    {
+      "titulo": "QLoRA paper explained (Efficient Finetuning of Quantized LLMs)",
+      "url": "https://www.youtube.com/watch?v=6l8GZDPbFn8",
+      "idioma": "en",
+      "tema": "Paper de QLoRA",
+      "verificado": "2026-12-17"
+    }
+  ]
+}

@@ -46,3 +46,4 @@ Con la web estática las respuestas están en el repositorio público y el avanc
 - 17/12/2026: exámenes finales de los 3 primeros programas de harness; 38 cursos, 34 certificables (1.38.0).
 - 17/12/2026: firma "Jorge Oscar Gamez · Ingeniero Informático", definida por el responsable de Learn.
 - 17/12/2026: exámenes finales de los 2 últimos programas de harness; 40 cursos, 36 certificables (1.39.0).
+- 17/12/2026: exámenes finales de IBM AI Engineering, la ruta de AI Engineering de DeepLearning.AI, Hugging Face y Anthropic Academy al terminar sus módulos; 40 cursos, 40 certificables (1.40.0).
