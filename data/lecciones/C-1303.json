@@ -1,0 +1,403 @@
+{
+  "id": "C-1303",
+  "titulo": "Entrenamiento de LLM (9 oct)",
+  "subtitulo": "Seguir a un LLM por todas sus etapas de entrenamiento y saber qué hace, qué datos usa y cuánto cuesta cada una, de los bits por byte a la destilación on-policy",
+  "modulo": "Stanford University · CME 295: Transformers & Large Language Models · Módulo 3",
+  "programa": "stanford-cme295",
+  "minutos": 40,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Explicar el preentrenamiento con forzado del maestro, empaquetado y bits por byte, y por qué importa la mezcla de datos",
+    "Justificar el midtraining y el entrenamiento por currículo para contexto largo, incluido el estiramiento de RoPE con YaRN",
+    "Distinguir SFT y ajuste por instrucciones, y calcular cuántos parámetros entrena LoRA",
+    "Comparar RLHF y DPO a partir de sus fórmulas y calcular a mano una pérdida DPO",
+    "Describir cómo se entrenan los modelos de razonamiento con recompensas verificables y GRPO",
+    "Explicar la destilación on-policy y por qué combina la señal densa de SFT con el muestreo de RL"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla la **clase 3 de CME 295: Transformers & Large Language Models** (Stanford University), dictada el 9 de octubre de 2026 con el título *Lecture 3: LLM training*. La clase 2 mostró qué hay dentro de un LLM; esta muestra cómo se lo entrena, etapa por etapa, desde un modelo que solo completa texto hasta un asistente que razona.\n\nLos temas oficiales de la clase, en orden:\n\n1. Preentrenamiento\n2. Midtraining y contexto largo\n3. SFT\n4. LoRA\n5. Ajuste por preferencias (RLHF, DPO)\n6. Razonamiento\n7. Destilación on-policy\n\nEn el syllabus están en inglés: *Pretraining; Midtraining, long context training; Supervised finetuning (SFT); Parameter-efficient finetuning (LoRA); Preference tuning (RLHF, DPO); Reasoning; On-policy distillation (OPD and variants)*. Las diapositivas cierran con un ejemplo de punta a punta, el entrenamiento de GLM-5, que usamos como caso real.\n\nUn hilo recorre la clase: la pregunta \"¿puedo meter mi osito de peluche en el lavarropas?\", contestada después de cada etapa. La matemática del aprendizaje por refuerzo queda para la clase 4. El código que corre usa solo NumPy y la biblioteca estándar."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Preentrenamiento",
+      "md": "**El cambio de paradigma.** En el aprendizaje automático clásico entrenabas un modelo desde cero para cada tarea: uno para spam, otro para sentimiento, otro para traducir. Con el **aprendizaje por transferencia** reusabas un modelo entrenado. Los LLM llevan eso al extremo: se **preentrenan una vez**, con muchísimo texto, y después se ajustan para lo que haga falta.\n\n**El objetivo.** Aprender los patrones del lenguaje y del código prediciendo el **próximo token**. No hace falta etiquetar nada: cualquier texto trae sus propias respuestas. Si el texto es \"A teddy bear is reading Persian poetry\", la etiqueta de \"A teddy bear is\" es \"reading\".\n\n**Forzado del maestro (*teacher forcing*).** Al entrenar no generás de a un token: le das al modelo el texto **real** completo y, gracias a la máscara causal de la clase 1, cada posición predice la siguiente sin ver el futuro. Una oración de $n$ tokens da $n$ predicciones en una sola pasada, todas en paralelo.\n\n**La pérdida.** Es la **entropía cruzada**: $\\mathcal{L} = -\\frac{1}{n}\\sum_t \\log p_\\theta(x_{t+1} \\mid x_{\\le t})$, en nats si usás logaritmo natural. Problema: depende del tokenizador. Un tokenizador que corta en pedazos más grandes tiene menos tokens y cada uno es más difícil, así que no podés comparar pérdidas entre modelos. La clase muestra la solución: pasar a bits (dividir por $\\ln 2$) y normalizar por **bytes** de texto en lugar de tokens. Eso son los **bits por byte**, una medida que no depende de cómo cortaste el texto.\n\n**Los datos.** Una mezcla: web (Common Crawl, Wikipedia), código (GitHub, StackOverflow), matemática y ciencia. La escala es de **billones de tokens**; según la clase, GLM-5 usó unos 30 billones. Qué proporción de cada fuente usar es una decisión clave, y la clase cita trabajos que la estudian, como DataComp-LM, RegMix y Olmo 3. También que **repetir datos tiene valor** (Muennighoff y otros, 2023): cuando se acaba el texto bueno, varias pasadas sobre él siguen sirviendo.\n\n**Empaquetado.** Los documentos tienen largos muy distintos y las GPU quieren bloques de tamaño fijo. Se **concatena** todo con un separador ([EOS]/[BOS]) y se **corta** en bloques, por ejemplo de 4.096 tokens. No se desperdicia relleno.\n\n**Colapso del modelo.** Si la web se llena de texto generado por IA y entrenás con eso, el modelo nuevo aprende una versión empobrecida del lenguaje (Shumailov y otros, 2023). Las causas: las muestras finitas pierden las colas raras de la distribución, los modelos son imperfectos y cada proveedor tiene muletillas propias. Se mitiga con filtros heurísticos, clasificadores de calidad y agrupando datos por calidad.\n\n**Qué sale de acá.** Un modelo **base** que completa texto. Si le preguntás si podés lavar tu osito, responde como una enciclopedia: \"Teddy bears are often made of materials like polyester and cotton...\". Sabe mucho, pero no contesta lo que le preguntaste."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: empaquetado, forzado del maestro y bits por byte",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\n# Tres \"documentos\" chiquitos; [EOS] marca dónde termina cada uno\ndocs = [\"el oso lee poesía\", \"el oso lava la taza\", \"la osa lee el diario\"]\nvocab = [\"[EOS]\"] + sorted({w for d in docs for w in d.split()})\nidx = {w: i for i, w in enumerate(vocab)}\n\n# Empaquetado: concatenar con [EOS] y cortar en bloques de largo fijo\nflujo = [idx[w] for d in docs for w in d.split() + [\"[EOS]\"]]\nlargo = 8\nbloques = [flujo[i:i + largo] for i in range(0, len(flujo) - 1, largo)]\nprint(\"bloques empaquetados:\", [[vocab[t] for t in b] for b in bloques])\n\n# Modelo mínimo: logits del próximo token según el token actual (bigramas)\nV = len(vocab)\nW = np.zeros((V, V))\ndef softmax(z):\n    e = np.exp(z - z.max(axis=1, keepdims=True)); return e / e.sum(axis=1, keepdims=True)\n\n# Forzado del maestro: la entrada es el texto real, el objetivo es el mismo texto corrido un lugar\nx = np.array(flujo[:-1]); y = np.array(flujo[1:])\nfor paso in range(301):\n    P = softmax(W[x])                               # todas las posiciones en paralelo\n    perdida = -np.log(P[np.arange(len(y)), y]).mean()   # entropía cruzada en nats por token\n    if paso % 100 == 0:\n        print(f\"paso {paso:3d}: pérdida = {perdida:.3f} nats/token\")\n    G = P.copy(); G[np.arange(len(y)), y] -= 1      # gradiente de la entropía cruzada\n    np.add.at(W, x, -1.0 * G / len(y) * 20)         # descenso por gradiente\n\nnats_total = perdida * len(y)\ntexto = \" \".join(docs)\nbytes_ = len(texto.encode(\"utf-8\"))\nprint(f\"bits por token: {perdida / np.log(2):.3f}\")\nprint(f\"bits por byte: {nats_total / np.log(2) / bytes_:.3f}  ({len(y)} tokens, {bytes_} bytes)\")\nprint(\"después de 'oso' el modelo predice:\", {vocab[j]: round(float(p), 2) for j, p in enumerate(softmax(W[[idx['oso']]])[0]) if p > 0.05})",
+      "salida": "bloques empaquetados: [['el', 'oso', 'lee', 'poesía', '[EOS]', 'el', 'oso', 'lava'], ['la', 'taza', '[EOS]', 'la', 'osa', 'lee', 'el', 'diario']]\npaso   0: pérdida = 2.303 nats/token\npaso 100: pérdida = 0.472 nats/token\npaso 200: pérdida = 0.469 nats/token\npaso 300: pérdida = 0.468 nats/token\nbits por token: 0.675\nbits por byte: 0.183  (16 tokens, 59 bytes)\ndespués de 'oso' el modelo predice: {'lava': 0.5, 'lee': 0.5}",
+      "pie": "Solo NumPy. Un modelo de bigramas entrenado con descenso por gradiente: todas las posiciones se predicen a la vez con el texto real como entrada. Después de \"oso\" vienen \"lee\" y \"lava\" una vez cada una, así que lo mejor que puede hacer es 0,5 y 0,5: por eso la pérdida no baja a cero. Los 59 bytes son los del texto en UTF-8 (la í ocupa 2)."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: de entropía cruzada a bits por byte",
+      "md": "El texto es \"El oso lee.\" (11 caracteres ASCII, 11 bytes). El tokenizador lo corta en 4 tokens y el modelo le dio a cada token real estas probabilidades: 0,5; 0,25; 0,125 y 0,5.",
+      "pasos": [
+        "Entropía cruzada en nats: $-(\\ln 0{,}5 + \\ln 0{,}25 + \\ln 0{,}125 + \\ln 0{,}5) = 0{,}693 + 1{,}386 + 2{,}079 + 0{,}693 = 4{,}852$ nats en total; por token, $4{,}852 / 4 = 1{,}213$.",
+        "En bits: dividís por $\\ln 2 \\approx 0{,}693$. Total: $4{,}852 / 0{,}693 = 7$ bits (con potencias de 2 se ve directo: 1 + 2 + 3 + 1). Por token: 1,75 bits.",
+        "Bits por byte: $7 / 11 \\approx 0{,}636$.",
+        "Otro tokenizador corta el mismo texto en 6 tokens y su modelo suma también 7 bits. Por token daría $7/6 \\approx 1{,}17$ bits, que parece mejor que 1,75, pero los bits por byte son los mismos: 0,636. Los dos modelos comprimen igual de bien el texto.",
+        "Conclusión: para comparar modelos con tokenizadores distintos, usá bits por byte; la pérdida por token te puede engañar."
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Midtraining y contexto largo",
+      "md": "**Qué es el midtraining.** Una etapa entre el preentrenamiento y el ajuste fino. Se sigue con la misma tarea de predecir el próximo token, pero con **datos más chicos, más elegidos y de mejor calidad**, apuntados a capacidades concretas. La clase lo ilustra con GLM-5 y Olmo 3. En GLM-5, los datos de esta etapa incluyen pares de *issue* y solución de código con los diffs de archivos, papers y libros largos, y diálogos sintéticos de varios turnos con razonamiento de matemática y ciencia.\n\n**Contexto largo.** El objetivo de GLM-5 en esa etapa fue llevar el contexto de **32.000 a 200.000 tokens**, con un empaquetado que acomoda cada documento en el bloque donde mejor entra (*best-fit packing*) para no partir textos largos. La meta es que el modelo use bien textos largos y pase pruebas de **aguja en un pajar**.\n\n**¿Por qué no entrenar con contexto largo desde el principio?** Por dos razones que marca la clase. La autoatención es **cuadrática** en el largo: un bloque de 128.000 tokens cuesta en atención 1.024 veces lo que uno de 4.000 ($32^2$). Y el **texto largo bueno escasea**: casi todo lo que hay en la web es corto. Entonces se hace **aprendizaje por currículo**: la clase muestra etapas de 4.000, 32.000, 128.000 y 1.000.000 de tokens. La mayor parte del cálculo se hace con bloques cortos y baratos, y al final se estira.\n\n**Estirar RoPE.** En la clase 2 viste que RoPE rota cada par de dimensiones con una frecuencia $\\theta_i$. Si el modelo solo vio posiciones hasta 4.000, los ángulos de la posición 100.000 le resultan nuevos. **YaRN** (Peng y otros, 2023) reescala esas frecuencias para que las posiciones largas caigan en ángulos parecidos a los vistos, y así alcanza con un entrenamiento corto en contexto largo en lugar de empezar de cero.\n\n**Lo que cuesta el preentrenamiento entero.** La clase lo resume en dos problemas. **Costo**: al menos millones de dólares, además de tiempo y electricidad. **Conocimiento**: el modelo sabe hasta su **fecha de corte**, es difícil editar un dato aprendido y puede repetir textos de entrenamiento casi literales. Por eso todo lo que sigue intenta cambiar el comportamiento sin volver a preentrenar."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "AIME 2024 y costo: destilación off-policy, RL y destilación on-policy (Qwen3)",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "Destilación off-policy",
+            "Aprendizaje por refuerzo",
+            "Destilación on-policy"
+          ],
+          "datasets": [
+            {
+              "label": "AIME'24 (%)",
+              "data": [
+                55.0,
+                67.6,
+                74.4
+              ]
+            },
+            {
+              "label": "GPQA-Diamond (%)",
+              "data": [
+                55.6,
+                61.3,
+                63.3
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "min": 0,
+              "max": 100,
+              "title": {
+                "display": true,
+                "text": "Acierto (%)"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Datos del reporte técnico de Qwen3 tal como los cita el blog On-Policy Distillation de Thinking Machines (2025). Ese mismo cuadro da 17.920 horas de GPU para RL y 1.800 para destilación on-policy; para la destilación off-policy no lo da. Lo desarrollamos en el tema 7."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "SFT",
+      "md": "**La idea.** El ajuste fino supervisado (*supervised fine-tuning*, SFT) cambia el **comportamiento** del modelo base entrenándolo con pares de **entrada y salida** que muestran lo que querés. El objetivo sigue siendo predecir el próximo token, pero ahora **condicionado al prompt**: la pérdida se calcula solo sobre los tokens de la respuesta, no sobre los de la pregunta. No querés que aprenda a escribir preguntas, sino a responderlas.\n\n**Ajuste por instrucciones.** Es el caso particular de SFT que \"gradúa\" al modelo de autocompletador a **asistente** (Wei y otros, 2022, *Finetuned language models are zero-shot learners*). Los datos son instrucciones variadas con su respuesta: \"Escribí un cuento corto sobre un oso que lee poesía\", poemas, listas, explicaciones. Tienen fuentes humanas y sintéticas y cubren diálogos de asistente, matemática, razonamiento, código y seguridad. Tamaño típico: **de miles a millones de ejemplos**, nada que ver con los billones de tokens del preentrenamiento.\n\n**Plantillas de chat.** Para que el modelo distinga quién habla, cada conversación se escribe con tokens especiales (por ejemplo, marcas de usuario, asistente y fin de turno). El modelo aprende ese formato en SFT; si después lo usás con otra plantilla, se confunde. Es un error común al servir modelos abiertos.\n\n**Después de esta etapa**, a \"¿puedo lavar mi osito en el lavarropas?\" contesta: \"No, se podría dañar. Probá lavarlo a mano\". Ya responde la pregunta.\n\n**Los desafíos que marca la clase.** Hacen falta datos de **alta calidad** (el modelo copia lo que ve, errores incluidos). Es **sensible a la distribución de prompts**: si todos tus ejemplos son de cocina, el modelo se vuelve raro con otros temas. La **generalización** y la **evaluación** son difíciles, y entrenar todos los pesos de un modelo de miles de millones de parámetros cuesta mucho cálculo y memoria. Ese último punto es el que resuelve LoRA."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "SFT con LoRA usando TRL y PEFT (sin ejecutar acá)",
+      "lenguaje": "python",
+      "codigo": "# pip install trl peft datasets   (necesita GPU y descarga modelo y datos)\nfrom datasets import load_dataset\nfrom peft import LoraConfig\nfrom trl import SFTConfig, SFTTrainer\n\ndatos = load_dataset(\"trl-lib/Capybara\", split=\"train\")   # conversaciones de ejemplo\n\nlora = LoraConfig(\n    r=16,                        # rango de las matrices A y B\n    lora_alpha=32,               # escala: el cambio se multiplica por alpha / r\n    lora_dropout=0.05,\n    target_modules=\"all-linear\", # todas las capas lineales, también las de la MLP\n    task_type=\"CAUSAL_LM\",\n)\n\nentrenador = SFTTrainer(\n    model=\"Qwen/Qwen2.5-0.5B\",\n    train_dataset=datos,\n    args=SFTConfig(output_dir=\"qwen-sft-lora\", learning_rate=2e-4, num_train_epochs=1),\n    peft_config=lora,\n)\nentrenador.train()\nentrenador.save_model()          # guarda solo el adaptador LoRA, no el modelo entero",
+      "pie": "Necesita `pip install trl peft datasets`, una GPU y descargar modelo y datos, así que no se ejecutó acá. `SFTTrainer`, `SFTConfig` y `LoraConfig` son las clases de TRL y PEFT; la tasa de aprendizaje y el rango son valores ilustrativos. Las APIs de TRL cambian seguido: fijá versiones."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "LoRA",
+      "md": "**El problema.** Ajustar todos los pesos de un modelo grande exige guardar gradientes y estados del optimizador para cada uno, y además una copia completa del modelo por cada tarea. El paper de LoRA lo plantea con GPT-3 de 175.000 millones de parámetros: tener una copia entera por cada cliente o tarea es prohibitivo.\n\n**La idea.** **LoRA** (*low-rank adaptation*, Hu y otros, 2021) congela el peso original $W$ (de $d \\times k$) y aprende solo un **cambio de rango bajo**, escrito como el producto de dos matrices finitas:\n\n$$W' = W + \\frac{\\alpha}{r}\\, B A, \\qquad B \\in \\mathbb{R}^{d \\times r},\\ A \\in \\mathbb{R}^{r \\times k},\\ r \\ll \\min(d, k).$$\n\nLa intuición: adaptar un modelo a una tarea no requiere mover millones de direcciones independientes; el cambio útil vive en pocas. $r$ es el **rango** (4, 8, 16...) y $\\alpha$ una escala. $B$ arranca en **cero**, así que al empezar el modelo es exactamente el original y el entrenamiento parte de un lugar seguro.\n\n**Cuánto ahorra.** Para una matriz de $4.096 \\times 4.096$ hay unos 16,8 millones de pesos. Con $r = 8$, LoRA entrena $2 \\cdot 4.096 \\cdot 8 = 65.536$: un **0,39 %**. Según el paper, frente a ajustar GPT-3 175B con Adam, LoRA reduce los parámetros entrenables **10.000 veces** y la memoria de GPU **3 veces**, iguala o supera el ajuste completo en RoBERTa, DeBERTa, GPT-2 y GPT-3, y **no agrega latencia** al servir, porque $BA$ se suma a $W$ una vez y listo.\n\n**Cambiar de tarea es cambiar de adaptador.** Como el modelo base no cambia, podés tener un adaptador para spam, otro para sentimiento y otro para traducir, mucho más chicos que el modelo, y cargarlos según el pedido. La clase menciona también otros métodos eficientes, como *prefix tuning* y los adaptadores clásicos, que sí agregan capas.\n\n**Dónde aplicarlo.** El paper original lo aplicó a matrices de atención. La guía más reciente que cita la clase, *LoRA Without Regret* (Schulman y otros, 2025, en el blog de Thinking Machines), concluye que conviene aplicarlo a **todas las capas, sobre todo a la MLP** (y a las de MoE): solo atención rinde peor que solo MLP con la misma cantidad de parámetros. Otras conclusiones de ese trabajo: la tasa de aprendizaje óptima de LoRA es unas **10 veces** la del ajuste completo; LoRA iguala al ajuste completo con los tamaños típicos de datos de post-entrenamiento, pero rinde menos cuando los datos superan su capacidad; y en aprendizaje por refuerzo funciona **incluso con rango 1**, porque el RL aporta muy poca información por episodio.\n\n**El límite.** LoRA no le agrega conocimiento masivo al modelo: si querés que aprenda un dominio enorme, el rango chico se queda corto. Es ideal para comportamiento, formato y tareas acotadas."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: LoRA aprende un cambio de rango bajo",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\nrng = np.random.default_rng(0)\nd, r, alpha = 64, 4, 8\nW = rng.normal(size=(d, d)) / np.sqrt(d)          # peso preentrenado: queda congelado\ndelta_real = rng.normal(size=(d, 2)) @ rng.normal(size=(2, d)) * 0.1   # el cambio que \"pide\" la tarea (rango 2)\n\nA = rng.normal(size=(r, d)) / np.sqrt(d)          # LoRA: A aleatoria\nB = np.zeros((d, r))                              # B en cero: al empezar el modelo no cambia\nescala = alpha / r\n\nX = rng.normal(size=(256, d))                     # entradas de la tarea\nY = X @ (W + delta_real).T                        # salidas deseadas\nprint(\"al empezar, salida igual a la original:\", np.allclose(X @ (W + escala * B @ A).T, X @ W.T))\n\nlr = 0.01\nfor paso in range(301):\n    pred = X @ (W + escala * B @ A).T\n    err = pred - Y\n    if paso in (0, 25, 50, 100, 300):\n        print(f\"paso {paso:4d}: error cuadrático medio = {np.mean(err**2):.5f}\")\n    G = err.T @ X / len(X) * escala               # gradiente respecto de (B @ A)\n    gB, gA = G @ A.T, B.T @ G                     # solo se entrenan A y B\n    B -= lr * gB; A -= lr * gA\n\nprint(\"parámetros entrenables:\", A.size + B.size, \"de\", W.size, f\"({(A.size + B.size) / W.size:.1%})\")\nW_fusionado = W + escala * B @ A                  # para servir: se suma una vez y no agrega latencia\nprint(\"rango del cambio aprendido:\", np.linalg.matrix_rank(escala * B @ A, tol=1e-6))",
+      "salida": "al empezar, salida igual a la original: True\npaso    0: error cuadrático medio = 1.55976\npaso   25: error cuadrático medio = 0.23412\npaso   50: error cuadrático medio = 0.00743\npaso  100: error cuadrático medio = 0.00010\npaso  300: error cuadrático medio = 0.00000\nparámetros entrenables: 512 de 4096 (12.5%)\nrango del cambio aprendido: 2",
+      "pie": "Solo NumPy. La \"tarea\" pide un cambio de rango 2 sobre una matriz de 64 × 64; LoRA con r = 4 lo aprende entrenando 512 de 4.096 números. En un modelo real d es miles y la proporción baja a menos del 1 %. Con una tasa de aprendizaje 5 veces más alta, este mismo juguete oscila y no converge: probalo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Ajuste por preferencias (RLHF, DPO)",
+      "md": "**Por qué SFT no alcanza.** La clase muestra un modelo con SFT que, ante \"sugerime una actividad para hacer con mi osito\", contesta \"te sugiero que no pases mucho tiempo con tu osito\". Gramaticalmente impecable, pero no es lo que querés. Tres razones para el paso siguiente: **comparar es más fácil que escribir** (cualquiera elige la mejor de dos respuestas, pocos escriben la ideal), la distribución de SFT es fácil de \"romper\" y los datos de alta calidad no escalan.\n\n**Datos de preferencias.** Una observación es un par (prompt, respuesta). Se pueden etiquetar de tres formas: **por punto** (un puntaje por respuesta, como 0,4 o 0,9), **por pares** (A es mejor que B) o **por lista** (un ranking). La receta: generar varias respuestas para el mismo prompt (de logs, del modelo con SFT, sintéticas o reescrituras) y etiquetarlas con humanos o con aproximaciones, como un LLM que hace de juez.\n\n**RLHF en dos pasos (Ouyang y otros, 2022).**\n\n1. **Modelo de recompensa.** Un LLM con una cabeza que da un número $r(x, y)$ para cada prompt y respuesta. Se entrena con pares usando el **modelo de Bradley-Terry**: la probabilidad de que la respuesta preferida $y_w$ le gane a la rechazada $y_l$ es $\\sigma(r(x, y_w) - r(x, y_l))$, con $\\sigma$ la sigmoide. La clase habla de unas 10.000 observaciones etiquetadas por humanos.\n2. **Aprendizaje por refuerzo.** La política (el LLM, inicializado con el de SFT) genera respuestas, el modelo de recompensa congelado las puntúa y se ajusta la política para **maximizar la recompensa sin alejarse demasiado** del modelo de referencia: $\\max_\\theta\\, \\mathbb{E}[r(x, y)] - \\beta\\, \\mathrm{KL}(\\pi_\\theta \\,\\|\\, \\pi_{\\text{ref}})$. Escala: unas 100.000 observaciones. El castigo KL evita el **hackeo de recompensa** (encontrar respuestas raras que engañan al modelo de recompensa) y la inestabilidad.\n\n**El resultado que cambió la industria.** En el paper de InstructGPT, los evaluadores humanos **prefirieron las respuestas del modelo de 1.300 millones de parámetros ajustado con RLHF a las de GPT-3 de 175.000 millones**: un modelo unas 100 veces más chico. Además mejoró en veracidad y bajó la toxicidad.\n\n**DPO (Rafailov y otros, 2023).** RLHF es complejo: entrenar un modelo de recompensa, muestrear y correr RL con varios modelos en memoria. **DPO** (*direct preference optimization*) muestra que el objetivo de RLHF con castigo KL tiene una solución cerrada, y que se puede reescribir como una **pérdida de clasificación** directamente sobre los pares:\n\n$$\\mathcal{L}_{\\text{DPO}} = -\\log \\sigma\\!\\left(\\beta\\left[\\log \\frac{\\pi_\\theta(y_w \\mid x)}{\\pi_{\\text{ref}}(y_w \\mid x)} - \\log \\frac{\\pi_\\theta(y_l \\mid x)}{\\pi_{\\text{ref}}(y_l \\mid x)}\\right]\\right).$$\n\nEn palabras: subí la probabilidad de la respuesta preferida y bajá la de la rechazada, **medidas contra el modelo de referencia**. La recompensa queda implícita en el propio modelo; de ahí el subtítulo del paper, \"tu modelo de lenguaje es en secreto un modelo de recompensa\". No hace falta muestrear durante el entrenamiento.\n\n**¿Cuál conviene?** La clase es honesta: **no hay consenso** (cita a Xu y otros, 2024); depende de la tarea y de la implementación. RLHF es de varias etapas y necesita modelos extra (recompensa, valor, referencia); DPO es aprendizaje supervisado y solo necesita el de referencia. Después de esta etapa, el osito: \"Mejor no. ¡Se podría lastimar! Lavarlo a mano con cuidado es más seguro\"."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: Bradley-Terry, castigo KL, DPO y ventajas de GRPO",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\nsigmoide = lambda z: 1 / (1 + np.exp(-z))\n\n# 1) Bradley-Terry: probabilidad de que la respuesta A le gane a la B según sus recompensas\nr_A, r_B = 1.2, 0.2\nprint(f\"P(A gana a B) = sigmoide({r_A} - {r_B}) = {sigmoide(r_A - r_B):.3f}\")\nprint(f\"pérdida del modelo de recompensa = {-np.log(sigmoide(r_A - r_B)):.3f}\")\n\n# 2) RLHF: recompensa menos castigo por alejarse del modelo de referencia (KL estimada por muestra)\nbeta = 0.1\nlogp_politica, logp_ref = -12.0, -15.0       # log-probabilidad de la respuesta entera\nprint(f\"recompensa con castigo KL = {r_A - beta * (logp_politica - logp_ref):.3f}\")\n\n# 3) DPO: sin modelo de recompensa; usa log-probabilidades de la preferida (w) y la rechazada (l)\ndef dpo(lp_w, lp_l, ref_w, ref_l, beta=0.1):\n    margen = beta * ((lp_w - ref_w) - (lp_l - ref_l))\n    return -np.log(sigmoide(margen)), margen\nfor nombre, lp_w, lp_l in [(\"igual que la referencia\", -20.0, -22.0),\n                           (\"sube la preferida\", -18.0, -22.0),\n                           (\"sube la rechazada\", -20.0, -19.0)]:\n    perdida, margen = dpo(lp_w, lp_l, ref_w=-20.0, ref_l=-22.0)\n    print(f\"DPO {nombre:24s}: margen = {margen:+.2f}  pérdida = {perdida:.3f}\")\n\n# 4) GRPO: ventaja de cada respuesta relativa a su grupo (sin red de valor)\nrecompensas = np.array([1, 0, 0, 1, 1, 0, 0, 0], dtype=float)   # 8 intentos, 1 = respuesta verificada correcta\nventajas = (recompensas - recompensas.mean()) / (recompensas.std() + 1e-8)\nprint(\"ventajas GRPO:\", np.round(ventajas, 2).tolist())",
+      "salida": "P(A gana a B) = sigmoide(1.2 - 0.2) = 0.731\npérdida del modelo de recompensa = 0.313\nrecompensa con castigo KL = 0.900\nDPO igual que la referencia : margen = +0.00  pérdida = 0.693\nDPO sube la preferida       : margen = +0.20  pérdida = 0.598\nDPO sube la rechazada       : margen = -0.30  pérdida = 0.854\nventajas GRPO: [1.29, -0.77, -0.77, 1.29, 1.29, -0.77, -0.77, -0.77]",
+      "pie": "Solo NumPy. Las log-probabilidades son números inventados para ver cómo responde cada fórmula. En DPO, la pérdida arranca en ln 2 ≈ 0,693 cuando el modelo es igual a la referencia, baja si sube la preferida y sube si sube la rechazada."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Etapas del entrenamiento según la clase",
+      "columnas": [
+        "Etapa",
+        "Datos",
+        "Qué aprende",
+        "Escala típica"
+      ],
+      "filas": [
+        [
+          "Preentrenamiento",
+          "Web, código, matemática y ciencia, sin etiquetar",
+          "Patrones del lenguaje y del código; conocimiento",
+          "Billones de tokens; millones de dólares"
+        ],
+        [
+          "Midtraining",
+          "Datos elegidos: código con diffs, textos largos, diálogos sintéticos",
+          "Capacidades puntuales y contexto largo",
+          "Mucho menor que el preentrenamiento"
+        ],
+        [
+          "SFT",
+          "Pares de instrucción y respuesta",
+          "Comportarse como asistente",
+          "Miles a millones de ejemplos"
+        ],
+        [
+          "Preferencias (RLHF o DPO)",
+          "Pares o rankings de respuestas",
+          "Qué respuesta es mejor",
+          "Unas 10.000 para el modelo de recompensa; unas 100.000 para RL"
+        ],
+        [
+          "RL de razonamiento",
+          "Problemas con respuesta verificable",
+          "Razonar antes de contestar",
+          "Según el modelo; ver clase 4"
+        ],
+        [
+          "Destilación on-policy",
+          "Recorridos del alumno puntuados por un maestro",
+          "Copiar el comportamiento del maestro sin olvidar",
+          "Señal densa: menos pasos que RL"
+        ]
+      ],
+      "pie": "Escalas de preferencias según la diapositiva de RLHF (órdenes de magnitud). La fila de RL de razonamiento resume lo que la clase deja para la clase 4."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Razonamiento",
+      "md": "**Qué es razonar.** La clase lo define como la capacidad de **resolver un problema**, no de recordar un dato. \"¿Cuál es el código de la materia de Transformers de Stanford?\" no pide razonamiento; \"el oso nació en 2020, ¿cuántos años tiene?\" sí.\n\n**De la cadena de pensamiento a los modelos de razonamiento.** La **cadena de pensamiento** (Wei y otros, 2022) mostró que pedirle al modelo que explique sus pasos antes de responder mejora el resultado. Los **modelos de razonamiento** escalan esa idea: se entrenan para generar primero un razonamiento largo y después la respuesta. La salida pasa a ser **razonamiento + respuesta**. La clase muestra una línea de tiempo ilustrativa de lanzamientos: OpenAI en septiembre de 2024, Google en diciembre de 2024, DeepSeek en enero de 2025, xAI y Anthropic en febrero de 2025 y Mistral en junio de 2025. En las API se reconocen porque muestran un **resumen del pensamiento** en lugar de la cadena completa.\n\n**Por qué no se muestra todo.** La clase enumera riesgos de exponer el razonamiento crudo: revela técnicas propias del proveedor, facilita *jailbreaks*, puede filtrar datos personales y abre la puerta a ataques de inyección.\n\n**Cómo se entrena: recompensas verificables.** En matemática y código la respuesta se puede **comprobar**: el resultado numérico coincide o no, los tests pasan o no. Benchmarks típicos: HumanEval, CodeForces y SWE-bench en código (se verifican con casos de prueba), AIME y GSM8K en matemática. Con eso se puede hacer RL sin modelo de recompensa aprendido. DeepSeek-R1 usa el formato `<think> ... </think>` seguido de la respuesta, y en el razonamiento aparecen frases como \"Wait, ...\" en las que el modelo se corrige.\n\n**GRPO.** El algoritmo que usa DeepSeek (Shao y otros, 2024) se llama *group relative policy optimization*. Para cada problema genera un **grupo** de respuestas, las puntúa (1 si es correcta, 0 si no) y calcula la **ventaja** de cada una respecto del grupo: $A_i = (r_i - \\bar r) / \\sigma_r$. Las que superan el promedio se refuerzan y las otras se desalientan, sin una red de valor aparte. En el juguete, 3 aciertos de 8 dan ventaja +1,29 a cada acierto y −0,77 a cada error. La matemática completa está en la clase 4.\n\n**El hallazgo clave.** Según el paper de DeepSeek-R1, la capacidad de razonar **puede incentivarse con aprendizaje por refuerzo puro**, sin ejemplos humanos de razonamiento, y aparecen solas conductas como la autorreflexión, la verificación y el cambio de estrategia.\n\n**El ejemplo de la clase.** Tres ositos: el marrón se lava solo a mano, el panda va al lavarropas pero no al secarropas y el polar va a ambos. Lavar lleva 15 minutos y secar otros 15, y el usuario se va en 30. ¿Cuál puede llevar limpio y seco? Un modelo que razona descarta paso a paso y contesta: **solo el polar**."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Destilación on-policy",
+      "md": "**On-policy y off-policy.** La clase ordena los métodos por dos ejes. **Off-policy**: el modelo aprende de ejemplos que **no generó él** (los de SFT, escritos por humanos o por otro modelo). La señal es **densa**: cada token tiene su respuesta correcta. **On-policy**: aprende de lo que **generó él mismo**, como en RLHF. La señal es **dispersa**: un puntaje por respuesta entera, sin decir qué token falló.\n\n**El problema de cada uno.** Off-policy enseña en situaciones que el maestro visita, no las que el alumno alcanza: cuando el alumno se equivoca y queda en un lugar que nunca vio, no sabe salir, y los errores se acumulan en secuencias largas. On-policy entrena en los lugares correctos, pero con muy poca información por intento.\n\n**Lo mejor de los dos.** La **destilación on-policy** (Agarwal y otros, 2023; Thinking Machines, 2025) hace que el **alumno genere** su recorrido y que un **maestro** más fuerte puntúe **cada token** de ese recorrido. Muestreo on-policy con señal densa. La pérdida por token es la **KL inversa**:\n\n$$\\mathrm{KL}(\\pi_\\theta \\,\\|\\, \\pi_{\\text{maestro}}) = \\mathbb{E}_{x \\sim \\pi_\\theta}\\left[\\log \\pi_\\theta(x_{t+1} \\mid x_{\\le t}) - \\log \\pi_{\\text{maestro}}(x_{t+1} \\mid x_{\\le t})\\right].$$\n\nEs cero cuando el alumno coincide con el maestro. La KL inversa **busca la moda**: el alumno aprende una conducta del maestro en lugar de repartirse entre varias mediocres. En la implementación es un cambio chico sobre código de RL: se usa como recompensa por token el negativo de esa KL.\n\n**Cuánto rinde.** El blog de Thinking Machines cita el reporte de Qwen3: en AIME 2024, destilación off-policy 55,0 %, RL 67,6 % con 17.920 horas de GPU y destilación on-policy **74,4 % con 1.800 horas de GPU**, una décima parte. En su propia réplica, partiendo de un modelo con SFT de 400.000 prompts que llegaba a 60 %, alcanzaron 70 % en unos 150 pasos, y estiman la destilación on-policy entre **9 y 30 veces más barata** en cálculo que seguir con SFT hasta ese nivel.\n\n**Variantes que nombra la clase.** **Autodestilación on-policy**: el mismo modelo hace de maestro (Zhao y otros, 2026, *Self-Distilled Reasoner*). **Destilación on-policy con varios maestros** (MOPD, Ma y otros, 2026): maestros especializados, uno por área, transfieren sus capacidades a un solo alumno.\n\n**Contra el olvido catastrófico.** Cuando entrenás con RL para una capacidad nueva, el modelo puede perder otras que tenía. En GLM-5, según la clase, se resolvió con destilación on-policy en la que los **maestros son checkpoints anteriores del mismo modelo** y el alumno es el modelo actual: recupera lo que sabía sin deshacer lo nuevo."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: el alumno genera y el maestro puntúa cada token",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\nrng = np.random.default_rng(3)\nvocab = [\"15\", \"30\", \"minutos\", \"solo\", \"el\", \"polar\", \"panda\", \"[EOS]\"]\nV, T = len(vocab), 4\n\ndef softmax(z):\n    e = np.exp(z - z.max(axis=-1, keepdims=True)); return e / e.sum(axis=-1, keepdims=True)\n\n# Maestro fijo: en cada posición prefiere la respuesta \"solo el polar [EOS]\"\ncorrecto = [vocab.index(w) for w in [\"solo\", \"el\", \"polar\", \"[EOS]\"]]\nlog_maestro = np.log(softmax(np.eye(V)[correcto] * 6.0))   # (T, V)\n\ntheta = rng.normal(size=(T, V)) * 0.1                      # alumno: logits por posición\nfor paso in range(101):\n    p = softmax(theta); lp = np.log(p)\n    toks = [rng.choice(V, p=p[t]) for t in range(T)]       # 1) el ALUMNO genera su recorrido\n    senal = lp[np.arange(T), toks] - log_maestro[np.arange(T), toks]   # 2) el maestro puntúa cada token\n    kl = (p * (lp - log_maestro)).sum(axis=1)              # KL(alumno || maestro) exacta, por posición\n    if paso in (0, 25, 100):\n        print(f\"paso {paso:3d}: alumno dice '{' '.join(vocab[t] for t in toks)}'  \"\n              f\"castigo por token {(np.round(senal, 1) + 0.0).tolist()}  KL media {kl.mean():.3f}\")\n    # 3) bajar la KL inversa en cada posición (gradiente exacto respecto de los logits)\n    g = p * ((lp - log_maestro) - kl[:, None])\n    theta -= 1.0 * g\nprint(\"prob. del alumno para la respuesta del maestro:\", np.round(softmax(theta)[np.arange(T), correcto], 3).tolist())",
+      "salida": "paso   0: alumno dice '[EOS] 30 polar minutos'  castigo por token [4.0, 4.3, -1.9, 4.1]  KL media 3.190\npaso  25: alumno dice 'solo el polar [EOS]'  castigo por token [0.0, 0.0, 0.0, 0.0]  KL media 0.005\npaso 100: alumno dice 'solo el polar [EOS]'  castigo por token [0.0, 0.0, 0.0, 0.0]  KL media 0.000\nprob. del alumno para la respuesta del maestro: [0.981, 0.981, 0.981, 0.981]",
+      "pie": "Solo NumPy. El alumno es una tabla de logits por posición y el maestro, una distribución fija que prefiere \"solo el polar [EOS]\". Al principio cada token del alumno recibe su propio castigo (señal densa), no un único puntaje por respuesta. El alumno no llega a 1,0 porque copia la distribución del maestro, que deja 0,98 a esa respuesta."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "De modelo base a asistente que razona",
+      "mermaid": "flowchart LR\n  P[\"Preentrenamiento: próximo token, billones de tokens\"] --> M[\"Midtraining: datos elegidos y contexto largo\"]\n  M --> S[\"SFT: pares de instrucción y respuesta\"]\n  S --> D{\"¿Cómo ajustar preferencias?\"}\n  D -- \"con modelo de recompensa\" --> R[\"RLHF: recompensa y RL con castigo KL\"]\n  D -- \"sin modelo de recompensa\" --> O[\"DPO: pérdida sobre pares\"]\n  R --> Z[\"RL con recompensas verificables: razonamiento\"]\n  O --> Z\n  Z --> F{\"¿Olvidó capacidades anteriores?\"}\n  F -- \"sí\" --> OPD[\"Destilación on-policy con checkpoints como maestros\"]\n  F -- \"no\" --> FIN[\"Modelo final\"]\n  OPD --> FIN",
+      "pie": "Recorrido de la clase 3 de CME 295. LoRA no es una etapa: es una forma barata de hacer SFT, DPO o RL entrenando solo matrices de rango bajo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Caso real: el entrenamiento de GLM-5 de punta a punta",
+      "md": "La clase cierra siguiendo a **GLM-5** por todas las etapas, con lo que publica su equipo.\n\n- **Preentrenamiento.** Unos 30 billones de tokens. Web filtrada con heurísticas, con clasificadores para no perder conocimiento de nicho; código sobre todo de GitHub, con cuidado especial para lenguajes con pocos datos; y libros, papers y páginas de matemática y ciencia de alta calidad.\n- **Midtraining.** Contexto de 32.000 a 200.000 tokens, con los datos que viste en el tema 2.\n- **SFT.** Chat general (preguntas, juego de roles, traducción), razonamiento (matemática, programación, ciencia) y código (ingeniería, llamadas a herramientas, agentes de programación). Usa tokens de \"pensar\" para que el modelo razone antes de contestar.\n- **RL en tres frentes.** De razonamiento (matemática, ciencia, código y razonamiento con herramientas), **agéntico** (ingeniería de software y tareas en la terminal) y general (corrección básica, inteligencia emocional y calidad por tarea).\n- **Contra el olvido.** Destilación on-policy con checkpoints anteriores como maestros.\n\n**Lo que muestra.** Ningún modelo actual sale de una sola etapa. Cada una corrige algo que la anterior no puede: el preentrenamiento da conocimiento, el SFT da forma, las preferencias dan criterio, el RL con verificación da razonamiento y la destilación recupera lo que el RL rompió. Por eso una empresa mediana casi nunca preentrena: parte de un modelo abierto, hace SFT con LoRA, quizá DPO, y mide."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes, costos y límites",
+      "md": "- **Comparar pérdidas por token entre modelos con tokenizadores distintos.** Usá bits por byte.\n- **Calcular la pérdida de SFT sobre el prompt.** El modelo aprende a imitar preguntas. La pérdida va solo sobre la respuesta.\n- **Usar la tasa de aprendizaje del ajuste completo con LoRA.** Según *LoRA Without Regret*, la óptima de LoRA es unas 10 veces mayor; con la del ajuste completo, LoRA parece no aprender. Y al revés: demasiado alta, oscila (lo ves en el juguete).\n- **Esperar que LoRA meta un dominio entero.** Con datos que superan su capacidad, rinde menos que el ajuste completo. Para conocimiento nuevo y cambiante, recuperación de documentos suele ser mejor.\n- **Olvidar el castigo KL en RLHF.** El modelo encuentra atajos que engañan al modelo de recompensa: respuestas larguísimas, halagos, formato vacío.\n- **Creer que DPO es siempre mejor que RLHF** o al revés. La clase dice que no hay consenso: medí en tu tarea.\n- **Entrenar con texto generado por IA sin filtrar.** Colapso del modelo: se pierden las colas raras del lenguaje."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Práctica: contá parámetros de LoRA y calculá una pérdida DPO a mano",
+      "md": "Vas a dimensionar un adaptador LoRA y a verificar con números cómo empuja DPO.",
+      "pasos": [
+        "Un modelo tiene 32 capas. En cada una aplicás LoRA con $r = 16$ a cuatro matrices de atención de $4.096 \\times 4.096$. Calculá los parámetros entrenables por matriz, por capa y en total.",
+        "Compará con los pesos originales de esas matrices ($32 \\cdot 4 \\cdot 4.096^2$) y sacá el porcentaje.",
+        "Con $\\beta = 0{,}1$, un par tiene log-probabilidades de referencia −30 (preferida) y −28 (rechazada). El modelo actual da −27 y −29. Calculá el margen de DPO y la pérdida.",
+        "Escribí en NumPy una función `dpo(lp_w, lp_l, ref_w, ref_l, beta)` como la del juguete y comprobá tu cuenta.",
+        "Contestá en una frase: si el modelo fuera idéntico a la referencia, ¿cuánto daría la pérdida y por qué?"
+      ],
+      "listo": "Está bien si te da 131.072 parámetros por matriz, 524.288 por capa y 16.777.216 en total, un 0,78 % de los 2.147.483.648 pesos de esas matrices; si el margen de DPO da +0,4 y la pérdida unos 0,513; si tu función imprime lo mismo; y si respondés que con el modelo igual a la referencia el margen es 0 y la pérdida es $\\ln 2 \\approx 0{,}693$.",
+      "solucion": "**LoRA.** Por matriz: $2 \\cdot 4.096 \\cdot 16 = 131.072$. Por capa: $4 \\cdot 131.072 = 524.288$. Total: $32 \\cdot 524.288 = 16.777.216$. Pesos originales: $32 \\cdot 4 \\cdot 16.777.216 = 2.147.483.648$. Proporción: $16.777.216 / 2.147.483.648 = 0{,}78 \\%$ (exactamente 1/128).\n\n**DPO.** Cambio de la preferida: $-27 - (-30) = +3$. Cambio de la rechazada: $-29 - (-28) = -1$. Margen: $0{,}1 \\cdot (3 - (-1)) = 0{,}4$. Pérdida: $-\\ln \\sigma(0{,}4) = \\ln(1 + e^{-0{,}4}) = \\ln(1{,}670) \\approx 0{,}513$.\n\n**Modelo igual a la referencia.** Los dos cocientes son 1, sus logaritmos 0, el margen 0 y $\\sigma(0) = 0{,}5$: la pérdida es $-\\ln 0{,}5 = \\ln 2 \\approx 0{,}693$. Es el punto de partida de todo entrenamiento DPO, como muestra la primera línea DPO del juguete."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Un LLM se entrena en capas: el **preentrenamiento** (próximo token, billones de tokens, millones de dólares) le da conocimiento; el **midtraining** lo afina y le estira el contexto; el **SFT** le enseña a ser asistente; el **ajuste por preferencias** (RLHF con modelo de recompensa o DPO sin él) le da criterio; el **RL con recompensas verificables** le enseña a razonar; y la **destilación on-policy** combina lo mejor de SFT y RL, con el alumno generando y el maestro puntuando cada token. **LoRA** abarata cualquiera de los ajustes entrenando solo un cambio de rango bajo. Cada etapa corrige lo que la anterior no puede, y casi todo el costo está en la primera."
+    }
+  ],
+  "resumen": [
+    "El **preentrenamiento** predice el próximo token sobre billones de tokens con forzado del maestro; los **bits por byte** permiten comparar modelos con tokenizadores distintos.",
+    "El **midtraining** usa datos elegidos y estira el contexto por **currículo** (4.000 a 1.000.000 de tokens), reescalando RoPE con YaRN.",
+    "El **SFT** enseña a responder con pares de instrucción y respuesta, y **LoRA** lo abarata entrenando solo un cambio de rango bajo $\\frac{\\alpha}{r}BA$.",
+    "El **ajuste por preferencias** usa comparaciones: **RLHF** entrena un modelo de recompensa con Bradley-Terry y hace RL con castigo KL; **DPO** lo resuelve como una pérdida de clasificación.",
+    "Los **modelos de razonamiento** se entrenan con RL sobre respuestas verificables (GRPO en DeepSeek-R1), y la **destilación on-policy** hace que el alumno genere y el maestro puntúe cada token."
+  ],
+  "glosario": [
+    {
+      "es": "Forzado del maestro",
+      "en": "teacher forcing",
+      "def": "Forma de entrenar un modelo autorregresivo dándole el texto real como entrada en cada posición, para predecir todos los próximos tokens en paralelo."
+    },
+    {
+      "es": "Bits por byte",
+      "en": "bits per byte",
+      "def": "Entropía cruzada pasada a bits y dividida por los bytes del texto; permite comparar modelos con tokenizadores distintos."
+    },
+    {
+      "es": "Empaquetado de secuencias",
+      "en": "sequence packing",
+      "def": "Concatenar documentos con un separador y cortarlos en bloques de largo fijo para no desperdiciar cálculo en relleno."
+    },
+    {
+      "es": "Colapso del modelo",
+      "en": "model collapse",
+      "def": "Degradación de modelos entrenados con texto generado por otros modelos: pierden las partes raras de la distribución del lenguaje."
+    },
+    {
+      "es": "YaRN",
+      "en": "YaRN (Yet another RoPE extensioN)",
+      "def": "Método para estirar el contexto de un modelo con RoPE reescalando sus frecuencias, con un entrenamiento corto en textos largos."
+    },
+    {
+      "es": "LoRA",
+      "en": "low-rank adaptation",
+      "def": "Ajuste fino que congela los pesos y entrena solo dos matrices chicas cuyo producto es el cambio de rango bajo."
+    },
+    {
+      "es": "DPO",
+      "en": "direct preference optimization",
+      "def": "Ajuste por preferencias que reemplaza el modelo de recompensa y el RL de RLHF por una pérdida de clasificación sobre pares preferida y rechazada."
+    },
+    {
+      "es": "Destilación on-policy",
+      "en": "on-policy distillation",
+      "def": "El alumno genera sus propias respuestas y un maestro puntúa cada token con la KL inversa."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Dos modelos con tokenizadores distintos dan 1,75 y 1,17 bits por token sobre el mismo texto. ¿Qué podés concluir?",
+      "opciones": [
+        "Que el segundo es mejor",
+        "Nada todavía: hay que pasar a bits por byte, que no dependen del tokenizador",
+        "Que el primero es mejor",
+        "Que los dos son iguales"
+      ],
+      "correcta": 1,
+      "explicacion": "La pérdida por token depende de cómo se corta el texto. Si los dos suman 7 bits sobre 11 bytes, comprimen igual: **0,636 bits por byte**."
+    },
+    {
+      "pregunta": "¿Por qué el contexto largo se entrena al final y por etapas (4.000, 32.000, 128.000...)?",
+      "opciones": [
+        "Porque los modelos chicos no pueden leer",
+        "Porque la atención es cuadrática en el largo y el texto largo bueno escasea",
+        "Porque RoPE no funciona con textos cortos",
+        "Porque lo exige el formato JSON"
+      ],
+      "correcta": 1,
+      "explicacion": "Un bloque 32 veces más largo cuesta en atención unas **1.024 veces** más; conviene entrenar casi todo con bloques cortos y estirar al final."
+    },
+    {
+      "pregunta": "LoRA con r = 8 sobre una matriz de 4.096 × 4.096. ¿Cuántos parámetros entrena?",
+      "opciones": [
+        "8",
+        "32.768",
+        "65.536",
+        "16.777.216"
+      ],
+      "correcta": 2,
+      "explicacion": "Dos matrices: $B$ de 4.096 × 8 y $A$ de 8 × 4.096, o sea $2 \\cdot 4.096 \\cdot 8 =$ **65.536**, un 0,39 % de la matriz."
+    },
+    {
+      "pregunta": "¿Qué diferencia a DPO de RLHF?",
+      "opciones": [
+        "DPO necesita más modelos en memoria",
+        "DPO no entrena un modelo de recompensa ni hace RL: optimiza una pérdida de clasificación sobre pares",
+        "DPO no usa datos de preferencias",
+        "DPO solo sirve para preentrenar"
+      ],
+      "correcta": 1,
+      "explicacion": "DPO reescribe el objetivo de RLHF con castigo KL como una **pérdida supervisada**; solo necesita el modelo de referencia."
+    },
+    {
+      "pregunta": "En la destilación on-policy, ¿quién genera el texto y quién da la señal?",
+      "opciones": [
+        "El maestro genera y el alumno puntúa",
+        "El alumno genera y el maestro puntúa cada token",
+        "Un humano genera y un modelo de recompensa puntúa",
+        "Nadie genera: se usan datos fijos"
+      ],
+      "correcta": 1,
+      "explicacion": "Muestreo **on-policy** (del alumno) con señal **densa** (del maestro, token por token): lo mejor de RL y de SFT."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "CME 295: Syllabus (Lecture 3: LLM training)",
+      "url": "https://cme295.stanford.edu/syllabus/"
+    },
+    {
+      "nombre": "CME 295: diapositivas de la clase 3",
+      "url": "https://cme295.stanford.edu/slides/fall26-cme295-lecture3.pdf"
+    },
+    {
+      "nombre": "LoRA: Low-Rank Adaptation of Large Language Models (arXiv)",
+      "url": "https://arxiv.org/abs/2106.09685"
+    },
+    {
+      "nombre": "Training language models to follow instructions with human feedback (InstructGPT, arXiv)",
+      "url": "https://arxiv.org/abs/2203.02155"
+    },
+    {
+      "nombre": "Direct Preference Optimization (arXiv)",
+      "url": "https://arxiv.org/abs/2305.18290"
+    },
+    {
+      "nombre": "DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via Reinforcement Learning (arXiv)",
+      "url": "https://arxiv.org/abs/2501.12948"
+    },
+    {
+      "nombre": "Thinking Machines: On-Policy Distillation",
+      "url": "https://thinkingmachines.ai/blog/on-policy-distillation/"
+    },
+    {
+      "nombre": "Thinking Machines: LoRA Without Regret",
+      "url": "https://thinkingmachines.ai/blog/lora/"
+    }
+  ],
+  "verificado": "2026-12-16",
+  "videos": [
+    {
+      "titulo": "Fine Tuning de Modelos de Lenguaje 🚀 Guía con Unsloth y QLoRA",
+      "url": "https://www.youtube.com/watch?v=bDAXigPFf2I",
+      "idioma": "es",
+      "tema": "Ajuste fino de un LLM con LoRA y QLoRA",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "LLM Fine-Tuning Explained: SFT, LoRA, QLoRA, RLHF, DPO & GRPO for Beginners",
+      "url": "https://www.youtube.com/watch?v=IrBhHPmv0TQ",
+      "idioma": "en",
+      "tema": "Panorama de SFT, LoRA, RLHF, DPO y GRPO",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "LoRA & QLoRA Fine-tuning Explained In-Depth",
+      "url": "https://www.youtube.com/watch?v=t1caDsMzWBk",
+      "idioma": "en",
+      "tema": "Cómo funciona LoRA por dentro",
+      "verificado": "2026-12-16"
+    }
+  ]
+}

@@ -10,6 +10,22 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.29.0] - 2026-12-16
+
+### Agregado
+- **16 lecciones nuevas de módulos de programas**:
+  - Stanford CME 295: C-1302 (Large Language Models), C-1303 (Entrenamiento de LLM), C-1304 (Aprendizaje por refuerzo con LLM), C-1305 (Sistemas de LLM), C-1306 (Agentes de IA), C-1307 (Evaluación de LLM), C-1308 (LLMs de difusión) y C-1309 (Temas de actualidad).
+  - CMU MS in AI Engineering: C-1401 a C-1407, el núcleo, las electivas de dominio (consumidores, productores, habilitadores y proyecto), las electivas generales y el resto del plan. Enseñan las materias que lista la página oficial del programa, sin inventar materias ni requisitos, y avisan donde el manual de posgrado dice otra cosa que la página.
+  - CMU 11-868 LLM Systems: C-1501 (Semana 1).
+  - Cada lección trae 3 videos de YouTube.
+- 77 conceptos nuevos en el diccionario (1.635 en total) y 88 candidatos de videos.
+
+### Cambiado
+- La clave de la API de YouTube ya anda: la acción "Videos" volvió a elegir los videos de las 355 lecciones con vistas y "me gusta" de la API. 983 de 996 videos tienen "me gusta" (el resto los oculta su dueño).
+
+### Pendiente
+- Quedan 87 módulos de programas por escribir en `tools/pendientes_programas.txt`.
+
 ## [1.28.0] - 2026-12-16
 
 ### Agregado

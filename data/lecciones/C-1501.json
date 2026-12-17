@@ -1,0 +1,431 @@
+{
+  "id": "C-1501",
+  "titulo": "Semana 1",
+  "subtitulo": "Entender qué calcula un LLM y por qué exige ingeniería de sistemas, y escribir tus primeros kernels CUDA con hilos, bloques y grillas",
+  "modulo": "Carnegie Mellon University · 11-868: Large Language Model Systems · Módulo 1",
+  "programa": "cmu-11-868-llm-systems",
+  "minutos": 36,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Explicar cómo un modelo de lenguaje autorregresivo asigna probabilidad a un texto con la regla de la cadena, y calcular a mano entropía cruzada y perplejidad",
+    "Distinguir modelos solo codificador, codificador-decodificador y solo decodificador, y las etapas de preentrenamiento, SFT y RL",
+    "Estimar con números por qué entrenar y servir un LLM es un problema de cómputo, memoria y movimiento de datos",
+    "Describir la arquitectura de una GPU (SM, warps, jerarquía de memoria) y compararla con una CPU",
+    "Escribir y lanzar un kernel CUDA con índice global, cantidad de bloques correcta y guarda, siguiendo el ciclo host-device",
+    "Organizar la Tarea 1 del curso (map, zip, reduce y multiplicación de matrices en MiniTorch)"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla la **semana 1 de 11-868: Large Language Model Systems**, el curso de sistemas para modelos de lenguaje grandes del Language Technologies Institute de Carnegie Mellon (edición de otoño de 2026, docente Lei Li). Según el cronograma oficial, la semana tiene dos clases teóricas y un práctico:\n\n1. **Introducción a los LLM** (24/8): qué es un modelo de lenguaje grande, cómo se entrena y se evalúa, y por qué necesita ingeniería de sistemas.\n2. **Programación de GPU básica** (26/8, en el sitio *GPU Programming Basics 1*): operadores de bajo nivel, arquitectura de una GPU, modelo de ejecución de CUDA, operaciones de memoria y cómo se define un kernel. Lectura: capítulos 2, 3 y 4 de *Programming Massively Parallel Processors*, 4.ª edición.\n\nEl viernes 28/8 hay un práctico (*Recitation 1*) con la guía del cluster PSC, una demo simple de CUDA y la presentación de la **Tarea 1: CUDA Programming**, que vence el 2/9. El práctico tiene su propia lección (ver [Recitations](#/leccion/C-1515)); acá te contamos qué pide la tarea porque es la aplicación directa de la segunda clase.\n\nAntes de arrancar, tres datos del curso que conviene tener presentes desde el día uno: la nota se arma con **tareas 44 %, cuestionarios 10 %, participación 2 % y proyecto 44 %**; cada día de atraso descuenta **30 %**; y está **prohibido usar agentes de IA para hacer las tareas** (los LLM se pueden usar solo para que te expliquen cosas, y tenés que poder explicar todo lo que entregás). Las tareas se programan en Python y en C++/CUDA, y se corren en el supercomputador de Pittsburgh (PSC) o en Google Colab."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Introducción a los LLM: un modelo que predice el próximo token",
+      "md": "Arranquemos por lo intuitivo. Si leés \"Pittsburgh es una ciudad de...\", tu cabeza completa \"puentes\" casi sin pensar, y \"maíz\" te suena raro. Un **modelo de lenguaje** hace exactamente eso, pero con números: para cada posible palabra siguiente da una probabilidad. En la diapositiva del curso el ejemplo es *\"Pittsburgh is a city of\"*, con \"bridges\" como continuación más probable (0,6 en la segunda clase) y \"corn\" muy improbable (0,02).\n\nFormalmente, el texto se parte en **tokens** (pedazos de palabras) y el modelo estima $P(x_t \\mid x_1, \\dots, x_{t-1})$: la probabilidad del token siguiente dado todo lo anterior. La probabilidad de una frase entera sale de la **regla de la cadena**:\n\n$$P(x_1,\\dots,x_T) = \\prod_{t=1}^{T} P(x_t \\mid x_1,\\dots,x_{t-1})$$\n\nEn palabras: la probabilidad de la frase es el producto de las probabilidades de cada token, cada uno condicionado a los anteriores. Un modelo que genera así, token por token y usando lo que ya generó, se llama **autorregresivo**. El curso aclara que ese condicional lo puede calcular cualquier red neuronal (Transformer, CNN o RNN); hoy casi todos los LLM usan Transformer.\n\n**Tres familias de arquitectura.** La clase distingue: (1) **solo codificador**, entrenado tapando palabras y adivinándolas (*masked LM*, como BERT), bueno para entender texto pero no para generarlo; (2) **codificador-decodificador**, típico de traducción automática, donde una parte lee la frase de origen y otra escribe la de destino; y (3) **solo decodificador** o LM causal, que solo mira hacia atrás y genera de izquierda a derecha, como GPT. La tercera es la más usada en LLM.\n\n**Cómo se entrena un LLM.** El curso lo presenta en tres etapas: **preentrenamiento** con texto crudo en cantidades enormes (la diapositiva cita 33 billones de tokens, *33T*, para un modelo reciente) y decisiones de arquitectura como atención dispersa, *mixture of experts* o RoPE; **ajuste fino supervisado** (SFT) con ejemplos de instrucción y respuesta; y **aprendizaje por refuerzo** con datos de preferencias humanas. El objetivo de entrenamiento es la **entropía cruzada** del próximo token: el promedio de $-\\log P$ del token correcto. Cuanto más alta la probabilidad que el modelo le da a lo que de verdad venía, más baja la pérdida.\n\n**Por qué ChatGPT cambió todo**, según la clase: preentrenamiento sobre muchísimo texto crudo (GPT-3 se entrenó con 300.000 millones de tokens), un poco de retroalimentación humana, la capacidad de **seguir instrucciones** y el **aprendizaje en contexto** (darle ejemplos en el prompt sin reentrenar). Los ejemplos de la diapositiva van de traducir y resumir a resolver problemas de matemática (\"Roger tiene pelotas de tenis...\": 10), escribir código o reescribir un texto al estilo de Yoda con pocos ejemplos.\n\n**Cómo se evalúa.** Para generación abierta se usa la **perplejidad**: $\\text{PPL} = \\exp(\\text{entropía cruzada media})$. Intuitivamente, es \"entre cuántas opciones igual de probables está dudando el modelo en cada paso\": una perplejidad de 1 es certeza total. Cuando hay una respuesta de referencia se usan métricas como BLEU, ROUGE, COMET, BLEURT, SEScore2 o InstructScore; y para tareas concretas, métricas de la tarea: F1 para reconocimiento de entidades, exactitud en preguntas y respuestas, **pass@k** en código, nDCG en recuperación y tasa de éxito en agentes."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Modelo de juguete: bigramas, regla de la cadena y perplejidad",
+      "lenguaje": "python",
+      "codigo": "import math\nfrom collections import Counter, defaultdict\n\ncorpus = [\n    \"pittsburgh es una ciudad de puentes\",\n    \"pittsburgh es una ciudad de puentes amarillos\",\n    \"rosario es una ciudad de puentes\",\n    \"pittsburgh es una ciudad de acero\",\n]\n\n# Contar pares (palabra anterior, palabra siguiente) con marcas de inicio y fin\npares = defaultdict(Counter)\nfor frase in corpus:\n    toks = [\"<s>\"] + frase.split() + [\"</s>\"]\n    for a, b in zip(toks, toks[1:]):\n        pares[a][b] += 1\n\ndef p(sig, ant):\n    \"\"\"P(siguiente | anterior) estimada por conteo.\"\"\"\n    total = sum(pares[ant].values())\n    return pares[ant][sig] / total if total else 0.0\n\nprint(\"P(. | 'de'):\", {w: round(p(w, \"de\"), 2) for w in pares[\"de\"]})\n\ndef prob_frase(frase):\n    toks = [\"<s>\"] + frase.split() + [\"</s>\"]\n    logp = 0.0\n    for a, b in zip(toks, toks[1:]):\n        logp += math.log(p(b, a))          # regla de la cadena en logaritmos\n    n = len(toks) - 1                       # tokens predichos\n    return math.exp(logp), -logp / n, math.exp(-logp / n)\n\nfor f in [\"rosario es una ciudad de acero\", \"pittsburgh es una ciudad de puentes\"]:\n    prob, ce, ppl = prob_frase(f)\n    print(f\"{f!r}: P={prob:.4f}  entropia cruzada={ce:.3f} nats  perplejidad={ppl:.3f}\")\n\n# Generación codiciosa: elegir siempre el token más probable\ntok, salida = \"<s>\", []\nwhile tok != \"</s>\" and len(salida) < 10:\n    tok = pares[tok].most_common(1)[0][0]\n    salida.append(tok)\nprint(\"Generado:\", \" \".join(salida[:-1]))\n",
+      "salida": "P(. | 'de'): {'puentes': 0.75, 'acero': 0.25}\n'rosario es una ciudad de acero': P=0.0625  entropia cruzada=0.396 nats  perplejidad=1.486\n'pittsburgh es una ciudad de puentes': P=0.3750  entropia cruzada=0.140 nats  perplejidad=1.150\nGenerado: pittsburgh es una ciudad de puentes",
+      "pie": "Solo biblioteca estándar. Un modelo de bigramas mira una sola palabra hacia atrás; un LLM mira miles de tokens con un Transformer, pero la cuenta de probabilidad, entropía cruzada y perplejidad es la misma."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: la probabilidad de una frase",
+      "md": "Verificamos a mano la salida del juguete para \"rosario es una ciudad de acero\". La entropía cruzada media es $H = -\\frac{1}{n}\\sum \\ln P(x_t \\mid x_{t-1})$ y la perplejidad es $e^{H}$: promediás la sorpresa de cada token y la volvés a pasar a \"cantidad de opciones\".",
+      "pasos": [
+        "Agregamos marcas de inicio y fin: <s> rosario es una ciudad de acero </s>. Hay 7 predicciones (de <s> a rosario, ..., de acero a </s>).",
+        "P(rosario | <s>): de las 4 frases del corpus, 1 empieza con rosario. Vale 1/4 = 0,25.",
+        "P(es | rosario), P(una | es), P(ciudad | una) y P(de | ciudad) valen 1: en el corpus siempre sigue lo mismo.",
+        "P(acero | de): después de \"de\" aparece 3 veces \"puentes\" y 1 vez \"acero\". Vale 1/4 = 0,25. Y P(</s> | acero) = 1.",
+        "Regla de la cadena: 0,25 × 1 × 1 × 1 × 1 × 0,25 × 1 = 0,0625. Coincide con P=0.0625.",
+        "Entropía cruzada: −ln(0,0625) = 2,773; dividido 7 predicciones = 0,396 nats.",
+        "Perplejidad: e^0,396 = 1,486. El modelo duda, en promedio, entre una y media opciones por paso. Para la frase de Pittsburgh baja a 1,150 porque el corpus la vio más veces: el modelo está menos sorprendido."
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Por qué un curso de sistemas: escala, memoria y movimiento de datos",
+      "md": "La última parte de la primera clase responde la pregunta del título del curso: si el modelo es \"solo\" predecir el próximo token, ¿por qué hace falta un curso entero de sistemas? Porque los LLM crecieron de unos mil millones de parámetros a más de diez billones entre 2016 y 2026, según la línea de tiempo de la diapositiva (Transformer, GPT-1, 2 y 3, Gopher, PaLM, GPT-4, LLaMA 3.1, DeepSeek-V3, Qwen3, Kimi K2 y otros). El problema que el curso se propone atacar es entrenar y servir modelos más grandes, con más datos, usando menos GPU, menos memoria y menos energía, y más rápido.\n\n**Una cuenta para dimensionar.** El paper *Scaling Laws for Neural Language Models* estima el cómputo de entrenamiento en unas $6N$ operaciones de punto flotante por token, con $N$ parámetros (sin contar los embeddings). GPT-3 tiene 175.000 millones de parámetros y se entrenó con 300.000 millones de tokens: $6 \\times 1{,}75\\times10^{11} \\times 3\\times10^{11} \\approx 3{,}15\\times10^{23}$ FLOP. Una NVIDIA A6000, la GPU del laboratorio que muestra la segunda clase, da 38,7 TFLOPS: haría falta $3{,}15\\times10^{23} / 3{,}87\\times10^{13} \\approx 8{,}1\\times10^{9}$ segundos, unos **258 años** al pico teórico. Con el pico de 1.979 TFLOPS en FP16/BF16 que la diapositiva da para una H100, serían unos 5 años con una sola placa; con 1.000 placas, menos de 2 días al pico, y en la práctica más, porque nunca se usa el 100 %.\n\n**La memoria también aprieta.** Solo guardar 175.000 millones de pesos en 16 bits (2 bytes cada uno) son 350 GB. Una H100 tiene 80 GB: no entra ni el modelo, y para entrenar además hay que guardar gradientes, estados del optimizador y activaciones. Ahí aparece la necesidad de repartir el modelo entre muchas GPU, que el curso ve en las semanas 7 y 9.\n\n**Los bloques son pocos y se repiten.** La clase lista las piezas comunes de cualquier LLM: atención multicabeza, normalización de capa, *dropout*, capas lineales, activaciones (Tanh, ReLU, GELU), softmax y multiplicación de matrices. Optimizar esas pocas piezas rinde en todos los modelos.\n\n**Los desafíos aparecen en cada nivel**: en los **operadores** (kernels rápidos de CUDA o TPU, compresión), en los **frameworks** (que desarrollar un modelo sea fácil) y en los **sistemas distribuidos** (escalar a modelos, datos y contextos gigantes, repartiendo y comunicando). Y una idea que atraviesa todo el curso: **mover datos puede costar más que calcular**. Pasar parámetros y gradientes entre dispositivos puede tardar más que la cuenta misma, y los contextos largos piden mucha memoria de trabajo. Por eso el curso habla de **codiseño**: arquitectura del modelo, algoritmos, software y hardware se diseñan juntos.\n\nLos objetivos de aprendizaje que declara la clase son tres: entender las técnicas clave de los sistemas de LLM (incluido cuántos recursos pide entrenar modelos de 100.000 millones a un billón de parámetros), ganar oficio de ingeniería (kernels CUDA rápidos, entrenamiento escalable, inferencia eficiente y manejo de memoria para servir) e identificar problemas abiertos de investigación."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Programación de GPU básica: de una red neuronal a operadores",
+      "md": "La segunda clase arranca con un ejemplo corriente: clasificar reseñas de películas como positivas, negativas o neutras. La red es chica: **embedding** (una tabla donde cada palabra busca su vector), **promedio** de los vectores de la frase, **lineal**, **ReLU**, otra **lineal** y **softmax** para obtener probabilidades. Si la entrada es \"It is a good movie\", cada palabra trae su vector, se promedian, y las capas lineales y la ReLU los transforman hasta dar tres números que suman 1.\n\nMirado de cerca, todo eso se reduce a tres tipos de **operadores de bajo nivel**:\n\n- **Multiplicación de matrices** (las capas lineales).\n- **Operaciones elemento a elemento**: sumar, escalar, aplicar ReLU a cada número.\n- **Reducciones**: sumar o promediar muchos valores en uno.\n\nSon cuentas simples repetidas millones de veces, y cada una es independiente de las demás: el ejemplo perfecto para un procesador con miles de núcleos. Ese es el argumento de la clase: **la computación eficiente necesita GPU**.\n\n**CPU contra GPU.** Una CPU tiene pocos núcleos muy potentes, con cachés grandes y mucha lógica para ejecutar rápido una secuencia de instrucciones con decisiones. Una GPU tiene miles de núcleos simples que hacen la misma operación sobre datos distintos. La clase compara una CPU AMD EPYC 9754 (128 núcleos, 256 hilos) con una GPU A6000 (10.752 núcleos): la GPU da unas 67 veces más cómputo con menos consumo (300 W contra 360 W). También anota que una GPU moderna supera a la supercomputadora número uno de 2001.\n\n**Cómo está hecha una GPU.** La unidad básica es el **multiprocesador de streaming** (SM). La A6000 (chip GA102) tiene 84 SM, 12 controladores de memoria de 32 bits (384 bits en total) y 6 MB de caché L2. Una H100 tiene 132 SM (114 en algunas variantes) y 80 GB de memoria HBM3; cada SM se divide en 4 particiones de 32 núcleos (128 en total), con registros propios y una caché L1 o memoria compartida común al SM. La H100 además agrega operaciones en FP8.\n\n**Cómo se conecta.** El servidor del laboratorio que muestra la clase tiene 2 CPU AMD EPYC 9354, 16 módulos de 64 GB de DDR5, cuatro discos NVMe de 15,36 TB y **8 GPU A6000** de 48 GB unidas de a pares por NVLink. Los anchos de banda importan: **NVLink** entre GPU da 112,5 GB/s y **PCIe Gen4** (16 carriles de 2 GB/s) da 32 GB/s; la memoria propia de la GPU, 768 GB/s. Cuando entrenás con paralelismo de datos, los gradientes viajan entre GPU por esos caminos: esa es la motivación que deja planteada la clase."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "CPU contra GPU, con los números de la clase",
+      "columnas": [
+        "",
+        "CPU AMD EPYC 9754",
+        "GPU NVIDIA A6000"
+      ],
+      "filas": [
+        [
+          "Hilos que ejecuta a la vez",
+          "256",
+          "10.752 núcleos"
+        ],
+        [
+          "Reloj",
+          "2,25 GHz",
+          "1,8 GHz"
+        ],
+        [
+          "Cómputo pico",
+          "576 GFLOPS",
+          "38,7 TFLOPS"
+        ],
+        [
+          "Consumo",
+          "360 W",
+          "300 W"
+        ],
+        [
+          "Para qué es buena",
+          "Código secuencial con muchas decisiones, sistema operativo, orquestar",
+          "La misma cuenta sobre millones de datos: matrices, elemento a elemento, reducciones"
+        ]
+      ],
+      "pie": "Cifras de la diapositiva de la clase GPU Programming Basics 1 de 11-868 (otoño 2026). La última fila es una síntesis propia."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Cómputo FP16/BF16 y ancho de banda de memoria: A100, H100 y B200",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "A100 (Ampere)",
+            "H100 (Hopper)",
+            "B200 (Blackwell)"
+          ],
+          "datasets": [
+            {
+              "label": "Tensor Core FP16/BF16 (TFLOPS)",
+              "data": [
+                624,
+                1979,
+                4500
+              ],
+              "yAxisID": "y"
+            },
+            {
+              "label": "Ancho de banda de memoria (GB/s)",
+              "data": [
+                2000,
+                3200,
+                7700
+              ],
+              "yAxisID": "y1"
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "position": "left",
+              "title": {
+                "display": true,
+                "text": "TFLOPS"
+              }
+            },
+            "y1": {
+              "position": "right",
+              "title": {
+                "display": true,
+                "text": "GB/s"
+              },
+              "grid": {
+                "drawOnChartArea": false
+              }
+            }
+          }
+        }
+      },
+      "pie": "Datos de la tabla de GPU de la diapositiva de 11-868 (GPU Programming Basics 1): 624, 1.979 y 4.500 TFLOPS (4,5 PFLOPS); 2, 3,2 y hasta 7,7 TB/s. Son picos teóricos del fabricante. Fijate que el cómputo creció más rápido que el ancho de banda: por eso mover datos se vuelve el cuello de botella."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "El modelo de programación de CUDA: host, device, kernels e hilos",
+      "md": "**Host y device.** En CUDA hay dos mundos. El **host** es la CPU con su memoria: corre C++ común y dirige todo. El **device** es la GPU con su memoria propia: corre los **kernels**. Los datos no se comparten solos: hay que reservarlos en la GPU y copiarlos de ida y de vuelta. La secuencia típica, que la clase muestra completa para sumar vectores y matrices, es: reservar (`cudaMalloc`), copiar al device (`cudaMemcpy` con `cudaMemcpyHostToDevice`), lanzar el kernel, copiar el resultado de vuelta (`cudaMemcpyDeviceToHost`) y liberar (`cudaFree`).\n\n**Un kernel es un programa que corre en la GPU, escrito como si fuera para un solo hilo.** Cada hilo ejecuta su código en serie, pero miles de hilos corren a la vez, y cada uno usa su índice para saber qué pedazo de datos le toca. El modelo se llama **SIMT**: una instrucción, muchos hilos.\n\n**La jerarquía.** Los hilos se agrupan en **bloques** y los bloques en una **grilla** (*grid*). Un kernel se ejecuta como una grilla de bloques de hilos. Dentro del kernel, cada hilo tiene cuatro variables de ejecución: `gridDim` (cuántos bloques hay), `blockIdx` (qué bloque soy), `blockDim` (cuántos hilos tiene cada bloque) y `threadIdx` (qué hilo soy dentro del bloque). Cada una tiene componentes `x`, `y` y `z`, para datos de 1, 2 o 3 dimensiones. En una dimensión, el índice global es:\n\n$$i = \\text{blockDim.x} \\cdot \\text{blockIdx.x} + \\text{threadIdx.x}$$\n\nEs como numerar asientos de un estadio: fila por asientos por fila, más el asiento dentro de la fila.\n\n**Lanzar un kernel.** La sintaxis es `nombre<<<Dg, Db>>>(argumentos)`: `Dg` es el tamaño de la grilla en bloques y `Db` el tamaño de cada bloque en hilos (pueden ser `int` o `dim3`). Un bloque admite **como mucho 1024 hilos**. Si tenés $n$ elementos y elegís 256 hilos por bloque, la cantidad de bloques es $\\lceil n/256 \\rceil$, que en aritmética entera se escribe `(n + 256 - 1) / 256`. Como el último bloque puede quedar a medias, el kernel lleva siempre una **guarda** `if (i < n)`.\n\n**Warps.** El SM no maneja hilos sueltos: parte cada bloque en **warps de 32 hilos**. Un warp tiene su contador de programa y sus registros, y ejecuta una instrucción común por ciclo. Cambiar de un warp a otro es instantáneo, así que mientras un warp espera datos de memoria, el planificador hace avanzar a otro. Según la clase, en cada partición de un SM pueden ejecutarse cuatro warps en paralelo.\n\n**Calificadores de función.** `__global__` marca un kernel: lo llama el host y corre en el device. `__device__` es una función auxiliar que se llama desde la GPU y corre en la GPU. `__host__` es código común de CPU.\n\n**Jerarquía de memoria.** Los **registros** son privados de cada hilo y lo más rápido. La **memoria compartida** (`__shared__`) la ven todos los hilos de un bloque y vive en el SM. La **memoria global** la ven todos los hilos y persiste entre lanzamientos de kernels: ahí escribe `cudaMemcpy`. En Hopper (H100), el *Tensor Memory Accelerator* permite copias asíncronas con `cuda::memcpy_async` y una barrera. Para compilar se usa `nvcc`; para cargar el kernel desde Python se genera una biblioteca compartida con la opción `-Xcompiler -fPIC`, como pide la tarea."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Ciclo de vida de un kernel CUDA",
+      "mermaid": "flowchart TD\n  A[\"Host: datos en memoria de la CPU\"] --> B[\"cudaMalloc: reservar memoria global en la GPU\"]\n  B --> C[\"cudaMemcpy host a device: copiar entradas por PCIe\"]\n  C --> D[\"Lanzar kernel con bloques e hilos\"]\n  D --> E[\"El SM parte cada bloque en warps de 32 hilos\"]\n  E --> F{\"¿i menor que n?\"}\n  F -- sí --> G[\"El hilo calcula su elemento y escribe en memoria global\"]\n  F -- no --> H[\"El hilo no hace nada\"]\n  G --> I[\"cudaMemcpy device a host: traer el resultado\"]\n  H --> I\n  I --> J[\"cudaFree: liberar memoria de la GPU\"]",
+      "pie": "Secuencia de la clase GPU Programming Basics 1: asignar, copiar, lanzar, copiar de vuelta y liberar. La decisión es la guarda que necesitan los hilos sobrantes del último bloque."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Suma de vectores en CUDA C++, programa completo",
+      "lenguaje": "texto",
+      "codigo": "// vec_add.cu  -- compilar: nvcc -o vec_add vec_add.cu   |   correr: ./vec_add\n#include <cstdio>\n#include <cstdlib>\n#include <cuda_runtime.h>\n\n// __global__: la llama el host (CPU) y corre en el device (GPU)\n__global__ void VecAddKernel(const float* A, const float* B, float* C, int n) {\n    int i = blockDim.x * blockIdx.x + threadIdx.x;   // índice global del hilo\n    if (i < n) {                                     // guarda para los hilos que sobran\n        C[i] = A[i] + B[i];\n    }\n}\n\nint main() {\n    const int n = 1000;\n    size_t bytes = n * sizeof(float);\n\n    // 1) Datos en la memoria del host\n    float *hA = (float*)malloc(bytes), *hB = (float*)malloc(bytes), *hC = (float*)malloc(bytes);\n    for (int i = 0; i < n; i++) { hA[i] = (float)i; hB[i] = 2.0f * i; }\n\n    // 2) Reservar memoria global en la GPU y copiar host -> device\n    float *dA, *dB, *dC;\n    cudaMalloc(&dA, bytes); cudaMalloc(&dB, bytes); cudaMalloc(&dC, bytes);\n    cudaMemcpy(dA, hA, bytes, cudaMemcpyHostToDevice);\n    cudaMemcpy(dB, hB, bytes, cudaMemcpyHostToDevice);\n\n    // 3) Configurar y lanzar el kernel: <<<bloques, hilos por bloque>>>\n    int threads_per_block = 256;\n    int num_blocks = (n + threads_per_block - 1) / threads_per_block;   // = 4\n    VecAddKernel<<<num_blocks, threads_per_block>>>(dA, dB, dC, n);\n    cudaDeviceSynchronize();\n\n    // 4) Copiar el resultado device -> host\n    cudaMemcpy(hC, dC, bytes, cudaMemcpyDeviceToHost);\n    printf(\"C[529] = %.1f\\n\", hC[529]);   // 529 + 2*529 = 1587.0\n\n    // 5) Liberar\n    cudaFree(dA); cudaFree(dB); cudaFree(dC);\n    free(hA); free(hB); free(hC);\n    return 0;\n}",
+      "pie": "Código CUDA C++ (el kernel VecAddKernel es el de la diapositiva; el resto del programa sigue la secuencia que muestra la clase). Necesita una GPU NVIDIA y el CUDA Toolkit con nvcc; no se ejecutó acá. El valor del comentario sale de A[529] + B[529] = 529 + 1058."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Modelo de juguete que corre: grilla, bloques, guarda y los cuatro kernels de la tarea",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\ndef lanzar(kernel, num_bloques, hilos_por_bloque, *args):\n    \"\"\"Imita kernel<<<num_bloques, hilos_por_bloque>>>(args): un 'hilo' por llamada.\"\"\"\n    assert hilos_por_bloque <= 1024, \"un bloque admite como mucho 1024 hilos\"\n    for blockIdx in range(num_bloques):          # en la GPU, en paralelo\n        for threadIdx in range(hilos_por_bloque):  # en la GPU, en paralelo\n            kernel(blockIdx, threadIdx, hilos_por_bloque, *args)\n\nocupados = []\ndef vec_add(blockIdx, threadIdx, blockDim, A, B, C, n):\n    i = blockDim * blockIdx + threadIdx            # índice global del hilo\n    if i < n:                                      # guarda: sobran hilos en el último bloque\n        C[i] = A[i] + B[i]\n        ocupados.append(i)\n\nn, hpb = 1000, 256\nnum_bloques = (n + hpb - 1) // hpb                 # división entera redondeando hacia arriba\nA = np.arange(n, dtype=np.float32); B = 2 * A; C = np.zeros(n, dtype=np.float32)\nlanzar(vec_add, num_bloques, hpb, A, B, C, n)\nprint(\"bloques:\", num_bloques, \"| hilos lanzados:\", num_bloques * hpb,\n      \"| hilos que trabajan:\", len(ocupados), \"| ociosos:\", num_bloques * hpb - len(ocupados))\nprint(\"warps de 32 hilos:\", num_bloques * hpb // 32, \"| C correcto:\", np.allclose(C, 3 * A))\nprint(\"hilo (bloque 2, hilo 17) escribe C[\", 256 * 2 + 17, \"] =\", C[529])\n\n# Las cuatro operaciones de la tarea 1, un hilo por elemento de salida\ndef map_k(b, t, bd, x, out, n):\n    i = b * bd + t\n    if i < n: out[i] = max(x[i], 0.0)              # map: ReLU elemento a elemento\n\ndef zip_k(b, t, bd, x, y, out, n):\n    i = b * bd + t\n    if i < n: out[i] = x[i] * y[i]                 # zip: combina dos tensores\n\ndef reduce_k(b, t, bd, M, out, filas, cols):\n    i = b * bd + t                                 # un hilo por fila de salida\n    if i < filas:\n        acc = 0.0\n        for j in range(cols): acc += M[i, j]\n        out[i] = acc\n\ndef matmul_k(b, t, bd, X, W, out, m, k, p):\n    idx = b * bd + t                               # un hilo por celda de out\n    if idx < m * p:\n        r, c = divmod(idx, p)\n        acc = 0.0\n        for j in range(k): acc += X[r, j] * W[j, c]\n        out[r, c] = acc\n\nx = np.array([-1.5, 0.0, 2.0, -0.5, 3.0], dtype=np.float32)\ny = np.array([2.0, 5.0, 0.5, 4.0, 1.0], dtype=np.float32)\nr1 = np.zeros(5, np.float32); lanzar(map_k, 1, 32, x, r1, 5)\nr2 = np.zeros(5, np.float32); lanzar(zip_k, 1, 32, x, y, r2, 5)\nM = np.arange(6, dtype=np.float32).reshape(2, 3)\nr3 = np.zeros(2, np.float32); lanzar(reduce_k, 1, 32, M, r3, 2, 3)\nX = np.array([[1, 2], [3, 4]], np.float32); W = np.array([[5, 6], [7, 8]], np.float32)\nr4 = np.zeros((2, 2), np.float32); lanzar(matmul_k, 1, 32, X, W, r4, 2, 2, 2)\nprint(\"map ReLU:\", r1.tolist())\nprint(\"zip x*y:\", r2.tolist())\nprint(\"reduce suma por fila:\", r3.tolist())\nprint(\"matmul:\", r4.tolist(), \"| igual a numpy:\", np.array_equal(r4, X @ W))\n",
+      "salida": "bloques: 4 | hilos lanzados: 1024 | hilos que trabajan: 1000 | ociosos: 24\nwarps de 32 hilos: 32 | C correcto: True\nhilo (bloque 2, hilo 17) escribe C[ 529 ] = 1587.0\nmap ReLU: [0.0, 0.0, 2.0, 0.0, 3.0]\nzip x*y: [-3.0, 0.0, 1.0, -2.0, 3.0]\nreduce suma por fila: [3.0, 12.0]\nmatmul: [[19.0, 22.0], [43.0, 50.0]] | igual a numpy: True",
+      "pie": "Solo NumPy. Los dos for anidados recorren en serie lo que la GPU hace en paralelo; sirve para entender la indexación y probar la lógica de cada kernel antes de escribirlo en CUDA, no para medir velocidad."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: índices, warps y cuánto cuesta mover los datos",
+      "md": "Primero verificamos la salida del juguete. Después hacemos la cuenta que justifica el tema central del curso: para una suma de vectores grande, el tiempo se va en mover datos, no en sumar. Tiempo de transferencia = bytes / ancho de banda; tiempo de cálculo = operaciones / FLOPS.",
+      "pasos": [
+        "n = 1000 elementos, 256 hilos por bloque. Bloques = (1000 + 255) / 256 = 1255 / 256 = 4 en división entera.",
+        "Hilos lanzados: 4 × 256 = 1024. Trabajan 1000, quedan 24 ociosos en el último bloque: por eso la guarda if (i < n).",
+        "Warps: cada bloque de 256 hilos son 256 / 32 = 8 warps; 4 bloques dan 32 warps.",
+        "El hilo 17 del bloque 2 calcula i = 256 × 2 + 17 = 529, y escribe C[529] = 529 + 2 × 529 = 1587. Coincide con el juguete.",
+        "Ahora un caso grande: n = 100 millones de float32 (4 bytes). Cada vector pesa 400 MB; con A, B y C se mueven 1,2 GB.",
+        "Por PCIe Gen4 (32 GB/s): 1,2 / 32 = 0,0375 s = 37,5 ms entre ida de A y B y vuelta de C.",
+        "Dentro de la GPU (768 GB/s): leer A y B y escribir C lleva 1,2 / 768 = 1,56 ms.",
+        "El cálculo: 100 millones de sumas a 38,7 TFLOPS son 10^8 / 3,87 × 10^13 ≈ 2,6 microsegundos.",
+        "Conclusión: la cuenta es unas 600 veces más rápida que leer la memoria de la GPU y unas 14.000 veces más rápida que el viaje por PCIe. Regla práctica: dejá los datos en la GPU y encadená operaciones ahí."
+      ]
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Suma de 100 millones de elementos: dónde se va el tiempo",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "Copiar por PCIe Gen4 (ida y vuelta)",
+            "Leer y escribir memoria de la GPU",
+            "Sumar (cómputo pico A6000)"
+          ],
+          "datasets": [
+            {
+              "label": "Milisegundos (escala logarítmica)",
+              "data": [
+                37.5,
+                1.5625,
+                0.0026
+              ]
+            }
+          ]
+        },
+        "options": {
+          "indexAxis": "y",
+          "scales": {
+            "x": {
+              "type": "logarithmic",
+              "title": {
+                "display": true,
+                "text": "ms"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Valores calculados en el ejemplo resuelto con los anchos de banda (32 GB/s y 768 GB/s) y el pico de cómputo (38,7 TFLOPS) que da la clase. Son cotas ideales: en una GPU real hay latencias de lanzamiento y nunca se llega al pico."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "La Tarea 1: CUDA Programming",
+      "md": "La tarea de la semana te hace escribir en CUDA los operadores que vimos y conectarlos a **MiniTorch**, una versión didáctica de una biblioteca de tensores que vas a ir completando durante el cuatrimestre. Los kernels van en `src/combine.cu` y la integración con Python en `minitorch/cuda_kernel_ops.py`. Son cinco problemas que suman 100 puntos:\n\n1. **Map (15 puntos)**: `mapKernel`, una función aplicada a cada elemento. Cada hilo calcula un elemento de salida.\n2. **Zip (25)**: `zipKernel` combina dos tensores elemento a elemento, y `CudaKernelOps.zip` lo expone en Python.\n3. **Reduce (25)**: `reduceKernel`. La versión básica asigna un elemento de salida por bloque; la optimizada, opcional, usa **memoria compartida** y una reducción en árbol, con las funciones auxiliares `to_index` e `index_to_position`. Después, `CudaKernelOps.reduce(fn, reduce_value=0.0)`.\n4. **Multiplicación de matrices (30)**: `MatrixMultiplyKernel`, primero un hilo por celda de salida; la versión en mosaicos con memoria compartida es opcional. Después, `CudaKernelOps.matrix_multiply(a, b)`.\n5. **Integración (5)**: la batería completa de tests de CUDA, más exigente que las anteriores.\n\nLa corrección es automática con casos de prueba privados, así que pasar los tests públicos no garantiza la nota. Se entrega todo el directorio `llmsys_hw1` comprimido en Canvas.\n\n**Por qué la reducción es la difícil.** En map y zip cada hilo es independiente. En una suma, todos los valores terminan en uno solo: si todos los hilos escriben en el mismo lugar, se pisan. La idea de la reducción en árbol es que, en cada paso, la mitad de los hilos suma su valor con el de un compañero en memoria compartida, y la cantidad de valores se divide por dos: 256, 128, 64... hasta 1, en $\\log_2 256 = 8$ pasos en lugar de 255 sumas en serie."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Compilar y probar la tarea en PSC",
+      "lenguaje": "bash",
+      "codigo": "# Tarea 1 de 11-868 (CUDA Programming): flujo de trabajo según la consigna.\n# En PSC: pedí un nodo de cómputo con GPU y cargá el módulo de CUDA.\nmodule load cuda/12.4.0\n\n# Entorno con Python 3.12 creado con uv (cloná antes el repositorio llmsys_hw1 que enlaza la consigna)\ncd llmsys_hw1\nuv venv --python 3.12 && source .venv/bin/activate\n# instalá los requisitos que indica la consigna y después el paquete en modo editable\nuv pip install -Ue .\nmkdir -p minitorch/cuda_kernels\n\n# Recompilar después de CADA cambio en src/combine.cu\nnvcc -o minitorch/cuda_kernels/combine.so --shared src/combine.cu -Xcompiler -fPIC\n\n# Tests por problema y, al final, la batería completa\npython -m pytest -l -v -k \"cuda_one_args\"    # problema 1: map\npython -m pytest -l -v -k \"cuda_two_args\"    # problema 2: zip\npython -m pytest -l -v -k \"cuda_reduce\"      # problema 3: reduce\npython -m pytest -l -v -k \"cuda_matmul\"      # problema 4: multiplicación de matrices\npython -m pytest -l -v -k \"cuda\"             # problema 5: integración",
+      "pie": "Comandos de la consigna de la Tarea 1 (nvcc y pytest copiados de la página oficial). Necesita una GPU NVIDIA con CUDA 12.4 y el repositorio de la tarea; no se ejecutó acá."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes, límites y un caso real",
+      "md": "**Errores que vas a cometer (todos los cometimos):**\n\n- **Olvidar la guarda `if (i < n)`.** Los hilos sobrantes del último bloque escriben fuera del arreglo. A veces no falla y corrompe datos en silencio.\n- **Calcular mal la cantidad de bloques.** `n / 256` en entero redondea para abajo y deja sin procesar el final. Usá `(n + 255) / 256`.\n- **Pedir más de 1024 hilos por bloque.** El lanzamiento falla.\n- **Leer el resultado sin copiarlo de vuelta** o antes de que el kernel termine. Los lanzamientos son asíncronos respecto del host.\n- **Copiar por PCIe en cada operación.** Como mostró la cuenta, el viaje cuesta mucho más que el cálculo.\n- **Olvidar recompilar** `combine.cu` después de cada cambio: Python sigue cargando la biblioteca vieja.\n\n**Límites del curso que conviene planificar.** El cómputo en PSC es gratuito pero sin garantía de disponibilidad: la espera típica supera las 24 horas, y la página de logística aclara que no se dan prórrogas por la cola salvo que PSC esté caído más de 24 horas. Además se esperan cortes en noviembre y diciembre. Con 30 % menos por día de atraso, una tarea entregada dos días tarde arranca con 40 % de la nota. La estrategia sana: probar la lógica en CPU (como en el juguete), y usar la GPU para verificar y medir.\n\n**Caso real: LightSeq.** El docente del curso, Lei Li, presenta entre sus trabajos **LightSeq**, una biblioteca para acelerar Transformers, y sistemas en producción como VolcTrans (traducción automática) que, según la diapositiva, sirven a más de mil millones de usuarios. El práctico de la semana 5 del curso usa una demo de LightSeq. Es el mismo camino que arranca esta semana: escribir kernels propios para las operaciones de un Transformer en lugar de depender solo de las genéricas de un framework."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: ReLU y suma por filas, primero en Python y después en CUDA",
+      "md": "Vas a escribir dos kernels de la red de clasificación de reseñas: la activación ReLU (un map) y la suma por filas que usa el promedio de embeddings (un reduce), y vas a verificar la indexación antes de tocar una GPU.",
+      "pasos": [
+        "Copiá el juguete de la lección y escribí `relu_k(b, t, bd, x, out, n)` y `suma_filas_k(b, t, bd, M, out, filas, cols)` con un hilo por elemento de salida.",
+        "Probalos con un vector de 1.000 números al azar (`np.random.default_rng(0).normal(size=1000)`) y 256 hilos por bloque, y con una matriz de 5 × 300. Compará con `np.maximum(x, 0)` y `M.sum(axis=1)`.",
+        "Calculá a mano cuántos bloques, warps e hilos ociosos tiene cada lanzamiento.",
+        "Pasá los dos kernels a CUDA C++ con `__global__`, la guarda y el índice global. Para la suma por filas, un hilo por fila recorre las columnas.",
+        "Si tenés GPU (PSC o Colab), compilá con `nvcc`, corré y compará contra NumPy con una tolerancia de 1e-5.",
+        "Extra: escribí la versión de suma con memoria compartida y reducción en árbol para una sola fila de 256 valores."
+      ],
+      "listo": "Está bien si: los dos kernels del juguete dan lo mismo que NumPy (np.allclose devuelve True); tus cuentas dicen 4 bloques, 32 warps y 24 hilos ociosos para el vector, y 1 bloque de 256 hilos con 251 ociosos para las 5 filas; el código CUDA tiene la guarda en ambos kernels; y, si lo corriste en GPU, la diferencia máxima con NumPy es menor que 1e-5.",
+      "solucion": "```python\ndef relu_k(b, t, bd, x, out, n):\n    i = b * bd + t\n    if i < n:\n        out[i] = x[i] if x[i] > 0 else 0.0\n\ndef suma_filas_k(b, t, bd, M, out, filas, cols):\n    i = b * bd + t\n    if i < filas:\n        acc = 0.0\n        for j in range(cols):\n            acc += M[i, j]\n        out[i] = acc\n```\n\nCuentas: vector de 1.000 con 256 hilos → (1000 + 255) // 256 = 4 bloques, 1.024 hilos, 32 warps, 24 ociosos. Matriz de 5 filas con un hilo por fila → 1 bloque de 256 hilos (8 warps), 5 trabajan y 251 quedan ociosos: con tan pocas filas convendría un bloque de 32 hilos (un solo warp).\n\nEn CUDA:\n\n```\n__global__ void ReluKernel(const float* x, float* out, int n) {\n    int i = blockDim.x * blockIdx.x + threadIdx.x;\n    if (i < n) out[i] = x[i] > 0.0f ? x[i] : 0.0f;\n}\n\n__global__ void SumaFilasKernel(const float* M, float* out, int filas, int cols) {\n    int i = blockDim.x * blockIdx.x + threadIdx.x;\n    if (i < filas) {\n        float acc = 0.0f;\n        for (int j = 0; j < cols; j++) acc += M[i * cols + j];   // matriz guardada por filas\n        out[i] = acc;\n    }\n}\n```\n\nFijate que en la GPU la matriz es un arreglo plano: la celda (i, j) está en la posición `i * cols + j`."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Un LLM es una máquina de calcular $P(\\text{próximo token} \\mid \\text{lo anterior})$, entrenada con entropía cruzada y medida con perplejidad. Lo que lo vuelve un problema de **sistemas** es la escala: $6N$ operaciones por token, cientos de GB de pesos y datos que tienen que moverse entre memorias. En la GPU, ese trabajo se escribe como **kernels**: un programa por hilo, miles de hilos organizados en bloques y una grilla, cada uno con su índice y su guarda. Y la regla que vas a repetir todo el curso: **calcular es barato, mover datos es caro**."
+    }
+  ],
+  "resumen": [
+    "Un **LLM autorregresivo** estima la probabilidad del próximo token dado lo anterior; la probabilidad de una frase es el producto de esos condicionales (**regla de la cadena**).",
+    "Se entrena en tres etapas (**preentrenamiento**, **SFT** y **RL** con preferencias) minimizando la **entropía cruzada**, y se evalúa con **perplejidad** y métricas de tarea como BLEU o pass@k.",
+    "La escala vuelve todo un problema de sistemas: unas **6N operaciones por token**, cientos de GB de pesos y datos que viajan entre CPU y GPU, y entre GPU.",
+    "Las redes neuronales se reducen a **multiplicación de matrices, operaciones elemento a elemento y reducciones**, ideales para los miles de núcleos de una **GPU**.",
+    "En CUDA, un **kernel** corre en miles de **hilos** agrupados en **bloques** y una **grilla**; cada hilo calcula su índice global y usa una **guarda** para no salirse del arreglo.",
+    "Mover datos (sobre todo por PCIe) cuesta órdenes de magnitud más que calcular: conviene dejar los datos en la GPU."
+  ],
+  "glosario": [
+    {
+      "es": "Modelo de lenguaje autorregresivo",
+      "en": "Autoregressive language model",
+      "def": "Modelo que genera texto token por token, prediciendo cada uno a partir de los anteriores."
+    },
+    {
+      "es": "Perplejidad",
+      "en": "Perplexity",
+      "def": "Exponencial de la entropía cruzada media; indica entre cuántas opciones duda el modelo en cada paso."
+    },
+    {
+      "es": "Kernel",
+      "en": "CUDA kernel",
+      "def": "Función marcada con __global__ que lanza el host y ejecutan en paralelo muchos hilos de la GPU."
+    },
+    {
+      "es": "Bloque de hilos",
+      "en": "Thread block",
+      "def": "Grupo de hasta 1024 hilos que corre en un mismo SM y comparte memoria compartida."
+    },
+    {
+      "es": "Grilla",
+      "en": "Grid",
+      "def": "Conjunto de bloques con el que se ejecuta un lanzamiento de kernel."
+    },
+    {
+      "es": "Warp",
+      "en": "Warp",
+      "def": "Grupo de 32 hilos que el SM ejecuta juntos, con una instrucción común por ciclo."
+    },
+    {
+      "es": "Multiprocesador de streaming",
+      "en": "Streaming multiprocessor (SM)",
+      "def": "Unidad de cómputo de la GPU que ejecuta bloques; la A6000 tiene 84 y la H100, 132."
+    },
+    {
+      "es": "Memoria compartida",
+      "en": "Shared memory",
+      "def": "Memoria rápida del SM, declarada con __shared__, visible para todos los hilos de un bloque."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Un modelo da P(es | pittsburgh) = 1, P(una | es) = 0,5 y P(ciudad | una) = 0,8. ¿Cuánto vale P(es una ciudad | pittsburgh)?",
+      "opciones": [
+        "2,3",
+        "0,4",
+        "0,5",
+        "0,8"
+      ],
+      "correcta": 1,
+      "explicacion": "Por la **regla de la cadena** se multiplican los condicionales: 1 × 0,5 × 0,8 = 0,4."
+    },
+    {
+      "pregunta": "Tenés n = 5000 elementos y lanzás 512 hilos por bloque. ¿Cuántos bloques necesitás y cuántos hilos quedan ociosos?",
+      "opciones": [
+        "9 bloques, 0 ociosos",
+        "10 bloques, 120 ociosos",
+        "10 bloques, 0 ociosos",
+        "9 bloques, 392 ociosos"
+      ],
+      "correcta": 1,
+      "explicacion": "(5000 + 511) / 512 = 10 en división entera; 10 × 512 = 5120 hilos, y 5120 − 5000 = 120 no tienen elemento. La **guarda** `if (i < n)` los deja quietos."
+    },
+    {
+      "pregunta": "¿Qué combinación de calificador describe una función que llama la CPU y se ejecuta en la GPU?",
+      "opciones": [
+        "__device__",
+        "__host__",
+        "__global__",
+        "__shared__"
+      ],
+      "correcta": 2,
+      "explicacion": "`__global__` marca un **kernel**: se llama desde el host y corre en el device. `__shared__` no es un calificador de función sino de memoria."
+    },
+    {
+      "pregunta": "Para sumar dos vectores de 1,2 GB en total, ¿qué domina el tiempo si copiás todo por PCIe Gen4 en cada operación?",
+      "opciones": [
+        "Las sumas, porque son 100 millones",
+        "La copia por PCIe, decenas de milisegundos contra microsegundos de cálculo",
+        "La lectura de la memoria de la GPU",
+        "Es todo parejo"
+      ],
+      "correcta": 1,
+      "explicacion": "A 32 GB/s, 1,2 GB tardan 37,5 ms; las sumas, a 38,7 TFLOPS, unos 2,6 µs. **Mover datos** cuesta mucho más que calcular."
+    },
+    {
+      "pregunta": "¿Qué está permitido en las tareas de 11-868 según la página de logística?",
+      "opciones": [
+        "Usar un agente de IA que escriba los kernels si después los revisás",
+        "Usar un LLM para que te explique un concepto, siendo responsable de poder explicar todo lo que entregás",
+        "Entregar con atraso sin penalidad si la cola de PSC tardó más de un día",
+        "Copiar kernels de PyTorch en el proyecto final"
+      ],
+      "correcta": 1,
+      "explicacion": "Está **prohibido usar agentes de IA** para hacer las tareas; los LLM se pueden usar solo para explicaciones. La cola de PSC no da prórroga salvo caída de más de 24 horas."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "11-868 LLM Systems (otoño 2026): cronograma oficial",
+      "url": "https://llmsystem.github.io/llmsystem2026fall/docs/Syllabus"
+    },
+    {
+      "nombre": "11-868 LLM Systems: logística (evaluación, políticas y cómputo)",
+      "url": "https://llmsystem.github.io/llmsystem2026fall/docs/Logistics"
+    },
+    {
+      "nombre": "Diapositivas: Introduction to LLM (Lei Li)",
+      "url": "https://llmsystem.github.io/llmsystem2026fall/slides/llmsys-01-intro.pdf"
+    },
+    {
+      "nombre": "Diapositivas: GPU Programming Basics 1 (Lei Li)",
+      "url": "https://llmsystem.github.io/llmsystem2026fall/slides/llmsys-02-gpu-programming.pdf"
+    },
+    {
+      "nombre": "Tarea 1: CUDA Programming",
+      "url": "https://llmsystem.github.io/llmsystemhomework/assignment_1/"
+    },
+    {
+      "nombre": "Kaplan et al. (2020): Scaling Laws for Neural Language Models",
+      "url": "https://arxiv.org/abs/2001.08361"
+    },
+    {
+      "nombre": "Brown et al. (2020): Language Models are Few-Shot Learners (GPT-3)",
+      "url": "https://arxiv.org/abs/2005.14165"
+    }
+  ],
+  "verificado": "2026-12-16",
+  "videos": [
+    {
+      "titulo": "Programación en CUDA C/C++ (Básico #1) - YouTube",
+      "url": "https://www.youtube.com/watch?v=eBeBSLiWhs0",
+      "idioma": "es",
+      "tema": "Primeros pasos con CUDA C/C++",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "NVIDIA CUDA Tutorial 4: Threads, Thread Blocks and Grids - YouTube",
+      "url": "https://www.youtube.com/watch?v=kzXjRFL-gjo",
+      "idioma": "en",
+      "tema": "Hilos, bloques y grillas",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "CUDA Crash Course (v2): Vector Addition - YouTube",
+      "url": "https://www.youtube.com/watch?v=QVVTsLmMlwk",
+      "idioma": "en",
+      "tema": "Suma de vectores en CUDA de punta a punta",
+      "verificado": "2026-12-16"
+    }
+  ]
+}

@@ -1,0 +1,439 @@
+{
+  "id": "C-1302",
+  "titulo": "Large Language Models (2 oct)",
+  "subtitulo": "Entender qué hay dentro de un LLM moderno y calcular cuánto cuesta cada token: expertos, caché KV, posiciones rotadas y estrategias de muestreo",
+  "modulo": "Stanford University · CME 295: Transformers & Large Language Models · Módulo 2",
+  "programa": "stanford-cme295",
+  "minutos": 40,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Distinguir las familias de Transformer (solo codificador, solo decodificador y codificador-decodificador) y explicar por qué los LLM son decodificadores",
+    "Describir la arquitectura de un LLM moderno, con Pre-Norm y RMSNorm, y ubicar dónde están sus parámetros",
+    "Explicar cómo funciona una mezcla de expertos con router top-k, el colapso de enrutamiento y la pérdida de balanceo",
+    "Calcular la caché KV con MHA, MQA y GQA y estimar cuántas conversaciones entran en una GPU",
+    "Explicar por qué RoPE hace que el puntaje de atención dependa solo de la distancia relativa",
+    "Elegir y combinar decodificación voraz, búsqueda en haz, temperatura, top-k y top-p según la tarea"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla la **clase 2 de CME 295: Transformers & Large Language Models** (Stanford University), dictada el 2 de octubre de 2026 con el título *Lecture 2: Large Language Models*. La clase 1 armó el Transformer original; esta muestra qué le cambiaron para llegar a los modelos de lenguaje grandes de hoy y cómo se elige cada palabra que generan.\n\nLos temas oficiales de la clase, en orden:\n\n1. Familias de modelos\n2. Definición y arquitectura de un LLM\n3. MoE\n4. MHA, MQA y GQA\n5. Embeddings posicionales (RoPE)\n6. Largo de contexto\n7. Temperatura y estrategias de muestreo\n\nEn el syllabus están en inglés: *Transformer model families; LLM definition and architecture; Mixture of experts; MHA, MQA, GQA; Position embeddings (RoPE and variants); Context length, temperature; Sampling strategies*. Las diapositivas de la clase suman además leyes de escala, normalización y un cierre sobre *prompting* (aprendizaje en contexto, cadena de pensamiento, autoconsistencia); lo usamos donde ayuda a entender un tema oficial.\n\nVamos de lo intuitivo a lo formal: familias, arquitectura, las tres mejoras que más pesan en costo (MoE, GQA y RoPE) y, al final, cuánto texto entra y cómo se elige el próximo token. El código que corre usa solo NumPy y la biblioteca estándar."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Familias de modelos",
+      "md": "En la clase 1 el Transformer tenía dos mitades: un **codificador**, que lee toda la entrada y produce un vector con significado para cada token, y un **decodificador**, que genera la salida de a un token. La clase 2 arranca preguntando qué pasa si te quedás con una sola mitad. Salen tres familias.\n\n**Solo codificador (BERT, Devlin y otros, 2018).** Cada token mira a todos los demás, a izquierda y derecha: atención **bidireccional**. Como ve todo, no puede entrenarse prediciendo la próxima palabra (sería trampa). BERT usa dos tareas. La primera es el **modelo de lenguaje enmascarado**: tapa palabras y las adivina. En la diapositiva, la entrada es \"A [MASK] teddy bear is [MASK]\" y el modelo tiene que recuperar *cute* y *reading*. La segunda es **predecir la oración siguiente**: dados dos fragmentos separados por [SEP], decidir si uno sigue al otro. El vector del token especial [CLS] resume la secuencia y sirve para clasificar. Ventaja: rinde muy bien con pocos datos de ajuste. Desventaja: siempre hay que ajustarlo para cada tarea y no sirve para generar texto.\n\n**Solo decodificador (GPT, Radford y otros, 2018).** Cada token mira solo hacia atrás: atención **causal**, con la máscara triangular de la clase 1. Se entrena con la tarea más simple que existe, predecir el próximo token, y genera de forma **autorregresiva**: agrega el token elegido a la entrada y vuelve a predecir. Desde \"[BOS] A teddy bear is\" predice \"cute\", y así sigue.\n\n**Codificador-decodificador (el Transformer original, T5).** Atención bidireccional sobre la entrada y causal sobre la salida, conectadas por la atención codificador-decodificador. Es natural para traducir o resumir, donde hay un texto de entrada y otro de salida bien separados.\n\n¿Por qué ganó el decodificador? Tres razones prácticas. Una sola tarea de entrenamiento sirve para cualquier texto, sin etiquetar nada. Cualquier problema se puede escribir como \"continuá este texto\", así que el mismo modelo traduce, resume y programa. Y una sola pila de capas es más simple de escalar. Por eso la clase define un LLM como un **Transformer solo decodificador** y nombra como ejemplos a las series GPT, Gemma, DeepSeek, Qwen, GLM y Kimi.\n\n**Leyes de escala.** La clase también repasa por qué \"grande\" importa. Kaplan y otros (2020) mostraron que la pérdida baja de forma predecible al crecer el modelo, los datos y el cálculo, y que los modelos grandes aprenden más por cada token. Hoffmann y otros (2022), con el modelo Chinchilla, buscaron el reparto **óptimo en cálculo** entre tamaño y datos; la diapositiva lo resume con un \"x 20\": unos 20 tokens de entrenamiento por parámetro. Cuenta rápida: un modelo de 7.000 millones de parámetros pediría unos 140.000 millones de tokens para ese óptimo. En la práctica los modelos actuales se entrenan con muchos más tokens (billones), porque un modelo chico y muy entrenado es más barato de usar después."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Las tres familias de Transformer",
+      "columnas": [
+        "Familia",
+        "Atención",
+        "Cómo se entrena",
+        "Para qué sirve",
+        "Ejemplos"
+      ],
+      "filas": [
+        [
+          "Solo codificador",
+          "Bidireccional: cada token ve todo",
+          "Palabras enmascaradas y oración siguiente",
+          "Clasificar, extraer, buscar por similitud; necesita ajuste por tarea",
+          "BERT"
+        ],
+        [
+          "Solo decodificador",
+          "Causal: cada token ve solo lo anterior",
+          "Predecir el próximo token",
+          "Generar texto, conversar, programar; es la forma de los LLM",
+          "GPT, Gemma, DeepSeek, Qwen, GLM, Kimi"
+        ],
+        [
+          "Codificador-decodificador",
+          "Bidireccional en la entrada, causal en la salida",
+          "Secuencia a secuencia",
+          "Traducir y resumir con entrada y salida separadas",
+          "Transformer original, T5"
+        ]
+      ],
+      "pie": "Familias, tareas y ejemplos según las diapositivas de la clase 2 de CME 295."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Definición y arquitectura de un LLM",
+      "md": "La clase da una definición corta: un **LLM** (*large language model*) es un Transformer solo decodificador con **miles de millones de parámetros**, entrenado con **cientos de miles de millones de tokens o más**, en **muchas GPU**. Por dentro, la receta es la de la clase 1 con varios cambios que se volvieron estándar.\n\n**El recorrido de un token.** (1) El tokenizador convierte el texto en ids. (2) Una tabla de **embeddings** convierte cada id en un vector de dimensión $d$ (por ejemplo 4.096). (3) Ese vector pasa por $N$ **bloques** iguales. Cada bloque tiene una subcapa de **autoatención causal** y una **red feed-forward** (FFN), cada una envuelta en una conexión residual. (4) Al final, una proyección lineal lleva el vector al tamaño del vocabulario $V$; esos números son los **logits**, y un softmax los convierte en la probabilidad de cada token posible. Ese último paso es el que vas a controlar con la temperatura al final de la lección.\n\n**Normalización.** El Transformer original normalizaba *después* de sumar el residual (**Post-Norm**). Xiong y otros (2020) mostraron que normalizar *antes* de cada subcapa (**Pre-Norm**) entrena de forma más estable en modelos profundos, porque el camino residual queda limpio de punta a punta. Además, LayerNorm (resta la media y divide por el desvío) se reemplazó casi siempre por **RMSNorm** (Zhang y otros, 2019), que solo divide por la raíz de la media de los cuadrados: $\\text{RMSNorm}(x) = x / \\sqrt{\\tfrac{1}{d}\\sum_j x_j^2 + \\epsilon} \\cdot g$. Es más barata y rinde igual. La clase lo resume como la evolución de \"Post-Norm + LayerNorm\" a \"Pre-Norm + RMSNorm\".\n\n**¿Dónde están los parámetros?** En cada bloque, la atención tiene cuatro matrices de $d \\times d$ (consultas, claves, valores y salida): $4d^2$. La FFN moderna con compuerta tiene tres matrices de $d \\times d_{ff}$. Con $d = 4.096$ y $d_{ff} = 11.008$, la atención suma unos 67 millones de parámetros por capa y la FFN unos 135 millones: **la FFN pesa el doble que la atención**. Este dato explica el tema siguiente: si querés un modelo más grande sin que cada token cueste más, lo lógico es tocar la FFN."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Un bloque de LLM moderno: Pre-Norm, GQA con RoPE y FFN de expertos",
+      "mermaid": "flowchart TB\n  X[\"Vector del token (dimensión d)\"] --> N1[\"RMSNorm\"]\n  N1 --> A[\"Autoatención causal con GQA\"]\n  R[\"RoPE: rota consultas y claves según la posición\"] --> A\n  A --> S1[\"Suma residual\"]\n  X --> S1\n  S1 --> N2[\"RMSNorm\"]\n  N2 --> RT{\"Router: ¿qué expertos usa este token?\"}\n  RT -- \"top-k elegidos\" --> E1[\"Experto 1 (FFN)\"]\n  RT -- \"top-k elegidos\" --> E2[\"Experto 2 (FFN)\"]\n  RT -- \"no elegidos\" --> E3[\"Resto de expertos: no se calculan\"]\n  C[\"Experto compartido: siempre activo\"] --> M[\"Promedio ponderado de salidas\"]\n  N2 --> C\n  E1 --> M\n  E2 --> M\n  M --> S2[\"Suma residual\"]\n  S1 --> S2\n  S2 --> Y[\"Al bloque siguiente; al final, logits y softmax\"]",
+      "pie": "Combinación de las piezas que la clase presenta como estándar actual (Pre-Norm, RMSNorm, RoPE, GQA, expertos ruteados y compartidos). No es el diagrama de un modelo en particular: cada familia elige qué piezas usa."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: parámetros y caché KV de un decodificador",
+      "lenguaje": "python",
+      "codigo": "# Cuántos parámetros y cuánta caché KV tiene un decodificador (configuración ilustrativa)\nL, d, h, dh, V, dff = 32, 4096, 32, 128, 32000, 11008   # capas, d_model, cabezas, dim por cabeza, vocabulario, FFN\n\ndef params_capa(kv_heads):\n    q = d * h * dh                 # proyección de consultas\n    kv = 2 * d * kv_heads * dh     # claves y valores\n    o = h * dh * d                 # proyección de salida\n    ffn = 3 * d * dff              # FFN con compuerta (tres matrices)\n    return q + kv + o + ffn\n\ndef kv_por_token(kv_heads, bytes_=2):\n    return 2 * L * kv_heads * dh * bytes_   # K y V, en cada capa, fp16 = 2 bytes\n\nfor nombre, kv in [(\"MHA\", 32), (\"GQA (8 grupos)\", 8), (\"MQA\", 1)]:\n    total = L * params_capa(kv) + 2 * V * d\n    kb = kv_por_token(kv) / 1024\n    gib_8k = kv_por_token(kv) * 8192 / 1024**3\n    print(f\"{nombre:15s} parámetros={total/1e9:5.2f} mil millones  caché KV={kb:6.0f} KiB/token  8.192 tokens={gib_8k:5.3f} GiB\")",
+      "salida": "MHA             parámetros= 6.74 mil millones  caché KV=   512 KiB/token  8.192 tokens=4.000 GiB\nGQA (8 grupos)  parámetros= 5.93 mil millones  caché KV=   128 KiB/token  8.192 tokens=1.000 GiB\nMQA             parámetros= 5.70 mil millones  caché KV=    16 KiB/token  8.192 tokens=0.125 GiB",
+      "pie": "Solo biblioteca estándar. La configuración (32 capas, d = 4.096, 32 cabezas de 128, FFN con compuerta de 11.008, vocabulario de 32.000) es ilustrativa, del tamaño de un modelo de unos 7.000 millones de parámetros. Las filas GQA y MQA cambian solo la cantidad de cabezas de claves y valores; lo explicamos en el tema 4."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "MoE: mezcla de expertos",
+      "md": "**La intuición.** En un modelo denso, cada token pasa por *todos* los pesos de cada capa. Pero no todos los pesos sirven para todo: lo que ayuda a escribir Python no es lo mismo que lo que ayuda a conjugar verbos en francés. La idea de la **mezcla de expertos** (*mixture of experts*, MoE) es tener muchos bloques de pesos y usar solo unos pocos por token. Ganás capacidad total sin pagar el cálculo completo en cada paso.\n\n**MoE densa y dispersa.** En la versión **densa**, un **router** (una capa lineal seguida de softmax) da un peso a cada experto, por ejemplo 0,1; 0,8 y 0,05, y la salida es el promedio ponderado de *todos*. No ahorra nada de cálculo. En la versión **dispersa** (Shazeer y otros, 2017) te quedás con los **top-k** expertos de mayor peso, renormalizás sus pesos y calculás solo esos. Formalmente, si $p = \\text{softmax}(x W_r)$ y $T$ es el conjunto de los $k$ mayores,\n\n$$y = \\sum_{i \\in T} \\frac{p_i}{\\sum_{j \\in T} p_j} \\, E_i(x).$$\n\n**MoE dentro del Transformer.** Switch Transformers (Fedus y otros, 2021) reemplazó la FFN de cada bloque por un conjunto de expertos y ruteó **por token**: en la misma oración, \"def\" puede ir a un experto y \"Buenos\" a otro.\n\n**El problema del colapso de enrutamiento.** Al principio del entrenamiento, el router elige un poco mejor a algún experto por azar. Ese experto recibe más tokens, aprende más, se vuelve mejor y el router lo elige todavía más. Termina con un experto saturado y otros que no aprenden nada. Es el **colapso de enrutamiento** (*routing collapse*). La solución de la clase es una **pérdida auxiliar** que se suma a la pérdida principal. Con $N$ expertos, $f_i$ la fracción de tokens que fueron al experto $i$ y $P_i$ la probabilidad media que el router le dio a $i$:\n\n$$\\mathcal{L}_{\\text{aux}} = \\alpha \\, N \\sum_{i=1}^{N} f_i \\, P_i.$$\n\nSi el reparto es perfecto, $f_i = P_i = 1/N$ y la suma da $N \\cdot N \\cdot 1/N^2 = 1$; cualquier desbalance la sube. Minimizarla empuja al router a repartir.\n\n**Tendencias recientes.** Dos ideas de DeepSeekMoE (Dai y otros, 2024) se generalizaron. Los **expertos compartidos** están siempre activos y aprenden lo común (gramática, formato), así los ruteados no repiten ese saber. Los **expertos de grano fino** parten cada experto en varios más chicos y activan más por token: con 256 expertos y 8 activos hay muchísimas más combinaciones posibles que con 8 y 2. La tabla de abajo copia la que muestra la clase para modelos de 2026.\n\n**El costo que no se ve.** MoE ahorra **cálculo** por token, no **memoria**: todos los expertos tienen que estar cargados en las GPU aunque se use una fracción. Además, repartir tokens entre GPU que guardan expertos distintos agrega comunicación. Por eso MoE brilla en servicios grandes con muchos pedidos en paralelo y conviene menos para correr un modelo en tu notebook."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: router top-2 y pérdida de balanceo",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\nrng = np.random.default_rng(0)\nn_tokens, d, n_expertos, k = 8, 4, 4, 2\n\nX = rng.normal(size=(n_tokens, d))            # 8 tokens de dimensión 4\nW_router = rng.normal(size=(d, n_expertos))   # el router es una capa lineal\nexpertos = [rng.normal(size=(d, d)) for _ in range(n_expertos)]  # cada experto: una FFN mínima\n\ndef softmax(z):\n    z = z - z.max(axis=-1, keepdims=True)\n    e = np.exp(z)\n    return e / e.sum(axis=-1, keepdims=True)\n\nP = softmax(X @ W_router)                     # probabilidad de cada experto, por token\ntop = np.argsort(-P, axis=1)[:, :k]           # los k mejores expertos de cada token\nY = np.zeros_like(X)\nfor t in range(n_tokens):\n    pesos = P[t, top[t]] / P[t, top[t]].sum() # renormalizar entre los elegidos\n    for w, e in zip(pesos, top[t]):\n        Y[t] += w * (X[t] @ expertos[e])      # solo se calculan k de los 4 expertos\n    print(f\"token {t}: expertos {top[t].tolist()} pesos {np.round(pesos, 2).tolist()}\")\n\n# Pérdida auxiliar de balanceo (estilo Switch Transformer): N * sum(f_i * P_i)\nf = np.bincount(top[:, 0], minlength=n_expertos) / n_tokens   # fracción de tokens cuyo primer experto es i\nPm = P.mean(axis=0)                                          # probabilidad media que el router le da a i\nprint(\"fracción de tokens por experto:\", f.tolist())\nprint(\"probabilidad media por experto:\", np.round(Pm, 3).tolist())\nprint(\"pérdida de balanceo:\", round(float(n_expertos * np.sum(f * Pm)), 3), \"(1.0 = reparto perfecto)\")\nprint(\"cálculo usado:\", k, \"de\", n_expertos, \"expertos por token =\", k / n_expertos * 100, \"% de la FFN\")",
+      "salida": "token 0: expertos [1, 2] pesos [0.52, 0.48]\ntoken 1: expertos [2, 3] pesos [0.52, 0.48]\ntoken 2: expertos [0, 1] pesos [0.95, 0.05]\ntoken 3: expertos [0, 1] pesos [0.99, 0.01]\ntoken 4: expertos [2, 3] pesos [0.5, 0.5]\ntoken 5: expertos [3, 2] pesos [0.82, 0.18]\ntoken 6: expertos [0, 1] pesos [0.7, 0.3]\ntoken 7: expertos [0, 3] pesos [0.9, 0.1]\nfracción de tokens por experto: [0.5, 0.125, 0.25, 0.125]\nprobabilidad media por experto: [0.446, 0.114, 0.192, 0.248]\npérdida de balanceo: 1.265 (1.0 = reparto perfecto)\ncálculo usado: 2 de 4 expertos por token = 50.0 % de la FFN",
+      "pie": "Solo NumPy. Ocho tokens, cuatro expertos y top-2. La pérdida de balanceo sigue la forma de Switch Transformers sin el coeficiente alfa. Fijate que el experto 0 es primera opción de la mitad de los tokens: con 1,265 la pérdida avisa el desbalance."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Expertos en modelos reales",
+      "columnas": [
+        "Modelo",
+        "Expertos en total",
+        "Ruteados por token",
+        "Compartidos",
+        "Tamaño total"
+      ],
+      "filas": [
+        [
+          "Mixtral 8x7B (2024)",
+          "8 por capa",
+          "2",
+          "0",
+          "47.000 millones (13.000 millones activos)"
+        ],
+        [
+          "MiMo-V2.6 Pro",
+          "384",
+          "8",
+          "No figura",
+          "1,02 billones"
+        ],
+        [
+          "GLM-5",
+          "256",
+          "8",
+          "1",
+          "744.000 millones"
+        ],
+        [
+          "DeepSeek V4.1 Flash",
+          "384",
+          "6",
+          "1",
+          "552.000 millones"
+        ]
+      ],
+      "pie": "Mixtral según el resumen del paper Mixtral of Experts (arXiv 2401.04088). Las otras tres filas, tal como las muestra la diapositiva de tendencias recientes de la clase 2 de CME 295; la clase no da parámetros activos para esos modelos."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "MHA, MQA y GQA",
+      "md": "**Por qué importa: la caché KV.** Cuando un decodificador genera el token 1.000, necesita las claves $K$ y los valores $V$ de los 999 anteriores en cada capa. Recalcularlos cada vez sería carísimo, así que se guardan en memoria: la **caché KV**. Su tamaño por token es\n\n$$\\text{bytes por token} = 2 \\cdot L \\cdot h_{kv} \\cdot d_h \\cdot b,$$\n\ncon 2 por claves y valores, $L$ capas, $h_{kv}$ cabezas de claves y valores, $d_h$ la dimensión de cada cabeza y $b$ los bytes por número (2 en fp16). En generación, el cuello de botella suele ser leer esta caché de la memoria de la GPU, no multiplicar. Achicarla permite contextos más largos y más usuarios a la vez en la misma GPU.\n\n**MHA (*multi-head attention*).** Es la atención multi-cabeza de la clase 1: cada una de las $h$ cabezas tiene sus propias consultas, claves y valores. $h_{kv} = h$. Es la más expresiva y la que más caché ocupa.\n\n**MQA (*multi-query attention*, Shazeer, 2019).** Todas las cabezas de consulta comparten **una sola** cabeza de claves y valores: $h_{kv} = 1$. La caché se divide por $h$. Cada cabeza sigue haciendo preguntas distintas, pero todas las hacen sobre el mismo \"archivo\". Es muy rápida, pero puede perder calidad y entrenar de forma menos estable.\n\n**GQA (*grouped-query attention*, Ainslie y otros, 2023).** El punto medio: las $h$ cabezas de consulta se dividen en $g$ grupos y cada grupo comparte una cabeza de claves y valores: $h_{kv} = g$. Con 32 consultas y 8 grupos, cada par K/V atiende a 4 consultas y la caché se divide por 4. La clase lo resume en una línea: *compartir cabezas de claves y valores dentro de grupos de consultas*. MHA es GQA con $g = h$ y MQA es GQA con $g = 1$.\n\n**El resultado del paper de GQA.** Ainslie y otros mostraron dos cosas: que un modelo ya entrenado con MHA se puede convertir a MQA o GQA con solo un **5 % del cálculo** del preentrenamiento original (*uptraining*: promediar las cabezas K/V de cada grupo y seguir entrenando un poco), y que GQA logra **calidad cercana a MHA con velocidad cercana a MQA**. Por eso hoy es la opción por defecto en muchos modelos abiertos."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: cuánta caché KV ocupa una conversación",
+      "md": "Usamos la configuración ilustrativa del juguete: $L = 32$ capas, $h = 32$ cabezas de consulta, $d_h = 128$, números en fp16 ($b = 2$ bytes). La pregunta: cuánta memoria ocupa la caché de una conversación de 8.192 tokens con MHA, con GQA de 8 grupos y con MQA, y cuántas conversaciones así entran en 40 GiB libres de una GPU.",
+      "pasos": [
+        "MHA tiene $h_{kv} = 32$. Bytes por token: $2 \\cdot 32 \\cdot 32 \\cdot 128 \\cdot 2 = 524.288$ bytes, es decir 512 KiB por token.",
+        "Para 8.192 tokens: $524.288 \\cdot 8.192 = 4.294.967.296$ bytes, exactamente 4 GiB por conversación.",
+        "GQA con 8 grupos tiene $h_{kv} = 8$: la cuenta es 4 veces menor, 128 KiB por token y 1 GiB por conversación.",
+        "MQA tiene $h_{kv} = 1$: 32 veces menos que MHA, 16 KiB por token y 0,125 GiB (128 MiB) por conversación.",
+        "En 40 GiB libres entran $40 / 4 = 10$ conversaciones con MHA, $40 / 1 = 40$ con GQA y $40 / 0{,}125 = 320$ con MQA. Los GiB por conversación coinciden con la salida del juguete."
+      ]
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Caché KV de una conversación según el largo y el tipo de atención",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "4.096",
+            "8.192",
+            "32.768",
+            "131.072"
+          ],
+          "datasets": [
+            {
+              "label": "MHA (32 cabezas K/V)",
+              "data": [
+                2.0,
+                4.0,
+                16.0,
+                64.0
+              ]
+            },
+            {
+              "label": "GQA (8 cabezas K/V)",
+              "data": [
+                0.5,
+                1.0,
+                4.0,
+                16.0
+              ]
+            },
+            {
+              "label": "MQA (1 cabeza K/V)",
+              "data": [
+                0.0625,
+                0.125,
+                0.5,
+                2.0
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Tokens en el contexto"
+              }
+            },
+            "y": {
+              "type": "logarithmic",
+              "title": {
+                "display": true,
+                "text": "GiB de caché KV (escala logarítmica)"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Valores calculados con la fórmula 2 · L · h_kv · d_h · 2 bytes, para la configuración ilustrativa de la lección (32 capas, cabezas de 128, fp16). No son mediciones de un modelo concreto."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Embeddings posicionales (RoPE)",
+      "md": "**El problema.** La atención compara tokens con productos punto y no sabe en qué orden están: \"el perro mordió al hombre\" y \"el hombre mordió al perro\" tendrían los mismos puntajes. Hay que meter la posición. La clase recorre las opciones en orden histórico.\n\n**Posiciones absolutas aprendidas.** Una tabla con un vector por posición (0, 1, 2...) que se suma al embedding. Funciona, pero solo para las posiciones vistas en entrenamiento: si entrenaste con 2.048, la posición 3.000 no tiene vector, y alargar el contexto exige reentrenar.\n\n**Posiciones sinusoidales.** Las del Transformer original: senos y cosenos de distintas frecuencias. La clase usa la imagen de un **reloj**: la aguja de los segundos gira rápido, la de los minutos lento, la de las horas más lento; mirando las tres sabés la hora exacta. Cada par de dimensiones es una aguja. Ventajas: no se aprende, se extiende a cualquier largo y posiciones cercanas tienen vectores parecidos.\n\n**Posiciones relativas.** Lo que suele importar no es \"estoy en la posición 47\" sino \"esa palabra está 3 lugares atrás\". T5 suma a cada puntaje de atención un **sesgo aprendido** que depende de la distancia, uno por cabeza. **ALiBi** (Press y otros, 2021) usa un sesgo fijo y lineal: resta al puntaje un valor proporcional a la distancia, con una pendiente distinta por cabeza. Así, los tokens lejanos pesan menos sin aprender nada.\n\n**RoPE (Su y otros, 2021).** Es la opción por defecto hoy. En lugar de sumar algo, **rota** las consultas y las claves. Para un vector de dos dimensiones en la posición $m$, se aplica la matriz de rotación\n\n$$R(m\\theta) = \\begin{pmatrix} \\cos m\\theta & -\\sin m\\theta \\\\ \\sin m\\theta & \\cos m\\theta \\end{pmatrix}.$$\n\nEn dimensión $d$, el vector se parte en $d/2$ pares y cada par $i$ se rota con su propia frecuencia: $\\theta_i = 10000^{-2(i-1)/d}$, para $i = 1, \\dots, d/2$, como define el paper de RoFormer. Los primeros pares giran rápido (agujas de segundos) y los últimos casi nada (agujas de horas).\n\n**Por qué funciona.** Rotar $q$ un ángulo $m\\theta$ y $k$ un ángulo $n\\theta$ y después hacer el producto punto da lo mismo que rotar solo por la diferencia: $(R(m\\theta)q)^\\top (R(n\\theta)k) = q^\\top R((n-m)\\theta)\\, k$. El puntaje depende **solo de la distancia relativa** $n - m$, aunque cada vector se codificó con su posición absoluta. El juguete de abajo lo comprueba: el mismo par de vectores separado por 3 lugares da el mismo puntaje en las posiciones 0, 10 o 500. Las otras dos ventajas que marca la clase: la rotación no cambia la norma (no deforma el contenido) y el puntaje tiene un **decaimiento de largo plazo**: en promedio, tokens más lejanos se atienden menos.\n\n**Variantes.** Como RoPE depende de frecuencias, se puede estirar a contextos más largos que los de entrenamiento cambiando cómo se reparten esos ángulos; la clase 3 usa YaRN (Peng y otros, 2023) para eso."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: RoPE solo ve la distancia",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\ndef rope(x, m, base=10000.0):\n    \"\"\"Rota cada par de coordenadas (x[2i], x[2i+1]) un ángulo m * theta_i.\"\"\"\n    d = x.shape[-1]\n    i = np.arange(d // 2)\n    theta = base ** (-2 * i / d)          # theta_i = 10000^(-2(i-1)/d), con i desde 0\n    ang = m * theta\n    c, s = np.cos(ang), np.sin(ang)\n    x1, x2 = x[0::2], x[1::2]\n    out = np.empty_like(x)\n    out[0::2] = x1 * c - x2 * s\n    out[1::2] = x1 * s + x2 * c\n    return out\n\nrng = np.random.default_rng(1)\nq, k = rng.normal(size=8), rng.normal(size=8)\n\nprint(\"frecuencias theta_i:\", np.round(10000.0 ** (-2 * np.arange(4) / 8), 4).tolist())\nprint(\"la rotación no cambia la norma:\", round(float(np.linalg.norm(q)), 4), round(float(np.linalg.norm(rope(q, 37))), 4))\n# Mismo desplazamiento relativo (n - m = 3) en posiciones absolutas distintas\nfor m, n in [(0, 3), (10, 13), (500, 503)]:\n    print(f\"q en {m:3d}, k en {n:3d}: puntaje = {rope(q, m) @ rope(k, n):.4f}\")\nprint(f\"q en   0, k en  10: puntaje = {rope(q, 0) @ rope(k, 10):.4f}  (otra distancia, otro puntaje)\")\n\n# Decaimiento con la distancia: promedio del puntaje cuando q y k son iguales\nx = np.ones(64)\nfor dist in [0, 1, 4, 16, 64, 256]:\n    print(f\"distancia {dist:3d}: q·k rotado = {rope(x, 0) @ rope(x, dist):7.2f}\")",
+      "salida": "frecuencias theta_i: [1.0, 0.1, 0.01, 0.001]\nla rotación no cambia la norma: 2.0608 2.0608\nq en   0, k en   3: puntaje = -1.2096\nq en  10, k en  13: puntaje = -1.2096\nq en 500, k en 503: puntaje = -1.2096\nq en   0, k en  10: puntaje = -1.1258  (otra distancia, otro puntaje)\ndistancia   0: q·k rotado =   64.00\ndistancia   1: q·k rotado =   61.83\ndistancia   4: q·k rotado =   47.87\ndistancia  16: q·k rotado =   38.75\ndistancia  64: q·k rotado =   27.81\ndistancia 256: q·k rotado =   22.64",
+      "pie": "Solo NumPy. Implementa RoPE con pares de coordenadas consecutivas y base 10.000. Los tres primeros puntajes son idénticos porque la distancia es siempre 3; el decaimiento se ve con vectores iguales, que es el caso que analiza el paper."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Largo de contexto",
+      "md": "**Dos límites distintos.** La clase separa el **largo de contexto** (cuántos tokens de entrada entran) de los **tokens de salida** (cuántos puede generar en una respuesta). Con datos de las páginas de las API de OpenAI, Anthropic y Google al 29 de septiembre de 2026, los órdenes de magnitud son: contexto de alrededor de **un millón de tokens** y salida de alrededor de **cien mil**, con algún modelo acercándose al millón también en salida.\n\n**Un modelo mental para tokens.** La regla de la clase: 1 token equivale a unas 0,75 palabras en inglés y una página tiene unas 400 palabras, o sea unos 500 tokens. Entonces 10.000 tokens son un informe técnico, 100.000 un libro y 1.000.000 una enciclopedia. En español la cuenta suele dar algo más de tokens por palabra, porque los tokenizadores se entrenaron con más inglés.\n\n**Por qué no es gratis.** La autoatención compara cada token con todos los anteriores: para $n$ tokens hay del orden de $n^2$ puntajes. Pasar de 32.000 a 128.000 tokens multiplica el largo por 4 y esa parte del cálculo por 16. A eso se suma la caché KV del tema anterior, que crece en forma lineal con $n$ pero con un coeficiente grande. Dos ideas de la clase para abaratar:\n\n- **Atención dispersa.** Longformer (Beltagy y otros, 2020) combina atención **local** (cada token mira una ventana de vecinos) con unos pocos tokens **globales**, como [CLS], que ven todo.\n- **Atención de ventana deslizante** (*sliding window attention*), usada en Mistral 7B: cada capa mira solo los últimos $w$ tokens, pero como las capas se apilan, la información viaja más lejos de una capa a otra, igual que el campo receptivo de una red convolucional en visión. Muchos modelos intercalan capas locales y globales.\n\n**Más contexto no siempre es mejor.** La clase lo advierte con dos ideas. La primera es la **degradación del contexto** (*context rot*, Hong y otros, 2025): el rendimiento baja a medida que el contexto se llena, aunque esté por debajo del máximo. La segunda son las pruebas de **aguja en un pajar** (*needle in a haystack*): esconder un dato en un texto larguísimo y preguntar por él. Pasar esa prueba muestra que el modelo puede *encontrar* un dato, no que pueda *razonar* con todo lo que leyó.\n\n**Contexto y prompting.** El cierre de la clase muestra para qué se usa ese espacio: ejemplos en el prompt (**aprendizaje en contexto**, Brown y otros, 2020), razonamiento paso a paso (**cadena de pensamiento**, Wei y otros, 2022) y varias respuestas muestreadas con votación (**autoconsistencia**, Wang y otros, 2022). Las tres mejoran resultados y las tres cuestan más tokens, más plata y más espera."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Temperatura y estrategias de muestreo",
+      "md": "Al final de cada paso, el modelo entrega una distribución de probabilidad sobre todo el vocabulario. Cómo elegís el próximo token a partir de ahí se llama **estrategia de decodificación**, y cambia muchísimo el resultado con el mismo modelo.\n\n**Voraz (*greedy*).** Elegís siempre el token más probable. Es determinista y rápido, pero un óptimo local no es un óptimo global: la mejor palabra ahora puede llevarte a una frase peor. En el juguete, el voraz elige \"A\" (0,6) y termina en \"Ax\" con probabilidad 0,30, mientras que \"Bx\" tenía 0,36.\n\n**Búsqueda en haz (*beam search*).** Mantenés los $k$ caminos más probables en cada paso y al final te quedás con el mejor. Encuentra \"Bx\". Problemas que marca la clase: más cálculo (multiplica por $k$) y sigue sin creatividad; en texto abierto tiende a frases repetitivas. Se usa más en traducción.\n\n**Muestreo.** Para un chat no querés que \"¿Cómo estás?\" tenga siempre la misma respuesta: \"Bien, ¿y vos?\" y \"¡Muy bien, gracias por preguntar!\" son ambas buenas. Entonces **sorteás** el token según su probabilidad. El problema es la **cola**: miles de tokens con probabilidad mínima que, sumados, salen seguido y meten palabras absurdas. Holtzman y otros (2019) mostraron que maximizar probabilidad da texto aburrido y repetitivo, y que muestrear de toda la distribución da texto incoherente. Por eso se recorta.\n\n- **Top-k:** sorteás solo entre los $k$ tokens más probables, renormalizados.\n- **Top-p** (muestreo de núcleo, *nucleus sampling*, de Holtzman y otros): sorteás entre el **conjunto más chico** de tokens cuya probabilidad acumulada llega a $p$. Si el modelo está seguro, el conjunto es chico; si duda, se agranda. Se adapta solo, que es su ventaja sobre top-k.\n\n**Temperatura.** Antes del softmax, dividís los logits $z_i$ por $T$:\n\n$$p_i = \\frac{e^{z_i / T}}{\\sum_j e^{z_j / T}}.$$\n\nCon $T < 1$ la distribución se **afila** (el favorito gana más); con $T > 1$ se **aplana** (los demás suben); con $T \\to 0$ se vuelve voraz. Cuenta a mano con los logits del juguete (3; 2; 1; 0,5; −1): las exponenciales son 20,09; 7,39; 2,72; 1,65 y 0,37, que suman 32,21, así que \"tarde\" tiene $20{,}09 / 32{,}21 \\approx 0{,}624$ con $T = 1$. Con $T = 0{,}5$ los logits se duplican y \"tarde\" sube a 0,862.\n\n**Determinismo, más difícil de lo que parece.** Aun con temperatura 0, un servidor puede devolver respuestas distintas al mismo prompt. La clase cita el trabajo de He y otros (2025), *Defeating Nondeterminism in LLM Inference*: los pedidos se agrupan en lotes de tamaño variable y las sumas en coma flotante no son asociativas, así que un número puede cambiar en el último decimal y voltear una elección.\n\n**Decodificación guiada.** Si necesitás JSON válido, en cada paso podés **prohibir** los tokens que romperían el formato y muestrear solo entre los permitidos. El ejemplo de la clase es un objeto con `first_name`, `last_name`, `age` y `hobby`: después de `\"age\":` solo se permiten dígitos. Es la base de las \"salidas estructuradas\" de las API. En la biblioteca transformers de Hugging Face, estas estrategias son parámetros de `generate`: `do_sample`, `temperature`, `top_k`, `top_p` y `num_beams`."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: voraz, temperatura, top-k, top-p y haz",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\ntokens = [\"tarde\", \"lleno\", \"temprano\", \"vacío\", \"volando\"]\nlogits = np.array([3.0, 2.0, 1.0, 0.5, -1.0])   # \"El colectivo llegó ...\"\n\ndef softmax(z, T=1.0):\n    z = np.asarray(z, dtype=float) / T\n    e = np.exp(z - z.max())\n    return e / e.sum()\n\nfor T in [0.5, 1.0, 1.5]:\n    print(f\"T={T}:\", dict(zip(tokens, np.round(softmax(logits, T), 3).tolist())))\n\np = softmax(logits)\ndef top_k(p, k):\n    q = np.zeros_like(p); idx = np.argsort(-p)[:k]; q[idx] = p[idx]\n    return q / q.sum()\ndef top_p(p, umbral):\n    orden = np.argsort(-p); acum = np.cumsum(p[orden])\n    corte = np.searchsorted(acum, umbral) + 1      # el conjunto más chico que llega al umbral\n    q = np.zeros_like(p); q[orden[:corte]] = p[orden[:corte]]\n    return q / q.sum()\n\nprint(\"voraz (greedy):\", tokens[int(np.argmax(p))])\nprint(\"top-k=2:\", dict(zip(tokens, np.round(top_k(p, 2), 3).tolist())))\nprint(\"top-p=0.9:\", dict(zip(tokens, np.round(top_p(p, 0.9), 3).tolist())))\n\nrng = np.random.default_rng(42)\nmuestras = rng.choice(len(tokens), size=1000, p=top_p(softmax(logits, 0.7), 0.9))\nprint(\"1000 muestras con T=0.7 y top-p=0.9:\", dict(zip(tokens, np.bincount(muestras, minlength=5).tolist())))\n\n# Búsqueda en haz contra voraz en un modelo de dos pasos\npaso1 = {\"A\": 0.6, \"B\": 0.4}\npaso2 = {\"A\": {\"x\": 0.5, \"y\": 0.5}, \"B\": {\"x\": 0.9, \"y\": 0.1}}\nvoraz = max(paso1, key=paso1.get); sig = max(paso2[voraz], key=paso2[voraz].get)\nprint(f\"voraz: {voraz}{sig} prob={paso1[voraz] * paso2[voraz][sig]:.2f}\")\ncaminos = sorted(((a + b, paso1[a] * paso2[a][b]) for a in paso1 for b in paso2[a]), key=lambda c: -c[1])[:2]\nprint(\"haz de ancho 2:\", [(c, round(pr, 2)) for c, pr in caminos])",
+      "salida": "T=0.5: {'tarde': 0.862, 'lleno': 0.117, 'temprano': 0.016, 'vacío': 0.006, 'volando': 0.0}\nT=1.0: {'tarde': 0.624, 'lleno': 0.229, 'temprano': 0.084, 'vacío': 0.051, 'volando': 0.011}\nT=1.5: {'tarde': 0.491, 'lleno': 0.252, 'temprano': 0.13, 'vacío': 0.093, 'volando': 0.034}\nvoraz (greedy): tarde\ntop-k=2: {'tarde': 0.731, 'lleno': 0.269, 'temprano': 0.0, 'vacío': 0.0, 'volando': 0.0}\ntop-p=0.9: {'tarde': 0.665, 'lleno': 0.245, 'temprano': 0.09, 'vacío': 0.0, 'volando': 0.0}\n1000 muestras con T=0.7 y top-p=0.9: {'tarde': 813, 'lleno': 187, 'temprano': 0, 'vacío': 0, 'volando': 0}\nvoraz: Ax prob=0.30\nhaz de ancho 2: [('Bx', 0.36), ('Ax', 0.3)]",
+      "pie": "Solo NumPy. Logits inventados para la frase \"El colectivo llegó...\". Con temperatura 0,7 la distribución se afila tanto que top-p 0,9 deja solo dos candidatos; con temperatura 1, deja tres."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes, costos y límites",
+      "md": "- **Confundir parámetros totales con activos.** Un MoE de 47.000 millones de parámetros con 13.000 millones activos *calcula* como uno de 13.000 millones, pero *ocupa memoria* como uno de 47.000. Si vas a servirlo, la cuenta de GPU se hace con el total.\n- **Olvidarse de la caché KV al dimensionar.** Los pesos de un modelo de 7.000 millones en fp16 ocupan unos 14 GB, pero diez conversaciones de 8.192 tokens con MHA suman 40 GiB más. Muchas veces el límite de usuarios simultáneos lo pone la caché, no los pesos.\n- **Creer que el contexto máximo es contexto útil.** Que entre un millón de tokens no quiere decir que el modelo use bien cada uno; la degradación del contexto es real. Recuperar lo relevante y mandar menos suele dar mejor resultado y menos costo.\n- **Subir la temperatura para \"más creatividad\" en tareas exactas.** Para extraer datos, clasificar o generar código, una temperatura baja (o voraz) reduce errores. Para lluvia de ideas, más alta. Y si usás top-p, no hace falta además un top-k agresivo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Caso real: Mixtral 8x7B y la conversión a GQA",
+      "md": "**Mixtral 8x7B** (Jiang y otros, 2024) es un buen ejemplo de MoE que se puede estudiar porque sus pesos son abiertos. Comparte la arquitectura de Mistral 7B, pero cada capa tiene **8 expertos** (8 bloques FFN) y un router elige **2 por token**, que pueden cambiar en cada capa y en cada paso. Tiene **47.000 millones de parámetros** en total y usa **13.000 millones activos** por token, con un contexto de 32.000 tokens. Según el paper, iguala o supera a Llama 2 70B y a GPT-3.5 en los benchmarks evaluados, con mejoras grandes en matemática, código y tareas multilingües. Traducido: rinde como un modelo denso de 70.000 millones calculando como uno de 13.000.\n\n**GQA en la práctica.** El paper de Ainslie y otros (2023) responde una pregunta muy de empresa: tengo un modelo ya entrenado con MHA, ¿tengo que tirarlo para tener inferencia rápida? No: con un **5 % del cálculo del preentrenamiento** original lo convertís a GQA (*uptraining*) y conservás calidad cercana a MHA con velocidad cercana a MQA. Este resultado es una de las razones por las que GQA se volvió estándar en modelos abiertos."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Práctica: tu propio muestreador con temperatura y top-p",
+      "md": "Vas a escribir la función que elige el próximo token en un chat y a comprobarla a mano. Logits para cuatro tokens: \"sí\" = 2, \"no\" = 1, \"quizás\" = 0, \"banana\" = −2.",
+      "pasos": [
+        "A mano, con $T = 1$: calculá $e^2, e^1, e^0, e^{-2}$, su suma y las cuatro probabilidades.",
+        "A mano, con top-p = 0,8: ordená de mayor a menor, acumulá y decidí qué tokens quedan. Renormalizá.",
+        "Escribí en NumPy `muestrear(logits, T, p, rng)` que divida por T, aplique softmax, recorte con top-p y sortee con `rng.choice`.",
+        "Corré 10.000 muestras con `np.random.default_rng(0)`, T = 1 y p = 0,8, y contá cuántas veces sale cada token.",
+        "Repetí con T = 0,5 y con T = 2. Anotá qué tokens sobreviven al recorte en cada caso.",
+        "En una frase: ¿por qué con T = 2 aparece un token que con T = 1 no aparecía?"
+      ],
+      "listo": "Está bien si a mano te da aproximadamente 0,657; 0,242; 0,089 y 0,012; si con top-p 0,8 quedan solo \"sí\" y \"no\", con 0,731 y 0,269 tras renormalizar; si en las 10.000 muestras \"sí\" sale unas 7.300 veces, \"no\" unas 2.700 y \"quizás\" y \"banana\" nunca (con la semilla 0 da 7.325 y 2.675); si con T = 0,5 queda solo \"sí\"; y si con T = 2 entra \"quizás\" al conjunto.",
+      "solucion": "**A mano, T = 1.** $e^2 \\approx 7{,}389$; $e^1 \\approx 2{,}718$; $e^0 = 1$; $e^{-2} \\approx 0{,}135$. Suma: $11{,}243$. Probabilidades: 0,657; 0,242; 0,089 y 0,012.\n\n**Top-p 0,8.** Acumulado: 0,657 no llega a 0,8; 0,657 + 0,242 = 0,899 sí. Quedan \"sí\" y \"no\". Renormalizado: $0{,}657 / 0{,}899 \\approx 0{,}731$ y $0{,}269$.\n\n**Con T = 2** los logits pasan a 1; 0,5; 0; −1: probabilidades 0,474; 0,287; 0,174 y 0,064 (acumulado 0,474; 0,761; 0,936). Con dos tokens no se llega a 0,8, así que entra \"quizás\": la temperatura alta aplanó la distribución. **Con T = 0,5** los logits pasan a 4; 2; 0; −4 y \"sí\" ya tiene 0,867: queda solo.\n\nEl código es el mismo `top_p` del juguete con la temperatura aplicada antes: dividir los logits por T, softmax, ordenar, acumular, cortar con `np.searchsorted` y sortear con `rng.choice` sobre la distribución renormalizada."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Un LLM es un **Transformer solo decodificador** que predice el próximo token, y casi todo lo que cambió desde 2017 apunta a que cada token **cueste menos**: **MoE** activa pocos expertos por token (ahorra cálculo, no memoria), **GQA** comparte claves y valores entre consultas (achica la caché KV y deja atender más usuarios), y **RoPE** codifica la posición como una rotación cuyo puntaje depende solo de la distancia. El contexto largo tiene costo cuadrático y rinde menos de lo que promete. Y al final, la misma distribución de probabilidad da respuestas muy distintas según cómo la recortes y la afiles: **temperatura, top-k y top-p** son decisiones de producto, no detalles."
+    }
+  ],
+  "resumen": [
+    "Un **LLM** es un Transformer **solo decodificador** con miles de millones de parámetros que genera de a un token con atención causal; BERT (solo codificador) entiende pero no genera.",
+    "Los LLM actuales usan **Pre-Norm con RMSNorm**, y la FFN tiene más parámetros que la atención en cada bloque.",
+    "La **mezcla de expertos** activa solo los top-k expertos por token: ahorra cálculo pero no memoria, y necesita una **pérdida de balanceo** para evitar el colapso de enrutamiento.",
+    "**MQA y GQA** comparten claves y valores entre cabezas de consulta y achican la **caché KV**: con 8 grupos en lugar de 32 cabezas, entran cuatro veces más conversaciones en la misma GPU.",
+    "**RoPE** rota consultas y claves según la posición, de modo que el puntaje depende solo de la distancia; el contexto largo tiene costo cuadrático y rinde menos de lo que promete.",
+    "La **temperatura** afila o aplana la distribución; **top-k** y **top-p** recortan la cola; la búsqueda en haz y el voraz son deterministas y menos variados."
+  ],
+  "glosario": [
+    {
+      "es": "Mezcla de expertos",
+      "en": "mixture of experts (MoE)",
+      "def": "Arquitectura en la que un router elige, para cada token, unos pocos bloques FFN (expertos) entre muchos, y solo esos se calculan."
+    },
+    {
+      "es": "Colapso de enrutamiento",
+      "en": "routing collapse",
+      "def": "Falla de entrenamiento de un MoE en la que el router manda casi todos los tokens a pocos expertos y el resto no aprende."
+    },
+    {
+      "es": "Expertos de grano fino",
+      "en": "fine-grained experts",
+      "def": "Diseño de MoE con muchos expertos chicos y varios activos por token, en lugar de pocos expertos grandes."
+    },
+    {
+      "es": "Atención de consultas agrupadas (GQA)",
+      "en": "grouped-query attention",
+      "def": "Variante de la atención multi-cabeza en la que grupos de cabezas de consulta comparten una cabeza de claves y valores."
+    },
+    {
+      "es": "Caché KV",
+      "en": "KV cache",
+      "def": "Memoria donde el decodificador guarda claves y valores de los tokens anteriores para no recalcularlos en cada paso."
+    },
+    {
+      "es": "RoPE",
+      "en": "rotary position embedding",
+      "def": "Codificación de posición que rota consultas y claves un ángulo proporcional a la posición, con lo que el puntaje depende de la distancia relativa."
+    },
+    {
+      "es": "ALiBi",
+      "en": "attention with linear biases",
+      "def": "Codificación de posición relativa que resta al puntaje de atención un valor proporcional a la distancia, con una pendiente fija por cabeza."
+    },
+    {
+      "es": "Prueba de aguja en un pajar",
+      "en": "needle in a haystack test",
+      "def": "Evaluación que esconde un dato en un texto muy largo y pregunta por él, para medir si el modelo recupera información en todo su contexto."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "¿Por qué BERT no se usa para generar texto como un chat?",
+      "opciones": [
+        "Porque tiene pocos parámetros",
+        "Porque su atención es bidireccional y se entrena adivinando palabras enmascaradas, no prediciendo la siguiente",
+        "Porque no usa embeddings",
+        "Porque solo funciona en inglés"
+      ],
+      "correcta": 1,
+      "explicacion": "Un modelo **solo codificador** ve toda la secuencia a la vez; no aprendió a continuar texto de izquierda a derecha como un decodificador."
+    },
+    {
+      "pregunta": "Un MoE tiene 47.000 millones de parámetros y 13.000 millones activos por token. ¿Qué afirmación es correcta?",
+      "opciones": [
+        "Ocupa memoria como uno de 13.000 millones",
+        "Calcula por token como uno de 13.000 millones, pero hay que cargar los 47.000 millones en memoria",
+        "Calcula como uno de 47.000 millones",
+        "Solo usa 2 capas"
+      ],
+      "correcta": 1,
+      "explicacion": "MoE ahorra **cálculo** por token, no **memoria**: todos los expertos tienen que estar cargados."
+    },
+    {
+      "pregunta": "Un modelo tiene 32 capas, cabezas de dimensión 128 y usa fp16. ¿Cuánta caché KV por token ocupa con GQA de 8 cabezas de claves y valores?",
+      "opciones": [
+        "16 KiB",
+        "128 KiB",
+        "512 KiB",
+        "4 GiB"
+      ],
+      "correcta": 1,
+      "explicacion": "2 · 32 · 8 · 128 · 2 = 131.072 bytes = **128 KiB**. Con 32 cabezas (MHA) serían 512 KiB y con una (MQA), 16 KiB."
+    },
+    {
+      "pregunta": "Con RoPE, una consulta en la posición 10 y una clave en la 13 dan el mismo puntaje que en las posiciones 500 y 503. ¿Por qué?",
+      "opciones": [
+        "Porque RoPE ignora la posición",
+        "Porque el producto de dos vectores rotados depende solo de la diferencia de ángulos, es decir de la distancia relativa",
+        "Porque las posiciones mayores a 100 se recortan",
+        "Por casualidad"
+      ],
+      "correcta": 1,
+      "explicacion": "$(R(m\\theta)q)^\\top R(n\\theta)k = q^\\top R((n-m)\\theta)k$: solo importa **n − m**."
+    },
+    {
+      "pregunta": "Probabilidades ordenadas: 0,60; 0,25; 0,10; 0,05. ¿Qué tokens quedan con top-p = 0,9?",
+      "opciones": [
+        "Solo el primero",
+        "Los dos primeros",
+        "Los tres primeros",
+        "Los cuatro"
+      ],
+      "correcta": 2,
+      "explicacion": "Acumulado: 0,60; 0,85; 0,95. Hace falta el tercero para **llegar a 0,9**, así que quedan tres."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "CME 295: Syllabus (Lecture 2: Large Language Models)",
+      "url": "https://cme295.stanford.edu/syllabus/"
+    },
+    {
+      "nombre": "CME 295: diapositivas de la clase 2",
+      "url": "https://cme295.stanford.edu/slides/fall26-cme295-lecture2.pdf"
+    },
+    {
+      "nombre": "Mixtral of Experts (arXiv)",
+      "url": "https://arxiv.org/abs/2401.04088"
+    },
+    {
+      "nombre": "GQA: Training Generalized Multi-Query Transformer Models from Multi-Head Checkpoints (arXiv)",
+      "url": "https://arxiv.org/abs/2305.13245"
+    },
+    {
+      "nombre": "RoFormer: Enhanced Transformer with Rotary Position Embedding (arXiv)",
+      "url": "https://arxiv.org/abs/2104.09864"
+    },
+    {
+      "nombre": "RoFormer, versión HTML en ar5iv (definición de theta)",
+      "url": "https://ar5iv.labs.arxiv.org/html/2104.09864"
+    },
+    {
+      "nombre": "The Curious Case of Neural Text Degeneration (arXiv)",
+      "url": "https://arxiv.org/abs/1904.09751"
+    }
+  ],
+  "verificado": "2026-12-16",
+  "videos": [
+    {
+      "titulo": "Mixture of Experts (MoE) en Español - Mejorando el Rendimiento de los LLM.",
+      "url": "https://www.youtube.com/watch?v=EWm3-0xVdV0",
+      "idioma": "es",
+      "tema": "Mezcla de expertos en LLM",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "LLaMA explained: KV-Cache, Rotary Positional Embedding, RMS Norm, Grouped Query Attention, SwiGLU",
+      "url": "https://www.youtube.com/watch?v=Mn_9W1nCFLo",
+      "idioma": "en",
+      "tema": "Caché KV, RoPE, RMSNorm y GQA en un LLM real",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "RoPE (Rotary positional embeddings) explained: The positional workhorse of modern LLMs",
+      "url": "https://www.youtube.com/watch?v=GQPOtyITy54",
+      "idioma": "en",
+      "tema": "Embeddings posicionales rotatorios (RoPE)",
+      "verificado": "2026-12-16"
+    }
+  ]
+}

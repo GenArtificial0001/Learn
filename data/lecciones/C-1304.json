@@ -1,0 +1,434 @@
+{
+  "id": "C-1304",
+  "titulo": "Aprendizaje por refuerzo con LLM (16 oct)",
+  "subtitulo": "Entendé y programá cómo se ajusta un LLM con recompensas: de REINFORCE a RLHF con PPO, GRPO y destilación on-policy",
+  "modulo": "Stanford University · CME 295: Transformers & Large Language Models · Módulo 4",
+  "programa": "stanford-cme295",
+  "minutos": 36,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Traducir un LLM al vocabulario de RL (agente, estado, acción, política, recompensa) y distinguir recompensas subjetivas de verificables",
+    "Derivar el gradiente de política, explicar REINFORCE y por qué la línea de base reduce la varianza",
+    "Explicar las piezas de PPO en RLHF: ventaja con función de valor, recorte del cociente de importancia y penalización KL",
+    "Calcular a mano las ventajas de grupo de GRPO y reconocer sus límites: longitud creciente, grupos sin señal y asignación de crédito",
+    "Explicar la destilación on-policy con KL inversa por token y cuándo conviene frente a RL"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla la **clase 4 de CME 295: Transformers & Large Language Models** (Stanford University), dictada el 16 de octubre de 2026 con el título *Lecture 4: Reinforcement learning with LLMs*. Viene después de la clase de entrenamiento (preentrenamiento y ajuste supervisado) y responde una pregunta concreta: una vez que el modelo ya sabe hablar, ¿cómo lo empujás para que responda como preferimos las personas o para que razone mejor en problemas que tienen solución?\n\nLos temas oficiales de la clase, en orden:\n\n1. Diseño de recompensas\n2. Policy gradients\n3. RLHF con PPO\n4. GRPO (RLVR)\n5. Destilación on-policy\n\nEl syllabus también lista dos apartados chicos que acá van integrados: las **convenciones matemáticas** (las vemos al principio, porque la notación de RL confunde) y las **limitaciones** de los policy gradients puros (las vemos dentro del tema 2, porque son las que motivan PPO).\n\nVamos de lo intuitivo a lo formal: primero cómo se traduce un LLM al idioma del aprendizaje por refuerzo, después de dónde sale la recompensa, cómo se usa para mover los pesos, y cómo cada método (PPO, GRPO, destilación on-policy) arregla un problema del anterior. Todo el código de juguete corre con Python y NumPy; el código de entrenamiento real (biblioteca TRL) está escrito pero no se ejecutó acá."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Antes de empezar: el LLM visto como agente de RL",
+      "md": "En aprendizaje por refuerzo (RL) hay un **agente** que mira un **estado**, elige una **acción** según su **política** y recibe una **recompensa**. Para un LLM, la clase traduce cada pieza así:\n\n- **Agente**: el LLM.\n- **Estado**: el texto que hay hasta ahora (el prompt más lo que ya generó).\n- **Acción**: el próximo token.\n- **Política** $\\pi_\\theta$: la probabilidad del próximo token. Multiplicando token a token se obtiene la probabilidad de una respuesta completa $y$ dado un prompt $x$: $\\pi_\\theta(y \\mid x) = \\prod_t \\pi_\\theta(y_t \\mid x, y_{<t})$.\n- **Recompensa** $r(x, y)$: un número que se asigna a la respuesta **terminada**, no a cada token.\n\nTres advertencias de notación que la clase marca y que te van a ahorrar dolores de cabeza al leer papers:\n\n1. **Pérdida contra objetivo.** Una pérdida se minimiza; un objetivo se maximiza. La expresión recortada de PPO es un *objetivo*: si la ves con signo menos en un código, es porque el optimizador solo sabe minimizar.\n2. **La letra r.** Casi siempre es la recompensa, pero en PPO se usa $r_t(\\theta)$ para el cociente de probabilidades entre la política nueva y la vieja. Mirá siempre la definición.\n3. **\"Agente\".** En RL es el que toma decisiones dentro de la formulación matemática. No es lo mismo que un \"agente de IA\" con herramientas, que se ve en la clase 6.\n\nCon este vocabulario, **todo el módulo es una sola idea con variantes**: subir la probabilidad de las respuestas que reciben más recompensa que lo esperado y bajar la de las que reciben menos, sin alejarse demasiado del modelo que ya funcionaba."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "1. Diseño de recompensas: de dónde sale el número",
+      "md": "Todo método de RL necesita una recompensa. La clase distingue dos familias.\n\n**Recompensas subjetivas (preferencias humanas).** \"¿Qué actividad puedo hacer con mi osito de peluche?\" no tiene una respuesta correcta: hay respuestas más útiles, más seguras o más amables. Como no se puede escribir una regla, se entrena un **modelo de recompensa** (RM): un LLM con una cabeza que devuelve un número. Para entrenarlo, personas comparan pares de respuestas al mismo prompt y marcan cuál prefieren. El modelo de **Bradley-Terry** convierte puntajes en probabilidades de preferencia:\n\n$$P(y_g \\succ y_p \\mid x) = \\sigma\\big(r(x, y_g) - r(x, y_p)\\big)$$\n\ndonde $y_g$ es la respuesta ganadora, $y_p$ la perdedora y $\\sigma$ la sigmoide. La pérdida del RM es $-\\log \\sigma(r_g - r_p)$: es chica cuando el modelo le da bastante más puntaje a la ganadora. Fijate que solo importa la **diferencia**: sumarle 100 a todos los puntajes no cambia nada. Ejemplo: si el RM da 1,2 a la ganadora y 0,4 a la perdedora, $\\sigma(0{,}8) \\approx 0{,}69$ y la pérdida es $-\\ln 0{,}69 \\approx 0{,}37$. Durante el RL el RM queda **congelado** y puntúa lo que genera el LLM. Esto es la base del **RLHF** (RL from Human Feedback) para ajustar preferencias.\n\n**Recompensas verificables.** \"El oso nació en 2020. ¿Cuántos años tiene ahora?\" sí tiene solución: \"2026 − 2020 = 6. Respuesta: 6\". Un programa compara la respuesta final con la correcta y devuelve 1 o 0. Es **determinista**, barata y no se puede convencer con palabras lindas. Esto es la base del **RLVR** (RL with Verifiable Rewards) para razonamiento: matemática, código que pasa tests, consultas SQL cuyo resultado coincide.\n\nUn ejemplo de acá: si entrenás un modelo para extraer el CUIT de facturas escaneadas, una recompensa verificable es comprobar el dígito verificador (el último dígito se calcula con pesos 5, 4, 3, 2, 7, 6, 5, 4, 3, 2 y módulo 11). Un CUIT con dígito inválido es seguro un error; uno válido puede igual ser de otra persona, así que conviene combinarlo con la comparación contra el dato real cuando lo tenés.\n\n**Diseñar bien la recompensa es la mitad del trabajo.** El modelo optimiza exactamente lo que medís, no lo que querías. Si premiás \"respuesta final correcta\" y el verificador solo mira el último número, el modelo puede aprender a escupir números sin razonar. Si el RM prefiere respuestas largas, el modelo aprende a alargar. Esto se llama **hackeo de recompensa** (*reward hacking*) y aparece en todos los métodos que siguen."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Dos familias de recompensa",
+      "columnas": [
+        "",
+        "Subjetiva (preferencias)",
+        "Verificable"
+      ],
+      "filas": [
+        [
+          "De dónde sale",
+          "Modelo de recompensa entrenado con comparaciones humanas (Bradley-Terry)",
+          "Un programa que chequea la solución: igualdad de números, tests, ejecución"
+        ],
+        [
+          "Ejemplo de la clase",
+          "Sugerir una actividad para hacer con un osito de peluche",
+          "Edad del oso: 2026 − 2020 = 6"
+        ],
+        [
+          "Determinista",
+          "No: el RM puede equivocarse y se puede explotar",
+          "Sí, para la misma respuesta da el mismo puntaje"
+        ],
+        [
+          "Uso típico",
+          "RLHF: ajuste de preferencias (tono, utilidad, seguridad)",
+          "RLVR: razonamiento en matemática y código"
+        ],
+        [
+          "Riesgo principal",
+          "Hackeo del RM: respuestas que le gustan al RM pero no a las personas",
+          "Verificador incompleto: aciertos por la razón equivocada"
+        ]
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "2. Policy gradients: subir la probabilidad de lo que salió bien",
+      "md": "Queremos cambiar los pesos $\\theta$ para maximizar la recompensa esperada:\n\n$$J(\\theta) = \\mathbb{E}_{x \\sim D,\\; y \\sim \\pi_\\theta(\\cdot \\mid x)}\\,[\\,r(x, y)\\,]$$\n\nUn prompt $x$ sale del conjunto de prompts $D$ y la respuesta $y$ la genera el propio modelo. El problema es que $y$ se **muestrea**: no se puede derivar \"a través\" de un sorteo. El truco es una propiedad del logaritmo, $\\nabla \\pi = \\pi \\, \\nabla \\log \\pi$, que permite escribir el gradiente como una esperanza que sí se puede estimar con muestras:\n\n$$\\nabla_\\theta J = \\mathbb{E}\\big[\\, r(x, y)\\, \\nabla_\\theta \\log \\pi_\\theta(y \\mid x) \\,\\big]$$\n\nLeelo en castellano: **empujá hacia arriba el log-probabilidad de cada respuesta, con una fuerza proporcional a su recompensa**. Como $\\log \\pi(y \\mid x)$ es la suma de los log-probabilidades de sus tokens, el gradiente se calcula con el mismo backprop del entrenamiento normal.\n\n**REINFORCE** (Williams, 1992) es el algoritmo de Monte Carlo que hace exactamente eso, en cuatro pasos: (1) dado un prompt, muestrear una respuesta; (2) evaluar la respuesta terminada; (3) calcular el gradiente del log-probabilidad; (4) actualizar los parámetros. La clase marca uno de los pasos como caro: **generar** la respuesta, porque es token a token y no se paraleliza como el entrenamiento.\n\n**Limitaciones de REINFORCE puro** (el apartado \"Limitations\" del syllabus):\n\n1. **Gradientes de varianza alta.** Si las recompensas son 101 para la respuesta buena y 100 para la mala, ambas empujan \"hacia arriba\" con fuerza enorme y casi igual; la señal útil (la diferencia de 1) queda enterrada en el ruido. La solución es una **línea de base** $b$: usar $r - b$ en lugar de $r$. Con $b = 100{,}5$ las señales son +0,5 y −0,5. Restar una línea de base que no depende de la acción **no cambia el gradiente esperado**, solo achica la varianza.\n2. **No hay crédito por token.** Que la respuesta final sea correcta no quiere decir que cada paso lo sea. En el ejemplo del osito escondido en una caja, el razonamiento puede ser incorrecto y la respuesta (\"Kitchen\") salir bien igual. REINFORCE premia todos los tokens por igual.\n3. **El tamaño del paso no tiene control.** El modelo de partida ya es bueno: no queremos que empeore en lo que ya sabía ni que se vaya a cualquier lado buscando recompensa (hackeo). Hace falta una forma de medir cuánto se alejó una distribución de otra.\n\nEl código que sigue muestra el punto 1 con números. Una política elige entre dos respuestas (recompensa 101 y 100). Medimos el gradiente con una muestra por vez, 20.000 veces, con y sin línea de base, y después entrenamos."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "REINFORCE con y sin línea de base",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\nrng = np.random.default_rng(0)\nrecompensa = np.array([101.0, 100.0])   # respuesta 0 = buena, respuesta 1 = mala\ntheta = np.array([0.0, 0.0])            # logits de la política: arranca 50 % y 50 %\n\ndef pi(theta):\n    e = np.exp(theta - theta.max())\n    return e / e.sum()\n\ndef grad_logpi(theta, a):\n    g = -pi(theta)                       # derivada de log softmax\n    g[a] += 1.0\n    return g\n\ndef estimaciones(theta, base, n=20000):\n    p = pi(theta)\n    acciones = rng.choice(2, size=n, p=p)\n    return np.array([grad_logpi(theta, a)[0] * (recompensa[a] - base) for a in acciones])\n\nfor base in (0.0, 100.5):\n    g = estimaciones(theta, base)\n    print(f\"base={base:6.1f}  gradiente medio={g.mean():6.3f}  desvio={g.std():7.3f}\")\n\n# Entrenar REINFORCE con línea de base = recompensa media observada\ntheta = np.array([0.0, 0.0])\nfor paso in range(1, 301):\n    a = rng.choice(2, p=pi(theta))\n    theta += 0.5 * grad_logpi(theta, a) * (recompensa[a] - 100.5)\n    if paso in (1, 50, 300):\n        print(f\"paso {paso:3d}: P(respuesta buena) = {pi(theta)[0]:.3f}\")",
+      "salida": "base=   0.0  gradiente medio=-0.087  desvio= 50.249\nbase= 100.5  gradiente medio= 0.250  desvio=  0.000\npaso   1: P(respuesta buena) = 0.562\npaso  50: P(respuesta buena) = 0.972\npaso 300: P(respuesta buena) = 0.997",
+      "pie": "Corre con NumPy. El gradiente verdadero respecto del logit de la respuesta buena es 0,5 × 0,5 × (101 − 100) = 0,25. Sin línea de base, el promedio de 20.000 muestras ni siquiera tiene el signo correcto y el desvío es 50; con línea de base 100,5 cada muestra da exactamente 0,25."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "3. RLHF con PPO: ventaja, crítico, recorte y KL",
+      "md": "**RLHF en tres pasos.** El paper de InstructGPT (Ouyang et al., 2022) fijó la receta: (1) juntar demostraciones escritas por personas y hacer ajuste supervisado de GPT-3; (2) juntar rankings de las salidas de ese modelo y entrenar un modelo de recompensa; (3) seguir ajustando con RL contra ese modelo de recompensa. El resultado más citado: en evaluaciones humanas, las salidas de un InstructGPT de **1.300 millones** de parámetros fueron preferidas a las de GPT-3 de **175.000 millones**, con unas 100 veces menos parámetros. El algoritmo del paso 3 fue **PPO**.\n\n**PPO** (Proximal Policy Optimization, Schulman et al., 2017) ataca las tres limitaciones de REINFORCE con tres piezas.\n\n**Pieza 1: ventaja en lugar de recompensa.** La recompensa contesta \"¿qué tan bueno es esto?\". La **ventaja** contesta \"¿qué tan bueno es esto **comparado con lo que esperaba**?\". Para estimar \"lo que esperaba\" PPO entrena una **función de valor** (el *crítico*): una cabeza de regresión que, dado el prompt y la respuesta parcial, predice la recompensa final. Se entrena junto con la política; su etiqueta es la recompensa de la respuesta completa, pero predice en cada token. La ventaja de un token es cuánto subió el valor esperado por haberlo elegido. Ejemplo de la clase: el valor esperado después de cada prefijo es 0,6; 0,7; 0,95 y 1,0, y la recompensa final es +1. La ventaja en el token \"box\" es 0,95 − 0,70 = **+0,25**: ese token fue el que más acercó la respuesta al éxito. Así se resuelven a la vez la varianza (el valor funciona como línea de base) y el crédito por token. La forma completa de estimarla se llama GAE (*Generalized Advantage Estimation*); la clase la menciona pero no la exige.\n\n**Pieza 2: recorte para reusar lotes.** Generar es caro, así que PPO usa el mismo lote para varias actualizaciones. Pero después de la primera, la política ya cambió y las muestras vienen de la política vieja. Se corrige con el **cociente de importancia** $\\rho_t = \\pi_\\theta(y_t \\mid \\cdot) / \\pi_{\\text{viejo}}(y_t \\mid \\cdot)$, y se recorta para que ningún paso lo lleve muy lejos:\n\n$$L^{\\text{CLIP}} = \\mathbb{E}_t\\Big[\\min\\big(\\rho_t A_t,\\; \\text{clip}(\\rho_t, 1-\\varepsilon, 1+\\varepsilon)\\, A_t\\big)\\Big]$$\n\nCon $\\varepsilon = 0{,}2$: si el token ya subió de probabilidad más de un 20 % y la ventaja es positiva, deja de haber incentivo para seguir subiéndolo. El mínimo hace que el objetivo sea **pesimista**: se queda con la versión que menos promete.\n\n**Pieza 3: penalización KL contra el modelo de referencia.** Además, el objetivo resta $\\beta \\cdot \\text{KL}(\\pi_\\theta \\,\\|\\, \\pi_{\\text{ref}})$, donde $\\pi_{\\text{ref}}$ es el modelo de partida congelado. La **divergencia KL** mide cuánto difieren dos distribuciones: $\\text{KL}(P \\| Q) = \\sum_x P(x) \\log \\frac{P(x)}{Q(x)}$; es cero solo si son iguales. Sin este término, el modelo puede encontrar frases raras que le encantan al RM y olvidarse de escribir bien.\n\n**El costo de PPO.** En memoria conviven cuatro modelos: la política que se entrena, el modelo de referencia, el modelo de recompensa y la función de valor (que es del tamaño de un LLM). La clase lo resume: entrenar la función de valor es \"a lot of hassle\".\n\n**DPO, el atajo.** La clase conecta PPO con **DPO** (Rafailov et al., 2023): reescribe el problema con KL de forma que se puede optimizar directo sobre los pares de preferencias, como un aprendizaje supervisado, sin modelo de recompensa separado y sin generar durante el entrenamiento. Se parece a Bradley-Terry con una recompensa especial definida por el cociente entre la política y la referencia."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "RLHF con PPO: qué modelo hace qué",
+      "mermaid": "flowchart TD\n  A[\"Modelo preentrenado\"] --> B[\"Ajuste supervisado con demostraciones\"]\n  B --> C[\"Política a entrenar\"]\n  B --> R[\"Modelo de referencia congelado\"]\n  H[\"Comparaciones humanas de pares\"] --> M[\"Modelo de recompensa Bradley-Terry\"]\n  C --> G[\"Generar respuestas a prompts\"]\n  G --> M\n  G --> V[\"Función de valor o crítico\"]\n  M --> AD[\"Recompensa menos KL contra la referencia\"]\n  R --> AD\n  V --> AV[\"Ventaja por token\"]\n  AD --> AV\n  AV --> U{\"¿El cociente salió de 1 más o menos épsilon?\"}\n  U -- sí --> X[\"Recortar: ese token deja de empujar\"]\n  U -- no --> Y[\"Actualizar con el objetivo completo\"]\n  X --> C\n  Y --> C",
+      "pie": "Basado en la receta de tres pasos de InstructGPT y en las piezas de PPO que presenta la clase. En GRPO desaparece la caja de la función de valor y la ventaja sale de comparar respuestas del mismo grupo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "4. GRPO (RLVR): PPO sin crítico",
+      "md": "**GRPO** (Group Relative Policy Optimization) aparece en el paper de **DeepSeekMath** (Shao et al., 2024), que lo presenta como una variante de PPO que mejora el razonamiento matemático y a la vez reduce el uso de memoria. La idea es sacarse de encima la función de valor.\n\n**Cómo estima la ventaja.** Para cada prompt, el modelo genera un **grupo** de $G$ respuestas. Cada una recibe su recompensa $r_i$ (en RLVR, 1 si la respuesta final es correcta y 0 si no). Según el paper, las recompensas se normalizan restando el promedio del grupo y dividiendo por su desvío estándar:\n\n$$\\hat A_i = \\frac{r_i - \\text{media}(r_1, \\dots, r_G)}{\\text{desvío}(r_1, \\dots, r_G)}$$\n\ny esa ventaja se asigna a **todos los tokens** de la respuesta $i$. El promedio del grupo hace de línea de base, sin entrenar nada. Si de 4 respuestas 2 aciertan, las que aciertan reciben +1 y las que fallan −1.\n\n**Lo que conserva de PPO.** El cociente de probabilidades y el recorte, igual que antes. **Lo que cambia.** La ventaja es por grupo en lugar de por valor, y la KL contra la referencia no se mete dentro de la recompensa: se suma directo a la pérdida, estimada por token como\n\n$$\\frac{\\pi_{\\text{ref}}}{\\pi_\\theta} - \\log \\frac{\\pi_{\\text{ref}}}{\\pi_\\theta} - 1$$\n\nun estimador que nunca da negativo. La biblioteca TRL de Hugging Face, por ejemplo, implementa GRPO con $\\beta = 0$ por defecto: sin término KL, apoyándose solo en el recorte.\n\n**El fenómeno de la longitud creciente.** Con DeepSeek-R1 (2025) se vio que durante el RL las respuestas se alargan cada vez más. Parte es razonamiento genuino, pero parte es un incentivo torcido: si la pérdida promedia primero dentro de cada respuesta, los tokens de una respuesta larga y equivocada pesan menos cada uno, y la respuesta larga se castiga menos. La clase presenta dos arreglos que **igualan la contribución de cada token**: **DAPO** (Yu et al., 2025) y **Dr. GRPO** (Liu et al., 2025). También se ajusta el sesgo ligado a la dificultad (dividir por el desvío del grupo agranda las señales en preguntas casi siempre bien o casi siempre mal) y se fomenta la diversidad.\n\n**El límite que queda: asignación de crédito.** Con cuatro respuestas al problema del osito (Kitchen, Kitchen, Room, Room), GRPO no sabe qué pasos de razonamiento fueron buenos. A largo plazo aprende los pasos buenos solo **en promedio** sobre muchos grupos, lo que es lento; en lo inmediato, todos los tokens de una respuesta reciben la misma ventaja, lo que es ruidoso. La alternativa es la **supervisión de procesos**: puntuar cada paso. Pero necesita etiquetas paso a paso, cada paso puede ser igual de ambiguo, y requiere entrenar un modelo de recompensa dedicado.\n\n**Un detalle que muerde en la práctica.** Si las $G$ respuestas de un grupo aciertan todas (o fallan todas), el desvío es cero y la ventaja de todas es cero: **ese prompt no enseña nada**. Por eso se eligen prompts de dificultad media para el modelo actual."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Ventajas de grupo, objetivo recortado y KL por token",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\n# Cuatro respuestas al mismo prompt; recompensa verificable: 1 si dice \"Kitchen\"\nrespuestas = [\"Kitchen\", \"Kitchen\", \"Room\", \"Room\"]\nr = np.array([1.0 if x == \"Kitchen\" else 0.0 for x in respuestas])\nA = (r - r.mean()) / (r.std() + 1e-8)          # ventaja relativa al grupo\nprint(\"recompensas:\", r, \" ventajas:\", np.round(A, 3))\n\n# Objetivo recortado de PPO/GRPO para un token, con epsilon = 0.2\ndef objetivo_recortado(ratio, ventaja, eps=0.2):\n    return min(ratio * ventaja, np.clip(ratio, 1 - eps, 1 + eps) * ventaja)\n\nfor ratio in (0.7, 1.0, 1.1, 1.5):\n    print(f\"ratio={ratio:.1f}  A=+1 -> {objetivo_recortado(ratio, 1.0):+.2f}   \"\n          f\"A=-1 -> {objetivo_recortado(ratio, -1.0):+.2f}\")\n\n# Estimador de KL por token usado en GRPO: ref/pol - log(ref/pol) - 1  (siempre >= 0)\nfor p_pol, p_ref in ((0.50, 0.50), (0.60, 0.50), (0.90, 0.30)):\n    x = p_ref / p_pol\n    print(f\"pi={p_pol:.2f} ref={p_ref:.2f}  KL_k3={x - np.log(x) - 1:.4f}\")",
+      "salida": "recompensas: [1. 1. 0. 0.]  ventajas: [ 1.  1. -1. -1.]\nratio=0.7  A=+1 -> +0.70   A=-1 -> -0.80\nratio=1.0  A=+1 -> +1.00   A=-1 -> -1.00\nratio=1.1  A=+1 -> +1.10   A=-1 -> -1.10\nratio=1.5  A=+1 -> +1.20   A=-1 -> -1.50\npi=0.50 ref=0.50  KL_k3=0.0000\npi=0.60 ref=0.50  KL_k3=0.0157\npi=0.90 ref=0.30  KL_k3=0.4319",
+      "pie": "Corre con NumPy. Usamos el desvío poblacional; algunas implementaciones usan el muestral, que da ventajas un poco más chicas. Fijate que con ventaja negativa el recorte no protege hacia abajo: con cociente 1,5 y ventaja −1 el objetivo queda en −1,5, el más pesimista."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: de la recompensa a la actualización",
+      "md": "Tres cuentas que tenés que poder hacer sin computadora. La regla general: la ventaja dice **hacia dónde** mover cada respuesta; el recorte y la KL dicen **cuánto** como máximo.",
+      "pasos": [
+        "Ventaja con crítico (PPO), ejemplo de la clase: valores esperados después de cada prefijo 0,6; 0,7; 0,95; 1,0. La ventaja del token que hizo pasar de 0,7 a 0,95 es 0,95 − 0,70 = +0,25.",
+        "Ventaja de grupo (GRPO): cuatro respuestas, recompensas 1, 1, 0, 0. Media = 2 / 4 = 0,5.",
+        "Desvío poblacional: cada desvío respecto de la media vale ±0,5; sus cuadrados valen 0,25; el promedio es 0,25 y la raíz da 0,5.",
+        "Ventajas: (1 − 0,5) / 0,5 = +1 para las correctas y (0 − 0,5) / 0,5 = −1 para las incorrectas. Coincide con el código.",
+        "Objetivo recortado para un token de una respuesta correcta (A = +1) cuya probabilidad pasó de 0,40 a 0,60: cociente = 0,60 / 0,40 = 1,5.",
+        "Con ε = 0,2 el cociente recortado es 1,2. El mínimo entre 1,5 × 1 y 1,2 × 1 es 1,2: el objetivo ya no crece aunque el token siga subiendo, y su gradiente es cero.",
+        "KL por token con política 0,60 y referencia 0,50: x = 0,50 / 0,60 = 0,833; x − ln x − 1 = 0,833 + 0,182 − 1 = 0,016. Coincide con la salida (0,0157).",
+        "Con β = 0,04 (valor ilustrativo) ese token suma 0,04 × 0,016 ≈ 0,0006 de penalización: chica, porque la política todavía está cerca de la referencia."
+      ]
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "GRPO real con la biblioteca TRL (inicio rápido oficial)",
+      "lenguaje": "python",
+      "codigo": "# train_grpo.py  -- pip install \"trl[math_verify]\"\n# Lanzar con: torchrun --nproc_per_node 8 train_grpo.py\nfrom datasets import load_dataset\nfrom trl import GRPOTrainer\nfrom trl.rewards import accuracy_reward   # recompensa verificable: compara la respuesta matemática\n\ndataset = load_dataset(\"trl-lib/DeepMath-103K\", split=\"train\")\n\ntrainer = GRPOTrainer(\n    model=\"Qwen/Qwen2.5-0.5B-Instruct\",    # la política que se entrena\n    reward_funcs=accuracy_reward,           # 1 si la respuesta final es correcta\n    train_dataset=dataset,\n)\ntrainer.train()",
+      "pie": "Ejemplo de inicio rápido de la documentación de TRL (Hugging Face). Necesita instalar trl con el extra math_verify, descargar el modelo y el dataset, y GPU; no se ejecutó acá. Según esa documentación, el coeficiente KL (beta) vale 0 por defecto, la ventaja se normaliza por grupo y el parámetro loss_type acepta variantes como \"dapo\" y \"dr_grpo\"."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "5. Destilación on-policy: un docente que corrige token por token",
+      "md": "La clase cierra con una lista de deseos. Queremos: (a) entrenar **on-policy**, es decir, con las generaciones del propio modelo, para que aprenda de sus errores reales; (b) **crédito explícito por token**, para no depender del promedio de muchos grupos. Y no queremos entrenar nada extra (ni crítico ni modelo de recompensa). La propuesta: entrenar sobre las generaciones del alumno, con una pérdida sobre la predicción del próximo token, usando un **docente** que ya existe (un modelo más grande o mejor).\n\n**Cómo funciona.** El alumno genera una respuesta. El docente no genera nada: solo calcula, para cada token que eligió el alumno, qué probabilidad le hubiera dado él. La señal por token es la **divergencia KL inversa** entre alumno y docente, $\\text{KL}(\\pi_{\\text{alumno}} \\| \\pi_{\\text{docente}})$, condicionada al mismo prefijo. El blog de Thinking Machines que popularizó el método (2025) lo implementa como RL: la ventaja de cada token es **menos** esa KL, el factor de descuento es cero (cada token se juzga solo por sí mismo) y se usa la pérdida de RL con muestreo de importancia. El método se apoya en trabajo previo de Agarwal et al. (2023).\n\n**Por qué la KL inversa.** La KL inversa contesta: \"en un mundo gobernado por el docente, ¿qué tan grave es aproximarlo con el alumno?\". Tiene dos propiedades: perdona que el alumno no cubra zonas donde el docente pone probabilidad, y **castiga fuerte** que el alumno ponga probabilidad donde el docente casi no pone. Se dice que **busca la moda** (*mode seeking*): el alumno elige una buena forma de responder y la hace bien, en lugar de repartirse entre todas y hacerlas mal. El código de abajo lo muestra con un docente de dos modos.\n\n**Dónde cae el castigo.** El docente típicamente penaliza el token **donde la respuesta empieza a irse de mambo**. El resto de la oración suele estar bien, porque la predicción del próximo token toma el contexto como dado: si el alumno escribió \"2026 − 2020 = 4\", el docente le da probabilidad bajísima al \"4\" pero normal a \"2026\", \"−\" y \"2020\". Eso es exactamente el crédito por token que GRPO no tenía.\n\n**Pros y límites.** Funciona bien en la práctica, es eficiente en cómputo y no necesita modelo de recompensa. Pero hace falta un docente, y el techo del alumno es el docente. Además, alumno y docente tienen que compartir el tokenizador para comparar probabilidades token a token, o hace falta un paso extra para alinearlos.\n\n**Extensiones que menciona la clase.** La **autodestilación** (Zhao et al., 2026): el mismo modelo hace de docente de sí mismo cuando se le da una pista. Y los **docentes múltiples** (MOPD, Ma et al., 2026): un docente experto por dominio.\n\n**Un caso real con números.** El blog de Thinking Machines cita la tabla 21 del reporte técnico de Qwen3 para el modelo de 8.000 millones de parámetros en el examen AIME'24: destilación off-policy 55,0 %; RL 67,6 % con 17.920 horas de GPU; destilación on-policy 74,4 % con 1.800 horas de GPU. En su propio experimento, partiendo de un modelo ajustado con 400.000 prompts que llegaba a 60 % en AIME'24, la destilación on-policy alcanzó 70 % en unos 150 pasos."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "KL inversa: buscar la moda y castigar el token donde se rompe",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\nx = np.arange(10)\n# Docente con dos modos (dos respuestas válidas), alumno de un solo modo\ndocente = np.exp(-0.5 * ((x - 1) / 0.7) ** 2) + np.exp(-0.5 * ((x - 8) / 0.7) ** 2)\ndocente /= docente.sum()\n\ndef alumno(mu, s):\n    q = np.exp(-0.5 * ((x - mu) / s) ** 2) + 1e-9\n    return q / q.sum()\n\ndef kl(p, q):\n    return float(np.sum(p * np.log(p / q)))\n\nmejor_dir, mejor_inv = None, None\nfor mu in np.arange(0, 9.01, 0.25):\n    for s in (0.7, 1.5, 2.5, 3.5):\n        q = alumno(mu, s)\n        d, i = kl(docente + 1e-12, q), kl(q, docente + 1e-12)\n        if mejor_dir is None or d < mejor_dir[0]: mejor_dir = (d, mu, s)\n        if mejor_inv is None or i < mejor_inv[0]: mejor_inv = (i, mu, s)\nprint(\"KL directa KL(docente||alumno): centro=%.2f ancho=%.1f\" % mejor_dir[1:])\nprint(\"KL inversa KL(alumno||docente): centro=%.2f ancho=%.1f\" % mejor_inv[1:])\n\n# Destilación on-policy: el alumno genera, el docente puntúa cada token\ntokens = [\"2026\", \"-\", \"2020\", \"=\", \"4\"]\np_alumno = np.array([0.90, 0.95, 0.80, 0.97, 0.60])   # prob. del alumno de su propio token\np_docente = np.array([0.88, 0.96, 0.85, 0.98, 0.02])  # prob. del docente de ese mismo token\nkl_por_token = np.log(p_alumno) - np.log(p_docente)   # estimador de una muestra de la KL inversa\nfor t, k in zip(tokens, kl_por_token):\n    print(f\"{t:>5}  ventaja = -KL = {-k:+.3f}\")",
+      "salida": "KL directa KL(docente||alumno): centro=4.50 ancho=3.5\nKL inversa KL(alumno||docente): centro=1.00 ancho=0.7\n 2026  ventaja = -KL = -0.022\n    -  ventaja = -KL = +0.010\n 2020  ventaja = -KL = +0.061\n    =  ventaja = -KL = +0.010\n    4  ventaja = -KL = -3.401",
+      "pie": "Corre con NumPy. Arriba: con la KL directa el mejor alumno de un solo modo se estira para cubrir los dos picos del docente (centro 4,5, ancho máximo) y pone mucha probabilidad en el medio, donde el docente no pone nada; con la KL inversa se queda con un pico. Abajo: las probabilidades son ilustrativas. El estimador de una muestra puede dar levemente positivo o negativo en tokens normales; el castigo grande cae justo en el 4."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Qwen3-8B en AIME'24: tres formas de post-entrenar",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "Destilación off-policy",
+            "RL",
+            "Destilación on-policy"
+          ],
+          "datasets": [
+            {
+              "label": "AIME'24 (%)",
+              "data": [
+                55.0,
+                67.6,
+                74.4
+              ],
+              "yAxisID": "y"
+            },
+            {
+              "label": "Horas de GPU (miles)",
+              "data": [
+                null,
+                17.92,
+                1.8
+              ],
+              "yAxisID": "y1"
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "position": "left",
+              "title": {
+                "display": true,
+                "text": "Puntaje AIME'24 (%)"
+              },
+              "min": 0,
+              "max": 100
+            },
+            "y1": {
+              "position": "right",
+              "title": {
+                "display": true,
+                "text": "Miles de horas de GPU"
+              },
+              "grid": {
+                "drawOnChartArea": false
+              }
+            }
+          }
+        }
+      },
+      "pie": "Datos de la tabla 21 del reporte técnico de Qwen3, tal como los cita el blog On-Policy Distillation de Thinking Machines. La destilación off-policy no trae horas de GPU en esa cita."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Los métodos del módulo, lado a lado",
+      "columnas": [
+        "Método",
+        "Señal",
+        "Modelos en memoria además de la política",
+        "Crédito por token",
+        "Límite principal"
+      ],
+      "filas": [
+        [
+          "REINFORCE",
+          "Recompensa de la respuesta",
+          "Ninguno (más el verificador o el RM)",
+          "No",
+          "Varianza alta, pasos sin control"
+        ],
+        [
+          "PPO (RLHF)",
+          "Ventaja con función de valor",
+          "Referencia, modelo de recompensa y crítico",
+          "Sí, aproximado por el crítico",
+          "Entrenar el crítico es caro y delicado"
+        ],
+        [
+          "DPO",
+          "Pares de preferencias directamente",
+          "Referencia",
+          "No es RL: no genera durante el entrenamiento",
+          "Solo aprende de pares ya juntados"
+        ],
+        [
+          "GRPO (RLVR)",
+          "Ventaja relativa al grupo",
+          "Referencia (opcional si β = 0)",
+          "No: la misma ventaja para toda la respuesta",
+          "Asignación de crédito; grupos sin señal"
+        ],
+        [
+          "Destilación on-policy",
+          "Menos KL inversa contra el docente",
+          "Docente (solo puntúa)",
+          "Sí, exacto",
+          "Hace falta un docente y no lo supera"
+        ]
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes, costos y límites",
+      "md": "- **Confiar en el modelo de recompensa como si fuera la verdad.** El RM es un modelo más, entrenado con datos limitados. Si la política lo optimiza mucho, encuentra sus puntos ciegos. Síntomas: la recompensa del RM sube sin parar mientras las evaluaciones humanas se estancan o bajan. Remedios: penalización KL, cortar antes, renovar el RM.\n- **Verificadores flojos.** Un verificador que acepta \"6\" en cualquier parte del texto premia respuestas que listan todos los números del 1 al 10. Exigí un formato de respuesta final y verificá solo eso.\n- **Elegir mal la dificultad de los prompts en GRPO.** Si todo sale bien o todo sale mal, la ventaja es cero y gastaste generaciones caras sin aprender. Filtrá prompts por tasa de acierto del modelo actual.\n- **Olvidarse de que generar es lo caro.** En RL on-policy cada paso necesita generar respuestas completas (en GRPO, $G$ por prompt). Ese costo de muestreo suele dominar sobre el de la actualización de pesos, y por eso hay tanto esfuerzo en reusar lotes (recorte de PPO) y en servir rápido el modelo (el tema de la clase 5).\n- **Leer longitud como inteligencia.** Que las respuestas se alarguen durante el RL no prueba que razone mejor; puede ser el sesgo que corrigen DAPO y Dr. GRPO. Medí aciertos con presupuesto de tokens fijo.\n- **Confundir los signos.** En código se minimiza $-L^{\\text{CLIP}} + \\beta \\cdot \\text{KL}$. Un signo cambiado hace que el modelo *minimice* la recompensa y lo vas a notar tarde.\n- **Destilar de un docente con otro tokenizador sin pensarlo.** La comparación token a token supone el mismo vocabulario."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Programá GRPO para un problema con respuesta verificable",
+      "md": "Vas a reproducir en chiquito lo que hace GRPO con DeepSeekMath: una política que elige entre cinco respuestas, una recompensa que se verifica con un programa y ventajas calculadas por grupo.",
+      "pasos": [
+        "Definí cinco respuestas posibles a \"La osita nació en 2020. ¿Cuántos años tiene en 2026?\": \"6\", \"5\", \"7\", \"60\" y \"no sé\". La política es un softmax sobre cinco logits que al principio prefiere \"5\" (por ejemplo [0; 1,5; 0,5; 0; 0,5]).",
+        "Escribí la recompensa verificable: 1 si la respuesta es exactamente \"6\", 0 si no.",
+        "En cada paso muestreá un grupo de G = 8 respuestas, calculá sus recompensas y las ventajas (r − media) / desvío.",
+        "Si el desvío es cero, contá ese grupo como \"sin señal\" y no actualices.",
+        "Si no, sumá ventaja × gradiente del log-probabilidad de cada muestra, dividí por G y actualizá los logits con tasa 0,3.",
+        "Mostrá la probabilidad de \"6\" en los pasos 5, 20 y 60 y la cantidad de grupos sin señal.",
+        "Repetí con G = 16 y compará cuántos grupos quedaron sin señal."
+      ],
+      "listo": "Está bien si: la probabilidad inicial de \"6\" es cercana a 0,10; termina por encima de 0,9 en 60 pasos; ningún grupo con desvío cero cambia los logits; y con G = 16 la cantidad de grupos sin señal es menor que con G = 8. Si la probabilidad de \"6\" baja, tenés un signo invertido.",
+      "solucion": "Una solución que corre con NumPy (prompt: \"La osita nació en 2020. ¿Cuántos años tiene en 2026?\", cinco respuestas posibles y recompensa verificable):\n\n```python\nimport numpy as np\n\nrng = np.random.default_rng(1)\nrespuestas = [\"6\", \"5\", \"7\", \"60\", \"no sé\"]\ntheta = np.array([0.0, 1.5, 0.5, 0.0, 0.5])      # al principio prefiere \"5\"\nG, lr = 8, 0.3\n\ndef pi(t):\n    e = np.exp(t - t.max()); return e / e.sum()\n\ngrupos_sin_senal = 0\nfor paso in range(1, 61):\n    p = pi(theta)\n    muestras = rng.choice(len(respuestas), size=G, p=p)\n    r = np.array([1.0 if respuestas[m] == \"6\" else 0.0 for m in muestras])\n    if r.std() == 0:                     # todas bien o todas mal: ventaja 0, no aprende\n        grupos_sin_senal += 1\n    else:\n        A = (r - r.mean()) / r.std()\n        grad = np.zeros_like(theta)\n        for m, a in zip(muestras, A):\n            g = -p.copy(); g[m] += 1.0   # gradiente de log pi(m)\n            grad += a * g / G\n        theta += lr * grad\n    if paso in (5, 20, 60):\n        print(f\"paso {paso:2d}: P('6') = {pi(theta)[0]:.2f}\")\nprint(\"grupos sin señal:\", grupos_sin_senal)\n```\n\nSalida:\n\n```\npaso  5: P('6') = 0.13\npaso 20: P('6') = 0.60\npaso 60: P('6') = 0.97\ngrupos sin señal: 22\n```\n\nLa probabilidad inicial de \"6\" es 1 / (1 + e^1,5 + e^0,5 + 1 + e^0,5) ≈ 0,10. En 60 pasos llega a 0,97. De los 60 grupos, 22 no aportaron nada: 4 en los primeros pasos (todas las respuestas mal, porque \"6\" salía poco) y 18 desde el paso 29 (todas bien, porque el modelo ya acierta casi siempre). Con G = 16 y la misma semilla quedan 13 grupos sin señal y la probabilidad final es 0,98: con más respuestas por grupo es más difícil que coincidan todas, pero cada paso cuesta el doble de generación."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Todo el RL sobre LLM es **subir la probabilidad de lo que salió mejor de lo esperado, sin alejarse demasiado del modelo que ya funcionaba**. Lo que cambia entre métodos es cómo se define \"esperado\" (una línea de base, un **crítico** en PPO, el **promedio del grupo** en GRPO, el **docente** en la destilación on-policy) y cómo se pone el freno (recorte y KL). Y nada de eso sirve si la recompensa mide otra cosa que la que querías: **el modelo optimiza lo que medís**."
+    }
+  ],
+  "resumen": [
+    "Para RL, el LLM es el **agente**, el texto hasta ahora es el **estado**, el próximo token es la **acción** y la **recompensa** se da a la respuesta terminada.",
+    "La recompensa puede ser **subjetiva** (modelo de recompensa entrenado con comparaciones humanas y Bradley-Terry, base de RLHF) o **verificable** (un programa que chequea la solución, base de RLVR).",
+    "El **gradiente de política** sube el log-probabilidad de cada respuesta en proporción a su recompensa; REINFORCE lo estima con muestras y necesita una **línea de base** para no ahogarse en varianza.",
+    "**PPO** usa una **función de valor** para calcular ventajas por token, **recorta** el cociente de importancia para reusar lotes y penaliza la **KL** contra el modelo de referencia; su costo es entrenar el crítico.",
+    "**GRPO** reemplaza el crítico por el promedio de un **grupo** de respuestas al mismo prompt; arrastra el problema de la **asignación de crédito** y el sesgo hacia respuestas largas que corrigen DAPO y Dr. GRPO.",
+    "La **destilación on-policy** entrena sobre las generaciones del alumno con la **KL inversa** por token contra un docente: crédito exacto por token y menos cómputo, con el docente como techo."
+  ],
+  "glosario": [
+    {
+      "es": "Política",
+      "en": "policy",
+      "def": "Distribución de probabilidad del próximo token dado el texto hasta ahora; en un LLM, el propio modelo."
+    },
+    {
+      "es": "Modelo de recompensa",
+      "en": "reward model",
+      "def": "LLM con una cabeza que puntúa respuestas, entrenado con pares de preferencias humanas."
+    },
+    {
+      "es": "Recompensa verificable",
+      "en": "verifiable reward",
+      "def": "Puntaje determinista que da un programa al comprobar la solución, por ejemplo 1 si el resultado es correcto."
+    },
+    {
+      "es": "Ventaja",
+      "en": "advantage",
+      "def": "Cuánto mejor (o peor) salió una acción o respuesta comparada con lo que se esperaba."
+    },
+    {
+      "es": "Función de valor",
+      "en": "value function",
+      "def": "Modelo (crítico) que predice la recompensa final a partir del prompt y la respuesta parcial; PPO lo usa como línea de base."
+    },
+    {
+      "es": "Divergencia KL inversa",
+      "en": "reverse KL divergence",
+      "def": "KL(alumno || docente): castiga que el alumno ponga probabilidad donde el docente no pone; busca la moda."
+    },
+    {
+      "es": "Asignación de crédito",
+      "en": "credit assignment",
+      "def": "Problema de decidir qué tokens o pasos de una respuesta causaron su recompensa."
+    },
+    {
+      "es": "Hackeo de recompensa",
+      "en": "reward hacking",
+      "def": "Cuando el modelo sube la recompensa explotando fallas de cómo se mide, sin mejorar en lo que se quería."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Dos respuestas reciben recompensas 101 y 100. ¿Qué logra restar una línea de base de 100,5 en REINFORCE?",
+      "opciones": [
+        "Cambia la dirección del gradiente esperado",
+        "Reduce la varianza sin cambiar el gradiente esperado",
+        "Hace que el modelo deje de necesitar muestras",
+        "Reemplaza a la penalización KL"
+      ],
+      "correcta": 1,
+      "explicacion": "Una línea de base que no depende de la acción no cambia el gradiente esperado; solo convierte las señales en +0,5 y −0,5 y baja muchísimo la **varianza**."
+    },
+    {
+      "pregunta": "Un grupo de GRPO tiene recompensas 1, 0, 0, 0. ¿Qué ventaja recibe la respuesta correcta (desvío poblacional)?",
+      "opciones": [
+        "+1",
+        "+0,75",
+        "+1,73",
+        "0"
+      ],
+      "correcta": 2,
+      "explicacion": "Media 0,25; desvío = raíz((0,75² + 3 × 0,25²) / 4) = raíz(0,1875) ≈ 0,433. Ventaja = 0,75 / 0,433 ≈ **+1,73**. Las incorrectas reciben −0,25 / 0,433 ≈ −0,58."
+    },
+    {
+      "pregunta": "En PPO con ε = 0,2, un token con ventaja positiva ya tiene cociente 1,3. ¿Qué pasa con su gradiente en el objetivo recortado?",
+      "opciones": [
+        "Se duplica",
+        "Se invierte",
+        "Es cero: el objetivo quedó recortado en 1,2 × A",
+        "Depende solo de la KL"
+      ],
+      "correcta": 2,
+      "explicacion": "El mínimo elige clip(1,3) × A = 1,2 × A, que no depende de θ: **no hay incentivo** para seguir subiendo ese token en este lote."
+    },
+    {
+      "pregunta": "¿Qué modelo deja de hacer falta al pasar de PPO a GRPO?",
+      "opciones": [
+        "El modelo de referencia",
+        "La función de valor (crítico)",
+        "El verificador o modelo de recompensa",
+        "La política"
+      ],
+      "correcta": 1,
+      "explicacion": "GRPO calcula la ventaja comparando respuestas del mismo grupo, así que no entrena una **función de valor**, que en PPO es del tamaño de un LLM."
+    },
+    {
+      "pregunta": "En destilación on-policy, el alumno escribe \"2026 − 2020 = 4\". ¿Dónde cae el castigo grande?",
+      "opciones": [
+        "Repartido igual en todos los tokens",
+        "En el token 4, donde el docente da probabilidad muy baja",
+        "En el primer token",
+        "En ninguno: el docente solo mira la respuesta final"
+      ],
+      "correcta": 1,
+      "explicacion": "La señal es la **KL inversa por token**: los tokens previos son razonables para el docente, el error aparece justo en el 4. Eso es crédito explícito por token."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "CME 295: Syllabus (Lecture 4: Reinforcement learning with LLMs)",
+      "url": "https://cme295.stanford.edu/syllabus/"
+    },
+    {
+      "nombre": "CME 295: diapositivas de la clase 4",
+      "url": "https://cme295.stanford.edu/slides/fall26-cme295-lecture4.pdf"
+    },
+    {
+      "nombre": "Proximal Policy Optimization Algorithms (arXiv)",
+      "url": "https://arxiv.org/abs/1707.06347"
+    },
+    {
+      "nombre": "Training language models to follow instructions with human feedback (InstructGPT, arXiv)",
+      "url": "https://arxiv.org/abs/2203.02155"
+    },
+    {
+      "nombre": "DeepSeekMath: GRPO (arXiv)",
+      "url": "https://arxiv.org/abs/2402.03300"
+    },
+    {
+      "nombre": "Thinking Machines: On-Policy Distillation",
+      "url": "https://thinkingmachines.ai/blog/on-policy-distillation/"
+    },
+    {
+      "nombre": "Hugging Face TRL: GRPO Trainer",
+      "url": "https://huggingface.co/docs/trl/grpo_trainer"
+    }
+  ],
+  "verificado": "2026-12-16",
+  "videos": [
+    {
+      "titulo": "¿Cómo aprendió ChatGPT a conversar? RLHF en 3 pasos",
+      "url": "https://www.youtube.com/watch?v=adPbunCbqKM",
+      "idioma": "es",
+      "tema": "Las tres etapas de RLHF",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "Proximal Policy Optimization (PPO) - How to train Large Language Models",
+      "url": "https://www.youtube.com/watch?v=TjHH_--7l8g",
+      "idioma": "en",
+      "tema": "PPO aplicado a modelos de lenguaje",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "GRPO - Reinforcement Learning Without a Critic",
+      "url": "https://www.youtube.com/watch?v=8zGpdN5HI2g",
+      "idioma": "en",
+      "tema": "GRPO: ventaja de grupo sin función de valor",
+      "verificado": "2026-12-16"
+    }
+  ]
+}

@@ -1,0 +1,422 @@
+{
+  "id": "C-1305",
+  "titulo": "Sistemas de LLM (30 oct)",
+  "subtitulo": "Calculá cuánta memoria y cuánto tiempo pide un LLM y aplicá las técnicas que lo hacen entrar y andar rápido: FlashAttention, ZeRO, paralelismos, KV cache y decodificación especulativa",
+  "modulo": "Stanford University · CME 295: Transformers & Large Language Models · Módulo 5",
+  "programa": "stanford-cme295",
+  "minutos": 37,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Explicar la jerarquía de memoria de una GPU (HBM, SRAM, cómputo) y por qué mover datos suele costar más que calcular",
+    "Implementar la atención por bloques con softmax en línea y explicar cómo FlashAttention da un resultado exacto con menos accesos a memoria",
+    "Calcular la memoria de un entrenamiento con Adam en precisión mixta y el ahorro de cada etapa de ZeRO",
+    "Distinguir paralelismo de datos, tensorial, de pipeline, de contexto y de expertos, y cuándo usar cada uno",
+    "Calcular el tamaño de la KV cache y la capacidad de un servidor, y razonar con TTFT, TPOT e intensidad aritmética",
+    "Aplicar la regla de aceptación de la decodificación especulativa y estimar su aceleración"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla la **clase 5 de CME 295: Transformers & Large Language Models** (Stanford University), dictada el 30 de octubre de 2026 con el título *Lecture 5: LLM systems*. Las clases anteriores explicaron qué calcula un LLM; esta explica **cómo se logra calcularlo** con hardware real. Toda la clase gira alrededor de dos preguntas: **¿cómo hacemos que entre?** (memoria) y **¿cómo hacemos que sea rápido?** (tiempo).\n\nLos temas oficiales de la clase, en orden:\n\n1. FlashAttention\n2. Entrenamiento distribuido\n3. Paralelismo de datos y de modelo\n4. Optimizaciones de inferencia\n5. KV cache\n6. Decodificación especulativa\n\nEl syllabus separa \"Data parallelism\" y \"Model parallelism\" en dos renglones; acá van juntos en el tema 3, uno detrás del otro.\n\nArrancamos por la jerarquía de memoria de una GPU, porque explica casi todo lo demás. Después vemos cómo FlashAttention la aprovecha, cómo se reparte un entrenamiento entre muchas GPU, qué limita la velocidad al generar texto, cómo la caché de claves y valores evita recalcular y cómo un modelo chico puede adelantar trabajo para uno grande. Todo el código de juguete corre con Python y NumPy; el código con PyTorch y vLLM está escrito pero no se ejecutó acá, porque necesita GPU."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Punto de partida: la memoria manda",
+      "md": "Una cuenta de la clase para dimensionar: un modelo de **100.000 millones de parámetros** guardado en FP16 (2 bytes por parámetro) ocupa **unos 200 GB solo en pesos**. Para entrenarlo además hacen falta gradientes, estados del optimizador y activaciones. Y una sola GPU tiene memoria del orden de **100 GB**. No entra.\n\nPero no alcanza con mirar cuánta memoria hay: importa **dónde** está cada dato. La clase usa estos órdenes de magnitud, tomados de la página de la GPU H200 de NVIDIA:\n\n- **HBM** (memoria de alto ancho de banda): grande y lenta. Del orden de 100 GB, a alrededor de 1 TB/s.\n- **SRAM** (la memoria dentro del chip, al lado de las unidades de cómputo): chica y rapidísima. Del orden de 100 MB en total.\n- **Unidades de cómputo**: del orden de 1.000 TFLOPS (billones de operaciones de punto flotante por segundo).\n\nHacé la cuenta: si el chip puede hacer 1.000 billones de operaciones por segundo pero solo puede traer 1 billón de bytes por segundo desde la HBM, para no quedarse esperando tiene que hacer **cientos de operaciones por cada byte que trae**. Muchas operaciones de un LLM hacen bastante menos. Por eso, en sistemas de LLM, la pregunta casi nunca es \"¿cuántas cuentas hay?\" sino \"¿cuántas veces muevo los datos?\". Con esa idea se entienden los seis temas."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "1. FlashAttention: misma cuenta, menos viajes a la HBM",
+      "md": "**El problema.** La atención calcula $O = \\text{softmax}(QK^\\top/\\sqrt{d})\\,V$. La implementación estándar, como la describe la clase, hace muchos viajes: carga $Q$ y $K$ desde la HBM, calcula la matriz de puntajes $S$, **escribe $S$ en la HBM**, la vuelve a leer, calcula $P = \\text{softmax}(S)$, **escribe $P$**, carga $P$ y $V$ y recién ahí calcula $O$. Con $N$ tokens, $S$ y $P$ tienen $N \\times N$ elementos por cabeza: con 8.192 tokens son más de 67 millones de números por cabeza, escritos y leídos de la memoria lenta.\n\n**La idea de FlashAttention** (Dao et al., 2022) es **no materializar nunca la matriz completa** y minimizar las lecturas y escrituras en la HBM. Tiene tres piezas:\n\n1. **Tiling (por bloques).** Se cargan en la SRAM bloques de $Q$, $K$ y $V$, se calcula un bloque de la salida $O$ y solo ese bloque se escribe en la HBM. $S$ y $P$ viven en la SRAM, de a pedazos, y desaparecen.\n2. **Softmax en línea.** El obstáculo es que el softmax de una fila necesita **toda** la fila: el denominador suma sobre todas las claves. La solución es llevar, para cada fila, un máximo acumulado $m$ y una suma acumulada $\\ell$. Cuando llega un bloque nuevo de puntajes $s_j$:\n\n$$m' = \\max(m, \\max_j s_j), \\quad \\ell' = \\ell\\, e^{m - m'} + \\sum_j e^{s_j - m'}, \\quad O' = O\\, e^{m - m'} + \\sum_j e^{s_j - m'} v_j$$\n\ny al final se divide $O$ por $\\ell$. El factor $e^{m - m'}$ **reescala** lo acumulado cada vez que aparece un máximo nuevo. Restar el máximo no es decorativo: sin eso, $e^{s}$ con puntajes grandes desborda y da infinito.\n3. **Recomputación.** En el entrenamiento, el paso hacia atrás necesita $P$. En lugar de guardarla en la HBM, FlashAttention la **vuelve a calcular** por bloques en la SRAM a partir de $Q$, $K$, $V$ y las estadísticas $m$ y $\\ell$. Hace más cuentas, pero calcular es más barato que mover.\n\n**Resultado.** Más FLOPs, menos tiempo, y el resultado es **exacto**, no una aproximación. El paper reporta, de punta a punta, un 15 % más de velocidad que el récord de MLPerf 1.1 entrenando BERT-large (secuencias de 512), 3 veces más rápido en GPT-2 (secuencias de 1.000 tokens) y 2,4 veces en Long-Range Arena (1.000 a 4.000 tokens), y demuestra que necesita menos accesos a la HBM que la atención estándar. La clase menciona las versiones siguientes: FlashAttention 2, FlashAttention 3 (para la arquitectura Hopper) y FlashAttention 4 (para Blackwell): cada generación de GPU cambia qué conviene mover y cuándo.\n\nEl código que sigue implementa las dos versiones con NumPy y comprueba que dan lo mismo."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Atención por bloques con softmax en línea",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\nrng = np.random.default_rng(0)\nN, d, B = 8, 4, 2                      # 8 tokens, dimensión 4, bloques de 2 claves\nQ, K, V = (rng.normal(size=(N, d)) for _ in range(3))\n\n# Atención estándar: arma la matriz S completa de N x N\nS = Q @ K.T / np.sqrt(d)\nP = np.exp(S - S.max(axis=1, keepdims=True))\nO_std = (P / P.sum(axis=1, keepdims=True)) @ V\n\n# Atención por bloques con softmax en línea: nunca guarda S entera\nO = np.zeros((N, d))\nm = np.full(N, -np.inf)                # máximo acumulado por fila\nl = np.zeros(N)                        # suma acumulada de exponenciales por fila\nfor j in range(0, N, B):\n    Kj, Vj = K[j:j + B], V[j:j + B]    # bloque que \"entra en la SRAM\"\n    Sj = Q @ Kj.T / np.sqrt(d)\n    m_nuevo = np.maximum(m, Sj.max(axis=1))\n    escala = np.exp(m - m_nuevo)       # reescala lo acumulado si cambió el máximo\n    Pj = np.exp(Sj - m_nuevo[:, None])\n    l = l * escala + Pj.sum(axis=1)\n    O = O * escala[:, None] + Pj @ Vj\n    m = m_nuevo\nO = O / l[:, None]\n\nprint(\"diferencia máxima:\", float(np.abs(O - O_std).max()))\nprint(\"celdas de S guardadas: estándar =\", N * N, \"| por bloques =\", N * B, \"a la vez\")",
+      "salida": "diferencia máxima: 1.1102230246251565e-16\nceldas de S guardadas: estándar = 64 | por bloques = 16 a la vez",
+      "pie": "Corre con NumPy. La diferencia de 1e-16 es error de redondeo de punto flotante: el resultado es el mismo. En una GPU real el bloque se elige para que entre en la SRAM; acá solo mostramos la cuenta."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "En PyTorch no la escribís: pedís el kernel",
+      "lenguaje": "python",
+      "codigo": "# pip install torch  (necesita GPU NVIDIA con CUDA)\nimport torch\nimport torch.nn.functional as F\nfrom torch.nn.attention import SDPBackend, sdpa_kernel\n\n# lote 32, 8 cabezas, 128 tokens, dimensión 64\nquery = torch.rand(32, 8, 128, 64, dtype=torch.float16, device=\"cuda\")\nkey = torch.rand(32, 8, 128, 64, dtype=torch.float16, device=\"cuda\")\nvalue = torch.rand(32, 8, 128, 64, dtype=torch.float16, device=\"cuda\")\n\n# Forzar el kernel de FlashAttention\nwith sdpa_kernel(backends=[SDPBackend.FLASH_ATTENTION]):\n    salida = F.scaled_dot_product_attention(query, key, value, is_causal=True)\n\n# Atención de consultas agrupadas: 32 cabezas de consulta, 8 de clave y valor\nquery = torch.rand(32, 32, 128, 64, dtype=torch.float16, device=\"cuda\")\nkey = torch.rand(32, 8, 128, 64, dtype=torch.float16, device=\"cuda\")\nvalue = torch.rand(32, 8, 128, 64, dtype=torch.float16, device=\"cuda\")\nsalida = F.scaled_dot_product_attention(query, key, value, enable_gqa=True)",
+      "pie": "Basado en los ejemplos de la documentación de torch.nn.functional.scaled_dot_product_attention (PyTorch 2.15), que lista FlashAttention-2 y Memory-Efficient Attention entre sus implementaciones fusionadas. Necesita PyTorch con CUDA; no se ejecutó acá."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "2. Entrenamiento distribuido: qué ocupa memoria al entrenar",
+      "md": "Un paso de entrenamiento tiene cuatro momentos, y cada uno deja algo en memoria:\n\n1. **Inicialización**: los **parámetros** del modelo.\n2. **Pasada hacia adelante**: calcula la pérdida y guarda **activaciones** (las salidas intermedias de cada capa) para usarlas después. Su tamaño depende del tamaño del modelo, del tamaño del lote y del largo del contexto.\n3. **Pasada hacia atrás**: calcula los **gradientes**, uno por parámetro.\n4. **Actualización**: el optimizador **Adam** (Kingma y Ba, 2014; con el decaimiento de pesos desacoplado de Loshchilov y Hutter, 2017) guarda dos **estados** por parámetro: un promedio de los gradientes (momento) y un promedio de sus cuadrados (varianza).\n\nEl cuello de botella es la memoria. El paper de **ZeRO** (Rajbhandari et al., 2019) hace la cuenta para entrenamiento en **precisión mixta** con Adam: pesos en FP16 (2 bytes), gradientes en FP16 (2 bytes) y, para que la actualización sea estable, una copia FP32 de los pesos más el momento y la varianza en FP32 (4 + 4 + 4 = 12 bytes). En total:\n\n$$2\\Psi + 2\\Psi + 12\\Psi = 16\\Psi \\text{ bytes}$$\n\ndonde $\\Psi$ es la cantidad de parámetros. Es decir, **16 bytes por parámetro, sin contar activaciones**. El ejemplo del paper: GPT-2 con 1.500 millones de parámetros ocupa 3 GB en pesos FP16, pero entrenarlo con Adam pide **al menos 24 GB**. Un modelo de 7.500 millones pide 120 GB. Por eso el entrenamiento se reparte en muchas GPU.\n\n**Las activaciones** se pueden bajar con la misma idea de FlashAttention: no guardarlas y recalcularlas en la pasada hacia atrás (se suele llamar *activation checkpointing*). Cambiás memoria por cómputo.\n\n**El costo de repartir es la comunicación.** Cada vez que varias GPU tienen que ponerse de acuerdo (promediar gradientes, juntar pedazos de pesos, pasarse activaciones), los datos viajan por la red entre GPU, que es todavía más lenta que la HBM. La clase lo resume en tres frenos para escalar: baja utilización, GPU caras y costos de comunicación."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "3. Paralelismo de datos y de modelo",
+      "md": "Hay dos grandes formas de repartir: dividir **los datos** (cada GPU procesa ejemplos distintos con el mismo modelo) o dividir **el modelo** (cada GPU hace una parte de las cuentas de cada ejemplo).\n\n**Paralelismo de datos (DP).** Se divide el lote entre las GPU. Cada una tiene una copia completa de parámetros, gradientes y estados del optimizador, calcula los gradientes de su parte del lote, y al final se **promedian los gradientes** entre todas (una operación colectiva llamada *all-reduce*) para que todas actualicen igual. Es simple y escala bien en velocidad, pero **no ahorra nada de memoria**: con 64 GPU tenés 64 copias de los 16 bytes por parámetro.\n\n**ZeRO** (*Zero Redundancy Optimizer*) elimina esa redundancia repartiendo (en inglés, *sharding*) lo que se repite:\n\n- **ZeRO-1**: reparte los **estados del optimizador**. Cada GPU actualiza solo su porción de parámetros.\n- **ZeRO-2**: reparte además los **gradientes**.\n- **ZeRO-3**: reparte además los **parámetros**. Cada GPU guarda $1/N$ del modelo y, justo antes de usar una capa, junta los pedazos que le faltan y después los suelta.\n\nEl paper muestra el efecto con un modelo de 7.500 millones de parámetros en 64 GPU: 120 GB por GPU con DP estándar, 31,4 GB con ZeRO-1, 16,6 GB con ZeRO-2 y 1,9 GB con ZeRO-3. El precio es más comunicación, sobre todo en ZeRO-3. En PyTorch, la implementación equivalente a ZeRO-3 se llama FSDP.\n\n**Paralelismo de modelo.** Cuando una sola capa, o el contexto, ya no entra, se divide la cuenta misma:\n\n- **Paralelismo tensorial (TP)**: parte las matrices de la autoatención y de la red feed-forward entre GPU (Megatron-LM, Shoeybi et al., 2019). Por ejemplo, la primera matriz del MLP se corta por columnas y la segunda por filas, de forma que cada GPU calcula su pedazo sin hablar con las otras hasta el final del bloque. Pide comunicación en cada capa, así que se usa dentro de un mismo servidor, con conexiones rápidas.\n- **Paralelismo de pipeline (PP)**: reparte las **capas** en etapas, una por GPU, como una línea de montaje (GPipe, Huang et al., 2018). El problema es la **burbuja**: al principio y al final del lote hay GPU esperando. Se achica partiendo el lote en microlotes: con $p$ etapas y $m$ microlotes, la fracción ociosa es $(p-1)/(m+p-1)$. Con 4 etapas y 8 microlotes, $3/11 \\approx 27\\,\\%$; con 32 microlotes, $3/35 \\approx 9\\,\\%$.\n- **Paralelismo de contexto (CP)**: parte la **secuencia** entre GPU, útil con contextos larguísimos. Ring Attention (Liu et al., 2023) hace circular los bloques de claves y valores en anillo mientras cada GPU calcula la atención de sus consultas.\n- **Paralelismo de expertos (EP)**: en modelos de **mezcla de expertos** (MoE), cada GPU guarda algunos expertos y cada token se envía a la GPU de los expertos que le tocan (GShard, Lepikhin et al., 2020).\n\nEn la práctica se combinan: TP dentro de un servidor, PP entre servidores y DP (con ZeRO) por encima de todo."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Formas de repartir un entrenamiento",
+      "columnas": [
+        "Estrategia",
+        "Qué se divide",
+        "Qué se comunica",
+        "Ahorra memoria de",
+        "Cuándo usarla"
+      ],
+      "filas": [
+        [
+          "Datos (DP)",
+          "El lote",
+          "Gradientes, una vez por paso",
+          "Nada",
+          "El modelo entra en una GPU y querés más velocidad"
+        ],
+        [
+          "ZeRO-1 / 2 / 3",
+          "El lote, y además estados, gradientes y parámetros",
+          "Gradientes y, en ZeRO-3, parámetros en cada capa",
+          "Optimizador, gradientes y pesos",
+          "El modelo no entra con DP pero no querés tocar el código del modelo"
+        ],
+        [
+          "Tensorial (TP)",
+          "Las matrices de cada capa",
+          "Activaciones parciales en cada capa",
+          "Pesos y activaciones",
+          "Capas grandes, dentro de un servidor con conexión rápida"
+        ],
+        [
+          "Pipeline (PP)",
+          "Las capas, en etapas",
+          "Activaciones entre etapas",
+          "Pesos",
+          "Modelos muy profundos repartidos entre servidores"
+        ],
+        [
+          "Contexto (CP)",
+          "La secuencia",
+          "Claves y valores en anillo",
+          "Activaciones de secuencias largas",
+          "Contextos de cientos de miles de tokens"
+        ],
+        [
+          "Expertos (EP)",
+          "Los expertos de una MoE",
+          "Tokens enviados a cada experto",
+          "Pesos de los expertos",
+          "Modelos de mezcla de expertos"
+        ]
+      ]
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Memoria por GPU con ZeRO: reproducir la cuenta del paper",
+      "lenguaje": "python",
+      "codigo": "# Memoria de estado del modelo con Adam en precisión mixta (paper de ZeRO, K = 12)\npsi, n = 7.5e9, 64          # 7.500 millones de parámetros, 64 GPU\n# bytes por parámetro: 2 (pesos fp16) + 2 (gradientes fp16) + 12 (copia fp32, momento y varianza de Adam)\nbase = (2 + 2 + 12) * psi\netapas = {\n    \"Paralelismo de datos\": base,\n    \"ZeRO-1 (optimizador)\": 4 * psi + 12 * psi / n,\n    \"ZeRO-2 (+ gradientes)\": 2 * psi + 14 * psi / n,\n    \"ZeRO-3 (+ parámetros)\": base / n,\n}\nfor k, v in etapas.items():\n    print(f\"{k:22s} {v / 1e9:6.2f} GB por GPU\")",
+      "salida": "Paralelismo de datos   120.00 GB por GPU\nZeRO-1 (optimizador)    31.41 GB por GPU\nZeRO-2 (+ gradientes)   16.64 GB por GPU\nZeRO-3 (+ parámetros)    1.88 GB por GPU",
+      "pie": "Corre sin bibliotecas. Fórmulas del paper de ZeRO con K = 12 y 64 GPU: ZeRO-1 = 4Ψ + KΨ/N, ZeRO-2 = 2Ψ + (2 + K)Ψ/N, ZeRO-3 = (4 + K)Ψ/N. Los resultados coinciden con los que publica el paper (120; 31,4; 16,6; 1,9 GB). No incluye activaciones."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Memoria de estado del modelo por GPU: 7.500 millones de parámetros en 64 GPU",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "Paralelismo de datos",
+            "ZeRO-1",
+            "ZeRO-2",
+            "ZeRO-3"
+          ],
+          "datasets": [
+            {
+              "label": "GB por GPU",
+              "data": [
+                120,
+                31.4,
+                16.6,
+                1.88
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "title": {
+                "display": true,
+                "text": "GB por GPU (sin activaciones)"
+              }
+            },
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Estrategia"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Datos del paper ZeRO: Memory Optimizations Toward Training Trillion Parameter Models (Rajbhandari et al.), tabla 1, fila de 64 GPU. Una GPU de unos 80 GB no alcanza con DP estándar y sobra con ZeRO-3."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "4. Optimizaciones de inferencia: qué medir y qué limita",
+      "md": "Al servir un modelo el objetivo es un sistema **rápido, de buena calidad y barato**, y casi siempre hay que ceder en algo. La clase muestra capturas de precios de OpenAI, Anthropic y Google (del 26 de octubre de 2026) para remarcar que el costo por token es parte del diseño, no un detalle.\n\n**Tres métricas de tiempo:**\n\n- **TTFT** (*time to first token*): cuánto tarda en aparecer el primer token. Es lo que siente quien chatea.\n- **TPOT** (*time per output token*): cuánto tarda cada token siguiente. Define la velocidad de \"tipeo\".\n- **TTLT** (*time to last token*): cuánto tarda la respuesta completa; aproximadamente TTFT + TPOT × (tokens generados − 1).\n\nEjemplo: con TTFT de 0,4 s y TPOT de 25 ms, una respuesta de 401 tokens tarda 0,4 + 0,025 × 400 = 10,4 s.\n\n**Dos fases distintas.** Generar tiene dos etapas con comportamiento opuesto. En el **prefill**, el modelo procesa todo el prompt de una vez: muchos tokens en paralelo, muchas cuentas por cada peso leído. Esa fase define el TTFT. En el **decode**, genera de a un token: para cada token nuevo tiene que leer **todos los pesos** desde la HBM y hacer muy pocas cuentas con ellos. Esa fase define el TPOT.\n\n**Cuatro conceptos para saber qué te frena:**\n\n- **Capacidad de cómputo**: operaciones por segundo (FLOPS).\n- **Ancho de banda de memoria**: bytes transferidos por segundo.\n- **Intensidad aritmética**: operaciones hechas divididas por bytes movidos (FLOP/byte).\n- **Punto de cresta** (*ridge point*): la intensidad donde se cruzan los dos límites, igual a capacidad de cómputo dividida por ancho de banda. Por debajo, la tarea está **limitada por memoria**; por encima, **limitada por cómputo**.\n\nCon los órdenes de magnitud de la clase (unos 1.000 TFLOPS y 1 TB/s), el punto de cresta queda cerca de **1.000 FLOP/byte**. Multiplicar una matriz de pesos por un solo vector (lo que pasa en el decode con un pedido) da alrededor de **1 FLOP/byte**: el chip pasa casi todo el tiempo esperando datos. La salida natural es **agrupar pedidos en lotes**: los pesos se leen una vez y se usan para muchos usuarios, y la intensidad sube casi en proporción al tamaño del lote. Otras palancas conocidas que atacan el mismo cuello son guardar los pesos con menos bits (cuantización) y achicar lo que hay que leer por token, que es justamente lo que hacen las técnicas de KV cache del próximo tema."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Intensidad aritmética según el tamaño del lote",
+      "lenguaje": "python",
+      "codigo": "# Intensidad aritmética de multiplicar una matriz de pesos d x d (fp16) por un lote de B vectores\nd = 8192\ncresta = 1000e12 / 1e12   # FLOP/byte con los órdenes de magnitud de la clase: ~1000 TFLOPS y ~1 TB/s\n\nfor B in (1, 16, 256, 4096):\n    flops = 2 * B * d * d                       # una multiplicación y una suma por peso y vector\n    bytes_ = 2 * d * d + 2 * 2 * B * d          # leer pesos + leer entradas y escribir salidas\n    I = flops / bytes_\n    limite = \"memoria\" if I < cresta else \"cómputo\"\n    print(f\"B={B:5d}  intensidad={I:8.1f} FLOP/byte  -> limitado por {limite}\")",
+      "salida": "B=    1  intensidad=     1.0 FLOP/byte  -> limitado por memoria\nB=   16  intensidad=    15.9 FLOP/byte  -> limitado por memoria\nB=  256  intensidad=   240.9 FLOP/byte  -> limitado por memoria\nB= 4096  intensidad=  2048.0 FLOP/byte  -> limitado por cómputo",
+      "pie": "Corre sin bibliotecas. Calculado contando 2 FLOP por peso y por vector, y los bytes de leer los pesos en FP16 más las entradas y salidas. El punto de cresta usa los órdenes de magnitud de la clase, no la ficha técnica de una GPU concreta: en una GPU real la cresta puede quedar más baja y el lote necesario, más chico."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "5. KV cache: no recalcular lo que ya calculaste",
+      "md": "**La idea.** En un modelo autorregresivo, cada token nuevo atiende a **todos** los anteriores: necesita sus claves $K$ y sus valores $V$ en cada capa. Esas claves y valores no cambian cuando llega un token nuevo, así que se **guardan en una caché** y se reutilizan. Sin caché, generar el token 1.000 implicaría recalcular las proyecciones de los 999 anteriores; con caché, solo se calcula la del token nuevo y se lee el resto.\n\n**Cuánto ocupa.** La clase no da una fórmula; la sacamos contando. Por cada token, cada capa guarda un vector $K$ y uno $V$ por cada cabeza de clave y valor:\n\n$$\\text{bytes} = 2 \\times \\text{capas} \\times \\text{cabezas KV} \\times \\text{dim. de cabeza} \\times \\text{bytes por número} \\times \\text{tokens} \\times \\text{pedidos}$$\n\nPara un modelo ilustrativo de 32 capas, 32 cabezas de dimensión 128 y FP16: 2 × 32 × 32 × 128 × 2 = 524.288 bytes, **medio megabyte por token**. Una conversación de 4.096 tokens ocupa 2 GiB; 16 de esas en paralelo, 32 GiB. La caché suele limitar cuántos usuarios atendés a la vez más que los pesos mismos.\n\n**Tres formas de que entre mejor**, todas en la clase:\n\n1. **Organizar mejor: PagedAttention** (Kwon et al., 2023). Reservar para cada pedido un bloque contiguo del largo máximo desperdicia espacio reservado y no usado, y fragmenta la memoria. PagedAttention guarda los vectores en **bloques** chicos, no contiguos, y lleva una **tabla** que dice qué bloque tiene qué tokens, como la memoria virtual de un sistema operativo. Hay un compromiso: bloques chicos fragmentan menos pero agregan más sobrecarga de búsqueda; bloques grandes, al revés. El sistema **vLLM**, construido sobre esta idea, reporta casi cero desperdicio en la caché y entre 2 y 4 veces más throughput que FasterTransformer y Orca a igual latencia.\n2. **Usar menos vectores: compartir cabezas.** En la atención multicabeza clásica (**MHA**) cada cabeza de consulta tiene su clave y su valor. En **GQA** (atención de consultas agrupadas), varias cabezas de consulta comparten un par clave-valor; en **MQA**, todas comparten uno solo. El ejemplo de la clase: con 24 cabezas de consulta y 2 grupos de clave y valor, la caché se reduce más de un 90 % (exactamente 1 − 2/24 = 91,7 %).\n3. **Usar vectores más chicos: MLA** (atención latente multicabeza, de DeepSeek-V2, 2024). Guarda una representación **comprimida** de claves y valores en lugar de los vectores de tamaño completo, y la expande al calcular.\n\nFijate el patrón: el decode está limitado por memoria, y la caché es justamente lo que se lee en cada paso además de los pesos. Achicar la caché acelera y a la vez deja atender más pedidos."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Calculadora de KV cache: MHA, GQA y MQA",
+      "lenguaje": "python",
+      "codigo": "GiB = 1024 ** 3\n\ndef kv_bytes(capas, cabezas_kv, dim_cabeza, tokens, lote=1, bytes_por_valor=2):\n    # 2 = una K y una V por capa, por cabeza KV, por token\n    return 2 * capas * cabezas_kv * dim_cabeza * bytes_por_valor * tokens * lote\n\n# Modelo ilustrativo: 32 capas, 32 cabezas de consulta de dimensión 128, fp16\nfor nombre, kv in ((\"MHA (32 cabezas KV)\", 32), (\"GQA (8 cabezas KV)\", 8), (\"MQA (1 cabeza KV)\", 1)):\n    por_token = kv_bytes(32, kv, 128, 1)\n    total = kv_bytes(32, kv, 128, 4096, lote=16)\n    print(f\"{nombre:20s} {por_token / 1024:6.0f} KiB/token   4096 tokens x 16 pedidos = {total / GiB:5.1f} GiB\")\n\n# Diapositivas: h = 24 cabezas de consulta y G = 2 grupos de clave/valor\nprint(f\"ahorro con h=24, G=2: {1 - 2 / 24:.1%}\")",
+      "salida": "MHA (32 cabezas KV)     512 KiB/token   4096 tokens x 16 pedidos =  32.0 GiB\nGQA (8 cabezas KV)      128 KiB/token   4096 tokens x 16 pedidos =   8.0 GiB\nMQA (1 cabeza KV)        16 KiB/token   4096 tokens x 16 pedidos =   1.0 GiB\nahorro con h=24, G=2: 91.7%",
+      "pie": "Corre sin bibliotecas. La configuración (32 capas, 32 cabezas de consulta de dimensión 128, FP16) es ilustrativa. KiB y GiB son potencias de 1.024."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: caché, capacidad y un token especulativo",
+      "md": "Tres cuentas para hacer con papel. La regla que las une: **en inferencia, contá bytes antes que operaciones**.",
+      "pasos": [
+        "KV cache por token con GQA de 8 cabezas KV, 32 capas, dimensión 128 y FP16: 2 × 32 × 8 × 128 × 2 = 131.072 bytes = 128 KiB.",
+        "Una secuencia de 8.192 tokens: 131.072 × 8.192 = 1.073.741.824 bytes = 1 GiB exacto.",
+        "GPU ilustrativa de 80 GB con un modelo de 8.000 millones de parámetros en FP16: pesos = 16 GB. Reservando 10 % (8 GB) para activaciones y buffers, quedan 80 − 16 − 8 = 56 GB.",
+        "Secuencias simultáneas: 56 × 10⁹ / 1,0737 × 10⁹ ≈ 52,2, o sea 52. Con MHA (32 cabezas KV) cada secuencia ocupa 4 GiB y entran solo 13.",
+        "Decodificación especulativa con vocabulario de 4 tokens: objetivo p = (0,50; 0,30; 0,15; 0,05) y borrador q = (0,40; 0,40; 0,10; 0,10).",
+        "El borrador propone \"la\" (q = 0,40, p = 0,30). Se acepta con probabilidad mín(1; 0,30/0,40) = 0,75.",
+        "Si se rechaza, se re-muestrea del residuo máx(p − q; 0) = (0,10; 0; 0,05; 0), normalizado: (2/3; 0; 1/3; 0). Nunca vuelve a salir \"la\", que el borrador ya sobre-representaba.",
+        "Tasa de aceptación total: α = Σ mín(p, q) = 0,40 + 0,30 + 0,10 + 0,05 = 0,85, la misma que mide el código."
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "6. Decodificación especulativa: un borrador rápido y un verificador exacto",
+      "md": "**La observación.** En el decode, una pasada del modelo grande cuesta casi lo mismo para 1 token que para 5, porque lo caro es leer los pesos, no hacer las cuentas. Si alguien nos adivinara los próximos tokens, el modelo grande podría **verificarlos todos en una sola pasada**.\n\n**El método** (Chen et al., 2023; con una propuesta paralela de Leviathan et al., 2022). Un **LLM borrador**, chico y rápido, propone $\\gamma$ tokens uno tras otro. El **LLM objetivo** los evalúa a todos en una pasada y decide, de izquierda a derecha, cuáles acepta. La regla de aceptación para un token $x$ con probabilidad $p(x)$ en el objetivo y $q(x)$ en el borrador:\n\n- Si el objetivo está **más seguro** que el borrador ($p(x) \\ge q(x)$), se acepta.\n- Si no, se acepta con probabilidad $p(x)/q(x)$.\n- Si se rechaza, se re-muestrea un token de la distribución **residual** $\\max(p - q, 0)$ normalizada, y se cortan los tokens propuestos que venían después.\n\nLo notable es que esta regla hace que los tokens que salen tengan **exactamente la distribución del modelo objetivo**: no es una aproximación. El paper de Chen et al. lo describe como un esquema de muestreo de rechazo modificado que preserva la distribución del objetivo (salvo diferencias numéricas del hardware). **Bonus**: si se aceptan todos, la misma pasada del objetivo ya calculó la distribución del token siguiente, así que sale **un token extra gratis**.\n\n**Cuánto acelera.** Si cada token propuesto se acepta con probabilidad $\\alpha$, independientemente de los demás (una simplificación), la cantidad esperada de tokens por pasada del modelo grande es\n\n$$\\mathbb{E}[\\text{tokens}] = 1 + \\alpha + \\alpha^2 + \\dots + \\alpha^{\\gamma} = \\frac{1 - \\alpha^{\\gamma+1}}{1-\\alpha}$$\n\nCon $\\alpha = 0{,}85$ y $\\gamma = 5$, unos 4,15 tokens por pasada. Pero el borrador también cuesta: hay que restarle sus $\\gamma$ pasadas. Los números reales publicados: Chen et al. reportan una aceleración de 2 a 2,5 veces con Chinchilla de 70.000 millones de parámetros en un entorno distribuido, sin perder calidad; Leviathan et al. reportan de 2 a 3 veces con T5-XXL, con salidas idénticas.\n\n**Requisitos.** El borrador tiene que ser **notablemente más rápido** y su distribución del próximo token tiene que **parecerse** a la del objetivo (si no, α baja y se rechaza casi todo). Para alinearlos, **DistillSpec** (Zhou et al., 2023) entrena el borrador con destilación de conocimiento desde el objetivo, la idea de docente y alumno de Hinton et al. (2015).\n\n**Predicción multitoken (MTP).** Otra forma de generar varios tokens por paso: entrenar **cabezas de predicción extra** en el propio modelo para que predigan los tokens 2, 3 y siguientes (Gloeckle et al., 2024). Esas predicciones pueden hacer de borrador sin un segundo modelo."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Un paso de decodificación especulativa",
+      "mermaid": "flowchart TD\n  A[\"Contexto actual\"] --> B[\"El borrador propone gamma tokens\"]\n  B --> C[\"El objetivo evalúa todos en una sola pasada\"]\n  C --> D{\"¿p del token es mayor o igual que q?\"}\n  D -- sí --> E[\"Aceptar y pasar al siguiente propuesto\"]\n  D -- no --> F{\"¿Sorteo menor que p sobre q?\"}\n  F -- sí --> E\n  F -- no --> G[\"Re-muestrear del residuo y cortar el resto\"]\n  E --> H{\"¿Quedan tokens propuestos?\"}\n  H -- sí --> D\n  H -- no --> I[\"Token extra gratis del objetivo\"]\n  G --> J[\"Agregar al contexto y repetir\"]\n  I --> J\n  J --> A",
+      "pie": "Regla de aceptación tal como la presenta la clase 5 de CME 295, basada en Chen et al. (2023)."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "La regla de aceptación preserva la distribución del objetivo",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\nrng = np.random.default_rng(0)\nvocab = [\"el\", \"la\", \"un\", \"una\"]\np = np.array([0.50, 0.30, 0.15, 0.05])   # modelo objetivo (grande)\nq = np.array([0.40, 0.40, 0.10, 0.10])   # modelo borrador (chico)\n\ndef un_token():\n    x = rng.choice(4, p=q)                       # el borrador propone\n    if rng.random() < min(1.0, p[x] / q[x]):     # se acepta con prob. min(1, p/q)\n        return x, True\n    resto = np.maximum(p - q, 0)                 # si no, se re-muestrea del residuo\n    return rng.choice(4, p=resto / resto.sum()), False\n\nn = 200_000\nsalida, aceptados = zip(*(un_token() for _ in range(n)))\nfrec = np.bincount(salida, minlength=4) / n\nprint(\"objetivo p :\", p)\nprint(\"obtenido   :\", np.round(frec, 3))\nalfa = np.minimum(p, q).sum()\nprint(f\"aceptación teórica = {alfa:.2f}   medida = {np.mean(aceptados):.3f}\")\n\n# Tokens esperados por paso con gamma propuestas, si cada una se acepta con prob. alfa\nfor gamma in (1, 3, 5, 8):\n    esperados = (1 - alfa ** (gamma + 1)) / (1 - alfa)\n    print(f\"gamma={gamma}: {esperados:.2f} tokens por pasada del modelo grande\")",
+      "salida": "objetivo p : [0.5  0.3  0.15 0.05]\nobtenido   : [0.499 0.3   0.15  0.05 ]\naceptación teórica = 0.85   medida = 0.851\ngamma=1: 1.85 tokens por pasada del modelo grande\ngamma=3: 3.19 tokens por pasada del modelo grande\ngamma=5: 4.15 tokens por pasada del modelo grande\ngamma=8: 5.12 tokens por pasada del modelo grande",
+      "pie": "Corre con NumPy. Simula 200.000 veces la decisión sobre un token propuesto: la frecuencia de cada palabra coincide con p y no con q. Los tokens esperados por paso suponen aceptaciones independientes con la misma α, una simplificación."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Servir un modelo con vLLM (PagedAttention y lotes incluidos)",
+      "lenguaje": "python",
+      "codigo": "# pip install vllm   (necesita GPU)\nfrom vllm import LLM, SamplingParams\n\nprompts = [\n    \"Hello, my name is\",\n    \"The president of the United States is\",\n    \"The capital of France is\",\n    \"The future of AI is\",\n]\nsampling_params = SamplingParams(temperature=0.8, top_p=0.95)\n\nllm = LLM(model=\"facebook/opt-125m\")          # vLLM administra la KV cache con PagedAttention\noutputs = llm.generate(prompts, sampling_params)  # los cuatro prompts se procesan en lote\nfor output in outputs:\n    prompt = output.prompt\n    generated_text = output.outputs[0].text\n    print(f\"Prompt: {prompt!r}, Generated text: {generated_text!r}\")\n\n# Como servidor compatible con la API de OpenAI, desde la terminal:\n#   vllm serve Qwen/Qwen2.5-1.5B-Instruct",
+      "pie": "Ejemplo de inferencia por lotes de la guía de inicio rápido de vLLM. Necesita instalar vllm, GPU y descargar el modelo; no se ejecutó acá."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes, costos y límites",
+      "md": "- **Calcular la memoria de entrenamiento con los pesos solamente.** Con Adam en precisión mixta son 16 bytes por parámetro **más** activaciones. Un modelo de 7.000 millones \"que pesa 14 GB\" no se entrena en una GPU de 24 GB.\n- **Creer que FlashAttention aproxima.** Da el mismo resultado que la atención estándar; lo que cambia es el orden de las cuentas y el tráfico de memoria.\n- **Olvidarse de la KV cache al dimensionar un servicio.** Se elige la GPU por los pesos y después no entran más de un puñado de usuarios con contexto largo. Calculá caché por token × contexto × usuarios simultáneos antes de comprar.\n- **Medir solo throughput o solo latencia.** Lotes más grandes suben los tokens por segundo totales pero pueden empeorar el TPOT de cada usuario. Fijá un objetivo de TTFT y TPOT y maximizá el throughput dentro de ese límite.\n- **Usar un borrador que no se parece al objetivo.** Con α baja, la decodificación especulativa **frena** en lugar de acelerar: pagás las pasadas del borrador y casi todo se rechaza. Medí la tasa de aceptación en tu tráfico real, que depende del tipo de texto (el código suele ser más predecible que la prosa).\n- **Paralelizar de más.** Cada forma de paralelismo agrega comunicación. TP entre servidores lentos, o ZeRO-3 con una red pobre, puede terminar más lento que menos GPU bien usadas. La clase lo marca: baja utilización y comunicación son los límites del escalado.\n- **Copiar números de otra GPU.** Los órdenes de magnitud de esta lección sirven para razonar; para decidir, usá la ficha técnica de tu hardware.\n\n**Un caso real.** La clase cierra con un dato que conviene recordar: la optimización de inferencia sigue siendo un área activa de investigación, y cita las comparaciones de velocidad y precio entre proveedores de Artificial Analysis (29 de octubre de 2026). Los mismos modelos, servidos por proveedores distintos, dan velocidades distintas: la diferencia está en estas técnicas."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Dimensioná un servidor de inferencia",
+      "md": "Un estudio contable quiere un asistente interno que responda consultas sobre normativa con contextos largos (8.192 tokens). Tenés una GPU de 80 GB y un modelo de 8.000 millones de parámetros con 32 capas y cabezas de dimensión 128. Vas a calcular cuántas consultas simultáneas entran y si vale la pena la decodificación especulativa.",
+      "pasos": [
+        "Calculá la memoria de los pesos en FP16.",
+        "Reservá un 10 % de la GPU para activaciones y buffers y calculá la memoria libre para la KV cache.",
+        "Calculá la KV cache por secuencia de 8.192 tokens con MHA (32 cabezas KV) y con GQA (8 cabezas KV).",
+        "Dividí la memoria libre por la caché de una secuencia y redondeá hacia abajo, para los dos casos.",
+        "Con un borrador que cuesta el 5 % de una pasada del modelo grande, γ = 4 y α = 0,8, calculá los tokens esperados por paso y la aceleración neta.",
+        "Repetí la aceleración con α = 0,3 y decidí en qué caso conviene."
+      ],
+      "listo": "Está bien si: los pesos dan 16 GB; la memoria libre da 56 GB; la caché por secuencia da 4 GiB con MHA y 1 GiB con GQA; entran 13 y 52 secuencias; con α = 0,8 la aceleración es cercana a 2,8 veces y con α = 0,3 apenas 1,2 veces. Si mezclaste GB (10⁹) con GiB (2³⁰) vas a ver diferencias de alrededor del 7 %.",
+      "solucion": "Una solución que corre sin bibliotecas:\n\n```python\nmemoria_gpu = 80e9                 # bytes (GPU ilustrativa de 80 GB)\npesos = 8e9 * 2                    # 8.000 millones de parámetros en fp16\nreserva = 0.10 * memoria_gpu       # activaciones, buffers y margen\nlibre = memoria_gpu - pesos - reserva\n\ndef kv_por_token(capas, cabezas_kv, dim, bytes_=2):\n    return 2 * capas * cabezas_kv * dim * bytes_\n\nfor nombre, kv in ((\"MHA\", 32), (\"GQA\", 8)):\n    por_secuencia = kv_por_token(32, kv, 128) * 8192\n    print(f\"{nombre}: {por_secuencia / 2**30:.2f} GiB por secuencia de 8192 tokens \"\n          f\"-> caben {int(libre // por_secuencia)} secuencias a la vez\")\n\nalfa, gamma = 0.8, 4\ntokens = (1 - alfa ** (gamma + 1)) / (1 - alfa)\ncosto = gamma * 0.05 + 1           # borrador = 5 % del costo de una pasada del grande\nprint(f\"especulativa: {tokens:.2f} tokens por paso, aceleración ≈ {tokens / costo:.2f}x\")\n```\n\nSalida:\n\n```\nMHA: 4.00 GiB por secuencia de 8192 tokens -> caben 13 secuencias a la vez\nGQA: 1.00 GiB por secuencia de 8192 tokens -> caben 52 secuencias a la vez\nespeculativa: 3.36 tokens por paso, aceleración ≈ 2.80x\n```\n\nLa cuenta especulativa: (1 − 0,8⁵) / (1 − 0,8) = (1 − 0,32768) / 0,2 ≈ 3,36 tokens por paso. Cada paso cuesta 1 pasada del grande más 4 del borrador a 0,05 cada una, 1,2 en total; 3,36 / 1,2 ≈ 2,80 veces. Si α bajara a 0,3, los tokens serían (1 − 0,3⁵) / 0,7 ≈ 1,43 y la aceleración 1,43 / 1,2 ≈ 1,19: casi no conviene."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "En sistemas de LLM, **mover datos cuesta más que calcular**. Para que **entre**: repartí lo que se repite (ZeRO, paralelismos), organizá mejor la memoria (PagedAttention) y guardá menos o más chico (GQA, MLA). Para que sea **rápido**: aprovechá la jerarquía de la GPU (FlashAttention), juntá pedidos en lotes y generá más de un token por pasada del modelo grande (decodificación especulativa, MTP). Antes de optimizar, contá bytes."
+    }
+  ],
+  "resumen": [
+    "La GPU tiene **HBM** grande y lenta y **SRAM** chica y rápida; muchas operaciones de un LLM están limitadas por cuánto se mueve, no por cuánto se calcula.",
+    "**FlashAttention** calcula la atención por bloques en la SRAM con **softmax en línea** y recomputación: hace más cuentas, tarda menos y da el resultado exacto.",
+    "Entrenar con Adam en precisión mixta pide **16 bytes por parámetro** más activaciones; **ZeRO** reparte estados, gradientes y parámetros entre GPU, y los paralelismos **tensorial, de pipeline, de contexto y de expertos** reparten la cuenta misma.",
+    "En inferencia importan **TTFT**, **TPOT** y TTLT; el decode tiene intensidad aritmética bajísima, por eso se agrupan pedidos en lotes.",
+    "La **KV cache** evita recalcular claves y valores pero crece con capas, cabezas, contexto y usuarios; **PagedAttention**, **GQA/MQA** y **MLA** la hacen entrar.",
+    "La **decodificación especulativa** deja que un borrador proponga tokens y el modelo grande los verifique en una pasada, con una regla que preserva exactamente su distribución."
+  ],
+  "glosario": [
+    {
+      "es": "HBM",
+      "en": "high bandwidth memory",
+      "def": "Memoria principal de la GPU: grande (del orden de 100 GB) pero mucho más lenta que la SRAM del chip."
+    },
+    {
+      "es": "Softmax en línea",
+      "en": "online softmax",
+      "def": "Cálculo del softmax por bloques con un máximo y una suma acumulados que se reescalan; base de FlashAttention."
+    },
+    {
+      "es": "ZeRO",
+      "en": "Zero Redundancy Optimizer",
+      "def": "Técnica que reparte entre GPU los estados del optimizador, los gradientes y los parámetros para no duplicarlos."
+    },
+    {
+      "es": "Paralelismo de pipeline",
+      "en": "pipeline parallelism",
+      "def": "Reparto de las capas de un modelo en etapas, cada una en una GPU, procesando microlotes en cadena."
+    },
+    {
+      "es": "TPOT",
+      "en": "time per output token",
+      "def": "Tiempo que tarda cada token después del primero; lo define la fase de decode."
+    },
+    {
+      "es": "KV cache",
+      "en": "key-value cache",
+      "def": "Memoria donde se guardan las claves y valores de los tokens anteriores para no recalcularlos al generar."
+    },
+    {
+      "es": "PagedAttention",
+      "en": "PagedAttention",
+      "def": "Gestión de la KV cache en bloques no contiguos con una tabla de búsqueda, como la memoria virtual."
+    },
+    {
+      "es": "Decodificación especulativa",
+      "en": "speculative decoding",
+      "def": "Un modelo borrador propone tokens y el modelo objetivo los verifica en una pasada, preservando su distribución."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "¿Por qué FlashAttention es más rápida que la atención estándar si hace más operaciones?",
+      "opciones": [
+        "Porque aproxima el softmax",
+        "Porque lee y escribe mucho menos en la HBM, que es lo que más tarda",
+        "Porque usa menos cabezas",
+        "Porque no necesita la matriz V"
+      ],
+      "correcta": 1,
+      "explicacion": "Calcula por bloques en la SRAM y no materializa la matriz N × N en la HBM. El resultado es **exacto**; lo que baja es el tráfico de memoria."
+    },
+    {
+      "pregunta": "Un modelo de 2.000 millones de parámetros se entrena con Adam en precisión mixta en 8 GPU con ZeRO-3. ¿Cuánta memoria de estado del modelo usa cada GPU (sin activaciones)?",
+      "opciones": [
+        "32 GB",
+        "4 GB",
+        "16 GB",
+        "0,5 GB"
+      ],
+      "correcta": 1,
+      "explicacion": "16 bytes × 2 × 10⁹ = 32 GB en total; ZeRO-3 lo reparte entero: 32 / 8 = **4 GB** por GPU."
+    },
+    {
+      "pregunta": "Con 32 capas, 8 cabezas KV de dimensión 128 y FP16, ¿cuánto ocupa la KV cache por token?",
+      "opciones": [
+        "64 KiB",
+        "128 KiB",
+        "256 KiB",
+        "512 KiB"
+      ],
+      "correcta": 1,
+      "explicacion": "2 × 32 × 8 × 128 × 2 bytes = 131.072 bytes = **128 KiB**."
+    },
+    {
+      "pregunta": "En el decode con un solo pedido, la GPU está casi siempre esperando datos. ¿Qué cambio sube más la intensidad aritmética?",
+      "opciones": [
+        "Usar más capas",
+        "Agrupar muchos pedidos en un lote",
+        "Aumentar la temperatura de muestreo",
+        "Desactivar la KV cache"
+      ],
+      "correcta": 1,
+      "explicacion": "Con un lote, cada peso leído se usa para muchos vectores: la intensidad crece casi en proporción al **tamaño del lote**."
+    },
+    {
+      "pregunta": "En decodificación especulativa, el borrador propone un token con q = 0,6 y el objetivo le da p = 0,3. ¿Qué pasa?",
+      "opciones": [
+        "Se acepta siempre",
+        "Se rechaza siempre",
+        "Se acepta con probabilidad 0,5; si no, se re-muestrea del residuo",
+        "Se acepta con probabilidad 0,3"
+      ],
+      "correcta": 2,
+      "explicacion": "Como p < q, se acepta con probabilidad p/q = 0,3/0,6 = **0,5**; si se rechaza, se muestrea de máx(p − q, 0) normalizado, lo que preserva la distribución del objetivo."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "CME 295: Syllabus (Lecture 5: LLM systems)",
+      "url": "https://cme295.stanford.edu/syllabus/"
+    },
+    {
+      "nombre": "CME 295: diapositivas de la clase 5",
+      "url": "https://cme295.stanford.edu/slides/fall26-cme295-lecture5.pdf"
+    },
+    {
+      "nombre": "FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness (arXiv)",
+      "url": "https://arxiv.org/abs/2205.14135"
+    },
+    {
+      "nombre": "ZeRO: Memory Optimizations Toward Training Trillion Parameter Models (arXiv)",
+      "url": "https://arxiv.org/abs/1910.02054"
+    },
+    {
+      "nombre": "Efficient Memory Management for Large Language Model Serving with PagedAttention (arXiv)",
+      "url": "https://arxiv.org/abs/2309.06180"
+    },
+    {
+      "nombre": "Accelerating Large Language Model Decoding with Speculative Sampling (arXiv)",
+      "url": "https://arxiv.org/abs/2302.01318"
+    },
+    {
+      "nombre": "Fast Inference from Transformers via Speculative Decoding (arXiv)",
+      "url": "https://arxiv.org/abs/2211.17192"
+    },
+    {
+      "nombre": "PyTorch: torch.nn.functional.scaled_dot_product_attention",
+      "url": "https://docs.pytorch.org/docs/2.15/generated/torch.nn.functional.scaled_dot_product_attention.html"
+    }
+  ],
+  "verificado": "2026-12-16",
+  "videos": [
+    {
+      "titulo": "KV Cache - Explained",
+      "url": "https://www.youtube.com/watch?v=8nD5DeNGNHU",
+      "idioma": "en",
+      "tema": "Qué guarda la KV cache y por qué acelera",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "LLM Optimization KV Cache Flash Attention MQA GQA",
+      "url": "https://www.youtube.com/watch?v=YWEuPPu74WE",
+      "idioma": "en",
+      "tema": "KV cache, FlashAttention, MQA y GQA",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "Speculative decoding explained in 9 minutes",
+      "url": "https://www.youtube.com/watch?v=6bp6yZerUsE",
+      "idioma": "en",
+      "tema": "Decodificación especulativa",
+      "verificado": "2026-12-16"
+    }
+  ]
+}

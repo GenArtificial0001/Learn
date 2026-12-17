@@ -1,0 +1,373 @@
+{
+  "id": "C-1308",
+  "titulo": "LLMs de difusión (20 nov)",
+  "subtitulo": "Entender cómo un modelo genera texto destapando una secuencia enmascarada, entrenarlo en juguete y elegir pasos y re-enmascarado sin perder coherencia",
+  "modulo": "Stanford University · CME 295: Transformers & Large Language Models · Módulo 8",
+  "programa": "stanford-cme295",
+  "minutos": 37,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Explicar por qué la generación autorregresiva es lenta y propaga errores, y qué propone la difusión como alternativa",
+    "Distinguir difusión continua sobre embeddings, difusión discreta con matriz de transición y difusión enmascarada con estado absorbente",
+    "Escribir e interpretar la pérdida de la difusión enmascarada (entropía cruzada en los huecos pesada por 1/t) y compararla con BERT",
+    "Simular la inferencia de un dLLM y explicar el problema del muestreo en paralelo con una cuenta a mano",
+    "Comparar estrategias de desenmascarado y re-enmascarado (confianza, ReMDM, PRISM, difusión por bloques) y sus costos"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla la **clase 8 de CME 295: Transformers & Large Language Models** (Stanford University), dictada el 20 de noviembre de 2026 con el título *Lecture 8: Diffusion LLMs*. Hasta acá el curso trabajó con modelos **autorregresivos**, que escriben un token por vez de izquierda a derecha. Esta clase presenta otra forma de generar texto: arrancar de un \"borrador\" completamente ruidoso y limpiarlo de a poco, como hacen los modelos que generan imágenes.\n\nLos temas oficiales del módulo, en orden:\n\n1. Difusión continua, discreta y enmascarada\n2. Entrenamiento, inferencia y re-enmascarado\n\nEl syllabus los lista como *Continuous diffusion, Discrete diffusion, Masked diffusion, Training, Inference, Remasking* y agrega una *Discussion* final (velocidad, costos y desafíos abiertos), que acá aparece al cierre del segundo tema.\n\nEl recorrido va de lo intuitivo a lo formal: por qué alguien querría dejar de escribir de izquierda a derecha, cómo funciona la difusión con ruido gaussiano en imágenes, por qué copiarla tal cual al texto no anda, cómo se pasa a ruido discreto y, en particular, al **enmascarado**, que es la variante que usan hoy los LLMs de difusión. Después vemos cómo se entrena (es, en el fondo, un \"completá los huecos\" con un peso especial), cómo se genera (desenmascarar en pocos pasos) y por qué hace falta **re-enmascarar** para corregir errores.\n\nHay dos programas que corren con NumPy y biblioteca estándar: uno muestra por qué el ruido continuo complica al texto y otro es un LLM de difusión de juguete, con entrenamiento, inferencia y re-enmascarado, que podés ejecutar en cualquier computadora."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Antes de empezar: por qué no escribir de izquierda a derecha",
+      "md": "Un modelo autorregresivo (lo que la clase llama **ARM**, *autoregressive model*) genera así: mira el prompt, elige el próximo token, lo agrega, vuelve a mirar todo, elige otro. Para una respuesta de 500 tokens hacen falta 500 pasadas del modelo, una detrás de otra. Ninguna se puede adelantar, porque cada token depende de los anteriores. Eso tiene dos costos que las diapositivas señalan:\n\n- **Lentitud**: la cantidad de pasadas crece con el largo de la salida. El hardware moderno es muy bueno haciendo muchas cuentas en paralelo, y la generación token a token desperdicia esa capacidad.\n- **Propagación de errores**: si el modelo elige mal un token temprano, no hay vuelta atrás. Todo lo que sigue se condiciona a ese error.\n\nAhora pensá cómo escribís vos un mail importante. Rara vez lo hacés palabra por palabra sin volver. Primero tirás una idea general (\"aviso que el camión llega tarde, pido disculpas, propongo nueva fecha\"), después completás frases y al final corregís detalles. La clase lo resume como **ir de un borrador a la salida final**.\n\nLos modelos de imágenes como los de difusión ya trabajan así: arrancan de ruido puro y en cada paso lo limpian un poco, mejorando toda la imagen a la vez. La pregunta de la clase es: ¿se puede hacer lo mismo con texto? Si se puede, cada pasada del modelo podría decidir varios tokens a la vez, en cualquier posición, y además volver sobre los que quedaron mal. A esos modelos se los llama **LLMs de difusión** (*diffusion LLMs* o **dLLMs**), y la clase los presenta como un paradigma distinto de los ARM."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 1a. Difusión continua: ruido gaussiano, de las imágenes al texto",
+      "md": "**La idea en imágenes.** El modelo de referencia es **DDPM** (*Denoising Diffusion Probabilistic Models*, Ho, Jain y Abbeel, 2020). Tiene dos procesos:\n\n- **Proceso hacia adelante** (fijo, no se aprende): a una imagen limpia $x_0$ le sumás un poquito de ruido gaussiano, obtenés $x_1$; le sumás otro poquito, obtenés $x_2$; y así durante $T$ pasos (en DDPM, $T = 1000$). Cada paso es $q(x_t \\mid x_{t-1}) = \\mathcal{N}(\\sqrt{1-\\beta_t}\\,x_{t-1},\\ \\beta_t I)$, donde $\\beta_t$ es un número chico que dice cuánto ruido entra en el paso $t$ (el **cronograma de ruido**). Al final, $x_T$ es ruido puro: no queda nada de la imagen.\n- **Proceso hacia atrás** (el que se aprende): una red neuronal mira $x_t$ y el número $t$ y estima qué ruido hay que sacar para volver a $x_{t-1}$. Si aprende bien a sacar ruido, podés arrancar de ruido inventado y, paso a paso, llegar a una imagen nueva.\n\nHay un atajo muy útil: no hace falta aplicar el ruido paso por paso. Si llamás $\\bar\\alpha_t = \\prod_{s=1}^{t}(1-\\beta_s)$, se cumple que $x_t = \\sqrt{\\bar\\alpha_t}\\,x_0 + \\sqrt{1-\\bar\\alpha_t}\\,\\varepsilon$ con $\\varepsilon$ ruido gaussiano estándar. Es decir, $x_t$ es una mezcla de **señal** (peso $\\sqrt{\\bar\\alpha_t}$) y **ruido** (peso $\\sqrt{1-\\bar\\alpha_t}$). Para entrenar, elegís un $t$ al azar, armás $x_t$ en un solo paso y le pedís a la red que adivine el $\\varepsilon$ que usaste. La pérdida simplificada de DDPM es el error cuadrático medio $\\lVert \\varepsilon - \\varepsilon_\\theta(x_t, t)\\rVert^2$. El paper reporta con esto una FID de 3,17 en CIFAR-10, que era el mejor valor publicado en ese momento.\n\n**Llevarlo al texto.** El texto no es continuo: \"camión\" y \"depósito\" son símbolos, no números. El primer intento (por ejemplo **Diffusion-LM**, Li y otros, 2022, que cita la clase) fue hacer la difusión en el **espacio de embeddings**: cada token se convierte en su vector, se le suma ruido gaussiano, la red aprende a sacarlo y al final cada vector se **redondea** al embedding válido más cercano para volver a un token.\n\n**Por qué cuesta.** Las diapositivas marcan tres problemas:\n\n1. En un espacio de muchas dimensiones, **casi todos los puntos no significan nada**. En una imagen, un píxel con un poco de ruido sigue siendo un color; un vector a mitad de camino entre \"camión\" y \"remito\" no es ninguna palabra.\n2. La pérdida de error cuadrático **no está alineada con el objetivo**: lo que importa es acertar el token después del redondeo, y un vector puede estar \"cerca\" en distancia y redondear a la palabra equivocada.\n3. El ruido gaussiano **no tiene la interpretación** que tiene en imágenes (granulado, desenfoque); en texto no hay un \"un poco de ruido\" natural.\n\nLas mitigaciones que muestra la clase son **fijar** (*clamping*) los embeddings ruidosos al token más cercano durante el muestreo, y trabajar con embeddings a nivel de oración. El programa que sigue te deja ver el problema 1 y 2 con números: cuánto ruido aguanta un embedding antes de redondear mal."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: ruido gaussiano sobre embeddings y redondeo",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\nrng = np.random.default_rng(0)\nvocab = [\"pallet\", \"camión\", \"depósito\", \"remito\"]\nE = rng.normal(size=(4, 8))                 # embedding de 8 dimensiones por palabra\nE /= np.linalg.norm(E, axis=1, keepdims=True)\n\ndef redondear(z):\n    \"\"\"Devuelve el índice de la palabra cuyo embedding está más cerca de z.\"\"\"\n    return int(np.argmin(((E - z) ** 2).sum(axis=1)))\n\nT = 1000\nbetas = np.linspace(1e-4, 0.02, T)          # cronograma lineal de DDPM\nalfa_barra = np.cumprod(1 - betas)\n\nfor t in [1, 100, 300, 500, 700, 999]:\n    aciertos = 0\n    for _ in range(2000):\n        i = rng.integers(4)\n        eps = rng.normal(size=8)\n        x_t = np.sqrt(alfa_barra[t]) * E[i] + np.sqrt(1 - alfa_barra[t]) * eps\n        aciertos += redondear(x_t / np.sqrt(alfa_barra[t])) == i\n    print(f\"t={t:4d}  señal={np.sqrt(alfa_barra[t]):.3f}  ruido={np.sqrt(1-alfa_barra[t]):.3f}\"\n          f\"  redondeo correcto={aciertos/2000:.1%}\")",
+      "salida": "t=   1  señal=1.000  ruido=0.015  redondeo correcto=100.0%\nt= 100  señal=0.946  ruido=0.324  redondeo correcto=94.1%\nt= 300  señal=0.628  ruido=0.778  redondeo correcto=49.4%\nt= 500  señal=0.279  ruido=0.960  redondeo correcto=33.7%\nt= 700  señal=0.083  ruido=0.997  redondeo correcto=27.1%\nt= 999  señal=0.006  ruido=1.000  redondeo correcto=25.1%",
+      "pie": "Solo NumPy. Cronograma lineal de β entre 0,0001 y 0,02 con T = 1000, como en DDPM. Antes de redondear se divide por la señal, que es la mejor estimación de x0 sin red. Con 4 palabras, adivinar al azar da 25 %: a mitad del proceso ya casi no queda información, y una sola dimensión de error alcanza para cambiar de palabra."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 1b. Difusión discreta: corromper tokens con una matriz de transición",
+      "md": "Si el problema es que el texto es discreto, la alternativa es **corromper los tokens directamente**, sin pasar por números continuos. Eso propone **D3PM** (*Structured Denoising Diffusion Models in Discrete State-Spaces*, Austin y otros, 2021), que la clase usa como punto de partida.\n\n**Intuición.** En vez de \"sumar un poco de ruido\", en cada paso cada token puede **cambiarse por otro** con cierta probabilidad. Al principio casi ninguno cambia; al final el texto quedó irreconocible.\n\n**Formalización.** Cada token es un vector *one-hot* $x$ de tamaño $V$ (el tamaño del vocabulario). El paso hacia adelante es $q(x_t \\mid x_{t-1}) = \\mathrm{Cat}(x_t;\\ x_{t-1} Q_t)$, donde $Q_t$ es una **matriz de transición** de $V \\times V$: la entrada $[Q_t]_{ij}$ es la probabilidad de que el token $i$ se convierta en el token $j$ en el paso $t$. Como pasa con DDPM, también hay atajo: $q(x_t \\mid x_0) = \\mathrm{Cat}(x_t;\\ x_0 \\bar Q_t)$ con $\\bar Q_t = Q_1 Q_2 \\cdots Q_t$.\n\nLa gracia de D3PM es que **la forma de la matriz es una decisión de diseño**. El paper estudia varias:\n\n- **Uniforme**: el token se cambia por cualquier otro con la misma probabilidad. Es la que venía de trabajos anteriores (difusión multinomial). Problema: \"camión\" puede volverse \"aeropuerto\" y el modelo, al ver un texto ruidoso, no sabe qué tokens son originales y cuáles son basura.\n- **Gaussiana discretizada**: para datos ordenados (como niveles de gris), es más probable saltar a valores cercanos. Imita el ruido continuo.\n- **Basada en embeddings**: más probable cambiar a palabras parecidas, vecinas en un espacio de embeddings.\n- **Estado absorbente**: hay un token especial, **[MASK]**, y la corrupción solo puede llevar un token a [MASK]. Una vez enmascarado, se queda enmascarado. El paper señala que esta opción conecta la difusión con los modelos que predicen tokens enmascarados, como BERT, y con los autorregresivos.\n\nLos autores reportan que la elección de la matriz mejora los resultados tanto en imágenes como en texto. La que ganó en lenguaje es la última, y es la base del tema que sigue."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Tres formas de ensuciar texto para después limpiarlo",
+      "columnas": [
+        "Variante",
+        "Dónde vive el ruido",
+        "Qué aprende la red",
+        "Ventaja",
+        "Problema principal"
+      ],
+      "filas": [
+        [
+          "Difusión continua (Diffusion-LM)",
+          "Vectores de embedding con ruido gaussiano",
+          "Sacar el ruido de cada vector",
+          "Reusa toda la teoría de DDPM",
+          "Puntos sin significado, redondeo desalineado con el error cuadrático"
+        ],
+        [
+          "Difusión discreta uniforme (D3PM)",
+          "Tokens que se cambian por otros tokens al azar",
+          "Qué token había en cada posición",
+          "Trabaja directo sobre el vocabulario",
+          "No sabés qué tokens del texto ruidoso son originales"
+        ],
+        [
+          "Difusión enmascarada (estado absorbente)",
+          "Tokens que pasan a [MASK] y no vuelven",
+          "Qué token había debajo de cada [MASK]",
+          "Lo visible es siempre correcto; la pérdida se vuelve una entropía cruzada",
+          "Muchas pasadas si querés máxima calidad; no se corrige sola sin re-enmascarar"
+        ]
+      ],
+      "pie": "Resumen propio a partir de las diapositivas de la clase 8 y de los resúmenes de D3PM (Austin y otros, 2021) y MDLM (Sahoo y otros, 2024)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 1c. Difusión enmascarada: el ruido es el [MASK]",
+      "md": "La **difusión enmascarada** (*masked diffusion*) es la difusión discreta con estado absorbente, escrita de la forma más simple posible. La clase sigue el planteo de **Sahoo y otros (2024)**, *Simple and Effective Masked Diffusion Language Models* (conocido como MDLM), y conviene usar tiempo continuo: $t$ va de 0 (texto limpio) a 1 (todo enmascarado).\n\n**Proceso hacia adelante.** Hay una función $\\alpha_t$ que dice **la probabilidad de que un token original siga sin enmascarar hasta el tiempo $t$**. Vale $\\alpha_0 = 1$ (nada tapado) y $\\alpha_1 = 0$ (todo tapado), y baja en el medio. Cada token se enmascara de forma independiente:\n\n$q(x_t^i \\mid x_0^i) = \\alpha_t$ si $x_t^i = x_0^i$, y $1 - \\alpha_t$ si $x_t^i = \\text{[MASK]}$.\n\nEl cronograma más usado es el lineal, $\\alpha_t = 1 - t$: a tiempo $t = 0{,}3$, cada token tiene 30 % de probabilidad de estar tapado. La corrupción es **progresiva**: entre texto limpio y texto todo enmascarado hay un continuo de \"porcentajes de huecos\".\n\n**Dos propiedades que lo hacen manejable.** (1) Lo que ves sin tapar **es siempre el token original**: no hay tokens \"mentirosos\" como en la difusión uniforme. (2) Un token tapado se queda tapado (absorbente). Por eso, en el proceso hacia atrás, la red solo tiene que decidir qué va debajo de cada [MASK]; las posiciones visibles se copian.\n\n**El objetivo.** Queremos maximizar $\\log p_\\theta(x_0)$, la probabilidad que el modelo le da al texto. Calcularla exactamente es imposible (habría que sumar sobre todos los caminos de corrupción), así que la clase la acota en cuatro pasos:\n\n1. **Cota inferior**: con la desigualdad de Jensen, $\\log p_\\theta(x_0) \\ge$ **ELBO** (*Evidence Lower BOund*, cota inferior de la evidencia). Si subís la ELBO, empujás hacia arriba la verosimilitud.\n2. **Expandir** la ELBO en términos por paso de tiempo, cada uno una divergencia KL entre el proceso hacia atrás verdadero y el del modelo.\n3. **Usar las propiedades del enmascarado**: como lo visible es correcto y lo tapado no da información, casi todos los términos se simplifican.\n4. **Deducir la pérdida final**, que en tiempo continuo queda como una **entropía cruzada solo sobre los tokens enmascarados**, con un peso que depende de $t$.\n\nPara el cronograma lineal, la pérdida queda (es la forma que usa también LLaDA, Nie y otros, 2025):\n\n$\\mathcal{L}(\\theta) = -\\,\\mathbb{E}_{t,\\,x_0,\\,x_t}\\Big[\\tfrac{1}{t}\\sum_{i} \\mathbf{1}[x_t^i = \\text{[MASK]}]\\,\\log p_\\theta(x_0^i \\mid x_t)\\Big]$\n\nEn palabras: tapá una fracción $t$ de los tokens, pedile al modelo que adivine los tapados, sumá cuánto se equivocó (en *log*) y multiplicá por $1/t$. El paper de MDLM la describe como una **mezcla de pérdidas clásicas de modelado de lenguaje enmascarado**: un BERT, pero con todos los porcentajes de enmascarado a la vez y bien pesados.\n\n**¿Por qué el $1/t$?** Con $t$ chico hay pocos huecos y son fáciles (casi todo el contexto está a la vista); con $t$ grande hay muchos y son difíciles. El peso compensa que, a $t$ chico, la suma tiene pocos términos: el valor esperado de la cantidad de huecos es $t \\cdot L$, y al dividir por $t$ cada nivel de ruido aporta en la misma escala. El resultado es que el promedio de esta pérdida es una cota superior de $-\\log p_\\theta(x_0)$ y se puede comparar con la perplejidad de un modelo autorregresivo."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Difusión enmascarada: ensuciar tapando y limpiar destapando",
+      "mermaid": "flowchart LR\n  A[\"Texto limpio t = 0: el camión sale del depósito\"] -->|\"tapar cada token con prob. t\"| B[\"t = 0,4: el [M] sale del [M]\"]\n  B -->|\"seguir tapando\"| C[\"t = 1: [M] [M] [M] [M] [M]\"]\n  C -->|\"el modelo predice todos los huecos\"| D[\"Propuesta completa\"]\n  D --> E{\"¿Quedan huecos?\"}\n  E -- sí --> F[\"Comprometer algunos tokens y volver a tapar el resto\"]\n  F --> D\n  E -- no --> G[\"Texto generado\"]",
+      "pie": "Arriba, el proceso hacia adelante (fijo). Abajo, el proceso hacia atrás que se usa al generar: en cada paso el modelo propone todos los huecos, se fijan algunos y el resto vuelve a [MASK]. Basado en las diapositivas de la clase 8."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 2a. Entrenamiento: completar los huecos con todos los porcentajes",
+      "md": "Con la pérdida anterior, el entrenamiento tiene tres pasos, tal como los resume la clase:\n\n1. **Muestrear un nivel de ruido** $t$ entre 0 y 1 y enmascarar esa fracción de tokens (cada token, de forma independiente, con probabilidad $t$).\n2. **Predecir los tokens originales** en las posiciones enmascaradas. La red es un Transformer sin máscara causal: cada posición ve a todas las demás, a izquierda y derecha.\n3. **Calcular la pérdida** (entropía cruzada en los huecos, por $1/t$) y hacer retropropagación.\n\nLa clase lo llama \"aprender a completar los huecos\", y la comparación obligada es con **BERT**. Las diferencias son tres:\n\n| | BERT | Difusión enmascarada |\n|---|---|---|\n| Fracción enmascarada | Fija, 15 % | Al azar entre 0 y 100 % en cada ejemplo |\n| Uso | Aprender representaciones para otras tareas | Generar texto, en 1 a T pasos |\n| Pérdida | Entropía cruzada sin peso | Entropía cruzada por $1/t$, que acota la verosimilitud |\n\nCon 15 % fijo, BERT nunca aprende a escribir desde cero: nunca vio un texto casi todo tapado. El modelo de difusión vio todos los niveles, así que sabe arrancar de \"todo [MASK]\".\n\n**Un caso real.** **LLaDA** (*Large Language Diffusion Models*, Nie y otros, 2025) entrenó desde cero con este esquema un modelo de 8.000 millones de parámetros, con preentrenamiento y ajuste supervisado. Según su resumen, LLaDA 8B es competitivo con LLaMA3 8B en aprendizaje en contexto, sigue instrucciones en diálogos de varios turnos después del ajuste, y maneja la llamada **maldición de la inversión** mejor que GPT-4o en una tarea de completar poemas al revés. Esto último tiene sentido: un modelo autorregresivo aprende \"A es B\" en un solo sentido, mientras que uno de difusión aprende a completar cualquier hueco, adelante o atrás.\n\n**El costo escondido: menos señal por pasada.** Un modelo autorregresivo recibe una señal de error en **todas** las posiciones de cada secuencia (predice cada token desde los anteriores). Uno de difusión solo aprende de las posiciones tapadas, que en promedio son la mitad (si $t$ es uniforme, la fracción esperada es 0,5). Por eso la clase dice que los dLLMs son **menos eficientes en datos**. Las diapositivas citan un trabajo de Wang y otros (2026) que habla de una brecha de cómputo de preentrenamiento de 16 veces, y otro análisis según el cual, comparando con el mismo orden de decisión de tokens, la brecha \"en realidad no es tan grande\". También citan a Nie y otros (2024) comparando la ELBO con la entropía cruzada de los autorregresivos. Es un tema abierto: no tomes ninguna cifra como definitiva.\n\nEl programa de juguete que sigue incluye esta pérdida. Como el \"modelo\" es un predictor ideal que cuenta frases de un corpus chico, podés verificar que el promedio de la pérdida queda muy cerca de la verdadera log-verosimilitud negativa: con 6 frases equiprobables, $\\ln 6 \\approx 1{,}792$."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: un LLM de difusión de cinco tokens",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\nrng = np.random.default_rng(7)\nCORPUS = [s.split() for s in [\n    \"el camión sale del depósito\", \"el camión llega al depósito\",\n    \"el avión sale del aeropuerto\", \"el avión llega al aeropuerto\",\n    \"el tren sale de retiro\",       \"el tren llega a retiro\"]]\nL, M = 5, \"[M]\"\nVOCAB = sorted({w for s in CORPUS for w in s})\n\ndef predecir(x):\n    \"\"\"Denoiser ideal: p(token en cada posición | tokens visibles), contando en el corpus.\"\"\"\n    peso = np.array([np.prod([1.0 if (v == M or v == s[i]) else 0.01\n                              for i, v in enumerate(x)]) for s in CORPUS])\n    peso /= peso.sum()\n    probs = []\n    for i in range(L):\n        p = {w: 0.0 for w in VOCAB}\n        for s, q in zip(CORPUS, peso):\n            p[s[i]] += q\n        probs.append(p)\n    return probs\n\n# --- Entrenamiento: la pérdida de difusión enmascarada (ponderada por 1/t) ---\ndef perdida(x0):\n    t = rng.uniform(0.001, 1)                     # nivel de ruido\n    xt = [M if rng.random() < t else w for w in x0]  # cada token se enmascara con prob. t\n    probs = predecir(xt)\n    ce = sum(-np.log(probs[i][x0[i]]) for i in range(L) if xt[i] == M)\n    return ce / t\n\nest = np.mean([perdida(CORPUS[rng.integers(6)]) for _ in range(20000)])\nprint(f\"Pérdida media (cota de la log-verosimilitud negativa): {est:.3f}   ln(6) = {np.log(6):.3f}\")\n\n# --- Inferencia: arrancar todo enmascarado y desenmascarar en K pasos ---\ndef generar(K, estrategia, revisiones=0):\n    x = [M] * L\n    for paso in range(K):\n        ocultos = [i for i in range(L) if x[i] == M]\n        n = int(np.ceil(len(ocultos) / (K - paso)))\n        probs = predecir(x)\n        if estrategia == \"confianza\":   # comprometer los más seguros primero\n            ocultos.sort(key=lambda i: -max(probs[i].values()))\n        else:\n            rng.shuffle(ocultos)\n        for i in ocultos[:n]:\n            ws, ps = zip(*probs[i].items())\n            x[i] = ws[rng.choice(len(ws), p=np.array(ps) / sum(ps))]\n    for _ in range(revisiones):         # re-enmascarado: revisar el token menos probable\n        conf = []\n        for i in range(L):\n            y = x.copy(); y[i] = M\n            conf.append(predecir(y)[i][x[i]])\n        i = int(np.argmin(conf))\n        y = x.copy(); y[i] = M\n        ws, ps = zip(*predecir(y)[i].items())\n        x[i] = ws[rng.choice(len(ws), p=np.array(ps) / sum(ps))]\n    return x\n\nprint(\"Ejemplo con K=1:\", \" \".join(generar(1, \"aleatorio\")))\nfor K, est_, rev in [(1, \"aleatorio\", 0), (2, \"aleatorio\", 0), (2, \"confianza\", 0),\n                     (3, \"aleatorio\", 0), (5, \"aleatorio\", 0), (1, \"aleatorio\", 2)]:\n    ok = np.mean([generar(K, est_, rev) in CORPUS for _ in range(1000)])\n    print(f\"K={K} pasos, {est_:9s}, revisiones={rev}: {ok:.1%} de frases coherentes\")",
+      "salida": "Pérdida media (cota de la log-verosimilitud negativa): 1.816   ln(6) = 1.792\nEjemplo con K=1: el tren sale del aeropuerto\nK=1 pasos, aleatorio, revisiones=0: 7.8% de frases coherentes\nK=2 pasos, aleatorio, revisiones=0: 45.5% de frases coherentes\nK=2 pasos, confianza, revisiones=0: 96.3% de frases coherentes\nK=3 pasos, aleatorio, revisiones=0: 64.5% de frases coherentes\nK=5 pasos, aleatorio, revisiones=0: 97.6% de frases coherentes\nK=1 pasos, aleatorio, revisiones=2: 97.6% de frases coherentes",
+      "pie": "Solo NumPy y biblioteca estándar. El \"modelo\" es un predictor ideal que cuenta frases del corpus compatibles con lo visible (con un 0,01 de tolerancia para no dividir por cero); en un dLLM real ese lugar lo ocupa un Transformer bidireccional entrenado con la misma pérdida. La pérdida media 1,816 queda apenas por encima de ln 6 = 1,792: es una cota superior, como dice la teoría. Los porcentajes de coherencia salen de 1.000 generaciones por configuración."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 2b. Inferencia: del todo enmascarado al texto final",
+      "md": "Generar con un modelo de difusión enmascarada sigue el esquema de la clase:\n\n1. **Inicializar**: una secuencia del largo deseado, **toda enmascarada** (o el prompt visible y la respuesta enmascarada).\n2. **Iterar** $K$ pasos: el modelo predice una distribución para cada hueco; se **comprometen** algunos tokens (quedan fijos) y el resto vuelve a [MASK]. La clase lo describe como ir **de lo grueso a lo fino**.\n3. **Salida**: la secuencia después del último paso.\n\nSi tenés $L$ tokens y $K$ pasos, en cada paso destapás en promedio $L/K$. Con $K = L$ destapás uno por paso, como un autorregresivo pero en cualquier orden. Con $K$ chico ganás velocidad, porque cada pasada del modelo decide varios tokens.\n\n**El problema del muestreo en paralelo.** Acá está la trampa central de los dLLMs. Cuando destapás varios tokens en el mismo paso, el modelo te da la distribución de **cada hueco por separado** (las *marginales*), no la de las combinaciones. Si elegís cada uno de su marginal, podés armar combinaciones que el modelo nunca habría elegido juntas. La clase lo ilustra con un caso en el que, con pocos pasos, en el mismo lugar aparecen a la vez \"bears\" y \"bear is\": dos lecturas buenas por separado que juntas no cierran.\n\nEn el juguete lo ves con claridad. El corpus tiene frases como \"el camión sale del depósito\" y \"el tren sale de retiro\". Con **un solo paso** ($K = 1$), las cinco posiciones se eligen a la vez y salen cosas como \"el tren sale del aeropuerto\": cada palabra es plausible en su lugar, pero la frase no existe. Solo 7,8 % de las salidas son coherentes. Con $K = 5$ (uno por paso), cada decisión ve las anteriores y la coherencia sube a 97,6 %.\n\n**¿Qué tokens comprometer primero?** Elegir al azar es lo más simple. Una alternativa es comprometer primero **los más seguros** (mayor probabilidad máxima). En el juguete, con $K = 2$, esto lleva la coherencia de 45,5 % a 96,3 %: primero fija \"el\" y el verbo, que casi no dependen del resto, y deja para después lo que sí depende. Pero mirá el gráfico: con $K = 3$ y confianza, la coherencia **baja** a 55,9 %. ¿Por qué? En el segundo paso quedan vehículo, preposición y lugar, los tres con probabilidad máxima parecida, y el método tiene que fijar dos a la vez aunque se condicionen entre sí. La confianza ayuda cuando los tokens que comprometés juntos son casi independientes; cuando no, no alcanza."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Frases coherentes según la cantidad de pasos y el orden de desenmascarado",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "1",
+            "2",
+            "3",
+            "4",
+            "5"
+          ],
+          "datasets": [
+            {
+              "label": "Orden aleatorio (%)",
+              "data": [
+                9.1,
+                47.6,
+                67.8,
+                76.2,
+                97.5
+              ]
+            },
+            {
+              "label": "Primero los más seguros (%)",
+              "data": [
+                8.6,
+                96.3,
+                55.9,
+                97.4,
+                97.2
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Pasos de desenmascarado (K) para 5 tokens"
+              }
+            },
+            "y": {
+              "min": 0,
+              "max": 100,
+              "title": {
+                "display": true,
+                "text": "% de frases que existen en el corpus"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Calculado con el juguete de esta lección (2.000 generaciones por punto, otra corrida que la de la salida de arriba, por eso los valores difieren en uno o dos puntos). No son mediciones de un dLLM real: muestran la tendencia, más pasos dan más coherencia, y que el orden por confianza no siempre gana."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: pérdida ponderada y el costo del muestreo en paralelo",
+      "md": "Tres cuentas para hacer con lápiz. La primera es la pérdida de entrenamiento $\\tfrac{1}{t}\\sum_{\\text{huecos}} -\\ln p$; la segunda explica el 7,8 % del juguete; la tercera compara pasadas del modelo.",
+      "pasos": [
+        "Pérdida. Frase de 8 tokens y $t = 0{,}25$: cada token se tapa con probabilidad 0,25, así que en promedio quedan 8 × 0,25 = 2 huecos. Supongamos que justo se taparon 2.",
+        "El modelo le da probabilidad 0,5 al token correcto del primer hueco y 0,8 al del segundo. Entropía cruzada: −ln 0,5 − ln 0,8 = 0,693 + 0,223 = 0,916.",
+        "Peso: 1/t = 1/0,25 = 4. Pérdida del ejemplo: 4 × 0,916 = 3,66. Si la misma frase tocara con $t = 0{,}9$ (unos 7 huecos más difíciles), el peso sería 1/0,9 ≈ 1,11: más términos, cada uno pesa menos.",
+        "Muestreo en paralelo. En el corpus del juguete, con todo tapado, las marginales son: vehículo (camión, avión, tren) 1/3 cada uno; verbo (sale, llega) 1/2; preposición: del 1/3, al 1/3, de 1/6, a 1/6; lugar (depósito, aeropuerto, retiro) 1/3 cada uno. \"el\" vale 1.",
+        "Con $K = 1$ se eligen todas de una. Probabilidad de armar \"el camión sale del depósito\": 1/3 × 1/2 × 1/3 × 1/3 = 1/54. Las cuatro frases con del o al tienen esa misma probabilidad: 4/54.",
+        "Las dos frases con tren usan de o a (1/6): 1/3 × 1/2 × 1/6 × 1/3 = 1/108 cada una, 2/108 = 1/54 en total.",
+        "Total coherente: 4/54 + 1/54 = 5/54 ≈ 9,3 %. El juguete midió 7,8 % y 9,1 % en dos corridas: coincide dentro del error de muestreo.",
+        "Pasadas del modelo. Para 1.024 tokens, un autorregresivo hace 1.024 pasadas. Un dLLM con $K = 256$ hace 256: 4 tokens por pasada, 4 veces menos pasadas. Ojo: cada pasada procesa la secuencia entera sin la caché de claves y valores habitual, así que el ahorro en tiempo real es menor que 4 si no se usan trucos de caché."
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 2c. Re-enmascarado: poder arrepentirse",
+      "md": "En la difusión enmascarada básica, un token comprometido **queda fijo para siempre** (el estado absorbente funciona en los dos sentidos). Eso reintroduce el problema que queríamos evitar: si en el primer paso se fijó mal un token, nadie lo corrige. La clase presenta tres estrategias de **re-enmascarado** (*remasking*):\n\n- **ReMDM** (Wang y otros, 2025): permite **volver a tapar tokens ya comprometidos** durante la inferencia, para que se puedan revisar en pasos siguientes. Es un cambio en el muestreo, no en el entrenamiento: el mismo modelo sabe completar huecos, solo le damos más oportunidades.\n- **ReMDM-conf**: re-enmascara **los tokens menos probables**, usando la confianza que tenía el modelo cuando los eligió. El problema que señalan las diapositivas es que esa confianza se calculó con el contexto de ese momento; después el contexto cambió (se destaparon otros tokens) y la confianza vieja ya no dice mucho.\n- **PRISM** (Kim y otros, 2025): re-enmascara los tokens menos probables **dado el contexto actual**. Es decir, vuelve a preguntarle al modelo \"con todo lo que hay ahora, ¿qué tan bien cierra este token?\" y tapa el que peor cierra.\n\nEl juguete implementa la idea de PRISM en su forma más simple: después de generar en un solo paso (la configuración que daba 7,8 %), hace **dos revisiones**; en cada una tapa el token que peor cierra con los otros cuatro y lo vuelve a muestrear. La coherencia sube a 97,6 %, igual que desenmascarar de a uno, pero con una sola pasada \"en paralelo\" más dos revisiones. Es la intuición de \"borrador y corrección\" del principio de la clase.\n\n**Difusión por bloques: lo mejor de los dos mundos.** Otra forma de bajar el problema del paralelo es no generar todo a la vez. **Block Diffusion** (Arriola y otros, 2025) divide la salida en bloques: entre bloques es **autorregresivo** (el bloque 3 se genera después del 2) y dentro de cada bloque es **difusión bidireccional**. La clase lo resume como \"globalmente autorregresivo, localmente bidireccional\". Según el paper, esto permite salidas de largo variable (la difusión pura necesita fijar el largo de antemano) y acelerar con caché de claves y valores para los bloques ya terminados."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Discusión: velocidad, costos, límites y errores comunes",
+      "md": "**Velocidad.** Las diapositivas hablan de hasta **10 veces más velocidad** que un autorregresivo y citan a Mercury, de Inception Labs, como ejemplo de dLLM comercial. Tomalo como un techo reportado, no como una garantía: la ganancia depende de cuántos pasos uses, del largo de la salida y de qué tan bien se aproveche la caché.\n\n**Técnicas para que sea eficiente** que menciona la clase:\n\n- **Caché**: dLLM-Cache (Liu y otros, 2025) reutiliza entre pasos las representaciones del prompt, que no cambian; las diapositivas dicen que el rendimiento se mantiene aproximadamente.\n- **Menos pasos**: la autodestilación a través del tiempo (Deschenaux y otros, 2024) entrena a un modelo \"alumno\" para hacer en pocos pasos lo que el \"maestro\" hace en muchos.\n- **Sinergia con autorregresivos**: DFlash (Chen y otros, 2026) usa un modelo de difusión como **borrador** para la decodificación especulativa de un modelo autorregresivo, que verifica. La idea de decodificación especulativa viene de Chen y otros (2023).\n\n**Ventajas** que destaca la clase: velocidad, y que encajan naturalmente con **completar en el medio** (*fill-in-the-middle*) y con agentes de código, donde muchas veces hay que reescribir un pedazo de un archivo con contexto a los dos lados.\n\n**Desafíos abiertos**: el costo de entrenamiento (la menor señal por pasada), adaptar las técnicas de post-entrenamiento que se inventaron para autorregresivos (como el aprendizaje por refuerzo de la clase 4) y combinar las fortalezas de los dos enfoques.\n\n**Errores comunes al estudiar o usar dLLMs:**\n\n- Pensar que \"difusión\" significa ruido gaussiano. En los dLLMs actuales el ruido es el **[MASK]**.\n- Confundir el modelo con BERT. La red se parece, pero la pérdida pondera todos los niveles de enmascarado y el objetivo es generar.\n- Bajar los pasos para ganar velocidad sin medir la calidad: el muestreo en paralelo arma combinaciones incoherentes.\n- Comprometer tokens y no permitir revisión: un error temprano queda para siempre si no hay re-enmascarado.\n- Olvidar que la difusión pura necesita **fijar el largo** de la salida; para largo variable hace falta un esquema por bloques o un token de fin bien manejado.\n- Comparar velocidades midiendo solo pasadas: si cada pasada no usa caché, el tiempo por pasada es mayor que el de un autorregresivo."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: medir el compromiso entre pasos, orden y revisiones",
+      "md": "Usá el juguete de cinco tokens como laboratorio. La pregunta es: **¿qué es más barato para lograr coherencia, más pasos o más revisiones?** Contá cada llamada a `predecir` como una pasada del modelo.",
+      "pasos": [
+        "Copiá el programa del juguete en un archivo `dllm.py` y corrélo para verificar que obtenés las mismas salidas (la semilla es fija).",
+        "Agregá un contador global que se incremente cada vez que se llama a `predecir`.",
+        "Para K = 1, 2, 3 y 5 sin revisiones, medí sobre 1.000 generaciones el porcentaje de frases coherentes y el promedio de pasadas por frase.",
+        "Para K = 1 con 1, 2 y 3 revisiones, medí lo mismo. Fijate que cada revisión cuesta 6 pasadas en este código (5 para elegir qué tapar y 1 para volver a muestrear).",
+        "Armá una tabla con columnas: configuración, pasadas por frase, % coherente.",
+        "Agregá al corpus la frase \"el colectivo sale de retiro\" y repetí la medición de K = 1. Antes de correrla, calculá a mano la nueva probabilidad de coherencia con un solo paso."
+      ],
+      "listo": "Está bien si: la primera corrida reproduce exactamente las salidas de la lección; la tabla muestra que K pasos sin revisiones cuesta K pasadas y que las revisiones cuestan 6 cada una; la coherencia crece con K y con las revisiones; y tu cuenta a mano para el corpus de 7 frases coincide con la medición dentro de dos o tres puntos.",
+      "solucion": "**Pasadas.** Sin revisiones, `generar` llama a `predecir` una vez por paso: K pasadas. Con revisiones, cada una hace 5 llamadas (una por posición, para medir qué tan bien cierra cada token) más 1 para volver a muestrear: K + 6R.\n\n**Comparación.** Con K = 5 cuesta 5 pasadas y da ~97 %. Con K = 1 y 2 revisiones cuesta 1 + 12 = 13 pasadas y da ~97 %. En este juguete conviene más pasos; las revisiones ganan cuando el modelo puede evaluar todas las posiciones en **una sola** pasada, que es lo que hace un Transformer real (devuelve las probabilidades de todas las posiciones a la vez). Con esa optimización, cada revisión costaría 2 pasadas y K = 1 con 2 revisiones costaría 5, igual que K = 5.\n\n**Corpus de 7 frases.** Marginales con todo tapado: vehículo: camión 2/7, avión 2/7, tren 2/7, colectivo 1/7; verbo: sale 4/7, llega 3/7; preposición: del 2/7, al 2/7, de 2/7, a 1/7; lugar: depósito 2/7, aeropuerto 2/7, retiro 3/7. Sumando el producto de marginales de cada frase del corpus: camión/avión con sale-del: 2/7·4/7·2/7·2/7 = 32/2401 cada una (2 frases); camión/avión con llega-al: 2/7·3/7·2/7·2/7 = 24/2401 (2 frases); tren sale de retiro: 2/7·4/7·2/7·3/7 = 48/2401; tren llega a retiro: 2/7·3/7·1/7·3/7 = 18/2401; colectivo sale de retiro: 1/7·4/7·2/7·3/7 = 24/2401. Total: 64 + 48 + 48 + 18 + 24 = 202/2401 ≈ 8,4 %."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Un LLM de difusión no escribe de izquierda a derecha: arranca de una secuencia **toda enmascarada** y la va destapando. Se entrena como un BERT que vio **todos los porcentajes de huecos**, con una entropía cruzada sobre los tokens tapados pesada por $1/t$, que acota la verosimilitud. Al generar, cada pasada decide varios tokens a la vez, y ahí está la ganancia de velocidad y también el riesgo: las marginales elegidas por separado pueden no cerrar juntas. Por eso importan la **cantidad de pasos**, el **orden** en que se compromete y el **re-enmascarado**, que le devuelve al modelo la posibilidad de corregir su borrador."
+    }
+  ],
+  "resumen": [
+    "Los **LLMs de difusión** generan texto partiendo de una secuencia toda enmascarada y destapándola en pocos pasos, en lugar de escribir token por token de izquierda a derecha.",
+    "La **difusión continua** sobre embeddings sufre porque casi todos los puntos del espacio no son palabras y el redondeo no está alineado con el error cuadrático; la **difusión discreta** corrompe tokens con una matriz de transición.",
+    "La **difusión enmascarada** usa un estado absorbente [MASK]: lo visible siempre es correcto y la pérdida se reduce a una entropía cruzada en los huecos pesada por 1/t, que acota la log-verosimilitud.",
+    "Al generar, comprometer varios tokens por paso a partir de sus marginales puede armar combinaciones incoherentes: es el **problema del muestreo en paralelo**.",
+    "El **re-enmascarado** (ReMDM, PRISM) permite revisar tokens ya fijados, y la **difusión por bloques** combina orden autorregresivo entre bloques con difusión dentro de cada uno.",
+    "Prometen hasta 10 veces más velocidad según la clase, pero aprenden menos por pasada de entrenamiento y adaptar el post-entrenamiento sigue abierto."
+  ],
+  "glosario": [
+    {
+      "es": "LLM de difusión",
+      "en": "diffusion LLM (dLLM)",
+      "def": "Modelo de lenguaje que genera refinando en varios pasos una secuencia ruidosa o enmascarada completa, en lugar de escribir de a un token."
+    },
+    {
+      "es": "Difusión enmascarada",
+      "en": "masked diffusion",
+      "def": "Difusión discreta en la que el único ruido es reemplazar tokens por [MASK]; el modelo aprende a completar los huecos."
+    },
+    {
+      "es": "Estado absorbente",
+      "en": "absorbing state",
+      "def": "Estado al que la corrupción lleva un token y del que no sale: en difusión enmascarada, el token [MASK]."
+    },
+    {
+      "es": "Matriz de transición",
+      "en": "transition matrix",
+      "def": "Matriz que da la probabilidad de que cada token se convierta en cada otro token en un paso de corrupción, como en D3PM."
+    },
+    {
+      "es": "Cota inferior de la evidencia",
+      "en": "evidence lower bound (ELBO)",
+      "def": "Cota inferior de la log-verosimilitud que se obtiene con la desigualdad de Jensen y que se maximiza en lugar de la verosimilitud exacta."
+    },
+    {
+      "es": "Re-enmascarado",
+      "en": "remasking",
+      "def": "Volver a tapar durante la inferencia tokens ya comprometidos para que el modelo los pueda revisar."
+    },
+    {
+      "es": "Difusión por bloques",
+      "en": "block diffusion",
+      "def": "Esquema que genera bloques en orden autorregresivo y, dentro de cada bloque, usa difusión bidireccional."
+    },
+    {
+      "es": "Cronograma de ruido",
+      "en": "noise schedule",
+      "def": "Función que fija cuánto ruido o qué fracción de enmascarado corresponde a cada paso o tiempo t."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "En difusión enmascarada con cronograma lineal, ¿qué fracción de los tokens está tapada en promedio a tiempo t = 0,3?",
+      "opciones": [
+        "70 %",
+        "30 %",
+        "3 %",
+        "Depende del vocabulario"
+      ],
+      "correcta": 1,
+      "explicacion": "Con $\\alpha_t = 1 - t$, cada token sigue visible con probabilidad 0,7 y está tapado con probabilidad **0,3**."
+    },
+    {
+      "pregunta": "¿Por qué la difusión con ruido uniforme sobre tokens es más difícil de aprender que la enmascarada?",
+      "opciones": [
+        "Porque necesita más memoria de GPU",
+        "Porque en el texto ruidoso no se sabe qué tokens son originales y cuáles fueron cambiados",
+        "Porque no admite Transformers",
+        "Porque solo funciona con imágenes"
+      ],
+      "correcta": 1,
+      "explicacion": "Con ruido uniforme un token visible puede ser basura; con [MASK], **lo visible es siempre correcto** y solo hay que completar los huecos."
+    },
+    {
+      "pregunta": "Un ejemplo de entrenamiento con t = 0,5 tiene 3 huecos y el modelo asigna 0,5, 0,5 y 1,0 a los tokens correctos. ¿Cuánto vale la pérdida pesada?",
+      "opciones": [
+        "0,69",
+        "1,39",
+        "2,77",
+        "4,16"
+      ],
+      "correcta": 2,
+      "explicacion": "Entropía cruzada: 0,693 + 0,693 + 0 = 1,386. Por $1/t = 2$: **2,77**."
+    },
+    {
+      "pregunta": "Con un solo paso de desenmascarado, un dLLM genera \"el tren sale del aeropuerto\", que no existe en su corpus. ¿Qué lo explica mejor?",
+      "opciones": [
+        "El modelo está mal entrenado",
+        "Cada token se eligió de su marginal por separado y las elecciones no son compatibles entre sí",
+        "El cronograma de ruido es lineal",
+        "Falta la máscara causal"
+      ],
+      "correcta": 1,
+      "explicacion": "Es el **problema del muestreo en paralelo**: las marginales por separado no capturan la dependencia entre tokens que se deciden en el mismo paso."
+    },
+    {
+      "pregunta": "¿Qué diferencia a PRISM de ReMDM-conf al decidir qué tokens re-enmascarar?",
+      "opciones": [
+        "PRISM re-enmascara al azar",
+        "PRISM usa la probabilidad del token dado el contexto actual y no la confianza del momento en que se eligió",
+        "PRISM nunca re-enmascara",
+        "PRISM solo funciona con difusión continua"
+      ],
+      "correcta": 1,
+      "explicacion": "La confianza vieja se calculó con otro contexto; PRISM **vuelve a evaluar** cada token con todo lo que hay ahora."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "CME 295: Syllabus (Lecture 8: Diffusion LLMs)",
+      "url": "https://cme295.stanford.edu/syllabus/"
+    },
+    {
+      "nombre": "CME 295: diapositivas de la clase 8",
+      "url": "https://cme295.stanford.edu/slides/fall26-cme295-lecture8.pdf"
+    },
+    {
+      "nombre": "Ho, Jain y Abbeel: Denoising Diffusion Probabilistic Models (arXiv)",
+      "url": "https://arxiv.org/abs/2006.11239"
+    },
+    {
+      "nombre": "Austin y otros: Structured Denoising Diffusion Models in Discrete State-Spaces (arXiv)",
+      "url": "https://arxiv.org/abs/2107.03006"
+    },
+    {
+      "nombre": "Sahoo y otros: Simple and Effective Masked Diffusion Language Models (arXiv)",
+      "url": "https://arxiv.org/abs/2406.07524"
+    },
+    {
+      "nombre": "Nie y otros: Large Language Diffusion Models, LLaDA (arXiv)",
+      "url": "https://arxiv.org/abs/2502.09992"
+    },
+    {
+      "nombre": "Arriola y otros: Block Diffusion (arXiv)",
+      "url": "https://arxiv.org/abs/2503.09573"
+    }
+  ],
+  "verificado": "2026-12-16",
+  "videos": [
+    {
+      "titulo": "Simple Diffusion Language Models",
+      "url": "https://www.youtube.com/watch?v=WjAUX23vgfg",
+      "idioma": "en",
+      "tema": "Difusión enmascarada y su pérdida simplificada",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "LLaDA: Large Language Diffusion Models",
+      "url": "https://www.youtube.com/watch?v=OVZQJ948DgI",
+      "idioma": "en",
+      "tema": "LLaDA: entrenamiento e inferencia de un dLLM de 8B",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "BERT is just a Single Text Diffusion Step",
+      "url": "https://www.youtube.com/watch?v=UL3hMuOjQok",
+      "idioma": "en",
+      "tema": "Relación entre BERT y la difusión enmascarada",
+      "verificado": "2026-12-16"
+    }
+  ]
+}
