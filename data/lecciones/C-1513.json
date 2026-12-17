@@ -1,0 +1,431 @@
+{
+  "id": "C-1513",
+  "titulo": "Semana 14",
+  "subtitulo": "Separar prefill y decode en grupos de GPUs distintos para cumplir los SLO de latencia con menos hardware, y saber cuándo conviene",
+  "modulo": "Carnegie Mellon University · 11-868: Large Language Model Systems · Módulo 13",
+  "programa": "cmu-11-868-llm-systems",
+  "minutos": 33,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Definir TTFT, TPOT, SLO y goodput, y calcular goodput a partir de mediciones de pedidos",
+    "Explicar por qué prefill y decode se interfieren cuando comparten GPUs y qué limita al prefill por partes",
+    "Describir la arquitectura desagregada XPYD y los dos problemas que resuelve DistServe: ubicación y comunicación",
+    "Calcular el tamaño del caché KV por token, el tiempo de transferirlo y la cantidad de motores de prefill y decode para un tráfico",
+    "Reconocer cómo implementan la desagregación vLLM, NVIDIA Dynamo y Mooncake, y cuándo no conviene usarla"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla la **semana 14 de 11-868: Large Language Model Systems**, el curso de sistemas para modelos de lenguaje grandes del Language Technologies Institute de Carnegie Mellon (otoño de 2026, docente Lei Li). Es una semana corta: el miércoles 25/11 no hay clase por Acción de Gracias. El cronograma oficial le da un solo tema:\n\n1. **Serving con prefill y decode separados**\n\nLa clase es el lunes 23/11 (*Serving with Disaggregated Prefill-Decoding*) y la lectura asignada es el artículo **DistServe** (Zhong y otros, arXiv 2401.09670). Las diapositivas publicadas se titulan *Disaggregated Prefill and Decode for Goodput-Optimized LLM Serving*: las presenta Lei Li, adaptadas de charlas invitadas de Vikram Sharma Mailthody (NVIDIA), Hao Zhang (UC San Diego, coautor de DistServe) y Mingxing Zhang (KVCache.AI). Siguen cuatro partes, que acá recorremos en el mismo orden:\n\n- **Serving a escala**: métricas (TTFT, TPOT, goodput) y desafíos.\n- **Prefill y decode desagregados**: por qué se estorban cuando comparten GPU y qué se gana separándolos.\n- **Diseño e implementación de DistServe y Dynamo**: dónde poner cada fase, cuántas instancias de cada una y cómo viaja el caché KV.\n- **Sistemas y modelos construidos sobre la desagregación**: LMCache, DeepSeek-V3, NVIDIA Dynamo y Mooncake (el sistema de Kimi).\n\nEl cronograma también lista, sin fecha, una charla de Hao Zhang sobre DistServe y otra sobre serving en hardware heterogéneo (Mooncake y kTransformer); no sabemos si se dan este año, pero su contenido entra en la cuarta parte. Las diapositivas no traen lo que se dijo en clase: desarrollamos lo que publican con el artículo, la documentación de vLLM y la de NVIDIA Dynamo. Para llegar bien conviene haber pasado por la [semana 12](#/leccion/C-1511) (PagedAttention y batching continuo) y la [semana 13](#/leccion/C-1512) (empaquetado mixto en TPU)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Punto de partida: dos fases que no se parecen",
+      "md": "Cada pedido a un LLM pasa por dos fases. En el **prefill** el modelo procesa el prompt completo de una vez y produce el primer token y el **caché KV** (las claves y valores de cada token en cada capa de atención, que se guardan para no recalcularlos). En el **decode** genera el resto de la respuesta de a un token por paso, leyendo ese caché.\n\nLas dos fases usan el hardware de forma opuesta. El prefill multiplica matrices grandes: miles de tokens pasan juntos por cada capa, así que está **limitado por el cómputo**. El decode procesa un token por pedido y por paso: para cada token lee todos los pesos y el caché, y hace poca cuenta por byte leído, así que está **limitado por el ancho de banda de memoria**. Agrandar el lote ayuda mucho al decode y casi nada al prefill.\n\nLa clase agrega datos del flujo real de inferencia. Los **prompts de sistema** restringen la salida y suelen ser compartidos entre pedidos. Los prompts de entrada (sistema más usuario) llegan a **32.000 tokens** y vienen creciendo. Y procesar la entrada ya es una parte **significativa o dominante** del tiempo total. Con agentes que releen un repositorio entero en cada turno, esto es todavía más cierto.\n\nSi querés repasar la mecánica de las dos fases desde cero, está en la lección de [Inferencia](#/leccion/C-1210)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Serving a escala: TTFT, TPOT y por qué el throughput no alcanza",
+      "md": "**Dos latencias distintas.** Un usuario percibe la velocidad de un LLM de dos maneras, y cada una depende de una fase:\n\n- **TTFT** (*time to first token*, tiempo hasta el primer token): cuánto tarda en aparecer la primera palabra. Lo determina el prefill, más la espera en cola.\n- **TPOT** (*time per output token*, tiempo por token de salida): cada cuánto aparece la palabra siguiente. Lo determina el decode.\n\n**Cada aplicación tiene sus SLO.** Un **SLO** (objetivo de nivel de servicio) es el límite que te comprometés a cumplir. Un chatbot necesita TTFT bajo (nadie espera 5 segundos para ver que el asistente empezó) y TPOT por lo menos tan rápido como se lee. Un completado de código en el editor necesita TTFT bajísimo. Un resumen de un documento largo tolera más TTFT pero el prefill es enorme. La clase lo llama **SLO diversos**: no hay un único número que optimizar.\n\n**Throughput no es goodput.** Los sistemas de serving clásicos optimizan **throughput**: pedidos o tokens por segundo, sin mirar si llegaron a tiempo. La clase propone medir **goodput**: la cantidad de pedidos por segundo que se completan **cumpliendo los SLO**. DistServe lo define por GPU: la tasa máxima de pedidos que se sirven dentro de los límites de TTFT y TPOT, dividida la cantidad de GPUs. Un sistema puede tener throughput alto y goodput bajo si atiende mucho pero tarde.\n\nLa razón de fondo es económica, y la clase la resume así: un buen modelo no alcanza; **buen modelo más buen sistema es igual a éxito**. El costo de servir un pedido es el costo de las GPUs dividido los pedidos que atienden **bien**. Si para cumplir el SLO tenés que dejar las GPUs medio vacías, el costo por pedido se dispara.\n\n**Los desafíos a escala**, según la clase: la estrategia de paralelismo tiene que cambiar para cumplir los acuerdos de servicio; los pedidos varían en largo de entrada y salida (multiturno, agentes); el hardware es heterogéneo entre generaciones y plataformas; y además pesan la tolerancia a fallas, servir varios modelos y el costo total de la \"fábrica de IA\". Las metas que lista son tres: goodput, consumo de energía y tasa de aciertos del caché KV."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete: los mismos pedidos medidos con throughput y con goodput",
+      "lenguaje": "python",
+      "codigo": "# Juguete: throughput contra goodput con los mismos pedidos\nSLO_TTFT, SLO_TPOT = 0.400, 0.050      # segundos: primer token y tiempo por token de salida\nVENTANA = 10.0                          # segundos de medición\n\n# (ttft, tpot, tokens de salida) de 10 pedidos en la ventana (valores ilustrativos)\npedidos = [(0.21, 0.031, 300), (0.35, 0.044, 250), (0.62, 0.029, 400), (0.18, 0.058, 280),\n           (0.27, 0.035, 320), (0.91, 0.061, 500), (0.33, 0.047, 150), (0.25, 0.038, 210),\n           (0.39, 0.052, 330), (0.29, 0.033, 260)]\n\ntokens = sum(n for _, _, n in pedidos)\ncumplen = [p for p in pedidos if p[0] <= SLO_TTFT and p[1] <= SLO_TPOT]\nprint(f\"throughput: {len(pedidos) / VENTANA:.1f} pedidos/s, {tokens / VENTANA:.0f} tokens/s\")\nprint(f\"goodput:    {len(cumplen) / VENTANA:.1f} pedidos/s ({len(cumplen)} de {len(pedidos)} cumplen ambos SLO)\")\nfor nombre, i, slo in ((\"TTFT\", 0, SLO_TTFT), (\"TPOT\", 1, SLO_TPOT)):\n    fallan = [p for p in pedidos if p[i] > slo]\n    print(f\"fallan {nombre}: {len(fallan)}\")",
+      "salida": "throughput: 1.0 pedidos/s, 300 tokens/s\ngoodput:    0.6 pedidos/s (6 de 10 cumplen ambos SLO)\nfallan TTFT: 2\nfallan TPOT: 3",
+      "pie": "Solo biblioteca estándar; se ejecutó con python3 y la salida es la real. Fallan 4 pedidos: uno solo por TTFT, dos solo por TPOT y uno por los dos. El throughput dice 1 pedido por segundo; el goodput, 0,6. Si el SLO es parte del contrato con el cliente, el número que importa es el segundo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Interferencia: por qué juntar las dos fases sale caro",
+      "md": "Hasta 2023 lo normal era **colocar** las dos fases en las mismas GPUs y usar **batching continuo**: en cada paso entran los decodes en curso y, cuando llega un pedido nuevo, su prefill. Eso maximiza el uso del hardware, pero las dos fases se **interfieren**.\n\n**El prefill frena al decode.** Un paso que incluye el prefill de un prompt de 4.000 tokens tarda lo que tarda ese prefill. Durante ese paso, los 32 usuarios que estaban recibiendo texto ven una pausa: su TPOT salta. Con prompts largos y llegadas frecuentes, el TPOT de cola (el peor 1 % o 10 %) se vuelve inaceptable.\n\n**El decode frena al prefill.** Si para proteger el TPOT le das prioridad a los decodes, los pedidos nuevos esperan en cola y su TTFT sube.\n\n**Dos problemas más de colocar.** Según la clase, colocar obliga a **sobreaprovisionar**: para cumplir dos SLO a la vez con un solo grupo de GPUs, terminás comprando GPUs de más y dejándolas a media carga. Y **acopla el paralelismo**: el prefill puede preferir mucho paralelismo de tensores para bajar el TTFT, mientras que al decode le conviene otra configuración, pero si comparten GPUs tienen que usar la misma.\n\n**Prefill por partes, la solución intermedia.** Una alternativa sin separar las fases es partir el prefill en trozos (*chunked prefill*) y meter un trozo por paso junto con los decodes. Achica el pico de TPOT, pero lo reparte en muchos pasos y alarga el TTFT. La documentación de vLLM lo reconoce: ayuda con la latencia de cola, pero elegir un buen tamaño de trozo es difícil en la práctica.\n\nEl juguete de abajo pone números a las tres opciones con un modelo de costo por paso: un costo fijo de 15 ms más 0,04 ms por token del paso (valores ilustrativos). Hay 32 pedidos generando y llegan dos prompts de 4.000 tokens, en los pasos 3 y 12."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete: colocar, partir el prefill o desagregar",
+      "lenguaje": "python",
+      "codigo": "# Juguete: qué le pasa al TPOT de 32 pedidos que generan cuando llega un prompt de 4.000 tokens\nA, B = 15.0, 0.04          # ms: costo fijo por paso y costo por token del paso (ilustrativos)\nDECODES, PROMPT, CHUNK = 32, 4000, 512\nLLEGADAS = {3, 12}         # pasos en los que llega un prompt nuevo\nKV_BYTES = 327_680         # bytes de caché por token (modelo ilustrativo de 80 capas)\nRED = 50e9                 # bytes/s entre la GPU de prefill y la de decode (ilustrativo)\n\ndef paso(tokens):\n    return A + B * tokens\n\nfor modo in (\"colocado\", \"por trozos\", \"desagregado\"):\n    tpot, ttft, pendiente, t = [], [], [], 0.0\n    for s in range(20):\n        if s in LLEGADAS:\n            pendiente.append([PROMPT, t])\n        extra = 0\n        if pendiente and modo == \"colocado\":          # prefill entero dentro del paso\n            extra = pendiente[0][0]; pendiente[0][0] = 0\n        elif pendiente and modo == \"por trozos\":      # como mucho CHUNK tokens por paso\n            extra = min(CHUNK, pendiente[0][0]); pendiente[0][0] -= extra\n        dt = paso(DECODES + extra)\n        t += dt\n        tpot.append(round(dt, 1))\n        if pendiente and pendiente[0][0] == 0:\n            ttft.append(round(t - pendiente.pop(0)[1], 1))\n        if modo == \"desagregado\" and pendiente:       # otra GPU hace el prefill y manda el KV\n            for p in pendiente:\n                ttft.append(round(paso(PROMPT) + PROMPT * KV_BYTES / RED * 1000, 1))\n            pendiente = []\n    print(f\"{modo:12s} TPOT máx {max(tpot):6.1f} ms | TPOT medio {sum(tpot) / len(tpot):5.1f} ms | TTFT {ttft}\")\n    print(\" \" * 13, tpot)",
+      "salida": "colocado     TPOT máx  176.3 ms | TPOT medio  32.3 ms | TTFT [176.3, 176.3]\n              [16.3, 16.3, 16.3, 176.3, 16.3, 16.3, 16.3, 16.3, 16.3, 16.3, 16.3, 16.3, 176.3, 16.3, 16.3, 16.3, 16.3, 16.3, 16.3, 16.3]\npor trozos   TPOT máx   36.8 ms | TPOT medio  32.3 ms | TTFT [290.2, 290.2]\n              [16.3, 16.3, 16.3, 36.8, 36.8, 36.8, 36.8, 36.8, 36.8, 36.8, 32.9, 16.3, 36.8, 36.8, 36.8, 36.8, 36.8, 36.8, 36.8, 32.9]\ndesagregado  TPOT máx   16.3 ms | TPOT medio  16.3 ms | TTFT [201.2, 201.2]\n              [16.3, 16.3, 16.3, 16.3, 16.3, 16.3, 16.3, 16.3, 16.3, 16.3, 16.3, 16.3, 16.3, 16.3, 16.3, 16.3, 16.3, 16.3, 16.3, 16.3]",
+      "pie": "Solo biblioteca estándar; se ejecutó con python3 y la salida es la real. Ojo con la comparación: el modo desagregado usa **una GPU más** (la de prefill). La pregunta justa es la de DistServe: con la misma cantidad total de GPUs, ¿qué configuración atiende más pedidos dentro de los SLO?"
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "TPOT de cada paso para 32 pedidos que generan mientras llegan dos prompts",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "0",
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6",
+            "7",
+            "8",
+            "9",
+            "10",
+            "11",
+            "12",
+            "13",
+            "14",
+            "15",
+            "16",
+            "17",
+            "18",
+            "19"
+          ],
+          "datasets": [
+            {
+              "label": "Colocado (prefill entero en el paso)",
+              "data": [
+                16.3,
+                16.3,
+                16.3,
+                176.3,
+                16.3,
+                16.3,
+                16.3,
+                16.3,
+                16.3,
+                16.3,
+                16.3,
+                16.3,
+                176.3,
+                16.3,
+                16.3,
+                16.3,
+                16.3,
+                16.3,
+                16.3,
+                16.3
+              ]
+            },
+            {
+              "label": "Prefill por partes (trozos de 512)",
+              "data": [
+                16.3,
+                16.3,
+                16.3,
+                36.8,
+                36.8,
+                36.8,
+                36.8,
+                36.8,
+                36.8,
+                36.8,
+                32.9,
+                16.3,
+                36.8,
+                36.8,
+                36.8,
+                36.8,
+                36.8,
+                36.8,
+                36.8,
+                32.9
+              ]
+            },
+            {
+              "label": "Desagregado (otra GPU hace el prefill)",
+              "data": [
+                16.3,
+                16.3,
+                16.3,
+                16.3,
+                16.3,
+                16.3,
+                16.3,
+                16.3,
+                16.3,
+                16.3,
+                16.3,
+                16.3,
+                16.3,
+                16.3,
+                16.3,
+                16.3,
+                16.3,
+                16.3,
+                16.3,
+                16.3
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Paso de decode"
+              }
+            },
+            "y": {
+              "title": {
+                "display": true,
+                "text": "Duración del paso (ms)"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Datos calculados por el juguete anterior (su salida real) con un modelo de costo ilustrativo de 15 ms + 0,04 ms por token. No son mediciones de un sistema. Muestran la forma del problema: picos altos y cortos al colocar, mesetas largas al partir, línea plana al desagregar."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Serving desagregado: dos grupos de trabajadores y el caché KV en el medio",
+      "mermaid": "flowchart LR\n  U[\"Pedidos de usuarios\"] --> R[\"Router / planificador\"]\n  R --> P1[\"Trabajador de prefill 1\"]\n  R --> P2[\"Trabajador de prefill 2\"]\n  P1 -- \"caché KV por la red\" --> D1[\"Trabajador de decode 1\"]\n  P2 -- \"caché KV por la red\" --> D2[\"Trabajador de decode 2\"]\n  P1 -- \"caché KV por la red\" --> D3[\"Trabajador de decode 3\"]\n  D1 --> S[\"Tokens al usuario\"]\n  D2 --> S\n  D3 --> S\n  R --> Q{\"¿Cambió el tráfico?\"}\n  Q -- sí --> A[\"Recalcular X prefill e Y decode\"]\n  Q -- no --> R",
+      "pie": "Basado en el diagrama de solución de la clase (trabajadores de prefill, de decode y un planificador) y en el flujo de NVIDIA Dynamo. Una configuración con X instancias de prefill e Y de decode se escribe XPYD; la del dibujo es 2P3D."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "La idea: desagregar prefill y decode",
+      "md": "**Desagregar** es poner cada fase en **su propio grupo de GPUs**. Un trabajador de prefill recibe el pedido, procesa el prompt, genera el caché KV y se lo pasa a un trabajador de decode, que genera el resto de la respuesta. La clase enumera lo que se gana:\n\n1. **Se elimina la interferencia.** Un prefill largo ya no pausa a nadie: en las GPUs de decode solo hay decodes.\n2. **El problema de SLO se parte en dos.** Las instancias de prefill se optimizan para el **TTFT** y las de decode para el **TPOT**. Cada una tiene un solo objetivo.\n3. **Cada fase elige su paralelismo y sus recursos.** El prefill puede usar paralelismo de tensores para bajar la latencia de un prompt; el decode puede usar otra configuración y lotes grandes. Y se puede tener distinta cantidad de GPUs para cada fase, según el tráfico.\n\n**Lo que cuesta.** La clase lista dos desafíos. El primero es la **transferencia del caché KV**: lo que antes quedaba en la memoria de la misma GPU ahora tiene que viajar por la red, y es mucho (cientos de KiB por token en un modelo grande; lo calculamos abajo). El segundo es que **optimizar el goodput por GPU es difícil**: depende de la carga (largos de entrada y salida), de los SLO, del paralelismo, de cuántas GPUs le das a cada fase y del ancho de banda de la red. Hay demasiadas combinaciones para probarlas a mano.\n\nUn punto que la clase aclara y conviene no confundir: **batching continuo y desagregación son complementarios**. El batching continuo sube la utilización y el throughput; la desagregación apunta al goodput. Sus ideas se trasladan: dentro de cada instancia se sigue armando el lote en forma continua, sumando pedidos nuevos apenas terminan otros."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "DistServe: dónde poner cada fase y cuántas instancias",
+      "md": "**DistServe** (Zhong, Liu, Chen, Hu, Zhu, Liu, Jin y Zhang; artículo en arXiv en enero de 2024 y presentado en OSDI 2024, según la clase) formaliza el diseño como dos problemas para una configuración XPYD:\n\n- **P1, ubicación**: elegir X e Y (y el paralelismo de cada instancia) para **maximizar el goodput por GPU** con una carga dada.\n- **P2, comunicación**: **minimizar el tráfico del caché KV** entre las X instancias de prefill y las Y de decode.\n\n**Cómo resuelve la ubicación.** Para cada fase, DistServe busca la mejor estrategia de paralelismo, la cantidad de instancias y dónde ponerlas físicamente. Usa **simulación**: con un modelo de la carga y de la latencia de cada configuración, estima el goodput sin tener que probarla en el cluster. Tiene dos algoritmos según la red:\n\n- **Clusters con mucho ancho de banda entre nodos** (redes tipo InfiniBand): la transferencia del caché es barata, así que optimiza prefill y decode **por separado**, elige la mejor configuración de cada fase y replica instancias hasta cubrir el tráfico.\n- **Clusters con poco ancho de banda entre nodos**, pero NVLink dentro de cada nodo: la transferencia tiene que quedar dentro del nodo. Aprovecha que el caché solo viaja **entre capas iguales**: si el modelo está partido en etapas, la etapa k del prefill solo le manda datos a la etapa k del decode. Entonces restringe a que las etapas iguales de las dos fases compartan nodo, y el caché viaja por NVLink.\n\nA eso suma una **optimización en línea** del planificador. Para la comunicación, la clase muestra que en un modelo de 175B en A100, mover el caché KV puede tardar menos que un paso de decode incluso por PCIe, y que con NVLink y la ubicación de DistServe el costo baja más.\n\n**Resultados.** Según la diapositiva de evaluación, frente a vLLM estándar DistServe logra entre **2,0 y 4,48 veces** más goodput: 2,0 a 3,4 veces en chatbot, 3,2 en completado de código y 4,5 en resumen. El resumen del artículo lo expresa de otra forma: atiende hasta **7,4 veces más pedidos** o cumple SLO **12,6 veces más estrictos** que los sistemas de referencia, con más del 90 % de los pedidos dentro de los límites de latencia.\n\n**Por qué tardó en adoptarse.** La clase cuenta la historia: DistServe se publicó y liberó a fines de 2023 (hubo un trabajo paralelo de Microsoft que no se liberó). En 2024 la integración en el código abierto tardó porque la ganancia no era obvia al principio, mientras empresas grandes como ByteDance y Google lo adoptaban en silencio. En 2025, DeepSeek-V3 lo usa con paralelismos distintos para cada fase, y NVIDIA lo integra en **Dynamo**."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Tres formas de convivir con el prefill",
+      "columnas": [
+        "Estrategia",
+        "Qué optimiza",
+        "A favor",
+        "En contra"
+      ],
+      "filas": [
+        [
+          "Colocado con batching continuo",
+          "Throughput y utilización",
+          "Simple; una sola flota; TTFT bajo si el prefill tiene prioridad",
+          "Picos de TPOT por cada prompt largo; un solo paralelismo para todo; sobreaprovisionar para cumplir dos SLO"
+        ],
+        [
+          "Colocado con prefill por partes",
+          "Latencia de cola del TPOT",
+          "Sin red extra; picos más chicos",
+          "TTFT más largo; el tamaño de trozo es difícil de elegir; la interferencia se reparte, no desaparece"
+        ],
+        [
+          "Desagregado (XPYD)",
+          "Goodput por GPU con SLO de TTFT y TPOT",
+          "Sin interferencia; paralelismo y cantidad de GPUs por fase; escala cada fase por separado",
+          "Transferir el caché KV; más piezas que operar; mal dimensionado, una fase queda ociosa"
+        ]
+      ],
+      "pie": "Elaboración propia a partir de la clase (problemas de colocar, beneficios y desafíos de desagregar) y de la documentación de vLLM, que aclara que la desagregación de prefill no mejora el throughput sino el control de la latencia."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: cuánto pesa el caché y cuántas GPUs de cada fase",
+      "md": "Dos cuentas que tenés que poder hacer antes de diseñar un despliegue. La primera dice si la red aguanta: $M_{KV} = 2 \\cdot n_{capas} \\cdot n_{cabezas\\,KV} \\cdot d_{cabeza} \\cdot b$ bytes por token, y el tiempo de transferencia es $t = M_{KV} \\cdot n_{tokens} / BW$. La segunda es la fórmula del planificador de NVIDIA Dynamo que muestra la clase: $X = \\lceil \\text{tokens de entrada/s} \\,/\\, \\text{tokens/s por GPU de prefill} \\,/\\, \\text{GPUs por motor} \\rceil$, y lo mismo para Y con los tokens de salida y el rendimiento de decode **que todavía cumple el TPOT**.",
+      "pasos": [
+        "Modelo ilustrativo de 80 capas, 8 cabezas KV de 128 dimensiones, caché en BF16 (2 bytes): 2 × 80 × 8 × 128 × 2 = 327.680 bytes por token, 320 KiB.",
+        "Un prompt de 3.000 tokens: 3.000 × 327.680 = 983.040.000 bytes, casi 1 GB que hay que mover de la GPU de prefill a la de decode.",
+        "Por un enlace que rinde 87 GB/s: 0,983 / 87 = 0,0113 s = 11,3 ms. Frente a un TTFT objetivo de cientos de milisegundos, es poco. Por un enlace de 10 GB/s serían 98 ms: ya se come una parte grande del presupuesto.",
+        "Control con un dato publicado: la clase cita el benchmark del Transfer Engine de Mooncake con 40 GB de caché para 128K tokens de LLaMA3-70B. Con nuestra fórmula, 327.680 × 131.072 = 42.949.672.960 bytes = 40 GiB. La cuenta cierra.",
+        "Ahora el dimensionamiento. Tráfico: 20 pedidos/s, 3.000 tokens de entrada y 300 de salida cada uno (ilustrativo). Entrada: 60.000 tokens/s. Salida: 6.000 tokens/s.",
+        "Prefill: si una GPU procesa 15.000 tokens/s y cada motor usa 2 GPUs: X = ⌈60.000 / 15.000 / 2⌉ = ⌈2⌉ = 2 motores, 4 GPUs.",
+        "Decode: si una GPU genera 500 tokens/s sin pasarse del TPOT y cada motor usa 4 GPUs: Y = ⌈6.000 / 500 / 4⌉ = ⌈3⌉ = 3 motores, 12 GPUs. Configuración 2P3D, 16 GPUs. Fijate que el decode se lleva tres cuartos de la flota aunque produce diez veces menos tokens: es la fase cara por token."
+      ]
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete: planificador XPYD y tiempo de transferencia del caché",
+      "lenguaje": "python",
+      "codigo": "# Juguete: cuántos motores de prefill (X) y de decode (Y) hacen falta, y cuánto pesa mover el KV\nfrom math import ceil\n\ndef motores(tokens_s, tokens_s_por_gpu, gpus_por_motor):\n    # La fórmula del planificador de NVIDIA Dynamo v0.4.1 que muestra la clase\n    return ceil(tokens_s / tokens_s_por_gpu / gpus_por_motor)\n\npedidos_s, entrada, salida = 20, 3000, 300               # tráfico (ilustrativo)\nX = motores(pedidos_s * entrada, 15_000, 2)              # prefill: 15.000 tokens/s por GPU\nY = motores(pedidos_s * salida, 500, 4)                  # decode: 500 tokens/s por GPU cumpliendo el TPOT\nprint(f\"X = {X} motores de prefill ({X * 2} GPUs), Y = {Y} de decode ({Y * 4} GPUs): {X}P{Y}D, {X * 2 + Y * 4} GPUs\")\n\n# Bytes de caché KV por token: 2 (K y V) x capas x cabezas KV x dimensión x bytes\ncapas, cabezas_kv, d_cabeza, b = 80, 8, 128, 2           # configuración ilustrativa en BF16\npor_token = 2 * capas * cabezas_kv * d_cabeza * b\nprint(f\"KV por token: {por_token} bytes = {por_token / 1024:.0f} KiB\")\nprint(f\"128K tokens: {por_token * 131072 / 2**30:.1f} GiB\")\nfor nombre, gbs in ((\"8 x 400 Gb/s RoCE (190 GB/s medidos)\", 190), (\"4 x 200 Gb/s RoCE (87 GB/s medidos)\", 87), (\"enlace de 10 GB/s\", 10)):\n    for tokens in (3000, 131072):\n        print(f\"  {nombre:38s} {tokens:6d} tokens: {por_token * tokens / (gbs * 1e9) * 1000:8.1f} ms\")",
+      "salida": "X = 2 motores de prefill (4 GPUs), Y = 3 de decode (12 GPUs): 2P3D, 16 GPUs\nKV por token: 327680 bytes = 320 KiB\n128K tokens: 40.0 GiB\n  8 x 400 Gb/s RoCE (190 GB/s medidos)     3000 tokens:      5.2 ms\n  8 x 400 Gb/s RoCE (190 GB/s medidos)   131072 tokens:    226.1 ms\n  4 x 200 Gb/s RoCE (87 GB/s medidos)      3000 tokens:     11.3 ms\n  4 x 200 Gb/s RoCE (87 GB/s medidos)    131072 tokens:    493.7 ms\n  enlace de 10 GB/s                        3000 tokens:     98.3 ms\n  enlace de 10 GB/s                      131072 tokens:   4295.0 ms",
+      "pie": "Solo biblioteca estándar; se ejecutó con python3 y la salida es la real. Los rendimientos por GPU y el tráfico son ilustrativos; las velocidades de 87 y 190 GB/s son las del benchmark del Transfer Engine de Mooncake que cita la clase (Qin y otros, FAST 2025)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Del artículo a los sistemas: vLLM, NVIDIA Dynamo, Mooncake y DeepSeek-V3",
+      "md": "**NVIDIA Dynamo.** La clase muestra código real de Dynamo v0.4.1. En `handlers.py`, el **trabajador de decode delega el prefill**: recibe el pedido y, si hay un trabajador de prefill libre, le manda una copia que solo hace prefill (con un token de salida). El de prefill no le devuelve el caché sino **dónde quedó** (la ubicación de los bloques KV). El de decode agrega esa ubicación al pedido y **trae el caché de GPU a GPU con NIXL** (la biblioteca de transferencia de NVIDIA), y después genera. La documentación de diseño de Dynamo describe el mismo flujo con un `PrefillRouter`: elige trabajador de prefill por afinidad de caché y carga, pasa los metadatos de transferencia al de decode, y NIXL mueve el caché **directo de la memoria de una GPU a la de la otra**, sin bloquear: la GPU sigue atendiendo otros pedidos mientras tanto. Los trabajadores se pueden agregar o sacar en caliente, así que el XPYD cambia sin reiniciar.\n\nEl otro código que muestra la clase es el **planificador de SLA** (`planner_core.py`), que resuelve X e Y con las fórmulas del ejemplo resuelto. Detalles: en v0.4.1 el prefill no tiene objetivo de TTFT (solo acompaña la carga de entrada), los valores se recalculan cada 180 segundos y el rendimiento por GPU se mide antes, fuera de línea; para el decode se toma el mayor rendimiento que todavía cumple el TPOT.\n\n**vLLM.** Tiene desagregación de prefill **experimental**. Su documentación da dos motivos para usarla: ajustar TTFT y latencia entre tokens por separado (cada instancia con su paralelismo) y controlar la latencia de cola. Y advierte, en mayúsculas, que **no mejora el throughput**. La pieza central es el **conector**: el consumidor del caché (decode) lo trae del productor (prefill). Para producción recomienda `NixlConnector` o `MooncakeConnector`. Se configura con `--kv-transfer-config`, un JSON con el conector y el rol, por ejemplo `'{\"kv_connector\":\"FlexKVConnectorV1\",\"kv_role\":\"kv_both\"}'`.\n\n**Mooncake.** Es la plataforma de serving de **Kimi** (Moonshot AI con KVCache.AI y la Universidad Tsinghua). Desagrega prefill y decode alrededor de un **pool distribuido de caché KV**: cambia almacenamiento por cómputo, guardando caché para no recalcular prefills. La clase cita un aumento de **75 % de throughput** para Kimi cumpliendo los SLO. Su **Transfer Engine** elige caminos según la topología, junta varias placas de red y da una interfaz única para varios protocolos; los benchmarks citados son 87 GB/s con 4 × 200 Gb/s RoCE y 190 GB/s con 8 × 400 Gb/s RoCE.\n\n**DeepSeek-V3** desagrega con **paralelismos especializados por fase**, y **LMCache** (con CacheGen) construye sobre la misma idea de mover y reusar cachés KV; lo vas a ver en la [semana 15](#/leccion/C-1514)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes, costos y límites",
+      "md": "- **Desagregar por moda.** Si tus prompts son cortos, el tráfico es bajo o no tenés SLO estrictos, la interferencia es chica y la desagregación suma red y piezas sin beneficio. La documentación de vLLM es clara: no sube el throughput.\n- **Ignorar la red.** Con 320 KiB por token, un prompt de 32.000 tokens son unos 10 GB. Por un enlace lento eso solo ya rompe el TTFT. Hacé la cuenta antes de comprar o alquilar.\n- **Dimensionar a ojo.** Si X es chico, los pedidos hacen cola para el prefill y el TTFT explota; si Y es chico, el TPOT. Medí el rendimiento por GPU de cada fase con tu modelo y tu largo de prompt, y recalculá cuando cambie el tráfico.\n- **Reportar throughput en lugar de goodput.** Un benchmark que no dice qué SLO cumplió no permite comparar sistemas.\n- **Comparar con distinta cantidad de GPUs.** La comparación justa es a igual flota.\n- **Seguridad.** La documentación de vLLM pide que un gateway público **borre `kv_transfer_params`** de los pedidos que vienen de clientes no confiables: esos parámetros dicen de dónde traer un caché, y un cliente no debería poder elegirlo.\n\n**Caso real.** Mooncake sirve a Kimi con prefill y decode separados alrededor de un pool de caché KV y, según la clase, aumentó 75 % el throughput cumpliendo los SLO. El caso muestra dónde termina la idea: una vez que el caché viaja por la red, conviene **guardarlo y reusarlo**, porque con agentes y prompts de sistema compartidos buena parte del prefill se repite. En Argentina, donde la capacidad de GPU suele ser cara y alquilada, la lección práctica es medir goodput por GPU antes de agregar hardware."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Proyecto guiado: dimensionar un servicio de resúmenes de expedientes",
+      "md": "Una empresa de software para estudios contables quiere resumir comprobantes y expedientes largos con un LLM propio. Llegan 8 pedidos por segundo en hora pico, con 12.000 tokens de entrada y 400 de salida. SLO: TTFT de 2 segundos y TPOT de 60 ms. El modelo usa el caché ilustrativo de la lección (320 KiB por token). Medidas previas: una GPU hace prefill a 12.000 tokens/s, y en decode genera 400 tokens/s cumpliendo el TPOT.",
+      "pasos": [
+        "Calculá los tokens de entrada y de salida por segundo en hora pico.",
+        "Con motores de prefill de 4 GPUs y de decode de 2 GPUs, calculá X e Y con la fórmula del planificador y el total de GPUs.",
+        "Calculá cuántos GB de caché hay que mover por pedido y por segundo.",
+        "Con un enlace de 87 GB/s, ¿cuánto tarda la transferencia de un pedido? ¿Qué fracción del TTFT objetivo consume?",
+        "Escribí en Python (biblioteca estándar) una función que reciba tráfico, rendimientos y GPUs por motor, y devuelva X, Y, total de GPUs y tiempo de transferencia por pedido. Probala con los datos del enunciado.",
+        "Explicá en dos frases si para esta carga conviene desagregar o usar prefill por partes en una flota colocada."
+      ],
+      "listo": "Está bien si tu función devuelve (2, 4, 16, 45.2), es decir 2P4D con 16 GPUs y unos 45 ms de transferencia, si tus cuentas coinciden con la solución hasta el redondeo, y si tu conclusión menciona que el prefill domina el trabajo y que la transferencia consume poco del TTFT.",
+      "solucion": "1. Entrada: 8 × 12.000 = 96.000 tokens/s. Salida: 8 × 400 = 3.200 tokens/s.\n\n2. X = ⌈96.000 / 12.000 / 4⌉ = ⌈2⌉ = **2** motores de prefill (8 GPUs). Y = ⌈3.200 / 400 / 2⌉ = ⌈4⌉ = **4** motores de decode (8 GPUs). Total: 2P4D, **16 GPUs**. Aunque los tokens de salida son 30 veces menos, el decode necesita tantas GPUs como el prefill.\n\n3. Por pedido: 12.000 × 327.680 = 3.932.160.000 bytes ≈ 3,93 GB. Por segundo: 8 × 3,93 = 31,5 GB/s.\n\n4. 3,93 / 87 = 0,045 s ≈ **45 ms**, un 2,3 % de los 2 segundos de TTFT. La red no es el problema; sí conviene comprobar que 31,5 GB/s sostenidos entran en el enlace.\n\n5. Una forma:\n\n```python\nfrom math import ceil\n\ndef plan(pedidos_s, entrada, salida, pre_gpu, dec_gpu, gpus_pre, gpus_dec, kv_tok, red_gbs):\n    x = ceil(pedidos_s * entrada / pre_gpu / gpus_pre)\n    y = ceil(pedidos_s * salida / dec_gpu / gpus_dec)\n    t_ms = entrada * kv_tok / (red_gbs * 1e9) * 1000\n    return x, y, x * gpus_pre + y * gpus_dec, round(t_ms, 1)\n\nprint(plan(8, 12000, 400, 12000, 400, 4, 2, 327680, 87))   # (2, 4, 16, 45.2)\n```\n\n6. La carga es de prompts muy largos y salidas cortas: colocada, cada prefill de 12.000 tokens frenaría a todos los decodes y el TPOT de 60 ms no se cumpliría en los picos. Desagregar deja al decode limpio y cuesta solo unos 45 ms de red por pedido, así que conviene desagregar."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Prefill y decode usan el hardware al revés: uno quiere cómputo, el otro memoria; uno define el **TTFT**, el otro el **TPOT**. Si comparten GPUs se **interfieren**, y para cumplir los dos SLO terminás sobreaprovisionando. **Desagregar** les da a cada uno su grupo de GPUs, su paralelismo y su objetivo, a cambio de mover el **caché KV** por la red. La métrica que guía todo es el **goodput por GPU**: pedidos por segundo que cumplen los SLO, no tokens por segundo a cualquier costo."
+    }
+  ],
+  "resumen": [
+    "El **prefill** está limitado por cómputo y define el **TTFT**; el **decode** está limitado por memoria y define el **TPOT**.",
+    "Colocadas en las mismas GPUs, las dos fases se **interfieren**: cada prompt largo pausa a quienes están generando, y cumplir dos SLO obliga a sobreaprovisionar.",
+    "El **goodput** cuenta solo los pedidos que cumplen los SLO; es la métrica que optimiza **DistServe**, no el throughput.",
+    "Desagregar pone prefill y decode en grupos de GPUs separados (XPYD), cada uno con su paralelismo, a cambio de **transferir el caché KV** por la red.",
+    "DistServe elige ubicación y cantidad de instancias por simulación según la red; la clase reporta entre 2,0 y 4,48 veces más goodput que vLLM estándar.",
+    "Hoy la idea está en **NVIDIA Dynamo**, en vLLM (experimental), en **Mooncake** de Kimi y en el serving de DeepSeek-V3."
+  ],
+  "glosario": [
+    {
+      "es": "Goodput",
+      "en": "goodput",
+      "def": "Pedidos por segundo que se completan cumpliendo los SLO de latencia; DistServe lo mide por GPU."
+    },
+    {
+      "es": "Tiempo hasta el primer token (TTFT)",
+      "en": "time to first token",
+      "def": "Lo que tarda en aparecer el primer token; depende del prefill y de la cola."
+    },
+    {
+      "es": "Tiempo por token de salida (TPOT)",
+      "en": "time per output token",
+      "def": "Intervalo medio entre tokens generados; depende del decode."
+    },
+    {
+      "es": "Desagregación de prefill y decode",
+      "en": "prefill-decode disaggregation",
+      "def": "Correr prefill y decode en grupos de GPUs distintos y pasar el caché KV entre ellos."
+    },
+    {
+      "es": "Interferencia prefill-decode",
+      "en": "prefill-decode interference",
+      "def": "Retraso que se causan las dos fases cuando comparten GPU y lote."
+    },
+    {
+      "es": "Prefill por partes",
+      "en": "chunked prefill",
+      "def": "Partir el prefill de un prompt en trozos que se mezclan con decodes en pasos sucesivos."
+    },
+    {
+      "es": "Transferencia del caché KV",
+      "en": "KV cache transfer",
+      "def": "Mover las claves y valores calculados en el prefill hasta la GPU que hará el decode."
+    },
+    {
+      "es": "Configuración XPYD",
+      "en": "XPYD",
+      "def": "Despliegue con X instancias de prefill e Y de decode."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Un sistema atiende 10 pedidos por segundo, pero solo 6 cumplen el TTFT y el TPOT objetivo. ¿Cuál es su goodput?",
+      "opciones": [
+        "10 pedidos por segundo",
+        "6 pedidos por segundo",
+        "4 pedidos por segundo",
+        "No se puede saber sin los tokens"
+      ],
+      "correcta": 1,
+      "explicacion": "El goodput cuenta solo los pedidos que **cumplen los SLO**: 6 por segundo. El throughput sería 10."
+    },
+    {
+      "pregunta": "En una flota colocada con batching continuo llega un prompt de 4.000 tokens. ¿Qué ven los usuarios que ya estaban recibiendo texto?",
+      "opciones": [
+        "Nada, el prefill corre en otra GPU",
+        "Una pausa: el paso que incluye el prefill tarda mucho más y su TPOT salta",
+        "Que su respuesta se corta",
+        "Que su TTFT sube"
+      ],
+      "correcta": 1,
+      "explicacion": "Es la **interferencia**: el paso dura lo que el prefill, así que el TPOT de los que generan salta. Su TTFT ya pasó."
+    },
+    {
+      "pregunta": "Según la documentación de vLLM, ¿qué NO mejora la desagregación de prefill?",
+      "opciones": [
+        "La latencia de cola entre tokens",
+        "La posibilidad de ajustar TTFT y TPOT por separado",
+        "El throughput",
+        "La libertad de elegir paralelismo por fase"
+      ],
+      "correcta": 2,
+      "explicacion": "La documentación dice que la desagregación **no mejora el throughput**: sirve para controlar la latencia."
+    },
+    {
+      "pregunta": "Un modelo guarda 320 KiB de caché KV por token. ¿Cuánto tarda en viajar el caché de un prompt de 3.000 tokens por un enlace de 87 GB/s?",
+      "opciones": [
+        "Unos 1,1 ms",
+        "Unos 11 ms",
+        "Unos 110 ms",
+        "Unos 1,1 s"
+      ],
+      "correcta": 1,
+      "explicacion": "3.000 × 327.680 bytes ≈ 0,98 GB; 0,98 / 87 ≈ **0,011 s**."
+    },
+    {
+      "pregunta": "En un cluster con poco ancho de banda entre nodos pero NVLink dentro de cada nodo, ¿qué restricción usa DistServe al ubicar las instancias?",
+      "opciones": [
+        "Pone todo el prefill en un nodo y todo el decode en otro",
+        "Obliga a que las etapas iguales de prefill y decode compartan nodo, porque el caché solo viaja entre capas iguales",
+        "Desactiva el paralelismo",
+        "Copia el caché a la CPU"
+      ],
+      "correcta": 1,
+      "explicacion": "El caché viaja **entre capas iguales**, así que si las etapas correspondientes están en el mismo nodo la transferencia va por NVLink."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "11-868 LLM Systems (otoño 2026): cronograma oficial",
+      "url": "https://llmsystem.github.io/llmsystem2026fall/docs/Syllabus"
+    },
+    {
+      "nombre": "Diapositivas: Disaggregated Prefill and Decode for Goodput-Optimized LLM Serving",
+      "url": "https://llmsystem.github.io/llmsystem2026fall/slides/llmsys-24-disaggregated_prefill_decode.pdf"
+    },
+    {
+      "nombre": "Zhong y otros (2024): DistServe",
+      "url": "https://arxiv.org/abs/2401.09670"
+    },
+    {
+      "nombre": "vLLM: Disaggregated Prefilling (experimental)",
+      "url": "https://docs.vllm.ai/en/latest/features/disagg_prefill/"
+    },
+    {
+      "nombre": "NVIDIA Dynamo: Disaggregated Serving (documento de diseño)",
+      "url": "https://docs.nvidia.com/dynamo/latest/design-docs/disaggregated-serving"
+    }
+  ],
+  "verificado": "2026-12-16",
+  "videos": [
+    {
+      "titulo": "DistServe: disaggregating prefill and decoding for goodput-optimized LLM inference",
+      "url": "https://www.youtube.com/watch?v=Bh-jlh5vlF0",
+      "idioma": "en",
+      "tema": "DistServe explicado",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "LLM Inference Explained: Prefill vs Decode and Why Latency Matters",
+      "url": "https://www.youtube.com/watch?v=HRKFa8LIAQg",
+      "idioma": "en",
+      "tema": "Prefill, decode y latencia",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "Distributed Inference 101: Disaggregated Serving with NVIDIA Dynamo",
+      "url": "https://www.youtube.com/watch?v=_UDJy_5_Czw",
+      "idioma": "en",
+      "tema": "Serving desagregado con NVIDIA Dynamo",
+      "verificado": "2026-12-16"
+    }
+  ]
+}

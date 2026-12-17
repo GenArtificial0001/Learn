@@ -1,0 +1,377 @@
+{
+  "id": "C-1506",
+  "titulo": "Semana 6",
+  "subtitulo": "Entender cómo funciona una TPU, programarla con JAX y XLA, y escribir kernels de atención por bloques con Pallas y Splash Attention",
+  "modulo": "Carnegie Mellon University · 11-868: Large Language Model Systems · Módulo 6",
+  "programa": "cmu-11-868-llm-systems",
+  "minutos": 39,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Describir la arquitectura de una TPU (MXU sistólica, VPU, XLU, VMEM, HBM y red ICI en toro 3D) y calcular su intensidad aritmética de quiebre",
+    "Usar las transformaciones de JAX (jit, grad, vmap) y explicar el trazado, el jaxpr y las etapas de compilación de XLA hasta el código de la TPU",
+    "Repartir un entrenamiento sobre una malla de dispositivos con paralelismo de datos y de tensores, y distinguir GSPMD de shard_map",
+    "Escribir un kernel de Pallas con grilla, BlockSpec e index_map, y elegir tamaños de bloque según VMEM e intensidad",
+    "Explicar flash attention con softmax en línea y cómo Splash Attention usa un mapa de bloques activos para saltear lo que la máscara tapa"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla la **semana 6 de 11-868: Large Language Model Systems**, el curso de sistemas para modelos de lenguaje grandes del Language Technologies Institute de Carnegie Mellon (otoño de 2026, docente Lei Li). Las dos clases las da un invitado de Google, **Srinath Mandalapu** (CoreML Frameworks), y cambian de hardware: después de cinco semanas de GPU y CUDA, el curso mira las **TPU** de Google programadas con **JAX**.\n\nSegún el cronograma oficial, los temas son:\n\n1. **TPU y JAX** (28/9): el ecosistema JAX, entrenar un GPT con paralelismo de datos y de tensores sobre una malla, la arquitectura de la TPU Ironwood y el camino de compilación de JAX a XLA y al chip.\n2. **Pallas y Splash Attention (invitado de Google)** (30/9): kernels propios con Pallas, tiling con `BlockSpec`, multiplicación de matrices, flash attention con softmax en línea y **Splash Attention**, que saltea los bloques que la máscara tapa.\n\nEl 30/9 vence la **propuesta del proyecto final**, y el viernes 2/10 hay un práctico (*Recitation 6: JAX and TPU*), con su propia lección en [Recitations](#/leccion/C-1515). El curso no publica lecturas para esta semana: el contenido sale de las dos presentaciones del invitado, publicadas en el sitio del curso, y de la documentación oficial de JAX.\n\nTe conviene tener a mano [la semana 1](#/leccion/C-1501) (kernels CUDA) y [la semana 5](#/leccion/C-1505) (acelerar Transformers en GPU): casi todo lo de esta semana es la misma idea (mover pocos datos, reusar mucho, partir en bloques) en otro hardware."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "TPU y JAX: qué es una TPU y por qué existe",
+      "md": "Una GPU nació para dibujar píxeles y después se volvió buena en álgebra lineal. Una **TPU** (*Tensor Processing Unit*) hizo el camino al revés: Google la diseñó para una sola cosa, multiplicar matrices grandes en baja precisión, que es casi todo el trabajo de una red neuronal. Pensala como una fábrica con una máquina gigante en el centro: la máquina es rapidísima, pero solo sirve si le llegan materiales a tiempo, y el resto del chip existe para alimentarla.\n\nEn la presentación, el núcleo de cómputo (el **TensorCore**) tiene estas piezas:\n\n- **MXU** (*Matrix Multiply Unit*): en Ironwood, una grilla de **256 × 256** elementos de proceso, **65.536 unidades MAC** (multiplicar y acumular). Recibe **bfloat16** y acumula en **FP32**.\n- **VPU** (*Vector Processing Unit*): hace las operaciones elemento a elemento (sumas, máximos, exponenciales). Es una grilla de **8 × 128 = 1.024 posiciones** que avanzan juntas, con 4 ALU cada una.\n- **XLU** (*Cross-Lane Unit*): mueve datos entre los 128 carriles de la VPU (reducciones horizontales, transposiciones, difusiones).\n- **VMEM**: memoria chica (alrededor de 0,1 GiB) y muy rápida, pegada al cómputo. Cumple el papel de la memoria compartida de una GPU.\n- **HBM**: la memoria grande del chip (192 GiB en Ironwood), mucho más lenta.\n\nEl dato más importante de la semana es la relación entre esas dos memorias. La **intensidad aritmética** es cuántas operaciones hacés por byte que movés. Si es baja, el chip espera datos de HBM (**limitado por memoria**); si es alta, aprovecha la MXU (**limitado por cómputo**). La presentación remarca que, con los datos ya en VMEM, una intensidad de 10 a 20 alcanza para llegar al pico. Compiladores y kernels buscan eso: que los datos lleguen a VMEM a tiempo y se reusen muchas veces."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "El arreglo sistólico: cómo multiplica la MXU",
+      "md": "La MXU es un **arreglo sistólico** (*systolic array*): una grilla de celdas iguales donde cada una multiplica, suma y le pasa el resultado a su vecina, como una fila de gente que se pasa baldes. Los datos \"laten\" a través de la grilla a ritmo fijo.\n\nLa TPU usa el esquema de **pesos estacionarios**:\n\n1. Se **cargan los pesos** W en la grilla: cada celda guarda un número y lo deja quieto.\n2. Las **activaciones** x entran por un borde y avanzan celda por celda.\n3. Cada celda multiplica su peso por la activación que pasa y suma el producto a una **suma parcial** que viaja en la otra dirección.\n4. Por el borde opuesto salen los resultados de y = Wx.\n\nLa gracia es el **reuso**: en la grilla de 256 × 256, cada activación se usa 256 veces y cada suma parcial acumula 256 productos. Por cada número leído se hacen cientos de operaciones.\n\nEl costo es la **latencia de llenado**: para una grilla de N × N, la presentación cuenta **3N − 1 ciclos** por multiplicación densa (llenar, cruzar y vaciar). Con N = 256 son 767 ciclos. Con matrices chicas, la MXU pasa más tiempo llenándose que calculando; por eso en TPU rinden los bloques grandes y múltiplos de 128 o 256.\n\nLa VPU, en cambio, tiene un pico de 1.024 posiciones × 4 ALU × 2 FLOP por ciclo × 2,2 GHz = **18,0 TFLOP/s**, contra más de mil TFLOP/s de las MXU. Todo lo que no es multiplicación de matrices (softmax, máscaras, normalizaciones) corre en una unidad muchísimo más lenta, y si no se organiza bien, la MXU queda esperando."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "TPU Ironwood en números (según la presentación del curso)",
+      "columnas": [
+        "Nivel",
+        "Qué tiene",
+        "Cifras"
+      ],
+      "filas": [
+        [
+          "TensorCore",
+          "MXU de 256 × 256, VPU de 8 × 128 con 4 ALU por posición, dos XLU, VMEM",
+          "65.536 MAC por MXU; VPU de 18,0 TFLOP/s; VMEM de unos 0,1 GiB"
+        ],
+        [
+          "Chip",
+          "2 TensorCores y 4 SparseCores",
+          "2.307 TFLOP/s en BF16 y 4.614 en FP8; 192 GiB de HBM a 7.380 GB/s; ICI de 1.200 GB/s bidireccional; DCN de 100 Gb/s"
+        ],
+        [
+          "Bandeja (host)",
+          "Un servidor maneja 4 chips",
+          "4 chips por host"
+        ],
+        [
+          "Cubo",
+          "Un rack; cada chip se une a 6 vecinos en un toro 3D",
+          "64 chips, 16 hosts"
+        ],
+        [
+          "Pod / superpod",
+          "Cubos unidos por conmutación óptica de circuitos (OCS)",
+          "Pods de 256 chips; superpod de 9.216 chips y 1.769.472 GiB de HBM en total"
+        ]
+      ],
+      "pie": "Fuente: presentación Introduction to JAX / TPU / XLA del curso. Las cifras son las que publica la presentación; los SparseCores son unidades para operaciones dispersas, como búsquedas en tablas de embeddings, que la clase no desarrolla."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "De un chip a miles: red ICI, toro 3D y mallas",
+      "md": "Un LLM grande no entra en un chip, así que la otra mitad del diseño es cómo se hablan los chips. Ironwood usa la **ICI** (*Inter-Chip Interconnect*): enlaces directos entre chips vecinos, sin pasar por la red del centro de datos. En un cubo de 64 chips, cada uno se conecta a **6 vecinos** formando un **toro 3D** de 4 × 4 × 4 cuyos bordes se cierran sobre sí mismos. Los cubos se unen en pods con **conmutación óptica de circuitos** (OCS), que permite saltear un cubo que falla y pedir porciones lógicas (de 64 o 512 chips, por ejemplo) sin apagar el sistema.\n\nDel lado del software, todo eso se ve como una **malla de dispositivos** (*mesh*): una grilla con nombre en cada eje, como `('batch', 'model')`. Una **especificación de partición** (`PartitionSpec`) dice, para cada dimensión de un tensor, sobre qué eje se reparte o `None` si se replica. La notación del curso A[I_X, J_Y] significa que la dimensión I se reparte sobre el eje X y la J sobre el Y.\n\nHay dos formas de usar la malla:\n\n- **GSPMD (con `jit`)**: declarás cómo están repartidas entradas y salidas, y XLA parte el grafo e inserta la comunicación (All-Reduce, All-Gather, Reduce-Scatter).\n- **`shard_map`**: escribís el programa de un dispositivo y llamás vos a las colectivas, como `jax.lax.psum` o `jax.lax.all_gather`.\n\nEl ejemplo de la clase multiplica una matriz de 8.192 × 8.192 por otra de 8.192 × 1.024, ambas repartidas por filas. Cada dispositivo necesita la matriz derecha completa para su bloque de filas, así que `jit` inserta un **All-Gather**; con `shard_map` lo escribís a mano."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "JAX: NumPy con transformaciones componibles",
+      "md": "**JAX** es una biblioteca de Python con la sintaxis de NumPy (`jax.numpy`, importado como `jnp`) pensada para aceleradores. Lo que la distingue son sus **transformaciones de funciones**:\n\n- `jax.jit` **compila** con XLA. La primera llamada compila; las siguientes con la misma forma son rápidas.\n- `jax.grad` devuelve la función **gradiente**, por diferenciación automática.\n- `jax.vmap` **vectoriza**: escribís para un ejemplo y procesa un lote entero sin bucles.\n\nSe combinan en cualquier orden: `jax.jit(jax.vmap(jax.grad(f)))`.\n\n**Cómo lo logra: el trazado.** JAX corre tu función con **objetos trazadores** (*tracers*) que solo conocen forma y tipo, y anota cada operación en un **jaxpr**, una representación funcional hecha de primitivas como `add_p`. Sobre el jaxpr trabajan `grad` y `vmap`, y desde ahí se baja a XLA. Consecuencias:\n\n- Un `print()` adentro de una función con `jit` corre **una vez**, al trazar, y no queda en el programa compilado.\n- Las funciones tienen que ser **puras**: lo que modifiquen \"por fuera\" pasa al trazar y después desaparece.\n- Las formas se fijan al compilar: una forma nueva dispara otra compilación.\n\n**El ecosistema.** La clase presenta **Flax NNX** (modelos como clases de Python que heredan de `nnx.Module` y son *pytrees*, estructuras que JAX sabe recorrer), **Optax** (optimizadores), **Orbax** (checkpoints) y **Grain** (carga de datos). El ejemplo central es un GPT de 24 bloques, contexto de 1.024, dimensión 1.024, 16 cabezas y lote de 32. El paso de entrenamiento con `@nnx.jit` compila **todo junto** (forward, backward y optimizador) en un solo grafo, y Orbax guarda el estado de forma asíncrona y puede restaurarlo en otra configuración de malla."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "jit, grad, vmap y mirar por dentro lo que compila XLA",
+      "lenguaje": "python",
+      "codigo": "# pip install jax   (en CPU alcanza para probarlo; en TPU se instala jax[tpu])\nimport jax\nimport jax.numpy as jnp\n\ndef perdida(w, x, y):\n    pred = jnp.tanh(x @ w)            # un modelo mínimo\n    return jnp.mean((pred - y) ** 2)\n\ngrad_perdida = jax.grad(perdida)          # gradiente respecto del primer argumento\npaso = jax.jit(lambda w, x, y: w - 0.1 * grad_perdida(w, x, y))\n\nw = jnp.zeros((4, 1))\nx = jnp.ones((8, 4)); y = jnp.ones((8, 1))\nfor _ in range(3):\n    w = paso(w, x, y)                     # la primera llamada compila; las siguientes no\n\n# vmap: gradiente por ejemplo, para todo el lote, sin bucles\npor_ejemplo = jax.vmap(grad_perdida, in_axes=(None, 0, 0))\nprint(por_ejemplo(w, x[:, None, :], y[:, None, :]).shape)   # (8, 4, 1)\n\n# Las etapas de compilación que muestra la clase\ndef atencion(q, k, v):\n    s = q @ k.T / jnp.sqrt(q.shape[-1])\n    return jax.nn.softmax(s, axis=-1) @ v\n\nq = k = v = jnp.ones((128, 64))\nprint(jax.make_jaxpr(atencion)(q, k, v))          # el jaxpr\nbajado = jax.jit(atencion).lower(q, k, v)         # StableHLO / HLO\nprint(bajado.as_text()[:400])\ncompilado = bajado.compile()                      # HLO optimizado y código de máquina\nprint(compilado.cost_analysis())                  # estimación de FLOPs y bytes",
+      "pie": "Necesita el paquete `jax` (`pip install jax`); no se ejecutó en el chequeo de esta lección. `make_jaxpr`, `lower`, `compile` y `cost_analysis` son las llamadas que usa la presentación para inspeccionar la compilación. Según la versión de JAX, `cost_analysis()` devuelve un diccionario o una lista con uno."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "De Python a la TPU: el camino de compilación (y el atajo de Pallas)",
+      "mermaid": "flowchart TD\n  A[\"Función de Python con JAX\"] --> B[\"Trazado con tracers\"]\n  B --> C[\"jaxpr: primitivas de JAX\"]\n  C --> D[\"StableHLO: independiente del hardware\"]\n  D --> E[\"HLO de XLA\"]\n  E --> F[\"HLO optimizado: fusiones, layouts, buffers\"]\n  F --> G[\"LLO: representación propia de la TPU\"]\n  G --> H[\"Paquetes VLIW de 512 bits\"]\n  P[\"Kernel escrito en Pallas\"] --> Q[\"Mosaic: dialecto de MLIR\"]\n  Q --> R[\"Llamada a medida tpu_custom_call dentro del HLO\"]\n  R --> G",
+      "pie": "Basado en las etapas que muestran las dos presentaciones del curso. XLA decide fusiones y movimientos de memoria por vos; un kernel de Pallas entra al mismo programa como una llamada a medida en la que esas decisiones las tomás vos."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "XLA por dentro: HLO, fusiones y el caso de la atención",
+      "md": "**XLA** recibe el programa en **HLO**: un grafo sin ciclos de operaciones casi todas puras, con pocos tipos de instrucción (elemento a elemento, transponer, `dot`, colectivas). En HLO **todas las dimensiones se conocen al compilar**, así que el compilador sabe cuánta memoria usa cada paso. Antes está **StableHLO**, una representación pública que separa frameworks (JAX, TensorFlow, PyTorch) de hardware.\n\nLas pasadas de optimización que lista la clase: simplificar (dividir por una constante pasa a multiplicar por su inversa, se borra código muerto), empujar los `reshape` a los bordes, partir tensores en mosaicos de 8 × 128 (el tamaño de un registro vectorial), **fusionar** operaciones, insertar buffers y copias, planificar para esconder latencias (copias asíncronas `copy-start` y `copy-done`) y asignar cada buffer a VMEM u otra memoria.\n\n**El caso de la atención.** XLA compila una atención simple en **tres fusiones**: (1) QKᵀ, máscara y máximo por fila; (2) restar el máximo, exponenciar y sumar, guardando solo el vector de sumas; (3) recalcular la exponencial, dividir y multiplicar por V. En la tercera, XLA **recalcula** el softmax en vez de guardarlo, porque escribir y leer un intermedio de 8 MB cuesta más: eso es **rematerialización**.\n\nAl final, el backend baja cada fusión a **LLO**, propia de la TPU, y la empaqueta en palabras **VLIW** de 512 bits, con ranuras para instrucciones escalares, 4 de ALU vectorial, de entrada y salida de la MXU, 3 de memoria y 6 para constantes. Un detalle: el softmax en TPU usa **exponenciales en base 2**, porque el chip tiene instrucción para 2^y; se multiplica por log₂(e) ≈ 1,442695 y el resultado es el mismo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Distribuir en JAX: paralelismo de datos y de tensores con una malla",
+      "md": "La clase entrena el GPT en 8 núcleos de TPU cambiando solo la forma de la malla.\n\n**Malla (8, 1): paralelismo de datos.** El lote global de 32 se parte en 8 pedazos de 4 y los parámetros se **replican**. Al compilar con `@nnx.jit`, XLA inserta un **All-Reduce** en el backward que promedia gradientes.\n\n**Malla (4, 2): datos y tensores.** Las matrices grandes se **parten** sobre el eje `model`: cada dispositivo guarda la mitad. El lote se parte en 4 y cada pedazo lo procesa un grupo de 2. Hay All-Gather o Reduce-Scatter dentro del grupo y All-Reduce de gradientes entre las 4 réplicas.\n\nSe declara al crear cada parámetro: `nnx.with_partitioning(init_fn, P(None, 'model'))`. Un kernel de [1.024, 512] así especificado queda entero en cada dispositivo con la malla (8, 1) y en pedazos de 256 columnas con la (4, 2); en la atención de 16 cabezas, quedan 8 por dispositivo. Los lotes se ubican con `jax.device_put(x, NamedSharding(mesh, P('batch', None)))`.\n\n[La semana 7](#/leccion/C-1507) desarrolla estas ideas en GPU con PyTorch. Acá la filosofía es: **vos decís cómo están repartidos los datos y el compilador escribe la comunicación**."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Pallas y Splash Attention (invitado de Google): por qué escribir kernels a mano",
+      "md": "XLA tiene límites. La segunda clase mide la atención simple de XLA en Ironwood (Q y K de 1.024 × 512): la fusión de logits y máximo usa **34,45 %** del cómputo, la del denominador del softmax **0,32 %** y la de salida **35,82 %**. Los problemas: la matriz de logits va y vuelve de HBM entre fusiones, y mientras la VPU calcula exponenciales, la MXU queda ociosa.\n\n**Pallas** es la extensión de JAX para escribir **kernels propios** en GPU y TPU cuando las optimizaciones de XLA no alcanzan: fusiones a medida, control del movimiento de memoria y del pipelining, acceso a funciones de bajo nivel. En TPU se compila con **Mosaic** (un dialecto de MLIR) y entra al programa como una llamada a medida. Vos controlás qué se mueve entre HBM y VMEM; el compilador hace el tiling fino en registros de 8 × 128. Se usa en Splash Attention, Ring Attention, MoE (multiplicación de matrices agrupada) y Paged Attention, cuya indirección por tabla de páginas XLA no puede expresar.\n\nUn kernel de Pallas en TPU ve cuatro espacios de memoria: HBM, **VMEM**, **SMEM** (memoria escalar, para índices) y **semáforos** (para sincronizar).\n\n**Grilla y `BlockSpec`.** Un `pallas_call` es un **planificador de bucles**: recibe una grilla y ejecuta el kernel una vez por punto. Cada entrada y salida lleva un `BlockSpec`: el tamaño del bloque que entra en VMEM y una función `index_map` que, dados los índices de la invocación, devuelve **qué bloque** del arreglo usa. Con bloques de (10, 20), la invocación (2, 4) toma filas 20 a 29 y columnas 80 a 99. En el kernel, `pl.program_id(eje)` dice dónde estás.\n\nSin `BlockSpec`, Pallas carga arreglos enteros en VMEM: una matriz f32 de 2.048 × 2.048 (16 MB) más el espacio de trabajo supera el límite de **32 MB** y falla. Con bloques, Pallas hace **pipelining**: trae el bloque siguiente mientras calcula el actual (doble buffer). Otros recursos: **alias de entrada y salida** (`{2: 0}` reusa el buffer de la entrada 2 como salida, sin copias) y relleno con ceros en los bordes irregulares."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Multiplicación de matrices en Pallas con grilla 3D",
+      "lenguaje": "python",
+      "codigo": "# pip install jax   -- con interpret=True corre en CPU, lento pero sirve para aprender\nimport functools\nimport jax\nimport jax.numpy as jnp\nfrom jax.experimental import pallas as pl   # en versiones nuevas también: from jax import pallas as pl\n\ndef matmul_kernel(x_ref, y_ref, z_ref):\n    # La grilla es (i, j, k). El bloque de salida (i, j) queda en VMEM mientras recorre k.\n    @pl.when(pl.program_id(2) == 0)\n    def _():\n        z_ref[...] = jnp.zeros_like(z_ref)          # poner el acumulador en cero\n    z_ref[...] += jnp.dot(x_ref[...], y_ref[...], preferred_element_type=jnp.float32)\n\n@functools.partial(jax.jit, static_argnames=(\"bm\", \"bn\", \"bk\"))\ndef matmul(x, y, bm=128, bn=128, bk=128):\n    m, k = x.shape\n    _, n = y.shape\n    return pl.pallas_call(\n        matmul_kernel,\n        out_shape=jax.ShapeDtypeStruct((m, n), jnp.float32),\n        grid=(m // bm, n // bn, k // bk),\n        in_specs=[pl.BlockSpec((bm, bk), lambda i, j, kk: (i, kk)),\n                  pl.BlockSpec((bk, bn), lambda i, j, kk: (kk, j))],\n        out_specs=pl.BlockSpec((bm, bn), lambda i, j, kk: (i, j)),\n        interpret=True,          # sacalo para compilar de verdad en una TPU\n    )(x, y)\n\nx = jnp.ones((256, 512)); y = jnp.ones((512, 256))\nprint(jnp.allclose(matmul(x, y), x @ y))",
+      "pie": "Necesita `jax`; no se ejecutó acá. Sigue la estructura de la clase: grilla `(m//bm, n//bn, k//bk)` y acumulador en cero cuando `pl.program_id(2) == 0`. Como el `index_map` de la salida no depende de k, Pallas mantiene ese bloque en VMEM durante todo el recorrido de k y lo escribe a HBM al final. `interpret=True` es el modo de la documentación oficial para correr kernels sin el hardware."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Matrices en Pallas: grilla, tamaño de bloque y fusión",
+      "md": "La clase construye la multiplicación de matrices en tres intentos, y cada uno enseña algo.\n\n- **Grilla 1D** (solo sobre K): la salida entera tiene que vivir en VMEM y no hay paralelismo sobre la salida.\n- **Grilla 2D** (sobre M y N): ya hay paralelismo, pero cada bloque necesita K completa en VMEM, y con K grande no entra.\n- **Grilla 3D** (M, N y K): es la estándar. El acumulador se pone en cero al empezar el recorrido de K y se escribe al terminarlo. Es el código que tenés arriba.\n\n**¿Cuándo vale la pena?** Para una multiplicación cuadrada de M × M en f32 hacés 2M³ operaciones y movés tres matrices de 4M² bytes: la intensidad es M/6 FLOP por byte. El **punto de quiebre** (*ridge*) de Ironwood, donde pasás de limitado por memoria a limitado por cómputo, es de unos **279 FLOP por byte** (el pico de cómputo dividido por el ancho de banda de HBM). Despejando, la matriz tiene que tener **M > 1.674** para que el cómputo domine.\n\n**El tamaño del bloque manda.** La clase mide una multiplicación de (4.096 × 7.168) por (7.168 × 18.432). Con `jnp.dot` (lo que hace XLA) tarda 1,45 ms, a 748,46 TFLOP/s, un **72,75 %** del pico. Con Pallas y bloques de 512, la grilla es (8, 36, 14), hay 4.032 invocaciones y tarda **4,63 ms** (22,72 % del pico). Con bloques de 1.024, la grilla es (4, 18, 7), hay 504 invocaciones y tarda **1,68 ms** (62,70 %): **2,75 veces más rápido** solo por cambiar un número. La regla que deja la clase: usá **los bloques más grandes que todavía entran en VMEM**, porque cada invocación tiene un costo fijo y cada bloque grande se reusa más.\n\n**Fusión.** Si después de multiplicar aplicás una activación, en Pallas la hacés sobre el bloque mientras todavía está en VMEM y escribís a HBM una sola vez. **DMA manual**: con `pl.make_async_copy` decidís cuándo empieza cada copia. Hacer `start()` y enseguida `wait()` deja el kernel en 23,4 % de eficiencia, porque nada se superpone; con **doble buffer** (dos buffers de trabajo, un índice en SMEM y cortes con `pl.ds`) se esconde la latencia. Y con `pltpu.emit_pipeline` el pipelining se arma adentro del cuerpo del kernel."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Modelo de juguete que corre: bloques, softmax en línea y mapa de bloques de Splash",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\n# 1) Matmul por bloques al estilo pallas_call: grilla 3D (i, j, k) y BlockSpecs\ndef matmul_por_bloques(x, y, bm, bn, bk):\n    m, k = x.shape\n    _, n = y.shape\n    grid = (m // bm, n // bn, k // bk)\n    z = np.zeros((m, n), dtype=np.float32)\n    bytes_hbm = 0\n    for i in range(grid[0]):\n        for j in range(grid[1]):\n            acc = np.zeros((bm, bn), dtype=np.float32)          # scratch en \"VMEM\"\n            for kk in range(grid[2]):\n                xb = x[i*bm:(i+1)*bm, kk*bk:(kk+1)*bk]           # index_map (i, kk)\n                yb = y[kk*bk:(kk+1)*bk, j*bn:(j+1)*bn]           # index_map (kk, j)\n                bytes_hbm += xb.nbytes + yb.nbytes\n                acc += xb @ yb                                   # trabajo de la MXU\n            z[i*bm:(i+1)*bm, j*bn:(j+1)*bn] = acc                # se escribe al final de k\n            bytes_hbm += acc.nbytes\n    return z, grid, bytes_hbm\n\nrng = np.random.default_rng(0)\nx = rng.standard_normal((256, 512)).astype(np.float32)\ny = rng.standard_normal((512, 256)).astype(np.float32)\nfor b in (64, 128):\n    z, grid, by = matmul_por_bloques(x, y, b, b, b)\n    flops = 2 * 256 * 512 * 256\n    print(f\"bloque {b}: grilla {grid}, invocaciones {np.prod(grid)}, \"\n          f\"MB leidos+escritos {by/1e6:.2f}, FLOPs/byte {flops/by:.1f}, \"\n          f\"igual a x@y: {np.allclose(z, x @ y, atol=1e-3)}\")\n\n# 2) Atencion con softmax en linea (estilo flash) contra la version ingenua\ndef atencion_ingenua(q, k, v):\n    s = q @ k.T / np.sqrt(q.shape[1])\n    p = np.exp(s - s.max(axis=1, keepdims=True))\n    return (p / p.sum(axis=1, keepdims=True)) @ v\n\ndef atencion_en_linea(q, k, v, bkv):\n    n, d = q.shape\n    m = np.full((n, 1), -np.inf); l = np.zeros((n, 1)); o = np.zeros((n, v.shape[1]))\n    for j in range(0, k.shape[0], bkv):\n        s = q @ k[j:j+bkv].T / np.sqrt(d)\n        m_next = np.maximum(m, s.max(axis=1, keepdims=True))\n        alpha = np.exp(m - m_next)                  # reescala lo acumulado\n        p = np.exp(s - m_next)\n        l = alpha * l + p.sum(axis=1, keepdims=True)\n        o = alpha * o + p @ v[j:j+bkv]\n        m = m_next\n    return o / l                                    # normalizacion demorada\n\nq = rng.standard_normal((64, 32)); k = rng.standard_normal((256, 32)); v = rng.standard_normal((256, 16))\nprint(\"flash == ingenua:\", np.allclose(atencion_en_linea(q, k, v, 64), atencion_ingenua(q, k, v)))\nprint(\"matriz de logits que flash nunca guarda entera:\", 64 * 256, \"valores\")\n\n# 3) Mapa de ejecucion dispersa de Splash Attention para una mascara causal\ndef mask_info(seq, bq, bkv):\n    filas, cols, tipo = [], [], []\n    for i in range(seq // bq):\n        for j in range(seq // bkv):\n            qi = np.arange(i*bq, (i+1)*bq)[:, None]\n            kj = np.arange(j*bkv, (j+1)*bkv)[None, :]\n            bloque = qi >= kj                       # causal: cada token ve el pasado\n            if bloque.any():\n                filas.append(i); cols.append(j)\n                tipo.append(2 if bloque.all() else 1)   # 2 = lleno, 1 = parcial\n    return tipo, filas, cols\n\ntipo, filas, cols = mask_info(4096, 1024, 2048)\nprint(\"block_mask:\", tipo)\nprint(\"active_rows:\", filas)\nprint(\"active_cols:\", cols)\nprint(\"bloques activos:\", len(tipo), \"de\", (4096 // 1024) * (4096 // 2048))\n",
+      "salida": "bloque 64: grilla (4, 4, 8), invocaciones 128, MB leidos+escritos 4.46, FLOPs/byte 15.1, igual a x@y: True\nbloque 128: grilla (2, 2, 4), invocaciones 16, MB leidos+escritos 2.36, FLOPs/byte 28.4, igual a x@y: True\nflash == ingenua: True\nmatriz de logits que flash nunca guarda entera: 16384 valores\nblock_mask: [1, 1, 2, 1, 2, 1]\nactive_rows: [0, 1, 2, 2, 3, 3]\nactive_cols: [0, 0, 0, 1, 0, 1]\nbloques activos: 6 de 8\n",
+      "pie": "Solo usa NumPy y se ejecutó con python3 para esta lección; la salida es la real. La primera parte imita la grilla 3D de pallas_call y cuenta los bytes que irían y vendrían de HBM. La segunda verifica que la atención por bloques con softmax en línea da lo mismo que la ingenua. La tercera reproduce el ejemplo de la clase (secuencia de 4.096, bq = 1.024, bkv = 2.048): mismo block_mask, mismas filas y columnas activas y 6 bloques activos de 8."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: bytes, intensidad y latencia del arreglo sistólico",
+      "md": "Tres cuentas para hacer con lápiz. La primera verifica la salida del juguete; la segunda explica por qué la intensidad aritmética crece con el tamaño del bloque; la tercera muestra el costo fijo de la MXU. Recordá: intensidad = FLOP / bytes movidos.",
+      "pasos": [
+        "Juguete con bloques de 128: x es de 256 × 512 e y de 512 × 256, en float32 (4 bytes). La grilla es (256/128, 256/128, 512/128) = (2, 2, 4): 16 invocaciones.",
+        "En cada invocación se leen un bloque de x y uno de y, de 128 × 128 × 4 = 65.536 bytes cada uno: 131.072 bytes. Por 16 invocaciones: 2.097.152 bytes.",
+        "Se escriben 4 bloques de salida de 65.536 bytes: 262.144 bytes. Total: 2.359.296 bytes, que el juguete imprime como 2,36 MB.",
+        "FLOP: 2 × 256 × 512 × 256 = 67.108.864. Intensidad: 67.108.864 / 2.359.296 = 28,4 FLOP por byte. Con bloques de 64 la grilla es (4, 4, 8), se lee el doble de veces cada dato y la intensidad baja a 15,1.",
+        "Matriz cuadrada de M × M en f32: 2M³ FLOP sobre 3 × 4M² bytes da M/6. Para superar el punto de quiebre de 279 FLOP por byte: M/6 > 279, o sea M > 1.674. Una matriz de 1.024 × 1.024 todavía está limitada por memoria (1.024/6 ≈ 171).",
+        "Latencia del arreglo sistólico: una MXU de N × N necesita 3N − 1 ciclos para una multiplicación densa. Con N = 256: 3 × 256 − 1 = 767 ciclos. Si el bloque tiene solo 8 filas de activaciones, la mayor parte de esos ciclos son llenado y vaciado: por eso conviene alimentarla con muchas filas seguidas.",
+        "Pico de la VPU: 1.024 posiciones × 4 ALU × 2 FLOP × 2,2 × 10⁹ ciclos por segundo = 18,0 × 10¹² FLOP/s. Comparado con los 1.028,75 TFLOP/s por TensorCore que usa la clase como pico, es unas 57 veces menos: lo que no corre en la MXU es caro."
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Flash attention en TPU: softmax en línea y bloques que no salen de VMEM",
+      "md": "La clase toma una atención con formas al estilo de DeepSeek: lote 8, **128 cabezas**, secuencia de **4.096**, dimensión 192 para Q y K y 128 para V: **10,98 TFLOP** en total. Compilada por XLA en tres fusiones, usa entre 0,19 % y 24 % del cómputo, pero **70 a 76 % del ancho de banda de HBM**: las matrices de logits y probabilidades, cuadráticas en la secuencia, suman **más de 8 GB** que van y vienen de memoria.\n\n**Flash attention** no materializa nunca la matriz completa: la parte en bloques de filas de Q (bq) y de columnas de K y V (bkv) y procesa cada bloque en VMEM. El problema es que el softmax necesita el máximo y la suma de **toda** la fila. Lo resuelve el **softmax en línea**:\n\n1. Por cada fila se lleva un máximo corriente m y una suma corriente l.\n2. Con cada bloque nuevo se calcula m_next = max(m_prev, máximo del bloque).\n3. Lo acumulado se **reescala** con alpha = exp(m_prev − m_next), la suma y la salida parcial.\n4. Se suman las exponenciales del bloque y su producto por V.\n5. **Normalización demorada**: se divide por l una sola vez, al final.\n\nEl juguete lo verifica: por bloques da lo mismo que la versión ingenua.\n\n**Ajustar los bloques.** Con bq = 1.024 y bkv = 2.048 (grilla (128, 4, 2)) el kernel logra **33,37 % de MFU**; con 2.048 × 2.048, **39,73 %**; con 4.096 × 4.096 no entra en memoria. La traza muestra derrames de registros (`VSTORE.SPILL`) y huecos de la MXU. Dos trucos: **micro-tiling** (calcular el bloque en pedazos más chicos, `bkv_compute`, para que los intermedios entren en registros) y **estimación de máximo de logits** (MLE: usar una constante en lugar del máximo dinámico, que saca `vmax` del camino crítico). Con MLE llega a **50,27 %**. Además, las MXU son de 256 × 256 y la dimensión 192 se **rellena con ceros** hasta 256: un cuarto de ese producto es trabajo perdido por la forma del modelo."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Flash attention en Pallas: MFU según tamaño de bloque",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "bq 1024, bc 2048",
+            "bq 2048, bc 2048",
+            "bq 2048, bc 2048 con MLE"
+          ],
+          "datasets": [
+            {
+              "label": "MFU (%)",
+              "data": [
+                33.37,
+                39.73,
+                50.27
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "beginAtZero": true,
+              "max": 100,
+              "title": {
+                "display": true,
+                "text": "Uso del cómputo (%)"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Datos reales de la presentación Pallas Kernels: Splash Attention (TPU Ironwood; lote 8, 128 cabezas, secuencia 4.096, dimensión 192 para Q y K y 128 para V). Tiempos medidos: 4,03 ms, 3,36 ms y 2,64 ms. Con bloques de 4.096 × 4.096 se supera el límite de memoria."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Splash Attention: saltear los bloques que la máscara tapa",
+      "md": "**Splash Attention** es flash attention más **dispersión por bloques**: si la máscara dice que un bloque entero de la matriz está prohibido, **no se calcula**. Pasa casi siempre en un LLM:\n\n- **Máscara causal**: cada token ve solo el pasado; media matriz está tapada.\n- **Ventana local**: cada token ve los últimos w tokens.\n- **IDs de segmento**: cuando se empaquetan varios documentos en una secuencia, cada uno solo se mira a sí mismo (matriz diagonal por bloques).\n- **Máscaras dinámicas** calculadas a partir de posiciones.\n\nSi hay varias, se combinan con un **Y lógico**.\n\n**El mapa de ejecución** (`MaskInfo`). La máscara se parte en bloques de bq × bkv y cada uno se clasifica como vacío (no se calcula), **lleno** (sin aplicar máscara) o **parcial** (con máscara). Se guardan arreglos compactos: tipo (`block_mask`), fila (`active_rows`) y columna (`active_cols`) de cada bloque activo, y los patrones parciales únicos. En el ejemplo de la clase (secuencia 4.096, bq = 1.024, bkv = 2.048) quedan **6 bloques activos de 8**, con `block_mask = [1 1 2 1 2 1]` y solo 2 patrones parciales. El juguete recalcula esos arreglos.\n\n**Cómo se lanza.** La grilla es `(cabezas, bloques_activos)`. El mapa se **precarga en SMEM** (*scalar prefetch*) y las `index_map` lo leen para saber qué bloque de Q (por fila) y de K y V (por columna) cargar. El kernel inicializa acumuladores al empezar una fila de bloques y normaliza al terminarla. El cuerpo: QKᵀ, máscara y **soft cap** (`tanh(qk / cap) * cap`, que acota los logits), actualizar el máximo, exponenciar y sumar, reescalar, multiplicar por V y acumular.\n\n**El dilema.** Con máscara causal, bloques grandes llenan la MXU pero calculan relleno tapado en la diagonal; bloques chicos recortan mejor pero bajan el uso de cómputo. Se mide. La implementación está en **Tokamax**, la biblioteca abierta de kernels de Google sobre JAX y Pallas (`splash.SplashConfig` y `make_splash_mha`). La presentación no publica cifras de MFU de Splash, así que acá no damos ninguna."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "¿Alcanza con XLA o escribo un kernel en Pallas?",
+      "mermaid": "flowchart TD\n  A[\"Operación lenta en el perfil\"] --> B{\"¿Está limitada por memoria de HBM?\"}\n  B -- no --> C{\"¿La MXU tiene huecos o hay derrames de registros?\"}\n  C -- no --> D[\"Dejá XLA: ajustá formas y tamaños de lote\"]\n  C -- sí --> E[\"Pallas: micro-tiling y orden del cálculo\"]\n  B -- sí --> F{\"¿XLA materializa un intermedio grande entre fusiones?\"}\n  F -- sí --> G[\"Pallas: fusión a medida que lo deja en VMEM\"]\n  F -- no --> H{\"¿Hay indirección o dispersión que XLA no expresa?\"}\n  H -- sí --> I[\"Pallas: precarga escalar y bloques activos\"]\n  H -- no --> D",
+      "pie": "Guía armada para esta lección con los motivos que da la clase para usar Pallas: matrices que van y vienen de HBM, MXU ociosa, y casos como Paged Attention o máscaras dispersas que XLA no puede expresar."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes, límites y un caso real",
+      "md": "**Errores comunes.**\n\n- **Medir la primera llamada.** Con `jit`, la primera llamada compila. Descartala y esperá el resultado (`block_until_ready()`) antes de cortar el cronómetro, porque JAX despacha de forma asíncrona.\n- **Formas que cambian.** Un lote final más chico o secuencias de largo variable recompilan. Se resuelve rellenando a pocas formas fijas.\n- **Olvidar el acumulador.** En la grilla 3D, si no lo ponés en cero cuando `program_id(2) == 0`, sumás basura de la invocación anterior.\n- **Pasarse de VMEM** con arreglos enteros o bloques demasiado grandes.\n- **Creer que Pallas siempre gana.** En la matmul de la clase, el mejor kernel de Pallas (62,70 %) rinde menos que `jnp.dot` de XLA (72,75 %). Escribí un kernel cuando el perfil muestra algo que XLA no resuelve.\n\n**Límites.** Las TPU se usan a través de Google Cloud (o de forma limitada en entornos como Colab o Kaggle); no se compran para tu oficina. El ecosistema de kernels es más chico que el de CUDA. A cambio, el mismo código de JAX corre en CPU, GPU y TPU, y escalar de un chip a un pod no exige reescribir el modelo, solo cambiar la malla.\n\n**Un caso real.** El ejemplo de flash attention de la clase es una optimización medida en hardware real: la misma atención con formas de DeepSeek pasa de tres fusiones de XLA que usan entre 0,19 % y 24 % del cómputo a un kernel de Pallas que llega a 50,27 % de MFU, y de 4,03 ms a 2,64 ms (1,52 veces) solo ajustando bloques y sacando el máximo dinámico del camino crítico. **El tamaño de bloque y el lugar donde viven los datos valen tanto como el hardware**."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: mapa de bloques para una ventana local y una grilla de Pallas",
+      "md": "Vas a hacer, primero en NumPy y después en Pallas, las dos piezas que sostienen Splash Attention: el mapa de bloques activos y una grilla con `BlockSpec` que lo recorre.",
+      "pasos": [
+        "Copiá la función `mask_info` del juguete y agregale un parámetro `ventana`: un token q puede ver un token k solo si `q >= k` y `q - k < ventana`.",
+        "Calculá el mapa para secuencia 4.096, bq = bkv = 1.024 y ventana 1.024. Anotá cuántos bloques son activos, cuántos llenos y cuántos parciales.",
+        "Compará con la máscara causal sola y los mismos bloques: ¿qué fracción del cálculo se ahorra la ventana?",
+        "Calculá la intensidad aritmética de tu juguete de matmul con bloques de 256 (x de 256 × 512, y de 512 × 256) y comparala con las de 64 y 128.",
+        "Si tenés `jax` instalado, corré el kernel de Pallas de la lección con `interpret=True` y cambiá `bk` a 256: verificá que el resultado no cambia.",
+        "Escribí en dos frases por qué, en una TPU real, elegirías bloques más grandes para la matmul pero no necesariamente para Splash Attention con máscara causal."
+      ],
+      "listo": "Está bien si: tu mapa con ventana tiene 7 bloques activos, todos parciales, contra 10 de la causal sola (4 parciales y 6 llenos), o sea un ahorro de 3 de 10 bloques, la intensidad con bloques de 256 es mayor que con 128, el kernel de Pallas sigue dando `True` y tu explicación menciona el reuso de datos y el relleno calculado de más en la diagonal.",
+      "solucion": "**Mapa con ventana.** La grilla es de 4 × 4. Con máscara causal sola hay 10 bloques activos: 4 parciales (la diagonal) y 6 llenos. Con ventana de 1.024, los bloques de la diagonal siguen parciales (4), los de la subdiagonal inmediata pasan a parciales (3) y los más alejados quedan vacíos: **7 activos, todos parciales**.\n\n```python\ndef mask_info_ventana(seq, bq, bkv, ventana):\n    tipo = []\n    for i in range(seq // bq):\n        for j in range(seq // bkv):\n            qi = np.arange(i*bq, (i+1)*bq)[:, None]\n            kj = np.arange(j*bkv, (j+1)*bkv)[None, :]\n            b = (qi >= kj) & (qi - kj < ventana)\n            if b.any():\n                tipo.append(2 if b.all() else 1)\n    return tipo\n# mask_info_ventana(4096, 1024, 1024, 1024) -> [1, 1, 1, 1, 1, 1, 1]\n```\n\n**Ahorro.** De 10 a 7 bloques: 30 % menos cálculo. Con secuencias más largas el ahorro crece, porque la causal crece de forma cuadrática y la ventana, lineal.\n\n**Bloques de 256.** Grilla (1, 1, 2): se leen 1.048.576 bytes y se escriben 262.144, total 1.310.720. 67.108.864 / 1.310.720 ≈ 51,2 FLOP por byte, contra 28,4 con 128 y 15,1 con 64.\n\n**Por qué no siempre grandes.** En la matmul, bloques grandes reusan más cada dato. En Splash con máscara causal, un bloque grande sobre la diagonal calcula muchos pares que después se tapan, y además puede faltar VMEM."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Una TPU es una máquina de multiplicar matrices (un **arreglo sistólico** de 256 × 256) rodeada de piezas que existen para alimentarla. **JAX** te deja escribir NumPy y lo transforma (`jit`, `grad`, `vmap`) para que **XLA** lo compile y lo reparta sobre una **malla** de chips, insertando la comunicación por vos. Cuando XLA no alcanza, **Pallas** te da el control de qué bloque vive en VMEM y cuándo se mueve; con eso se escribe flash attention con **softmax en línea** y **Splash Attention**, que además saltea los bloques que la máscara tapa. En todos los niveles la regla es la misma que en GPU: **mover pocos datos, reusarlos mucho y medir antes de optimizar**."
+    }
+  ],
+  "resumen": [
+    "Una **TPU** es un acelerador diseñado para multiplicar matrices: su **MXU** es un **arreglo sistólico** de 256 × 256 con pesos estacionarios que reusa cada dato cientos de veces.",
+    "La **VMEM** es chica y rápida y la **HBM** grande y lenta; la **intensidad aritmética** decide si un cálculo está limitado por memoria o por cómputo (el quiebre de Ironwood es de unos 279 FLOP por byte).",
+    "**JAX** traza funciones puras a un **jaxpr** y las transforma con `jit`, `grad` y `vmap`; **XLA** las baja por StableHLO y HLO, fusiona operaciones y genera paquetes VLIW.",
+    "Con una **malla** de dispositivos y especificaciones de partición, el mismo código corre con paralelismo de datos o de tensores y XLA inserta las colectivas (**GSPMD**); con `shard_map` las escribís vos.",
+    "**Pallas** permite escribir kernels con grilla y `BlockSpec`: el tamaño de bloque cambió una matmul de 4,63 ms a 1,68 ms en la misma TPU.",
+    "**Flash attention** usa **softmax en línea** para no materializar la matriz de atención, y **Splash Attention** agrega un mapa de bloques activos para no calcular lo que la máscara tapa."
+  ],
+  "glosario": [
+    {
+      "es": "TPU",
+      "en": "Tensor Processing Unit",
+      "def": "Acelerador de Google diseñado para multiplicar matrices en baja precisión, con unidades de matrices, vectoriales y una red propia entre chips."
+    },
+    {
+      "es": "Arreglo sistólico",
+      "en": "Systolic array",
+      "def": "Grilla de celdas que multiplican y acumulan y se pasan los datos en cada ciclo; es la forma de la MXU de una TPU."
+    },
+    {
+      "es": "JAX",
+      "en": "JAX",
+      "def": "Biblioteca de Python con API de NumPy y transformaciones componibles (jit, grad, vmap) que compila con XLA."
+    },
+    {
+      "es": "XLA",
+      "en": "Accelerated Linear Algebra",
+      "def": "Compilador que recibe grafos HLO y genera código optimizado para CPU, GPU o TPU, con fusiones y asignación de memoria."
+    },
+    {
+      "es": "Pallas",
+      "en": "Pallas",
+      "def": "Extensión de JAX para escribir kernels propios en GPU y TPU controlando bloques, memoria y pipelining."
+    },
+    {
+      "es": "BlockSpec",
+      "en": "BlockSpec",
+      "def": "Especificación de Pallas que dice el tamaño de bloque de un arreglo y, con su index_map, qué bloque usa cada punto de la grilla."
+    },
+    {
+      "es": "Splash Attention",
+      "en": "Splash Attention",
+      "def": "Kernel de atención para TPU que combina flash attention con dispersión por bloques para saltear los bloques tapados por la máscara."
+    },
+    {
+      "es": "Malla de dispositivos",
+      "en": "Device mesh",
+      "def": "Grilla de aceleradores con nombre en cada eje sobre la que se reparten los tensores."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "En la MXU de pesos estacionarios de 256 × 256, ¿por qué una multiplicación con solo 8 filas de activaciones aprovecha mal el hardware?",
+      "opciones": [
+        "Porque la MXU solo acepta float32",
+        "Porque la latencia de llenado y vaciado (3N − 1 = 767 ciclos) es fija y casi todo el tiempo se va en eso",
+        "Porque la VPU no puede sumar 8 filas",
+        "Porque las TPU no admiten matrices rectangulares"
+      ],
+      "correcta": 1,
+      "explicacion": "El arreglo sistólico tiene un costo fijo de **3N − 1 ciclos**; con pocas filas, el llenado y el vaciado dominan sobre el cálculo útil."
+    },
+    {
+      "pregunta": "Ponés un `print(x.shape)` adentro de una función con `@jax.jit` y la llamás 100 veces con la misma forma. ¿Cuántas veces se imprime?",
+      "opciones": [
+        "100",
+        "Ninguna",
+        "Una, durante el trazado",
+        "Dos: al compilar y al ejecutar"
+      ],
+      "correcta": 2,
+      "explicacion": "Los efectos de Python corren **una vez al trazar** y no quedan en el programa compilado."
+    },
+    {
+      "pregunta": "Para una matmul cuadrada de M × M en f32 la intensidad es M/6 FLOP por byte. Si el quiebre de la TPU es 279, ¿desde qué M el cálculo queda limitado por cómputo?",
+      "opciones": [
+        "M > 279",
+        "M > 1.674",
+        "M > 512",
+        "M > 46"
+      ],
+      "correcta": 1,
+      "explicacion": "M/6 > 279 implica **M > 1.674**; por debajo, la memoria es el cuello de botella."
+    },
+    {
+      "pregunta": "En un `pallas_call` con grilla (i, j, k) para matmul, el `index_map` de la salida es `lambda i, j, k: (i, j)`. ¿Qué consecuencia tiene?",
+      "opciones": [
+        "La salida se escribe a HBM en cada k",
+        "El bloque de salida queda en VMEM mientras se recorre k y se escribe al final",
+        "El kernel falla porque falta k",
+        "Cada k usa un bloque de salida distinto"
+      ],
+      "correcta": 1,
+      "explicacion": "Como el índice no depende de k, Pallas mantiene el mismo bloque y funciona como **acumulador** en VMEM."
+    },
+    {
+      "pregunta": "Secuencia de 4.096, bq = 1.024, bkv = 2.048 y máscara causal. ¿Cuántos bloques calcula Splash Attention?",
+      "opciones": [
+        "8",
+        "4",
+        "6",
+        "2"
+      ],
+      "correcta": 2,
+      "explicacion": "De la grilla de 4 × 2, dos bloques quedan totalmente tapados: se calculan **6** (4 parciales y 2 llenos)."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "CMU 11-868 Large Language Model Systems: Syllabus (otoño 2026)",
+      "url": "https://llmsystem.github.io/llmsystem2026fall/docs/Syllabus"
+    },
+    {
+      "nombre": "Presentación: Introduction to JAX / TPU / XLA (Srinath Mandalapu, Google)",
+      "url": "https://llmsystem.github.io/llmsystem2026fall/slides/llmsys-10-Introduction_to_JAX_XLA_TPU.pdf"
+    },
+    {
+      "nombre": "Presentación: Pallas Kernels, Splash Attention (Srinath Mandalapu, Google)",
+      "url": "https://llmsystem.github.io/llmsystem2026fall/slides/llmsys-11-pallas_splash_attention_srinath_mandalapu.pdf"
+    },
+    {
+      "nombre": "Documentación de JAX: Pallas",
+      "url": "https://docs.jax.dev/en/latest/pallas/index.html"
+    },
+    {
+      "nombre": "Documentación de JAX: Grids and BlockSpecs",
+      "url": "https://docs.jax.dev/en/latest/pallas/grid_blockspec.html"
+    },
+    {
+      "nombre": "Documentación de JAX: Pallas TPU Quickstart",
+      "url": "https://docs.jax.dev/en/latest/pallas/tpu/quickstart.html"
+    }
+  ],
+  "verificado": "2026-12-16",
+  "videos": [
+    {
+      "titulo": "JAX Crash Course - Accelerating Machine Learning code!",
+      "url": "https://www.youtube.com/watch?v=juo5G3t4qAo",
+      "idioma": "en",
+      "tema": "TPU y JAX: jit, grad y vmap",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "Introduction to JAX with Pallas",
+      "url": "https://www.youtube.com/watch?v=LU02QvP8UGw",
+      "idioma": "en",
+      "tema": "Pallas: kernels propios en JAX",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "Writing TPU Kernels in Pallas: Matmul on the MXU (from 12 to 140 TFLOPS)",
+      "url": "https://www.youtube.com/watch?v=2aIVlj6uaSE",
+      "idioma": "en",
+      "tema": "Multiplicación de matrices en Pallas sobre la MXU",
+      "verificado": "2026-12-16"
+    }
+  ]
+}

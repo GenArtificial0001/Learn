@@ -10,6 +10,22 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.30.0] - 2026-12-17
+
+### Agregado
+- **Lección nueva de la carrera: E-040, Agent Experience (AX)**, en el módulo M5, después de MCP. AX es *Agent Experience*, no "Artificial Experience": la experiencia que tiene un agente de IA al descubrir, elegir y usar un producto. La propuso Netlify en enero de 2025 como extensión de la experiencia de desarrollador. La lección separa lo que dicen las fuentes (Netlify, Microsoft, CIO, Anthropic y llmstxt.org) de lo que agrega Learn, y aclara que no es un estándar ni tiene métricas acordadas. 4 términos nuevos: Agent Experience (AX), experiencia de desarrollador (DX), llms.txt y propensión y eficacia.
+- **16 lecciones nuevas de módulos de programas**:
+  - CMU 11-868 LLM Systems: C-1502 a C-1515, de las semanas 2 a 15 (aceleración en GPU, arquitectura, tokenización y decodificación especulativa, kernels, TPU y JAX, entrenamiento distribuido, MoE y ZeRO, cuantización, LoRA y FlashAttention, serving con vLLM y SGLang, TPU, prefill y decode separados, caché KV) y los prácticos guiados.
+  - Certificado de CMU en IA generativa y LLM: C-1601 (11-967 Large Language Models: Methods and Applications) y C-1602 (11-968 Large Language Model Systems).
+  - Cada lección trae 3 videos de YouTube.
+- 87 conceptos nuevos en el diccionario (1.722 en total) y 95 candidatos de videos.
+
+### Cambiado
+- Las lecciones de la carrera desde E-020 corren un lugar en el orden para dejar a E-040 después de MCP.
+
+### Pendiente
+- Quedan 71 módulos de programas por escribir en `tools/pendientes_programas.txt`.
+
 ## [1.29.0] - 2026-12-16
 
 ### Agregado

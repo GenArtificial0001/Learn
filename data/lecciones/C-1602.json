@@ -1,0 +1,413 @@
+{
+  "id": "C-1602",
+  "titulo": "11-968 Large Language Model Systems (primavera 2027)",
+  "subtitulo": "Hacer que un LLM entre en memoria, se entrene, se ajuste y se sirva rápido y barato, con cuentas que podés hacer a mano",
+  "modulo": "Carnegie Mellon University · Online Generative AI & Large Language Models Graduate Certificate · Módulo 2",
+  "programa": "cmu-certificado-genai-llm",
+  "minutos": 39,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Estimar la memoria de entrenar y servir un LLM (pesos, gradientes, optimizador y caché KV) e identificar el recurso que limita cada fase",
+    "Explicar paralelismo de datos, de tensores y de tuberías, y cómo ZeRO y la compresión de gradientes reducen memoria y comunicación",
+    "Ajustar un modelo con pocos datos usando LoRA y QLoRA, y armar un índice de embeddings con el equilibrio justo entre recall y velocidad",
+    "Comparar RLHF con PPO y DPO desde el costo de sistemas",
+    "Explicar FlashAttention, PagedAttention y la cuantización, y medir su efecto",
+    "Diseñar un despliegue con versiones, monitoreo, canario y vuelta atrás"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla la **segunda materia del Online Generative AI & Large Language Models Graduate Certificate de Carnegie Mellon University (School of Computer Science)**: **11-968 Large Language Model Systems**, que la página oficial ubica en el semestre de **primavera de 2027** (de enero a mayo). Viene después de 11-967, donde se ve cómo funciona un LLM; acá la pregunta es otra: **cómo hacer que funcione a escala, rápido y barato**.\n\nLa página oficial publica una descripción con estos temas, que seguimos en el mismo orden:\n\n1. Entrenar, servir, ajustar y evaluar LLM con mirada de sistemas\n2. Entrenamiento eficiente\n3. Almacenamiento y recuperación de embeddings\n4. Fine-tuning con pocos datos\n5. Algoritmos que reducen la comunicación\n6. RLHF eficiente\n7. Aceleración en GPU\n8. Compresión de modelos\n9. Mantenimiento en producción\n\nLa descripción agrega que se estudian las pilas modernas de hardware y software para modelos grandes y los avances recientes de investigación en machine learning, lenguaje natural y sistemas. Para el práctico la página avisa que puede hacer falta AWS, OpenAI u otros servicios, con gastos de hasta unos US$ 300.\n\n**Un dato útil.** La descripción de 11-968 coincide con la de **11-868 Large Language Model Systems**, la materia presencial de CMU que dicta Lei Li. Su cronograma de primavera de 2026 incluye programación de GPU, diferenciación automática, entrenamiento distribuido, mezcla de expertos, cuantización, FlashAttention, PagedAttention y vLLM, ajuste eficiente y sistemas de RL para LLM. La página del certificado no dice que la versión online siga ese cronograma, así que lo usamos solo como referencia de profundidad.\n\n**Cómo leer esta lección.** Cada tema se desarrolla con la idea intuitiva, la cuenta que lo justifica, un juguete en NumPy que corre y el paper que lo definió. Los ejemplos son nuestros y están marcados como tales."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Las cuatro fases de un LLM y su recurso escaso",
+      "mermaid": "flowchart LR\n  A[\"Entrenar\"] --> B[\"Ajustar con pocos datos\"]\n  B --> C[\"Evaluar\"]\n  C --> D[\"Servir\"]\n  D --> E[\"Mantener en producción\"]\n  E -- \"datos nuevos o deriva\" --> B\n  A -.- M1[\"Escaso: memoria y comunicación entre GPU\"]\n  B -.- M2[\"Escaso: memoria de una sola GPU\"]\n  D -.- M3[\"Escaso: ancho de banda de memoria y caché KV\"]",
+      "pie": "Elaboración propia a partir de la descripción oficial de 11-968: entrenar, servir, ajustar y evaluar, cada fase con su cuello de botella típico."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "1. Entrenar, servir, ajustar y evaluar LLM con mirada de sistemas",
+      "md": "\"Mirada de sistemas\" quiere decir preguntarse, antes que nada, **qué recurso se termina primero**. En un LLM casi nunca es la cantidad de operaciones: es la **memoria** (cuántos bytes entran en la GPU), el **ancho de banda** (cuántos bytes por segundo podés mover de la memoria al chip) y la **comunicación** (cuántos bytes tienen que viajar entre GPU).\n\nUn ejemplo con números redondos. Un modelo de 7.000 millones de parámetros en 16 bits pesa 7 × 10⁹ × 2 = **14 GB**. Para generar **un** token en modo conversación hay que leer todos esos pesos de la memoria de la GPU. Si la GPU mueve, por ejemplo, 2.000 GB por segundo (valor ilustrativo, del orden de una GPU de centro de datos), el techo es 2.000 / 14 ≈ **143 tokens por segundo** para un usuario, aunque el chip pueda hacer muchísimas más multiplicaciones. Se dice que la generación está **limitada por memoria**, no por cómputo.\n\nLa salida de ese límite es el **lote**: si en vez de un usuario atendés 32 a la vez, leés los 14 GB una vez y los usás 32 veces. Esa misma lógica (traer los datos una vez y reutilizarlos lo más posible) explica casi todo lo que sigue: ZeRO, FlashAttention, PagedAttention, LoRA y la cuantización.\n\nLas cuatro fases que nombra la descripción tienen perfiles distintos:\n\n- **Entrenar**: muchas GPU, muchos días; el problema es que el modelo y sus estados no entran en una sola GPU y que las GPU tienen que sincronizarse.\n- **Ajustar**: una o pocas GPU; el problema es entrenar algo grande con poca memoria y pocos ejemplos.\n- **Servir**: miles de pedidos concurrentes; importan la latencia hasta el primer token, los tokens por segundo y el costo por millón de tokens.\n- **Evaluar**: correr miles de consultas de prueba es, en sí mismo, un problema de servir eficientemente."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "2. Entrenamiento eficiente",
+      "md": "**Precisión mixta.** Los cálculos se hacen en 16 bits (más rápido y la mitad de memoria) y se guarda una copia maestra de los pesos en 32 bits para que las actualizaciones chiquitas no se pierdan por redondeo.\n\n**Cuánta memoria hace falta.** El paper de ZeRO (Rajbhandari y otros, 2019) hace la cuenta para Adam en precisión mixta: 2 bytes por parámetro de pesos en 16 bits, 2 de gradientes y 12 de estados del optimizador (copia en 32 bits, momento y varianza, 4 bytes cada uno): **16 bytes por parámetro**. Su ejemplo: GPT-2 de 1.500 millones necesita al menos 24 GB solo en estados del modelo, aunque sus pesos en 16 bits ocupan 3 GB. Un modelo de 7.000 millones pide 112 GB, sin contar las activaciones.\n\n**Paralelismo.** Hay tres formas clásicas de repartir el trabajo:\n\n- **De datos**: cada GPU tiene una copia del modelo y procesa una parte del lote; al final se promedian los gradientes. Simple, pero cada GPU repite los 16 bytes por parámetro.\n- **De tensores**: cada matriz grande se corta en pedazos y cada GPU multiplica el suyo. Exige comunicación en cada capa, así que se usa entre GPU de una misma máquina.\n- **De tuberías**: cada GPU tiene un grupo de capas y los microlotes pasan de una a otra como en una línea de montaje.\n\n**ZeRO** ataca la redundancia del paralelismo de datos sin cambiar el modelo: en lugar de que cada GPU guarde todo, reparte entre las GPU los estados del optimizador (etapa 1, unas 4 veces menos memoria), después también los gradientes (etapa 2, unas 8 veces menos) y finalmente los pesos (etapa 3, ahorro proporcional a la cantidad de GPU). Según el paper, la etapa 3 cuesta 1,5 veces la comunicación del paralelismo de datos común, y el sistema entrenó modelos de más de 100.000 millones de parámetros con 400 GPU.\n\n**Checkpointing de activaciones.** En vez de guardar todas las activaciones del paso hacia adelante para el paso hacia atrás, se guardan algunas y se recalculan las demás: más cómputo a cambio de menos memoria."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: calculadora de memoria con ZeRO y caché KV",
+      "lenguaje": "python",
+      "codigo": "# Calculadora de memoria: entrenamiento con Adam en precisión mixta, ZeRO y caché KV\nGB = 1e9\n\ndef entrenamiento(params, gpus, etapa):\n    pesos, grads, optim = 2 * params, 2 * params, 12 * params   # bytes (paper de ZeRO)\n    if etapa >= 1: optim /= gpus      # P_os: reparte estados del optimizador\n    if etapa >= 2: grads /= gpus      # P_os+g: también gradientes\n    if etapa >= 3: pesos /= gpus      # P_os+g+p: también los pesos\n    return (pesos + grads + optim) / GB\n\nP = 7e9\nprint(f\"Modelo de 7.000 millones de parámetros, 8 GPU en paralelismo de datos\")\nfor etapa, nombre in enumerate([\"sin ZeRO\", \"P_os\", \"P_os+g\", \"P_os+g+p\"]):\n    print(f\"  {nombre:9s}: {entrenamiento(P, 8, etapa):6.1f} GB por GPU (sin activaciones)\")\n\ndef cache_kv(capas, cabezas_kv, dim_cabeza, tokens, bytes_=2):\n    return 2 * capas * cabezas_kv * dim_cabeza * tokens * bytes_ / GB  # 2 = K y V\n\nkv = cache_kv(capas=32, cabezas_kv=32, dim_cabeza=128, tokens=4096)\nprint(f\"Caché KV de una conversación de 4.096 tokens: {kv:.2f} GB\")\nlibre = 80 - 14   # GPU de 80 GB menos 14 GB de pesos en 16 bits\nprint(f\"Conversaciones de 4.096 tokens que entran en {libre} GB libres: {int(libre // kv)}\")",
+      "salida": "Modelo de 7.000 millones de parámetros, 8 GPU en paralelismo de datos\n  sin ZeRO :  112.0 GB por GPU (sin activaciones)\n  P_os     :   38.5 GB por GPU (sin activaciones)\n  P_os+g   :   26.2 GB por GPU (sin activaciones)\n  P_os+g+p :   14.0 GB por GPU (sin activaciones)\nCaché KV de una conversación de 4.096 tokens: 2.15 GB\nConversaciones de 4.096 tokens que entran en 66 GB libres: 30",
+      "pie": "Solo biblioteca estándar. La cuenta de 16 bytes por parámetro y las tres etapas salen del paper de ZeRO. La configuración de la caché KV (32 capas, 32 cabezas de 128 dimensiones) es ilustrativa, parecida a la de un modelo de 7.000 millones; la volvés a ver en la sección 7."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Memoria por GPU para entrenar 7.000 millones de parámetros con 8 GPU",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "Sin ZeRO",
+            "Etapa 1 (P_os)",
+            "Etapa 2 (P_os+g)",
+            "Etapa 3 (P_os+g+p)"
+          ],
+          "datasets": [
+            {
+              "label": "GB por GPU (estados del modelo, sin activaciones)",
+              "data": [
+                112.0,
+                38.5,
+                26.2,
+                14.0
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "title": {
+                "display": true,
+                "text": "GB"
+              },
+              "min": 0
+            }
+          }
+        }
+      },
+      "pie": "Valores calculados por el juguete anterior con la fórmula del paper de ZeRO (2 + 2 + 12 bytes por parámetro, repartidos entre 8 GPU según la etapa). Una GPU de 80 GB no alcanza sin ZeRO; con la etapa 1 ya sobra lugar para activaciones."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "3. Almacenamiento y recuperación de embeddings",
+      "md": "Un **embedding** es un vector que representa un texto de forma que textos parecidos queden cerca. Es la base de la búsqueda semántica y de la generación aumentada con recuperación (RAG): convertís la pregunta en vector, buscás los fragmentos más cercanos y se los das al LLM como contexto.\n\nEl problema de sistemas aparece con la escala. Un millón de documentos de una base de normativa con 1.024 dimensiones en 32 bits ocupan 10⁶ × 1.024 × 4 = **4 GB**, y comparar cada pregunta contra todos es un millón de productos escalares por consulta. Hay tres palancas:\n\n- **Índices aproximados.** En un índice **IVF** se agrupan los vectores con k-means en listas; ante una consulta se miran solo las listas más cercanas (`nprobe`). En **HNSW** se arma un grafo de vecinos y se navega por él. Ambos cambian un poco de exactitud (*recall*) por mucha velocidad.\n- **Compresión de los vectores.** Guardarlos en 8 bits divide por 4 la memoria; la **cuantización de producto** los comprime todavía más partiéndolos en trozos y guardando el código del centroide de cada trozo.\n- **GPU.** El trabajo de Johnson, Douze y Jégou (2017), base de la biblioteca FAISS, reporta una búsqueda de vecinos en GPU unas 8,5 veces más rápida que el mejor resultado previo y un grafo de vecinos sobre 1.000 millones de vectores en menos de medio día con cuatro GPU.\n\nEl juguete arma un índice IVF de 100 listas sobre 20.000 vectores y mide el recall contra la búsqueda exacta."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: índice IVF contra búsqueda exacta",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nrng = np.random.default_rng(2)\n\n# 20.000 embeddings de 64 dimensiones agrupados por tema, normalizados\ncentros = rng.normal(0, 1, (50, 64))\nE = centros[rng.integers(0, 50, 20000)] + rng.normal(0, 0.6, (20000, 64))\nE /= np.linalg.norm(E, axis=1, keepdims=True)\nconsultas = E[rng.integers(0, 20000, 100)] + rng.normal(0, 0.1, (100, 64))\nconsultas /= np.linalg.norm(consultas, axis=1, keepdims=True)\n\ndef exacta(q, k=10):\n    return set(np.argsort(-(E @ q))[:k])\n\n# Índice IVF: k-means con 100 listas; cada vector va a la lista de su centroide\nC = E[rng.choice(len(E), 100, replace=False)]\nfor _ in range(10):\n    asign = np.argmax(E @ C.T, axis=1)\n    for c in range(len(C)):\n        if (asign == c).any():\n            v = E[asign == c].mean(0); C[c] = v / np.linalg.norm(v)\nlistas = [np.where(asign == c)[0] for c in range(len(C))]\n\ndef ivf(q, nprobe, k=10):\n    cand = np.concatenate([listas[c] for c in np.argsort(-(C @ q))[:nprobe]])\n    return set(cand[np.argsort(-(E[cand] @ q))[:k]]), len(cand)\n\nfor nprobe in (1, 4, 16):\n    rec, mir = [], []\n    for q in consultas:\n        res, n = ivf(q, nprobe)\n        rec.append(len(res & exacta(q)) / 10); mir.append(n)\n    print(f\"nprobe={nprobe:2d}  recall@10={np.mean(rec):.2f}  \"\n          f\"vectores comparados={np.mean(mir) / len(E):.1%}\")\n\nprint(f\"Memoria float32: {E.nbytes / 1e6:.1f} MB; en int8: {E.size / 1e6:.1f} MB\")",
+      "salida": "nprobe= 1  recall@10=0.75  vectores comparados=1.3%\nnprobe= 4  recall@10=1.00  vectores comparados=4.1%\nnprobe=16  recall@10=1.00  vectores comparados=16.4%\nMemoria float32: 10.2 MB; en int8: 1.3 MB",
+      "pie": "Solo NumPy. Recall@10 es la fracción de los 10 vecinos exactos que también devuelve el índice. El porcentaje de vectores comparados no cuenta las 100 comparaciones contra centroides. Los datos son sintéticos y agrupados, por eso el recall sube tan rápido; con datos reales hay que medirlo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "4. Fine-tuning con pocos datos",
+      "md": "Ajustar todos los parámetros de un modelo grande con 500 ejemplos tiene dos problemas: la memoria (los 16 bytes por parámetro de antes) y el sobreajuste. La idea de **LoRA** (Hu y otros, 2021) es que el cambio que necesita la tarea nueva vive en pocas dimensiones. Se congela la matriz original $W_0$ y se aprende una corrección de **rango bajo**:\n\n$$W = W_0 + BA, \\quad B \\in \\mathbb{R}^{d \\times r},\\ A \\in \\mathbb{R}^{r \\times k},\\ r \\ll d, k$$\n\nPara una matriz de 4.096 × 4.096 son 16,8 millones de parámetros; con $r = 8$, LoRA entrena 8 × (4.096 + 4.096) = 65.536, menos del 0,4 %. El paper reporta, frente a ajustar GPT-3 175B completo con Adam, **10.000 veces menos parámetros entrenables** y **un tercio de la memoria de GPU**, y como $BA$ se puede sumar a $W_0$ al terminar, **no agrega latencia** al inferir. $B$ arranca en cero para que al principio el modelo sea exactamente el original.\n\n**QLoRA** (Dettmers y otros, 2023) va más lejos: guarda el modelo base congelado en **4 bits** con un tipo de dato nuevo, **NormalFloat (NF4)**, cuantiza también las constantes de cuantización (*double quantization*) y usa optimizadores paginados para absorber picos de memoria. Los gradientes pasan a través del modelo de 4 bits hacia los adaptadores LoRA. Con eso ajustaron un modelo de **65.000 millones de parámetros en una sola GPU de 48 GB**, conservando según los autores el rendimiento del ajuste completo en 16 bits.\n\nCon pocos datos, el resto es disciplina: separar validación, cortar el entrenamiento cuando la validación empeora y preferir 300 ejemplos limpios a 3.000 ruidosos."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: LoRA aprende un cambio de rango bajo con 256 ejemplos",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nrng = np.random.default_rng(0)\n\nd, k, r = 512, 512, 4                       # capa de 512x512, rango de LoRA 4\nW0 = rng.normal(0, 0.02, (d, k))            # pesos preentrenados: CONGELADOS\ncambio_real = rng.normal(0, 0.05, (d, r)) @ rng.normal(0, 0.05, (r, k))  # la tarea nueva\n\nX = rng.normal(0, 1, (256, k))              # solo 256 ejemplos: pocos datos\nY = X @ (W0 + cambio_real).T\n\nA = rng.normal(0, 0.01, (r, k))             # LoRA: W = W0 + B @ A\nB = np.zeros((d, r))                        # B arranca en cero: al inicio W = W0\nlr = 0.05\nfor paso in range(401):\n    pred = X @ (W0 + B @ A).T\n    err = pred - Y\n    perdida = (err ** 2).mean()\n    gW = err.T @ X / len(X)                 # gradiente respecto de W completo\n    gB, gA = gW @ A.T, B.T @ gW             # regla de la cadena hacia B y A\n    B -= lr * gB; A -= lr * gA\n    if paso % 100 == 0:\n        print(f\"paso {paso:3d}  error cuadrático medio {perdida:.6f}\")\n\nprint(f\"Parámetros de la capa completa: {d * k:,}\")\nprint(f\"Parámetros entrenables con LoRA r={r}: {r * (d + k):,} \"\n      f\"({r * (d + k) / (d * k):.2%} del total)\")",
+      "salida": "paso   0  error cuadrático medio 0.012808\npaso 100  error cuadrático medio 0.000141\npaso 200  error cuadrático medio 0.000006\npaso 300  error cuadrático medio 0.000001\npaso 400  error cuadrático medio 0.000000\nParámetros de la capa completa: 262,144\nParámetros entrenables con LoRA r=4: 4,096 (1.56% del total)",
+      "pie": "Solo NumPy. El cambio que hay que aprender es de rango 4 a propósito, así LoRA con r = 4 puede representarlo exactamente. En un LLM no se sabe el rango verdadero: r se elige probando (4, 8, 16) y midiendo en validación."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "QLoRA con Hugging Face: modelo en 4 bits y adaptadores LoRA",
+      "lenguaje": "python",
+      "codigo": "# qlora.py -- pip install torch transformers peft bitsandbytes accelerate  (no se ejecutó acá)\nimport torch\nfrom transformers import AutoModelForCausalLM, BitsAndBytesConfig\nfrom peft import LoraConfig, get_peft_model\n\ncuant = BitsAndBytesConfig(load_in_4bit=True,               # pesos base en 4 bits\n                           bnb_4bit_quant_type=\"nf4\",       # NormalFloat de QLoRA\n                           bnb_4bit_use_double_quant=True,  # cuantiza también las escalas\n                           bnb_4bit_compute_dtype=torch.bfloat16)\nmodelo = AutoModelForCausalLM.from_pretrained(\"ORG/modelo-abierto-7b\",  # nombre de ejemplo\n                                              quantization_config=cuant, device_map=\"auto\")\nlora = LoraConfig(r=8, lora_alpha=16, lora_dropout=0.05,\n                  target_modules=[\"q_proj\", \"v_proj\"], task_type=\"CAUSAL_LM\")\nmodelo = get_peft_model(modelo, lora)\nmodelo.print_trainable_parameters()   # una fracción chica del total\n# ...después se entrena con el Trainer de siempre sobre tus pocos ejemplos",
+      "pie": "Requiere `pip install torch transformers peft bitsandbytes accelerate` y una GPU con CUDA; no se ejecutó acá. El nombre del modelo es un ejemplo. `BitsAndBytesConfig`, `LoraConfig` y `get_peft_model` son de las bibliotecas Transformers y PEFT; los módulos objetivo (`q_proj`, `v_proj`) dependen de la arquitectura de cada modelo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "5. Algoritmos que reducen la comunicación",
+      "md": "En paralelismo de datos, después de cada paso las GPU tienen que **promediar sus gradientes**. La operación se llama **all-reduce** y su versión en anillo hace que cada GPU envíe y reciba unas $2(N-1)/N$ veces el tamaño del gradiente: con 8 GPU, 1,75 veces. Para un modelo de 7.000 millones en 16 bits son 14 GB × 1,75 ≈ **24,5 GB por GPU y por paso**. Si la red entre máquinas mueve 25 GB por segundo (valor ilustrativo), es un segundo entero solo en comunicación.\n\nLas estrategias para bajar esa cuenta:\n\n- **Acumular gradientes**: hacer varios microlotes antes de sincronizar. Menos sincronizaciones por cada ejemplo procesado.\n- **Solapar**: empezar a enviar los gradientes de las últimas capas mientras se calculan los de las primeras.\n- **Comprimir**: mandar menos bits (gradientes en 8 bits) o menos valores. **Deep Gradient Compression** (Lin y otros, 2017) afirma que el 99,9 % del intercambio de gradientes en SGD distribuido es redundante y reduce su tamaño entre 270 y 600 veces sin perder exactitud (ResNet-50: de 97 MB a 0,35 MB). La clave es no tirar lo que no se envía: se acumula localmente y se suma al gradiente siguiente (**corrección por error acumulado**), además de técnicas como corrección de momento y precalentamiento.\n- **Paralelismo jerárquico**: el de tensores dentro de la máquina, donde el enlace es rápido, y el de datos entre máquinas.\n\nEl juguete compara enviar todo, enviar el 1 % más grande y tirar el resto, y enviar el 1 % acumulando el resto."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: compresión top-k de gradientes con y sin error acumulado",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nrng = np.random.default_rng(3)\n\n# 4 trabajadores, cada uno con su parte de los datos de una regresión lineal\nD, N, W = 1000, 400, 4\nw_real = rng.normal(0, 1, D)\ndatos = []\nfor _ in range(W):\n    X = rng.normal(0, 1, (N, D)); datos.append((X, X @ w_real))\n\ndef perdida(w):\n    return np.mean([np.mean((X @ w - y) ** 2) for X, y in datos])\n\ndef entrenar(frac, feedback, pasos=300, lr=0.05):\n    w = np.zeros(D); resto = [np.zeros(D) for _ in range(W)]; enviados = 0\n    for _ in range(pasos):\n        suma = np.zeros(D)\n        for i, (X, y) in enumerate(datos):\n            g = 2 * X.T @ (X @ w - y) / N\n            if frac < 1:\n                g = g + resto[i] if feedback else g\n                k = int(frac * D)\n                idx = np.argpartition(-np.abs(g), k)[:k]   # top-k por magnitud\n                env = np.zeros(D); env[idx] = g[idx]\n                resto[i] = g - env if feedback else resto[i]\n                g, enviados = env, enviados + k\n            else:\n                enviados += D\n            suma += g\n        w -= lr * suma / W\n    return perdida(w), enviados\n\nprint(f\"Pérdida inicial (w = 0):         {perdida(np.zeros(D)):.1f}\")\nbase, n0 = entrenar(1.0, False)\nprint(f\"Sin compresión:                  pérdida {base:.5f}  valores enviados {n0:,}\")\nfor fb in (False, True):\n    p, n = entrenar(0.01, fb)\n    nombre = \"top-1 % con error acumulado:\" if fb else \"top-1 % sin error acumulado:\"\n    print(f\"{nombre:32s} pérdida {p:.5f}  valores enviados {n:,} ({n0 / n:.0f}x menos)\")",
+      "salida": "Pérdida inicial (w = 0):         1012.2\nSin compresión:                  pérdida 0.06156  valores enviados 1,200,000\ntop-1 % sin error acumulado:     pérdida 351.60862  valores enviados 12,000 (100x menos)\ntop-1 % con error acumulado:     pérdida 2.82070  valores enviados 12,000 (100x menos)",
+      "pie": "Solo NumPy. Una regresión lineal de 1.000 parámetros repartida en 4 trabajadores. Sin acumular el error, el 99 % de la información se pierde para siempre y el modelo casi no aprende; acumulándola, con 100 veces menos valores enviados llega mucho más cerca. En un sistema real también hay que mandar el índice de cada valor, así que el ahorro en bytes es menor que 100x."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "6. RLHF eficiente",
+      "md": "El RLHF clásico con PPO es caro por dos razones de sistemas. Primero, **memoria**: en la versión habitual conviven la política que se entrena, una copia de referencia congelada (para no alejarse demasiado del modelo original), el modelo de recompensa y un modelo de valor. Son hasta cuatro redes grandes. Segundo, **generación dentro del bucle**: en cada paso la política tiene que generar respuestas token por token antes de poder puntuarlas, y esa generación, limitada por memoria como vimos, suele dominar el tiempo.\n\nLas palancas para hacerlo eficiente:\n\n- **Compartir y congelar**: la referencia y la recompensa no se entrenan, así que pueden estar cuantizadas o en otras GPU; la política y el valor pueden ser adaptadores LoRA sobre un mismo modelo base.\n- **Usar un motor de inferencia para la fase de generación** (con caché KV paginada y lotes continuos, sección 7) y otro para la fase de entrenamiento, sincronizando pesos entre ambos.\n- **Sacar el refuerzo del bucle.** **DPO** (Rafailov y otros, 2023) muestra que el problema de RLHF se puede reescribir como una pérdida de clasificación simple sobre pares de preferencia: no hay que ajustar un modelo de recompensa aparte ni muestrear del modelo durante el ajuste. Los autores reportan que iguala o mejora a PPO en resumen y diálogo de un turno, y que es mucho más simple de implementar y entrenar. En términos de sistemas: dos modelos en vez de cuatro y cero generación por paso.\n\nLa cuenta rápida: con un modelo de 7.000 millones en 16 bits, cuatro copias de pesos son 56 GB antes de cualquier estado de optimizador; con DPO y LoRA, una base congelada de 14 GB (o 3,5 GB en 4 bits) más adaptadores chicos."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "7. Aceleración en GPU",
+      "md": "Una GPU tiene dos memorias que importan: la **HBM**, grande (decenas de GB) y relativamente lenta, y la **SRAM** dentro del chip, chiquita y muchísimo más rápida. Un programa que se ejecuta en la GPU se llama *kernel*, y un kernel rápido es uno que trae datos de la HBM una vez y hace todo lo posible con ellos en la SRAM.\n\n**FlashAttention** (Dao y otros, 2022) aplica esa idea a la atención. La versión ingenua escribe en HBM la matriz completa de puntajes (largo × largo), la vuelve a leer para el softmax y otra vez para multiplicar por los valores. FlashAttention la calcula **por bloques** (*tiling*) que entran en SRAM, sin materializar nunca la matriz entera, y da el resultado **exacto**, no una aproximación. El paper reporta 15 % de aceleración de punta a punta en BERT-large, 3 veces en GPT-2 con contexto de 1.024 y la posibilidad de contextos más largos con mejor calidad.\n\n**Caché KV.** Al generar, las claves y valores de los tokens anteriores no cambian, así que se guardan para no recalcularlos. Pero ocupan mucho: en el juguete de la sección 2, unos 2,15 GB por conversación de 4.096 tokens. **PagedAttention** (Kwon y otros, 2023) toma la idea de la memoria virtual del sistema operativo: guarda la caché en bloques de tamaño fijo que no necesitan estar contiguos, con una tabla que dice dónde está cada uno. Así casi no se desperdicia memoria por fragmentación y se pueden compartir bloques entre pedidos con el mismo prefijo. Sobre eso se construyó **vLLM**, que según el paper mejora el throughput de 2 a 4 veces frente a FasterTransformer y Orca con la misma latencia.\n\n**Lotes continuos.** En vez de esperar a que termine todo un lote, el motor saca las conversaciones que terminaron y mete nuevas en cada paso. Junto con la caché paginada, es lo que permite atender muchos usuarios con la misma GPU."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Servir un modelo abierto con vLLM",
+      "lenguaje": "python",
+      "codigo": "# servir.py -- pip install vllm   (necesita GPU; no se ejecutó acá)\nfrom vllm import LLM, SamplingParams\n\nllm = LLM(model=\"ORG/modelo-abierto-7b\")          # nombre de ejemplo\nparams = SamplingParams(temperature=0.2, top_p=0.9, max_tokens=128)\nconsultas = [f\"Resumí el reclamo número {i} en una línea.\" for i in range(256)]\nfor salida in llm.generate(consultas, params):     # el motor arma los lotes solo\n    print(salida.outputs[0].text)",
+      "pie": "Requiere `pip install vllm` y una GPU compatible; no se ejecutó acá. `LLM`, `SamplingParams` y `generate` son la interfaz de inferencia por lotes de vLLM; el motor aplica PagedAttention y lotes continuos sin que tengas que programarlos. El juguete que corre y muestra la cuenta de la caché KV es la calculadora de la sección 2."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "8. Compresión de modelos",
+      "md": "Comprimir es achicar el modelo para servirlo más barato, aceptando una pérdida chica de calidad. Tres familias:\n\n- **Cuantización.** Guardar pesos (y a veces activaciones) con menos bits. La forma más simple: para cada grupo de pesos se calcula una escala $s = \\max|w| / q_{\\max}$, se guarda $\\text{round}(w/s)$ como entero y al usarlo se multiplica de nuevo por $s$. Con 8 bits, $q_{\\max} = 127$; con 4 bits, $q_{\\max} = 7$. El detalle que más importa es **cada cuántos pesos guardás una escala**: si hay un valor atípico grande y usás una sola escala para todo el tensor, todos los demás pesos quedan redondeados a muy pocos niveles. Por eso los métodos de 4 bits usan grupos chicos, y QLoRA cuantiza en 4 bits con su tipo NF4.\n- **Poda.** Poner en cero los pesos menos importantes, por ejemplo los de menor magnitud. La poda **no estructurada** (pesos sueltos) ahorra poco en GPU salvo que el hardware aproveche la dispersión; la **estructurada** (cabezas o neuronas enteras) achica las matrices de verdad.\n- **Destilación.** Entrenar un modelo chico (alumno) para que imite las salidas de uno grande (maestro). Cambia la arquitectura, así que el ahorro puede ser enorme, pero exige volver a entrenar.\n\nEl juguete cuantiza una capa de 256 × 256 con una fila de valores atípicos y mide el error relativo de su salida sobre 64 entradas."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: cuantización por tensor, por fila y por grupos, y poda",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nrng = np.random.default_rng(1)\n\nW = rng.normal(0, 0.02, (256, 256))\nW[3] *= 20                                   # una fila con valores atípicos grandes\nx = rng.normal(0, 1, (256, 64))           # 64 entradas de prueba\ny = W @ x\n\ndef cuantizar(M, bits, por_fila):\n    qmax = 2 ** (bits - 1) - 1               # 127 para 8 bits, 7 para 4 bits\n    amax = np.abs(M).max(axis=1, keepdims=True) if por_fila else np.abs(M).max()\n    escala = amax / qmax\n    q = np.clip(np.round(M / escala), -qmax, qmax)   # enteros guardados\n    return q * escala                        # lo que se usa al multiplicar\n\ndef err_rel(W2):\n    return np.linalg.norm(W2 @ x - y) / np.linalg.norm(y)\n\nprint(\"Error relativo de la salida de la capa:\")\nfor bits in (8, 4):\n    for por_fila in (False, True):\n        modo = \"por fila \" if por_fila else \"por tensor\"\n        print(f\"  int{bits} {modo}: {err_rel(cuantizar(W, bits, por_fila)):.4f}\")\n\nG = W.reshape(256, 8, 32)                    # int4 con una escala cada 32 pesos\nWg = cuantizar(G.reshape(-1, 32), 4, True).reshape(256, 256)\nprint(f\"  int4 por grupos de 32: {err_rel(Wg):.4f}\")\n\numbral = np.quantile(np.abs(W), 0.5)         # poda por magnitud del 50 %\nWp = np.where(np.abs(W) >= umbral, W, 0.0)\nprint(f\"  poda 50 % por magnitud: {err_rel(Wp):.4f}\")\n\nn = W.size\nprint(f\"Tamaño: fp16 {n * 2 / 1024:.0f} KiB, int8 {n / 1024:.0f} KiB, int4 {n / 2 / 1024:.0f} KiB\")",
+      "salida": "Error relativo de la salida de la capa:\n  int8 por tensor: 0.0990\n  int8 por fila : 0.0071\n  int4 por tensor: 0.5933\n  int4 por fila : 0.1348\n  int4 por grupos de 32: 0.0888\n  poda 50 % por magnitud: 0.1558\nTamaño: fp16 128 KiB, int8 64 KiB, int4 32 KiB",
+      "pie": "Solo NumPy. La fila con valores 20 veces más grandes arruina la escala única del tensor: int8 pasa de 0,7 % de error por fila a casi 10 % por tensor. En 4 bits, bajar a una escala cada 32 pesos reduce el error de 13,5 % a 8,9 %. Los tamaños no cuentan las escalas."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Técnicas de compresión: qué ganás y qué pagás",
+      "columnas": [
+        "Técnica",
+        "Memoria de pesos",
+        "Error en el juguete",
+        "Qué hay que hacer"
+      ],
+      "filas": [
+        [
+          "int8 con una escala por fila",
+          "1/2 de fp16",
+          "0,7 %",
+          "Calcular escalas; sin reentrenar"
+        ],
+        [
+          "int4 con una escala cada 32 pesos",
+          "1/4 de fp16 (más escalas)",
+          "8,9 %",
+          "Calcular escalas; conviene medir en tu tarea"
+        ],
+        [
+          "Poda no estructurada del 50 %",
+          "Igual, salvo formato disperso",
+          "15,6 %",
+          "Elegir umbral y, en general, reajustar"
+        ],
+        [
+          "Destilación",
+          "Depende del alumno",
+          "No aplica",
+          "Reentrenar un modelo chico con salidas del grande"
+        ]
+      ],
+      "pie": "Errores medidos por el juguete de esta sección (error relativo de la salida de una capa sintética). En modelos reales el impacto se mide con la evaluación de la tarea, no con una capa."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "9. Mantenimiento en producción",
+      "md": "Un LLM en producción no es un archivo que se sube una vez. Cambian los usuarios, cambian los datos (una nueva resolución de ARCA vuelve vieja la base de conocimiento) y cambian los modelos base. **Mantener en línea** es poder actualizar sin romper:\n\n- **Versionar todo**: pesos, adaptadores LoRA, consignas, índice de embeddings y configuración de decodificación. Un cambio de temperatura es un cambio de versión.\n- **Monitorear** tres familias de señales: de sistema (latencia hasta el primer token, tokens por segundo, uso de memoria, errores), de calidad (tasa de respuestas que el usuario marca como malas, muestras revisadas por personas, un evaluador automático sobre una muestra) y de datos (si las consultas nuevas se alejan de las de la evaluación, es **deriva**).\n- **Desplegar de a poco**: una **versión canario** recibe primero el 5 % del tráfico; si sus métricas no empeoran se amplía, y si empeoran se vuelve atrás en minutos. Una **prueba A/B** compara dos versiones con usuarios asignados al azar para decidir con datos.\n- **Actualizar en caliente**: con adaptadores LoRA se puede cambiar el comportamiento sin recargar el modelo base, y hay motores de inferencia, vLLM entre ellos, que sirven varios adaptadores sobre la misma base.\n- **Reindexar** los embeddings cuando cambian los documentos o el modelo de embeddings: los vectores de dos modelos distintos no se pueden mezclar en el mismo índice."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Despliegue canario de una versión nueva",
+      "mermaid": "flowchart LR\n  A[\"Versión nueva lista\"] --> B[\"Evaluación fuera de línea\"]\n  B --> C[\"Canario: 5 % del tráfico\"]\n  C --> D{\"¿Latencia y calidad iguales o mejores?\"}\n  D -- sí --> E[\"Ampliar al 25 %, 50 % y 100 %\"]\n  D -- no --> F[\"Volver a la versión anterior\"]\n  E --> G[\"Monitoreo continuo\"]\n  G --> H{\"¿Deriva o caída de calidad?\"}\n  H -- sí --> A\n  H -- no --> G",
+      "pie": "Esquema general de despliegue gradual; los porcentajes son ilustrativos."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: ¿entra en mi GPU?",
+      "md": "Cuatro cuentas que se hacen en servilleta antes de alquilar una sola GPU. Usamos 1 GB = 10⁹ bytes.",
+      "pasos": [
+        "Entrenamiento completo de 7.000 millones con Adam en precisión mixta: 16 bytes × 7 × 10⁹ = 112 GB. No entra en una GPU de 80 GB, aun sin contar activaciones.",
+        "Con ZeRO etapa 1 y 8 GPU: pesos 2 + gradientes 2 + optimizador 12/8 = 1,5 → 5,5 bytes por parámetro × 7 × 10⁹ = 38,5 GB por GPU. Etapa 3: 16/8 = 2 bytes → 14 GB. Coincide con la calculadora.",
+        "Caché KV de una conversación: 2 (K y V) × 32 capas × 32 cabezas × 128 dimensiones × 4.096 tokens × 2 bytes = 2.147.483.648 bytes ≈ 2,15 GB.",
+        "En una GPU de 80 GB con 14 GB de pesos quedan 66 GB: 66 / 2,15 ≈ 30,7, o sea 30 conversaciones largas simultáneas. Si cada una usara en promedio 1.000 tokens, entrarían unas 4 veces más: por eso reservar memoria por el máximo, en lugar de por bloques, desperdicia tanto.",
+        "LoRA con r = 8 en una matriz de 4.096 × 4.096: 8 × (4.096 + 4.096) = 65.536 parámetros frente a 16.777.216, es decir 0,39 %.",
+        "QLoRA: 7 × 10⁹ parámetros en 4 bits son 3,5 GB de pesos base, contra 14 GB en 16 bits. Por eso un modelo de ese tamaño se puede ajustar en una GPU de consumo con 24 GB."
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes, costos, límites y un caso real",
+      "md": "**Errores comunes.**\n\n- Calcular solo los pesos y olvidar gradientes, optimizador, activaciones y caché KV.\n- Medir velocidad con un solo pedido. Un servidor se juzga con muchos pedidos concurrentes: throughput y latencia del percentil 95.\n- Cuantizar y no volver a evaluar en tu tarea. El error de una capa no dice cuánto empeoran las respuestas.\n- Mezclar en un índice vectores de dos modelos de embeddings distintos.\n\n**Costos.** El presupuesto de hasta US$ 300 que menciona la página obliga a pensar como ingeniero de sistemas: prototipar en chico, medir, y recién después alquilar la máquina grande, apagándola al terminar.\n\n**Límites.** Ninguna técnica es gratis: ZeRO etapa 3 paga 1,5 veces de comunicación, la compresión de gradientes necesita cuidados para no perder exactitud, la cuantización a 4 bits puede degradar tareas finas, y DPO depende de tener buenos pares de preferencia.\n\n**Caso real: QLoRA y Guanaco.** Dettmers y otros (2023) ajustaron más de 1.000 modelos con QLoRA. Su familia Guanaco alcanzó, según el paper, el 99,3 % del nivel de ChatGPT en el benchmark Vicuna con 24 horas de ajuste en una sola GPU. Los mismos autores advierten que los benchmarks de chatbots no son del todo confiables, un buen recordatorio de que la eficiencia sin evaluación seria no alcanza."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Proyecto guiado: presupuesto de memoria y plan de servicio para un asistente de normativa",
+      "md": "Una consultora contable de Buenos Aires quiere un asistente que responda sobre normativa impositiva usando un modelo abierto de 7.000 millones de parámetros, ajustado con sus 400 preguntas y respuestas revisadas, con recuperación sobre 200.000 fragmentos de normativa. Tiene que atender hasta 40 conversaciones simultáneas de hasta 2.048 tokens. Armá el plan con números.",
+      "pasos": [
+        "Calculá la memoria para ajustar el modelo completo con Adam y decidí si conviene ajuste completo, LoRA o QLoRA en una GPU de 24 GB.",
+        "Calculá el tamaño del índice: 200.000 vectores de 768 dimensiones en float32 y en int8.",
+        "Con la configuración de la calculadora (32 capas, 32 cabezas de 128), calculá la caché KV de una conversación de 2.048 tokens y la de 40 simultáneas.",
+        "Sumá pesos de servicio en 16 bits más la caché de las 40 conversaciones y decidí si alcanza una GPU de 48 GB o hace falta cuantizar los pesos.",
+        "Modificá `m1.py` para imprimir tus números y comprobá que coinciden con tus cuentas a mano.",
+        "Escribí el plan de despliegue: qué métricas monitoreás, qué porcentaje de tráfico recibe el canario y qué condición dispara la vuelta atrás."
+      ],
+      "listo": "Está bien si: tus cuentas a mano y las del script coinciden; justificás la técnica de ajuste con la memoria disponible; el total de servicio (pesos más caché) queda por debajo de la GPU elegida con algo de margen; y el plan de despliegue tiene al menos una métrica de sistema, una de calidad y un criterio numérico de vuelta atrás.",
+      "solucion": "1. Ajuste completo: 16 × 7 × 10⁹ = 112 GB, imposible en 24 GB. LoRA sobre la base en 16 bits necesita 14 GB solo de pesos, justo. **QLoRA**: base en 4 bits ≈ 3,5 GB más adaptadores y activaciones; entra con holgura.\n\n2. Índice: 200.000 × 768 × 4 = 614,4 MB en float32; en int8, 153,6 MB.\n\n3. Caché KV: 2 × 32 × 32 × 128 × 2.048 × 2 = 1.073.741.824 bytes ≈ 1,07 GB por conversación; 40 conversaciones ≈ 43 GB.\n\n4. Pesos 14 GB + 43 GB = 57 GB: **no entra en 48 GB**. Opciones: pesos en int8 (7 + 43 = 50 GB, tampoco entra), pesos en 4 bits (3,5 + 43 = 46,5 GB, sin margen) o, mejor, contar con que la mayoría de las conversaciones no llega a 2.048 tokens y usar un motor con caché paginada como vLLM, que reserva memoria por bloques. La decisión razonable es una GPU de 80 GB o cuantizar y limitar el máximo de tokens.\n\n5. Plan: canario con 5 % del tráfico durante una semana; métricas de latencia hasta el primer token (percentil 95), tasa de respuestas marcadas como incorrectas y revisión humana de 50 respuestas; vuelta atrás si la latencia sube más de 20 % o la tasa de respuestas malas supera la de la versión anterior."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "En un LLM el recurso escaso casi nunca es el cómputo: es la **memoria**, el **ancho de banda** y la **comunicación**. Cada técnica de 11-968 es una forma de mover menos bytes: **ZeRO** reparte estados en vez de copiarlos, **LoRA y QLoRA** entrenan pocos parámetros sobre una base congelada y comprimida, la **compresión de gradientes** manda solo lo importante, **FlashAttention** y **PagedAttention** aprovechan mejor la memoria de la GPU, **DPO** saca el refuerzo del bucle y la **cuantización** achica lo que hay que leer. Y nada de eso vale si no lo **medís y lo mantenés** en producción."
+    }
+  ],
+  "resumen": [
+    "11-968 es la segunda materia del certificado online de CMU y estudia cómo entrenar, servir, ajustar y evaluar LLM con mirada de sistemas.",
+    "Entrenar con Adam en precisión mixta cuesta 16 bytes por parámetro; ZeRO reparte optimizador, gradientes y pesos entre GPU y baja esa memoria hasta dividirla por la cantidad de GPU.",
+    "LoRA entrena una corrección de rango bajo sobre pesos congelados y QLoRA la combina con una base en 4 bits: un modelo de 65.000 millones se ajustó en una GPU de 48 GB.",
+    "Promediar gradientes es caro; acumular, solapar y comprimir (con error acumulado) reduce la comunicación, y DPO quita del RLHF el modelo de recompensa y la generación en el bucle.",
+    "Generar está limitado por memoria: FlashAttention calcula la atención por bloques en SRAM, PagedAttention guarda la caché KV en páginas y vLLM logra de 2 a 4 veces más throughput.",
+    "Cuantizar, podar y destilar achican el modelo; en producción hay que versionar, monitorear deriva y desplegar con canario y vuelta atrás."
+  ],
+  "glosario": [
+    {
+      "es": "ZeRO",
+      "en": "Zero Redundancy Optimizer",
+      "def": "Técnica que reparte estados del optimizador, gradientes y pesos entre las GPU en lugar de copiarlos en cada una."
+    },
+    {
+      "es": "LoRA",
+      "en": "Low-Rank Adaptation",
+      "def": "Ajuste que congela los pesos y entrena una corrección de rango bajo BA en algunas matrices."
+    },
+    {
+      "es": "Caché KV",
+      "en": "KV cache",
+      "def": "Claves y valores de los tokens anteriores guardados para no recalcularlos al generar."
+    },
+    {
+      "es": "Compresión de gradientes",
+      "en": "gradient compression",
+      "def": "Enviar entre GPU solo parte de los gradientes, o con menos bits, para reducir la comunicación."
+    },
+    {
+      "es": "Poda de modelos",
+      "en": "model pruning",
+      "def": "Poner en cero los pesos, neuronas o cabezas menos importantes para achicar o acelerar un modelo."
+    },
+    {
+      "es": "Fragmentación de memoria",
+      "en": "memory fragmentation",
+      "def": "Memoria desperdiciada porque se reservó de más o quedó en huecos que no se pueden usar."
+    },
+    {
+      "es": "Despliegue canario",
+      "en": "canary deployment",
+      "def": "Mandar primero una pequeña parte del tráfico a la versión nueva y ampliarla solo si sus métricas no empeoran."
+    },
+    {
+      "es": "Prueba A/B",
+      "en": "A/B testing",
+      "def": "Experimento que asigna usuarios al azar a dos versiones para comparar sus métricas."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "¿Cuánta memoria necesitan los estados del modelo para entrenar 3.000 millones de parámetros con Adam en precisión mixta, sin ZeRO?",
+      "opciones": [
+        "6 GB",
+        "12 GB",
+        "48 GB",
+        "96 GB"
+      ],
+      "correcta": 2,
+      "explicacion": "16 bytes por parámetro (2 de pesos, 2 de gradientes y 12 del optimizador) × 3 × 10⁹ = **48 GB**, sin contar activaciones."
+    },
+    {
+      "pregunta": "Con LoRA de rango r = 16 sobre una matriz de 2.048 × 2.048, ¿cuántos parámetros se entrenan?",
+      "opciones": [
+        "16",
+        "32.768",
+        "65.536",
+        "4.194.304"
+      ],
+      "correcta": 2,
+      "explicacion": "r × (d + k) = 16 × (2.048 + 2.048) = **65.536**, alrededor del 1,6 % de la matriz completa."
+    },
+    {
+      "pregunta": "Un servidor genera para un solo usuario muy por debajo de lo que el chip podría calcular. ¿Cuál es la causa más probable y la solución típica?",
+      "opciones": [
+        "Falta de cómputo; comprar una GPU con más núcleos",
+        "La generación está limitada por el ancho de banda de memoria; atender muchos pedidos en lote",
+        "El tokenizador es lento; cambiar de tokenizador",
+        "La temperatura es muy alta; bajarla"
+      ],
+      "correcta": 1,
+      "explicacion": "Para cada token hay que leer todos los pesos. Con lotes, esos bytes se leen una vez y se usan para muchos usuarios."
+    },
+    {
+      "pregunta": "¿Qué problema de RLHF con PPO evita DPO según su paper?",
+      "opciones": [
+        "Necesitar datos de preferencia",
+        "Tener que ajustar un modelo de recompensa aparte y muestrear del modelo durante el ajuste",
+        "Usar Transformers",
+        "Necesitar GPU"
+      ],
+      "correcta": 1,
+      "explicacion": "DPO reescribe el objetivo como una **pérdida de clasificación** sobre los pares: sin modelo de recompensa aparte ni generación en cada paso. Los pares de preferencia siguen haciendo falta."
+    },
+    {
+      "pregunta": "Una capa tiene una fila con valores 20 veces más grandes que el resto. ¿Qué cuantización conviene?",
+      "opciones": [
+        "Una sola escala para todo el tensor",
+        "Una escala por fila o por grupo de pesos",
+        "Poda del 90 %",
+        "Ninguna: hay que usar 32 bits"
+      ],
+      "correcta": 1,
+      "explicacion": "Con una escala única, el valor atípico la agranda y el resto de los pesos queda en pocos niveles. Escalas **por fila o por grupo** aíslan el atípico, como muestra el juguete."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "CMU: Generative AI & LLMs Graduate Certificate, Curriculum",
+      "url": "https://www.cmu.edu/online/gai-llm/curriculum/index.html"
+    },
+    {
+      "nombre": "CMU 11-868 Large Language Model Systems, Spring 2026: Syllabus",
+      "url": "https://llmsystem.github.io/llmsystem2026spring/docs/Syllabus"
+    },
+    {
+      "nombre": "Rajbhandari y otros (2019), ZeRO: Memory Optimizations Toward Training Trillion Parameter Models",
+      "url": "https://arxiv.org/abs/1910.02054"
+    },
+    {
+      "nombre": "Hu y otros (2021), LoRA: Low-Rank Adaptation of Large Language Models",
+      "url": "https://arxiv.org/abs/2106.09685"
+    },
+    {
+      "nombre": "Dettmers y otros (2023), QLoRA: Efficient Finetuning of Quantized LLMs",
+      "url": "https://arxiv.org/abs/2305.14314"
+    },
+    {
+      "nombre": "Kwon y otros (2023), Efficient Memory Management for LLM Serving with PagedAttention",
+      "url": "https://arxiv.org/abs/2309.06180"
+    },
+    {
+      "nombre": "Dao y otros (2022), FlashAttention",
+      "url": "https://arxiv.org/abs/2205.14135"
+    },
+    {
+      "nombre": "Lin y otros (2017), Deep Gradient Compression",
+      "url": "https://arxiv.org/abs/1712.01887"
+    }
+  ],
+  "verificado": "2026-12-16",
+  "videos": [
+    {
+      "titulo": "Transformando la inteligencia artificial: Finetuning con Q-LORA Explicado - YouTube",
+      "url": "https://www.youtube.com/watch?v=qLiu9o3XttA",
+      "idioma": "es",
+      "tema": "Ajuste fino con QLoRA",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "[2023 sosp]Efficient Memory Management for Large Language Model Serving with pagedAttention - YouTube",
+      "url": "https://www.youtube.com/watch?v=l4Xn-jfcBHo",
+      "idioma": "en",
+      "tema": "PagedAttention y vLLM",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "LoRA & QLoRA Fine-tuning Explained In-Depth - YouTube",
+      "url": "https://www.youtube.com/watch?v=t1caDsMzWBk",
+      "idioma": "en",
+      "tema": "LoRA y QLoRA en profundidad",
+      "verificado": "2026-12-16"
+    }
+  ]
+}

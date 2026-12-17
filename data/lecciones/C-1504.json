@@ -1,0 +1,426 @@
+{
+  "id": "C-1504",
+  "titulo": "Semana 4",
+  "subtitulo": "Entender cómo un LLM corta el texto en tokens y lo convierte en vectores, y cómo elige cada token de la respuesta, incluida la decodificación especulativa que acelera la generación sin cambiar la salida",
+  "modulo": "Carnegie Mellon University · 11-868: Large Language Model Systems · Módulo 4",
+  "programa": "cmu-11-868-llm-systems",
+  "minutos": 40,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Comparar la tokenización por palabra, carácter, subpalabra y bytes, y explicar el dilema entre tamaño de vocabulario y fuera de vocabulario",
+    "Entrenar BPE a mano y en código, y medir un vocabulario con bytes por token y entropía normalizada como propone VOLT",
+    "Explicar qué hace la tabla de embeddings y la cabeza de salida, y calcular cuánto pesan según el tamaño del vocabulario",
+    "Aplicar decodificación voraz, búsqueda en haz y muestreo con temperatura, top-k y top-p, incluido el truco de Gumbel-max",
+    "Explicar por qué la decodificación especulativa conserva la distribución del modelo grande y estimar su aceleración con α, γ y c",
+    "Describir cómo EAGLE y la atención en árbol mejoran al borrador clásico"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla la **semana 4 de 11-868: Large Language Model Systems**, el curso de sistemas para modelos de lenguaje grandes del Language Technologies Institute de Carnegie Mellon (edición de otoño de 2026, docente Lei Li). Según el cronograma oficial, la semana tiene dos clases teóricas:\n\n1. **Tokenización y embeddings** (lunes 14/9, *Tokenization and Embedding*). Lecturas: el paper de BPE (Sennrich, Haddow y Birch, ACL 2016), el de SentencePiece (Kudo y Richardson, EMNLP 2018) y el de VOLT (Xu y otros, ACL 2021).\n2. **Generación y decodificación especulativa** (miércoles 16/9, *Generation and Speculative Decoding*). Lectura: *Fast Inference from Transformers via Speculative Decoding* (Leviathan, Kalman y Matias, ICML 2023).\n\nEl viernes 18/9 hay un práctico, *Recitation 4: Tokens and Decoding* (ver [Recitations](#/leccion/C-1515)). El 16/9 vence además la conformación de los equipos del proyecto final.\n\nEn la [semana 3](#/leccion/C-1503) viste el Transformer por dentro; acá mirás las dos puntas: **cómo entra el texto** y **cómo sale** cada token de la respuesta. Seguimos el orden de las diapositivas oficiales de cada clase, con explicación propia, código que corre y ejemplos resueltos a mano."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tokenización: en qué unidades cortar el texto",
+      "md": "Un modelo de lenguaje no lee letras ni palabras: lee **números enteros**. El **tokenizador** corta el texto en unidades básicas (tokens), le asigna a cada una un número (su *id*) y después cada id se usa para buscar una fila en la **tabla de embeddings**. La pregunta de diseño: ¿qué es una unidad?\n\n**Nivel palabra.** Lo más intuitivo: cortar por espacios y signos de puntuación. En la versión clásica los números se reemplazan por un token especial `[number]`, el vocabulario se corta por frecuencia y todo lo que quedó afuera se vuelve `[UNK]` (desconocido).\n\nLos problemas aparecen enseguida. ¿Qué es una palabra en *\"Bob's handyman is a do-it-yourself kinda guy, isn't he?\"*? Hay clíticos, compuestos y contracciones. Y en chino, japonés, coreano o jemer no hay espacios: hace falta otra herramienta, a veces otra red neuronal, solo para segmentar. El costo grande es el **fuera de vocabulario** (OOV): una palabra nueva como *Covid* no existe para un modelo entrenado antes. Hay un dilema: un vocabulario chico tiene menos parámetros y es más fácil de generar, pero produce más OOV; uno grande reduce los OOV a costa de más parámetros y una distribución de salida más difícil.\n\n**Nivel carácter.** El extremo opuesto: cada letra y cada signo es un token. El vocabulario es diminuto (salvo en idiomas como el chino, con miles de caracteres) y **nunca** hay OOV. Pero las secuencias se alargan muchísimo y un carácter solo no carga significado: el modelo tiene que gastar capas en reconstruir palabras.\n\n**Nivel subpalabra.** El punto medio que usan todos los LLM actuales: un vocabulario de tamaño moderado y sin OOV, porque las palabras frecuentes son un token y las raras se arman con pedazos. La diapositiva lo muestra con *en listing*, *driver s* y *big g est*: los pedazos salen de estadísticas, no de la gramática. El algoritmo más usado para elegirlos es **BPE**."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "BPE: fusionar el par más frecuente, una y otra vez",
+      "md": "**Byte Pair Encoding** nació como un método de **compresión de datos** (Gage, 1994) y Sennrich y otros lo adaptaron en 2016 a la traducción automática para manejar palabras raras. Hoy es la base de la tokenización de la mayoría de los LLM. La idea: empezás con letras sueltas y vas pegando los pares que más aparecen juntos, hasta llenar el vocabulario.\n\n**Entrenamiento (armar el vocabulario)**, como lo escribe la clase:\n\n1. Inicializá el vocabulario con todos los caracteres (más, en la versión original, un símbolo de fin de palabra) y contá la frecuencia de cada palabra del corpus.\n2. Repetí hasta llegar a la capacidad deseada: contá todos los pares de tokens adyacentes, ponderados por la frecuencia de la palabra; elegí el par más frecuente; fusionalo en un token nuevo y reemplazalo en todo el corpus.\n3. Devolvé el vocabulario final y la lista ordenada de fusiones.\n\n**Codificación (tokenizar texto nuevo).** La diapositiva describe una estrategia voraz: separás el texto por espacios u otros delimitadores y, dentro de cada pedazo, buscás el **prefijo más largo** que esté en el diccionario, lo emitís como token y seguís con el resto. Las bibliotecas reales suelen hacerlo aplicando las fusiones aprendidas en orden de prioridad; en ejemplos chicos dan lo mismo.\n\nDos detalles de sistemas: el **tamaño del vocabulario** lo elegís vos (cada fusión agrega un token), y el conteo de pares se hace sobre la tabla de palabras únicas con su frecuencia, no sobre el texto crudo, como en el juguete."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: BPE con el corpus de la clase",
+      "md": "El corpus de la diapositiva tiene cuatro palabras con su frecuencia: **cat** 90, **catch** 50, **rat** 80 y **rattle** 40. Contamos pares adyacentes ponderados por frecuencia, sin símbolo de fin de palabra (así salen las fusiones que muestra la clase).",
+      "pasos": [
+        "Partimos todo en letras: c a t (90), c a t c h (50), r a t (80), r a t t l e (40).",
+        "Pares de la primera ronda: (a, t) aparece en las cuatro palabras: 90 + 50 + 80 + 40 = 260. (c, a) suma 90 + 50 = 140; (r, a) suma 80 + 40 = 120; (t, c), (c, h), (t, t), (t, l) y (l, e) quedan en 50 o 40. Gana (a, t): primera fusión, nuevo token **at**.",
+        "Segunda ronda, con at ya pegado: (c, at) = 90 + 50 = 140; (r, at) = 80 + 40 = 120; (at, c) = 50; (c, h) = 50; (at, t) = 40. Gana (c, at): token **cat**.",
+        "Tercera ronda: (r, at) = 120; (cat, c) = 50; (c, h) = 50; (at, t), (t, l) y (l, e) = 40. Gana (r, at): token **rat**.",
+        "Cuarta ronda: empatan (cat, c) y (c, h) con 50. Con la regla de quedarse con el primero que aparece, gana (cat, c): token **catc**. BPE solo mira frecuencias.",
+        "Resultado: cat, catc h, rat y rat t l e. Con 4 fusiones, las palabras frecuentes ya son un solo token.",
+        "Variante con fin de palabra: si agregás el símbolo </w> al final de cada palabra, en la segunda ronda el par (at, </w>) suma 90 + 80 = 170 y le gana a (c, at). El orden cambia: por eso un tokenizador se distribuye con su lista exacta de fusiones."
+      ]
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: entrenar BPE y tokenizar palabras nuevas",
+      "lenguaje": "python",
+      "codigo": "from collections import Counter\n\ndef fusionar(simbolos, a, b):\n    \"\"\"Reemplaza cada par adyacente (a, b) por el token a+b.\"\"\"\n    out, i = [], 0\n    while i < len(simbolos):\n        if i + 1 < len(simbolos) and (simbolos[i], simbolos[i + 1]) == (a, b):\n            out.append(a + b); i += 2\n        else:\n            out.append(simbolos[i]); i += 1\n    return tuple(out)\n\ndef entrenar_bpe(frecuencias, fusiones, fin_de_palabra=False):\n    \"\"\"frecuencias: {'palabra': cantidad}. Devuelve la lista de fusiones en orden.\"\"\"\n    corpus = {}\n    for palabra, n in frecuencias.items():\n        simbolos = list(palabra) + ([\"</w>\"] if fin_de_palabra else [])\n        corpus[tuple(simbolos)] = n\n    reglas = []\n    for _ in range(fusiones):\n        pares = Counter()\n        for simbolos, n in corpus.items():\n            for a, b in zip(simbolos, simbolos[1:]):\n                pares[(a, b)] += n\n        (a, b), cuenta = max(pares.items(), key=lambda kv: kv[1])   # el primero en empatar gana\n        reglas.append((a, b, cuenta))\n        corpus = {fusionar(simbolos, a, b): n for simbolos, n in corpus.items()}\n    return reglas, corpus\n\ndef codificar(palabra, reglas):\n    \"\"\"Aplica las fusiones en el orden en que se aprendieron.\"\"\"\n    s = tuple(palabra)\n    for a, b, _ in reglas:\n        s = fusionar(s, a, b)\n    return list(s)\n\ndatos = {\"cat\": 90, \"catch\": 50, \"rat\": 80, \"rattle\": 40}\nreglas, corpus = entrenar_bpe(datos, 4)\nfor a, b, c in reglas:\n    print(f\"fusión {a!r} + {b!r} -> {a+b!r}  (aparece {c} veces)\")\nprint(\"corpus final:\", {\" \".join(k): v for k, v in corpus.items()})\nfor w in [\"rats\", \"catcher\", \"brat\"]:\n    print(w, \"->\", codificar(w, reglas))\nreglas_fin, _ = entrenar_bpe(datos, 2, fin_de_palabra=True)\nprint(\"con </w>:\", [(a + b, c) for a, b, c in reglas_fin])",
+      "salida": "fusión 'a' + 't' -> 'at'  (aparece 260 veces)\nfusión 'c' + 'at' -> 'cat'  (aparece 140 veces)\nfusión 'r' + 'at' -> 'rat'  (aparece 120 veces)\nfusión 'cat' + 'c' -> 'catc'  (aparece 50 veces)\ncorpus final: {'cat': 90, 'catc h': 50, 'rat': 80, 'rat t l e': 40}\nrats -> ['rat', 's']\ncatcher -> ['catc', 'h', 'e', 'r']\nbrat -> ['b', 'rat']\ncon </w>: [('at', 260), ('at</w>', 170)]",
+      "pie": "Solo biblioteca estándar. Reproduce las cuatro fusiones de la diapositiva y muestra por qué no hay fuera de vocabulario: *brat* nunca apareció, pero se arma con b + rat."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Medir un vocabulario: bytes por token, entropía y VOLT",
+      "md": "¿Cuántas fusiones hacer? ¿30.000 tokens, 128.000? La clase da tres maneras de medir un vocabulario:\n\n- **Bytes por token** (BPT): bytes UTF-8 del texto dividido la cantidad de tokens. Cuanto más alto, más comprime.\n- **Largo de secuencia normalizado** (NSL): tokens que produce tu tokenizador dividido los tokens que produce uno de referencia (la clase usa el de LLaMA).\n- **Entropía normalizada**: $H(v) = -\\frac{1}{l_v}\\sum_i P(i)\\log P(i)$, donde $P(i)$ es la frecuencia relativa del token $i$ en el corpus y $l_v$ el largo medio, en caracteres, de los tokens del vocabulario $v$. En palabras: cuánta incertidumbre hay por carácter (con el vocabulario de ejemplo de la clase, cinco tokens de una letra con 200, 90, 30, 30 y 90 apariciones, da 1,37 con logaritmo natural). Cuanto más chica, menos ambigüedad y más fácil le resulta al modelo generar.\n\nLa forma ingenua de elegir el tamaño es la **búsqueda BPE** (*BPE-Search*): entrenar y evaluar el modelo completo con 1.000, 10.000, 30.000 tokens y quedarse con el mejor. Carísimo.\n\n**VOLT** (*Vocabulary Learning via Optimal Transport*, Xu y otros, ACL 2021, mejor paper; Lei Li es coautor) propone elegir sin entrenar. Define la **utilidad marginal del vocabulario** (MUV): cuánto baja la entropía por cada token que agregás, $M = -\\frac{H(v_{k+m}) - H(v_k)}{m}$, la pendiente negativa de la entropía respecto del tamaño. El punto de máxima MUV es el más rentable y, según la clase, se correlaciona con el mejor BLEU en dos tercios de las tareas.\n\nMaximizar la entropía en cada tamaño es un problema combinatorio intratable. VOLT lo reformula como **transporte óptimo**: hay que \"transportar\" las apariciones de cada carácter hacia tokens candidatos (por ejemplo, 100.000 candidatos sacados de BPE), con una matriz de costos; la versión con regularización de entropía se resuelve rápido con el **algoritmo de Sinkhorn** (1967). Para codificar se usa una estrategia voraz parecida a BPE.\n\nLos números del abstract: en inglés-alemán, VOLT logra **70 % menos tamaño de vocabulario y 0,5 de BLEU más**, y frente a BPE-Search baja el tiempo de búsqueda de **384 a 30 horas de GPU**."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tokenización en LLM reales: datos, bytes, código, números e idiomas",
+      "md": "El corpus del tokenizador primero se limpia. El caso de la clase es **LLaMA 3**:\n\n- **Deduplicación** en tres niveles: por URL; por documento, con MinHash; y por línea, con un hash SHA-1 de 64 bits aplicado cada 30 millones de documentos para sacar texto repetido.\n- **Filtros**: n-gramas repetidos, \"malas palabras\" y documentos cuya distribución de tokens se aleja demasiado del resto.\n\nSobre ese corpus se aplican variantes de BPE:\n\n- **BPE a nivel de bytes** (BBPE): trata el texto como una secuencia de bytes Unicode (UTF-8) en lugar de caracteres. El vocabulario base son los 256 bytes posibles: no hay OOV por construcción.\n- **WordPiece**: como BPE, pero en vez de fusionar el par más frecuente fusiona el que maximiza $p(b \\mid a)$, la probabilidad de que $b$ siga a $a$.\n- **SentencePiece**: trata el espacio como un carácter más, reemplazándolo por el símbolo ▁ (U+2581), y después corta en caracteres y aplica BPE. Así no necesita un pre-tokenizador por idioma y la detokenización es exacta.\n\n**Código.** Conviene que `.append` sea un solo token, y por eso se hace una **pre-tokenización con expresiones regulares** antes de BPE (Dagan y otros, ICML 2024).\n\n**Números.** BPE parte los números en pedazos arbitrarios; la clase cita **xVal** (Golkar y otros, 2023), que los representa con un valor continuo.\n\n**El vocabulario de LLaMA 3.** Creció de **32.000** tokens (LLaMA 2) a **128.000** (LLaMA 3.1): 100.000 tomados de tiktoken, el tokenizador de OpenAI, y 28.000 agregados para texto multilingüe. Para el multilingüismo usaron 176 idiomas, alrededor del 8 % del texto, con BPE sobre el corpus conjunto.\n\n¿Por qué te importa en Argentina? Porque el castellano usa tildes y ñ, que en UTF-8 ocupan **2 bytes**: *camión* son 6 caracteres pero 7 bytes, y *ñandú*, 5 caracteres y 7 bytes. Un tokenizador con poco castellano corta más nuestras palabras, y como las APIs cobran por token, el mismo mensaje puede salir más caro."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Cuatro maneras de tokenizar, comparadas",
+      "columnas": [
+        "Nivel",
+        "Tamaño del vocabulario",
+        "Fuera de vocabulario",
+        "Largo de secuencia",
+        "Dónde se usa"
+      ],
+      "filas": [
+        [
+          "Palabra",
+          "Grande (decenas o cientos de miles) y nunca alcanza",
+          "Sí: todo lo raro es [UNK]",
+          "Corto",
+          "Modelos clásicos de PLN"
+        ],
+        [
+          "Carácter",
+          "Muy chico (salvo chino y similares)",
+          "No",
+          "Muy largo",
+          "Modelos de juguete"
+        ],
+        [
+          "Subpalabra (BPE, WordPiece, SentencePiece)",
+          "Moderado, lo elegís vos (por ejemplo 32.000)",
+          "No, si incluye todos los caracteres",
+          "Intermedio",
+          "BERT (WordPiece), T5 y LLaMA 2 (SentencePiece)"
+        ],
+        [
+          "Bytes (BBPE)",
+          "256 bytes base más las fusiones (LLaMA 3.1: 128.000)",
+          "No, por construcción",
+          "Intermedio; más largo en idiomas con muchos bytes",
+          "GPT y LLaMA 3"
+        ]
+      ],
+      "pie": "Síntesis propia de la clase Tokenization and Embedding. Los tamaños de LLaMA salen de la diapositiva. Los ejemplos de BERT, T5 y LLaMA 2 no salen de la clase."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Vocabulario compartido, idiomas estancados y modelos sin tokenizador",
+      "md": "Compartir un vocabulario entre idiomas tiene una ventaja clara: los cognados. *television* se escribe igual en inglés, francés y sueco; *televisión* en castellano, *televisie* en neerlandés, *televisão* en portugués y *televisio* en finlandés. Un vocabulario subpalabra reutiliza *televis* entre idiomas.\n\nPero no todos los idiomas ganan lo mismo. La clase presenta un estudio (Yuan y otros, ACL 2024) que ajusta LLaMA-7B con solo 10.000 pares de oraciones bilingües y mide la traducción en la dirección entrenada y en todas las demás. Los idiomas caen en cuatro cuadrantes: **recíproco** (mejoran las dos cosas: checo, danés, francés, alemán), **altruista** (empeora lo bilingüe y mejora lo multilingüe: árabe, vietnamita, chino, coreano), **estancado** (empeoran las dos: jemer, lao, guyaratí, telugu) y **egoísta** (al revés que el altruista: hindi).\n\nLa conclusión que remarca la clase: ajustar con datos bilingües no siempre ayuda ni siquiera a la dirección entrenada. Y para el cuadrante estancado el culpable es la **sobretokenización**: con BPE a nivel de bytes, un carácter puede convertirse en varios tokens. El ejemplo es 饕 (*tāo*, glotón), que ocupa **3 bytes** y termina en **tres tokens** [227, 234, 260]. Una solución propuesta es **acortar**: sacar el token de prefijo común (227) que comparten muchos caracteres del mismo bloque. La otra opción es **extender el vocabulario** con tokens nuevos para ese idioma.\n\nEl otro extremo es eliminar el tokenizador. El **Byte Latent Transformer** (Pagnoni y otros, 2024, *Patches Scale Better Than Tokens*) trabaja directamente con bytes y los agrupa dinámicamente en parches. El tokenizador es la única parte de un LLM que no se aprende de punta a punta, y por eso concentra tantos problemas."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Embeddings: de un id a un vector, y del vector de vuelta al vocabulario",
+      "md": "Una vez que tenés ids, la **capa de embeddings** es una tabla $E$ de $V \\times d$: una fila de $d$ números por cada token del vocabulario. Convertir un id en vector es una **búsqueda en tabla** (*lookup*): elegir la fila. Equivale a multiplicar un vector *one-hot* por $E$, pero sin gastar esas cuentas. Las filas se aprenden como cualquier otro peso.\n\nComo el Transformer procesa todas las posiciones en paralelo, el embedding del token solo no dice **dónde** está. Los **embeddings posicionales** distinguen el mismo token en posiciones distintas. En la semana 3 viste la variante que usan los LLM actuales, RoPE, que rota los vectores de consulta y clave según la posición.\n\nDel otro lado del modelo pasa lo inverso: el último estado oculto, de dimensión $d$, se multiplica por una matriz de $d \\times V$ (la **cabeza de lenguaje**, *LM head*) y da un número por token del vocabulario, los **logits**. Una softmax los convierte en probabilidades del próximo token. Muchos modelos **comparten** esa matriz con la tabla de embeddings (pesos atados).\n\nAhora se ve por qué el tamaño del vocabulario es una decisión de sistemas:\n\n- **Memoria**: con $d = 4.096$ (ejemplo), una tabla de 32.000 tokens ocupa unos 131 millones de parámetros y una de 128.000, unos 524 millones. Si la cabeza de salida no está atada, hay dos.\n- **Cómputo por token generado**: la cabeza de salida hace $d \\times V$ multiplicaciones y sumas, y la softmax recorre los $V$ logits. Cuadruplicar el vocabulario cuadruplica ese trabajo en cada paso de generación.\n- **Largo de secuencia**: a cambio, un vocabulario más grande comprime más (más bytes por token), y eso abarata todo el resto del modelo, porque cada capa procesa menos posiciones."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Generación: decodificar es buscar",
+      "md": "Un modelo autorregresivo te da $P(y_t \\mid x, y_{<t})$, la distribución del próximo token. **Decodificar** es elegir una secuencia de salida $y$. El objetivo ideal es $\\arg\\max_y P(y \\mid x)$, la secuencia más probable entera. Pero hay $V^N$ secuencias posibles de largo $N$: con 32.000 tokens y apenas 10 tokens de salida son $32.000^{10}$, más de $10^{45}$. La búsqueda exhaustiva es imposible, así que se usan aproximaciones.\n\n**Decodificación voraz** (*greedy*): en cada paso elegís el token de mayor probabilidad. Como la softmax es monótona, maximizar la probabilidad es lo mismo que maximizar el logit, así que **ni siquiera hace falta normalizar**: un `argmax` sobre los logits alcanza. Es determinista y rápida, pero una buena elección local puede llevar a una mala secuencia global, y en textos largos tiende a repetirse.\n\n**Muestreo con temperatura.** En lugar del máximo, sorteás el próximo token de $\\mathrm{Softmax}(h/T)$. Con $T < 1$ la distribución se afila (el favorito gana más seguido), con $T > 1$ se aplana (más variedad, más riesgo de incoherencia), y con $T \\to 0$ volvés a la voraz.\n\n**Recortar la cola.** Para que el sorteo no elija basura del final de la distribución:\n\n- **top-k**: muestreás solo entre los $k$ tokens más probables, renormalizando.\n- **top-p** (núcleo): te quedás con el conjunto más chico de tokens cuya probabilidad acumulada supera $p$. Se adapta a qué tan seguro está el modelo.\n\n**Cuánto cuesta sortear.** La clase repasa el costo de sacar $n$ muestras de una distribución de $k$ categorías: el método directo cuesta $O(nk)$; con la acumulada y búsqueda binaria, $O(k + n \\log k)$; con el método de alias, $O(k \\log k + n)$. Y presenta el **truco de Gumbel-max**: sortear de $\\mathrm{Categorical}(\\mathrm{Softmax}(h))$ es equivalente a tomar $\\arg\\max(h - \\log(-\\log z))$ con $z$ uniforme en (0, 1). Sirve porque el ruido se precalcula y el `argmax` es una reducción rapidísima en GPU: no hace falta la softmax ni la acumulada. El juguete de abajo verifica la equivalencia con 200.000 sorteos."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: voraz, temperatura, top-k, top-p y Gumbel-max",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\nvocab = [\"el\", \"envío\", \"llega\", \"mañana\", \"hoy\", \"tarde\", \"nunca\", \".\"]\nlogits = np.array([0.1, 0.3, 0.2, 2.0, 1.6, 0.9, -1.0, 0.5])\n\ndef softmax(h, T=1.0):\n    z = (h - h.max()) / T\n    e = np.exp(z)\n    return e / e.sum()\n\ndef top_k(p, k):\n    q = np.zeros_like(p)\n    idx = np.argsort(p)[::-1][:k]\n    q[idx] = p[idx]\n    return q / q.sum()\n\ndef top_p(p, umbral):\n    orden = np.argsort(p)[::-1]\n    acum = np.cumsum(p[orden])\n    corte = np.searchsorted(acum, umbral) + 1   # el conjunto más chico que supera el umbral\n    q = np.zeros_like(p)\n    q[orden[:corte]] = p[orden[:corte]]\n    return q / q.sum()\n\nprint(\"voraz:\", vocab[int(np.argmax(logits))])\nfor T in (0.5, 1.0, 2.0):\n    print(f\"T = {T}:\", softmax(logits, T).round(2))\np = softmax(logits)\nprint(\"top-2:\", top_k(p, 2).round(2))\nprint(\"top-p 0.8:\", top_p(p, 0.8).round(2))\n\n# Truco de Gumbel-max: argmax(logits + ruido Gumbel) es una muestra de softmax(logits)\nrng = np.random.default_rng(42)\nn = 200_000\ng = -np.log(-np.log(rng.uniform(size=(n, len(logits)))))\nmuestras = np.argmax(logits + g, axis=1)\nfrec = np.bincount(muestras, minlength=len(logits)) / n\nprint(\"Gumbel-max:\", frec.round(2))\nprint(\"softmax   :\", p.round(2))",
+      "salida": "voraz: mañana\nT = 0.5: [0.01 0.02 0.02 0.59 0.27 0.07 0.   0.03]\nT = 1.0: [0.05 0.07 0.06 0.36 0.24 0.12 0.02 0.08]\nT = 2.0: [0.09 0.1  0.09 0.23 0.19 0.13 0.05 0.11]\ntop-2: [0.  0.  0.  0.6 0.4 0.  0.  0. ]\ntop-p 0.8: [0.   0.   0.   0.45 0.3  0.15 0.   0.1 ]\nGumbel-max: [0.05 0.07 0.06 0.36 0.24 0.12 0.02 0.08]\nsoftmax   : [0.05 0.07 0.06 0.36 0.24 0.12 0.02 0.08]",
+      "pie": "Con NumPy. Logits inventados para ocho palabras. Fijate que el muestreo por Gumbel-max reproduce la softmax a dos decimales, y que top-p 0,8 se queda con cuatro tokens porque su acumulada (0,8027) es la primera que supera 0,8."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Búsqueda en haz: programación dinámica aproximada",
+      "md": "Entre la voraz (1 candidato) y la exhaustiva (todos) está la **búsqueda en haz** (*beam search*): mantenés los $k$ mejores prefijos parciales. En cada paso, cada prefijo se extiende con una pasada del modelo, se calcula el puntaje de todas las extensiones (suma de log-probabilidades) y te quedás con las $k$ mejores. La clase la llama **programación dinámica aproximada**: como Viterbi, guarda lo mejor hasta cada paso, pero descarta caminos que podrían haber resultado mejores.\n\nPara que no explote el costo se **poda** (Freitag y Al-Onaizan, 2017):\n\n- **Umbral relativo**: descartás un candidato si su puntaje es menor o igual a $r_p$ veces el del mejor.\n- **Umbral absoluto**: lo descartás si su puntaje es menor o igual al del mejor menos $a_p$.\n\nUna variante **híbrida** sortea los primeros tokens y después sigue con haz, para ganar diversidad sin perder coherencia. En la práctica, el haz rinde en traducción y resumen, y el muestreo con top-p en chat, donde el haz suele dar textos repetitivos.\n\nPara sistemas importa el costo: un haz de tamaño $k$ multiplica por $k$ el trabajo de cada paso y la memoria de la caché de claves y valores. Lo vas a ver de nuevo en la clase siguiente, donde LightSeq acelera justamente el paso de ordenar $k \\times V$ logits."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: haz de tamaño 2 contra voraz",
+      "md": "Usamos las probabilidades del ejemplo de la diapositiva. El puntaje de un prefijo es el producto de las probabilidades condicionales; tamaño de haz $k = 2$.",
+      "pasos": [
+        "Paso 1. Primer token: I 0,4; We 0,3; He 0,1; She 0,1; They 0,01. El haz se queda con **I (0,4)** y **We (0,3)**.",
+        "Paso 2. Extensiones con su condicional: después de I, like y love tienen 0,4 cada una; después de We, like tiene 0,4 y do 0,3. Puntajes: I like = 0,4 × 0,4 = 0,16; I love = 0,16; We like = 0,3 × 0,4 = 0,12; We do = 0,3 × 0,3 = 0,09.",
+        "Nos quedamos con las dos mejores: **I like (0,16)** e **I love (0,16)**. We cayó aunque era la segunda opción del paso 1.",
+        "Paso 3. Condicionales: después de I like, singing 0,6 y song 0,2; después de I love, singing 0,5 y dancing 0,3. Puntajes: I like singing = 0,16 × 0,6 = 0,096; I like song = 0,032; I love singing = 0,16 × 0,5 = 0,08; I love dancing = 0,048.",
+        "El haz termina con **I like singing (0,096)** e **I love singing (0,08)**, los mismos valores que muestra la diapositiva.",
+        "La voraz elige I (0,4), después empatan like y love (0,4); si desempata por like, sigue con singing (0,6) y llega a la misma frase con 0,096. Si desempatara por love, terminaría en I love singing con 0,08: peor, y sin forma de volver atrás. El haz cubre las dos ramas y elige la mejor.",
+        "Costo: la voraz hizo 3 pasadas; el haz, 1 + 2 + 2 = 5, agrupadas en lotes de tamaño k."
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Decodificación especulativa: adivinar barato, verificar en paralelo",
+      "md": "**El problema.** La generación autorregresiva produce **un token por pasada** del modelo, y cada pasada de un modelo grande puede tardar cientos de milisegundos. Con lote 1 la GPU está casi ociosa: mover los pesos desde la memoria cuesta más que las cuentas.\n\n**La idea** (Leviathan, Kalman y Matias, ICML 2023). Un **modelo borrador** chico propone $N$ tokens (la clase usa $N$; el paper, $\\gamma$) y el **modelo objetivo** grande los **verifica en paralelo** en una sola pasada. Por la atención causal, una pasada sobre el contexto más los $N$ tokens da la distribución del próximo token en **todas** las posiciones a la vez, como en el entrenamiento. Generar $N$ tokens exige $N$ pasadas en serie; **verificar** $N$ tokens, una.\n\n**La regla de aceptación.** La clase presenta una versión simple: el token propuesto $y_i$ se acepta si está entre los top-k del modelo objetivo dado el prefijo; en el primer rechazo, el modelo objetivo genera él mismo desde el último token aceptado. El paper usa una regla probabilística, el **muestreo especulativo**, que garantiza salir con **exactamente** la distribución del modelo grande. Con $p$ la distribución del objetivo y $q$ la del borrador:\n\n1. El borrador sortea $x \\sim q$.\n2. Si $q(x) \\le p(x)$, se acepta.\n3. Si $q(x) > p(x)$, se rechaza con probabilidad $1 - p(x)/q(x)$.\n4. Si se rechaza, se sortea un reemplazo de $\\mathrm{norm}(\\max(0, p - q))$: la parte de $p$ que $q$ \"no cubrió\".\n\nY si se aceptan los $N$, la misma pasada del objetivo ya dio la distribución de la posición $N+1$: sale un token extra gratis. Con muestreo voraz ($T = 0$) la regla se reduce a aceptar mientras el token del borrador coincida con el `argmax` del objetivo, y la salida es **idéntica** a la que daría el modelo grande solo.\n\n**Cuántos tokens rinde cada pasada.** Sea $\\alpha$ la **tasa de aceptación** esperada; el paper muestra que $\\alpha = E[\\min(p, q)]$, cuánto se superponen las dos distribuciones. Si las aceptaciones fueran independientes, la cantidad esperada de tokens por pasada del modelo grande es\n$$E = \\frac{1 - \\alpha^{\\gamma+1}}{1 - \\alpha}$$\ny, si $c$ es cuánto cuesta una pasada del borrador relativa a una del objetivo, la mejora de tiempo es $\\frac{1 - \\alpha^{\\gamma+1}}{(1 - \\alpha)(\\gamma c + 1)}$. En sus experimentos $c$ siempre fue menor que 0,05. Con T5-XXL como objetivo y T5-small como borrador midieron $\\alpha = 0,75$ con $\\gamma = 7$: la fórmula da $(1 - 0,75^8)/0,25 \\approx 3,6$ tokens por pasada y, con $c = 0,05$, una mejora de $3,6 / 1,35 \\approx 2,7$ veces; midieron **3,4X**, porque su $c$ real era todavía menor.\n\n**Elegir $N$.** Un $N$ más grande permite más aceleración, pero sube la probabilidad de rechazo y, en un chat, alarga los \"tirones\" con los que aparece el texto. Los valores populares, según la clase, son **4 y 8**. Y el borrador tiene que estar **alineado** con el objetivo: modelos de la misma familia (y con el mismo tokenizador, si no, ni siquiera podés comparar tokens) suelen andar bien."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Un ciclo de decodificación especulativa",
+      "mermaid": "flowchart TD\n  A[\"Contexto actual\"] --> B[\"Borrador chico: propone N tokens, N pasadas baratas\"]\n  B --> C[\"Objetivo grande: una sola pasada sobre contexto + N tokens\"]\n  C --> D[\"Tomar el primer token propuesto no revisado\"]\n  D --> E{\"¿Pasa la regla de aceptación?\"}\n  E -- sí --> F{\"¿Quedan tokens propuestos?\"}\n  F -- sí --> D\n  F -- no --> G[\"Agregar los N aceptados más un token extra del objetivo\"]\n  E -- no --> H[\"Descartar el resto y sortear un reemplazo de norm(max(0, p - q))\"]\n  G --> I[\"Nuevo contexto\"]\n  H --> I\n  I --> A",
+      "pie": "Basado en la diapositiva Speculative Decoding y en la sección 2.3 del paper de Leviathan y otros. En la variante de la clase la regla es estar en el top-k del objetivo; en la del paper, aceptar con probabilidad min(1, p/q)."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: muestreo especulativo exacto con dos modelos de bigramas",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\nrng = np.random.default_rng(7)\nV = 6                                             # vocabulario de juguete\nP = rng.dirichlet(np.ones(V) * 0.5, size=V)       # modelo objetivo: P[último token] = p(próximo)\nQ = 0.7 * P + 0.3 * rng.dirichlet(np.ones(V), size=V)   # borrador: parecido, no igual\n\ndef paso_especulativo(ctx, gamma):\n    \"\"\"Un ciclo: el borrador propone gamma tokens, el objetivo verifica (Leviathan et al., 2023).\"\"\"\n    borrador, t = [], ctx\n    for _ in range(gamma):                        # gamma pasadas baratas, en serie\n        t = rng.choice(V, p=Q[t]); borrador.append(t)\n    previos = [ctx] + borrador                    # una sola pasada del objetivo da p para todas las posiciones\n    aceptados = []\n    for i, x in enumerate(borrador):\n        p, q = P[previos[i]], Q[previos[i]]\n        if rng.uniform() < min(1.0, p[x] / q[x]):  # aceptar con prob. min(1, p/q)\n            aceptados.append(x)\n        else:                                      # rechazo: muestrear de norm(max(0, p - q))\n            resto = np.maximum(p - q, 0)\n            aceptados.append(rng.choice(V, p=resto / resto.sum()))\n            return aceptados\n    aceptados.append(rng.choice(V, p=P[previos[-1]]))   # todos aceptados: un token extra gratis\n    return aceptados\n\n# 1) ¿Se conserva la distribución del modelo objetivo?\nn = 100_000\nprimeros = np.array([paso_especulativo(0, 4)[0] for _ in range(n)])\nprint(\"p objetivo  :\", P[0].round(3))\nprint(\"especulativo:\", (np.bincount(primeros, minlength=V) / n).round(3))\n\n# 2) ¿Cuántos tokens sale cada pasada del modelo grande?\nalfa = np.mean([np.minimum(P[c], Q[c]).sum() for c in range(V)])\nfor gamma in (1, 2, 4, 8):\n    tokens = [len(paso_especulativo(c, gamma)) for c in rng.integers(0, V, size=20_000)]\n    teorico = (1 - alfa ** (gamma + 1)) / (1 - alfa)\n    print(f\"gamma={gamma}: {np.mean(tokens):.2f} tokens por pasada (fórmula con alfa={alfa:.2f}: {teorico:.2f})\")",
+      "salida": "p objetivo  : [0.179 0.351 0.039 0.    0.391 0.04 ]\nespeculativo: [0.18  0.352 0.038 0.    0.391 0.039]\ngamma=1: 1.82 tokens por pasada (fórmula con alfa=0.82: 1.82)\ngamma=2: 2.49 tokens por pasada (fórmula con alfa=0.82: 2.50)\ngamma=4: 3.52 tokens por pasada (fórmula con alfa=0.82: 3.51)\ngamma=8: 4.69 tokens por pasada (fórmula con alfa=0.82: 4.66)",
+      "pie": "Con NumPy (tarda unos segundos). P y Q son tablas de bigramas; Q mezcla 70 % de P con ruido. La primera parte comprueba que la distribución de salida es la del objetivo; la segunda, que los tokens por pasada coinciden con la fórmula del paper usando alfa = promedio de la suma de min(p, q)."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Aceleración teórica según cuántos tokens propone el borrador",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6",
+            "7",
+            "8",
+            "10"
+          ],
+          "datasets": [
+            {
+              "label": "alfa = 0,75 (T5-small, voraz)",
+              "data": [
+                1.67,
+                2.1,
+                2.38,
+                2.54,
+                2.63,
+                2.67,
+                2.67,
+                2.64,
+                2.55
+              ]
+            },
+            {
+              "label": "alfa = 0,62 (T5-small, muestreo)",
+              "data": [
+                1.54,
+                1.82,
+                1.95,
+                1.99,
+                1.99,
+                1.95,
+                1.91,
+                1.85,
+                1.75
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Tokens propuestos por ciclo (gamma)"
+              }
+            },
+            "y": {
+              "title": {
+                "display": true,
+                "text": "Mejora de tiempo esperada (veces)"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Valores calculados con la fórmula del teorema 3.8 de Leviathan y otros, (1 − α^(γ+1)) / ((1 − α)(γc + 1)), con c = 0,05 y los α medidos en su tabla 3. Fijate que hay un óptimo: más allá de 6 o 7 tokens, el costo del borrador le gana a lo que se acepta. Por eso la clase recomienda N entre 4 y 8."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Más allá del borrador: EAGLE y la atención en árbol",
+      "md": "La clase cierra con **EAGLE**. La observación es que predecir el **próximo vector de la última capa** del modelo grande es más fácil que predecir el próximo token, porque ese vector cambia de manera más suave. Entonces el borrador no es un modelo de lenguaje aparte: es **una sola capa de Transformer** que recibe los vectores de la última capa del modelo grande y los embeddings de los tokens, y reutiliza la tabla de embeddings y la cabeza de salida (*LM head*) del propio modelo grande. Está alineado por construcción.\n\nComo el token sorteado afecta mucho al vector siguiente, EAGLE le pasa al borrador también el token ya elegido: si no, no sabría que después de *I am* no puede venir *begin*.\n\n**Atención en árbol.** En vez de proponer una sola continuación, el borrador propone un **árbol** de candidatos (varias opciones en cada posición). Se aplanan en una sola secuencia y se usa una **máscara de atención con forma de árbol**: cada token solo \"ve\" a sus ancestros en el árbol, no a sus hermanos. Así el modelo grande verifica varias ramas en una sola pasada y se queda con la rama aceptada más larga.\n\nEl entrenamiento combina dos pérdidas: $L = L_{reg} + w_{cls} L_{cls}$, donde $L_{reg}$ es una pérdida L1 suavizada entre el vector predicho y el real, y $L_{cls}$ es la entropía cruzada entre las distribuciones que da la cabeza de salida sobre el vector predicho y sobre el real. **EAGLE-2** poda las ramas del árbol con poca confianza y **EAGLE-3** escala a más datos de entrenamiento."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes, costos, límites y un caso real",
+      "md": "**Errores comunes.**\n\n- **Contar palabras en vez de tokens.** Los límites de contexto y los precios de las APIs se miden en tokens. Contá con el tokenizador real del modelo.\n- **Mezclar tokenizadores.** Un modelo solo entiende los ids de su tokenizador. En decodificación especulativa, borrador y objetivo tienen que compartirlo; si no, \"el token 3.512\" significa cosas distintas para cada uno.\n- **Olvidar que el tokenizador es parte del modelo.** Si reentrenás BPE con tu corpus, cambian los ids y tenés que reentrenar la tabla de embeddings.\n- **Subir la temperatura para \"más creatividad\" sin recortar la cola.** Con $T$ alta y sin top-p, cualquier token raro tiene chance real y aparece basura. Combiná temperatura con top-p o top-k.\n- **Pensar que la decodificación especulativa siempre acelera.** Si el borrador se equivoca mucho ($\\alpha$ bajo) o es caro ($c$ alto), podés ir **más lento**. Y con lotes grandes la GPU ya está ocupada, así que la ganancia se achica: brilla con lote chico y latencia importante, como un chat.\n\n**Costos y límites.** La decodificación especulativa necesita dos modelos en memoria (o un cabezal extra, como EAGLE) y su ganancia es de latencia, no de tokens por segundo totales del servidor.\n\n**Caso real con fuente.** El paper de lectura de la semana midió que con T5-XXL como objetivo y T5-small como borrador la generación fue **3,4 veces más rápida** en traducción inglés-alemán con salida idéntica, y entre 2,3 y 3,1 veces en otras combinaciones, sin reentrenar ni cambiar la arquitectura del modelo grande. Y LLaMA 3 cuadruplicó el vocabulario (de 32.000 a 128.000 tokens) aceptando una tabla de embeddings cuatro veces más grande."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: tokenizador y generador para mensajes de un comercio",
+      "md": "Vas a armar las dos puntas de un modelo de juguete con mensajes de un local de Rosario que vende por WhatsApp: un BPE entrenado en castellano y un generador con varias estrategias, y vas a medir el efecto de la decodificación especulativa.",
+      "pasos": [
+        "Armá un corpus de 30 frases cortas del comercio (\"el envío llega mañana\", \"el pedido sale hoy\", \"pagás con transferencia\", etc.) y contá la frecuencia de cada palabra.",
+        "Con el entrenador BPE del juguete, aprendé 20 fusiones y mostrá las cinco primeras con su cuenta. Tokenizá *envíos*, *pedidito* y *rosario* y explicá por qué ninguna da desconocido si sus letras aparecieron en el corpus.",
+        "Con los logits del juguete de decodificación, calculá a mano la distribución con T = 0,5 para los dos tokens más probables (mañana y hoy) y verificala con el código.",
+        "Usá el juguete de muestreo especulativo con γ = 2 y γ = 8, y cambiá la mezcla del borrador de 0,7 a 0,3 (menos parecido al objetivo). Anotá α y los tokens por pasada en los cuatro casos.",
+        "Con c = 0,05, calculá la mejora de tiempo esperada para los cuatro casos con la fórmula del paper y decidí qué γ conviene en cada borrador."
+      ],
+      "listo": "Está bien si: las fusiones salen en orden decreciente de cuenta (salvo empates); ninguna palabra nueva produce [UNK]; tu cuenta a mano de T = 0,5 da aproximadamente 0,59 y 0,27, como el juguete; α baja al pasar la mezcla a 0,3 y los tokens por pasada medidos quedan a menos de 0,1 de la fórmula; y para el borrador peor el γ que conviene es más chico.",
+      "solucion": "**Palabras nuevas.** Como el vocabulario parte de todas las letras del corpus, cualquier palabra escrita con esas letras se puede armar con pedazos. Una letra que nunca apareció (por ejemplo una *R* mayúscula) no tendría token: por eso los tokenizadores reales parten de los 256 bytes (BBPE) y no de las letras vistas.\n\n**Temperatura 0,5.** Los logits de *mañana* y *hoy* son 2,0 y 1,6. Divididos por 0,5 quedan 4,0 y 3,2. La softmax sobre los ocho logits escalados da 0,59 y 0,27; el cociente entre las dos es $e^{0,8} \\approx 2,23$, y 0,59 / 0,27 ≈ 2,2.\n\n**Especulativa.** Con mezcla 0,3 el borrador se parece menos al objetivo y α baja (con la semilla del juguete, de 0,82 a 0,59, y los tokens por pasada con γ = 8, de 4,69 a 2,40); por la fórmula, los tokens por pasada caen y el máximo de la mejora de tiempo se corre a γ más chicos. Con α ≈ 0,62 y c = 0,05 el óptimo queda en γ = 4 o 5 (≈ 1,99 veces); con α ≈ 0,75, en γ = 6 o 7 (≈ 2,67 veces), los valores del gráfico de la lección."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Las dos puntas de un LLM son decisiones de sistemas. A la entrada, el **tokenizador** (casi siempre BPE a nivel de bytes) decide cuántos tokens cuesta un texto y el **vocabulario** decide el tamaño de la tabla de embeddings y de la softmax: comprimir más acorta las secuencias pero agranda esas dos capas. A la salida, **decodificar es buscar**: voraz, haz o muestreo con temperatura y top-p son maneras distintas de recorrer un espacio de $V^N$ secuencias. Y como cada token pide una pasada completa del modelo, la **decodificación especulativa** aprovecha que **verificar en paralelo es más barato que generar en serie**: un borrador adivina, el modelo grande confirma, y con la regla correcta la salida es la misma, solo que más rápida."
+    }
+  ],
+  "resumen": [
+    "Los LLM tokenizan por **subpalabras**, casi siempre con **BPE**, que fusiona una y otra vez el par de tokens más frecuente; con bytes como base (BBPE) no hay fuera de vocabulario.",
+    "El tamaño del vocabulario se puede elegir midiendo **bytes por token** y **entropía normalizada**; **VOLT** lo resuelve como transporte óptimo y evita entrenar decenas de modelos.",
+    "La **tabla de embeddings** convierte ids en vectores con una búsqueda en tabla y la cabeza de salida convierte el último estado en **logits**: las dos crecen con el vocabulario.",
+    "Decodificar es buscar en $V^N$ secuencias: **voraz**, **búsqueda en haz** o **muestreo** con temperatura, top-k y top-p; el truco de **Gumbel-max** convierte un sorteo en un argmax.",
+    "La **decodificación especulativa** usa un borrador que propone tokens y un modelo grande que los verifica en una sola pasada; con la regla de aceptación del paper, la salida tiene exactamente la distribución del modelo grande.",
+    "La aceleración depende de la tasa de aceptación α, de cuántos tokens se proponen y del costo del borrador; en T5-XXL se midió hasta **3,4X**, y EAGLE la mejora con un borrador de una capa y atención en árbol."
+  ],
+  "glosario": [
+    {
+      "es": "BPE (codificación por pares de bytes)",
+      "en": "Byte Pair Encoding",
+      "def": "Algoritmo que arma un vocabulario de subpalabras fusionando repetidamente el par de tokens adyacentes más frecuente del corpus."
+    },
+    {
+      "es": "SentencePiece",
+      "en": "SentencePiece",
+      "def": "Tokenizador que trata el espacio como un símbolo más (▁) y entrena subpalabras directamente sobre oraciones crudas, sin pre-tokenizar por idioma."
+    },
+    {
+      "es": "VOLT",
+      "en": "Vocabulary Learning via Optimal Transport",
+      "def": "Método que elige el vocabulario maximizando la utilidad marginal de la entropía, resuelto como un problema de transporte óptimo, sin entrenar modelos de prueba."
+    },
+    {
+      "es": "Sobretokenización",
+      "en": "over-tokenization",
+      "def": "Cuando un tokenizador parte el texto de un idioma en muchos más tokens que caracteres, alargando las secuencias y empeorando el modelo en ese idioma."
+    },
+    {
+      "es": "Búsqueda en haz",
+      "en": "beam search",
+      "def": "Decodificación que mantiene los k mejores prefijos parciales en cada paso, a mitad de camino entre la voraz y la búsqueda exhaustiva."
+    },
+    {
+      "es": "Truco de Gumbel-max",
+      "en": "Gumbel-max trick",
+      "def": "Forma de sortear de una softmax tomando el argmax de los logits más ruido Gumbel, sin normalizar ni acumular probabilidades."
+    },
+    {
+      "es": "Decodificación especulativa",
+      "en": "speculative decoding",
+      "def": "Técnica en la que un modelo borrador propone varios tokens y el modelo objetivo los verifica en una sola pasada, acelerando la generación."
+    },
+    {
+      "es": "Atención en árbol",
+      "en": "tree attention",
+      "def": "Máscara de atención con forma de árbol que permite verificar varias ramas de candidatos en una sola pasada del modelo."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "En el corpus cat 90, catch 50, rat 80 y rattle 40, sin símbolo de fin de palabra, ¿cuál es la primera fusión de BPE?",
+      "opciones": [
+        "(c, a), con 140 apariciones",
+        "(a, t), con 260 apariciones",
+        "(r, a), con 120 apariciones",
+        "(t, c), con 50 apariciones"
+      ],
+      "correcta": 1,
+      "explicacion": "El par **(a, t)** aparece en las cuatro palabras: 90 + 50 + 80 + 40 = 260, más que cualquier otro par."
+    },
+    {
+      "pregunta": "¿Por qué un BPE a nivel de bytes no produce tokens desconocidos?",
+      "opciones": [
+        "Porque su vocabulario tiene millones de tokens",
+        "Porque reemplaza las palabras raras por [UNK]",
+        "Porque su vocabulario base son los 256 bytes posibles, y todo texto UTF-8 se escribe con ellos",
+        "Porque usa un segmentador neuronal para cada idioma"
+      ],
+      "correcta": 2,
+      "explicacion": "Cualquier texto es una secuencia de **bytes**; si los 256 bytes están en el vocabulario, en el peor caso se tokeniza byte por byte."
+    },
+    {
+      "pregunta": "Con temperatura T = 0,5 en lugar de T = 1, ¿qué le pasa a la distribución del próximo token?",
+      "opciones": [
+        "Se aplana: todos los tokens se vuelven más parecidos",
+        "No cambia, la temperatura solo afecta la velocidad",
+        "Se afila: el token más probable gana todavía más probabilidad",
+        "Se eliminan todos los tokens menos el más probable"
+      ],
+      "correcta": 2,
+      "explicacion": "Dividir los logits por un **T menor que 1** agranda las diferencias entre ellos, y la softmax concentra la probabilidad en los favoritos."
+    },
+    {
+      "pregunta": "¿De dónde sale la ganancia de la decodificación especulativa?",
+      "opciones": [
+        "De que el modelo borrador es más preciso que el objetivo",
+        "De que el objetivo verifica N tokens en una sola pasada gracias a la atención causal, mientras que generarlos le pediría N pasadas",
+        "De que se saltea la softmax en el modelo grande",
+        "De que reduce el tamaño del vocabulario"
+      ],
+      "correcta": 1,
+      "explicacion": "**Verificar es más barato que generar**: una pasada del modelo grande da la distribución de todas las posiciones propuestas a la vez."
+    },
+    {
+      "pregunta": "Con α = 0,75 y γ = 7, ¿cuántos tokens rinde en promedio cada pasada del modelo grande, sin contar el costo del borrador?",
+      "opciones": [
+        "1",
+        "Unos 2,1",
+        "Unos 3,6",
+        "Exactamente 8"
+      ],
+      "correcta": 2,
+      "explicacion": "(1 − 0,75⁸) / (1 − 0,75) = 0,8999 / 0,25 ≈ **3,6** tokens por pasada."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "11-868 LLM Systems (otoño 2026): cronograma oficial",
+      "url": "https://llmsystem.github.io/llmsystem2026fall/docs/Syllabus"
+    },
+    {
+      "nombre": "Diapositivas: Tokenization and Embedding (Lei Li)",
+      "url": "https://llmsystem.github.io/llmsystem2026fall/slides/llmsys-06-tokenization.pdf"
+    },
+    {
+      "nombre": "Diapositivas: LLM Decoding (Lei Li)",
+      "url": "https://llmsystem.github.io/llmsystem2026fall/slides/llmsys-07-decoding.pdf"
+    },
+    {
+      "nombre": "Leviathan, Kalman y Matias (ICML 2023): Fast Inference from Transformers via Speculative Decoding",
+      "url": "https://proceedings.mlr.press/v202/leviathan23a/leviathan23a.pdf"
+    },
+    {
+      "nombre": "Sennrich, Haddow y Birch (ACL 2016): Neural Machine Translation of Rare Words with Subword Units",
+      "url": "https://aclanthology.org/P16-1162/"
+    },
+    {
+      "nombre": "Kudo y Richardson (EMNLP 2018): SentencePiece",
+      "url": "https://aclanthology.org/D18-2012/"
+    },
+    {
+      "nombre": "Xu y otros (ACL 2021): Vocabulary Learning via Optimal Transport for Neural Machine Translation",
+      "url": "https://aclanthology.org/2021.acl-long.571/"
+    }
+  ],
+  "verificado": "2026-12-16",
+  "videos": [
+    {
+      "titulo": "LLM Tokenizers Explained: BPE Encoding, WordPiece and SentencePiece - YouTube",
+      "url": "https://www.youtube.com/watch?v=hL4ZnAWSyuU",
+      "idioma": "en",
+      "tema": "BPE, WordPiece y SentencePiece",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "Byte Pair Encoding Tokenization - YouTube",
+      "url": "https://www.youtube.com/watch?v=HEikzVL-lZU",
+      "idioma": "en",
+      "tema": "Cómo se entrena y se aplica BPE",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "Speculative decoding explained in 9 minutes - YouTube",
+      "url": "https://www.youtube.com/watch?v=6bp6yZerUsE",
+      "idioma": "en",
+      "tema": "Decodificación especulativa",
+      "verificado": "2026-12-16"
+    }
+  ]
+}

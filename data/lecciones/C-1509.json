@@ -1,0 +1,435 @@
+{
+  "id": "C-1509",
+  "titulo": "Semana 10",
+  "subtitulo": "Cuantizar un LLM a 8, 4 o 3 bits entendiendo qué se gana, qué se pierde y cómo lo resuelven LLM.int8() y GPTQ",
+  "modulo": "Carnegie Mellon University · 11-868: Large Language Model Systems · Módulo 9",
+  "programa": "cmu-11-868-llm-systems",
+  "minutos": 35,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Explicar por qué la generación de texto está limitada por memoria y cómo la cuantización reduce memoria y tiempo",
+    "Distinguir los formatos FP32, FP16, BF16 e INT8 y los riesgos de bajar la precisión",
+    "Cuantizar a mano y en código con absmax y con punto cero, y elegir la granularidad de las escalas",
+    "Describir los métodos posteriores al entrenamiento AdaQuant, ZeroQuant y LLM.int8() y el problema de los valores atípicos",
+    "Explicar el algoritmo de GPTQ (hessiana, orden por columnas, bloques y Cholesky) y aplicarlo con Hugging Face"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla la **semana 10 de 11-868: Large Language Model Systems**, el curso de sistemas para modelos de lenguaje grandes del Language Technologies Institute de Carnegie Mellon (edición de otoño de 2026, docente Lei Li). Según el cronograma oficial, la semana tiene un único tema repartido en dos clases y un práctico:\n\n- **Cuantización de modelos (partes 1 y 2)**\n  - Parte 1 (26/10, *Model Quantization*): números de baja precisión en la computadora y métodos básicos de cuantización. Lecturas: el *white paper* de cuantización de redes neuronales de Nagel et al., AdaQuant y LLM.int8().\n  - Parte 2 (28/10, *Model Quantization II*): GPTQ. Lectura: el paper de GPTQ.\n\nEl 26/10 vence la **Tarea 5** y el viernes 30/10 hay un práctico, *Recitation 9 Quantization*, que tiene su propia lección (ver [Recitations](#/leccion/C-1515)).\n\nLa semana anterior (ver [Semana 9](#/leccion/C-1508)) terminó con una advertencia: un modelo de mezcla de expertos ahorra cómputo, pero no memoria, y ZeRO reparte la memoria del entrenamiento entre muchas GPU. Esta semana el problema es **servir** el modelo: guardar menos bytes por parámetro para que entre en menos GPU y responda más rápido. Seguimos el orden de las dos clases: primero formatos numéricos, cuantización directa y métodos capa por capa (AdaQuant, ZeroQuant, LLM.int8()); después GPTQ en detalle. Hay tres modelos de juguete que corren con NumPy y código real con Hugging Face."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Por qué cuantizar: el costo de servir un LLM",
+      "md": "Las diapositivas abren con dos números. Un Llama de 70B necesita unos **140 GB** de memoria de GPU para inferencia, y DeepSeek-V3 **más de 400 GB**. La cuenta del primero es directa: 70.000 millones de parámetros × 2 bytes (fp16) = 140 GB, sin contar la memoria de la caché de atención. Eso son al menos dos GPU de 80 GB solo para cargar los pesos.\n\n**Cuantizar** es representar los parámetros, y a veces las salidas de las capas, con menos bits: 8, 4 o incluso 3 en vez de 16. Los beneficios que enumera el curso son tres: **menos memoria**, lo que además deja lugar para lotes más grandes; **cálculo más rápido**; y, como consecuencia, más usuarios por GPU. El riesgo es uno: **perder exactitud**.\n\n¿Por qué más rápido? Cuando un LLM genera texto de a un token por vez con lotes chicos, cada paso multiplica matrices enormes de pesos por un vector. Esa operación (una GEMV, matriz por vector) hace muy pocas cuentas por cada byte que lee. El tiempo no lo pone la aritmética sino **leer los pesos de la memoria**: el paso está limitado por memoria. Si los pesos ocupan la cuarta parte, se leen en la cuarta parte del tiempo. Por eso el paper de GPTQ, con un kernel que lee pesos de 3 o 4 bits y los descuantiza al vuelo, reporta aceleraciones de punta a punta de unas 3,25 veces en una A100 y 4,5 veces en una A6000 respecto de fp16.\n\nPensalo como un depósito que despacha siempre los mismos productos: si cada caja ocupa la mitad, entran el doble de cajas por estante y el autoelevador hace la mitad de viajes. El problema es que algunas cajas no entran en el tamaño chico sin aplastar el contenido."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Memoria de los pesos de un modelo de 70B según el formato",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "FP32 (4 bytes)",
+            "FP16 / BF16 (2 bytes)",
+            "INT8 (1 byte)",
+            "INT4 (0,5 bytes)",
+            "3 bits (0,375 bytes)"
+          ],
+          "datasets": [
+            {
+              "label": "GB de pesos",
+              "data": [
+                280,
+                140,
+                70,
+                35,
+                26.25
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "title": {
+                "display": true,
+                "text": "GB"
+              }
+            },
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Formato de los pesos"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Valores calculados: 70.000 millones de parámetros por bytes por parámetro. No incluyen escalas ni puntos cero (que suman un poco en 4 y 3 bits), ni la caché de atención ni las activaciones."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Parte 1: números de baja precisión en la computadora",
+      "md": "Antes de cuantizar hay que saber qué formatos existen. Un número de **punto flotante** tiene tres campos: un bit de **signo**, un **exponente** que decide el rango (qué tan grande o chico puede ser) y una **mantisa** que decide la precisión (cuántos dígitos significativos tiene). Un **entero** no tiene exponente: cubre un rango fijo con paso uno.\n\n- **FP32**: 1 bit de signo, 8 de exponente y 23 de mantisa. Es el formato clásico de entrenamiento.\n- **FP16**: 1, 5 y 10. Mucha precisión pero poco rango: su máximo es 65.504, y un valor más grande se desborda.\n- **BF16**: 1, 8 y 7. Mismo rango que FP32, menos precisión. Por eso es el preferido para entrenar LLM: casi nunca se desborda. Las diapositivas aclaran que lo soportan las GPU A100, A6000 y posteriores.\n- **INT8**: enteros de −128 a 127. Para usarlo hay que elegir una **escala** que lleve los valores reales a ese rango.\n\n**Por qué FP16 y BF16 son más rápidos.** Dos números de 16 bits entran en un registro de 32. CUDA tiene instrucciones que operan sobre ese par a la vez, como `__hadd2` (suma) y `__hfma2` (multiplicación y suma fusionadas), las dos con redondeo al par más cercano. Las diapositivas citan HFMA2: dos multiplicaciones-sumas de media precisión por ciclo, más o menos el doble de velocidad.\n\n**Los tres riesgos de bajar la precisión** según el curso:\n\n1. **Pérdida de precisión**: cada operación agrega un poco de ruido de cuantización, y ese ruido se acumula capa tras capa.\n2. **Desajuste de rango**: si un valor no entra en el rango del formato, se recorta (se \"clipea\") al máximo.\n3. **Error de redondeo**: el valor real cae entre dos valores representables y hay que elegir uno."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Formatos numéricos que aparecen en la semana",
+      "columnas": [
+        "Formato",
+        "Bits (signo / exponente / mantisa)",
+        "Bytes por parámetro",
+        "Para qué se usa"
+      ],
+      "filas": [
+        [
+          "FP32",
+          "1 / 8 / 23",
+          "4",
+          "Copias maestras de pesos y estados del optimizador"
+        ],
+        [
+          "FP16",
+          "1 / 5 / 10",
+          "2",
+          "Inferencia y entrenamiento con escalado de pérdida; poco rango"
+        ],
+        [
+          "BF16",
+          "1 / 8 / 7",
+          "2",
+          "Entrenamiento e inferencia de LLM; rango de FP32"
+        ],
+        [
+          "INT8",
+          "entero de −128 a 127",
+          "1",
+          "Pesos y activaciones cuantizados (LLM.int8(), ZeroQuant)"
+        ],
+        [
+          "INT4 / 3 bits",
+          "entero de 16 u 8 niveles",
+          "0,5 / 0,375",
+          "Pesos cuantizados con GPTQ; las activaciones quedan en 16 bits"
+        ]
+      ],
+      "pie": "Distribución de bits según los estándares de cada formato; rango de INT8 según las diapositivas del curso. Los bytes por parámetro no incluyen escalas ni puntos cero."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Cuantización directa: absmax y punto cero",
+      "md": "La forma más simple de cuantizar es **directa**: tomar un tensor y mapearlo a enteros con una regla lineal. Las diapositivas muestran dos.\n\n**Absmax (simétrica).** Se busca el valor de mayor magnitud y se lo lleva a 127:\n\n$$s = \\frac{127}{\\max |X|}, \\qquad X_q = \\mathrm{round}(s \\cdot X), \\qquad \\hat X = X_q / s$$\n\nEs simétrica alrededor de cero: el 0 real queda en el 0 entero. Funciona bien cuando los valores están centrados, como los pesos.\n\n**Punto cero (asimétrica).** Usa todo el rango de −128 a 127 aunque los datos no estén centrados, desplazándolos con un **punto cero** entero:\n\n$$s = \\frac{255}{\\max X - \\min X}, \\qquad z = \\mathrm{round}(-s \\cdot \\min X - 128)$$\n$$X_q = \\mathrm{clip}(\\mathrm{round}(s \\cdot X + z), -128, 127), \\qquad \\hat X = (X_q - z)/s$$\n\nSirve para tensores sesgados, como la salida de una ReLU, que nunca es negativa: con absmax se desperdiciaría la mitad negativa del rango.\n\nEn los dos casos, el error de cada valor es como mucho medio paso, o sea $1/(2s)$. Y acá está la trampa: **el paso lo fija el valor más grande**. Si en un tensor de mil números chiquitos aparece uno enorme, la escala se achica y todos los chiquitos caen en los mismos pocos enteros. Vas a ver eso medido en el juguete.\n\n**Granularidad.** Una solución es no usar una sola escala para todo el tensor. Podés usar una por **fila** (o por canal), o una por **grupo** de, por ejemplo, 128 pesos consecutivos, que es el valor por defecto de `group_size` en la integración de GPTQ de Hugging Face. Más escalas significa menos error, a cambio de guardar más números: con grupos de 128 y una escala de 16 bits, son 16 / 128 = 0,125 bits extra por peso."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: cuantizar cuatro números con absmax y con punto cero",
+      "md": "Tomamos $X = (0{,}5;\\ -1{,}2;\\ 3{,}0;\\ 0{,}1)$ y lo pasamos a INT8 con las dos reglas. El juguete de abajo tiene que dar lo mismo.",
+      "pasos": [
+        "Absmax: max|X| = 3,0, así que s = 127 / 3,0 = 42,333.",
+        "Multiplicamos y redondeamos: 0,5 × 42,333 = 21,17 → 21; −1,2 × 42,333 = −50,8 → −51; 3,0 × 42,333 = 127; 0,1 × 42,333 = 4,23 → 4. Queda X_q = (21, −51, 127, 4).",
+        "Descuantizamos dividiendo por s: 21 / 42,333 = 0,4961; −51 / 42,333 = −1,2047; 127 / 42,333 = 3,0; 4 / 42,333 = 0,0945. El peor error es 0,0055, menor que medio paso (1 / (2 × 42,333) = 0,0118).",
+        "Punto cero: el rango es 3,0 − (−1,2) = 4,2, así que s = 255 / 4,2 = 60,714.",
+        "z = round(−60,714 × (−1,2) − 128) = round(72,857 − 128) = round(−55,14) = −55.",
+        "Cuantizamos: 0,5 × 60,714 − 55 = −24,64 → −25; −1,2 × 60,714 − 55 = −127,86 → −128; 3,0 × 60,714 − 55 = 127,14 → 127; 0,1 × 60,714 − 55 = −48,93 → −49.",
+        "Descuantizamos: (−25 + 55) / 60,714 = 0,4941; (−128 + 55) / 60,714 = −1,2024; (127 + 55) / 60,714 = 2,9976; (−49 + 55) / 60,714 = 0,0988. El paso es más chico (1/60,7 contra 1/42,3) porque no desperdiciamos la parte del rango que va de −3 a −1,2."
+      ]
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: absmax, punto cero, un valor atípico y la granularidad",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\ndef absmax(x):\n    escala = 127 / np.max(np.abs(x))\n    q = np.round(escala * x).astype(np.int8)\n    return q, q / escala\n\ndef punto_cero(x):\n    escala = 255 / (x.max() - x.min())\n    zp = np.round(-escala * x.min() - 128)\n    q = np.clip(np.round(escala * x + zp), -128, 127).astype(np.int8)\n    return q, (q - zp) / escala\n\nx = np.array([0.5, -1.2, 3.0, 0.1])\nq, xd = absmax(x)\nprint(\"absmax     q =\", q.tolist(), \" reconstruido =\", np.round(xd, 4).tolist())\nq, xd = punto_cero(x)\nprint(\"punto cero q =\", q.tolist(), \" reconstruido =\", np.round(xd, 4).tolist())\n\n# Efecto de un valor atípico: 1.000 activaciones normales y una de 60\nrng = np.random.default_rng(0)\na = rng.normal(0, 1, 1000)\nfor nombre, v in ((\"sin atípico\", a), (\"con atípico\", np.append(a, 60.0))):\n    _, vd = absmax(v)\n    err = np.mean((v[:1000] - vd[:1000]) ** 2)\n    print(f\"{nombre}: escala={127/np.max(np.abs(v)):.2f}, error cuadrático medio={err:.6f}\")\n\n# Granularidad: una escala para toda la matriz contra una por fila y una por grupo de 32\nW = rng.normal(0, 0.02, (64, 128))\nW[3, 5] = 0.8                        # un peso grande en la fila 3\ndef error(Wq): return float(np.mean((W - Wq) ** 2))\n_, Wt = absmax(W)\nWf = np.vstack([absmax(f)[1] for f in W])\nWg = np.vstack([np.concatenate([absmax(f[i:i + 32])[1] for i in range(0, 128, 32)]) for f in W])\nprint(f\"MSE por tensor={error(Wt):.2e}  por fila={error(Wf):.2e}  por grupo de 32={error(Wg):.2e}\")",
+      "salida": "absmax     q = [21, -51, 127, 4]  reconstruido = [0.4961, -1.2047, 3.0, 0.0945]\npunto cero q = [-25, -128, 127, -49]  reconstruido = [0.4941, -1.2024, 2.9976, 0.0988]\nsin atípico: escala=32.57, error cuadrático medio=0.000079\ncon atípico: escala=2.12, error cuadrático medio=0.018621\nMSE por tensor=3.26e-06  por fila=6.57e-08  por grupo de 32=2.66e-08",
+      "pie": "Solo NumPy. Las dos funciones siguen el código de las diapositivas del curso. Con un solo valor de 60 entre mil valores normales, la escala cae de 32,57 a 2,12 y el error de los demás se multiplica más de 200 veces. En la matriz con un peso grande, pasar de una escala por tensor a una por fila baja el error unas 50 veces."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Cuándo se cuantiza: durante el entrenamiento o después",
+      "md": "El curso separa dos familias, las mismas que usa el *white paper* de Nagel et al.:\n\n- **Cuantización durante el entrenamiento** (QAT, *quantization-aware training*): el modelo se entrena o se afina \"sabiendo\" que va a ser cuantizado, simulando el redondeo en el paso hacia adelante. Da los mejores resultados en pocos bits, pero hay que reentrenar, y con un LLM eso es carísimo.\n- **Cuantización posterior al entrenamiento** (PTQ): se toma el modelo terminado y se cuantiza con, a lo sumo, un pequeño conjunto de datos de **calibración**. Según el *white paper*, en la mayoría de los casos alcanza para 8 bits con exactitud cercana a la de punto flotante; para menos bits, QAT da resultados más competitivos.\n\nPara los LLM, casi todo lo que se usa en la práctica es PTQ. Las diapositivas listan los métodos que cuidan la exactitud y escalan a modelos grandes: BRECQ, AdaQuant, OBQ, ZeroQuant y LLM.int8(). También advierten que muchos métodos capa por capa no escalan a miles de millones de parámetros.\n\n**El objetivo capa por capa.** En vez de mirar el error de cada peso, se mira el error de la **salida** de cada capa lineal. Para una capa con pesos $W$ y entradas de calibración $X$, se busca\n\n$$\\hat W = \\arg\\min_{\\hat W} \\| W X - \\hat W X \\|^2$$\n\nLa diferencia importa: un error grande en un peso que multiplica entradas casi siempre chicas no molesta; un error chico en un peso que multiplica entradas grandes, sí. El curso advierte que, aun así, el error de una capa se acumula en las siguientes.\n\n**AdaQuant** optimiza juntos los pasos de cuantización de pesos y activaciones más una corrección continua $V$ sobre los pesos. El ejemplo de las diapositivas es MobileNet-v2: en punto flotante pesa 8,4 MB con 65,4 % de exactitud top-1; cuantizado directo baja a 2,3 MB pero se derrumba a 1,7 %; con AdaQuant pesa 2,4 MB y recupera 52,3 %. **ZeroQuant** usa destilación capa por capa: la capa original es la maestra y la cuantizada la alumna. Está integrado en DeepSpeed y probado hasta 20B, pero las diapositivas reportan unas 3 horas para un modelo de 1,3B, más lento que GPTQ."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Por qué los LLM son difíciles de cuantizar y cómo lo resuelve LLM.int8()",
+      "md": "Con modelos chicos, cuantizar a INT8 con absmax por vector anda bien. Con LLM grandes aparece un fenómeno que el paper de LLM.int8() describe como **características emergentes**: unas pocas dimensiones de las activaciones toman valores enormes, y lo hacen de forma sistemática, en casi todos los tokens. Las diapositivas dan el criterio del paper: un **valor atípico** es una magnitud de 6,0 o más, que aparece en al menos el 25 % de las capas y en al menos el 6 % de las posiciones de la secuencia.\n\nYa viste el problema en el juguete: un solo valor enorme achica la escala y arruina la precisión de todos los demás. Si se cuantiza todo igual, el modelo pierde exactitud.\n\n**LLM.int8()** combina dos ideas:\n\n1. **Cuantización por vector**: en vez de una escala por matriz, una por cada fila de las activaciones (cada token) y una por cada columna de los pesos. Cada producto interno de la multiplicación tiene su propia normalización.\n2. **Descomposición en precisión mixta**: las pocas dimensiones con valores atípicos se separan y se multiplican en FP16; el resto, en INT8. Después se suman los dos resultados.\n\nSegún el paper, más del 99,9 % de los valores se multiplica en 8 bits, la memoria de inferencia se reduce a la mitad sin perder exactitud y eso permitió correr OPT-175B o BLOOM en un solo servidor con GPU de consumo. En Hugging Face, el umbral se controla con `llm_int8_threshold`; la documentación dice que 6 es un buen valor por defecto y que bajarlo a 0 acelera pero puede costar exactitud."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "La multiplicación de LLM.int8()",
+      "mermaid": "flowchart LR\n  X[\"Activaciones X en FP16\"] --> D{\"¿La columna tiene algún valor con magnitud de 6 o más?\"}\n  D -- sí --> F[\"Columnas atípicas de X por filas de W en FP16\"]\n  D -- no --> Q[\"Cuantizar por vector a INT8: escala por token y por columna de W\"]\n  Q --> M[\"Producto entero INT8\"]\n  M --> DQ[\"Descuantizar con las dos escalas\"]\n  F --> S[\"Sumar las dos partes\"]\n  DQ --> S\n  S --> Y[\"Salida en FP16\"]",
+      "pie": "Basado en la descripción de LLM.int8() del paper (Dettmers et al.) y de las diapositivas del curso: descomposición en precisión mixta más cuantización por vector."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: LLM.int8() con una dimensión atípica",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nrng = np.random.default_rng(0)\n\n# LLM.int8(): cuantización por vector + descomposición de atípicos\ndef q_filas(A):                         # absmax con una escala por fila\n    s = 127 / np.max(np.abs(A), axis=1, keepdims=True)\n    return np.round(A * s), s\n\ndef matmul_int8(X, W):                  # X: tokens x d_in, W: d_in x d_out\n    Xq, sx = q_filas(X)                 # una escala por fila de X (por token)\n    Wq, sw = q_filas(W.T)               # una escala por columna de W\n    return (Xq @ Wq.T) / (sx * sw.T)    # producto entero y desescalado\n\nX = rng.normal(0, 1, (16, 64))\nX[:, 7] *= 20                           # una dimensión con atípicos sistemáticos (|x| >= 6)\nW = rng.normal(0, 0.05, (64, 32))\nY = X @ W\ncols = np.where(np.max(np.abs(X), axis=0) >= 6.0)[0]\nresto = np.setdiff1d(np.arange(64), cols)\nY_mix = X[:, cols] @ W[cols] + matmul_int8(X[:, resto], W[resto])  # atípicos en 16 bits\nerr = lambda Z: float(np.linalg.norm(Y - Z) / np.linalg.norm(Y))\nprint(\"columnas atípicas:\", cols.tolist())\nprint(f\"error relativo int8 puro={err(matmul_int8(X, W)):.4f}  con descomposición={err(Y_mix):.4f}\")",
+      "salida": "columnas atípicas: [7]\nerror relativo int8 puro=0.0172  con descomposición=0.0038",
+      "pie": "Solo NumPy. Aun con cuantización por vector, la columna 7 (con valores unas 20 veces más grandes) arrastra la escala de cada token; separarla y multiplicarla en 16 bits baja el error relativo de la salida de 1,7 % a 0,4 %."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Parte 2: GPTQ, de Optimal Brain Surgeon a 4 bits en horas",
+      "md": "La segunda clase se dedica entera a **GPTQ** (Frantar et al., ICLR 2023). El objetivo es el mismo de antes, $\\min \\|WX - \\hat W X\\|^2$ para cada capa, pero con una pregunta distinta: si ya cuantizaste un peso y cometiste un error, **¿podés corregirlo ajustando los pesos que todavía no cuantizaste?**\n\n**De dónde viene la idea.** *Optimal Brain Surgeon* (1993) era un método para podar redes: elegir el peso cuya eliminación menos aumenta la pérdida y actualizar los demás para compensar. Con la matriz hessiana $H$ de la pérdida, el peso elegido es el que minimiza $w_p^2 / [H^{-1}]_{pp}$ y la compensación es $\\delta = -\\frac{w_p}{[H^{-1}]_{pp}} H^{-1}_{:,p}$. **OBQ** (2022) aplicó lo mismo a cuantizar: en vez de poner un peso en cero, se lo lleva al valor cuantizado más cercano y se reparte el error entre los que faltan. Para el objetivo cuadrático de una capa lineal, la hessiana es $H = 2XX^\\top$.\n\n**El problema de OBQ** es el costo: si se tratan los $d = d_{row} \\cdot d_{col}$ pesos de una matriz de manera ingenua, el costo es $O(d^4)$. Inviable para un LLM.\n\n**Las tres ideas de GPTQ**, tal como las presenta el curso:\n\n1. **Orden fijo para todas las filas.** La hessiana depende solo de las entradas $X$, no de los pesos, así que es la misma para todas las filas de $W$. En vez de elegir con avidez qué peso cuantizar en cada fila, GPTQ cuantiza **columna por columna, en el mismo orden para todas las filas**. Así la inversa se actualiza solo $d_{col}$ veces. El paper observa que el orden casi no importa en modelos grandes. El costo baja de $O(d_{row} \\cdot d_{col}^3)$ a $O(\\max(d_{row} \\cdot d_{col}^2, d_{col}^3))$ con memoria $O(d_{col}^2)$.\n2. **Actualizaciones perezosas por bloques.** Actualizar toda la matriz después de cada columna usa mal la GPU: muchas operaciones chicas. GPTQ procesa un bloque de $B$ columnas, acumula los errores y actualiza el resto de la matriz una sola vez por bloque.\n3. **Reformulación con Cholesky.** Actualizar la inversa una y otra vez acumula error numérico, y $H^{-1}$ puede dejar de ser definida positiva. GPTQ precalcula una sola vez $G = \\mathrm{Cholesky}((2XX^\\top + \\lambda I)^{-1})$, con una **amortiguación** $\\lambda$ en la diagonal, y saca de ahí todo lo que necesita.\n\n**El bucle**, para cada columna $j$: cuantizar la columna, $q_{:,j} = \\mathrm{quant}(w_{:,j})$; calcular el error escalado $e = (w_{:,j} - q_{:,j}) / G_{jj}$; y restárselo a las columnas que faltan, $W_{:,j+1:} \\mathrel{-}= e \\cdot G_{j,j+1:}$.\n\n**Qué se logra.** Según el paper, GPTQ cuantiza modelos GPT de 175B en unas **cuatro horas de GPU**, a **3 o 4 bits por peso**, con poca pérdida de exactitud, y fue el primero en correr un modelo de 175B para generación dentro de **una sola GPU**. Las diapositivas también lo comparan en tiempo con ZeroQuant, que según la primera clase tarda unas 3 horas en cuantizar un modelo de 1,3B y es más lento que GPTQ.\n\n**Detalles del experimento** que remarca el curso: los datos de calibración son fragmentos al azar del corpus C4, así que GPTQ **no conoce la tarea**; usa cuantización asimétrica por fila sobre una grilla de mínimo y máximo; y procesa el modelo bloque por bloque de Transformer, alimentando cada bloque con la salida del bloque anterior **ya cuantizado**, para que cada capa corrija también el error acumulado."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "El bucle de GPTQ sobre una capa lineal",
+      "mermaid": "flowchart TD\n  A[\"Pasar datos de calibración y acumular H = 2XXᵀ\"] --> B[\"Amortiguar la diagonal y calcular G = Cholesky de H inversa\"]\n  B --> C[\"Tomar el próximo bloque de B columnas\"]\n  C --> D[\"Cuantizar una columna y calcular su error escalado\"]\n  D --> E[\"Corregir las columnas que faltan dentro del bloque\"]\n  E --> F{\"¿Terminó el bloque?\"}\n  F -- no --> D\n  F -- sí --> G[\"Actualización perezosa del resto de la matriz\"]\n  G --> H{\"¿Quedan columnas?\"}\n  H -- sí --> C\n  H -- no --> I[\"Guardar pesos enteros, escalas y puntos cero\"]",
+      "pie": "Basado en el algoritmo de GPTQ tal como lo presentan las diapositivas Model Quantization II (bloque de ejemplo B = 4)."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: GPTQ contra redondeo al más cercano",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nrng = np.random.default_rng(0)\n\n# ---------- GPTQ contra redondeo al más cercano (RTN), una escala por fila ----------\ndef cuantizador(W, bits):\n    mx, mn = W.max(axis=1, keepdims=True), W.min(axis=1, keepdims=True)\n    escala = (mx - mn) / (2 ** bits - 1)\n    cero = np.round(-mn / escala)\n    return lambda w, i: (np.clip(np.round(w / escala[:, 0] + cero[:, 0]), 0, 2 ** bits - 1) - cero[:, 0]) * escala[:, 0]\n\ndef rtn(W, bits):\n    q = cuantizador(W, bits)\n    return np.column_stack([q(W[:, j], j) for j in range(W.shape[1])])\n\ndef gptq(W, X, bits, amort=0.01):\n    W = W.copy(); d = W.shape[1]\n    q = cuantizador(W, bits)\n    H = 2 * X @ X.T                                  # hessiana de ||WX - QX||^2 (d x d)\n    H += amort * np.mean(np.diag(H)) * np.eye(d)     # amortiguación para estabilidad\n    U = np.linalg.cholesky(np.linalg.inv(H)).T       # Cholesky superior de H^-1\n    Q = np.zeros_like(W)\n    for j in range(d):                               # columna por columna\n        Q[:, j] = q(W[:, j], j)\n        e = (W[:, j] - Q[:, j]) / U[j, j]\n        W[:, j + 1:] -= np.outer(e, U[j, j + 1:])    # compensa en las columnas que faltan\n    return Q\n\nd_out, d_in, n = 32, 64, 256\nWl = rng.normal(0, 0.05, (d_out, d_in))\nM = rng.normal(0, 1, (d_in, 8))                     # entradas correlacionadas, como activaciones reales\nXc = M @ rng.normal(0, 1, (8, n)) + 0.3 * rng.normal(0, 1, (d_in, n))  # datos de calibración\nref = Wl @ Xc\nfor bits in (4, 3):\n    e_rtn = np.linalg.norm(ref - rtn(Wl, bits) @ Xc) ** 2\n    e_gptq = np.linalg.norm(ref - gptq(Wl, Xc, bits) @ Xc) ** 2\n    print(f\"{bits} bits: ||WX-QX||^2  RTN={e_rtn:.2f}  GPTQ={e_gptq:.2f}  ({e_gptq / e_rtn:.0%} del error RTN)\")",
+      "salida": "4 bits: ||WX-QX||^2  RTN=84.73  GPTQ=7.12  (8% del error RTN)\n3 bits: ||WX-QX||^2  RTN=460.51  GPTQ=31.69  (7% del error RTN)",
+      "pie": "Solo NumPy. Versión columna por columna (sin bloques) del algoritmo de GPTQ, con cuantización asimétrica por fila como en el paper. Las entradas de calibración están correlacionadas, como las activaciones reales: ahí GPTQ deja menos del 10 % del error de redondear cada peso al más cercano. En una prueba aparte con entradas independientes, la mejora fue de apenas 13 a 15 %: la corrección aprovecha justamente las correlaciones que guarda H."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Cuantizar en la práctica con Hugging Face",
+      "md": "No hace falta implementar nada de esto a mano para usarlo. En el ecosistema de Hugging Face hay dos caminos que corresponden a las dos clases:\n\n- **bitsandbytes**, la biblioteca del autor de LLM.int8(): cuantiza **al cargar** el modelo, sin datos de calibración. Con `load_in_8bit=True` usás LLM.int8(); la documentación dice que eso reduce la memoria a la mitad. Con `load_in_4bit=True` cargás en 4 bits, y podés elegir el tipo NF4 (que la documentación recomienda para entrenar modelos base en 4 bits, como hace QLoRA) y hacer las cuentas en bf16 con `bnb_4bit_compute_dtype`.\n- **GPTQ**: necesita datos de calibración y tarda más en cuantizar, pero el resultado se guarda y se reutiliza. La integración actual usa la biblioteca GPT-QModel a través de Optimum; la documentación aclara que AutoGPTQ, la herramienta que muestran las diapositivas, ya no está soportada. Los parámetros son los mismos que vimos: `bits`, `group_size` (128 por defecto), `damp_percent` (la amortiguación de la hessiana), `desc_act` (el orden de las columnas) y `sym`."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Cargar en 8 y 4 bits con bitsandbytes y cuantizar con GPTQ",
+      "lenguaje": "python",
+      "codigo": "# pip install -U transformers accelerate bitsandbytes\n# pip install -U \"optimum>=1.24.0\" && pip install -U \"gptqmodel>=1.4.3\" --no-build-isolation\nimport torch\nfrom transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig, GPTQConfig\n\nmodelo_id = \"Qwen/Qwen3-0.6B\"\n\n# 1) LLM.int8(): pesos en 8 bits, atípicos en 16 bits, sin calibración\nm8 = AutoModelForCausalLM.from_pretrained(\n    modelo_id, device_map=\"auto\",\n    quantization_config=BitsAndBytesConfig(load_in_8bit=True))\n\n# 2) 4 bits NF4 con cuentas en bf16\nm4 = AutoModelForCausalLM.from_pretrained(\n    modelo_id, device_map=\"auto\",\n    quantization_config=BitsAndBytesConfig(\n        load_in_4bit=True, bnb_4bit_quant_type=\"nf4\",\n        bnb_4bit_compute_dtype=torch.bfloat16))\n\nprint(m8.get_memory_footprint(), m4.get_memory_footprint())   # bytes\n\n# 3) GPTQ a 4 bits con grupos de 128 y calibración en C4\ntok = AutoTokenizer.from_pretrained(modelo_id)\ncfg = GPTQConfig(bits=4, group_size=128, dataset=\"c4\", tokenizer=tok)\nmg = AutoModelForCausalLM.from_pretrained(\n    modelo_id, quantization_config=cfg, dtype=torch.float16, device_map=\"auto\")\nmg.save_pretrained(\"qwen3-0.6b-gptq-4bit\")",
+      "pie": "Clases y parámetros según las guías de Hugging Face Transformers para bitsandbytes y para GPTQ. Necesita GPU, conexión a internet para bajar el modelo y los paquetes indicados; no se ejecutó acá. `save_pretrained` es el método general de Transformers para guardar un modelo."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Los métodos de la semana, comparados",
+      "columnas": [
+        "Método",
+        "Qué cuantiza",
+        "¿Necesita calibración?",
+        "Idea central"
+      ],
+      "filas": [
+        [
+          "Absmax / punto cero (directa)",
+          "Pesos o activaciones",
+          "No",
+          "Escala lineal fijada por el máximo o por el rango"
+        ],
+        [
+          "AdaQuant",
+          "Pesos y activaciones",
+          "Sí",
+          "Optimiza los pasos de cuantización y una corrección de los pesos capa por capa"
+        ],
+        [
+          "ZeroQuant",
+          "Pesos y activaciones",
+          "Sí",
+          "Destilación capa por capa; kernels fusionados en DeepSpeed"
+        ],
+        [
+          "LLM.int8()",
+          "Pesos y activaciones a INT8",
+          "No",
+          "Escala por vector y atípicos en FP16"
+        ],
+        [
+          "GPTQ",
+          "Solo pesos, a 3 o 4 bits",
+          "Sí (fragmentos de C4)",
+          "Cuantiza columna por columna y corrige las que faltan con la hessiana"
+        ]
+      ],
+      "pie": "Según las diapositivas Model Quantization I y II y los papers de LLM.int8() y GPTQ."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes, costos, límites y un caso real",
+      "md": "**Errores comunes.**\n\n- **Cuantizar con una sola escala por tensor.** Un valor grande arruina todo el resto, como mediste en el juguete. Usá escalas por fila o por grupo.\n- **Calibrar con datos que no se parecen al uso real.** GPTQ calibra con texto general (C4) y no conoce tu tarea. Si tu modelo responde consultas sobre facturación electrónica de ARCA en castellano, conviene evaluar con esas consultas, no solo con la perplejidad en inglés.\n- **Creer que menos bits siempre es más rápido.** Si no hay un kernel que lea los enteros y descuantice al vuelo, el modelo ocupa menos pero corre igual o más lento. El curso lo dice en las limitaciones de GPTQ: el **cómputo teórico no cambia**, la ganancia viene de leer menos memoria.\n- **Olvidar las activaciones y la caché de atención.** GPTQ cuantiza **solo pesos**; las activaciones siguen en 16 bits. En contextos largos, la caché puede pesar tanto como los pesos.\n- **Evaluar solo con una métrica promedio.** La pérdida de exactitud suele concentrarse en tareas difíciles (razonamiento, cálculo) y en idiomas con menos datos.\n\n**Costos y límites.** Bajar de 4 a 3 bits ahorra un 25 % más de memoria, pero el error crece rápido: en el juguete, el error de GPTQ pasa de 7,12 a 31,69. El paper de GPTQ explora también 2 bits como caso extremo. Las escalas y puntos cero también ocupan lugar, y el tiempo de cuantizar con calibración es un costo que se paga una vez por modelo.\n\n**Una cuenta para un caso de acá (ilustrativa).** Una pyme de Córdoba quiere correr un asistente de 8B en su propio servidor con una GPU de 24 GB. En BF16 los pesos ocupan 16 GB y quedan 8 GB para la caché y las activaciones. En 4 bits con grupos de 128, los pesos ocupan unos 8 × (0,5 + 0,125 / 8) ≈ 4,1 GB, y quedan casi 20 GB para atender más conversaciones en paralelo. Antes de decidir, hay que medir la calidad con preguntas reales de sus clientes.\n\n**Caso real.** El paper de LLM.int8() mostró que con su método OPT-175B y BLOOM se pueden correr en un solo servidor con GPU de consumo, a la mitad de memoria y sin perder exactitud. El de GPTQ llevó un modelo de 175B a 3 o 4 bits en unas cuatro horas de GPU y lo corrió en una sola GPU, con aceleraciones de 3,25 veces en A100 y 4,5 veces en A6000. Las dos ideas siguen vivas: la semana siguiente del curso tiene QLoRA entre sus lecturas, un método que afina adaptadores sobre un modelo base en 4 bits."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Proyecto guiado: comparar granularidades y medir GPTQ",
+      "md": "Vas a reproducir con los juguetes de la lección las tres decisiones que tomarías al cuantizar un modelo real: la escala, el tratamiento de los atípicos y el método.",
+      "pasos": [
+        "En `quant_basico.py`, agregá un caso con grupos de 16 y otro con grupos de 128 (la matriz tiene 128 columnas). Anotá el error cuadrático medio de cada uno.",
+        "Calculá cuántos bits extra por peso cuesta guardar una escala de 16 bits por grupo con grupos de 16, 32 y 128.",
+        "En `int8_toy.py`, cambiá el factor de la columna 7 de 20 a 5 y volvé a correr. Anotá qué columnas detecta y los dos errores.",
+        "En `gptq_toy.py`, agregá 2 bits al bucle `for bits in (4, 3)` y anotá los dos errores.",
+        "Con los resultados, escribí una regla corta para elegir granularidad y método."
+      ],
+      "listo": "Está bien si tu tabla muestra que el error baja a medida que los grupos se achican; si tu cuenta de bits extra da 1, 0,5 y 0,125; si con factor 5 la ventaja de la descomposición se achica mucho; y si GPTQ sigue ganándole a RTN en 2 bits aunque los dos errores crezcan mucho.",
+      "solucion": "**Bits extra por escala de 16 bits:** grupos de 16 → 16/16 = 1 bit por peso; de 32 → 0,5; de 128 → 0,125. Por eso 128 es un valor por defecto razonable: con 4 bits por peso, la escala suma solo un 3 %.\n\n**Granularidad:** con 128 columnas, un grupo de 128 es lo mismo que una escala por fila, así que da el mismo error que \"por fila\": 6,57e-08. Con grupos de 32 da 2,66e-08 y con grupos de 16, 1,73e-08.\n\n**Atípicos con factor 5:** la columna 7 todavía tiene algún valor por encima de 6 y se detecta, pero los errores quedan en 1,02 % sin descomposición y 0,78 % con ella: la ventaja se achica mucho. Sin atípicos grandes, la cuantización por vector ya anda bien y la descomposición aporta poco; por eso LLM.int8() importa en modelos grandes, donde los atípicos son enormes y sistemáticos.\n\n**GPTQ en 2 bits:** RTN da 1950,31 y GPTQ 206,53 (11 % del error RTN). Los dos crecen mucho respecto de 3 bits, pero GPTQ sigue muy por debajo con entradas correlacionadas.\n\n**Regla posible:** escalas por grupo de 128 como punto de partida; atípicos en 16 bits si el modelo los tiene (LLM.int8() para 8 bits); GPTQ con calibración parecida al uso real cuando hace falta bajar a 4 bits o menos; y siempre medir la calidad en la tarea, no solo el error de reconstrucción."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Cuantizar es cambiar **bytes por error**, y todo el arte está en dónde se pone ese error. Una escala lineal (absmax o punto cero) es la base, pero el paso lo fija el valor más grande: por eso hacen falta **escalas finas** (por fila o por grupo), separar los **valores atípicos** en 16 bits (LLM.int8()) y, para bajar a 3 o 4 bits, **corregir el error de cada columna con los pesos que todavía faltan**, usando la hessiana de las entradas (GPTQ). Como la generación está limitada por memoria, menos bits significa menos lectura y más velocidad, siempre que haya un kernel que lo aproveche y que midas la calidad en tu tarea."
+    }
+  ],
+  "resumen": [
+    "**Cuantizar** es guardar pesos y a veces activaciones con menos bits: un modelo de 70B pasa de 140 GB en FP16 a 35 GB en INT4.",
+    "Como generar token por token está **limitado por memoria**, leer menos bytes acelera, siempre que haya un kernel que descuantice al vuelo.",
+    "La cuantización directa usa **absmax** (simétrica) o **punto cero** (asimétrica); el paso lo fija el valor más grande, por eso conviene usar escalas por fila o **por grupo**.",
+    "En LLM grandes aparecen **valores atípicos** sistemáticos en las activaciones; **LLM.int8()** los multiplica en FP16 y el resto en INT8 con escalas por vector.",
+    "**GPTQ** cuantiza los pesos columna por columna y corrige el error con la hessiana H = 2XXᵀ; lleva modelos de 175B a 3 o 4 bits en unas horas.",
+    "Toda cuantización se valida midiendo la calidad en la tarea real, no solo el error de reconstrucción."
+  ],
+  "glosario": [
+    {
+      "es": "Cuantización",
+      "en": "quantization",
+      "def": "Representar los números de un modelo con menos bits, por ejemplo de 16 a 8 o 4, a cambio de algo de error."
+    },
+    {
+      "es": "Cuantización absmax",
+      "en": "absmax quantization",
+      "def": "Cuantización simétrica cuya escala lleva el valor de mayor magnitud a 127."
+    },
+    {
+      "es": "Cuantización con punto cero",
+      "en": "zero-point quantization",
+      "def": "Cuantización asimétrica que usa una escala y un desplazamiento entero para aprovechar todo el rango con datos no centrados."
+    },
+    {
+      "es": "Cuantización por grupos",
+      "en": "group-wise quantization",
+      "def": "Usar una escala distinta para cada grupo de pesos consecutivos, por ejemplo de 128, para bajar el error."
+    },
+    {
+      "es": "Cuantización posterior al entrenamiento (PTQ)",
+      "en": "post-training quantization",
+      "def": "Cuantizar un modelo ya entrenado, a lo sumo con datos de calibración, sin reentrenarlo."
+    },
+    {
+      "es": "Cuantización consciente del entrenamiento (QAT)",
+      "en": "quantization-aware training",
+      "def": "Entrenar o afinar simulando la cuantización para que el modelo se adapte a ella."
+    },
+    {
+      "es": "LLM.int8()",
+      "en": "LLM.int8()",
+      "def": "Método de multiplicación en 8 bits con escalas por vector que separa en FP16 las dimensiones con valores atípicos."
+    },
+    {
+      "es": "GPTQ",
+      "en": "GPTQ",
+      "def": "Método de cuantización de pesos que procesa columna por columna y corrige el error usando la hessiana de las entradas de la capa."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "¿Por qué cuantizar los pesos a 4 bits acelera la generación de texto con lotes chicos?",
+      "opciones": [
+        "Porque reduce la cantidad de multiplicaciones",
+        "Porque el paso está limitado por leer pesos de memoria, y se leen menos bytes",
+        "Porque elimina la atención",
+        "Porque los enteros no necesitan GPU"
+      ],
+      "correcta": 1,
+      "explicacion": "Con lotes chicos, cada paso es una multiplicación matriz por vector **limitada por memoria**. GPTQ mismo aclara que el cómputo teórico no cambia."
+    },
+    {
+      "pregunta": "Cuantizás con absmax el vector (0,5; −1,2; 3,0; 0,1). ¿Qué valor entero le toca a −1,2?",
+      "opciones": [
+        "−50",
+        "−51",
+        "−127",
+        "−28"
+      ],
+      "correcta": 1,
+      "explicacion": "s = 127 / 3,0 = 42,333 y −1,2 × 42,333 = −50,8, que se redondea a **−51**."
+    },
+    {
+      "pregunta": "En un tensor de mil activaciones normales aparece una de valor 60. ¿Qué le pasa a la cuantización absmax del resto?",
+      "opciones": [
+        "Nada, cada valor se cuantiza por separado",
+        "Mejora porque hay más rango",
+        "La escala se achica y los valores chicos pierden mucha precisión",
+        "Se recorta el 60 a 127"
+      ],
+      "correcta": 2,
+      "explicacion": "El paso lo fija el **valor más grande**: con el 60, la escala cae de unos 32,6 a 2,1 y el error de los demás crece más de 200 veces en el juguete."
+    },
+    {
+      "pregunta": "¿Qué hace LLM.int8() con las dimensiones que tienen valores de magnitud 6 o más?",
+      "opciones": [
+        "Las descarta",
+        "Las multiplica en FP16 y suma el resultado a la parte en INT8",
+        "Las cuantiza a 4 bits",
+        "Las recorta a 6"
+      ],
+      "correcta": 1,
+      "explicacion": "Es la **descomposición en precisión mixta**: los atípicos van en FP16 y más del 99,9 % de los valores se multiplica en 8 bits."
+    },
+    {
+      "pregunta": "¿Por qué GPTQ puede cuantizar todas las filas de W en el mismo orden de columnas?",
+      "opciones": [
+        "Porque las filas son iguales",
+        "Porque la hessiana H = 2XXᵀ depende solo de las entradas y es la misma para todas las filas",
+        "Porque usa redondeo al más cercano",
+        "Porque cuantiza activaciones"
+      ],
+      "correcta": 1,
+      "explicacion": "La **hessiana depende de X, no de W**: se comparte entre filas y la inversa se actualiza solo d_col veces."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "11-868 LLM Systems (otoño 2026): cronograma oficial",
+      "url": "https://llmsystem.github.io/llmsystem2026fall/docs/Syllabus"
+    },
+    {
+      "nombre": "Diapositivas: LLM Quantization, Basic methods (Lei Li)",
+      "url": "https://llmsystem.github.io/llmsystem2026fall/slides/llmsys-16-quantization.pdf"
+    },
+    {
+      "nombre": "Diapositivas: LLM Quantization, GPTQ (Lei Li)",
+      "url": "https://llmsystem.github.io/llmsystem2026fall/slides/llmsys-17-quantization2.pdf"
+    },
+    {
+      "nombre": "Nagel et al.: A White Paper on Neural Network Quantization",
+      "url": "https://arxiv.org/abs/2106.08295"
+    },
+    {
+      "nombre": "Dettmers et al.: LLM.int8(), 8-bit Matrix Multiplication for Transformers at Scale",
+      "url": "https://arxiv.org/abs/2208.07339"
+    },
+    {
+      "nombre": "Frantar et al.: GPTQ, Accurate Post-Training Quantization for Generative Pre-trained Transformers",
+      "url": "https://arxiv.org/abs/2210.17323"
+    },
+    {
+      "nombre": "Hugging Face Transformers: bitsandbytes",
+      "url": "https://huggingface.co/docs/transformers/quantization/bitsandbytes"
+    },
+    {
+      "nombre": "Hugging Face Transformers: GPTQ",
+      "url": "https://huggingface.co/docs/transformers/quantization/gptq"
+    }
+  ],
+  "verificado": "2026-12-16",
+  "videos": [
+    {
+      "titulo": "LLM Quantization Explained: INT8, INT4 and Block Scaling - YouTube",
+      "url": "https://www.youtube.com/watch?v=ZDS0EUL02Ww",
+      "idioma": "en",
+      "tema": "INT8, INT4 y escalas por bloque",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "LLaMa GPTQ 4-Bit Quantization. Billions of Parameters Made Smaller and Smarter. How Does it Work? - YouTube",
+      "url": "https://www.youtube.com/watch?v=mii-xFaPCrA",
+      "idioma": "en",
+      "tema": "Cómo funciona GPTQ a 4 bits",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "21. LLM Quantization Explained: INT8, INT4, FP8 and FP4 - YouTube",
+      "url": "https://www.youtube.com/watch?v=dijhvZmn3Q0",
+      "idioma": "en",
+      "tema": "Formatos de baja precisión para LLM",
+      "verificado": "2026-12-16"
+    }
+  ]
+}

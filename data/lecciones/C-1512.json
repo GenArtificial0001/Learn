@@ -1,0 +1,478 @@
+{
+  "id": "C-1512",
+  "titulo": "Semana 13",
+  "subtitulo": "Entender cómo se sirve un LLM grande en una TPU Ironwood: memoria, reparto entre núcleos, batching mixto y los kernels de atención y MoE que lo hacen rendir",
+  "modulo": "Carnegie Mellon University · 11-868: Large Language Model Systems · Módulo 12",
+  "programa": "cmu-11-868-llm-systems",
+  "minutos": 40,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Describir la arquitectura del TPU7x (TensorCore, SparseCore, HBM, VMEM, ICI) y para qué sirve cada parte en inferencia",
+    "Explicar la pila vLLM, TorchTPU, XLA y Pallas, y por qué las formas estáticas condicionan el diseño del serving en TPU",
+    "Calcular el punto de equilibrio del chip, la intensidad del decode según el lote y el tamaño del caché KV de un modelo",
+    "Comparar paralelismo de tensores y de datos para la atención, y de tensores y de expertos para el MoE, en un host de 8 dispositivos",
+    "Explicar cómo funcionan el batching mixto con presupuesto de tokens, Ragged Paged Attention y los kernels de MoE con SparseCore",
+    "Reconocer qué cambia en el serving cuando los clientes son agentes de código"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla la **semana 13 de 11-868: Large Language Model Systems**, el curso de sistemas para modelos de lenguaje grandes del Language Technologies Institute de Carnegie Mellon (otoño de 2026, docente Lei Li). El cronograma oficial le da a la semana un solo tema:\n\n1. **Inferencia de LLM en TPU (2 clases, invitado de Google)**\n\nLas dos clases son el lunes 16/11 (*LLM Inference on TPU*) y el miércoles 18/11 (*LLM Inference on TPU 2*), a cargo de **Srinath Mandalapu**, del equipo CoreML Frameworks de Google. El cronograma no asigna lectura; sí publica las diapositivas de las dos clases, y esta lección sigue su recorrido, en el mismo orden:\n\n- **Arquitectura de la TPU**: el chip Ironwood (TPU7x), sus TensorCores, sus SparseCores y su jerarquía de memoria.\n- **La pila de inferencia**: vLLM, TorchTPU, OpenXLA y Pallas, de tu código PyTorch o JAX hasta las instrucciones del chip.\n- **Caso de estudio: servir Qwen 3.5 (397B)**: arquitectura híbrida, cómo se reparte entre 8 núcleos, batching continuo y cómo se mide.\n- **Kernels de atención**: el caché KV paginado y *Ragged Paged Attention* (RPA).\n- **Kernels de MoE y de atención lineal**: el cuello de botella del *gather* desparejo, la multiplicación de matrices por grupos y el kernel fusionado de convolución con Gated DeltaNet.\n- **Cargas agénticas**: qué cambia cuando el que pide tokens es un agente de código (prefijos compartidos, GLM 5.2 con atención dispersa y paralelismo de contexto).\n\nEl viernes 20/11 hay un práctico (*Recitation 12: Industrial Experience Sharing*) con el mismo invitado; tiene su lugar en la lección de los prácticos ([Recitations](#/leccion/C-1515)). Las diapositivas no traen el texto de lo que se dijo en clase: acá desarrollamos lo que publican, con la documentación oficial de Google Cloud, el artículo de RPA y el anuncio de TorchTPU. Un aviso sobre los números: la diapositiva del chip y la página oficial de Google coinciden en **192 GiB de HBM por chip**, pero otra diapositiva de memoria muestra 95,9 GiB; usamos la cifra oficial. La base de TPU y JAX está en la [semana 6](#/leccion/C-1506), y la de serving con PagedAttention, en la [semana 12](#/leccion/C-1511)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Por qué servir un LLM en TPU es un problema de sistemas",
+      "md": "Servir un modelo de lenguaje es repetir dos operaciones muy distintas. En el **prefill** el modelo lee el prompt entero de una vez: miles de tokens pasan juntos por cada capa, y el trabajo son multiplicaciones de matrices grandes. En el **decode** el modelo genera un token por paso: para producir cada token tiene que leer todos sus pesos y todo el caché KV de ese pedido, pero hace poca cuenta con cada byte leído. El prefill está limitado por **cómputo**; el decode, por **ancho de banda de memoria**.\n\nUna TPU es un acelerador que Google diseña para álgebra lineal densa. No es una GPU con otro nombre: se programa a través del compilador XLA, prefiere **formas estáticas** (tensores cuyo tamaño se conoce al compilar) y tiene sus propios bloques especializados. Por eso las dos clases no hablan de \"qué modelo correr\" sino de **cómo acomodar el trabajo al chip**: qué se reparte entre chips, cómo se guarda el caché, cómo se arma cada paso del lote y qué kernels hay que escribir a mano porque el compilador solo no llega.\n\nLa meta es económica: muchos **tokens por segundo por chip** sin romper los **tokens por segundo por usuario**. Para repasar las dos fases, mirá [Inferencia](#/leccion/C-1210); para comparar GPU y TPU desde cero, [GPUs y TPUs](#/leccion/C-1205)."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "El chip de la clase: TPU7x (Ironwood) en números",
+      "columnas": [
+        "Característica",
+        "Valor por chip",
+        "Para qué importa en inferencia"
+      ],
+      "filas": [
+        [
+          "Cómputo pico BF16",
+          "2.307 TFLOPs",
+          "Techo del prefill y de los decodes con lotes grandes"
+        ],
+        [
+          "Cómputo pico FP8",
+          "4.614 TFLOPs",
+          "El doble si los pesos y activaciones van en 8 bits"
+        ],
+        [
+          "Memoria HBM",
+          "192 GiB",
+          "Cuánto entra entre pesos y caché KV"
+        ],
+        [
+          "Ancho de banda HBM",
+          "7.380 GB/s",
+          "Techo del decode: cada token lee pesos y caché"
+        ],
+        [
+          "Interconexión entre chips (ICI)",
+          "1.200 GB/s bidireccional (6 enlaces de 200 GB/s)",
+          "Costo de las comunicaciones colectivas al repartir el modelo"
+        ],
+        [
+          "Red del centro de datos (DCN)",
+          "100 Gb/s",
+          "Comunicación entre grupos de chips (slices) distintos"
+        ],
+        [
+          "Núcleos",
+          "2 TensorCores y 4 SparseCores",
+          "Matrices densas en unos; gathers y colectivas en otros"
+        ],
+        [
+          "Topología",
+          "3D; desde 64 chips, toro 3D",
+          "Cada chip habla directo con sus vecinos"
+        ],
+        [
+          "Pod máximo",
+          "9.216 chips (144 cubos de 4×4×4)",
+          "Escala máxima de un sistema"
+        ],
+        [
+          "Chips por host",
+          "4",
+          "Una VM ve 4 chips; el caso de estudio usa uno de estos hosts"
+        ]
+      ],
+      "pie": "Fuente: documentación oficial de Google Cloud, página TPU7x (Ironwood). Un TFLOP son 10^12 operaciones de punto flotante por segundo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Adentro del chip: TensorCore, jerarquía de memoria y SparseCore",
+      "md": "**El TensorCore** es el núcleo que hace el trabajo denso. Según las diapositivas, tiene una **MXU** (unidad de multiplicación de matrices, donde corren los productos de matrices), una **VPU** (unidad vectorial, para operaciones elemento a elemento como sumar, aplicar SiLU o normalizar), una XLU y una EUP. La clase muestra una multiplicación de 256 × 256 en tres fases (cargar pesos en la MXU, ejecutar, sacar el resultado): la MXU trabaja con bloques fijos, y todo tiene que llegarle en bloques de ese tamaño.\n\n**La jerarquía de memoria** es lo que más pesa en la inferencia. De lo lento y grande a lo rápido y chico:\n\n1. **HBM**, fuera del núcleo: los 192 GiB del chip. Se lee con copias asíncronas (DMA).\n2. **VMEM**, de 64 MiB por TensorCore: la memoria de trabajo a la que se traen los bloques antes de operar.\n3. **SMEM**, de 1.024 KiB: memoria escalar para índices y control (por ejemplo, la tabla de qué página del caché va con qué pedido).\n4. **Registros vectoriales**: 64 registros de 8 × 128 que alimentan a la VPU y la MXU.\n\nTodo kernel eficiente en TPU es, en el fondo, una coreografía para que mientras la MXU calcula con un bloque que ya está en VMEM, la DMA vaya trayendo el siguiente desde HBM. Si la MXU espera a la memoria, el chip rinde una fracción de su pico.\n\n**El SparseCore** es el bloque menos conocido y el que más aparece en la segunda clase. Cada chip tiene cuatro. Según las diapositivas, cada SparseCore tiene un secuenciador y **16 subnúcleos vectoriales** que trabajan en paralelo, cada uno con 16 carriles SIMD y 512 KiB de memoria propia, más una memoria compartida de 8 MiB y un subnúcleo escalar que maneja índices dinámicos y orquesta copias. Está pensado para lo que el TensorCore hace mal: leer filas sueltas (*gather*), dispersarlas (*scatter*), ordenar y reducir. La gracia del caso de estudio es que reparte el trabajo: **matrices densas en el TensorCore, movimiento irregular de datos en el SparseCore**."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "De tu código a la TPU: los dos caminos de compilación",
+      "mermaid": "flowchart TD\n  A[\"JAX, PyTorch (TorchTPU), vLLM, SGLang\"] --> B[\"StableHLO\"]\n  B --> C[\"HLO: fusiones y pases del compilador XLA\"]\n  C --> D[\"LLO: código de bajo nivel\"]\n  K[\"Kernels a mano en Pallas\"] --> M[\"Mosaic\"]\n  M --> D\n  D --> E[\"Generación de código para la TPU\"]\n  E --> F{\"¿Las formas del lote cambiaron?\"}\n  F -- sí --> G[\"Recompilar: segundos perdidos\"]\n  F -- no --> H[\"Reusar el programa compilado\"]",
+      "pie": "Según las diapositivas de la clase 1: el camino estándar baja por StableHLO y HLO; los kernels de Pallas bajan por Mosaic directo a LLO y se saltean las transformaciones del grafo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "La pila de inferencia: vLLM, TorchTPU, OpenXLA y Pallas",
+      "md": "La clase describe la pila de **vLLM sobre TorchTPU** en cinco capas, de arriba hacia abajo:\n\n1. **vLLM, tal como está publicado**: servidor, planificador y batching continuo, igual que en GPU.\n2. **El plugin `vllm-torchtpu`**: un proceso por dispositivo, kernels propios en Pallas para atención paginada y MoE, y descarga de memoria sin copias.\n3. **El runtime de TorchTPU**: baja cada operación de PyTorch (ATen) a la TPU, en modo inmediato (*eager*) o compilado, con **dinamismo acotado** para no recompilar.\n4. **XLA y PjRT**: los pases sobre HLO, las fusiones de operaciones, la generación de código y la ejecución asíncrona.\n5. **El silicio**: MXU para las multiplicaciones densas, SparseCore para colectivas y gathers, ICI para hablar con los otros chips.\n\n**TorchTPU** es la novedad. El anuncio oficial en el blog de PyTorch (20 de octubre de 2026) lo presenta como un backend de TPU nativo de PyTorch, hecho por Google y Meta. Se registra en el despachador de PyTorch con la clave `PrivateUse1`, implementa unas 450 operaciones de Core ATen y baja cada una a StableHLO o a un kernel de Pallas. Tiene modos inmediatos y un modo compilado con `torch.compile`.\n\nDos detalles del anuncio explican decisiones de diseño que vas a ver toda la clase. Primero, **XLA supone formas estáticas**: si el tamaño de un tensor cambia, hay que compilar otro programa. En serving los lotes cambian a cada paso, así que se rellena todo a tamaños fijos o se acota el dinamismo. Segundo, **una TPU la puede usar un solo proceso**, por eso TorchTPU usa un proceso por dispositivo (JAX usa uno por host).\n\n**Pallas** es el lenguaje para escribir kernels a mano. Se usa desde JAX (y, con TorchTPU, se puede exponer como operación de PyTorch) y baja por **Mosaic**. Es lo que la clase usa para la atención paginada, el MoE y la atención lineal: los lugares donde el compilador no sabe aprovechar la estructura irregular del problema."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Llevar un modelo PyTorch a la TPU con TorchTPU",
+      "lenguaje": "python",
+      "codigo": "# Requiere una VM con TPU y el paquete de TorchTPU (github.com/google-pytorch/torch_tpu)\nimport torch\nimport torch.distributed as dist\n\nmodel = MiModelo()                      # tu nn.Module de siempre\nmodel = model.to(\"tpu\")                # antes: model.to(\"cuda\")\ndevice = torch.device(\"tpu\")\n\n# Modo compilado: el mismo frontend que cualquier backend de torch.compile.\n# Dynamo le pasa un grafo FX y el backend compila un único programa StableHLO.\ncompiled_model = torch.compile(model, backend=\"tpu\")\n\n# Distribuido: el backend de comunicaciones cambia de nombre\ndist.init_process_group(backend=\"tpu_dist\")   # antes: backend=\"nccl\"\n\n# Lanzamiento en la terminal (8 procesos, uno por dispositivo):\n#   eval $(python -m torch.tpu.distributed | sed 's/^/export /')\n#   torchrun --nproc_per_node=8 train.py",
+      "pie": "Llamadas copiadas del anuncio oficial *Introducing TorchTPU* del blog de PyTorch; `MiModelo` es un nombre de ejemplo. Según ese anuncio, con `torch.compile` en TPU se fija `dynamic=False` por ahora. No se ejecutó acá: necesita una TPU y el paquete."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Prefill y decode frente al chip: la cuenta que manda",
+      "md": "Para entender por qué la clase se obsesiona con el lote, alcanza una cuenta. La **intensidad aritmética** de una operación es cuántas operaciones hace por cada byte que lee de memoria. El chip tiene un **punto de equilibrio**: su cómputo pico dividido por su ancho de banda. Si tu operación tiene menos intensidad que ese número, el chip espera a la memoria; si tiene más, espera al cómputo.\n\nEn el decode, la mayor parte del trabajo es multiplicar el vector de cada pedido por las matrices de pesos. Un peso en BF16 ocupa 2 bytes y se usa en 2 operaciones (una multiplicación y una suma) **por cada pedido del lote**. Con un lote de B pedidos, cada byte de peso leído rinde aproximadamente **B operaciones**: la intensidad es más o menos el tamaño del lote. Con un pedido solo, el chip usa una parte ínfima de su cómputo. Esa es la razón del batching: juntar pedidos no cambia cuántos bytes de pesos se leen por paso, pero multiplica el trabajo útil por cada lectura.\n\nEl prefill es distinto: un prompt de 8.000 tokens ya trae 8.000 filas, así que la intensidad es altísima aunque haya un solo pedido. Por eso el planificador mezcla las dos cosas en el mismo paso: el prefill aporta cuenta y el decode aporta lectura.\n\nHay un segundo límite: el **caché KV**. Cada token que el modelo recuerda guarda sus claves y valores en cada capa de atención. Cuanto más largo el contexto y más pedidos en el lote, más memoria. Si la HBM se llena, no podés agrandar el lote, y si no podés agrandar el lote, el decode queda limitado por la memoria. Todo lo que sigue (paginar el caché, elegir cómo repartir las cabezas, el modelo híbrido) apunta a **meter más pedidos en la misma memoria**."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: ¿cuántos pedidos hacen falta y cuántos entran?",
+      "md": "Tres cuentas con los números oficiales del chip y los del caso de estudio. La fórmula del caché es $M_{KV} = 2 \\cdot n_{capas} \\cdot n_{cabezas\\,KV} \\cdot d_{cabeza} \\cdot b$ bytes por token: dos tensores (K y V) por cada capa de atención, cabeza KV y dimensión, por los bytes de cada número. En palabras: el caché crece con cuántas capas de atención completa tiene el modelo y cuántas cabezas KV guarda.",
+      "pasos": [
+        "Punto de equilibrio del TPU7x en BF16: 2.307 × 10^12 FLOPs / 7,38 × 10^12 bytes por segundo = 312,6 FLOPs por byte.",
+        "En el decode la intensidad es aproximadamente el tamaño del lote B. El rendimiento alcanzable es el mínimo entre el pico y ancho de banda × intensidad. Con B = 1: 7,38 × 1 = 7,4 TFLOPs, el 0,3 % del pico. Con B = 64: 472 TFLOPs, el 20 %. Recién con B ≈ 313 se llega al pico.",
+        "Caché de Qwen 3.5 en FP8 (1 byte por número): solo 15 de las 60 capas tienen atención completa, con 2 cabezas KV de 256 dimensiones. M_KV = 2 × 15 × 2 × 256 × 1 = 15.360 bytes por token, la cifra de la diapositiva.",
+        "Un pedido con 8.192 tokens de contexto: 8.192 × 15.360 = 125.829.120 bytes = 120 MiB, como dice la clase.",
+        "Pesos: 397.000 millones de parámetros en FP8 son unos 397 GB = 369,7 GiB. No entran en un chip de 192 GiB; en un host de 4 chips hay 4 × 192 = 768 GiB, y quedan unos 398 GiB para caché y activaciones.",
+        "Si dejás, para ser prudente, 300 GiB para caché (un valor ilustrativo), entran 300 × 1.024 / 120 = 2.560 pedidos de 8K a la vez. Con atención completa en las 60 capas entrarían 4 veces menos: 640."
+      ]
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Rendimiento alcanzable del decode en TPU7x según el tamaño del lote",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "1",
+            "8",
+            "32",
+            "64",
+            "128",
+            "256",
+            "312",
+            "512"
+          ],
+          "datasets": [
+            {
+              "label": "Decode con pesos BF16 (intensidad ≈ lote)",
+              "data": [
+                7.4,
+                59.0,
+                236.2,
+                472.3,
+                944.6,
+                1889.3,
+                2302.6,
+                2307
+              ]
+            },
+            {
+              "label": "Pico BF16 del chip",
+              "data": [
+                2307,
+                2307,
+                2307,
+                2307,
+                2307,
+                2307,
+                2307,
+                2307
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Pedidos en el lote"
+              }
+            },
+            "y": {
+              "title": {
+                "display": true,
+                "text": "TFLOPs alcanzables"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Valores calculados como mínimo(2.307; 7,38 × lote), con los datos oficiales de Google Cloud para TPU7x y la aproximación de que en el decode la intensidad aritmética es igual al tamaño del lote. Ignora el tráfico del caché KV, que baja todavía más la intensidad; es un modelo para razonar, no una medición."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Caso de estudio: Qwen 3.5 (397B) en un host de cuatro chips",
+      "md": "La clase entera gira alrededor de servir **Qwen 3.5 de 397.000 millones de parámetros** en **un host con 4 chips físicos, divididos en 8 dispositivos lógicos** (uno por TensorCore). Es un buen caso porque junta tres dificultades en un solo modelo.\n\n**Una arquitectura híbrida 3:1.** El modelo tiene 60 capas. Cada bloque de 4 capas tiene 3 capas **Gated DeltaNet (GDN)** y 1 capa de **atención con compuerta** (*Gated Attention*): 45 capas GDN y 15 de atención. La atención usa GQA (atención con consultas agrupadas): 32 cabezas de consulta y solo 2 cabezas KV, una relación de 16 a 1, que achica el caché.\n\n**Una atención lineal con estado fijo.** GDN no guarda un caché que crece con el contexto. Hace una convolución corta y una atención lineal, $Q(K^\\top V)$, sin softmax. Su estado recurrente mide [64, 128, 128] por capa y **no crece con el largo del contexto**. En decode se actualiza en el lugar; en prefill la recurrencia se parte en trozos de 64 tokens que se convierten en multiplicaciones densas para la MXU.\n\n**Una mezcla de expertos enorme.** Cada capa MoE tiene **512 expertos** más 1 experto compartido que siempre se usa, y un enrutador elige los **10 mejores** por token. El modelo tiene muchos parámetros pero cada token usa pocos.\n\n**¿Cómo se reparte entre 8 dispositivos?** La clase compara dos estrategias para la atención. Con **paralelismo de tensores (TP=8)** cada pedido se parte entre los 8: a cada uno le tocan 4 cabezas de consulta, pero como hay solo 2 cabezas KV, cada una se **replica** en 4 dispositivos; además hace falta una reducción entre todos (*all-reduce*) en cada capa de atención. Con **paralelismo de datos en la atención (DP=8)** cada pedido vive entero en un dispositivo, con sus 32 cabezas y sus 2 cabezas KV locales: el caché no se duplica y no hay colectivas. Para un modelo con tan pocas cabezas KV, DP gana en memoria, que es lo que limita el lote. Con GDN pasa lo mismo.\n\nPara el MoE la comparación es entre **TP** (los 512 expertos en cada núcleo, cortados a lo largo de la dimensión intermedia) y **paralelismo de expertos, EP** (64 expertos enteros por núcleo). La combinación que muestra la clase es **atención en DP y MoE en EP**."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Atención de Qwen 3.5 en 8 dispositivos: TP=8 contra DP=8",
+      "columnas": [
+        "Dimensión",
+        "TP=8",
+        "DP=8"
+      ],
+      "filas": [
+        [
+          "Reparto de pedidos",
+          "Un pedido partido en los 8 dispositivos",
+          "Un pedido por dispositivo"
+        ],
+        [
+          "Cabezas de consulta",
+          "4 por dispositivo",
+          "32 locales"
+        ],
+        [
+          "Cabezas KV",
+          "0,25 por dispositivo: cada una replicada en 4",
+          "2 locales"
+        ],
+        [
+          "Caché KV en HBM",
+          "Mucha redundancia, lote máximo más chico",
+          "Páginas únicas por pedido"
+        ],
+        [
+          "Comunicación",
+          "All-reduce en cada capa de atención",
+          "Ninguna"
+        ],
+        [
+          "Cuándo conviene",
+          "Pocos pedidos muy largos que no entran en un dispositivo",
+          "Muchos pedidos concurrentes, que es el caso típico de serving"
+        ]
+      ],
+      "pie": "Las cinco primeras filas resumen la tabla de las diapositivas de la clase 1. La última fila es una lectura nuestra de esa tabla, no una afirmación de la clase."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Batching continuo y empaquetado mixto",
+      "md": "La clase usa el **batching continuo** de vLLM con **empaquetado mixto**: en un mismo paso viajan los decodes (un token por pedido) y trozos de prefill de pedidos nuevos. Cuando un pedido termina, su lugar se libera en el acto y el siguiente arranca en el próximo paso, sin esperar a que termine todo el lote. Eso evita las \"burbujas\" de chip ocioso.\n\nLas reglas, según las diapositivas, son dos. Hay un **presupuesto de tokens por paso**, `max_batched_tokens = 8.192`: la suma de tokens de decode más tokens de prefill no puede pasarlo. **Prioridad 1**: entran todos los decodes, porque cada uno es un usuario esperando su próximo token y retrasarlo se nota. **Prioridad 2**: lo que sobra del presupuesto se llena con trozos de prefill (*chunked prefill*), para que la MXU no quede con hambre.\n\nEl efecto es que el paso tiene un tamaño acotado (y por lo tanto una latencia acotada) y que los prompts largos no frenan a los que ya están generando: un prompt de 9.000 tokens se procesa en varios pasos. El juguete de abajo aplica esas dos reglas.\n\n**Cómo se mide.** La clase grafica una **frontera de Pareto**: en un eje, tokens por segundo por chip (eficiencia del hardware); en el otro, tokens por segundo por usuario (interactividad). Se barre la concurrencia de 64 a 128, 256 y 512 flujos simultáneos: más concurrencia sube el rendimiento por chip y baja la velocidad que ve cada usuario. La clase muestra que, en Qwen 3.5 en FP8 con el perfil 8K/1K, TPU7x con vLLM iguala o supera el rendimiento pico de B200 y B300 con SGLang, con más de 9.000 tokens por acelerador. Tomalo como lo que es: una comparación presentada por Google con datos de InferenceX (SemiAnalysis), no una medición independiente que hayamos verificado."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete: el planificador de empaquetado mixto",
+      "lenguaje": "python",
+      "codigo": "# Juguete: empaquetado mixto prefill + decode con presupuesto de tokens\nPRESUPUESTO = 8192          # max_batched_tokens de las diapositivas\nCHUNK = 4096                # tamaño máximo de un trozo de prefill (elegido para el ejemplo)\n\ndecodes = [f\"D{i}\" for i in range(300)]              # 300 pedidos generando, 1 token cada uno\nprefills = {\"P1\": 9000, \"P2\": 1500, \"P3\": 4000}      # prompts nuevos con sus tokens pendientes\n\npaso = 0\nwhile prefills and paso < 6:\n    paso += 1\n    usado = len(decodes)                 # prioridad 1: todos los decodes (1 token por pedido)\n    lote = []\n    for pid in list(prefills):           # prioridad 2: llenar lo que queda con trozos de prefill\n        libre = PRESUPUESTO - usado\n        if libre <= 0:\n            break\n        trozo = min(prefills[pid], CHUNK, libre)\n        lote.append((pid, trozo))\n        usado += trozo\n        prefills[pid] -= trozo\n        if prefills[pid] == 0:\n            del prefills[pid]\n            decodes.append(pid)          # terminó su prefill: desde el próximo paso genera\n    print(f\"paso {paso}: decodes={usado - sum(t for _, t in lote):4d} \"\n          f\"prefill={lote} total={usado}\")\nprint(\"pendientes:\", prefills)",
+      "salida": "paso 1: decodes= 300 prefill=[('P1', 4096), ('P2', 1500), ('P3', 2296)] total=8192\npaso 2: decodes= 301 prefill=[('P1', 4096), ('P3', 1704)] total=6101\npaso 3: decodes= 302 prefill=[('P1', 808)] total=1110\npendientes: {}",
+      "pie": "Solo biblioteca estándar; se ejecutó con python3 y la salida es la real. Fijate que en el paso 1 el presupuesto queda justo en 8.192 y que el prompt de 9.000 tokens se termina en tres pasos sin frenar a los 300 decodes. P2 y P3 empiezan a generar en los pasos siguientes (por eso los decodes pasan de 300 a 302)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Kernels de atención: el caché KV paginado en TPU",
+      "md": "**El problema de memoria.** Si reservás para cada pedido un bloque contiguo del tamaño máximo de contexto, la mayor parte queda vacía: la mayoría de los pedidos son mucho más cortos que el máximo. Además, los prompts de sistema compartidos se duplican en cada flujo. Con memoria desperdiciada, el lote es más chico y el chip rinde menos.\n\n**PagedAttention** (el artículo de vLLM, arXiv 2309.06180) resuelve esto como la memoria virtual de un sistema operativo: parte el caché en **bloques de tamaño fijo**, los asigna a demanda en lugares no contiguos y mantiene una **tabla de bloques** por pedido. La diapositiva muestra un ejemplo: el pedido 0 usa las páginas físicas [0, 1, 2, 4, 5, 6], el 1 la [7], el 2 las [3, 8] y el 3 las [9, 11].\n\n**Qué hace cada lado en TPU.** El **planificador de vLLM** calcula cuántos bloques hay (HBM disponible dividido bytes por bloque), lleva la lista de bloques libres, asigna cuando hace falta, recupera al terminar cada pedido y hace **caché de prefijos** con un hash del contenido de cada bloque, así dos pedidos con el mismo prompt de sistema comparten páginas físicas. El **runner de TPU** reserva al arrancar un único tensor estático `[num_blocks, block_size, n_kv_heads, d_head]`, sincroniza en cada paso una tabla de bloques de forma fija (por ejemplo `[32, 1024]`, rellenada con -1) y calcula la dirección física como `block_id × block_stride`. Con la tabla siempre del mismo tamaño, **no hay que recompilar** cuando cambian los pedidos. La versión de GPU de estas ideas está en la [semana 12](#/leccion/C-1511)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Ragged Paged Attention (RPA): un solo kernel para lotes desparejos",
+      "md": "En un paso con empaquetado mixto conviven pedidos con 1 token de consulta (decodes) y pedidos con cientos (trozos de prefill), cada uno con una historia de distinto largo repartida en páginas sueltas. Un lote así se llama ***ragged*** (desparejo). **Ragged Paged Attention** es el kernel de Pallas que la clase usa para atenderlo de una sola vez.\n\n**Cómo trabaja.** Recorre el lote en bloques: un bloque de consultas de tamaño `bq_sz` (1 para un decode, por ejemplo 128 para un prefill) y bloques de historia de tamaño `bkv_sz` (por ejemplo 512). Para cada par calcula `softmax(Q·Kᵀ)·V` con softmax en línea (va llevando el máximo y la suma parcial, como FlashAttention) y usa **doble buffer**: mientras calcula con el bloque actual, la DMA ya está trayendo el siguiente desde HBM. Al final escribe la salida y también inserta el KV del token nuevo en su página, en el mismo recorrido.\n\n**El ejemplo de la clase.** Un decode del pedido R_1, con 32 cabezas de consulta y 2 KV, mira una historia de 9.106 tokens en **36 páginas de 256 tokens**. Con `bkv_sz = 4.096` el kernel hace tres bloques: los dos primeros de 16 páginas cada uno (tokens 0 a 8.191) y el tercero con los 914 tokens restantes más el nuevo. El epílogo escribe la salida en HBM y mete el KV nuevo en la página 36.\n\n**BatchedRPA.** Procesar los pedidos de a uno deja la MXU subutilizada en decode. La versión por lotes corre varias tareas de bloque en paralelo por paso, con un **cronograma calculado de antemano** que vive en SMEM y dice, para cada paso, qué bloques tocar.\n\n**Cuánto rinde.** El artículo de RPA (Jiang y otros, arXiv 2604.15464, abril de 2026) reporta, para Llama 3 8B en TPU7x, hasta **86 % de utilización del ancho de banda de memoria (MBU) en decode** y **73 % de utilización de FLOPs (MFU) en prefill**, y dice que RPA es el backend principal de TPU en vLLM y en SGLang."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete: atención de un decode sobre páginas sueltas, en bloques",
+      "lenguaje": "python",
+      "codigo": "# Juguete: atención de un decode sobre un caché KV paginado, recorrido en bloques con softmax online\nimport numpy as np\n\nrng = np.random.default_rng(0)\nPAGINA, D, BKV = 256, 8, 4096            # tokens por página, dim de cabeza, tokens por bloque KV\nhistoria = 9106                          # tokens ya en caché (el pedido R_1 de la clase)\nn_pag = -(-historia // PAGINA)           # páginas necesarias (división hacia arriba)\n\npool_k = rng.normal(size=(100, PAGINA, D))   # pool físico de 100 páginas en \"HBM\"\npool_v = rng.normal(size=(100, PAGINA, D))\ntabla = rng.permutation(100)[:n_pag]         # block table: página lógica -> página física\n\nq = rng.normal(size=D)                       # la consulta del token nuevo\nm, l, acc = -np.inf, 0.0, np.zeros(D)        # máximo, suma de exponenciales y acumulador\nfor ini in range(0, historia, BKV):\n    fin = min(ini + BKV, historia)\n    idx = np.arange(ini, fin)\n    k = pool_k[tabla[idx // PAGINA], idx % PAGINA]   # gather de páginas no contiguas\n    v = pool_v[tabla[idx // PAGINA], idx % PAGINA]\n    s = k @ q / np.sqrt(D)\n    m_nuevo = max(m, s.max())\n    l = l * np.exp(m - m_nuevo) + np.exp(s - m_nuevo).sum()\n    acc = acc * np.exp(m - m_nuevo) + np.exp(s - m_nuevo) @ v\n    m = m_nuevo\n    print(f\"bloque tokens {ini}-{fin - 1}: {fin - ini} tokens, páginas lógicas {ini // PAGINA}-{(fin - 1) // PAGINA}\")\nsalida = acc / l\n\n# Referencia: la misma atención con el caché copiado a un arreglo contiguo\nidx = np.arange(historia)\nK, V = pool_k[tabla[idx // PAGINA], idx % PAGINA], pool_v[tabla[idx // PAGINA], idx % PAGINA]\np = np.exp(K @ q / np.sqrt(D) - (K @ q / np.sqrt(D)).max())\nref = (p / p.sum()) @ V\nprint(\"páginas usadas:\", n_pag, \"| tokens en la última:\", historia - (n_pag - 1) * PAGINA)\nprint(\"¿coincide con la atención densa (error < 1e-12)?\", float(np.abs(salida - ref).max()) < 1e-12)",
+      "salida": "bloque tokens 0-4095: 4096 tokens, páginas lógicas 0-15\nbloque tokens 4096-8191: 4096 tokens, páginas lógicas 16-31\nbloque tokens 8192-9105: 914 tokens, páginas lógicas 32-35\npáginas usadas: 36 | tokens en la última: 146\n¿coincide con la atención densa (error < 1e-12)? True",
+      "pie": "Solo NumPy; se ejecutó con python3 y la salida es la real. Reproduce la partición del ejemplo de la clase (9.106 tokens, páginas de 256, bloques de 4.096) y comprueba que la atención por bloques con softmax en línea da lo mismo que la atención densa. No modela la DMA ni el doble buffer: en el chip, cada bloque se trae mientras se calcula el anterior."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Kernels de MoE: el gather desparejo y la multiplicación por grupos",
+      "md": "**El flujo.** Con la atención en DP y el MoE en EP, una capa MoE hace, según la clase: tomar la salida local de atención, **juntar los tokens de todos** con un all-gather en FP8, **permutarlos** para agruparlos por experto, la **multiplicación por grupos** de subida (con la activación SiLU/SwiGLU) y la de bajada, **deshacer la permutación**, la **suma ponderada** de las salidas de los 10 expertos y un **reduce-scatter** para devolver cada token a su dispositivo.\n\n**El cuello de botella del gather.** Con 8 dispositivos × 1.024 tokens hay una activación global de [8.192, 4.096] en BF16. Con top-10 salen **81.920 pares token-experto**. Cada dispositivo tiene 64 de los 512 expertos, así que solo le sirve alrededor de 1 de cada 8 pares. Un gather ingenuo en JAX (`X[raw_indices]`) lee las 81.920 filas: **desperdicia el 87,5 % del ancho de banda** y tarda 894 µs según la clase.\n\n**La solución con SparseCore.** El gather se reparte entre los 32 subnúcleos vectoriales de los 2 SparseCores de un dispositivo lógico, con bloques de 2.048 índices (64 por subnúcleo). La primitiva `pl.Indirect` de Pallas dispara copias DMA paralelas de filas sueltas de HBM a VMEM: el TensorCore nunca ve filas que no le tocan.\n\n**GMM: multiplicación de matrices por grupos.** Después del ruteo, cada experto recibe una cantidad distinta de tokens: la dimensión M de la multiplicación es desigual. El kernel `gmm_v2` la mapea a **tiles fijos de 128 filas**: con trozos de 120, 124, 90 y 160 tokens, hacen falta 5 tiles. Con `pl.BoundedSlice` solo se copian las filas válidas, y al final un kernel de SparseCore hace la suma ponderada.\n\n**Decode con poca concurrencia.** Con 32 pedidos y top-10 hay 320 pares: la mayoría de los 512 expertos no se usan. Ordenar y permutar sale más caro que el trabajo. La clase muestra un camino distinto: dejar las activaciones de [320, 4.096] dentro del chip, **traer solo los pesos de los expertos activados**, fusionar la reducción en VMEM y escribir una sola salida de [32, 4.096]. Es otra vez la misma lección: en decode, lo caro es leer; leé lo mínimo."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete: desperdicio del gather y relleno de los tiles en un MoE",
+      "lenguaje": "python",
+      "codigo": "# Juguete: cuánto se desperdicia en un MoE con paralelismo de expertos (EP) en 8 dispositivos\nimport numpy as np\n\nDISPOSITIVOS, EXPERTOS, TOPK, TOKENS = 8, 512, 10, 8 * 1024\nlocales = EXPERTOS // DISPOSITIVOS                  # 64 expertos por dispositivo\npares = TOKENS * TOPK                               # pares (token, experto)\nprint(f\"pares token-experto: {pares}; expertos por dispositivo: {locales}\")\nprint(f\"fracción útil por dispositivo: {1 / DISPOSITIVOS:.3f} -> desperdicio leyendo todo: {1 - 1 / DISPOSITIVOS:.1%}\")\n\n# Router de juguete: puntajes al azar, top-10 por token\nrng = np.random.default_rng(1)\ntop = np.argsort(rng.normal(size=(TOKENS, EXPERTOS)), axis=1)[:, -TOPK:]\nmios = (top // locales == 0).sum()                  # pares que le tocan al dispositivo 0\nprint(f\"pares que le tocan al dispositivo 0: {mios} ({mios / pares:.1%})\")\n\n# GMM ragged: cada experto recibe una cantidad distinta de tokens; se procesa en tiles de 128 filas\nTILE_M = 128\nfor tokens_por_experto in ([120, 124, 90, 160], [int(x) for x in np.bincount(top[top // locales == 0] % locales, minlength=locales)[:4]]):\n    tiles = sum(-(-n // TILE_M) for n in tokens_por_experto)\n    relleno = tiles * TILE_M - sum(tokens_por_experto)\n    print(f\"tokens por experto {tokens_por_experto}: {tiles} tiles, {relleno} filas de relleno \"\n          f\"({relleno / (tiles * TILE_M):.1%} de las filas procesadas)\")",
+      "salida": "pares token-experto: 81920; expertos por dispositivo: 64\nfracción útil por dispositivo: 0.125 -> desperdicio leyendo todo: 87.5%\npares que le tocan al dispositivo 0: 10427 (12.7%)\ntokens por experto [120, 124, 90, 160]: 5 tiles, 146 filas de relleno (22.8% de las filas procesadas)\ntokens por experto [176, 182, 183, 158]: 8 tiles, 325 filas de relleno (31.7% de las filas procesadas)",
+      "pie": "Solo NumPy; se ejecutó con python3 y la salida es la real. El enrutador es azar puro, por eso el dispositivo 0 recibe cerca de 1/8 de los pares. En un modelo real el ruteo es desparejo y algunos expertos reciben muchos más tokens que otros, lo que empeora el relleno y el balance entre dispositivos."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Atención lineal fusionada y cargas agénticas",
+      "md": "**Convolución + GDN en un solo kernel.** Las 45 capas GDN de Qwen tienen su propio kernel fusionado. La convolución y la atención lineal se encadenan **sin volver a HBM**: la salida convolucionada queda en VMEM y entra directo a GDN. En decode se apilan 4 secuencias por tile para usar bien la unidad vectorial; en prefill, el estado viaja en VMEM de trozo en trozo y solo se escribe a HBM al final.\n\n**Agentes como clientes.** La segunda clase cierra con un dato que cambia cómo se piensa el serving: el tráfico de **agentes de código**. Sobre 393 sesiones reales y unos 68.000 pedidos, la clase muestra que un agente solo mantiene un hilo de 7 a 225 turnos, con una tasa de acierto del caché KV cercana al **98,7 %**: en cada turno solo hay unos 1.600 tokens nuevos de prefill (el resto del contexto ya estaba en caché) y salen entre 440 y 530 tokens. En el modo multiagente, el agente principal lanza de 1 a 10 subagentes que corren de 5 a 20 turnos y devuelven diffs; comparten un prefijo de 90.000 a 180.000 tokens del repositorio, y compartirlo ahorra alrededor del 75 % de memoria. Para agentes, el **caché de prefijos** pesa más que la velocidad bruta de prefill.\n\n**GLM 5.2 y la atención dispersa.** Para contextos enormes, la clase muestra GLM 5.2 en TPU: cada consulta mira solo los **k tokens anteriores más relevantes**, lo que baja el costo de O(N²) a O(N·k). Un **indexador top-k** puntúa en el TensorCore y elige los 2.048 mejores con un ordenamiento por radix en el SparseCore; después el SparseCore junta esas páginas del caché y el TensorCore hace atención densa solo sobre ellas. Cuando la historia de un agente ya no entra en un dispositivo, se usa **paralelismo de contexto (DCP)**: el caché se reparte entre dispositivos, cada uno elige sus candidatos locales, se juntan, y las salidas parciales se combinan reescalando con las estadísticas del softmax."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes, costos y límites",
+      "md": "- **Formas dinámicas que recompilan.** El error más caro en TPU: un lote cuyo tamaño cambia en cada paso dispara recompilaciones de XLA. La solución de la clase es rellenar a formas fijas (tablas de bloques con -1, tamaños de tile fijos) y, en TorchTPU, el dinamismo acotado.\n- **Elegir TP por costumbre.** En GPU es habitual repartir la atención con paralelismo de tensores. Con un modelo de 2 cabezas KV y 8 dispositivos, eso replica el caché cuatro veces. Antes de elegir, contá cabezas KV y bytes por token.\n- **Medir solo tokens por segundo por chip.** Subiendo la concurrencia siempre se gana rendimiento a costa de interactividad: reportá la frontera completa y el perfil de carga.\n- **Olvidarse de las colectivas.** Cada all-reduce o all-gather viaja por la ICI. El anuncio de TorchTPU reconoce que compilar cada colectiva por separado puede costar entre 30 y 40 % de punta a punta en sus pruebas.\n- **Copiar números de otra fuente.** La propia clase tiene una diapositiva con una cifra de HBM que no coincide con la oficial. Con hardware nuevo, verificá siempre en la documentación del fabricante.\n- **Disponibilidad.** Las TPU se alquilan en Google Cloud: para un equipo en Argentina son costos en dólares por hora de chip.\n\n**Caso real.** El anuncio oficial de TorchTPU informa que, con vLLM-TorchTPU sobre Ironwood y Qwen 3.5, en el benchmark InferenceX de SemiAnalysis con perfil 8K/1K obtuvieron el menor costo por millón de tokens, **2,01 centavos de dólar**, frente a 3,6 centavos en septiembre. Es un resultado declarado por los autores, pero muestra que la mejora vino de software sobre el mismo chip."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Proyecto guiado: planificar el serving de un modelo híbrido en un host TPU7x",
+      "md": "Tenés que servir un modelo ficticio de 120.000 millones de parámetros en FP8 en un host de 4 chips TPU7x (8 dispositivos lógicos) para el asistente de una cadena de comercios. El modelo tiene 48 capas, de las cuales 12 son de atención completa con 4 cabezas KV de 128 dimensiones; las otras 36 son de atención lineal con estado fijo. Los pedidos típicos tienen 3.000 tokens de entrada y 400 de salida. Hacé el plan con cuentas.",
+      "pasos": [
+        "Calculá cuánta HBM ocupan los pesos (1 byte por parámetro) y cuánta queda en el host.",
+        "Calculá los bytes de caché KV por token con la fórmula de la lección (FP8, 1 byte) y cuánto ocupa un pedido completo de 3.400 tokens.",
+        "Con un 70 % de la memoria libre para caché, ¿cuántos pedidos completos entran a la vez?",
+        "Decidí si la atención va en TP=8 o DP=8. Justificá con la cantidad de cabezas KV: ¿cuántas veces se replicaría cada cabeza con TP=8?",
+        "Con presupuesto de 8.192 tokens por paso, 200 decodes activos y trozos de prefill de 2.048 como máximo, ¿cuántos pasos tarda en completarse el prefill de un pedido nuevo si llega solo?",
+        "Con el punto de equilibrio de 312,6 FLOPs por byte, ¿en qué zona queda un paso de decode con 200 pedidos y pesos BF16? ¿Y con los pesos en FP8, donde el pico se duplica y cada peso ocupa 1 byte?"
+      ],
+      "listo": "Está bien si tus números coinciden con la solución hasta el redondeo, si elegiste DP=8 explicando que con 4 cabezas KV y TP=8 cada cabeza quedaría replicada en 2 dispositivos, y si en el último paso explicaste por qué en FP8 el punto de equilibrio cambia (pico doble, la mitad de bytes por peso).",
+      "solucion": "1. Pesos: 120 × 10^9 bytes = 111,8 GiB. Host: 4 × 192 = 768 GiB. Quedan 656,2 GiB.\n\n2. Caché por token: 2 × 12 × 4 × 128 × 1 = 12.288 bytes. Un pedido de 3.400 tokens: 3.400 × 12.288 = 41.779.200 bytes ≈ 39,8 MiB.\n\n3. 70 % de 656,2 GiB = 459,3 GiB = 470.333 MiB (459,3 × 1.024). Dividido 39,8 MiB: unos **11.800 pedidos**.\n\n4. Con TP=8 hay 4 cabezas KV para 8 dispositivos: cada cabeza se replica en **2** dispositivos y hay un all-reduce por capa. Con DP=8 cada pedido tiene sus 4 cabezas locales, sin duplicar caché ni comunicar: **DP=8**.\n\n5. Por paso entran 200 decodes; quedan 7.992 tokens, pero el trozo máximo es 2.048. 3.000 / 2.048 → **2 pasos** (2.048 y 952).\n\n6. BF16: la intensidad es aproximadamente el lote, 200 < 312,6, así que el paso queda **limitado por memoria** (cerca de 7,38 × 200 = 1.476 TFLOPs alcanzables, el 64 % del pico). FP8: cada peso ocupa 1 byte y hace 2 operaciones por pedido, así que la intensidad es aproximadamente 2 × 200 = 400 FLOPs por byte; el punto de equilibrio en FP8 es 4.614 / 7,38 = 625,2. Sigue **limitado por memoria**, pero leés la mitad de bytes por paso, así que cada paso tarda la mitad."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Servir un LLM en TPU es **acomodar un trabajo irregular a un chip que quiere regularidad**. El prefill aporta cuenta y el decode aporta lectura de memoria, así que el planificador los mezcla con un presupuesto fijo de tokens. El caché se pagina y las tablas se rellenan a **formas estáticas** para no recompilar. El reparto se elige contando **cabezas KV y bytes por token**, no por costumbre. Y lo irregular (rutear expertos, juntar filas sueltas, elegir top-k) va al **SparseCore**, mientras el **TensorCore** solo ve matrices densas. Casi toda la mejora que muestra la clase viene de software sobre el mismo silicio."
+    }
+  ],
+  "resumen": [
+    "La semana 13 de 11-868 son dos clases de un invitado de Google sobre **inferencia de LLM en TPU**, con el chip **Ironwood (TPU7x)** y Qwen 3.5 de 397B como caso de estudio.",
+    "El **prefill** está limitado por cómputo y el **decode** por ancho de banda; con un punto de equilibrio de unos 313 FLOPs por byte, el decode necesita lotes grandes para aprovechar el chip.",
+    "La pila es **vLLM sobre TorchTPU, XLA y Pallas**; como XLA quiere **formas estáticas**, las tablas de bloques se rellenan a tamaño fijo para no recompilar.",
+    "Para un modelo con pocas cabezas KV, la atención en **paralelismo de datos** evita duplicar el caché, y el MoE se reparte con **paralelismo de expertos**.",
+    "**Ragged Paged Attention** atiende en un solo kernel lotes mixtos de decode y prefill sobre un caché paginado; el **SparseCore** se encarga de los gathers del MoE y del top-k de la atención dispersa.",
+    "En cargas de **agentes de código** el caché de prefijos domina: casi todo el contexto de cada turno ya está calculado."
+  ],
+  "glosario": [
+    {
+      "es": "TPU",
+      "en": "Tensor Processing Unit",
+      "def": "Acelerador de Google para álgebra lineal densa, programado a través del compilador XLA."
+    },
+    {
+      "es": "SparseCore",
+      "en": "SparseCore",
+      "def": "Bloque de la TPU con subnúcleos vectoriales pensado para gathers, scatters, ordenamientos y colectivas."
+    },
+    {
+      "es": "Interconexión entre chips (ICI)",
+      "en": "inter-chip interconnect",
+      "def": "Red directa que une cada TPU con sus vecinas; en TPU7x da 1.200 GB/s bidireccionales por chip."
+    },
+    {
+      "es": "Pallas",
+      "en": "Pallas",
+      "def": "Lenguaje para escribir kernels a mano para TPU desde JAX, que baja por Mosaic."
+    },
+    {
+      "es": "Ragged Paged Attention",
+      "en": "Ragged Paged Attention (RPA)",
+      "def": "Kernel de atención para TPU que atiende lotes mixtos de decode y prefill sobre un caché KV paginado."
+    },
+    {
+      "es": "Empaquetado mixto",
+      "en": "mixed-mode packing",
+      "def": "Poner decodes y trozos de prefill en el mismo paso, dentro de un presupuesto de tokens."
+    },
+    {
+      "es": "Multiplicación por grupos (GMM)",
+      "en": "grouped matrix multiplication",
+      "def": "Multiplicación de matrices donde cada grupo (experto) recibe una cantidad distinta de filas."
+    },
+    {
+      "es": "Paralelismo de contexto",
+      "en": "context parallelism",
+      "def": "Repartir el caché de una sola secuencia larga entre varios dispositivos y combinar las salidas parciales."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Con los datos oficiales del TPU7x (2.307 TFLOPs BF16 y 7,38 TB/s), ¿cuál es aproximadamente el punto de equilibrio y qué implica para el decode con pesos BF16?",
+      "opciones": [
+        "31 FLOPs por byte: con 32 pedidos ya se llega al pico",
+        "313 FLOPs por byte: con pocos pedidos el decode queda limitado por memoria",
+        "3.130 FLOPs por byte: el decode nunca llega al pico",
+        "1 FLOP por byte: el decode siempre está limitado por cómputo"
+      ],
+      "correcta": 1,
+      "explicacion": "2.307 / 7,38 ≈ **312,6**. En decode la intensidad es aproximadamente el tamaño del lote, así que hacen falta unos 313 pedidos para dejar de estar limitado por la memoria."
+    },
+    {
+      "pregunta": "Qwen 3.5 tiene 32 cabezas de consulta y 2 cabezas KV. Con la atención en TP=8, ¿qué pasa con el caché KV?",
+      "opciones": [
+        "Se divide en 8 partes iguales sin redundancia",
+        "Cada cabeza KV se replica en 4 dispositivos y el lote máximo baja",
+        "Desaparece, porque TP no usa caché",
+        "Se guarda en el SparseCore"
+      ],
+      "correcta": 1,
+      "explicacion": "Hay solo 2 cabezas KV para 8 dispositivos: cada una queda **replicada en 4**. Con DP=8 cada pedido guarda sus 2 cabezas una sola vez."
+    },
+    {
+      "pregunta": "¿Por qué el runner de TPU rellena la tabla de bloques a una forma fija, como [32, 1024], con -1?",
+      "opciones": [
+        "Para ahorrar memoria HBM",
+        "Para que XLA no tenga que recompilar cuando cambian la cantidad o el largo de los pedidos",
+        "Porque Pallas no acepta números positivos",
+        "Para cifrar el caché"
+      ],
+      "correcta": 1,
+      "explicacion": "XLA supone **formas estáticas**: con una tabla siempre del mismo tamaño, el programa compilado se reusa en cada paso."
+    },
+    {
+      "pregunta": "En el MoE con 8 dispositivos que tienen 64 de 512 expertos cada uno, un gather ingenuo lee los 81.920 pares token-experto. ¿Qué fracción del ancho de banda desperdicia?",
+      "opciones": [
+        "12,5 %",
+        "50 %",
+        "87,5 %",
+        "100 %"
+      ],
+      "correcta": 2,
+      "explicacion": "A cada dispositivo le sirve 1 de cada 8 pares, así que desperdicia **1 − 1/8 = 87,5 %**. Por eso el gather se hace en el SparseCore con copias indirectas."
+    },
+    {
+      "pregunta": "Con max_batched_tokens = 8.192 y 300 decodes activos, ¿qué hace el planificador de la clase con un prompt nuevo de 9.000 tokens?",
+      "opciones": [
+        "Lo procesa entero en un paso y deja esperando a los decodes",
+        "Lo rechaza porque es más largo que el presupuesto",
+        "Mete los 300 decodes primero y procesa el prompt en trozos con el presupuesto que sobra",
+        "Espera a que terminen todos los decodes"
+      ],
+      "correcta": 2,
+      "explicacion": "**Prioridad 1**: todos los decodes. **Prioridad 2**: trozos de prefill con lo que sobra del presupuesto, así el prompt largo no frena a quienes ya están generando."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "11-868 LLM Systems (otoño 2026): cronograma oficial",
+      "url": "https://llmsystem.github.io/llmsystem2026fall/docs/Syllabus"
+    },
+    {
+      "nombre": "Diapositivas: LLM Inference on TPU (Srinath Mandalapu, Google)",
+      "url": "https://llmsystem.github.io/llmsystem2026fall/slides/llmsys-22-llm_inference_on_tpus.pdf"
+    },
+    {
+      "nombre": "Diapositivas: LLM Inference on TPU 2 (Srinath Mandalapu, Google)",
+      "url": "https://llmsystem.github.io/llmsystem2026fall/slides/llmsys-23-llm_inference_on_tpus2.pdf"
+    },
+    {
+      "nombre": "Google Cloud: TPU7x (Ironwood), especificaciones",
+      "url": "https://docs.cloud.google.com/tpu/docs/tpu7x"
+    },
+    {
+      "nombre": "Blog de PyTorch: Introducing TorchTPU",
+      "url": "https://pytorch.org/blog/introducing-torchtpu/"
+    },
+    {
+      "nombre": "Jiang y otros (2026): Ragged Paged Attention for TPU",
+      "url": "https://arxiv.org/abs/2604.15464"
+    },
+    {
+      "nombre": "Kwon y otros (2023): Efficient Memory Management for LLM Serving with PagedAttention",
+      "url": "https://arxiv.org/abs/2309.06180"
+    }
+  ],
+  "verificado": "2026-12-16",
+  "videos": [
+    {
+      "titulo": "TPUs, systolic arrays, and bfloat16: accelerate your deep learning",
+      "url": "https://www.youtube.com/watch?v=JC84GCU7zqA",
+      "idioma": "en",
+      "tema": "Qué es una TPU y cómo multiplica matrices",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "vLLM TPU: A new unified backend for JAX and PyTorch inference on TPU",
+      "url": "https://www.youtube.com/watch?v=g5MrXlK4_EE",
+      "idioma": "en",
+      "tema": "La pila de inferencia de vLLM en TPU",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "Qwen 3.5-397B on Google Ironwood TPU Explained",
+      "url": "https://www.youtube.com/watch?v=cLOlgWyHk48",
+      "idioma": "en",
+      "tema": "El caso de estudio: Qwen 3.5 en Ironwood",
+      "verificado": "2026-12-16"
+    }
+  ]
+}

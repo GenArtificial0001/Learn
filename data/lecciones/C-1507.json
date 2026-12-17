@@ -1,0 +1,446 @@
+{
+  "id": "C-1507",
+  "titulo": "Semana 7",
+  "subtitulo": "Entrenar un LLM en muchas GPU: paralelismo de datos con all-reduce y DDP, y paralelismo de modelo con pipeline y tensores",
+  "modulo": "Carnegie Mellon University · 11-868: Large Language Model Systems · Módulo 7",
+  "programa": "cmu-11-868-llm-systems",
+  "minutos": 39,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Estimar con números por qué un LLM necesita entrenamiento distribuido (tiempo y memoria) y elegir entre partir datos o modelo",
+    "Explicar el servidor de parámetros y las primitivas colectivas de NCCL, y calcular el costo de un broadcast y de un all-reduce en anillo",
+    "Describir cómo PyTorch DDP solapa el backward con all-reduce por baldes y escribir un entrenamiento con torchrun",
+    "Calcular la burbuja de GPipe y comparar GPipe, 1F1B y etapas intercaladas en tiempo y memoria",
+    "Partir un MLP y una atención con paralelismo de tensores al estilo Megatron y combinar tensores, pipeline y datos"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla la **semana 7 de 11-868: Large Language Model Systems**, el curso de sistemas para modelos de lenguaje grandes del Language Technologies Institute de Carnegie Mellon (otoño de 2026, docente Lei Li). Es la semana en la que el curso pasa de una GPU a muchas. Según el cronograma oficial, tiene dos clases:\n\n1. **Entrenamiento distribuido con paralelismo de datos** (5/10, *Distributed Data Parallel Training*): por qué hay que distribuir, el servidor de parámetros, la comunicación entre GPU con NCCL y sus primitivas colectivas, el all-reduce en anillo y cómo **PyTorch DDP** esconde la comunicación detrás del cálculo. Lectura: el artículo de PyTorch DDP (Li y otros, VLDB 2020).\n2. **Paralelismo de modelo** (7/10, *Model Parallel Training*): partir el modelo por capas (**paralelismo de pipeline**: GPipe, 1F1B y etapas intercaladas) y partir cada multiplicación de matrices (**paralelismo de tensores** al estilo Megatron), y cómo combinarlos. Lecturas: GPipe y Megatron-LM.\n\nEl 7/10 vence la **Tarea 4** y el viernes 9/10 hay un práctico (*Recitation 7: Distributed training*), con su lección en [Recitations](#/leccion/C-1515). Después viene una semana de receso y [la semana 9](#/leccion/C-1508) sigue con modelos MoE y optimización de memoria en entrenamiento distribuido.\n\nEn [la semana 6](#/leccion/C-1506) viste la misma idea en TPU con JAX: declarar cómo se reparten los datos y dejar que el compilador escriba la comunicación. Acá la escribís (o la configurás) vos, en GPU y con PyTorch."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Por qué distribuir: un modelo que no entra en una GPU",
+      "md": "Arranquemos por los números que abren las dos clases. DeepSeek-V3 (671.000 millones de parámetros) se preentrenó en **2.048 GPU H800 durante unos 2 meses: 2,664 millones de horas de GPU**. LLaMA 3.1 de 405.000 millones usó **16.000 GPU H100 y 30,84 millones de horas de GPU**. Si dividís, una sola GPU tardaría miles de años. Distribuir no es una optimización: es la única forma de que el entrenamiento termine.\n\nY no es solo tiempo, también es memoria. La clase hace la cuenta para entrenar **Qwen 3.5 9B** en 16 bits: parámetros 18 GB, gradientes 18 GB, estados del optimizador unos **108 GB**, activaciones 6 GB (contexto de 8k, lote de 1). Total: **150 GB**. Una H100 tiene **80 GB**. El modelo entra para inferencia, pero no para entrenarlo.\n\nHay dos grandes estrategias:\n\n- **Partir los datos**: cada GPU tiene el modelo entero y procesa una parte distinta del lote. Es el **paralelismo de datos**, con dos variantes: servidor de parámetros o all-reduce.\n- **Partir el modelo**: cada GPU tiene una parte del modelo. Puede ser por capas (**pipeline**), dentro de cada matriz (**tensores**) o por expertos en un MoE (**expertos**, que el curso deja para la semana 9).\n\nUna imagen para fijarlo: hay que corregir 10.000 exámenes. Paralelismo de datos es darle a cada docente 1.000 exámenes y la misma grilla de corrección. Pipeline es que un docente corrija la pregunta 1 de todos y le pase la pila al que corrige la 2. Tensores es que dos docentes corrijan juntos la misma pregunta larga, cada uno una mitad."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Entrenamiento distribuido con paralelismo de datos: el servidor de parámetros",
+      "md": "La forma clásica de paralelismo de datos es el **servidor de parámetros**. Los procesos se dividen en dos roles: los **trabajadores**, que calculan gradientes, y el **servidor** (que a su vez puede estar partido en varias máquinas), que guarda los parámetros. Cada paso tiene cinco momentos:\n\n1. Cada trabajador calcula el gradiente con su parte de los datos.\n2. Lo **empuja** (*push*) al servidor.\n3. El servidor **agrega** los gradientes de todos.\n4. **Actualiza** los parámetros.\n5. Cada trabajador **trae** (*pull*) los parámetros nuevos.\n\nCon NCCL, el *pull* es un **Broadcast** desde el servidor y el *push* es un **Reduce** hacia el servidor. El problema son las esperas: los trabajadores esperan los parámetros, y el servidor espera los gradientes de los N trabajadores, así que el más lento marca el ritmo. Además, el servidor concentra todo el tráfico: con muchos trabajadores, su enlace de red es el cuello de botella. Se sincroniza **dos veces** por paso (parámetros y gradientes)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Comunicación entre GPU: NCCL y las primitivas colectivas",
+      "md": "Para que las GPU intercambien gradientes se usa **NCCL** (*NVIDIA Collective Communication Library*). Ofrece operaciones **colectivas** (en las que participan todas las GPU de un grupo) y envíos punto a punto, y funciona sobre PCIe, NVLink, InfiniBand o sockets IP. Cada operación queda atada a un *stream* de CUDA, así que se encola como un kernel más. Las cifras de hardware que da la clase: **PCIe Gen5, 128 GB/s bidireccional** (64 por sentido); **NVLink, 900 GB/s agregados**, y NVSwitch para que todas las GPU de un nodo se hablen entre sí.\n\nLas primitivas, con N elementos y k GPU (rangos):\n\n- **Broadcast**: copia un buffer de un rango raíz a todos.\n- **Reduce**: combina (suma, mínimo o máximo) los buffers de todos y deja el resultado en la raíz.\n- **AllReduce**: combina y deja el resultado en **todos**. Equivale a Reduce más Broadcast y, más útil, a **ReduceScatter más AllGather**.\n- **ReduceScatter**: combina y reparte: cada rango se queda con un pedazo distinto del resultado.\n- **AllGather**: cada rango aporta N valores y todos reciben los k × N.\n\n**¿Cómo se implementa un Broadcast?** NCCL arma un **anillo** de GPU. Sin segmentar, el mensaje de N bytes pasa de una GPU a la siguiente: cada salto tarda N/B (B es el ancho de banda) y con K rangos el total es **(K − 1) N / B**: crece con la cantidad de GPU. Si se parte en S segmentos, cada salto tarda N/(SB) y los segmentos avanzan en tubería: el total es **(K − 2 + S) N / (SB)**, que para S grande tiende a **N/B**, casi independiente de K. Es la misma idea de los micro-lotes que vas a ver en el pipeline: partir en pedazos para que todos trabajen a la vez."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Primitivas colectivas: qué tiene cada GPU antes y después",
+      "columnas": [
+        "Primitiva",
+        "Antes",
+        "Después",
+        "Uso típico en entrenamiento"
+      ],
+      "filas": [
+        [
+          "Broadcast",
+          "Solo la raíz tiene el buffer",
+          "Todos tienen una copia",
+          "Repartir los pesos iniciales (DDP lo hace al construirse)"
+        ],
+        [
+          "Reduce",
+          "Cada uno tiene su buffer",
+          "La raíz tiene la suma",
+          "Push de gradientes al servidor de parámetros"
+        ],
+        [
+          "AllReduce",
+          "Cada uno tiene su buffer",
+          "Todos tienen la suma",
+          "Promediar gradientes en paralelismo de datos"
+        ],
+        [
+          "ReduceScatter",
+          "Cada uno tiene su buffer",
+          "Cada uno tiene un pedazo de la suma",
+          "Primera fase del ring all-reduce; optimizadores repartidos"
+        ],
+        [
+          "AllGather",
+          "Cada uno tiene un pedazo",
+          "Todos tienen todos los pedazos",
+          "Segunda fase del ring all-reduce; juntar pesos partidos"
+        ]
+      ],
+      "pie": "Definiciones de la clase Distributed Data Parallel Training del curso, basadas en la documentación de NCCL. La identidad AllReduce = ReduceScatter + AllGather es la que usa el all-reduce en anillo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Paralelismo de datos con all-reduce: el anillo",
+      "md": "La alternativa al servidor es que **no haya servidor**. Cada trabajador calcula su gradiente local, se hace un **AllReduce** para obtener el gradiente promedio y **cada trabajador actualiza sus propios parámetros**. ¿No es redundante que todos hagan la misma actualización? La clase responde que sí, pero que actualizar localmente es muchísimo más rápido que mover parámetros entre GPU. Y se sincroniza una sola vez por paso.\n\n¿Por qué el promedio de gradientes da el mismo resultado que entrenar en una sola GPU con el lote completo? Porque el gradiente de una pérdida promedio es el promedio de los gradientes: si partís un lote de 32 en 4 pedazos de 8, promediar los 4 gradientes da exactamente el gradiente del lote de 32. El juguete lo verifica.\n\n**El all-reduce en anillo** (*ring all-reduce*) hace el AllReduce sin que nadie concentre el tráfico. Cada GPU parte su gradiente en K trozos y el anillo trabaja en dos fases:\n\n1. **Scatter-reduce** (K − 1 pasos): en cada paso, cada GPU le manda un trozo a la siguiente, que lo suma al suyo. Al final, cada GPU tiene **un trozo distinto completamente sumado**.\n2. **All-gather** (K − 1 pasos): los trozos sumados dan la vuelta al anillo hasta que todas tienen todos.\n\nCada GPU manda 2(K − 1) trozos de N/K elementos: **2(K − 1)/K × N** en total. Para K grande eso tiende a **2N**, sin importar cuántas GPU haya. Es la propiedad que hace escalable al paralelismo de datos: duplicar las GPU no duplica lo que cada una tiene que mandar."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Modelo de juguete que corre: all-reduce en anillo y promedio de gradientes",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\n# Ring all-reduce con K GPU: scatter-reduce + all-gather\ndef ring_all_reduce(grads):\n    K = len(grads)\n    trozos = [np.array_split(g.astype(float), K) for g in grads]  # cada GPU parte su gradiente en K trozos\n    enviados = [0] * K\n    for paso in range(K - 1):                       # fase 1: scatter-reduce\n        msgs = [(w, (w - paso) % K, trozos[w][(w - paso) % K].copy()) for w in range(K)]\n        for w, c, dato in msgs:                     # cada GPU le pasa un trozo a la siguiente\n            trozos[(w + 1) % K][c] += dato\n            enviados[w] += dato.size\n    for paso in range(K - 1):                       # fase 2: all-gather\n        msgs = [(w, (w + 1 - paso) % K, trozos[w][(w + 1 - paso) % K].copy()) for w in range(K)]\n        for w, c, dato in msgs:\n            trozos[(w + 1) % K][c] = dato\n            enviados[w] += dato.size\n    return [np.concatenate(t) for t in trozos], enviados\n\nrng = np.random.default_rng(1)\nfor K, N in ((4, 12), (8, 16)):\n    grads = [rng.integers(0, 10, N) for _ in range(K)]\n    res, enviados = ring_all_reduce(grads)\n    print(f\"K={K}: suma correcta en todas las GPU: {all(np.array_equal(r, sum(grads)) for r in res)}\")\n    print(f\"     valores enviados por GPU: {enviados[0]} | formula 2(K-1)/K*N = {2*(K-1)/K*N:.1f}\")\n\n# Promedio con all-reduce = mismo paso que con un lote grande en una sola GPU\nX = rng.standard_normal((32, 3)); y = X @ np.array([1.0, -2.0, 0.5]); w = np.zeros(3)\ngrad = lambda Xb, yb, w: 2 * Xb.T @ (Xb @ w - yb) / len(yb)\nlocales = [grad(X[i*8:(i+1)*8], y[i*8:(i+1)*8], w) for i in range(4)]   # 4 GPU, 8 ejemplos cada una\nprint(\"promedio de 4 gradientes == gradiente del lote de 32:\", np.allclose(np.mean(locales, axis=0), grad(X, y, w)))\n",
+      "salida": "K=4: suma correcta en todas las GPU: True\n     valores enviados por GPU: 18 | formula 2(K-1)/K*N = 18.0\nK=8: suma correcta en todas las GPU: True\n     valores enviados por GPU: 28 | formula 2(K-1)/K*N = 28.0\npromedio de 4 gradientes == gradiente del lote de 32: True\n",
+      "pie": "Solo usa NumPy y se ejecutó con python3 para esta lección; la salida es la real. Simula las dos fases del anillo con K = 4 y K = 8, cuenta cuántos valores manda cada GPU y lo compara con la fórmula 2(K − 1)/K × N. Al final verifica que promediar 4 gradientes de 8 ejemplos da el gradiente del lote de 32."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "PyTorch DDP: esconder la comunicación detrás del cálculo",
+      "md": "**Distributed Data Parallel** (DDP) es el módulo de PyTorch para paralelismo de datos con all-reduce. Corre una réplica del modelo por GPU (en uno o varios nodos); cada réplica hace forward y backward por su cuenta, los gradientes se promedian y cada proceso corre el mismo optimizador. Según la documentación de PyTorch, funciona así:\n\n- **Al construirse**, DDP hace **Broadcast** del `state_dict()` del rango 0 para que todas las réplicas arranquen iguales, crea un **Reducer** que se ocupa de sincronizar y registra un *hook* de autograd por parámetro.\n- **En el forward** solo llama al modelo local. Si activás `find_unused_parameters=True`, además recorre el grafo para marcar los parámetros que no participan; la documentación pide activarlo solo si hace falta, porque cuesta.\n- **En el backward** está lo interesante.\n- **En el paso del optimizador**, cada proceso actualiza su copia; como arrancaron iguales y recibieron los mismos gradientes, siguen iguales.\n\n**El problema del backward.** La forma ingenua es esperar a que termine todo el backward y recién ahí hacer el all-reduce: la red queda ociosa mientras calculás y la GPU queda ociosa mientras comunicás. Lo mejor es **solapar**: empezar a mandar gradientes mientras se siguen calculando otros. Pero un all-reduce por cada parámetro sería lentísimo (muchos mensajes chicos).\n\nLa solución de DDP son los **buckets** (baldes): los parámetros se agrupan en baldes de tamaño fijo (por defecto **25 MB**, ajustable con `bucket_cap_mb`). Cuando todos los gradientes de un balde están listos, el Reducer lanza un **all-reduce asíncrono** de ese balde y el backward sigue con las capas anteriores. Los parámetros se asignan a baldes **en orden aproximadamente inverso** al de `model.parameters()`, porque el backward calcula primero los gradientes de las últimas capas.\n\nPor dentro: un *hook* se dispara cuando se acumula el gradiente de un parámetro; `mark_variable_ready` descuenta pendientes del balde; cuando llega a cero, `mark_bucket_ready` lanza los baldes listos **en orden**, y `all_reduce_bucket` arma el balde y corre la comunicación en forma asíncrona.\n\n**Cómo se arranca.** Cada proceso necesita saber el **tamaño del mundo** (cantidad total de procesos), su **rango global** y su **rango local** dentro del nodo: con 2 nodos de 2 GPU, los rangos globales van de 0 a 3 y los locales son 0 y 1 en cada nodo. El lanzador le pasa `MASTER_ADDR`, `MASTER_PORT`, `RANK` y `WORLD_SIZE` por variables de entorno, y cada proceso llama a `dist.init_process_group(backend=\"nccl\")` y, al terminar, a `dist.destroy_process_group()`. La clase usa `torch.distributed.launch`; hoy PyTorch recomienda su sucesor, `torchrun`."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Backward con DDP: baldes que se mandan mientras se sigue calculando",
+      "mermaid": "flowchart TD\n  A[\"loss.backward() empieza por la última capa\"] --> B[\"Hook de autograd: gradiente listo\"]\n  B --> C[\"mark_variable_ready descuenta del balde\"]\n  C --> D{\"¿Quedan gradientes pendientes en el balde?\"}\n  D -- sí --> E[\"El backward sigue con capas anteriores\"]\n  E --> B\n  D -- no --> F[\"mark_bucket_ready: lanzar baldes listos en orden\"]\n  F --> G[\"All-reduce asíncrono del balde con NCCL\"]\n  G --> H{\"¿Terminaron todos los baldes?\"}\n  H -- no --> E\n  H -- sí --> I[\"Gradientes promediados en .grad\"]\n  I --> J[\"optimizer.step() en cada GPU\"]",
+      "pie": "Basado en el flujo del Reducer de C++ que muestra la clase y en la nota de diseño de DDP de la documentación de PyTorch."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Entrenar con DDP en 4 GPU",
+      "lenguaje": "python",
+      "codigo": "# entrenar_ddp.py  --  lanzar con:  torchrun --nproc_per_node=4 entrenar_ddp.py\nimport os\nimport torch\nimport torch.distributed as dist\nfrom torch.nn.parallel import DistributedDataParallel as DDP\nfrom torch.utils.data import DataLoader, TensorDataset\nfrom torch.utils.data.distributed import DistributedSampler\n\ndef main():\n    dist.init_process_group(backend=\"nccl\")        # lee RANK, WORLD_SIZE, MASTER_ADDR y MASTER_PORT\n    local_rank = int(os.environ[\"LOCAL_RANK\"])\n    torch.cuda.set_device(local_rank)\n\n    modelo = torch.nn.Sequential(torch.nn.Linear(512, 2048), torch.nn.GELU(),\n                                 torch.nn.Linear(2048, 512)).cuda()\n    modelo = DDP(modelo, device_ids=[local_rank], bucket_cap_mb=25)   # 25 MB es el valor por defecto\n\n    datos = TensorDataset(torch.randn(4096, 512), torch.randn(4096, 512))\n    sampler = DistributedSampler(datos)            # cada proceso ve una parte distinta\n    loader = DataLoader(datos, batch_size=32, sampler=sampler)\n    opt = torch.optim.SGD(modelo.parameters(), lr=1e-3)\n\n    for epoca in range(2):\n        sampler.set_epoch(epoca)                   # mezcla distinta en cada época\n        for x, y in loader:\n            x, y = x.cuda(), y.cuda()\n            opt.zero_grad()\n            perdida = torch.nn.functional.mse_loss(modelo(x), y)\n            perdida.backward()                     # acá DDP solapa all-reduce por baldes\n            opt.step()\n        if dist.get_rank() == 0:                   # solo un proceso imprime y guarda\n            print(f\"época {epoca}: pérdida {perdida.item():.4f}\")\n            torch.save(modelo.module.state_dict(), \"modelo.pt\")\n    dist.destroy_process_group()\n\nif __name__ == \"__main__\":\n    main()",
+      "pie": "Necesita PyTorch y GPU con NCCL; no se ejecutó acá. Sigue la estructura del demo de la clase (init_process_group, DDP, pérdida MSE y SGD) con `torchrun` en lugar de `torch.distributed.launch`. El lote efectivo es 32 × 4 = 128: si pasás de 1 a 4 GPU, revisá la tasa de aprendizaje."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: memoria, comunicación y burbuja",
+      "md": "Cuatro cuentas que deciden cómo distribuir un entrenamiento. Usamos los números de la clase y, donde hace falta, un ancho de banda **ilustrativo**. La comunicación por GPU de un ring all-reduce es $V = 2(K-1)/K \\cdot N$ y la fracción de burbuja de GPipe es $(K-1)/(M+K-1)$: en palabras, la comunicación casi no crece con la cantidad de GPU, y la burbuja baja cuando partís el lote en más micro-lotes.",
+      "pasos": [
+        "Memoria de Qwen 3.5 9B en 16 bits: 9 × 10⁹ parámetros × 2 bytes = 18 GB de pesos y otros 18 GB de gradientes. Los estados del optimizador, 108 GB, equivalen a 12 bytes por parámetro (108 / 9). Con 6 GB de activaciones: 18 + 18 + 108 + 6 = 150 GB.",
+        "Una H100 tiene 80 GB: 150 > 80, no entra. El paralelismo de datos no ayuda, porque cada GPU guarda el modelo entero. Hace falta partir el modelo (o, como verás en la semana 9, repartir los estados del optimizador).",
+        "Con paralelismo de tensores de grado 2, cada GPU guarda la mitad de pesos, gradientes y estados: 72 GB, más las activaciones (que también se reparten en parte). Queda justo; con grado 4, unos 36 GB más activaciones: entra holgado.",
+        "Comunicación de un ring all-reduce de los gradientes (18 GB) entre 8 GPU: cada una manda 2 × 7/8 × 18 = 31,5 GB por paso. Con un ancho de banda ilustrativo de 400 GB/s efectivos, son unos 0,079 segundos por paso si no se solapa con el cálculo.",
+        "Con 16 GPU: 2 × 15/16 × 18 = 33,75 GB. Duplicar las GPU subió la comunicación por GPU solo un 7 %. Esa es la razón por la que el anillo escala.",
+        "Burbuja de GPipe con 4 etapas (K = 4) y 8 micro-lotes (M = 8): (4 − 1)/(8 + 4 − 1) = 3/11 = 27,3 % del tiempo ocioso. Con M = 16: 3/19 = 15,8 %. Con M = 32: 3/35 = 8,6 %. La regla de la clase (M > 4K, acá M > 16) deja la burbuja por debajo de 16 %.",
+        "Baldes de DDP: un modelo de 18 GB de gradientes con baldes de 25 MB tiene 18.000 / 25 = 720 baldes, es decir 720 all-reduce por paso. Con baldes de 1 MB serían 18.000 mensajes chicos; con un solo balde no habría solapamiento. Ese es el equilibrio que ajusta bucket_cap_mb."
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Paralelismo de modelo: partir por capas y el problema de la burbuja",
+      "md": "Cuando el modelo no entra, hay que partirlo. El **paralelismo de modelo** reparte el forward, el backward y la actualización entre trabajadores, de dos formas: por capas (**pipeline**) o dentro de cada operación (**tensores**).\n\n**Pipeline ingenuo.** Ponés las capas 1 a 4 en la GPU 0, de la 5 a la 8 en la GPU 1, y así. Cada GPU guarda parámetros, gradientes y activaciones solo de sus capas, y en el borde se mandan las activaciones (hacia adelante) y sus gradientes (hacia atrás). La clase lo resume en una frase: **todas las GPU menos una están ociosas en cada momento**. Además, no hay solapamiento entre cálculo y comunicación, y la primera GPU tiene que guardar todas sus activaciones hasta que el lote vuelva.\n\n**GPipe** (Huang y otros, 2018) arregla la ociosidad partiendo el lote en **micro-lotes**. Apenas la GPU 0 termina el forward del micro-lote 1, se lo pasa a la GPU 1 y empieza con el 2. Primero corren todos los forwards, después todos los backwards en orden inverso, y recién ahí se actualizan los pesos. Quedan dos huecos, al llenar y al vaciar la tubería: la **burbuja**. Su fracción es **(K − 1)/(M + K − 1)**, con K etapas y M micro-lotes, y la clase dice que es despreciable cuando **M > 4K**. El artículo de GPipe reporta aceleración casi lineal y entrenó un Transformer de 6.000 millones de parámetros y 128 capas para traducción en más de 100 idiomas.\n\n**Memoria y recálculo.** GPipe guarda solo las activaciones de los bordes de cada etapa y en el backward **recalcula** el forward de la etapa. Es el **checkpointing de activaciones** (rematerialización): se cambia cómputo por memoria. La idea clásica es guardar un punto de control cada √n capas, lo que baja mucho la memoria de activaciones a cambio de, más o menos, un forward extra.\n\n**1F1B.** GPipe mantiene en vuelo todos los micro-lotes (8 en el ejemplo de la clase) y guarda las activaciones de todos. **PipeDream-Flush 1F1B** (*one forward, one backward*) arranca el backward de cada micro-lote lo antes posible y alterna uno de cada: en el ejemplo de la clase, con el backward tardando el doble que el forward, tiene **como mucho 4 micro-lotes en vuelo, contra 8 de GPipe**. Misma burbuja, mucha menos memoria.\n\n**Etapas intercaladas.** Megatron-LM (Narayanan y otros, 2021) le da a cada GPU **varios pedazos chicos** de capas en vez de uno grande: con 16 capas y 4 GPU, la GPU 1 tiene las capas 1-2 y 9-10, la 2 las 3-4 y 11-12, y así. Hay más etapas, cada una más corta, y las burbujas se achican. Según el artículo, este esquema mejora el rendimiento en más de 10 %."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Fracción de burbuja de GPipe según la cantidad de micro-lotes",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "1",
+            "4",
+            "8",
+            "16",
+            "32"
+          ],
+          "datasets": [
+            {
+              "label": "K = 4 etapas",
+              "data": [
+                75.0,
+                42.9,
+                27.3,
+                15.8,
+                8.6
+              ]
+            },
+            {
+              "label": "K = 8 etapas",
+              "data": [
+                87.5,
+                63.6,
+                46.7,
+                30.4,
+                17.9
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Micro-lotes por lote (M)"
+              }
+            },
+            "y": {
+              "beginAtZero": true,
+              "title": {
+                "display": true,
+                "text": "Tiempo ocioso (%)"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Valores calculados con la fórmula de la clase (K − 1)/(M + K − 1) e impresos por el segundo modelo de juguete de esta lección. No son mediciones de hardware: ignoran la comunicación entre etapas."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Pipeline con torch.distributed.pipelining y ScheduleGPipe",
+      "lenguaje": "python",
+      "codigo": "# pipeline.py  --  lanzar con:  torchrun --nproc_per_node=2 pipeline.py\nimport os\nimport torch\nimport torch.distributed as dist\nfrom torch.distributed.pipelining import PipelineStage, ScheduleGPipe\n\ndist.init_process_group(backend=\"nccl\")\nrank, world = dist.get_rank(), dist.get_world_size()\ndev = torch.device(f\"cuda:{int(os.environ['LOCAL_RANK'])}\")\ntorch.cuda.set_device(dev)\n\ntorch.manual_seed(0)                                   # todos construyen las mismas capas\ncapas = [torch.nn.Linear(1024, 1024) for _ in range(8)]\npor_etapa = len(capas) // world\nmi_parte = torch.nn.Sequential(*capas[rank * por_etapa:(rank + 1) * por_etapa]).to(dev)\n\nstage = PipelineStage(mi_parte, stage_index=rank, num_stages=world, device=dev)\nschedule = ScheduleGPipe(stage, n_microbatches=8,\n                         loss_fn=lambda salida, y: torch.nn.functional.mse_loss(salida, y))\n\nx = torch.randn(64, 1024, device=dev)                  # lote de 64 -> 8 micro-lotes de 8\ny = torch.randn(64, 1024, device=dev)\nif rank == 0:\n    schedule.step(x)                                   # la primera etapa recibe los datos\nelif rank == world - 1:\n    perdidas = []\n    schedule.step(target=y, losses=perdidas)           # la última calcula la pérdida\n    print(\"pérdida por micro-lote:\", [round(p.item(), 3) for p in perdidas])\nelse:\n    schedule.step()\ndist.destroy_process_group()",
+      "pie": "Necesita PyTorch y 2 GPU; no se ejecutó acá. Es la estructura que muestra la clase: construir un `PipelineStage` con la parte del modelo de cada rango y correrlo con un cronograma (`ScheduleGPipe`). La clase arma las etapas sobre el dispositivo `meta` y borra las capas que no corresponden; cambiar `ScheduleGPipe` por `Schedule1F1B` aplica el cronograma 1F1B. Revisá la documentación de tu versión de PyTorch, porque este módulo sigue cambiando."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Paralelismo de modelo por tensores: partir cada multiplicación",
+      "md": "El pipeline parte el modelo **entre** capas. El **paralelismo de tensores** lo parte **adentro** de cada capa: una misma multiplicación de matrices se reparte entre GPU. La forma que usa Megatron-LM es elegante porque minimiza la comunicación.\n\n**El MLP.** Un bloque MLP calcula Z = GeLU(X · A) · B. Megatron parte **A por columnas**, A = [A1, A2], y **B por filas**:\n\n- La GPU 0 calcula Y1 = GeLU(X · A1) y la GPU 1 calcula Y2 = GeLU(X · A2). Cada una tiene su mitad de columnas, y como GeLU se aplica elemento a elemento, **no hace falta comunicar** entre las dos multiplicaciones.\n- Después, la GPU 0 calcula Y1 · B1 y la GPU 1 calcula Y2 · B2. El resultado es la suma: Z = Y1 · B1 + Y2 · B2. Esa suma es **un all-reduce** al final del bloque.\n\n¿Por qué A por columnas y no por filas? Porque si partís por filas, cada GPU tiene un pedazo de la **suma** X · A, y GeLU de una suma no es la suma de los GeLU: habría que sincronizar **antes** de la activación. El juguete lo comprueba: partir por filas da un resultado distinto.\n\n**La atención.** Las cabezas son independientes, así que Q, K y V se parten **por columnas, es decir por cabezas**: cada GPU calcula sus cabezas completas sin comunicarse. La proyección de salida se parte por filas y, como en el MLP, cierra con un all-reduce.\n\n**Los embeddings.** El de entrada se parte y necesita un all-reduce. El de salida (la proyección al vocabulario, que puede ser enorme) también se parte, y se **fusiona con la pérdida de entropía cruzada** para no tener que juntar todos los logits del vocabulario: solo se comparten valores escalares por token.\n\n**Lo que se replica.** Las normalizaciones de capa, el dropout y las conexiones residuales se calculan duplicados en cada GPU, que es barato. Cada trabajador optimiza solo su pedazo de parámetros.\n\n**El costo.** Hay comunicación en cada capa, en el forward y en el backward, y está en el camino crítico: no se puede esconder tan fácil como en DDP. Por eso el paralelismo de tensores necesita enlaces muy rápidos y se usa **dentro de un nodo** (sobre NVLink), no entre nodos."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Modelo de juguete que corre: MLP partido, burbuja y cronograma de GPipe",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nrng = np.random.default_rng(2)\n\n# 1) Paralelismo de tensores en el MLP (estilo Megatron): A por columnas, B por filas\nX = rng.standard_normal((2, 8)); A = rng.standard_normal((8, 16)); B = rng.standard_normal((16, 8))\ngelu = lambda t: 0.5 * t * (1 + np.tanh(np.sqrt(2 / np.pi) * (t + 0.044715 * t**3)))\nZ = gelu(X @ A) @ B\nA1, A2 = A[:, :8], A[:, 8:]\nB1, B2 = B[:8], B[8:]\nz_gpu0 = gelu(X @ A1) @ B1        # cada GPU calcula su parte sin comunicarse\nz_gpu1 = gelu(X @ A2) @ B2\nprint(\"MLP partido == completo:\", np.allclose(z_gpu0 + z_gpu1, Z), \"(la suma final es el all-reduce)\")\nprint(\"partir A por filas funcionaria?\",\n      np.allclose(gelu(X[:, :4] @ A[:4]) + gelu(X[:, 4:] @ A[4:]), gelu(X @ A)))\n\n# 2) Burbuja de GPipe: (K-1)/(M+K-1)\nfor K in (4, 8):\n    print(f\"K={K}:\", \", \".join(f\"M={M}: {100*(K-1)/(M+K-1):.1f}%\" for M in (1, 4, 8, 16, 32)))\n\n# 3) Cronograma GPipe: F tarda 1 unidad y B tarda 2\ndef gpipe(K, M):\n    fin_f = {}\n    for m in range(M):\n        for s in range(K):\n            fin_f[(s, m)] = max(fin_f.get((s, m - 1), 0), fin_f.get((s - 1, m), 0)) + 1\n    fin_b = {}\n    for m in reversed(range(M)):\n        for s in reversed(range(K)):\n            ini = max(fin_b.get((s, m + 1), fin_f[(K - 1, M - 1)]), fin_b.get((s + 1, m), 0))\n            fin_b[(s, m)] = ini + 2\n    total = max(fin_b.values())\n    return total, 100 * K * M * 3 / (K * total)\nfor K, M in ((4, 4), (4, 16)):\n    t, ocup = gpipe(K, M)\n    print(f\"GPipe K={K}, M={M}: duracion {t} unidades, ocupacion {ocup:.1f}%\")\n",
+      "salida": "MLP partido == completo: True (la suma final es el all-reduce)\npartir A por filas funcionaria? False\nK=4: M=1: 75.0%, M=4: 42.9%, M=8: 27.3%, M=16: 15.8%, M=32: 8.6%\nK=8: M=1: 87.5%, M=4: 63.6%, M=8: 46.7%, M=16: 30.4%, M=32: 17.9%\nGPipe K=4, M=4: duracion 21 unidades, ocupacion 57.1%\nGPipe K=4, M=16: duracion 57 unidades, ocupacion 84.2%\n",
+      "pie": "Solo usa NumPy y se ejecutó con python3 para esta lección; la salida es la real. Verifica que el MLP partido al estilo Megatron da lo mismo que el completo y que partir A por filas no funciona; calcula la burbuja con la fórmula y simula un cronograma GPipe con backward del doble de largo que el forward: con K = 4 y M = 4 la ocupación es 57,1 % (burbuja de 42,9 %, igual a 3/7)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Combinar las tres: tensores adentro del nodo, pipeline entre nodos, datos para escalar",
+      "md": "Los tres paralelismos no compiten: se combinan. La clase deja dos reglas, tomadas del trabajo de Megatron-LM:\n\n1. Usá **paralelismo de tensores hasta el tamaño del nodo** (hasta g en servidores de g GPU), porque su comunicación frecuente necesita NVLink; para escalar **entre servidores**, usá pipeline, que solo manda activaciones en los bordes de las etapas.\n2. El tamaño total del paralelismo de modelo es **M = t · p** (grado de tensores por grado de pipeline), y se elige lo justo para que parámetros y datos intermedios entren en memoria. Todo lo que sobra se usa para **paralelismo de datos**, que es el que mejor escala.\n\nUn ejemplo con números redondos: 1.024 GPU en nodos de 8. Tensores t = 8 (un nodo entero), pipeline p = 8 (ocho nodos en fila): cada réplica del modelo ocupa 64 GPU. Datos d = 1.024 / 64 = **16 réplicas**. Cada paso combina all-reduce dentro de cada nodo para los tensores, envío de activaciones entre nodos para el pipeline y un all-reduce de gradientes entre las 16 réplicas.\n\nEl resultado más citado de esa combinación es el del artículo de Megatron-LM de 2021: un modelo de **1 billón de parámetros entrenado a 502 petaFLOP/s en 3.072 GPU**, con un rendimiento por GPU del **52 % del pico teórico**. Para un modelo de ese tamaño, es un número muy alto: la mitad del cómputo del hardware se convierte en entrenamiento útil a pesar de toda la comunicación.\n\n[La semana 9](#/leccion/C-1508) agrega la cuarta dimensión, el paralelismo de expertos para modelos MoE, y técnicas para no replicar los estados del optimizador en cada GPU."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Elegir cómo distribuir un entrenamiento",
+      "mermaid": "flowchart TD\n  A[\"Modelo y cantidad de GPU\"] --> B{\"¿Entra el entrenamiento completo en una GPU?\"}\n  B -- sí --> C[\"Paralelismo de datos con DDP\"]\n  B -- no --> D{\"¿Entra si lo partís dentro de un nodo?\"}\n  D -- sí --> E[\"Tensores con grado t hasta el tamaño del nodo\"]\n  D -- no --> F[\"Tensores dentro del nodo y pipeline de grado p entre nodos\"]\n  E --> G[\"Datos con las GPU que sobran: d = total / t\"]\n  F --> H[\"Datos con las GPU que sobran: d = total / (t · p)\"]\n  H --> I{\"¿La burbuja es grande?\"}\n  I -- sí --> J[\"Más micro-lotes, 1F1B o etapas intercaladas\"]\n  I -- no --> K[\"Medir y ajustar\"]",
+      "pie": "Resume las dos reglas de la clase Model Parallel Training (tensores dentro del nodo, pipeline entre nodos, M = t · p y datos para escalar) y las técnicas para achicar la burbuja."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Las cuatro formas de repartir el trabajo, comparadas",
+      "columnas": [
+        "Estrategia",
+        "Qué se parte",
+        "Qué se comunica",
+        "Memoria por GPU",
+        "Dónde rinde"
+      ],
+      "filas": [
+        [
+          "Servidor de parámetros",
+          "Los datos",
+          "Gradientes al servidor y parámetros de vuelta (dos sincronizaciones)",
+          "Modelo entero en cada trabajador",
+          "Clústeres chicos; el servidor se vuelve cuello de botella"
+        ],
+        [
+          "Datos con all-reduce (DDP)",
+          "Los datos",
+          "Un all-reduce de gradientes por paso, solapado con el backward",
+          "Modelo entero en cada GPU",
+          "Cuando el modelo entra en una GPU; escala muy bien"
+        ],
+        [
+          "Pipeline (GPipe, 1F1B)",
+          "Las capas",
+          "Activaciones y sus gradientes en los bordes de las etapas",
+          "Solo las capas de la etapa",
+          "Entre nodos; necesita muchos micro-lotes"
+        ],
+        [
+          "Tensores (Megatron)",
+          "Cada matriz",
+          "All-reduce en cada bloque, en forward y backward",
+          "Una fracción de cada capa",
+          "Dentro de un nodo con NVLink"
+        ]
+      ],
+      "pie": "Síntesis armada para esta lección con las dos clases de la semana 7 del curso."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes, costos y un caso real",
+      "md": "**Errores comunes.**\n\n- **Olvidar repartir los datos.** Si no usás un `DistributedSampler` (o equivalente), las 4 GPU entrenan con los mismos ejemplos: gastás 4 veces más y aprendés lo mismo.\n- **No ajustar el lote ni la tasa de aprendizaje.** Con DDP, el lote efectivo es el lote por GPU por la cantidad de GPU. Si cambiás de 8 a 64 GPU sin revisar la tasa de aprendizaje, cambiás el entrenamiento.\n- **Guardar o imprimir desde todos los procesos.** Ocho procesos escribiendo el mismo checkpoint se pisan. Se hace solo en el rango 0.\n- **`find_unused_parameters=True` por las dudas.** Recorre el grafo en cada paso; activalo solo si tu modelo tiene ramas que no siempre se usan.\n- **Pocos micro-lotes.** Con 8 etapas y 8 micro-lotes, casi la mitad del tiempo (46,7 %) es burbuja.\n- **Paralelismo de tensores entre nodos.** Su all-reduce por capa por una red más lenta que NVLink se come la ganancia.\n- **Semillas distintas en el pipeline.** Si cada rango construye las capas con otra semilla y después copia pesos, el modelo deja de ser el que creías.\n\n**Costos.** La comunicación no es gratis aunque se solape. El artículo de PyTorch DDP muestra los dos lados: en su conclusión dice que DDP con NCCL alcanza **escalabilidad casi lineal en 256 GPU** bien configurado; en su evaluación también reporta un caso en el que usar 256 GPU hace cada iteración **el doble de lenta** que en una sola, con lo que el factor real de escala es **256 × 50 % = 128**. Y con el backend Gloo en lugar de NCCL, la iteración se vuelve unas 3 veces más lenta en ResNet y 6 en BERT. La red y la configuración importan tanto como la cantidad de GPU.\n\n**Un caso real.** DeepSeek-V3 se preentrenó en 2.048 GPU H800 con 2,664 millones de horas de GPU: 2.664.000 / 2.048 ≈ 1.300 horas, unos **54 días**, que coincide con los \"unos 2 meses\" de la clase. LLaMA 3.1 405B usó 16.000 H100 y 30,84 millones de horas: 30.840.000 / 16.000 ≈ 1.928 horas, unos 80 días si todas hubieran trabajado todo el tiempo. Ninguno de los dos habría terminado sin combinar datos, pipeline y tensores (y, en el caso de DeepSeek, expertos)."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: planificar el entrenamiento de un modelo de 70.000 millones de parámetros",
+      "md": "Tenés 256 GPU de 80 GB en nodos de 8 con NVLink, y querés entrenar un modelo de 70.000 millones de parámetros con el mismo esquema de memoria de la clase (2 bytes de pesos, 2 de gradientes y 12 de estados del optimizador por parámetro).",
+      "pasos": [
+        "Calculá la memoria de pesos, gradientes y estados del optimizador, sin activaciones.",
+        "Decidí si alcanza con paralelismo de datos y justificá con un número.",
+        "Elegí un grado de tensores t y uno de pipeline p siguiendo las dos reglas de la clase, de modo que cada GPU quede con menos de 60 GB de esos estados (dejá 20 GB para activaciones).",
+        "Calculá el grado de paralelismo de datos d que te queda con las 256 GPU.",
+        "Si el lote global es de 512 secuencias, calculá cuántas secuencias procesa cada réplica y cuántos micro-lotes podés usar si cada micro-lote es de 4 secuencias. Calculá la burbuja con tu p.",
+        "Modificá el juguete del all-reduce para K = 16 y comprobá la fórmula 2(K − 1)/K × N con N = 32."
+      ],
+      "listo": "Está bien si: tu total da 1.120 GB, explicás que no entra en una GPU, elegís t = 8 y p = 4 (o una combinación con t ≤ 8 que deje menos de 60 GB por GPU), obtenés d = 8, calculás 64 secuencias por réplica y 16 micro-lotes, tu burbuja da 3/19 ≈ 15,8 % y el juguete imprime 60 valores enviados por GPU.",
+      "solucion": "**Memoria.** 70 × 10⁹ parámetros × (2 + 2 + 12) bytes = 70 × 16 = **1.120 GB**.\n\n**¿Alcanza con datos?** No: el paralelismo de datos replica el modelo entero en cada GPU, y 1.120 GB es 14 veces lo que tiene una GPU de 80 GB.\n\n**Tensores y pipeline.** La regla 1 dice tensores hasta el tamaño del nodo: t = 8, que reparte 1.120 / 8 = 140 GB por GPU, todavía demasiado. Hace falta pipeline entre nodos: con p = 2 quedan 70 GB (más de 60); con **p = 4**, 1.120 / (8 × 4) = **35 GB por GPU**, que deja lugar de sobra para activaciones. Cada réplica del modelo ocupa M = t · p = 32 GPU, es decir 4 nodos.\n\n**Datos.** d = 256 / 32 = **8 réplicas**.\n\n**Lote y burbuja.** 512 / 8 = **64 secuencias por réplica**. Con micro-lotes de 4: 64 / 4 = **16 micro-lotes**. Burbuja con K = p = 4 y M = 16: 3 / 19 ≈ **15,8 %**, justo en el borde de la regla M > 4K (acá M = 4K = 16); con micro-lotes de 2 tendrías 32 y una burbuja de 8,6 %.\n\n**Juguete.** Cambiá la línea del bucle a `for K, N in ((16, 32),):`. Cada GPU manda 2 × 15/16 × 32 = **60 valores**, y el programa debe imprimir 60 y la suma correcta en todas."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Para entrenar un LLM se reparte el trabajo en tres direcciones. **Datos**: cada GPU tiene el modelo y una parte del lote, y un **all-reduce en anillo** promedia gradientes con una comunicación que casi no crece con la cantidad de GPU; **DDP** la esconde detrás del backward con **baldes**. **Pipeline**: cada GPU tiene un grupo de capas, y los **micro-lotes** (GPipe, 1F1B, etapas intercaladas) achican la **burbuja** (K − 1)/(M + K − 1). **Tensores**: cada GPU tiene un pedazo de cada matriz, partida por columnas y por filas para comunicar **un all-reduce por bloque**. La receta: tensores dentro del nodo, pipeline entre nodos y datos con todo lo que sobra."
+    }
+  ],
+  "resumen": [
+    "Entrenar un LLM exige muchas GPU por tiempo (millones de horas de GPU) y por memoria: Qwen 3.5 9B necesita unos 150 GB para entrenar y una H100 tiene 80.",
+    "En **paralelismo de datos** cada GPU tiene el modelo entero; el **servidor de parámetros** sincroniza dos veces por paso y el **all-reduce** una sola.",
+    "El **all-reduce en anillo** (scatter-reduce más all-gather) hace que cada GPU mande 2(K − 1)/K × N datos, casi independiente de la cantidad de GPU.",
+    "**DDP** agrupa gradientes en **baldes** (25 MB por defecto) y lanza all-reduce asíncronos durante el backward para esconder la comunicación.",
+    "El **paralelismo de pipeline** parte por capas; los **micro-lotes** de GPipe reducen la burbuja a (K − 1)/(M + K − 1), y **1F1B** y las etapas intercaladas ahorran memoria y tiempo.",
+    "El **paralelismo de tensores** de Megatron parte A por columnas y B por filas con un all-reduce por bloque; se usa dentro del nodo, el pipeline entre nodos y los datos para escalar."
+  ],
+  "glosario": [
+    {
+      "es": "Servidor de parámetros",
+      "en": "Parameter server",
+      "def": "Esquema en el que trabajadores mandan gradientes a un servidor que agrega, actualiza y devuelve los parámetros."
+    },
+    {
+      "es": "NCCL",
+      "en": "NVIDIA Collective Communication Library",
+      "def": "Biblioteca de NVIDIA para operaciones colectivas y punto a punto entre GPU sobre PCIe, NVLink o InfiniBand."
+    },
+    {
+      "es": "All-reduce en anillo",
+      "en": "Ring all-reduce",
+      "def": "All-reduce en dos fases (scatter-reduce y all-gather) en el que cada GPU solo habla con su vecina."
+    },
+    {
+      "es": "Balde de gradientes",
+      "en": "Gradient bucket",
+      "def": "Grupo de gradientes que DDP sincroniza junto con un all-reduce asíncrono cuando todos están listos."
+    },
+    {
+      "es": "GPipe",
+      "en": "GPipe",
+      "def": "Paralelismo de pipeline que parte el lote en micro-lotes, corre todos los forwards y después todos los backwards."
+    },
+    {
+      "es": "Burbuja del pipeline",
+      "en": "Pipeline bubble",
+      "def": "Tiempo ocioso al llenar y vaciar el pipeline; en GPipe es (K − 1)/(M + K − 1)."
+    },
+    {
+      "es": "1F1B",
+      "en": "One forward, one backward",
+      "def": "Cronograma de pipeline que alterna un forward y un backward para tener menos micro-lotes en vuelo."
+    },
+    {
+      "es": "Paralelismo de tensores",
+      "en": "Tensor parallelism",
+      "def": "Partir cada multiplicación de matrices de una capa entre varias GPU."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Con un ring all-reduce de un gradiente de N elementos entre K GPU, ¿cuántos elementos manda cada GPU?",
+      "opciones": [
+        "N",
+        "K × N",
+        "2(K − 1)/K × N",
+        "N / K"
+      ],
+      "correcta": 2,
+      "explicacion": "Hay K − 1 pasos de scatter-reduce y K − 1 de all-gather, cada uno con un trozo de N/K: **2(K − 1)/K × N**, que tiende a 2N."
+    },
+    {
+      "pregunta": "¿Por qué DDP asigna los parámetros a los baldes en orden aproximadamente inverso al de `model.parameters()`?",
+      "opciones": [
+        "Para ahorrar memoria",
+        "Porque el backward calcula primero los gradientes de las últimas capas",
+        "Porque NCCL exige ese orden",
+        "Para que el forward sea más rápido"
+      ],
+      "correcta": 1,
+      "explicacion": "El backward va de la salida a la entrada: así los primeros baldes se completan antes y su all-reduce se **solapa** con el resto del cálculo."
+    },
+    {
+      "pregunta": "Un pipeline tiene 4 etapas y usás 8 micro-lotes. ¿Qué fracción del tiempo es burbuja según GPipe?",
+      "opciones": [
+        "3/8",
+        "3/11",
+        "4/12",
+        "1/4"
+      ],
+      "correcta": 1,
+      "explicacion": "(K − 1)/(M + K − 1) = 3/(8 + 4 − 1) = **3/11 ≈ 27 %**."
+    },
+    {
+      "pregunta": "En el MLP de Megatron, ¿por qué la primera matriz A se parte por columnas?",
+      "opciones": [
+        "Porque así cada GPU aplica GeLU a su parte sin comunicarse",
+        "Porque las columnas ocupan menos memoria",
+        "Porque NVLink solo transmite columnas",
+        "Porque así no hace falta ningún all-reduce en todo el bloque"
+      ],
+      "correcta": 0,
+      "explicacion": "Con A por columnas, cada GPU tiene salidas completas de su mitad y GeLU es elemento a elemento; por filas, tendría sumas parciales y habría que sincronizar antes de GeLU. Al final del bloque sí hay **un** all-reduce."
+    },
+    {
+      "pregunta": "Tenés nodos de 8 GPU con NVLink y una red más lenta entre nodos. ¿Qué combinación recomienda la clase?",
+      "opciones": [
+        "Tensores entre nodos y pipeline dentro del nodo",
+        "Solo pipeline",
+        "Tensores dentro del nodo, pipeline entre nodos y datos con el resto",
+        "Solo servidor de parámetros"
+      ],
+      "correcta": 2,
+      "explicacion": "Los tensores comunican en cada capa y necesitan NVLink; el pipeline solo manda activaciones en los bordes; el resto de las GPU se usa para **datos**."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "CMU 11-868 Large Language Model Systems: Syllabus (otoño 2026)",
+      "url": "https://llmsystem.github.io/llmsystem2026fall/docs/Syllabus"
+    },
+    {
+      "nombre": "Presentación: Distributed Data Parallel Training (Lei Li)",
+      "url": "https://llmsystem.github.io/llmsystem2026fall/slides/llmsys-12-data-parallel-training.pdf"
+    },
+    {
+      "nombre": "Presentación: Model Parallel Training (Lei Li)",
+      "url": "https://llmsystem.github.io/llmsystem2026fall/slides/llmsys-13-model-parallel.pdf"
+    },
+    {
+      "nombre": "Li y otros: PyTorch Distributed, Experiences on Accelerating Data Parallel Training (VLDB 2020)",
+      "url": "https://www.vldb.org/pvldb/vol13/p3005-li.pdf"
+    },
+    {
+      "nombre": "PyTorch: Distributed Data Parallel (nota de diseño)",
+      "url": "https://docs.pytorch.org/docs/2.15/notes/ddp.html"
+    },
+    {
+      "nombre": "Huang y otros: GPipe (arXiv 1811.06965)",
+      "url": "https://arxiv.org/abs/1811.06965"
+    },
+    {
+      "nombre": "Narayanan y otros: Efficient Large-Scale Language Model Training on GPU Clusters Using Megatron-LM (arXiv 2104.04473)",
+      "url": "https://arxiv.org/abs/2104.04473"
+    }
+  ],
+  "verificado": "2026-12-16",
+  "videos": [
+    {
+      "titulo": "CMU Advanced NLP Fall 2025 (18): Parallelism and Distributed Training",
+      "url": "https://www.youtube.com/watch?v=BilLWDoyJRs",
+      "idioma": "en",
+      "tema": "Panorama del paralelismo en el entrenamiento de LLM",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "PyTorch DDP Explained: Data Parallelism, AllReduce & Distributed Training",
+      "url": "https://www.youtube.com/watch?v=I40CSbBbXfA",
+      "idioma": "en",
+      "tema": "Paralelismo de datos con DDP y all-reduce",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "Let's Build Pipeline Parallelism from Scratch",
+      "url": "https://www.youtube.com/watch?v=D5F8kp_azzw",
+      "idioma": "en",
+      "tema": "Paralelismo de pipeline desde cero",
+      "verificado": "2026-12-16"
+    }
+  ]
+}

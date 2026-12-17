@@ -1,0 +1,392 @@
+{
+  "id": "C-1505",
+  "titulo": "Semana 5",
+  "subtitulo": "Entender por qué un Transformer es lento en GPU más allá de las multiplicaciones de matrices, y acelerarlo con fusión de kernels, menos sincronización, precisión mixta y reutilización de memoria, como LightSeq",
+  "modulo": "Carnegie Mellon University · 11-868: Large Language Model Systems · Módulo 5",
+  "programa": "cmu-11-868-llm-systems",
+  "minutos": 34,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Explicar por qué las operaciones que no son multiplicación de matrices dominan el tiempo de un Transformer en GPU",
+    "Calcular a mano cuánto tráfico de memoria y cuántos lanzamientos ahorra fusionar kernels",
+    "Derivar el gradiente q − p de la entropía cruzada con suavizado de etiquetas y entender por qué se fusiona",
+    "Reescribir LayerNorm y softmax para sincronizar menos sin perder estabilidad numérica",
+    "Aplicar precisión mixta y reutilización de memoria, y leer los resultados de LightSeq y LightSeq2",
+    "Acelerar la selección del haz en inferencia con recuperar y reordenar, y estimar ganancias reales con la ley de Amdahl"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla la **semana 5 de 11-868: Large Language Model Systems**, el curso de sistemas para modelos de lenguaje grandes de Carnegie Mellon (otoño de 2026, docente Lei Li). Según el cronograma oficial, la semana tiene un solo tema repartido en dos clases:\n\n- **Acelerar Transformers en GPU (partes 1 y 2)** (*Accelerating Transformer on GPU Part 1*, lunes 21/9, y *Part 2*, miércoles 23/9). Las dos usan el mismo juego de diapositivas, *Accelerating Transformer Training and Inference*. Lecturas: **LightSeq** (parte 1) y **LightSeq2** (parte 2), dos sistemas de ByteDance de los que Lei Li es coautor.\n\nEl cronograma no dice dónde termina la parte 1, así que seguimos el orden de las diapositivas: por qué acelerar, las cuatro técnicas de entrenamiento (fusión de kernels, menos sincronización, precisión mixta y reutilización de memoria), los resultados medidos y, al final, la aceleración de la inferencia.\n\nEl 23/9 vence la Tarea 3 (un Transformer solo decodificador en MiniTorch) y el viernes 25/9 hay un práctico, *Recitation 5: Lightseq demo* (ver [Recitations](#/leccion/C-1515)). La aplicación directa de esta semana es la tarea de aceleración con kernels CUDA de softmax y LayerNorm, que describimos más abajo. Para seguir el código CUDA conviene tener fresca la [semana 1](#/leccion/C-1501): hilos, bloques, grillas y memoria global."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Por qué acelerar y dónde se va el tiempo",
+      "md": "El Transformer se volvió la arquitectura universal: BERT, T5 y GPT en lenguaje; ViT y Swin en imágenes; wav2vec y HuBERT en voz; CLIP y Stable Diffusion entre texto e imagen. Y entrenarlo es caro: la clase abre comparando la huella de carbono de entrenar GPT-3 con **146 años** de uso de un auto.\n\nUn paso de entrenamiento tiene cinco etapas: **adelante** (calcular la pérdida), **atrás** (calcular gradientes), **sincronizar gradientes** entre réplicas, agregarlos y **actualizar parámetros**. La clase se concentra en lo que pasa **dentro de una GPU** para modelos que entran en su memoria; el reparto entre muchas GPU viene en semanas siguientes.\n\n¿Qué operaciones hay en una capa? Las grandes multiplicaciones de matrices (**GEMM**: las proyecciones Q, K, V, la salida de la atención y las dos capas de la red *feed-forward*) y una cola de operaciones chicas: softmax, dropout, sumas residuales, LayerNorm, activaciones, el embedding y la pérdida. Las GEMM ya están muy optimizadas en **cuBLAS**, la biblioteca de NVIDIA. Las chicas parecen baratas porque hacen pocas cuentas, pero cada una **lee y escribe un tensor entero** de la memoria global de la GPU, y en las GPU modernas el cómputo creció mucho más rápido que el ancho de banda. Son operaciones **limitadas por memoria**: la GPU se pasa el tiempo esperando datos.\n\nLa idea de LightSeq y LightSeq2 es dejar las GEMM a cuBLAS y escribir **kernels propios** para todo lo demás, con cuatro técnicas: fusionar kernels, reducir sincronizaciones, usar precisión mixta y reutilizar memoria. La clase compara bibliotecas: LightSeq2 da entrenamiento e inferencia completos; DeepSpeed sumó un kernel de Transformer en octubre de 2022; TensorRT-LLM (antes FasterTransformer) es solo para inferencia."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Técnica 1: fusión de kernels",
+      "md": "Cada **lanzamiento de kernel** cuesta, según la clase, unos **3 a 5 µs**, alrededor de 4.000 ciclos, antes de hacer una sola cuenta. Y cada kernel que trabaja sobre la salida del anterior tiene que **volver a leerla** de memoria global.\n\nEl ejemplo de la diapositiva: calcular $C = A + B$ y después $E = C + D$ son dos kernels con **4 lecturas y 2 escrituras** de tensores (A, B, escribir C; leer C, D, escribir E). Fusionados en $E = A + B + D$ es un kernel con **3 lecturas y 1 escritura**: C nunca toca la memoria global, vive en registros.\n\nLightSeq aplica la idea a cada operación que no es GEMM:\n\n- **Embedding hacia adelante**: $y = \\mathrm{Dropout}(s \\cdot E_w + P_p)$, buscar la fila del token, escalar, sumar el embedding de posición y aplicar dropout. De **5 lanzamientos a 1**.\n- **Embedding hacia atrás**: $\\nabla E = \\mathrm{ReduceSum}(s \\cdot \\nabla y \\odot \\mathrm{Mask})$. Como un token puede repetirse en el lote, varios hilos escriben la misma fila del gradiente: se acumula con `atomicAdd`, una suma atómica que evita que dos hilos se pisen. De **3 lanzamientos a 1**.\n- **Bloques de atención y feed-forward**: sesgo + dropout + residual, o sesgo + ReLU, se fusionan alrededor de cada GEMM.\n- **Atención cruzada por capas en lote** (LightSeq2): en un codificador-decodificador, cada capa del decodificador proyecta las claves y valores del codificador con sus propios pesos. Como la entrada es la misma, se apilan los pesos $[W_1 \\dots W_L]$ y se hace **una sola GEMM grande** en vez de $L$ chicas."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: cuánto ahorra fusionar dos sumas",
+      "md": "Tensores de lote 8, largo 512 y dimensión oculta 1.024 en FP16. Suponemos, como valores **ilustrativos**, 4 µs por lanzamiento (el medio del rango de la clase) y 2.000 GB/s de ancho de banda.",
+      "pasos": [
+        "Elementos por tensor: 8 × 512 × 1.024 = 4.194.304. En FP16 (2 bytes) son 8.388.608 bytes, 8 MiB.",
+        "Sin fusión: el primer kernel lee A y B y escribe C (3 tensores); el segundo lee C y D y escribe E (3 más). Total 6 × 8 MiB = 48 MiB = 50.331.648 bytes.",
+        "Tiempo de memoria: 50.331.648 / 2 × 10¹² B/s ≈ 25,2 µs. Más 2 lanzamientos × 4 µs = 8 µs. Total ≈ 33,2 µs.",
+        "Con fusión: un kernel lee A, B y D y escribe E: 4 × 8 MiB = 32 MiB = 33.554.432 bytes, ≈ 16,8 µs, más un lanzamiento de 4 µs. Total ≈ 20,8 µs.",
+        "Aceleración: 33,2 / 20,8 ≈ 1,6 veces. Las sumas (4 millones por kernel) no cuentan: con cientos de TFLOPS tardan nanosegundos. Todo el tiempo es memoria y lanzamiento.",
+        "Con tensores chicos, por ejemplo una sola secuencia en inferencia, el lanzamiento pesa todavía más: con 64 KiB por tensor la memoria tarda centésimas de µs y los 4 µs por kernel son casi todo el costo. Por eso fusionar 5 kernels en 1 rinde más en inferencia."
+      ]
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: contar lanzamientos y bytes, con y sin fusión",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\nclass GPUdeJuguete:\n    \"\"\"Cuenta lanzamientos de kernel y bytes que se leen o escriben en memoria global.\"\"\"\n    def __init__(self, costo_lanzamiento_us=4.0, ancho_banda_gbs=2000):\n        self.lanzamientos, self.bytes = 0, 0\n        self.lanz_us, self.bw = costo_lanzamiento_us, ancho_banda_gbs\n    def kernel(self, fn, *entradas):\n        self.lanzamientos += 1\n        salida = fn(*entradas)\n        self.bytes += sum(x.nbytes for x in entradas) + salida.nbytes\n        return salida\n    def tiempo_us(self):\n        return self.lanzamientos * self.lanz_us + self.bytes / (self.bw * 1e3)\n\nrng = np.random.default_rng(0)\nforma = (8, 512, 1024)                      # lote x largo x oculto\nA, B, D = (rng.standard_normal(forma).astype(np.float16) for _ in range(3))\n\n# Sin fusión: C = A + B y después E = C + D (dos kernels)\ng1 = GPUdeJuguete()\nC = g1.kernel(np.add, A, B)\nE1 = g1.kernel(np.add, C, D)\n\n# Con fusión: E = A + B + D en un solo kernel\ng2 = GPUdeJuguete()\nE2 = g2.kernel(lambda a, b, d: a + b + d, A, B, D)\n\nprint(\"mismo resultado:\", np.array_equal(E1, E2))\nfor nombre, g in [(\"sin fusión\", g1), (\"con fusión\", g2)]:\n    print(f\"{nombre}: lanzamientos = {g.lanzamientos}, {g.bytes / 2**20:.0f} MiB movidos, \"\n          f\"~{g.tiempo_us():.1f} µs\")\nprint(f\"aceleración estimada: {g1.tiempo_us() / g2.tiempo_us():.2f}x\")\n\n# Embedding: y = Dropout(s * E[w] + P[pos]) en 5 kernels o en 1\nV, d, L = 1000, 1024, 512\nEtab = rng.standard_normal((V, d)).astype(np.float16)\nPtab = rng.standard_normal((L, d)).astype(np.float16)\nids = rng.integers(0, V, size=L)\nmascara = (rng.uniform(size=(L, d)) > 0.1).astype(np.float16)\ns, p = np.float16(np.sqrt(d)), 0.1\nfilas = Etab[ids]                               # lo que lee un lookup: L filas de d\ng3 = GPUdeJuguete()\nx = g3.kernel(np.copy, filas)                   # 1) buscar filas\nx = g3.kernel(lambda t: t * s, x)               # 2) escalar\nx = g3.kernel(np.add, x, Ptab)                  # 3) sumar posición\nx = g3.kernel(np.multiply, x, mascara)          # 4) aplicar máscara de dropout\ny1 = g3.kernel(lambda t: t / np.float16(1 - p), x)   # 5) reescalar\ng4 = GPUdeJuguete()\ny2 = g4.kernel(lambda f, P, m: (f * s + P) * m / np.float16(1 - p), filas, Ptab, mascara)\nprint(\"embedding: iguales =\", np.allclose(y1, y2, atol=1e-2))\nfor nombre, g in [(\"5 kernels\", g3), (\"1 kernel \", g4)]:\n    print(f\"  {nombre}: {g.bytes / 2**20:.0f} MiB movidos, ~{g.tiempo_us():.1f} µs\")",
+      "salida": "mismo resultado: True\nsin fusión: lanzamientos = 2, 48 MiB movidos, ~33.2 µs\ncon fusión: lanzamientos = 1, 32 MiB movidos, ~20.8 µs\naceleración estimada: 1.60x\nembedding: iguales = True\n  5 kernels: 12 MiB movidos, ~26.3 µs\n  1 kernel : 4 MiB movidos, ~6.1 µs",
+      "pie": "Con NumPy. La clase GPUdeJuguete no mide una GPU: cuenta lanzamientos y bytes y aplica el mismo modelo de costo ilustrativo del ejemplo resuelto (4 µs por lanzamiento, 2.000 GB/s). Sirve para razonar el orden de magnitud, no para predecir un tiempo real."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "La pérdida fusionada: suavizado de etiquetas y gradiente q − p",
+      "md": "La última operación del modelo también se fusiona. Con **suavizado de etiquetas** (*label smoothing*), la etiqueta objetivo deja de ser un vector *one-hot*: $p = (1 - \\alpha) y + \\frac{\\alpha}{V} \\mathbf{1}$, con $0 < \\alpha < 1$ y $V$ el tamaño del vocabulario. El modelo deja de ser castigado por no poner 100 % en la respuesta correcta, lo que reduce el exceso de confianza.\n\nSi $q = \\mathrm{softmax}(x)$ es la salida del modelo, la pérdida es la entropía cruzada $-\\sum_i p_i \\log q_i$ y su gradiente respecto de los logits tiene una forma muy simple: $\\nabla x = q - p$.\n\nLightSeq aprovecha eso en el **operador de criterio fusionado**. Hacia adelante, un kernel hace softmax, logaritmo y producto interno con $p$ en una pasada. Hacia atrás, el gradiente es una **operación elemento a elemento** (cada posición se calcula sola, sin mirar a las vecinas): $q_i - p_i$. No hace falta guardar ni recorrer nada más. Con vocabularios de decenas de miles de tokens y miles de posiciones por lote, ese tensor de logits es de los más grandes del modelo, así que tocarlo una vez en lugar de tres se nota."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: el gradiente de la pérdida suavizada es q − p",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\ndef perdida_suavizada(x, y, alfa):\n    \"\"\"Entropía cruzada con suavizado de etiquetas: p = (1 - alfa) * one_hot + alfa / V.\"\"\"\n    V = x.size\n    p = np.full(V, alfa / V); p[y] += 1 - alfa\n    log_q = x - x.max() - np.log(np.exp(x - x.max()).sum())   # log-softmax estable\n    return -(p * log_q).sum(), p, np.exp(log_q)\n\nrng = np.random.default_rng(1)\nx = rng.normal(size=6)          # logits de un vocabulario de 6 tokens\ny, alfa = 2, 0.1\nL, p, q = perdida_suavizada(x, y, alfa)\ngrad_analitico = q - p          # lo que calcula el kernel fusionado, elemento a elemento\n\n# Verificación con diferencias finitas\neps = 1e-6\ngrad_numerico = np.array([(perdida_suavizada(x + eps * np.eye(6)[i], y, alfa)[0] - L) / eps\n                          for i in range(6)])\nprint(\"pérdida:\", round(L, 4))\nprint(\"q - p      :\", grad_analitico.round(4))\nprint(\"numérico   :\", grad_numerico.round(4))\nprint(\"coinciden:\", np.allclose(grad_analitico, grad_numerico, atol=1e-4))\nprint(\"suma del gradiente:\", round(grad_analitico.sum(), 10))",
+      "salida": "pérdida: 1.916\nq - p      : [ 0.1339  0.2256 -0.7684  0.0123  0.2468  0.1498]\nnumérico   : [ 0.1339  0.2256 -0.7684  0.0123  0.2468  0.1498]\ncoinciden: True\nsuma del gradiente: 0.0",
+      "pie": "Con NumPy. Verifica con diferencias finitas que el gradiente que calcula el kernel fusionado (q − p) es el correcto. Que la suma dé 0 es esperable: q y p suman 1 cada una."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Técnica 2: menos sincronización en LayerNorm y softmax",
+      "md": "LayerNorm y softmax son **reducciones**: cada salida depende de toda la fila (su media, su máximo, su suma). En CUDA, una reducción dentro de un bloque necesita que los hilos se esperen entre sí con **`__syncthreads()`**, una barrera: ningún hilo sigue hasta que todos llegaron. Cada barrera deja hilos ociosos, así que menos barreras es más velocidad.\n\n**LayerNorm hacia adelante.** La forma de libro calcula primero la media $\\mu(x)$ (una reducción y una sincronización) y después la varianza $\\mu((x - \\mu)^2)$ (otra reducción, otra sincronización). LightSeq reescribe la varianza como\n$$\\sigma^2(x) = \\mu(x^2) - \\mu(x)^2$$\ny calcula $\\sum x$ y $\\sum x^2$ **en la misma reducción**: de dos sincronizaciones a una. Con un detalle crucial: **guarda en FP16 pero calcula en FP32**. La fórmula de una pasada resta dos números grandes y parecidos, y en baja precisión eso pierde casi todos los dígitos; el juguete de abajo lo muestra.\n\n**LayerNorm hacia atrás.** El gradiente tiene varios productos internos por fila; reordenando el álgebra se calculan todos en una sola reducción, también con una sola sincronización.\n\n**Softmax hacia adelante.** Para que $e^{x}$ no se desborde se resta el máximo de la fila: $\\mathrm{softmax}(x)_i = e^{x_i - m} / \\sum_j e^{x_j - m}$. Son dos reducciones (máximo y suma de exponenciales), dos sincronizaciones. Acá la ganancia viene de otro lado: la clase muestra que los parámetros de lanzamiento dependen de la forma (por ejemplo, filas de hasta 32 columnas o entre 32 y 64), y que LightSeq genera con **plantillas de C++** una versión del kernel para cada rango de largo, de modo que cada fila entre en registros y las reducciones se hagan dentro de un *warp* (32 hilos que avanzan juntos), sin pasar por memoria compartida."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "LayerNorm en CUDA: una sola reducción para media y varianza",
+      "lenguaje": "texto",
+      "codigo": "// LayerNorm hacia adelante: un bloque por fila, guardar en fp16 y calcular en fp32.\n// blockDim.x tiene que ser potencia de 2 (por ejemplo 256).\n#include <cuda_fp16.h>\n\n__global__ void layernorm_fw(const half* x, const float* gamma, const float* beta,\n                             half* y, int H, float eps) {\n  extern __shared__ float compartida[];          // 2 * blockDim.x floats\n  float* s1 = compartida;                        // sumas parciales de x\n  float* s2 = compartida + blockDim.x;           // sumas parciales de x^2\n  const half* fila = x + (size_t)blockIdx.x * H;\n  half* sal = y + (size_t)blockIdx.x * H;\n\n  float suma = 0.f, suma2 = 0.f;\n  for (int i = threadIdx.x; i < H; i += blockDim.x) {\n    float v = __half2float(fila[i]);\n    suma += v;\n    suma2 += v * v;\n  }\n  s1[threadIdx.x] = suma;\n  s2[threadIdx.x] = suma2;\n  __syncthreads();\n\n  // Una sola reducción en árbol que lleva las dos sumas juntas\n  for (int paso = blockDim.x / 2; paso > 0; paso /= 2) {\n    if (threadIdx.x < paso) {\n      s1[threadIdx.x] += s1[threadIdx.x + paso];\n      s2[threadIdx.x] += s2[threadIdx.x + paso];\n    }\n    __syncthreads();\n  }\n  float media = s1[0] / H;\n  float var = s2[0] / H - media * media;         // mu(x^2) - mu(x)^2\n  float inv = rsqrtf(var + eps);\n\n  for (int i = threadIdx.x; i < H; i += blockDim.x) {\n    float v = (__half2float(fila[i]) - media) * inv;\n    sal[i] = __float2half(v * gamma[i] + beta[i]);\n  }\n}\n\n// Lanzamiento: una fila por bloque, 256 hilos, memoria compartida para las dos sumas\n// layernorm_fw<<<filas, 256, 2 * 256 * sizeof(float)>>>(x, gamma, beta, y, H, 1e-5f);",
+      "pie": "CUDA C++ (va como texto porque C++ no está en la lista de lenguajes de la web). Compila con `nvcc` en una GPU NVIDIA; no se ejecutó acá. Es una versión didáctica: un bloque por fila y reducción en árbol con memoria compartida. LightSeq y la tarea del curso van más lejos: leen cuatro valores por vez con `float4` y reducen dentro del warp con instrucciones de intercambio entre hilos."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: varianza de una pasada, FP16 y softmax estable",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\ndef var_dos_pasadas(x):               # dos reducciones: media y después desvíos al cuadrado\n    m = x.mean(dtype=x.dtype)\n    return ((x - m) ** 2).mean(dtype=x.dtype)\n\ndef var_una_pasada(x):                # una reducción conjunta: mu(x^2) - mu(x)^2\n    return (x * x).mean(dtype=x.dtype) - x.mean(dtype=x.dtype) ** 2\n\nrng = np.random.default_rng(3)\nfila = rng.normal(size=1024)                         # desvío estándar 1\nprint(\"media | exacta | 2 pasadas fp32 | 1 pasada fp32 | 1 pasada todo fp16\")\nfor media in (0.0, 300.0, 3000.0):\n    v = fila + media\n    exacta = np.var(v)\n    with np.errstate(over=\"ignore\", invalid=\"ignore\"):\n        solo16 = var_una_pasada(v.astype(np.float16))\n    print(f\"{media:6.0f} | {exacta:.4f} | {var_dos_pasadas(v.astype(np.float32)):.4f} | \"\n          f\"{var_una_pasada(v.astype(np.float32)):.4f} | {float(solo16)}\")\nprint(\"guardar en fp16 y calcular en fp32, 1 pasada, media 0:\", round(float(var_una_pasada(\n      fila.astype(np.float16).astype(np.float32))), 4))\n\n# Softmax: restar el máximo (primera reducción) antes de sumar exponenciales (segunda)\nz = np.array([12.0, 11.0, 9.0, 3.0], dtype=np.float16)\nwith np.errstate(over=\"ignore\", invalid=\"ignore\"):\n    ingenua = np.exp(z) / np.exp(z).sum()\nestable = np.exp(z - z.max()) / np.exp(z - z.max()).sum()\nprint(\"softmax ingenua en fp16:\", ingenua)\nprint(\"softmax restando el máximo:\", estable.round(4))",
+      "salida": "media | exacta | 2 pasadas fp32 | 1 pasada fp32 | 1 pasada todo fp16\n     0 | 1.0085 | 1.0085 | 1.0085 | 1.0087890625\n   300 | 1.0085 | 1.0085 | 1.0078 | nan\n  3000 | 1.0085 | 1.0085 | 2.0000 | nan\nguardar en fp16 y calcular en fp32, 1 pasada, media 0: 1.0086\nsoftmax ingenua en fp16: [nan  0.  0.  0.]\nsoftmax restando el máximo: [7.051e-01 2.595e-01 3.510e-02 1.000e-04]",
+      "pie": "Con NumPy. La fórmula de una pasada anda bien cuando la media es chica, se degrada en FP32 cuando la media es grande respecto del desvío (con media 3.000 da 2,0 en vez de 1,0) y en FP16 puro ni siquiera llega: la suma de cuadrados desborda el máximo de FP16 (65.504). Por eso el kernel guarda en FP16 y acumula en FP32. La softmax sin restar el máximo da NaN en FP16."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Técnicas 3 y 4: precisión mixta y reutilización de memoria",
+      "md": "**Precisión mixta.** FP16 ocupa la mitad que FP32: la mitad de memoria y el doble de datos por segundo con el mismo ancho de banda. Además los Tensor Cores dan, según la clase, **hasta 8 veces más FLOPs** en FP16 que en FP32, y la H100 suma FP8. La regla: adelante y atrás pueden ir en baja precisión, pero la **actualización de parámetros en el optimizador necesita FP32**, porque un paso de aprendizaje chico sumado a un peso grande se pierde en FP16. NVIDIA APEX automatiza la precisión mixta capa por capa, pero no hace la optimización fina de memoria que necesita un LLM.\n\nLightSeq2 acelera esa actualización: guarda parámetros y gradientes en FP16, hace la cuenta en FP32 dentro de un **único kernel** y ubica todos los parámetros en un **espacio de trabajo contiguo** (*linked workspace*). En vez de lanzar un kernel por tensor de parámetros (cientos por paso), lanza uno solo que recorre todo el bloque.\n\n**Reutilización de memoria.** Con $B$ el lote, $L$ el largo y $H$ la dimensión oculta, la clase marca los tensores de la atención, del orden de $B \\times L^2 \\times H$, como el cuello de botella de memoria: crecen con el cuadrado del largo. En la pasada hacia atrás de la autoatención, LightSeq2 analiza qué tensores ya no se necesitan y **reutiliza su memoria** para los siguientes (por ejemplo, el espacio de $\\nabla \\mathrm{out}$ sirve para $\\nabla Y$). La memoria total pasa a ser el máximo de lo que se necesita a la vez, no la suma, y se reserva una vez al principio en lugar de pedir y liberar en cada paso. El resultado medido: **6 GB menos** de memoria en Transformer Base y Large, que se traducen en lotes más grandes."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Qué hacer con cada operación de una capa",
+      "mermaid": "flowchart TD\n  A[\"Operación de la capa\"] --> B{\"¿Es una multiplicación de matrices grande?\"}\n  B -- sí --> C[\"cuBLAS en FP16 con Tensor Cores\"]\n  B -- no --> D{\"¿Es elemento a elemento?\"}\n  D -- sí --> E[\"Fusionar con la operación vecina: un kernel, una lectura\"]\n  D -- no --> F{\"¿Es una reducción por fila?\"}\n  F -- sí --> G[\"Kernel propio: menos barreras, plantillas por largo, acumular en FP32\"]\n  F -- no --> H[\"Revisar memoria: reutilizar buffers y reservar una vez\"]\n  C --> I[\"Actualización en un solo kernel FP32\"]\n  E --> I\n  G --> I\n  H --> I",
+      "pie": "Síntesis propia de las cuatro técnicas de la clase Accelerating Transformer Training and Inference: fusión de kernels, menos sincronización, precisión mixta y reutilización de memoria."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Lo que midió LightSeq2 en entrenamiento",
+      "columnas": [
+        "Experimento",
+        "Hardware y línea de base",
+        "Resultado"
+      ],
+      "filas": [
+        [
+          "Traducción WMT14 inglés-alemán, Transformer 24 + 24 capas",
+          "8 A100; Fairseq + Apex",
+          "1,4 a 3,5X en total (V100: 1,4 a 2,8X; A100: 1,5 a 3,5X); paso de 457 ms a 214 ms"
+        ],
+        [
+          "Por operador, mismo experimento",
+          "8 A100",
+          "LayerNorm 4X; softmax 2,5 a 3,4X; dropout 1,1 a 2,5X; actualización 2,3X"
+        ],
+        [
+          "Escalabilidad",
+          "1 a 5 nodos de 8 A100",
+          "1,12 a 1,41X"
+        ],
+        [
+          "GPT-2 Large en WikiText",
+          "Hugging Face",
+          "1,6 a 1,9X en 8 A100; 1,7 a 1,8X en 8 V100"
+        ],
+        [
+          "BERT en MRPC",
+          "8 V100; Hugging Face y DeepSpeed",
+          "1,28X y 1,44X"
+        ],
+        [
+          "ViT en CIFAR-10",
+          "8 V100; Hugging Face",
+          "1,2 a 1,7X"
+        ],
+        [
+          "Memoria",
+          "Transformer Base y Large",
+          "6 GB menos"
+        ]
+      ],
+      "pie": "Cifras de las diapositivas de la clase. El abstract de LightSeq2 resume: entre 1,4 y 3,5 veces más rápido que sistemas previos en distintas GPU, y 308 % de aceleración de entrenamiento en WMT14 inglés-alemán."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Aceleración por operador en WMT14 (8 A100)",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "LayerNorm",
+            "Softmax",
+            "Dropout",
+            "Actualización"
+          ],
+          "datasets": [
+            {
+              "label": "Mínimo medido (veces)",
+              "data": [
+                4,
+                2.5,
+                1.1,
+                2.3
+              ]
+            },
+            {
+              "label": "Máximo medido (veces)",
+              "data": [
+                4,
+                3.4,
+                2.5,
+                2.3
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "beginAtZero": true,
+              "title": {
+                "display": true,
+                "text": "Aceleración frente a Fairseq + Apex (veces)"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Datos reales de la diapositiva de resultados de LightSeq2 (WMT14 inglés-alemán). Donde la clase da un solo valor, mínimo y máximo coinciden. LayerNorm, la reducción más reescrita, es la que más gana."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Acelerar la inferencia: búsqueda en haz y HARS",
+      "md": "La segunda mitad de las diapositivas pasa a la **inferencia**, el tema del paper de LightSeq (2020). En inferencia no hay pasada hacia atrás ni gradientes, pero aparece un problema nuevo: la **decodificación**. Con búsqueda en haz (la viste en la [semana 4](#/leccion/C-1504)) de tamaño $k$, en cada paso hay que elegir los $k$ mejores entre $k \\times V$ logits. Con $k = 4$ y $V = 32.000$ son 128.000 números para ordenar en cada token generado, y ordenar en GPU es caro porque es difícil de paralelizar.\n\nLa clase presenta **HARS** (*Hierarchical Auto-Regressive Search*), que cambia el ordenamiento por operaciones paralelas en dos etapas:\n\n1. **Recuperar**: partir los logits en grupos, sacar el máximo de cada grupo (una reducción paralela), usar esos máximos para fijar un umbral aproximado de top-k y quedarse solo con los logits que lo superan.\n2. **Reordenar**: ordenar solo esos candidatos.\n\nEl ejemplo de la clase usa haz 2 y vocabulario 8: después de recuperar quedan 5 candidatos, y solo esos se ordenan. Si el umbral es el $k$-ésimo mayor de los máximos de grupo, es una cota segura: ningún elemento del verdadero top-k puede estar por debajo, porque hay al menos $k$ elementos (los máximos) que lo igualan o superan.\n\nOtros detalles de la implementación en GPU: compartir memoria de tensores entre capas, usar casi todo en FP16, leer con tipos vectoriales (`float4` y `half2`) para aprovechar el ancho de banda, y no guardar resultados intermedios ni gradientes, como `torch.no_grad()`. El software tiene una API de Python sobre operadores de C++ y kernels CUDA, con modelos listos (Transformer, BERT, GPT-2, ViT) y se integra reemplazando capas de Hugging Face o con `lightseq-train` en Fairseq. Los resultados: **hasta 14 veces** más rápido en traducción (con lotes grandes) y **6 veces** en GPT-2; el abstract del paper agrega **1,4 veces** frente a FasterTransformer."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: top-k del haz ordenando todo o con recuperar y reordenar",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\ndef topk_ordenando(logits, k):\n    \"\"\"Lo ingenuo: ordenar los k x V logits del haz completo.\"\"\"\n    plano = logits.ravel()\n    idx = np.argsort(plano)[::-1][:k]\n    return idx, plano.size\n\ndef topk_hars(logits, k, grupos):\n    \"\"\"Recuperar y reordenar: máximos por grupo -> umbral -> ordenar solo lo que lo supera.\"\"\"\n    plano = logits.ravel()\n    maximos = plano.reshape(grupos, -1).max(axis=1)      # 1) un máximo por grupo (paralelo)\n    umbral = np.sort(maximos)[::-1][k - 1]               # 2) el k-ésimo máximo: cota segura\n    candidatos = np.flatnonzero(plano >= umbral)          # 3) filtrar (paralelo)\n    orden = candidatos[np.argsort(plano[candidatos])[::-1]][:k]   # 4) reordenar pocos\n    return orden, candidatos.size\n\nrng = np.random.default_rng(5)\nk, V = 4, 32_000                         # tamaño de haz y vocabulario\nlogits = rng.normal(size=(k, V)).astype(np.float32)\na, n_a = topk_ordenando(logits, k)\nb, n_b = topk_hars(logits, k, grupos=256)\nprint(\"mismos top-k:\", np.array_equal(a, b))\nprint(f\"elementos ordenados: {n_a:,} ingenuo contra {n_b:,} con recuperar y reordenar\")\nprint(\"(haz, token) elegidos:\", [divmod(int(i), V) for i in b])",
+      "salida": "mismos top-k: True\nelementos ordenados: 128,000 ingenuo contra 4 con recuperar y reordenar\n(haz, token) elegidos: [(1, 25962), (0, 29928), (2, 3189), (3, 15253)]",
+      "pie": "Con NumPy. Los logits son aleatorios y por eso quedan muy pocos candidatos; con logits reales, más parejos, quedan más, pero siempre muchos menos que k × V. En GPU, el máximo por grupo y el filtrado corren en paralelo; solo el reordenamiento final es secuencial."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "La tarea de aceleración: softmax y LayerNorm en CUDA",
+      "md": "Las diapositivas avisan que LayerNorm y softmax se implementan en la tarea. En la página de tareas publicada figura como **Assignment 4: Transformer CUDA Acceleration**, y el cronograma pone el vencimiento de la Tarea 4 el 7/10. Toma el Transformer de la Tarea 3 (hecho en MiniTorch, la biblioteca didáctica del curso) y le pide:\n\n- **Softmax hacia adelante** (`ker_attn_softmax`, 20 puntos), con un kernel de referencia para filas de hasta 32 columnas. Objetivo: unas **6,5 veces** más rápido en promedio.\n- **Softmax hacia atrás** (`launch_attn_softmax_bw`, 20 puntos), con plantillas para largos máximos de 32 a 2.048. Objetivo: unas **5,5 veces**.\n- **LayerNorm hacia adelante** (`ker_layer_norm`, 20 puntos), con lecturas `float4`, reducción por bloque y la varianza como $\\mu(x^2) - \\mu(x)^2 + \\epsilon$. Objetivo: unas **15,8 veces**.\n- **LayerNorm hacia atrás** (`ker_ln_bw_dinp` para el gradiente de la entrada y `ker_ln_bw_dgamma_dbetta` para el de los parámetros, 20 puntos), con grupos cooperativos y `g.shfl_down`. Objetivo: unas **3,7 veces**.\n- **Usar los kernels fusionados en el Transformer** (20 puntos) y entrenar una época con y sin ellos. Objetivo: **1,1 veces** de punta a punta.\n\nMirá el último número: kernels 4 a 16 veces más rápidos dan un modelo apenas 10 % más rápido. No es un error: es la ley de Amdahl, y está en los errores comunes de abajo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes, límites y un caso real",
+      "md": "**Errores comunes.**\n\n- **Optimizar lo que no pesa.** La ley de Amdahl dice que si una parte ocupa una fracción $f$ del tiempo y la acelerás $s$ veces, el total mejora $1 / ((1 - f) + f/s)$. Si softmax y LayerNorm fueran, digamos, el 11 % del tiempo (valor **ilustrativo**) y las acelerás 6 veces: $1 / (0,89 + 0,11/6) \\approx 1,10$. Eso explica el 1,1X de la tarea. Antes de escribir un kernel, perfilá con Nsight Systems o el *profiler* de PyTorch.\n- **Fusionar sin medir el tráfico.** La fusión rinde cuando elimina lecturas y escrituras de tensores intermedios. Si una operación ya lee una vez y escribe una vez, no hay nada que ahorrar.\n- **Usar la varianza de una pasada en baja precisión.** $\\mu(x^2) - \\mu(x)^2$ resta números grandes y parecidos: acumulá siempre en FP32.\n- **Hacer la actualización del optimizador en FP16.** Los pasos chicos se pierden; la copia de parámetros que se actualiza tiene que ser FP32.\n- **Olvidar las sumas atómicas en el gradiente del embedding.** Si dos posiciones del lote tienen el mismo token, dos hilos suman en la misma fila; sin `atomicAdd` uno pisa al otro y el gradiente queda mal sin ningún error visible.\n\n**Límites.** Todo lo de esta semana supone que el modelo entra en **una** GPU. Cuando no entra, aparecen el paralelismo de datos y el particionado de parámetros que vienen después en el curso (las lecturas que deja la clase son los papers de PyTorch Distributed y de FSDP). Y muchas de estas fusiones hoy las hacen solos los compiladores, como `torch.compile`, o kernels como FlashAttention; entender qué fusionan te sirve para saber cuándo confiar en ellos. En la [semana 6](#/leccion/C-1506) vas a ver el mismo problema en TPU, con JAX y Pallas.\n\n**Caso real con fuente.** LightSeq2 entrenó un Transformer de 24 capas de codificador y 24 de decodificador en WMT14 inglés-alemán con 8 A100: el paso bajó de **457 ms con Fairseq a 214 ms**, y el abstract del paper resume **308 %** de aceleración de entrenamiento en ese banco de pruebas. No cambió el modelo ni el resultado: solo cómo se ejecuta en la GPU."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: fusionar la salida de un bloque y medir qué ganás",
+      "md": "Al final de cada bloque de un Transformer se hace sesgo + dropout + suma residual. Vas a modelar esa cola con el juguete, fusionarla, escribir una LayerNorm de una pasada segura y estimar el efecto de punta a punta.",
+      "pasos": [
+        "Con `GPUdeJuguete`, escribí la versión sin fusión en tres kernels: `t = x + sesgo`, `t = t * mascara / (1 - p)` y `y = t + residual`, para tensores de 8 × 512 × 1.024 en FP16 (el sesgo es un vector de 1.024).",
+        "Escribí la versión fusionada en un kernel y verificá con `np.allclose` que da lo mismo.",
+        "Anotá lanzamientos, MiB movidos y tiempo estimado de las dos versiones, y calculá la aceleración.",
+        "Escribí `layernorm_una_pasada(x)` en NumPy que reciba una matriz FP16, acumule en FP32 la suma y la suma de cuadrados por fila y normalice. Compará con una LayerNorm de dos pasadas en FP64 para filas con media 0 y con media 300.",
+        "Si esa cola ocupara el 5 % del tiempo de un paso de entrenamiento (supuesto ilustrativo), calculá con Amdahl la mejora total que da tu aceleración."
+      ],
+      "listo": "Está bien si: la versión fusionada coincide con la de tres kernels; tu cuenta da 3 lanzamientos contra 1 y 64 MiB contra 32 MiB (el sesgo pesa 2 KiB y se puede despreciar); tu LayerNorm difiere de la de referencia en menos de 1e-2 con media 0; y la mejora total que calculás con Amdahl queda por debajo de 1,05.",
+      "solucion": "**Tráfico.** Cada tensor de 8 × 512 × 1.024 en FP16 pesa 8 MiB. Sin fusión: el kernel 1 lee x y escribe t (16 MiB); el 2 lee t y la máscara y escribe t (24 MiB); el 3 lee t y el residual y escribe y (24 MiB): **64 MiB** y 3 lanzamientos. Fusionado: lee x, máscara y residual y escribe y: **32 MiB** y 1 lanzamiento. Con el modelo del juguete: 64 MiB ≈ 67.108.864 B / 2 × 10¹² ≈ 33,6 µs + 12 µs ≈ 45,6 µs, contra 16,8 + 4 ≈ 20,8 µs: unas **2,2 veces**.\n\n**LayerNorm.** `x32 = x.astype(np.float32)`; `m = x32.mean(1, keepdims=True)`; `v = (x32 * x32).mean(1, keepdims=True) - m**2`; `y = (x32 - m) / np.sqrt(v + 1e-5)`. Con media 0 coincide con la referencia; con media 300 la varianza de una pasada en FP32 pierde dígitos (en el juguete de la lección dio 1,0078 en vez de 1,0085), y además FP16 ya redondea la entrada con media 300 a pasos de 0,25: es el motivo por el que el kernel resta la media en un segundo recorrido cuando la estabilidad importa.\n\n**Amdahl.** Con $f = 0,05$ y $s = 2,2$: $1 / (0,95 + 0,05/2,2) \\approx 1 / 0,9727 \\approx 1,028$. Un 3 % de mejora total: real, pero chico. Por eso LightSeq2 fusiona **todas** las operaciones que no son GEMM y no una sola."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "En una GPU moderna, las multiplicaciones de matrices son la parte fácil: cuBLAS ya las hace bien. Lo que frena a un Transformer es la cola de operaciones chicas que **leen y escriben tensores enteros** y que **lanzan kernels** de a uno. LightSeq y LightSeq2 lo atacan con cuatro técnicas: **fusionar kernels** para que los intermedios vivan en registros, **reescribir el álgebra** para sincronizar menos, usar **precisión mixta** (guardar en FP16, acumular y actualizar en FP32) y **reutilizar memoria**. En inferencia se suma convertir el ordenamiento del haz en operaciones paralelas. Y siempre con Amdahl en la cabeza: lo que ganás depende de cuánto pesaba lo que aceleraste."
+    }
+  ],
+  "resumen": [
+    "En un Transformer, las GEMM las resuelve **cuBLAS**; lo que frena son las operaciones chicas, **limitadas por memoria**, que leen y escriben tensores enteros.",
+    "La **fusión de kernels** junta varias operaciones en un lanzamiento para que los intermedios no pasen por memoria global: el embedding pasa de 5 lanzamientos a 1.",
+    "LayerNorm se reescribe con $\\mu(x^2) - \\mu(x)^2$ para hacer **una sola reducción**, siempre acumulando en FP32; la pérdida suavizada se fusiona porque su gradiente es **q − p**.",
+    "La **precisión mixta** guarda y calcula en FP16 pero actualiza en FP32 en un único kernel, y la **reutilización de memoria** en la atención ahorró 6 GB.",
+    "LightSeq2 entrenó entre **1,4 y 3,5 veces** más rápido que Fairseq + Apex; en inferencia, LightSeq usa **HARS** para no ordenar k × V logits y llegó a 14 veces en traducción.",
+    "La **ley de Amdahl** explica por qué kernels 16 veces más rápidos pueden dar un modelo apenas 10 % más rápido."
+  ],
+  "glosario": [
+    {
+      "es": "Fusión de kernels",
+      "en": "kernel fusion",
+      "def": "Juntar varias operaciones en un solo kernel de GPU para ahorrar lanzamientos y lecturas y escrituras de tensores intermedios."
+    },
+    {
+      "es": "Lanzamiento de kernel",
+      "en": "kernel launch",
+      "def": "Pedido de la CPU a la GPU para ejecutar un kernel; tiene un costo fijo de algunos microsegundos aunque el kernel haga poco."
+    },
+    {
+      "es": "Sincronización de hilos",
+      "en": "thread synchronization",
+      "def": "Barrera (`__syncthreads()`) en la que los hilos de un bloque esperan a que todos lleguen antes de seguir; necesaria en las reducciones."
+    },
+    {
+      "es": "Suavizado de etiquetas",
+      "en": "label smoothing",
+      "def": "Reemplazar la etiqueta one-hot por (1 − α)·one-hot + α/V para que el modelo no apunte a una confianza del 100 %."
+    },
+    {
+      "es": "Precisión mixta",
+      "en": "mixed precision",
+      "def": "Calcular y guardar en FP16 o FP8 donde alcanza y usar FP32 donde hace falta, como en la actualización de parámetros."
+    },
+    {
+      "es": "Operación elemento a elemento",
+      "en": "elementwise operation",
+      "def": "Operación en la que cada salida depende solo de las entradas en la misma posición, como una suma o una ReLU; ideal para fusionar."
+    },
+    {
+      "es": "Ley de Amdahl",
+      "en": "Amdahl's law",
+      "def": "Si una parte ocupa una fracción f del tiempo y la acelerás s veces, el total mejora 1 / ((1 − f) + f/s): lo que no aceleraste pone el techo."
+    },
+    {
+      "es": "HARS",
+      "en": "Hierarchical Auto-Regressive Search",
+      "def": "Selección del top-k del haz en dos etapas, recuperar con máximos por grupo y reordenar pocos candidatos, para evitar ordenar k × V logits."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Fusionar C = A + B y E = C + D en un solo kernel, ¿qué ahorra según la clase?",
+      "opciones": [
+        "Las sumas, que pasan de dos a una",
+        "Un lanzamiento y pasar de 4 lecturas y 2 escrituras a 3 lecturas y 1 escritura",
+        "La memoria de A y B, que ya no hace falta",
+        "Nada: solo cambia el orden de las sumas"
+      ],
+      "correcta": 1,
+      "explicacion": "El intermedio C ya no se escribe ni se vuelve a leer de memoria global, y se ahorra un **lanzamiento** de 3 a 5 µs."
+    },
+    {
+      "pregunta": "¿Por qué LightSeq calcula la varianza de LayerNorm como μ(x²) − μ(x)²?",
+      "opciones": [
+        "Porque es más precisa que la fórmula de dos pasadas",
+        "Porque permite calcular suma y suma de cuadrados en una sola reducción, con una sincronización en lugar de dos",
+        "Porque evita usar FP32",
+        "Porque elimina la necesidad de la media"
+      ],
+      "correcta": 1,
+      "explicacion": "Las dos sumas se reducen juntas: **una sincronización** menos. Es menos estable numéricamente, por eso se acumula en FP32."
+    },
+    {
+      "pregunta": "Con suavizado de etiquetas, ¿cuál es el gradiente de la pérdida respecto de los logits?",
+      "opciones": [
+        "q",
+        "p − q",
+        "q − p",
+        "log q − log p"
+      ],
+      "correcta": 2,
+      "explicacion": "Con q = softmax(x) y la etiqueta suavizada p, el gradiente de la entropía cruzada es **q − p**, una operación elemento a elemento."
+    },
+    {
+      "pregunta": "En precisión mixta, ¿qué parte tiene que seguir en FP32?",
+      "opciones": [
+        "La pasada hacia adelante",
+        "El cálculo de la atención",
+        "La actualización de parámetros del optimizador",
+        "La lectura del embedding"
+      ],
+      "correcta": 2,
+      "explicacion": "En FP16, un paso de aprendizaje chico sumado a un peso grande se pierde: la **actualización** se hace en FP32."
+    },
+    {
+      "pregunta": "Acelerás 6 veces operaciones que ocupan el 11 % del tiempo. ¿Cuánto mejora el total, aproximadamente?",
+      "opciones": [
+        "6 veces",
+        "Unas 1,1 veces",
+        "Unas 1,6 veces",
+        "Unas 2 veces"
+      ],
+      "correcta": 1,
+      "explicacion": "Por **Amdahl**: 1 / (0,89 + 0,11/6) ≈ 1,10."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "11-868 LLM Systems (otoño 2026): cronograma oficial",
+      "url": "https://llmsystem.github.io/llmsystem2026fall/docs/Syllabus"
+    },
+    {
+      "nombre": "Diapositivas: Accelerating Transformer Training and Inference (Lei Li)",
+      "url": "https://llmsystem.github.io/llmsystem2026fall/slides/llmsys-08-transformer-acc.pdf"
+    },
+    {
+      "nombre": "Wang y otros (2020): LightSeq, A High Performance Inference Library for Transformers",
+      "url": "https://arxiv.org/abs/2010.13887"
+    },
+    {
+      "nombre": "Wang y otros (2021): LightSeq2, Accelerated Training for Transformer-based Models on GPUs",
+      "url": "https://arxiv.org/abs/2110.05722"
+    },
+    {
+      "nombre": "11-868: Assignment 4, Transformer CUDA Acceleration",
+      "url": "https://llmsystem.github.io/llmsystemhomework/assignment_4/"
+    },
+    {
+      "nombre": "11-868: Assignment 3, Transformer Architecture",
+      "url": "https://llmsystem.github.io/llmsystemhomework/assignment_3/"
+    }
+  ],
+  "verificado": "2026-12-16",
+  "videos": [
+    {
+      "titulo": "JUST FUSE IT: Fixing GPU Memory Bottlenecks with kernel fusion (RMSNorm & Softmax) - YouTube",
+      "url": "https://www.youtube.com/watch?v=FD_xre7abZU",
+      "idioma": "en",
+      "tema": "Fusión de kernels para normalización y softmax",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "NVIDIA Developer How To Series: Mixed-Precision Training - YouTube",
+      "url": "https://www.youtube.com/watch?v=i1fIBtdhjIg",
+      "idioma": "en",
+      "tema": "Entrenamiento con precisión mixta",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "Triton Softmax Kernel",
+      "url": "https://www.youtube.com/watch?v=daxOOIjuzrs",
+      "idioma": "en",
+      "tema": "Escribir un kernel de softmax",
+      "verificado": "2026-12-16"
+    }
+  ]
+}

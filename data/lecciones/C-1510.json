@@ -1,0 +1,477 @@
+{
+  "id": "C-1510",
+  "titulo": "Semana 11",
+  "subtitulo": "Ajustar modelos grandes con LoRA y QLoRA en una sola GPU, y entender por qué FlashAttention acelera la atención sin cambiar el resultado",
+  "modulo": "Carnegie Mellon University · 11-868: Large Language Model Systems · Módulo 10",
+  "programa": "cmu-11-868-llm-systems",
+  "minutos": 41,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Calcular la memoria de un ajuste completo y explicar por qué congelar el modelo base la baja tanto",
+    "Explicar cómo funcionan los adaptadores (CIAT), LoRA y QLoRA, y qué costo agrega cada uno en inferencia",
+    "Contar parámetros y tamaño de checkpoint de LoRA a mano y configurar LoRA y QLoRA con Hugging Face PEFT",
+    "Explicar por qué la atención estándar está limitada por los accesos a HBM y cómo FlashAttention los evita con tiling, softmax en línea y recálculo",
+    "Comparar FlashAttention 1 a 4 y relacionar cada versión con la GPU para la que se diseñó"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla la **semana 11 de 11-868: Large Language Model Systems**, el curso de sistemas para modelos de lenguaje grandes del Language Technologies Institute de Carnegie Mellon (edición de otoño de 2026, docente Lei Li). Según el cronograma oficial, la semana tiene estos dos temas:\n\n1. **Fine-tuning eficiente de modelos grandes** (clase del 2/11, *Efficient fine-tuning for large models*). Lecturas: CIAT (adaptadores contra la interferencia en traducción multilingüe), LoRA y QLoRA.\n2. **FlashAttention** (clase del 4/11, *Optimizing attention for modern hardware*). Lecturas: FlashAttention, FlashAttention-2, FlashAttention-3 y FlashAttention-4.\n\nEl viernes 6/11 hay un práctico, *Recitation 10: LoRA and FlashAttention*, que tiene su propia lección en [Recitations](#/leccion/C-1515). Esa misma semana vence el **informe de mitad de cuatrimestre del proyecto** (*Mid-term Report*), que vale dentro del 44 % que pesa el proyecto en la nota.\n\nLas diapositivas no se publican en texto, así que cada tema se desarrolla con los papers que el curso asigna, leídos en su versión de arXiv, y con la documentación oficial de Hugging Face PEFT y de PyTorch. Vas a ver primero por qué ajustar un modelo entero es tan caro, después tres respuestas (adaptadores, LoRA y QLoRA) y al final por qué la atención, que parecía un problema de cuentas, es en realidad un problema de **mover datos**."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Fine-tuning eficiente: por qué ajustar todo es tan caro",
+      "md": "Arrancá por una cuenta. Ajustar (*fine-tuning*) un modelo es seguir entrenándolo con tus datos: por ejemplo, mil conversaciones de soporte de una distribuidora de Rosario para que conteste sobre envíos, facturas y stock con el tono de la empresa. Si ajustás **todos** los pesos con Adam en precisión mixta, por cada parámetro guardás:\n\n- el peso en 16 bits (2 bytes) para el cálculo,\n- el gradiente en 16 bits (2 bytes),\n- una copia maestra del peso en 32 bits (4 bytes),\n- los dos momentos de Adam, `m` y `v`, en 32 bits (4 + 4 bytes).\n\nSon **16 bytes por parámetro**, la misma cuenta que usa el paper de ZeRO que viste en la [semana 9](#/leccion/C-1508). Un modelo de 7.000 millones de parámetros necesita 7 × 10⁹ × 16 = 112 GB solo para eso, sin contar las activaciones. No entra en una GPU de 80 GB. Y hay un segundo costo que se olvida: cada tarea ajustada produce **otro modelo completo**. Diez clientes con diez ajustes son diez copias de 14 GB en disco y, peor, diez modelos distintos para servir.\n\nEl paper de QLoRA lo mide para el caso extremo: ajustar un modelo de 65.000 millones de parámetros en 16 bits pide **más de 780 GB** de memoria de GPU. El de LoRA da el número para GPT-3 175B ajustado con Adam: **1,2 TB** de VRAM durante el entrenamiento.\n\nLa idea común de todo el *fine-tuning eficiente en parámetros* (PEFT) es la misma: **congelar el modelo base** y entrenar una cantidad chica de parámetros nuevos. Si los pesos base no se tocan, no necesitan gradiente ni estado del optimizador: de los 16 bytes por parámetro quedan solo los 2 del peso. Lo que hay que decidir es *dónde* meter esos parámetros nuevos y *cómo* hacer que alcancen. El curso asigna tres respuestas, en orden histórico: adaptadores, LoRA y QLoRA."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Adaptadores: módulos chicos dentro de cada capa (CIAT)",
+      "md": "Un **adaptador** es una red chiquita que se inserta dentro de cada capa del Transformer y es lo único que se entrena. La forma clásica es un cuello de botella: una proyección que baja la dimensión (por ejemplo de 1.024 a 64), una no linealidad y otra proyección que vuelve a subir, sumada a la salida original con una conexión residual. Si el adaptador arranca cerca de cero, el modelo arranca comportándose igual que el base.\n\nLa lectura del curso, *Counter-Interference Adapter for Multilingual Machine Translation* (CIAT), de Yaoming Zhu, Jiangtao Feng, Chengqi Zhao, Mingxuan Wang y el propio Lei Li, usa adaptadores para otro problema: la **interferencia**. Un solo modelo que traduce entre muchos idiomas rinde peor que modelos bilingües separados, sobre todo en los idiomas con más datos, porque las direcciones de traducción compiten por los mismos parámetros. CIAT agrega dos piezas:\n\n- un **adaptador de embeddings**, para los casos en que el mismo token significa cosas distintas en idiomas distintos;\n- un **adaptador de capa** que corre **en paralelo** con cada subcapa (no en serie, como los adaptadores anteriores), para reducir la interferencia en las capas intermedias.\n\nEl paper reporta que CIAT supera a modelos multilingües fuertes en **64 de 66 direcciones** de traducción, con 42 de ellas mejorando más de 0,5 BLEU, sobre IWSLT, OPUS-100 y WMT. El costo: unos **27,3 millones de parámetros por par de idiomas** sobre un modelo base de 242 millones.\n\nFijate el detalle de sistemas, que es lo que le importa a este curso. Un adaptador en serie agrega **cómputo en el camino de inferencia**: cada token pasa por capas extra que no se pueden borrar. En un servidor que atiende miles de pedidos, unos milisegundos por capa se notan. Ese es exactamente el punto que ataca LoRA."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "LoRA: una rama de rango bajo al lado del peso congelado",
+      "mermaid": "flowchart LR\n  X[\"Entrada x (dimensión k)\"] --> W[\"W0 congelado (d × k)\"]\n  X --> A[\"A entrenable (r × k)\"]\n  A --> Bm[\"B entrenable (d × r), arranca en cero\"]\n  Bm --> E[\"Escala alfa / r\"]\n  W --> S[\"Suma\"]\n  E --> S\n  S --> H[\"Salida h = W0 x + (alfa / r) B A x\"]\n  S --> F{\"¿Vas a servir una sola tarea?\"}\n  F -- sí --> M[\"Fusionar: W = W0 + (alfa / r) B A, sin costo extra\"]\n  F -- no --> K[\"Mantener A y B aparte y cambiarlos por pedido\"]",
+      "pie": "Basado en la figura 1 y la sección 4.1 del paper de LoRA (Hu y otros, 2021). La decisión de fusionar o no es la que se toma al pasar a producción."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "LoRA: adaptar con matrices de rango bajo",
+      "md": "**LoRA** (*Low-Rank Adaptation*, Hu y otros, 2021) parte de una observación: cuando ajustás un modelo grande para una tarea, el **cambio** en los pesos, ΔW, no necesita toda la libertad de una matriz llena. Tiene un **rango intrínseco** bajo: se puede escribir bien como el producto de dos matrices finitas.\n\n**Lo intuitivo.** Una matriz de 4.096 × 4.096 tiene casi 17 millones de números. Pero si el cambio que necesitás es \"empujar un poco en 8 direcciones\", alcanza con describir esas 8 direcciones de entrada y de salida: 8 × (4.096 + 4.096) = 65.536 números, 256 veces menos.\n\n**Lo formal.** Para una capa lineal con peso preentrenado W₀ de d × k, LoRA congela W₀ y aprende ΔW = B·A, con B de d × r y A de r × k, y r mucho menor que d y k. La salida queda\n\nh = W₀x + (α/r)·B·A·x\n\nTres decisiones del paper que conviene entender:\n\n- **Inicialización.** A arranca gaussiana y B en **cero**, así que ΔW = BA = 0 al principio y el modelo ajustado empieza siendo exactamente el base. Nada se rompe en el paso 1.\n- **Escala α/r.** α es una constante que no depende de r. Los autores la fijaron igual al primer r que probaron y no la tocaron más. La ventaja: si cambiás r, no tenés que volver a buscar la tasa de aprendizaje.\n- **Dónde ponerlo.** El paper adapta solo pesos de atención y congela las MLP; la mayoría de los experimentos usan **W_q y W_v**, y la sección 7.1 encuentra que adaptar ambos da el mejor resultado global. Probaron rangos r = 1, 2, 4, 8 y 64 en GPT-3, y rangos muy chicos ya funcionan.\n\n**Resultados.** Comparado con GPT-3 175B ajustado con Adam, LoRA reduce **10.000 veces** los parámetros entrenables y **3 veces** la memoria de GPU (de 1,2 TB a 350 GB). Con r = 4 y solo W_q y W_v, el checkpoint pasa de **350 GB a 35 MB**. En RoBERTa, DeBERTa, GPT-2 y GPT-3 iguala o supera al ajuste completo.\n\n**La ventaja de sistemas: cero latencia extra.** Como BA tiene la misma forma que W₀, al terminar podés **fusionar**: W = W₀ + (α/r)BA es una sola matriz y la inferencia cuesta lo mismo que el modelo base. A diferencia de un adaptador en serie, no queda ninguna capa extra en el camino. Y si no fusionás, podés tener **un solo modelo base en la GPU y muchos pares A, B** chiquitos, uno por cliente, que se cambian en caliente."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: LoRA aprende un cambio de rango bajo y se fusiona",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\nrng = np.random.default_rng(0)\nd, k, r = 64, 64, 4                      # capa chica: W es 64 x 64, rango del adaptador 4\n\nW0 = rng.normal(0, 0.1, (d, k))          # pesos preentrenados (congelados)\n# La tarea nueva pide un cambio de rango bajo: W_obj = W0 + U V con rango 2\nU, V = rng.normal(0, 0.5, (d, 2)), rng.normal(0, 0.5, (2, k))\nW_obj = W0 + U @ V\n\nX = rng.normal(0, 1, (k, 256))           # 256 ejemplos de entrada\nY = W_obj @ X                            # salidas que queremos lograr\n\nA = rng.normal(0, 0.01, (r, k))          # A gaussiana chica\nB = np.zeros((d, r))                     # B en cero: al inicio BA = 0\nalpha = 4\ns = alpha / r                            # escala alfa / r\n\nprint(\"Parametros ajuste completo:\", d * k)\nprint(\"Parametros LoRA (r=4):     \", r * (d + k))\nprint(\"Salida inicial igual a W0: \", np.allclose((W0 + s * B @ A) @ X, W0 @ X))\n\nlr = 0.01\nfor paso in range(1, 301):\n    E = (W0 + s * B @ A) @ X - Y         # error de la capa adaptada\n    G = E @ X.T / X.shape[1]             # gradiente respecto de la matriz completa\n    gB, gA = s * G @ A.T, s * B.T @ G    # regla de la cadena: solo A y B se mueven\n    B -= lr * gB\n    A -= lr * gA\n    if paso in (1, 25, 50, 100, 300):\n        print(f\"paso {paso:3d}  error cuadratico medio = {np.mean(E**2):.5f}\")\n\nW_fusion = W0 + s * B @ A                # fusionar: una sola matriz para inferencia\nx = rng.normal(0, 1, (k, 1))\nprint(\"Fusion = W0 x + s B A x:   \", np.allclose(W_fusion @ x, W0 @ x + s * B @ (A @ x)))\nprint(\"Rango de BA:\", np.linalg.matrix_rank(B @ A, tol=1e-6))",
+      "salida": "Parametros ajuste completo: 4096\nParametros LoRA (r=4):      512\nSalida inicial igual a W0:  True\npaso   1  error cuadratico medio = 8.46748\npaso  25  error cuadratico medio = 8.17614\npaso  50  error cuadratico medio = 0.27456\npaso 100  error cuadratico medio = 0.00053\npaso 300  error cuadratico medio = 0.00000\nFusion = W0 x + s B A x:    True\nRango de BA: 2",
+      "pie": "Solo NumPy. El gradiente de A y B sale de la regla de la cadena sobre el gradiente de la matriz completa. Fijate la meseta de los primeros pasos: con B en cero, el gradiente de A es nulo y el de B es chico, así que el aprendizaje arranca lento y después acelera. El rango final de BA es 2, el del cambio real, aunque el adaptador permitía 4."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: los 35 MB de GPT-3 con LoRA",
+      "md": "Vamos a reconstruir el número del paper con lápiz. La cantidad de parámetros de una matriz LoRA es $r \\cdot (d + k)$; por capa se multiplica por las matrices adaptadas y por la cantidad de capas. En palabras: cada matriz adaptada cuesta r veces la suma de sus dos lados.",
+      "pasos": [
+        "GPT-3 175B tiene dimensión de modelo d = 12.288 y 96 capas (datos del paper de GPT-3, lectura de la semana 3). W_q y W_v son de 12.288 × 12.288, así que d = k = 12.288.",
+        "Una matriz LoRA con r = 4: 4 × (12.288 + 12.288) = 4 × 24.576 = 98.304 parámetros.",
+        "Dos matrices por capa (W_q y W_v): 2 × 98.304 = 196.608. Por 96 capas: 196.608 × 96 = 18.874.368, unos 18,9 millones.",
+        "Proporción: 175.000 millones / 18,9 millones ≈ 9.270. Es el \"10.000 veces menos\" del paper, redondeado.",
+        "Tamaño del checkpoint en 16 bits: 18,9 millones × 2 bytes ≈ 37,7 millones de bytes ≈ 36 MiB. El paper dice 35 MB: coincide.",
+        "Contra el modelo completo en 16 bits: 175 × 10⁹ × 2 bytes = 350 GB. Por eso el paper habla de pasar de 350 GB a 35 MB por tarea.",
+        "Bajalo a tu escala. Un modelo ilustrativo de 32 capas con d = 4.096 y r = 8 en W_q y W_v: 8 × 8.192 × 2 × 32 = 4.194.304 parámetros, unos 4,2 millones. Sobre 7.000 millones es el 0,06 %."
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "QLoRA: el modelo base en 4 bits",
+      "md": "LoRA saca de la cuenta los gradientes y el optimizador del modelo base, pero los pesos base siguen ocupando 2 bytes cada uno: 130 GB para un modelo de 65.000 millones. **QLoRA** (Dettmers, Pagnoni, Holtzman y Zettlemoyer, 2023) da el paso siguiente: guarda el modelo base **cuantizado a 4 bits y congelado**, y entrena adaptadores LoRA encima, en 16 bits. Durante el cálculo, cada bloque de pesos se descuantiza al vuelo a BF16, se multiplica y se descarta. El gradiente pasa *a través* de los pesos cuantizados hasta los adaptadores, pero nunca los modifica. Si querés repasar cuantización, está en la [semana 10](#/leccion/C-1509).\n\nEl paper suma tres ideas:\n\n1. **NormalFloat de 4 bits (NF4).** Los pesos de una red entrenada tienen forma de campana. Un entero de 4 bits reparte sus 16 niveles de manera pareja, y desperdicia niveles en las colas, donde casi no hay pesos. NF4 elige los 16 valores en los **cuantiles de una normal estándar**, reescalados a [-1, 1] y con un **cero exacto**. Los autores lo describen como óptimo, en teoría de la información, para pesos con distribución normal. Los pesos se cuantizan en **bloques de 64** valores, cada uno con su constante de escala (el máximo absoluto del bloque).\n2. **Doble cuantización.** Esas constantes también ocupan: una de 32 bits cada 64 pesos son 0,5 bits por parámetro. QLoRA las cuantiza a su vez (en bloques de 256) y baja ese costo a unos **0,127 bits por parámetro**: un ahorro de unos 0,373 bits, alrededor de **3 GB** en un modelo de 65.000 millones.\n3. **Optimizadores paginados.** Los picos de memoria aparecen con lotes de secuencias largas. QLoRA usa la **memoria unificada de NVIDIA** para mover los estados del optimizador a la CPU cuando la GPU se queda sin lugar y traerlos de vuelta cuando hacen falta, en lugar de cortar con un error de memoria.\n\n**Resultados.** Con QLoRA, ajustar el modelo de 65.000 millones baja de más de 780 GB a **menos de 48 GB**: entra en una sola GPU. La familia de modelos que entrenaron, **Guanaco**, llega al **99,3 %** del rendimiento de ChatGPT en el benchmark Vicuna (puntajes juzgados por GPT-4) con 24 horas de ajuste en una GPU; el de 33.000 millones se entrena en menos de 12 horas en una GPU de consumo y llega al 97,8 %.\n\n**El límite que no hay que olvidar.** Al fusionar un adaptador sobre un modelo cuantizado, el peso fusionado se vuelve a cuantizar, así que la documentación de PEFT avisa que **separar después no es exacto**. Si vas a servir con el adaptador fusionado, fusioná sobre la versión en 16 bits del modelo base, no sobre la de 4 bits."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: niveles estilo NF4 contra 4 bits uniformes",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nfrom statistics import NormalDist\n\nrng = np.random.default_rng(1)\nw = rng.normal(0, 0.02, 64 * 1000)        # pesos con forma de campana, como los de un LLM\n\n# 16 niveles uniformes en [-1, 1] (entero de 4 bits escalado)\nuniforme = np.linspace(-1, 1, 16)\n# 16 niveles \"estilo NF4\": cuantiles de la normal, reescalados a [-1, 1], con el 0 exacto\nN = NormalDist()\nneg = [N.inv_cdf(p) for p in np.linspace(0.0322, 0.5, 8)][:-1]   # 7 negativos\npos = [N.inv_cdf(p) for p in np.linspace(0.5, 0.9677, 9)][1:]    # 8 positivos\nnf4 = np.array(neg + [0.0] + pos)\nnf4 = np.where(nf4 < 0, nf4 / -nf4.min(), nf4 / nf4.max())\n\ndef cuantizar(w, niveles, bloque=64):\n    b = w.reshape(-1, bloque)\n    escala = np.abs(b).max(axis=1, keepdims=True)          # absmax por bloque\n    idx = np.abs(b[..., None] / escala[..., None] - niveles).argmin(axis=-1)\n    return (niveles[idx] * escala).ravel()\n\nfor nombre, niveles in [(\"uniforme 4 bits\", uniforme), (\"estilo NF4     \", nf4)]:\n    err = np.mean((cuantizar(w, niveles) - w) ** 2)\n    print(f\"{nombre}: error cuadratico medio = {err:.3e}\")\nprint(\"niveles NF4 (redondeados):\", np.round(nf4, 3).tolist())\n\n# Memoria de los pesos de un modelo de 65.000 millones de parametros\nP = 65e9\nprint(f\"FP16:                      {P * 16 / 8 / 1e9:6.1f} GB\")\nprint(f\"4 bits + constante FP32/64: {P * (4 + 32 / 64) / 8 / 1e9:6.1f} GB\")\nprint(f\"4 bits + doble cuantizacion:{P * (4 + 0.127) / 8 / 1e9:6.1f} GB\")",
+      "salida": "uniforme 4 bits: error cuadratico medio = 4.061e-06\nestilo NF4     : error cuadratico medio = 3.386e-06\nniveles NF4 (redondeados): [-1.0, -0.696, -0.525, -0.395, -0.284, -0.185, -0.091, 0.0, 0.08, 0.161, 0.246, 0.338, 0.441, 0.563, 0.723, 1.0]\nFP16:                       130.0 GB\n4 bits + constante FP32/64:   36.6 GB\n4 bits + doble cuantizacion:  33.5 GB",
+      "pie": "Solo NumPy y la biblioteca estándar (NormalDist). Es una versión simplificada de NF4 para ver la idea, no la implementación de bitsandbytes. Con pesos normales, los niveles por cuantiles dan menos error que los uniformes. La memoria se calcula con la fórmula del paper: 4 bits por peso más 32 bits cada 64 (0,5 bits) o, con doble cuantización, 0,127 bits; la diferencia es de unos 3 GB, como reporta el paper."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "LoRA y QLoRA con Hugging Face PEFT",
+      "lenguaje": "python",
+      "codigo": "# pip install torch transformers peft bitsandbytes accelerate\nimport torch\nfrom transformers import AutoModelForCausalLM, BitsAndBytesConfig\nfrom peft import LoraConfig, get_peft_model\n\n# QLoRA: modelo base en 4 bits NF4, cálculo en BF16\nbnb_config = BitsAndBytesConfig(\n    load_in_4bit=True,\n    bnb_4bit_quant_type=\"nf4\",\n    bnb_4bit_compute_dtype=torch.bfloat16,\n    bnb_4bit_use_double_quant=True,     # doble cuantización de las constantes\n)\nbase = AutoModelForCausalLM.from_pretrained(\n    \"microsoft/Phi-3-mini-4k-instruct\",\n    dtype=torch.bfloat16,\n    device_map=\"auto\",\n    quantization_config=bnb_config,\n)\n\n# LoRA: rango 16, escala alfa / r = 1, en todas las capas lineales como en QLoRA\nconfig = LoraConfig(\n    r=16,\n    lora_alpha=16,\n    target_modules=\"all-linear\",        # o una lista de nombres, según la arquitectura\n    lora_dropout=0.05,\n    task_type=\"CAUSAL_LM\",\n)\nmodel = get_peft_model(base, config)\n# ... entrenamiento con tu Trainer o tu bucle ...\nmodel.save_pretrained(\"adaptador-soporte\")   # guarda solo A y B: pocos MB\n\n# Para servir sin latencia extra, fusionar sobre el modelo base en 16 bits:\n# from peft import PeftModel\n# base16 = AutoModelForCausalLM.from_pretrained(\"microsoft/Phi-3-mini-4k-instruct\", dtype=torch.bfloat16)\n# fusionado = PeftModel.from_pretrained(base16, \"adaptador-soporte\").merge_and_unload()",
+      "pie": "Basado en la guía de LoRA de la documentación de PEFT (LoraConfig, get_peft_model, target_modules=\"all-linear\", BitsAndBytesConfig con nf4 y merge_and_unload, que no es en el lugar: hay que asignar lo que devuelve). Necesita GPU, los paquetes indicados y descargar el modelo: no se ejecutó acá. `init_lora_weights` vale True por defecto, que deja B en cero."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Cuatro formas de ajustar, comparadas",
+      "columnas": [
+        "Método",
+        "Qué se entrena",
+        "Memoria del modelo base",
+        "Costo en inferencia",
+        "Cuándo conviene"
+      ],
+      "filas": [
+        [
+          "Ajuste completo",
+          "Todos los pesos",
+          "16 bytes por parámetro con Adam en precisión mixta",
+          "Ninguno extra, pero un modelo entero por tarea",
+          "Cambios grandes de dominio y presupuesto de cluster"
+        ],
+        [
+          "Adaptadores (ej. CIAT)",
+          "Módulos chicos por capa",
+          "2 bytes por parámetro (congelado en 16 bits)",
+          "Capas extra en el camino de cada token",
+          "Muchas tareas o idiomas con un modelo compartido"
+        ],
+        [
+          "LoRA",
+          "Matrices A y B de rango r",
+          "2 bytes por parámetro",
+          "Cero si se fusiona; mínimo si se cambia por pedido",
+          "El caso general: barato, sin latencia, checkpoints de MB"
+        ],
+        [
+          "QLoRA",
+          "A y B en 16 bits sobre base en 4 bits",
+          "Unos 4,1 a 4,5 bits por parámetro",
+          "Igual que LoRA; fusionar sobre la base en 16 bits",
+          "Modelos grandes con una sola GPU"
+        ]
+      ],
+      "pie": "Memoria del ajuste completo según la cuenta 2 + 2 + 4 + 4 + 4 bytes. La de QLoRA: 4 bits más 0,127 (con doble cuantización) o 0,5 (sin ella) de constantes. Faltan las activaciones, que dependen del largo de secuencia y del lote."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Memoria para ajustar un modelo de 7.000 millones de parámetros",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "Ajuste completo (Adam)",
+            "LoRA sobre base en BF16",
+            "QLoRA (NF4 + doble cuant.)"
+          ],
+          "datasets": [
+            {
+              "label": "GB de pesos, gradientes y optimizador",
+              "data": [
+                112.0,
+                14.1,
+                3.7
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "title": {
+                "display": true,
+                "text": "GB"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Calculado, sin activaciones. Ajuste completo: 7 × 10⁹ × 16 bytes = 112 GB. LoRA: 7 × 10⁹ × 2 bytes = 14 GB de base más 4,2 millones de parámetros entrenables × 16 bytes ≈ 0,07 GB. QLoRA: 7 × 10⁹ × 4,127 bits / 8 ≈ 3,6 GB más el adaptador. Son cuentas ilustrativas con un modelo de 32 capas y d = 4.096."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "FlashAttention: la atención es un problema de memoria",
+      "md": "Pasamos al segundo tema. En la [semana 1](#/leccion/C-1501) y en la lección de [GPUs y TPUs](#/leccion/C-1205) viste que una GPU tiene dos memorias muy distintas. Los números del paper de FlashAttention para una A100:\n\n- **HBM** (la memoria grande de la placa): 40 a 80 GB, con 1,5 a 2,0 TB/s.\n- **SRAM en chip** (la memoria compartida de cada multiprocesador): 192 KB por cada uno de los 108 multiprocesadores, con unos **19 TB/s**. Unas diez veces más rápida y miles de veces más chica.\n\nAhora mirá cómo se calcula la atención \"de libro\". Con Q, K y V de N × d (N tokens, d dimensión de la cabeza), el algoritmo estándar hace tres pasadas por la HBM:\n\n1. Lee Q y K, calcula **S = QKᵀ** (N × N) y **escribe S** en HBM.\n2. Lee S, calcula **P = softmax(S)** y **escribe P** en HBM.\n3. Lee P y V, calcula **O = PV** y escribe O.\n\nS y P son matrices de N × N. Para N = 4.096 son casi 17 millones de números **por cabeza y por secuencia**, que se escriben y se leen enteros solo para tirarlos después. Las multiplicaciones son rápidas en los tensor cores; lo lento es ir y venir de la HBM. Por eso el paper dice que hay que diseñar algoritmos **conscientes de la entrada y salida** (*IO-aware*): contar accesos a memoria, no solo operaciones.\n\nLa complejidad en accesos a HBM de la atención estándar es Θ(Nd + N²). La de FlashAttention es Θ(N²d²/M), donde M es el tamaño de la SRAM. Con d = 64 y una SRAM de decenas de miles de números, d²/M es mucho menor que 1, así que hay muchísimos menos accesos. Y la memoria extra pasa de cuadrática a **lineal en N**.\n\nOjo con un detalle: FlashAttention calcula la atención **exacta**. No es una aproximación como la atención lineal o dispersa; da los mismos números (salvo el redondeo de punto flotante) que la versión de libro."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tiling y softmax en línea: cómo se evita escribir S",
+      "md": "El problema para partir la atención en bloques es el softmax. Para normalizar una fila necesitás el máximo y la suma de **toda** la fila, y no querés tener toda la fila. La solución es el **softmax en línea**: recorrer la fila de a bloques llevando dos números por fila, que se corrigen cuando aparece un máximo nuevo.\n\nPara un vector x, el paper define m(x) = máximo de x, f(x) = exponenciales de (x − m(x)) y ℓ(x) = suma de f(x). Entonces softmax(x) = f(x) / ℓ(x). Si x es la concatenación de dos bloques x⁽¹⁾ y x⁽²⁾:\n\n- m(x) = máx(m(x⁽¹⁾), m(x⁽²⁾))\n- ℓ(x) = e^(m(x⁽¹⁾) − m(x)) · ℓ(x⁽¹⁾) + e^(m(x⁽²⁾) − m(x)) · ℓ(x⁽²⁾)\n\nLo mismo vale para la salida acumulada O: cuando cambia el máximo, se **reescala** lo que ya tenías por e^(m_viejo − m_nuevo) y se suma la contribución del bloque nuevo. Al final se divide por ℓ.\n\nEl algoritmo queda así: se cargan bloques de K y V en SRAM; para cada bloque de Q se calculan los puntajes de ese pedazo, se actualizan m, ℓ y O, y se sigue. **S y P nunca se escriben en HBM.** Todo pasa dentro de un solo kernel fusionado (ver [Kernels y Triton](#/leccion/C-1206)).\n\n**¿Y el backward?** El entrenamiento necesita P para los gradientes. FlashAttention no la guarda: guarda solo O y las estadísticas (m, ℓ) de cada fila, y en el backward **recalcula** los bloques de S y P en SRAM. Hace más operaciones, pero muchos menos accesos a memoria, y gana igual. El paper lo muestra para la atención de GPT-2 medium en una A100 (forward más backward): **75,2 GFLOPs contra 66,6** de la estándar, pero **4,4 GB de lecturas y escrituras en HBM contra 40,3**, y **7,3 ms contra 41,7 ms**. Más cuentas y casi seis veces más rápido: esa es la lección del tema."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: softmax en línea con dos bloques",
+      "md": "Fila de puntajes x = [1, 3, 2, 0], partida en dos bloques de dos. La regla de combinación es $\\ell = e^{m_1 - m}\\,\\ell_1 + e^{m_2 - m}\\,\\ell_2$: cada suma parcial se corrige por cuánto subió el máximo.",
+      "pasos": [
+        "Bloque 1 = [1, 3]. Máximo m₁ = 3. ℓ₁ = e^(1−3) + e^(3−3) = 0,1353 + 1 = 1,1353.",
+        "Bloque 2 = [2, 0]. Máximo m₂ = 2. ℓ₂ = e^(2−2) + e^(0−2) = 1 + 0,1353 = 1,1353.",
+        "Máximo global: m = máx(3, 2) = 3.",
+        "Combinar: ℓ = e^(3−3) × 1,1353 + e^(2−3) × 1,1353 = 1,1353 + 0,3679 × 1,1353 = 1,1353 + 0,4177 = 1,5530.",
+        "Verificá de una: e^(1−3) + e^0 + e^(2−3) + e^(0−3) = 0,1353 + 1 + 0,3679 + 0,0498 = 1,5530. Coincide.",
+        "Probabilidad del puntaje 3: e^0 / 1,5530 = 0,6439. La del 2: 0,3679 / 1,5530 = 0,2369. Nunca hizo falta tener la fila completa a la vez.",
+        "Por qué se resta el máximo: e^3 no molesta, pero un puntaje de 100 da e^100 ≈ 2,7 × 10⁴³, que en FP16 (máximo cerca de 65.504) desborda. Restar el máximo deja todos los exponentes en 0 o menos."
+      ]
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: atención por bloques con softmax en línea",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\nrng = np.random.default_rng(2)\nN, d, Bc = 1024, 64, 128                  # secuencia de 1024 tokens, cabeza de 64, bloques de 128\nQ, K, V = (rng.normal(0, 1, (N, d)) for _ in range(3))\nescala = 1 / np.sqrt(d)\n\n# --- Atencion estandar: materializa S y P de N x N ---\nS = Q @ K.T * escala\nP = np.exp(S - S.max(axis=1, keepdims=True))\nP /= P.sum(axis=1, keepdims=True)\nO_std = P @ V\nprint(\"Elementos de S y P en memoria:\", 2 * N * N)\n\n# --- Atencion por bloques con softmax en linea (idea de FlashAttention) ---\nO = np.zeros((N, d))\nm = np.full((N, 1), -np.inf)              # maximo visto hasta ahora por fila\nl = np.zeros((N, 1))                      # suma de exponenciales hasta ahora\nfor j in range(0, N, Bc):                 # recorre K y V de a un bloque\n    Kj, Vj = K[j:j + Bc], V[j:j + Bc]\n    Sj = Q @ Kj.T * escala                # solo N x Bc puntajes a la vez\n    m_nuevo = np.maximum(m, Sj.max(axis=1, keepdims=True))\n    Pj = np.exp(Sj - m_nuevo)\n    corr = np.exp(m - m_nuevo)            # reescala lo acumulado con el maximo nuevo\n    l = corr * l + Pj.sum(axis=1, keepdims=True)\n    O = corr * O + Pj @ Vj\n    m = m_nuevo\nO /= l\nprint(\"Elementos del bloque mas grande:\", N * Bc)\nprint(\"Diferencia maxima con la estandar:\", f\"{np.abs(O - O_std).max():.1e}\")\nprint(\"Estadisticas guardadas para el backward (m y l):\", m.size + l.size)",
+      "salida": "Elementos de S y P en memoria: 2097152\nElementos del bloque mas grande: 131072\nDiferencia maxima con la estandar: 3.1e-16\nEstadisticas guardadas para el backward (m y l): 2048",
+      "pie": "Solo NumPy, en una CPU: no mide velocidad, muestra la idea. La versión por bloques nunca arma la matriz de N × N y da el mismo resultado que la estándar (diferencia del orden del redondeo de 64 bits). Para el backward alcanza con guardar m y ℓ: 2N números en lugar de N²."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Atención de GPT-2 medium en una A100: estándar contra FlashAttention",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "GFLOPs",
+            "Lecturas y escrituras en HBM (GB)",
+            "Tiempo (ms)"
+          ],
+          "datasets": [
+            {
+              "label": "Atención estándar",
+              "data": [
+                66.6,
+                40.3,
+                41.7
+              ]
+            },
+            {
+              "label": "FlashAttention",
+              "data": [
+                75.2,
+                4.4,
+                7.3
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "title": {
+                "display": true,
+                "text": "Valor (cada barra en su unidad)"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Datos reales de la figura 2 del paper de FlashAttention (Dao y otros, 2022): forward más backward de la atención de GPT-2 medium en una A100. FlashAttention hace más operaciones pero mueve casi diez veces menos datos, y por eso tarda casi seis veces menos."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "De FlashAttention a FlashAttention-4: seguir al hardware",
+      "md": "El curso asigna las cuatro versiones porque cada una cuenta la misma historia: **el algoritmo se rediseña cada vez que cambia el equilibrio del hardware**.\n\n**FlashAttention (2022).** Tiling, softmax en línea y recálculo en el backward. Resultados del paper: entrenar BERT-large un **15 %** más rápido que el récord de MLPerf 1.1 (17,4 contra 20,0 minutos hasta el 72 % de precisión), GPT-2 hasta **3 veces** más rápido que la implementación de Hugging Face y **2,4 veces** en Long-Range Arena. Como la memoria es lineal, permitió contextos más largos: los primeros Transformers que superaron el azar en Path-X y Path-256. También trae una variante de atención dispersa por bloques.\n\n**FlashAttention-2 (2023, Tri Dao).** La primera versión llegaba solo al **25 a 40 %** del máximo teórico de FLOPs/s de la GPU. El diagnóstico: mal reparto del trabajo entre bloques de hilos y *warps*. La versión 2 reduce las operaciones que no son multiplicación de matrices (que en un tensor core cuestan mucho más por operación), paraleliza también a lo largo de la secuencia entre bloques de hilos y reparte mejor el trabajo entre warps. Resultado: unas **2 veces** más rápida, **50 a 73 %** del máximo en una A100 y hasta **225 TFLOPs/s** por GPU entrenando modelos tipo GPT.\n\n**FlashAttention-3 (2024).** En la H100, FlashAttention-2 usaba solo un **35 %** de la GPU. La versión 3 aprovecha la arquitectura Hopper con tres técnicas: **ejecución asíncrona** que superpone cálculo y movimiento de datos, **intercalar** las multiplicaciones por bloques con el softmax, y **FP8** con cuantización por bloques y procesamiento incoherente para no perder precisión. Reporta 1,5 a 2,0 veces de mejora, hasta **740 TFLOPs/s en FP16 (75 % de uso)**, cerca de **1,2 PFLOPs/s en FP8** y 2,6 veces menos error numérico que una atención FP8 de referencia.\n\n**FlashAttention-4 (marzo de 2026).** En las Blackwell (B200, GB200) los tensor cores duplicaron su capacidad, pero el ancho de banda de memoria compartida y las unidades de exponenciales crecieron menos: el cuello de botella se movió. La versión 4 rediseña los pipelines asíncronos con bloques más grandes, **emula exponenciales por software** y reduce el reescalado del softmax para bajar el trabajo que no es multiplicación, y usa la memoria de tensores y un modo de multiplicación entre dos bloques de hilos para recortar tráfico en el backward. Reporta hasta **1,3 veces** sobre cuDNN 9.13, **2,7 veces** sobre Triton y hasta **1.613 TFLOPs/s (71 %)** en B200 con BF16. Además está escrita en CuTe-DSL, embebido en Python, que compila **20 a 30 veces** más rápido que las plantillas de C++."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Las cuatro versiones de FlashAttention",
+      "columnas": [
+        "Versión",
+        "GPU objetivo",
+        "Idea principal",
+        "Resultado reportado"
+      ],
+      "filas": [
+        [
+          "FlashAttention (2022)",
+          "A100",
+          "Tiling, softmax en línea, recálculo en el backward",
+          "GPT-2 hasta 3 veces; BERT-large 15 % sobre MLPerf 1.1"
+        ],
+        [
+          "FlashAttention-2 (2023)",
+          "A100",
+          "Menos operaciones fuera de matmul y mejor reparto entre bloques y warps",
+          "Unas 2 veces; 50 a 73 % del máximo; 225 TFLOPs/s"
+        ],
+        [
+          "FlashAttention-3 (2024)",
+          "H100 (Hopper)",
+          "Asincronía, intercalar matmul y softmax, FP8 por bloques",
+          "1,5 a 2,0 veces; 740 TFLOPs/s FP16; cerca de 1,2 PFLOPs/s FP8"
+        ],
+        [
+          "FlashAttention-4 (2026)",
+          "B200 y GB200 (Blackwell)",
+          "Pipelines con bloques grandes, exponencial por software, menos reescalado",
+          "Hasta 1,3 veces sobre cuDNN 9.13; 1.613 TFLOPs/s BF16"
+        ]
+      ],
+      "pie": "Fuente: los resúmenes de los cuatro papers en arXiv, que son las lecturas de la clase del 4/11."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Usar FlashAttention desde PyTorch sin escribir kernels",
+      "lenguaje": "python",
+      "codigo": "# pip install torch   (necesita GPU NVIDIA con CUDA)\nimport torch\nimport torch.nn.functional as F\nfrom torch.nn.attention import sdpa_kernel, SDPBackend\n\nq = torch.randn(8, 16, 4096, 64, device=\"cuda\", dtype=torch.bfloat16)  # lote, cabezas, tokens, d\nk = torch.randn_like(q)\nv = torch.randn_like(q)\n\n# Por defecto PyTorch elige la implementación (FlashAttention-2, eficiente en memoria o la matemática)\no = F.scaled_dot_product_attention(q, k, v, is_causal=True)\n\n# Forzar el backend de FlashAttention para medir o depurar\nwith sdpa_kernel(backends=[SDPBackend.FLASH_ATTENTION]):\n    o_flash = F.scaled_dot_product_attention(q, k, v, is_causal=True)\n\n# Referencia: la implementación matemática, que arma la matriz de N x N\nwith sdpa_kernel(backends=[SDPBackend.MATH]):\n    o_math = F.scaled_dot_product_attention(q, k, v, is_causal=True)\n\nprint((o_flash - o_math).abs().max())   # diferencia chica, del orden del redondeo en BF16",
+      "pie": "Según la documentación de `torch.nn.functional.scaled_dot_product_attention` de PyTorch 2.15: tiene tres implementaciones habilitadas por defecto (FlashAttention-2, Memory-Efficient Attention y la de C++) y `sdpa_kernel` es el administrador de contexto recomendado para elegir. Avisa que el dropout siempre se aplica según `dropout_p`, así que en evaluación pasá 0. No se ejecutó acá: necesita GPU."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes, costos y límites",
+      "md": "**En el ajuste eficiente:**\n\n- **Nombres de módulos equivocados.** `target_modules` depende de la arquitectura: en un modelo se llaman `query` y `value`, en otro `q_proj` y `v_proj`. Si ponés un nombre que no existe, no adaptás lo que creías. Imprimí el modelo antes y usá `\"all-linear\"` si dudás.\n- **Comparar r sin mirar α.** La salida se escala por α/r. Si subís r de 8 a 64 con α fijo, cada dirección pesa ocho veces menos y parece que \"más rango no sirve\". Cambiá una cosa por vez.\n- **Fusionar sobre el modelo cuantizado.** Re-cuantiza y no se puede deshacer con exactitud. Fusioná sobre la base en 16 bits.\n- **Creer que QLoRA es gratis.** Descuantizar al vuelo agrega cómputo en cada paso: ahorrás memoria, no tiempo. Y los 4 bits pierden algo de información; el resumen del paper dice que QLoRA preserva el rendimiento de un ajuste completo en 16 bits, pero eso hay que medirlo en tu tarea.\n- **Olvidar las activaciones.** Todas las cuentas de esta lección son de pesos y optimizador. Con secuencias largas, las activaciones dominan; ahí entran el recálculo de activaciones y FlashAttention.\n\n**En FlashAttention:**\n\n- **Esperar que cambie el resultado.** Es atención exacta: si tu modelo da distinto con y sin FlashAttention más allá del redondeo, el error está en otro lado (máscaras, dtype).\n- **Medir en CPU o con secuencias cortas.** Con N = 128 la matriz de N × N es chica y la ventaja casi desaparece. Las ganancias aparecen cuando N crece.\n- **Pensar que FLOPs es igual a tiempo.** El ejemplo de GPT-2 medium hace más FLOPs y tarda menos. Lo que mandaba era el tráfico de memoria.\n\n**Caso real.** Guanaco, el modelo del paper de QLoRA, se entrenó con 24 horas de una sola GPU y llegó al 99,3 % del puntaje de ChatGPT en el benchmark Vicuna. Antes de LoRA y QLoRA, ajustar un modelo de ese tamaño era cosa de un cluster. Del lado de la atención, PyTorch incluye FlashAttention-2 como una de las implementaciones por defecto de `scaled_dot_product_attention`, así que si usás esa función ya lo estás usando sin saberlo. Para servir esos modelos, seguí con la [semana 12](#/leccion/C-1511)."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: medir LoRA y el softmax en línea con los juguetes",
+      "md": "Vas a usar los dos juguetes de la lección para comprobar, con tus propios números, dos afirmaciones de los papers: que el rango que hace falta es el del cambio real, no el del adaptador, y que la atención por bloques da el mismo resultado para cualquier tamaño de bloque.",
+      "pasos": [
+        "En el juguete de LoRA, cambiá el rango del cambio real de 2 a 6 (U de d × 6 y V de 6 × k) y dejá el adaptador en r = 4. Corré 300 pasos y anotá el error final.",
+        "Subí el adaptador a r = 8 y repetí. Compará los dos errores finales.",
+        "Volvé al cambio de rango 2 y probá inicializar B con valores aleatorios chicos en lugar de cero. Fijate si la salida inicial sigue siendo igual a la del modelo base.",
+        "En el juguete de atención, probá tamaños de bloque Bc = 64, 256 y 1024 (con N = 1024) y anotá la diferencia máxima con la versión estándar.",
+        "Calculá a mano cuántos números de la matriz de puntajes hay en memoria a la vez con Bc = 64 y con la versión estándar, para N = 1024.",
+        "Extra: con la fórmula r·(d + k), calculá los parámetros LoRA de tu propio modelo de referencia adaptando W_q, W_k, W_v y W_o con r = 16."
+      ],
+      "listo": "Está bien si: con el cambio de rango 6 y r = 4 el error queda claramente por encima de cero y con r = 8 baja a casi cero; con B aleatorio la comprobación de salida inicial da False; las tres diferencias de la atención por bloques son del orden de 10⁻¹⁶ a 10⁻¹⁵; y tu cuenta da 65.536 números con Bc = 64 contra 2.097.152 (S y P) en la estándar.",
+      "solucion": "**Rango.** Un adaptador de rango 4 no puede representar un cambio de rango 6: el mejor BA posible deja afuera dos direcciones y el error cuadrático medio se estanca en un valor positivo (el que corresponde a esas dos direcciones). Con r = 8 hay lugar de sobra y el error va a casi cero. Es la versión de juguete de la tabla de rangos del paper: alcanza con un r igual o algo mayor que el rango intrínseco del cambio.\n\n**Inicialización.** Con B aleatorio, BA ≠ 0 desde el paso 0 y `np.allclose` da False: el modelo ajustado ya no arranca siendo el base. Por eso LoRA pone B en cero.\n\n**Tamaño de bloque.** El resultado no depende de Bc porque el softmax en línea es una reescritura exacta; solo cambia el orden de las sumas, que mueve el redondeo en la última cifra.\n\n**Memoria.** Con Bc = 64 el bloque de puntajes es N × Bc = 1.024 × 64 = 65.536 números. La estándar guarda S y P: 2 × 1.024² = 2.097.152. En una GPU real, además, Q también se recorre por bloques, así que lo que vive en SRAM es todavía menos.\n\n**Extra (modelo ilustrativo de 32 capas, d = 4.096, r = 16, cuatro matrices cuadradas).** 16 × 8.192 × 4 × 32 = 16.777.216 parámetros, unos 16,8 millones."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Las dos clases de la semana 11 resuelven el mismo tipo de problema con la misma actitud: **no hacer el trabajo caro que no hace falta**. LoRA y QLoRA no actualizan los miles de millones de pesos base, porque el cambio que pide una tarea tiene **rango bajo** y los pesos congelados pueden vivir en 4 bits. FlashAttention no escribe la matriz de N × N, porque con **tiling y softmax en línea** se puede calcular la atención exacta sin ella. En los dos casos la ganancia viene de mirar el sistema completo: memoria, ancho de banda y lo que pasa en producción, no solo la cantidad de operaciones."
+    }
+  ],
+  "resumen": [
+    "Ajustar todos los pesos con Adam cuesta unos **16 bytes por parámetro**; el ajuste eficiente congela el modelo base y entrena pocos parámetros nuevos.",
+    "Los **adaptadores** agregan módulos chicos por capa (CIAT los usa contra la interferencia entre idiomas), pero suman cómputo en cada token.",
+    "**LoRA** aprende ΔW = BA de rango bajo, con B en cero al inicio y escala α/r; en GPT-3 baja 10.000 veces los parámetros entrenables y se puede **fusionar** sin latencia extra.",
+    "**QLoRA** guarda la base en **NF4** de 4 bits con doble cuantización y optimizadores paginados: un modelo de 65.000 millones se ajusta en menos de 48 GB.",
+    "La atención estándar escribe y lee matrices de N × N en HBM; **FlashAttention** calcula la atención exacta por bloques en SRAM con **softmax en línea** y recálculo en el backward.",
+    "Cada versión de FlashAttention (A100, H100, B200) se rediseñó porque cambió el cuello de botella del hardware."
+  ],
+  "glosario": [
+    {
+      "es": "Ajuste fino eficiente en parámetros",
+      "en": "parameter-efficient fine-tuning (PEFT)",
+      "def": "Familia de métodos que congela el modelo base y entrena una cantidad chica de parámetros nuevos."
+    },
+    {
+      "es": "LoRA",
+      "en": "Low-Rank Adaptation",
+      "def": "Ajuste que aprende el cambio de cada matriz como un producto BA de rango bajo, fusionable con el peso original."
+    },
+    {
+      "es": "Rango intrínseco",
+      "en": "intrinsic rank",
+      "def": "Cantidad de direcciones independientes que realmente necesita el cambio de pesos de una tarea."
+    },
+    {
+      "es": "QLoRA",
+      "en": "Quantized LoRA",
+      "def": "LoRA entrenado sobre un modelo base congelado y cuantizado a 4 bits."
+    },
+    {
+      "es": "Doble cuantización",
+      "en": "double quantization",
+      "def": "Cuantizar también las constantes de escala de la cuantización por bloques para ahorrar memoria."
+    },
+    {
+      "es": "Optimizador paginado",
+      "en": "paged optimizer",
+      "def": "Optimizador cuyos estados se mueven entre GPU y CPU con memoria unificada para evitar errores de memoria en los picos."
+    },
+    {
+      "es": "Algoritmo consciente de E/S",
+      "en": "IO-aware algorithm",
+      "def": "Algoritmo diseñado para minimizar los accesos a la memoria lenta, no solo las operaciones."
+    },
+    {
+      "es": "SRAM en chip",
+      "en": "on-chip SRAM",
+      "def": "Memoria chica y muy rápida dentro de cada multiprocesador de la GPU, donde FlashAttention hace sus cálculos."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "¿Por qué LoRA inicializa B en cero?",
+      "opciones": [
+        "Para que el entrenamiento sea más rápido desde el primer paso",
+        "Para que ΔW = BA sea cero al inicio y el modelo ajustado arranque igual al base",
+        "Porque A y B tienen que ser iguales",
+        "Para que el adaptador ocupe menos memoria"
+      ],
+      "correcta": 1,
+      "explicacion": "Con B = 0, **BA = 0** y la salida inicial es exactamente la del modelo base; el juguete lo comprueba con `np.allclose`."
+    },
+    {
+      "pregunta": "Adaptás W_q y W_v de las 96 capas de GPT-3 (d = 12.288) con r = 4. ¿Cuántos parámetros entrenables hay, aproximadamente?",
+      "opciones": [
+        "98 mil",
+        "1,9 millones",
+        "18,9 millones",
+        "175 millones"
+      ],
+      "correcta": 2,
+      "explicacion": "4 × (12.288 + 12.288) = 98.304 por matriz; × 2 matrices × 96 capas = **18.874.368**, unos 35 MB en 16 bits."
+    },
+    {
+      "pregunta": "¿Qué ahorra la doble cuantización de QLoRA?",
+      "opciones": [
+        "El tiempo de entrenamiento",
+        "Los gradientes del adaptador",
+        "La memoria de las constantes de escala: de 0,5 a unos 0,127 bits por parámetro",
+        "Los estados de Adam del modelo base"
+      ],
+      "correcta": 2,
+      "explicacion": "Cuantiza las **constantes de cada bloque**; en un modelo de 65.000 millones son unos 3 GB menos."
+    },
+    {
+      "pregunta": "En el paper de FlashAttention, la atención de GPT-2 medium hace más GFLOPs que la estándar (75,2 contra 66,6) y aun así tarda 7,3 ms contra 41,7. ¿Por qué?",
+      "opciones": [
+        "Porque usa una aproximación de la atención",
+        "Porque mueve muchos menos datos entre HBM y la GPU (4,4 GB contra 40,3)",
+        "Porque usa menos cabezas",
+        "Porque corre en CPU"
+      ],
+      "correcta": 1,
+      "explicacion": "La atención estándar está limitada por la **memoria**, no por las cuentas; FlashAttention es exacta y gana por E/S."
+    },
+    {
+      "pregunta": "Procesás una fila de puntajes en dos bloques. El primero tiene máximo 3 y suma parcial ℓ₁ = 1,1353; el segundo, máximo 2 y ℓ₂ = 1,1353. ¿Cuánto vale la suma total ℓ?",
+      "opciones": [
+        "2,2706",
+        "1,5530",
+        "1,1353",
+        "0,4177"
+      ],
+      "correcta": 1,
+      "explicacion": "ℓ = e^0 × 1,1353 + e^(−1) × 1,1353 = **1,5530**: la suma del bloque con máximo menor se reescala."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "CMU 11-868 LLM Systems, otoño 2026: cronograma oficial",
+      "url": "https://llmsystem.github.io/llmsystem2026fall/docs/Syllabus"
+    },
+    {
+      "nombre": "Hu y otros: LoRA: Low-Rank Adaptation of Large Language Models (arXiv)",
+      "url": "https://arxiv.org/abs/2106.09685"
+    },
+    {
+      "nombre": "Dettmers y otros: QLoRA: Efficient Finetuning of Quantized LLMs (arXiv)",
+      "url": "https://arxiv.org/abs/2305.14314"
+    },
+    {
+      "nombre": "Zhu y otros: Counter-Interference Adapter for Multilingual Machine Translation (arXiv)",
+      "url": "https://arxiv.org/abs/2104.08154"
+    },
+    {
+      "nombre": "Dao y otros: FlashAttention (arXiv)",
+      "url": "https://arxiv.org/abs/2205.14135"
+    },
+    {
+      "nombre": "Dao: FlashAttention-2 (arXiv)",
+      "url": "https://arxiv.org/abs/2307.08691"
+    },
+    {
+      "nombre": "Zadouri y otros: FlashAttention-4 (arXiv)",
+      "url": "https://arxiv.org/abs/2603.05451"
+    },
+    {
+      "nombre": "Hugging Face PEFT: guía de LoRA",
+      "url": "https://huggingface.co/docs/peft/main/en/developer_guides/lora"
+    }
+  ],
+  "verificado": "2026-12-16",
+  "videos": [
+    {
+      "titulo": "Transformando la inteligencia artificial: Finetuning con Q-LORA Explicado",
+      "url": "https://www.youtube.com/watch?v=qLiu9o3XttA",
+      "idioma": "es",
+      "tema": "QLoRA",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "LoRA & QLoRA Fine-tuning Explained In-Depth",
+      "url": "https://www.youtube.com/watch?v=t1caDsMzWBk",
+      "idioma": "en",
+      "tema": "LoRA y QLoRA",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "FlashAttention Explained from Scratch",
+      "url": "https://www.youtube.com/watch?v=RcFrRqcV4ZA",
+      "idioma": "en",
+      "tema": "FlashAttention",
+      "verificado": "2026-12-16"
+    }
+  ]
+}

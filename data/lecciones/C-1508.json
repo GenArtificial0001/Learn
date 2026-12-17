@@ -1,0 +1,397 @@
+{
+  "id": "C-1508",
+  "titulo": "Semana 9",
+  "subtitulo": "Entender cómo se entrenan y sirven modelos de mezcla de expertos y cómo ZeRO reparte la memoria para entrenar modelos que no entran en una GPU",
+  "modulo": "Carnegie Mellon University · 11-868: Large Language Model Systems · Módulo 8",
+  "programa": "cmu-11-868-llm-systems",
+  "minutos": 38,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Explicar cómo funciona una capa MoE: router, selección top-k, suma ponderada y expertos compartidos y de grano fino",
+    "Calcular capacidad de expertos, tokens descartados y la pérdida auxiliar de balanceo de carga",
+    "Describir el paralelismo de expertos y el costo de la comunicación all-to-all en entrenamiento e inferencia",
+    "Desglosar la memoria de un entrenamiento con Adam en precisión mixta y estimar cuánto ahorra cada etapa de ZeRO",
+    "Elegir una configuración de DeepSpeed (etapa de ZeRO, descarga, búferes) según la memoria y el enlace disponibles"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla la **semana 9 de 11-868: Large Language Model Systems**, el curso de sistemas para modelos de lenguaje grandes del Language Technologies Institute de Carnegie Mellon (edición de otoño de 2026, docente Lei Li). La semana 8 es de receso, así que esta es la vuelta. Según el cronograma oficial, tiene dos clases teóricas y un práctico:\n\n1. **Sistemas para modelos MoE** (19/10, en el sitio *Systems for Mixture-of-Expert Models*). Lecturas: GShard, Switch Transformer, DeepSpeed-MoE y DeepSeek-MoE.\n2. **Optimización de memoria en entrenamiento distribuido** (21/10, *Memory Optimization in Distributed Training*). Lectura: ZeRO (DeepSpeed).\n\nEl viernes 23/10 hay un práctico, *Recitation 8 MoE*, que tiene su propia lección (ver [Recitations](#/leccion/C-1515)).\n\nLos dos temas comparten una misma pregunta: **cómo entrenar y servir modelos cuyo tamaño ya no entra en una GPU**. El primero ataca el problema por el lado del **cómputo**: un modelo de mezcla de expertos (*Mixture of Experts*, MoE) tiene muchísimos parámetros, pero cada token usa solo una parte. El segundo lo ataca por el lado de la **memoria**: ZeRO elimina las copias repetidas que deja el paralelismo de datos clásico. Vamos a seguir el orden de las diapositivas del curso, con cuentas hechas a mano, dos modelos de juguete que corren con NumPy y la configuración real de DeepSpeed. Los números que citamos salen de las diapositivas y de los papers de la lista de lecturas; cuando un dato es ilustrativo, lo decimos."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Sistemas para modelos MoE: por qué hacen falta modelos dispersos",
+      "md": "En un Transformer **denso**, cada token pasa por todos los parámetros de cada capa. Si duplicás los parámetros, duplicás el cómputo por token. Las leyes de escalado dicen que más parámetros dan mejor modelo, pero la factura de cómputo crece al mismo ritmo.\n\nUn modelo **disperso** (*sparse*) rompe esa atadura: tiene muchos bloques de parámetros, pero cada token activa solo algunos. La idea es vieja (las mezclas de expertos son de los años noventa), pero se volvió central en los LLM cuando se combinó con el Transformer. Hoy la usan modelos abiertos como Mixtral y DeepSeek-V3.\n\nPensalo como un centro de distribución con muchas cuadrillas especializadas: frío, perfumería, electrodomésticos. Un pedido no pasa por todas las cuadrillas, solo por las que necesita. La capacidad total del depósito es enorme, pero cada pedido consume el trabajo de pocas personas. El costo aparece en otro lado: hay que **despachar** cada pedido a la cuadrilla correcta, y si todos los pedidos van a perfumería, esa cuadrilla se satura mientras las otras miran.\n\nEso es exactamente lo que vas a ver en un MoE: el ahorro de cómputo es real, pero el sistema tiene que resolver tres problemas nuevos. Primero, **elegir** a qué experto va cada token (el router). Segundo, **balancear** la carga para que ningún experto se sature. Tercero, **mover** los tokens entre GPU cuando cada experto vive en un dispositivo distinto. Esa es la parte de *sistemas* que le interesa a este curso."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "La capa MoE dentro del Transformer: router, top-k y expertos",
+      "md": "En un MoE de Transformer se reemplaza la red *feed-forward* (FFN) de una capa por **varias FFN**, los **expertos**, más una pequeña red de compuertas, el **router**. La atención no cambia.\n\n**Paso 1: puntajes.** Para el estado oculto $h$ de un token, el router calcula un puntaje por experto con una matriz $W$: $h \\cdot W$. Con 8 expertos son 8 números.\n\n**Paso 2: top-k.** Se quedan los $k$ puntajes más altos, el resto se pone en $-\\infty$ y se aplica softmax. Las diapositivas lo escriben así: $G(x) = \\mathrm{Softmax}(\\mathrm{TopK}(h \\cdot W, k))$. Los expertos fuera del top-k quedan con peso cero y **no se calculan**.\n\n**Paso 3: mezcla.** La salida es la suma ponderada de los expertos elegidos: $y = \\sum_i G_i(x)\\, E_i(h)$.\n\nEl **Switch Transformer** usa $k = 1$: cada token va a un solo experto, lo que simplifica el router y reduce la comunicación. **Mixtral 8x7B** usa 8 expertos por capa y elige 2 por token. Por eso, según su paper, cada token tiene acceso a 47.000 millones de parámetros pero usa solo 13.000 millones activos. Las diapositivas aclaran por qué son 47B y no 8 × 7 = 56B: la atención y los *embeddings* se comparten, y solo se replican las FFN.\n\n**Expertos compartidos y enrutados.** DeepSpeed-MoE propuso que cada token pase por una parte fija más un experto elegido (su *Pyramid-Residual MoE*: un MLP fijo más un experto que actúa como corrección). DeepSeek-MoE llevó la idea más lejos con dos cambios. Los **expertos compartidos** procesan todos los tokens y capturan el conocimiento común. Los **expertos de grano fino** parten cada FFN en varias más chicas: en vez de $N$ expertos y $k$ activos, usan $mN$ expertos y $mK$ activos, con el mismo cómputo pero muchas más combinaciones posibles. Según su paper, DeepSeekMoE de 16B iguala a LLaMA2 7B con alrededor del 40 % del cómputo.\n\n**Qué aprende un experto.** Las diapositivas muestran que los expertos activados cambian de capa en capa y que la especialización no es por \"tema\" humano sino por patrones de tokens. También advierten un peligro: un MoE tiene tantos parámetros que **se sobreajusta** con facilidad cuando se lo afina con pocos datos."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Un token atraviesa una capa MoE con paralelismo de expertos",
+      "mermaid": "flowchart LR\n  T[\"Token en la GPU 0\"] --> R[\"Router: puntajes h·W y top-k\"]\n  R --> D{\"¿El experto elegido vive en esta GPU?\"}\n  D -- sí --> EL[\"Experto local calcula su FFN\"]\n  D -- no --> A2A[\"All-to-all: despacho a la GPU del experto\"]\n  A2A --> ER[\"Experto remoto calcula su FFN\"]\n  ER --> A2B[\"All-to-all: devolución del resultado\"]\n  EL --> S[\"Suma ponderada por las compuertas G\"]\n  A2B --> S\n  S --> RES[\"Conexión residual y siguiente capa\"]",
+      "pie": "Basado en las diapositivas *Token Computation Path in MoE* y *Expert Parallelism* del curso: los expertos se reparten entre GPU y las partes no expertas se replican. Cada capa MoE paga dos all-to-all: uno para mandar los tokens y otro para traer los resultados."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Balanceo de carga y capacidad de los expertos",
+      "md": "Si nadie lo controla, el router aprende algo malo: manda casi todo a los mismos dos o tres expertos, que mejoran porque reciben más datos, y entonces el router los elige todavía más. Es el **colapso del enrutamiento**. Los demás expertos quedan como parámetros muertos, y en un sistema distribuido las GPU que los alojan quedan ociosas mientras otras se ahogan.\n\n**Pérdida auxiliar de balanceo.** El Switch Transformer suma a la pérdida del modelo un término $\\alpha \\cdot N \\cdot \\sum_i f_i P_i$, donde $N$ es la cantidad de expertos, $f_i$ es la **fracción de tokens** que el router mandó al experto $i$ y $P_i$ es la **probabilidad media** que el router le asignó a ese experto. Con balance perfecto, $f_i = P_i = 1/N$ y la suma da $\\alpha$. El paper usa $\\alpha = 10^{-2}$. Como $f_i$ no es derivable (sale de un argmax), el gradiente llega por $P_i$: el router aprende a bajar la probabilidad de los expertos sobrecargados. DeepSeek agrega una pérdida de balance **a nivel dispositivo**, con la misma idea aplicada a grupos de GPU. DeepSeek-V3, según su informe técnico, va un paso más allá y propone una estrategia de balanceo **sin pérdida auxiliar**.\n\n**Capacidad del experto.** En una GPU conviene que cada experto procese un lote de tamaño fijo, porque los tensores de tamaño dinámico se llevan mal con los kernels. Por eso se define una capacidad: $\\text{capacidad} = \\frac{\\text{tokens del lote}}{\\text{expertos}} \\times \\text{factor de capacidad}$. Si el factor es 1, cada experto recibe exactamente su parte pareja; los experimentos del Switch Transformer usan 1,0, 1,25 y 2,0, y el paper reporta que anda mejor con los factores bajos.\n\n¿Qué pasa con un token que llega a un experto lleno? Se **descarta** para esa capa: el experto no lo calcula y su representación sigue de largo por la conexión residual. No se pierde el token del texto, pero esa capa no le aporta nada. Un factor de capacidad alto descarta menos, pero reserva memoria y cómputo para huecos vacíos; uno bajo es eficiente pero descarta más. En DeepSpeed estos dos parámetros se llaman `capacity_factor` y `eval_capacity_factor`, y `drop_tokens` decide si se descarta.\n\nEl modelo de juguete que sigue hace todo esto con 12 tokens y 4 expertos, con un router sesgado a propósito hacia el experto 0. Para top-2 multiplicamos la capacidad por $k$, porque cada token ocupa dos lugares."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: router top-2, capacidad, descartes y pérdida de balanceo",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\nrng = np.random.default_rng(0)\nT, d, E, k = 12, 8, 4, 2            # tokens, dimensión oculta, expertos, top-k\nx = rng.normal(size=(T, d))          # estados ocultos de 12 tokens\nW_r = rng.normal(size=(d, E))        # pesos del router\nW_r[:, 0] += 0.6 * x.mean(axis=0)    # sesgamos el router: el experto 0 \"gusta\" más\n\nlogits = x @ W_r\np = np.exp(logits - logits.max(axis=1, keepdims=True))\np /= p.sum(axis=1, keepdims=True)    # softmax sobre los 4 expertos\n\ntopk = np.argsort(-p, axis=1)[:, :k] # los k expertos con más probabilidad\ng = np.take_along_axis(p, topk, axis=1)\ng /= g.sum(axis=1, keepdims=True)    # renormalizamos los k pesos para que sumen 1\n\n# Capacidad por experto: (tokens * k / expertos) * factor de capacidad\nfor factor in (1.0, 1.25, 2.0):\n    cap = int(np.ceil(T * k / E * factor))\n    carga = np.zeros(E, dtype=int)\n    descartadas = 0\n    for t in range(T):\n        for e in topk[t]:\n            if carga[e] < cap:\n                carga[e] += 1\n            else:\n                descartadas += 1     # la asignación no entra: sigue por la conexión residual\n    print(f\"factor {factor}: capacidad {cap} por experto, carga {carga.tolist()}, asignaciones descartadas {descartadas}\")\n\n# Pérdida auxiliar de balanceo (Switch Transformer): alfa * N * sum(f_i * P_i)\nf = np.bincount(topk[:, 0], minlength=E) / T     # fracción de tokens cuyo primer experto es i\nP = p.mean(axis=0)                               # probabilidad media que el router le da a i\nalfa = 1e-2\nprint(\"f =\", np.round(f, 3).tolist())\nprint(\"P =\", np.round(P, 3).tolist())\nprint(f\"pérdida de balanceo = {alfa * E * np.sum(f * P):.5f} (balance perfecto: {alfa:.5f})\")\n\n# Parámetros totales contra activos: 4 expertos FFN de d -> 4d -> d\npor_experto = 2 * d * 4 * d\nprint(f\"parámetros FFN totales {E * por_experto}, activos por token {k * por_experto}\")",
+      "salida": "factor 1.0: capacidad 6 por experto, carga [6, 5, 2, 6], asignaciones descartadas 5\nfactor 1.25: capacidad 8 por experto, carga [8, 5, 2, 8], asignaciones descartadas 1\nfactor 2.0: capacidad 12 por experto, carga [8, 5, 2, 9], asignaciones descartadas 0\nf = [0.583, 0.167, 0.0, 0.25]\nP = [0.493, 0.205, 0.031, 0.271]\npérdida de balanceo = 0.01559 (balance perfecto: 0.01000)\nparámetros FFN totales 2048, activos por token 1024",
+      "pie": "Solo NumPy. La fórmula de la pérdida y la definición de capacidad siguen al paper del Switch Transformer; multiplicar la capacidad por k para top-2 es una generalización nuestra para el juguete. Fijate que el experto 2 no es primer elegido de ningún token (f = 0) y que con factor 1,0 se descartan 5 asignaciones."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: capacidad, pérdida de balanceo y parámetros activos",
+      "md": "Tres cuentas que conviene poder hacer en un pizarrón. Usamos un lote chico con $k = 1$, como el Switch Transformer, y los números de Mixtral.",
+      "pasos": [
+        "Lote de 8 tokens, 4 expertos, factor de capacidad 1,25. Capacidad = 8 / 4 × 1,25 = 2,5; redondeamos hacia arriba y quedan 3 lugares por experto.",
+        "El router manda 4 tokens al experto 0, 2 al experto 1, 2 al experto 2 y ninguno al experto 3. El experto 0 tiene lugar para 3: se descarta 1 token, que sigue por la conexión residual.",
+        "Fracciones de tokens: f = (4/8, 2/8, 2/8, 0) = (0,5; 0,25; 0,25; 0). Probabilidades medias del router (dato del ejemplo): P = (0,4; 0,3; 0,2; 0,1).",
+        "Suma de productos: 0,5 × 0,4 + 0,25 × 0,3 + 0,25 × 0,2 + 0 × 0,1 = 0,2 + 0,075 + 0,05 + 0 = 0,325.",
+        "Pérdida = α · N · suma = 0,01 × 4 × 0,325 = 0,013. Con balance perfecto sería 0,01 × 4 × (4 × 0,25 × 0,25) = 0,01. El exceso de 0,003 es la señal que empuja al router a repartir mejor.",
+        "Mixtral: 47B parámetros totales y 13B activos. Fracción activa = 13 / 47 ≈ 0,28. Con la aproximación habitual de 2 operaciones por parámetro por token, el paso hacia adelante cuesta unas 2 × 13B = 26 GFLOP por token, contra unas 94 GFLOP si los 47B fueran densos.",
+        "Pero la memoria no se achica: para servirlo tenés que tener los 47B cargados. En bf16 son 47 × 2 = 94 GB solo de pesos. Un MoE ahorra cómputo, no memoria, y por eso la segunda clase de la semana importa tanto."
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Entrenar un MoE: paralelismo de expertos y all-to-all",
+      "md": "**Paralelismo de expertos (GShard).** La receta de GShard, que las diapositivas toman como base, es poner **cada experto en un dispositivo** y **replicar** todo lo que no es experto (atención, normalizaciones, embeddings) en todos. Cada GPU procesa su parte del lote con paralelismo de datos hasta llegar a la capa MoE. Ahí cada token necesita ir a la GPU de su experto.\n\nEse intercambio es una operación colectiva **all-to-all**: cada GPU le manda a cada otra GPU los tokens que le corresponden y recibe los que le mandan. Después de calcular, hace falta un segundo all-to-all para devolver los resultados a la GPU de origen. A diferencia de un all-reduce, que suma, el all-to-all **reparte**: es como el cruce de mercadería en un centro de *cross-docking*, donde cada camión que entra trae cajas para todos los andenes de salida. Las diapositivas remarcan que su latencia **crece con la cantidad de dispositivos**, y que por eso es el cuello de botella típico de un MoE grande.\n\nGShard también **intercala**: pone una capa MoE cada dos capas y deja las otras densas, lo que reduce la cantidad de all-to-all por paso.\n\n**Optimizaciones de DeepSpeed-MoE** que lista el curso:\n\n- **All-to-all jerárquico**: primero se intercambia dentro de cada nodo, por el enlace rápido entre GPU, y después entre nodos. Menos saltos por la red lenta.\n- **Planificación coordinada con el paralelismo**: la atención se parte con paralelismo de tensores, a menudo dentro de un nodo, y la comunicación se programa en conjunto.\n- **Kernels específicos para MoE**: compuerta fusionada y un mapeo denso de token a experto. Las diapositivas reportan que bajan la latencia de los kernels MoE más de 6 veces.\n\nEn el paper de DeepSpeed-MoE, el resultado de todo esto es un ahorro de unas 5 veces en el costo de entrenamiento frente a un modelo denso de igual calidad, e inferencia hasta 4,5 veces más rápida y 9 veces más barata (esa última comparación a escala de billones de parámetros es proyectada, no medida, como aclara el propio paper).\n\n**DeepSeek-V3.** Es el caso grande que muestran las diapositivas: 61 capas (las 3 primeras densas), 1 experto compartido y 256 enrutados por capa, 8 activos por token, organizados en 8 grupos de los que un token puede tocar como mucho 4. Esa restricción de grupos limita a cuántos nodos tiene que viajar cada token, o sea, el costo del all-to-all. Su informe técnico da 671B de parámetros totales con 37B activos por token. Las diapositivas también nombran **DeepEP** y **EPLB**, dos bibliotecas que publicó DeepSeek para la comunicación entre expertos y para balancear la carga de expertos entre GPU."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Servir un MoE: memoria, paralelismo y kernels",
+      "md": "En inferencia los números se invierten. Con lotes chicos, cada paso de decodificación procesa pocos tokens, y cada token toca $k$ expertos distintos. Si el lote tiene 16 tokens con top-2, en el peor caso se activan 32 elecciones repartidas entre muchos expertos, y cada experto activo hay que leerlo entero de memoria para multiplicarlo por uno o dos vectores. El ahorro de cómputo sigue ahí, pero el tiempo lo domina **leer pesos**.\n\nLas diapositivas comparan dos maneras de repartir el modelo para servirlo. Con **paralelismo de expertos**, cada GPU tiene expertos enteros y los tokens viajan por all-to-all. Con **paralelismo de tensores**, cada experto se parte entre GPU y cada GPU calcula un pedazo de todos; no hay despacho, pero hay que juntar los pedazos. DeepSpeed-MoE combina ambos: tensores para la atención y expertos para las FFN, con all-to-all optimizado y kernels fusionados.\n\nTres cosas para llevarte a un proyecto propio:\n\n- **La memoria manda.** El servidor necesita alojar todos los expertos aunque cada token use pocos. Ese es el motivo por el que la cuantización de la semana que viene (ver [Cuantización de modelos](#/leccion/C-1509)) es tan común en MoE.\n- **El desbalance se vuelve latencia.** Si en producción los pedidos de tus usuarios caen siempre en los mismos expertos, la GPU que los aloja marca el ritmo de todas. En entrenamiento se resuelve con la pérdida de balanceo; en inferencia, repartiendo mejor los expertos entre GPU o replicando los más usados.\n- **La capacidad en inferencia suele ser más alta.** DeepSpeed separa `capacity_factor` (entrenamiento) de `eval_capacity_factor` (evaluación) justamente para descartar menos cuando importa la calidad de cada respuesta."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Una capa MoE con DeepSpeed",
+      "lenguaje": "python",
+      "codigo": "# pip install deepspeed torch   |   se lanza con: deepspeed entrenar.py\nimport torch\nimport deepspeed\nfrom deepspeed.moe.layer import MoE\n\ndeepspeed.init_distributed()          # inicializa la comunicación entre GPU\n\nd = 1024\nexperto = torch.nn.Sequential(        # una FFN: d -> 4d -> d\n    torch.nn.Linear(d, 4 * d), torch.nn.GELU(), torch.nn.Linear(4 * d, d))\n\ncapa_moe = MoE(\n    hidden_size=d,\n    expert=experto,                   # se copia num_experts veces\n    num_experts=8,\n    ep_size=2,                        # grado de paralelismo de expertos: 4 expertos por GPU\n    k=2,                              # top-2 como Mixtral\n    capacity_factor=1.25,             # entrenamiento\n    eval_capacity_factor=2.0,         # evaluación: descartar menos\n    min_capacity=4,\n    drop_tokens=True,\n    use_residual=False)               # True = variante residual de DeepSpeed-MoE\n\nh = torch.randn(4, 128, d)            # lote x secuencia x dimensión\nsalida, l_aux, cuentas = capa_moe(h)  # salida, pérdida de balanceo y tokens por experto\nperdida = salida.pow(2).mean() + 0.01 * l_aux   # en un modelo real: pérdida del LM + α · l_aux\nperdida.backward()",
+      "pie": "Parámetros y valores de retorno según la documentación de `deepspeed.moe.layer.MoE` (DeepSpeed en Read the Docs). Hay que instalar `deepspeed` y `torch` y lanzarlo con varias GPU; no se ejecutó acá. La pérdida del ejemplo es de juguete: en un modelo real va la entropía cruzada del modelo de lenguaje."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Optimización de memoria en entrenamiento distribuido: dónde se va la memoria",
+      "md": "Ahora el segundo tema. Para entrenar con muchas GPU hay dos familias de estrategias. Con **paralelismo de datos** (DDP), cada GPU tiene una copia completa del modelo, procesa su parte del lote, y un **all-reduce** promedia los gradientes. Es eficiente en cómputo y comunicación, pero **desperdicia memoria**: si tenés 64 GPU, tenés 64 copias de todo. Con **paralelismo de modelo** (de tensores o de *pipeline*), cada GPU tiene un pedazo del modelo; ahorra memoria pero comunica mucho. Las diapositivas citan un caso: entrenar un modelo de 40B con Megatron usando solo paralelismo de modelo entre nodos alcanzó alrededor del 5 % del rendimiento pico.\n\n**¿Qué ocupa memoria en una GPU con DDP?** Con entrenamiento en **precisión mixta** y el optimizador **Adam**, para un modelo de $\\Psi$ parámetros, el paper de ZeRO cuenta:\n\n- Pesos en fp16: $2\\Psi$ bytes.\n- Gradientes en fp16: $2\\Psi$ bytes.\n- **Estados del optimizador** en fp32: una copia maestra de los pesos, el momento y la varianza de Adam, 4 bytes cada uno, o sea $K\\Psi$ con $K = 12$.\n\nTotal: $16\\Psi$ bytes. Un GPT-2 de 1.500 millones de parámetros pesa 3 GB en fp16, pero necesita **al menos 24 GB** solo de estados del modelo. Las diapositivas del curso hacen la cuenta con una copia fp32 más de los gradientes, por eso llegan a $20N$: para LLaMA-3 8B dan 16 GB de parámetros, 16 GB de gradientes y 128 GB de optimizador, **160 GB** por GPU; para GPT-3 175B, **3.500 GB**. Con cualquiera de las dos cuentas el mensaje es el mismo: el optimizador es lo que más pesa, y una GPU de 80 GB no alcanza ni para un modelo de 8B con DDP.\n\n**La memoria residual.** Además están las **activaciones**, que dependen del tamaño de lote, el largo de secuencia, la cantidad de capas y la dimensión oculta. El paper de ZeRO da un ejemplo: GPT-2 de 1,5B con secuencias de 1K tokens y lote de 32 necesita unos 60 GB de activaciones. Con **checkpointing de activaciones** (guardar solo algunas y recalcular el resto en el paso hacia atrás) bajan a unos 8 GB, a cambio de alrededor de 33 % de cómputo extra. Y quedan los **búferes temporales** de las operaciones colectivas y la **fragmentación**, que según las diapositivas puede llegar al 30 % en casos extremos: hay memoria libre, pero en pedazos que no sirven para un tensor grande."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "DDP contra las tres etapas de ZeRO",
+      "columnas": [
+        "Estrategia",
+        "Qué se parte entre las GPU",
+        "Memoria de estados por GPU",
+        "Comunicación por paso"
+      ],
+      "filas": [
+        [
+          "DDP (paralelismo de datos)",
+          "Nada: cada GPU tiene todo",
+          "(2 + 2 + K)Ψ = 16Ψ",
+          "2Ψ (all-reduce de gradientes)"
+        ],
+        [
+          "ZeRO-1 (P_os)",
+          "Estados del optimizador",
+          "4Ψ + KΨ / N_d",
+          "2Ψ: igual que DDP (reduce-scatter + all-gather)"
+        ],
+        [
+          "ZeRO-2 (P_os+g)",
+          "Estados del optimizador y gradientes",
+          "2Ψ + 14Ψ / N_d",
+          "2Ψ: igual que DDP"
+        ],
+        [
+          "ZeRO-3 (P_os+g+p)",
+          "Estados, gradientes y parámetros",
+          "16Ψ / N_d",
+          "3Ψ: 1,5 veces DDP (pesos que se juntan capa por capa)"
+        ]
+      ],
+      "pie": "Fórmulas y volúmenes de comunicación del paper de ZeRO (Rajbhandari et al.), con K = 12 para Adam en precisión mixta y N_d GPU de paralelismo de datos. Las diapositivas del curso escriben lo mismo con M bytes de optimizador por parámetro y K GPU."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "ZeRO etapa por etapa",
+      "md": "**ZeRO** (*Zero Redundancy Optimizer*) parte de una observación simple: en DDP, todas las GPU guardan exactamente lo mismo. Si hay 64 GPU, hay 63 copias de más de cada estado. ZeRO las reparte sin perder la eficiencia del paralelismo de datos. Está implementado en DeepSpeed y tiene tres etapas, cada una suma algo a la anterior.\n\n**Etapa 1: partir los estados del optimizador.** Cada GPU es dueña de $1/N_d$ de los parámetros y guarda solo los estados de Adam de su tajada. El all-reduce de DDP se descompone en sus dos mitades: un **reduce-scatter**, que suma los gradientes y le deja a cada GPU solo la tajada promediada que le toca, y un **all-gather**, que después de que cada una actualiza su tajada reparte los pesos nuevos a todas. Como un all-reduce es justamente un reduce-scatter seguido de un all-gather, la comunicación **no aumenta**.\n\n**Etapa 2: partir también los gradientes.** Si cada GPU solo actualiza su tajada, no necesita guardar los gradientes del resto. A medida que el paso hacia atrás produce gradientes, se reducen hacia la GPU dueña y las demás los liberan. Tampoco agrega comunicación.\n\n**Etapa 3: partir también los parámetros.** Cada GPU guarda solo su tajada de pesos. Cuando el paso hacia adelante llega a una capa, se juntan los pesos de esa capa desde todas las GPU, se calcula y se descartan; lo mismo en el paso hacia atrás. La memoria de estados cae a $16\\Psi/N_d$, que **baja linealmente con la cantidad de GPU**. El precio es comunicación: el paper la cuantifica en $3\\Psi$ contra $2\\Psi$, o sea 1,5 veces. Las diapositivas lo describen como dos difusiones de pesos (adelante y atrás) más una reducción de gradientes, y señalan que cuánto duele depende del enlace entre GPU: no es lo mismo NVLink que PCIe.\n\nEl paper de ZeRO da un ejemplo que vas a reproducir con el código de abajo: un modelo de 7,5B en 64 GPU necesita 120 GB por GPU con DDP, 31,4 GB con la etapa 1, 16,6 GB con la 2 y 1,88 GB con la 3."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Un paso de entrenamiento con ZeRO-3",
+      "mermaid": "flowchart TD\n  A[\"Cada GPU guarda 1/N de pesos, gradientes y estados de Adam\"] --> B[\"Adelante: all-gather de los pesos de la capa\"]\n  B --> C[\"Calcular la capa y liberar los pesos ajenos\"]\n  C --> D{\"¿Quedan capas hacia adelante?\"}\n  D -- sí --> B\n  D -- no --> E[\"Atrás: all-gather de los pesos de la capa\"]\n  E --> F[\"Calcular gradientes y reduce-scatter a la GPU dueña\"]\n  F --> G{\"¿Quedan capas hacia atrás?\"}\n  G -- sí --> E\n  G -- no --> H[\"Cada GPU actualiza con Adam solo su tajada\"]\n  H --> A",
+      "pie": "Basado en la descripción de la etapa 3 del paper de ZeRO y de las diapositivas del curso. En la práctica las implementaciones suelen adelantar el all-gather de la capa siguiente mientras calculan la actual, para esconder la comunicación."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Calculadora de memoria de ZeRO (corre sin nada instalado)",
+      "lenguaje": "python",
+      "codigo": "# Memoria de estados del modelo por GPU con Adam en precisión mixta (paper de ZeRO)\n# psi = parámetros, K = 12 bytes de estados del optimizador por parámetro, Nd = GPUs\ndef memoria_gb(psi, Nd, K=12):\n    base = (2 + 2 + K) * psi                 # pesos fp16 + gradientes fp16 + optimizador fp32\n    zero1 = 4 * psi + K * psi / Nd           # se parten los estados del optimizador\n    zero2 = 2 * psi + (2 + K) * psi / Nd     # además se parten los gradientes\n    zero3 = (2 + 2 + K) * psi / Nd           # además se parten los parámetros\n    return [round(v / 1e9, 2) for v in (base, zero1, zero2, zero3)]\n\nprint(\"7,5B en 64 GPU  [DDP, ZeRO-1, ZeRO-2, ZeRO-3] GB:\", memoria_gb(7.5e9, 64))\nprint(\"8B en 8 GPU     [DDP, ZeRO-1, ZeRO-2, ZeRO-3] GB:\", memoria_gb(8e9, 8))\nprint(\"175B en 1024 GPU [DDP, ZeRO-1, ZeRO-2, ZeRO-3] GB:\", memoria_gb(175e9, 1024))\n# Comunicación por paso, en múltiplos de psi\nprint(\"comunicación: DDP 2Ψ, ZeRO-1 2Ψ, ZeRO-2 2Ψ, ZeRO-3 3Ψ ->\", 3 / 2, \"veces\")",
+      "salida": "7,5B en 64 GPU  [DDP, ZeRO-1, ZeRO-2, ZeRO-3] GB: [120.0, 31.41, 16.64, 1.88]\n8B en 8 GPU     [DDP, ZeRO-1, ZeRO-2, ZeRO-3] GB: [128.0, 44.0, 30.0, 16.0]\n175B en 1024 GPU [DDP, ZeRO-1, ZeRO-2, ZeRO-3] GB: [2800.0, 702.05, 352.39, 2.73]\ncomunicación: DDP 2Ψ, ZeRO-1 2Ψ, ZeRO-2 2Ψ, ZeRO-3 3Ψ -> 1.5 veces",
+      "pie": "Solo biblioteca estándar. Reproduce las cifras del paper de ZeRO para 7,5B en 64 GPU. Los otros dos casos son cuentas nuestras con las mismas fórmulas; no incluyen activaciones, búferes ni fragmentación."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Memoria de estados por GPU: modelo de 7,5B en 64 GPU",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "DDP",
+            "ZeRO-1",
+            "ZeRO-2",
+            "ZeRO-3"
+          ],
+          "datasets": [
+            {
+              "label": "GB por GPU (pesos, gradientes y optimizador)",
+              "data": [
+                120,
+                31.4,
+                16.6,
+                1.88
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "title": {
+                "display": true,
+                "text": "GB por GPU"
+              }
+            },
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Estrategia"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Datos del paper de ZeRO (Rajbhandari et al., arXiv 1910.02054), Adam en precisión mixta con K = 12. No incluye activaciones."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: ZeRO-1 da los mismos pesos que DDP con la cuarta parte de estados",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\n# Simulamos 4 \"GPU\" con paralelismo de datos y un modelo de 8 parámetros.\nrng = np.random.default_rng(1)\nK, n, lr, b1, b2, eps = 4, 8, 0.1, 0.9, 0.999, 1e-8\nw0 = rng.normal(size=n)\ngrads = [rng.normal(size=n) for _ in range(K)]      # gradiente local de cada GPU\n\ndef adam_paso(w, g, m, v, t=1):\n    m = b1 * m + (1 - b1) * g\n    v = b2 * v + (1 - b2) * g * g\n    mh, vh = m / (1 - b1 ** t), v / (1 - b2 ** t)\n    return w - lr * mh / (np.sqrt(vh) + eps), m, v\n\n# DDP: all-reduce del gradiente y cada GPU guarda m y v COMPLETOS (n valores cada uno)\ng_prom = sum(grads) / K\nw_ddp, _, _ = adam_paso(w0, g_prom, np.zeros(n), np.zeros(n))\n\n# ZeRO-1: reduce-scatter -> cada GPU recibe solo su tajada del gradiente promedio,\n# guarda m y v de su tajada (n/K valores), actualiza su tajada y después all-gather.\ntajadas = np.array_split(np.arange(n), K)\npartes = []\nfor r, idx in enumerate(tajadas):\n    g_r = sum(g[idx] for g in grads) / K             # resultado del reduce-scatter para la GPU r\n    w_r, m_r, v_r = adam_paso(w0[idx], g_r, np.zeros(len(idx)), np.zeros(len(idx)))\n    partes.append(w_r)\nw_zero1 = np.concatenate(partes)                     # all-gather de los pesos actualizados\n\nprint(\"estados de Adam por GPU: DDP\", 2 * n, \"valores, ZeRO-1\", 2 * n // K, \"valores\")\nprint(\"pesos iguales:\", np.allclose(w_ddp, w_zero1))\nprint(\"diferencia máxima:\", float(np.abs(w_ddp - w_zero1).max()))",
+      "salida": "estados de Adam por GPU: DDP 16 valores, ZeRO-1 4 valores\npesos iguales: True\ndiferencia máxima: 0.0",
+      "pie": "Solo NumPy. Las cuatro \"GPU\" son listas en un mismo proceso; el reduce-scatter y el all-gather se imitan con sumas y concatenaciones. Lo que muestra es la idea central: partir el optimizador no cambia la matemática, solo quién guarda qué."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Otras optimizaciones de memoria y cómo se combinan",
+      "md": "Además de ZeRO, las diapositivas listan otras técnicas. Conviene conocerlas porque en un entrenamiento real se usan juntas:\n\n- **Checkpointing de activaciones particionado.** Las activaciones que se guardan para el paso hacia atrás también se reparten entre GPU y se juntan cuando hacen falta.\n- **Búferes de tamaño constante.** Los all-reduce se hacen en baldes de tamaño fijo para que el búfer temporal no crezca con el modelo. En DeepSpeed es `reduce_bucket_size`.\n- **Desfragmentación.** Separar la memoria de vida larga (pesos, estados) de la de vida corta (activaciones que se recalculan). DeepSpeed copia los gradientes a un búfer contiguo (`contiguous_gradients`) para evitar fragmentarse en el paso hacia atrás.\n- **Descarga a CPU.** Mover estados del optimizador o parámetros a la memoria del procesador, o incluso a un disco NVMe. Las diapositivas advierten que la ida y vuelta CPU-GPU puede llevarse la mitad del tiempo. En DeepSpeed se pide con `offload_optimizer` y `offload_param`; este último solo vale con la etapa 3.\n- **ZeRO++.** Cuantiza a INT8 o INT4 los pesos que se difunden y los gradientes que se reducen, para comunicar menos. Es un puente directo con el tema de la semana que viene.\n- **Optimizadores eficientes en memoria**, que guardan menos estados por parámetro.\n\n**Paralelismo 3D.** ZeRO se combina con paralelismo de *pipeline* (capas en distintas GPU) y de tensores (cada matriz partida). Una configuración típica pone tensores dentro de un nodo, donde el enlace es rápido; *pipeline* entre nodos; y ZeRO sobre las réplicas de datos. PyTorch tiene su propia implementación de la misma idea de partir todo, `FullyShardedDataParallel` (FSDP).\n\n**Resultados del paper.** ZeRO-100B entrenó modelos de alrededor de 100B de parámetros en 400 GPU V100 a más de 15 petaflops, con hasta 10 veces la velocidad de la línea de base y modelos 8 veces más grandes que el estado del arte de ese momento. Las diapositivas calculan que, en teoría, alcanzaría para un modelo de un billón de parámetros en 1.024 GPU de 32 GB."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Configuración de DeepSpeed: ZeRO-2 con optimizador en CPU",
+      "lenguaje": "json",
+      "codigo": "{\n  \"train_batch_size\": 256,\n  \"train_micro_batch_size_per_gpu\": 4,\n  \"bf16\": {\"enabled\": true},\n  \"optimizer\": {\n    \"type\": \"Adam\",\n    \"params\": {\"lr\": 0.0003, \"betas\": [0.9, 0.95], \"eps\": 1e-8, \"weight_decay\": 0.1}\n  },\n  \"zero_optimization\": {\n    \"stage\": 2,\n    \"overlap_comm\": true,\n    \"contiguous_gradients\": true,\n    \"reduce_bucket_size\": 500000000,\n    \"offload_optimizer\": {\"device\": \"cpu\"}\n  }\n}",
+      "pie": "Campos según la referencia de configuración de DeepSpeed (`deepspeed.ai/docs/config-json`): `stage` 0 a 3, `overlap_comm` superpone la reducción de gradientes con el paso hacia atrás, `contiguous_gradients` evita fragmentación, `reduce_bucket_size` vale 5e8 por defecto y `offload_optimizer` acepta `cpu` o `nvme`. Los valores de lote y de Adam son un ejemplo. Para la etapa 3 cambiás `stage` a 3 y podés sumar `offload_param`."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes, costos y un caso real",
+      "md": "**Errores comunes.**\n\n- **Creer que un MoE ahorra memoria.** Ahorra cómputo por token. Un Mixtral necesita los 47B en memoria aunque use 13B por token.\n- **Olvidar la pérdida de balanceo.** En DeepSpeed la capa devuelve `l_aux`, pero sumarla a la pérdida es trabajo tuyo. Si no la sumás, el router colapsa y no te enterás hasta mirar `cuentas` (los tokens por experto).\n- **Afinar un MoE con poquitos datos** sin regularizar: las diapositivas lo marcan como un riesgo de sobreajuste.\n- **Saltar directo a ZeRO-3.** Si el modelo entra con la etapa 2, la 3 solo suma comunicación. Empezá por la etapa más baja que entre en memoria.\n- **Activar la descarga a CPU sin medir.** Te deja entrenar más grande en menos GPU, pero el paso puede tardar mucho más.\n- **Confundir las cuentas.** 16Ψ (paper) y 20N (diapositivas) son dos maneras de contar; ninguna incluye activaciones ni fragmentación. Dejá un margen.\n\n**Costos y límites.** El all-to-all de un MoE y el all-gather de ZeRO-3 dependen de la red. En un cluster con NVLink dentro del nodo y una red lenta entre nodos, la misma configuración puede andar bien en 8 GPU y mal en 64. Por eso el curso insiste en que **la elección depende del enlace** y en medir rendimiento real, no solo memoria.\n\n**Caso real: DeepSeek-V3.** Junta los dos temas de la semana. Es un MoE de 671B parámetros con 37B activos por token, con un experto compartido y 256 enrutados por capa, balanceo sin pérdida auxiliar y una restricción de grupos para acotar el all-to-all. Según su informe técnico, el entrenamiento completo llevó 2,788 millones de horas de GPU H800. Las diapositivas de la semana siguiente lo usan como ejemplo de por qué también hace falta cuantizar: servirlo pide más de 400 GB de memoria de GPU. Otro caso, más viejo: **Turing-NLG**, el modelo de 17B de Microsoft, se entrenó con ZeRO-100B."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Proyecto guiado: dimensionar un entrenamiento y un MoE",
+      "md": "Sos parte de un equipo que quiere afinar un modelo de 13B en un cluster de 8 GPU de 80 GB, y después evaluar si conviene una versión MoE para servirlo. Usá la calculadora y el juguete de esta lección.",
+      "pasos": [
+        "Con `zero_calc.py`, calculá la memoria de estados por GPU para Ψ = 13e9 y N_d = 8 en DDP y en las tres etapas de ZeRO.",
+        "Sumá un margen del 30 % por fragmentación y búferes, como el peor caso de las diapositivas, y decidí cuál es la etapa más baja que entra en 80 GB sin contar activaciones.",
+        "Estimá el aumento de comunicación de esa etapa respecto de DDP, en múltiplos de Ψ.",
+        "En `moe_toy.py`, sacá el sesgo del router (borrá la línea que suma a `W_r[:, 0]`) y volvé a correrlo. Anotá cuántas asignaciones se descartan con factor 1,0 y cuánto vale la pérdida de balanceo.",
+        "Calculá a mano, para un MoE con 64 tokens por lote, 8 expertos, top-2 y factor 1,25, la capacidad por experto con la regla del juguete.",
+        "Escribí en tres líneas qué recomendarías y por qué."
+      ],
+      "listo": "Está bien si tus números de memoria coinciden con la fórmula 16Ψ/N_d para ZeRO-3 y con 2Ψ + 14Ψ/N_d para ZeRO-2; si elegís la etapa más baja que entra con el margen; si en el router sin sesgo la pérdida queda más cerca de 0,01 que con sesgo; y si tu recomendación nombra el costo en comunicación de la etapa elegida.",
+      "solucion": "**Memoria (13B, 8 GPU, K = 12).** DDP: 16 × 13 = 208 GB. ZeRO-1: 4 × 13 + 12 × 13 / 8 = 52 + 19,5 = 71,5 GB. ZeRO-2: 2 × 13 + 14 × 13 / 8 = 26 + 22,75 = 48,75 GB. ZeRO-3: 16 × 13 / 8 = 26 GB.\n\n**Con 30 % de margen.** ZeRO-1: 71,5 × 1,3 ≈ 93 GB, no entra. ZeRO-2: 48,75 × 1,3 ≈ 63,4 GB, entra y deja unos 16 GB para activaciones (con checkpointing). ZeRO-3: 26 × 1,3 = 33,8 GB.\n\n**Comunicación.** ZeRO-2 comunica 2Ψ, lo mismo que DDP: no hay aumento. Si las activaciones no entran en los 16 GB que sobran, pasar a ZeRO-3 cuesta 3Ψ, 1,5 veces.\n\n**Router sin sesgo.** Los valores exactos dependen de la semilla, pero tienen que bajar los descartes y la pérdida tiene que acercarse a 0,01, que es el valor de balance perfecto.\n\n**Capacidad.** 64 × 2 / 8 × 1,25 = 20 lugares por experto.\n\n**Recomendación posible.** Afinar con ZeRO-2 y checkpointing de activaciones, sin descarga a CPU; pasar a ZeRO-3 solo si las activaciones no entran. Para servir, un MoE bajaría el cómputo por token pero no la memoria, así que habría que sumar cuantización."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Los dos temas de la semana son dos formas de **no hacer trabajo repetido**. Un **MoE** evita que cada token pase por todos los parámetros: un router elige top-k expertos, una pérdida de balanceo y una capacidad fija mantienen pareja la carga, y el all-to-all mueve los tokens entre GPU. **ZeRO** evita que cada GPU guarde lo mismo que las otras: parte estados del optimizador, gradientes y parámetros, y paga con comunicación solo en la etapa 3. En los dos casos, la memoria o el cómputo que ahorrás **se cobra en red**, y por eso el diseño depende del enlace entre tus GPU."
+    }
+  ],
+  "resumen": [
+    "Un **MoE** reemplaza la FFN por varios expertos y un **router** que elige top-k por token: muchos parámetros, poco cómputo por token, pero toda la memoria igual.",
+    "La **pérdida de balanceo** α·N·Σ f_i P_i y el **factor de capacidad** evitan el colapso del router; los tokens que no entran se **descartan** y siguen por la residual.",
+    "El **paralelismo de expertos** pone cada experto en una GPU y mueve los tokens con dos **all-to-all** por capa, cuyo costo crece con la cantidad de dispositivos.",
+    "Con Adam en precisión mixta, cada parámetro cuesta **16 bytes** de estados (20 en la cuenta de las diapositivas); el optimizador es la parte más pesada.",
+    "**ZeRO** parte estados del optimizador (etapa 1), gradientes (2) y parámetros (3): las dos primeras no agregan comunicación; la tercera escala linealmente y comunica 1,5 veces.",
+    "Checkpointing, búferes fijos, desfragmentación, descarga a CPU y paralelismo 3D completan la caja de herramientas; todo se decide midiendo sobre la red real."
+  ],
+  "glosario": [
+    {
+      "es": "Mezcla de expertos (MoE)",
+      "en": "mixture of experts",
+      "def": "Arquitectura en la que una capa tiene varias subredes (expertos) y cada token usa solo algunas, elegidas por un router."
+    },
+    {
+      "es": "Router",
+      "en": "router / gating network",
+      "def": "Red chica que puntúa los expertos para cada token y elige los top-k con sus pesos."
+    },
+    {
+      "es": "Factor de capacidad",
+      "en": "capacity factor",
+      "def": "Multiplicador que fija cuántos tokens puede procesar cada experto por lote, respecto del reparto parejo."
+    },
+    {
+      "es": "Descarte de tokens",
+      "en": "token dropping",
+      "def": "Cuando un experto está lleno, el token no se procesa en esa capa y pasa por la conexión residual."
+    },
+    {
+      "es": "Comunicación all-to-all",
+      "en": "all-to-all communication",
+      "def": "Operación colectiva en la que cada GPU manda a cada otra un bloque distinto de datos; mueve tokens hacia sus expertos."
+    },
+    {
+      "es": "ZeRO",
+      "en": "Zero Redundancy Optimizer",
+      "def": "Técnica de DeepSpeed que reparte estados del optimizador, gradientes y parámetros entre las GPU de paralelismo de datos."
+    },
+    {
+      "es": "Estados del optimizador",
+      "en": "optimizer states",
+      "def": "Datos que el optimizador guarda por parámetro, como la copia fp32 de los pesos y el momento y la varianza de Adam."
+    },
+    {
+      "es": "Descarga a CPU",
+      "en": "CPU offloading",
+      "def": "Mover estados del optimizador o parámetros de la GPU a la memoria del procesador o a disco para liberar memoria de GPU."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Mixtral 8x7B tiene 8 expertos por capa y usa 2 por token. ¿Por qué tiene unos 47B de parámetros y no 56B?",
+      "opciones": [
+        "Porque los expertos están cuantizados",
+        "Porque solo las FFN se replican como expertos; atención y embeddings se comparten",
+        "Porque el router descarta la mitad de los parámetros",
+        "Porque usa 13B de parámetros activos"
+      ],
+      "correcta": 1,
+      "explicacion": "Las diapositivas lo explican así: solo la FFN se multiplica por 8; la **atención y los embeddings se comparten**. Los 13B son los activos por token, otra cosa."
+    },
+    {
+      "pregunta": "Un lote tiene 8 tokens, hay 4 expertos, k = 1 y el factor de capacidad es 1,0. El router manda 5 tokens al experto 0. ¿Qué pasa?",
+      "opciones": [
+        "El experto 0 procesa los 5",
+        "Se descartan 3 tokens del experto 0",
+        "Se descartan 3 tokens, que siguen por la conexión residual sin pasar por esa capa MoE",
+        "El lote se repite"
+      ],
+      "correcta": 2,
+      "explicacion": "Capacidad = 8 / 4 × 1,0 = 2. Los 3 tokens que no entran **se descartan** en esa capa y su representación sigue por la residual."
+    },
+    {
+      "pregunta": "Con 4 expertos, f = (0,25; 0,25; 0,25; 0,25) y P = (0,25; 0,25; 0,25; 0,25), ¿cuánto vale la pérdida de balanceo con α = 0,01?",
+      "opciones": [
+        "0",
+        "0,0025",
+        "0,01",
+        "0,04"
+      ],
+      "correcta": 2,
+      "explicacion": "α · N · Σ f_i P_i = 0,01 × 4 × (4 × 0,0625) = **0,01**, que es el valor mínimo con balance perfecto."
+    },
+    {
+      "pregunta": "Un modelo de 7,5B se entrena en 64 GPU. ¿Qué etapa de ZeRO lleva los estados por GPU a unos 1,88 GB y qué cuesta?",
+      "opciones": [
+        "Etapa 1, sin costo extra",
+        "Etapa 2, el doble de comunicación",
+        "Etapa 3, alrededor de 1,5 veces la comunicación de DDP",
+        "Etapa 3, sin costo extra"
+      ],
+      "correcta": 2,
+      "explicacion": "16Ψ / 64 = 120 / 64 ≈ **1,88 GB** con la etapa 3, que comunica 3Ψ contra 2Ψ de DDP: 1,5 veces."
+    },
+    {
+      "pregunta": "¿Por qué ZeRO-1 no agrega comunicación respecto de DDP?",
+      "opciones": [
+        "Porque no comunica gradientes",
+        "Porque usa compresión",
+        "Porque un all-reduce equivale a un reduce-scatter más un all-gather, que es justo lo que usa ZeRO-1",
+        "Porque cada GPU se actualiza sola sin hablar con las otras"
+      ],
+      "correcta": 2,
+      "explicacion": "ZeRO-1 parte el all-reduce en sus dos mitades: **reduce-scatter** de gradientes y **all-gather** de pesos actualizados. El volumen total es el mismo 2Ψ."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "11-868 LLM Systems (otoño 2026): cronograma oficial",
+      "url": "https://llmsystem.github.io/llmsystem2026fall/docs/Syllabus"
+    },
+    {
+      "nombre": "Diapositivas: System for MoE Models (Lei Li)",
+      "url": "https://llmsystem.github.io/llmsystem2026fall/slides/llmsys-14-MoE.pdf"
+    },
+    {
+      "nombre": "Diapositivas: Memory Optimization in Distributed Training (Lei Li)",
+      "url": "https://llmsystem.github.io/llmsystem2026fall/slides/llmsys-15-zero.pdf"
+    },
+    {
+      "nombre": "Fedus, Zoph y Shazeer: Switch Transformers",
+      "url": "https://arxiv.org/abs/2101.03961"
+    },
+    {
+      "nombre": "Rajbhandari et al.: ZeRO, Memory Optimizations Toward Training Trillion Parameter Models",
+      "url": "https://arxiv.org/pdf/1910.02054.pdf"
+    },
+    {
+      "nombre": "Rajbhandari et al.: DeepSpeed-MoE",
+      "url": "https://arxiv.org/pdf/2201.05596.pdf"
+    },
+    {
+      "nombre": "DeepSpeed: documentación de la capa MoE",
+      "url": "https://deepspeed.readthedocs.io/en/latest/moe.html"
+    },
+    {
+      "nombre": "DeepSeek-AI: DeepSeek-V3 Technical Report",
+      "url": "https://arxiv.org/abs/2412.19437"
+    }
+  ],
+  "verificado": "2026-12-16",
+  "videos": [
+    {
+      "titulo": "Mixture of Experts (MoE) en Español - Mejorando el Rendimiento de los LLM. - YouTube",
+      "url": "https://www.youtube.com/watch?v=EWm3-0xVdV0",
+      "idioma": "es",
+      "tema": "Qué es una mezcla de expertos en un LLM",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "A Visual Guide to Mixture of Experts (MoE) in LLMs - YouTube",
+      "url": "https://www.youtube.com/watch?v=sOPDGQjFcuM",
+      "idioma": "en",
+      "tema": "Router, top-k y balanceo de carga en MoE",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "ZeRO Memory Optimizations: Toward Training Trillion Parameter Models - YouTube",
+      "url": "https://www.youtube.com/watch?v=VA3HWAyo0_U",
+      "idioma": "en",
+      "tema": "Las etapas de ZeRO",
+      "verificado": "2026-12-16"
+    }
+  ]
+}

@@ -1,0 +1,449 @@
+{
+  "id": "C-1514",
+  "titulo": "Semana 15",
+  "subtitulo": "Entender por qué RLHF necesita repartir las GPU distinto en cada paso, tratar el KV cache como un dato que se guarda y se reutiliza, y presentar tu proyecto final de sistemas",
+  "modulo": "Carnegie Mellon University · 11-868: Large Language Model Systems · Módulo 14",
+  "programa": "cmu-11-868-llm-systems",
+  "minutos": 38,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Describir una iteración de RLHF con PPO como un grafo de seis llamadas a cuatro modelos y calcular la pérdida recortada de PPO",
+    "Explicar por qué una estrategia de paralelismo fija desperdicia GPU en RLHF y cómo la reasignación de parámetros y los planes de ejecución de ReaL lo resuelven",
+    "Calcular el tamaño del KV cache por token y decidir cuándo conviene traer un cache guardado en vez de recalcularlo",
+    "Distinguir caché de prefijos, descarga a niveles, compresión (CacheGen) y mezcla de caches que no son prefijo (CacheBlend), y ubicar LMCache en esa pila",
+    "Preparar la presentación y el informe final de un proyecto de sistemas para LLM según lo que pide el curso"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla la **semana 15 de 11-868: Large Language Model Systems**, el curso de sistemas para modelos de lenguaje grandes del Language Technologies Institute de Carnegie Mellon (otoño de 2026, docente Lei Li). Es la última semana del cronograma oficial y tiene tres encuentros:\n\n1. **Sistemas de RL eficientes para LLM** (30/11, *Efficient Reinforcement Learning System for LLMs*). Lectura: el paper de **ReaL** (Mei y otros, 2024) sobre entrenamiento RLHF con reasignación de parámetros.\n2. **Mejor KV cache para serving (invitado Junchen Jiang)** (2/12, *Better KV Cache for LLM Serving*). Lecturas: **CacheGen** y **CacheBlend**. Las diapositivas publicadas se titulan *KV Cache: A New AI Memory Abstraction* y presentan además **LMCache**.\n3. **Presentaciones finales** (4/12, *Final project presentation*). El informe final vence el 6/12.\n\nCómo leer esta lección: para la clase de RL el sitio no publica diapositivas, así que desarrollamos lo que dice la lectura asignada y lo conectamos con la **Tarea 6** del curso (*Introduction to RLHF*). Para la charla invitada seguimos las diapositivas publicadas y los dos papers. Para las presentaciones finales contamos lo que la página de proyectos pide (equipos, tipos de proyecto, propuesta, informe de mitad de cuatrimestre e informe final) y cerramos con consejos nuestros, marcados como tales, porque el sitio no publica el formato ni la duración de la exposición.\n\nSi venís siguiendo el curso, esta semana junta piezas de lecciones anteriores: el KV cache y PagedAttention de la [semana 12](#/leccion/C-1511), la separación de prefill y decode de la [semana 14](#/leccion/C-1513) y el paralelismo de la [semana 7](#/leccion/C-1507)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Sistemas de RL eficientes para LLM: RLHF visto como un sistema",
+      "md": "Empecemos por lo intuitivo. Entrenar con **RLHF** (aprendizaje por refuerzo con retroalimentación humana) es como un taller donde un aprendiz escribe respuestas, un evaluador las puntúa, un supervisor mira que el aprendiz no se aleje demasiado de cómo escribía antes, y un tutor estima qué puntaje \"esperaba\" para cada respuesta. Después el aprendiz y el tutor corrigen lo suyo, y se repite.\n\nEn la versión con **PPO** que usa el paper de ReaL, esos cuatro personajes son **cuatro modelos de lenguaje**:\n\n- **Actor**: la política que estás entrenando. Genera las respuestas.\n- **Reward** (modelo de recompensa): le pone un número a cada respuesta.\n- **Referencia**: una copia congelada del actor inicial. Sirve para medir cuánto se alejó la política.\n- **Crítico**: estima el valor esperado de cada estado. También se entrena.\n\nCada iteración ejecuta **seis llamadas a modelos**: (1) generación del actor, (2) inferencia del reward, (3) inferencia de la referencia, (4) inferencia del crítico, (5) entrenamiento del actor y (6) entrenamiento del crítico. El paper las distingue por su forma de cómputo. **Generar** es un prefill seguido de muchos pasos de decodificación secuenciales. **Inferir** es una sola pasada hacia adelante sobre prompt más respuesta. **Entrenar** es pasada hacia adelante, hacia atrás y actualización de parámetros, y PPO puede hacer varias actualizaciones por minilotes en cada iteración.\n\nAhora lo formal. Para cada token de la respuesta, PPO compara la probabilidad que le da la política nueva con la que le daba la política que generó los datos: $r = \\exp(\\log \\pi_{nueva} - \\log \\pi_{vieja})$. Con una **ventaja** $A$ (cuánto mejor salió la respuesta de lo que el crítico esperaba), el objetivo recortado es\n\n$$L = -\\mathbb{E}\\left[\\min\\left(r A,\\ \\mathrm{clip}(r, 1-\\epsilon, 1+\\epsilon) A\\right)\\right]$$\n\nEl recorte con $\\epsilon$ (por ejemplo 0,2) evita que un solo lote empuje la política demasiado lejos. La referencia entra como penalización KL cuando la usás; en la Tarea 6 del curso esa penalización (`ppo_kl_penalty`) viene en 0 por defecto, y la ventaja se simplifica a un paso: el objetivo menos el valor actual, con la recompensa de la secuencia en el último estado.\n\nLa consecuencia de sistemas es la que importa en esta semana: **una iteración de RLHF no es un trabajo, son seis trabajos con dependencias entre sí**, y cada uno tiene un perfil de cómputo y de memoria distinto."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Grafo de dependencias de una iteración de RLHF con PPO",
+      "mermaid": "flowchart LR\n  P[\"Prompts del lote\"] --> G[\"1. Generación del actor\"]\n  G --> R[\"2. Inferencia del reward\"]\n  G --> F[\"3. Inferencia de la referencia\"]\n  G --> C[\"4. Inferencia del crítico\"]\n  R --> TA[\"5. Entrenamiento del actor\"]\n  F --> TA\n  C --> TA\n  R --> TC[\"6. Entrenamiento del crítico\"]\n  C --> TC\n  TA --> N[\"Iteración siguiente: generar con el actor nuevo\"]\n  TC --> N",
+      "pie": "Basado en la descripción del flujo de trabajo de ReaL (arXiv 2406.14088): la generación va primero, reward, referencia y crítico puntúan, y los dos entrenamientos consumen esos puntajes. ReaL trata todo el entrenamiento como un grafo concatenado para superponer trabajo independiente de iteraciones distintas."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Modelo de juguete: la pérdida recortada de PPO sobre un lote",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\n# Un lote de 4 respuestas. Para cada una: log-prob del token bajo la política vieja y la nueva,\n# recompensa de la respuesta completa y valor que estima el crítico (todo inventado para el ejemplo).\nlogp_vieja = np.array([-1.20, -0.70, -2.30, -0.40])\nlogp_nueva = np.array([-0.90, -0.75, -1.60, -0.45])\nrecompensa = np.array([ 1.0,  -0.5,   2.0,   0.2])\nvalor      = np.array([ 0.6,   0.1,   0.8,   0.3])\neps = 0.2\n\nventaja = recompensa - valor                 # un paso, sin bootstrap: objetivo menos valor actual\nratio = np.exp(logp_nueva - logp_vieja)\nsin_recorte = ratio * ventaja\ncon_recorte = np.clip(ratio, 1 - eps, 1 + eps) * ventaja\nperdida_politica = -np.mean(np.minimum(sin_recorte, con_recorte))\nperdida_valor = np.mean((valor - recompensa) ** 2)\n\nnp.set_printoptions(precision=3, suppress=True)\nprint(\"ventaja     \", ventaja)\nprint(\"ratio       \", ratio)\nprint(\"recortado   \", np.clip(ratio, 1 - eps, 1 + eps))\nprint(\"objetivo    \", np.minimum(sin_recorte, con_recorte))\nprint(f\"pérdida de política: {perdida_politica:.4f}\")\nprint(f\"pérdida del crítico: {perdida_valor:.4f}\")",
+      "salida": "ventaja      [ 0.4 -0.6  1.2 -0.1]\nratio        [1.35  0.951 2.014 0.951]\nrecortado    [1.2   0.951 1.2   0.951]\nobjetivo     [ 0.48  -0.571  1.44  -0.095]\npérdida de política: -0.3135\npérdida del crítico: 0.4925",
+      "pie": "Solo NumPy; corrido con python3. Los números del lote son inventados. La ventaja de un paso sigue la descripción de la Tarea 6 del curso (objetivo menos valor, sin bootstrap); no es la solución de la tarea, que se programa en PyTorch sobre GPT-2."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Cada llamada pide otro paralelismo",
+      "columnas": [
+        "Llamada",
+        "Qué la limita",
+        "Paralelismo que le conviene",
+        "Memoria que necesita"
+      ],
+      "filas": [
+        [
+          "Generación del actor",
+          "Ancho de banda de memoria: muchos pasos chicos de decodificación",
+          "Paralelismo de tensor antes que de pipeline (las etapas se sincronizan mal en pasos chicos); todo el paralelismo de datos que entre",
+          "Pesos más KV cache, que crece con lote y largo"
+        ],
+        [
+          "Inferencia (reward, referencia, crítico)",
+          "Una pasada hacia adelante sobre prompt y respuesta",
+          "Configuración liviana, a veces en paralelo con otras llamadas",
+          "Pesos y activaciones de esa pasada"
+        ],
+        [
+          "Entrenamiento (actor y crítico)",
+          "Cómputo",
+          "Más paralelismo de pipeline con muchos microlotes, que reduce comunicación de tensor a cambio de una burbuja chica",
+          "Pesos, gradientes y estados del optimizador (memoria estática) más activaciones"
+        ]
+      ],
+      "pie": "Resumen de la sección del paper de ReaL que explica por qué una estrategia fija rinde mal. La distinción entre memoria estática (gradientes y optimizador) y activa (KV cache, activaciones, parámetros reasignables) es del paper."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Por qué una estrategia fija desperdicia GPU, y qué hace ReaL",
+      "md": "En el entrenamiento supervisado elegís una distribución (cuánto paralelismo de datos, de tensor y de pipeline) y la dejás fija todo el entrenamiento. En RLHF eso falla de dos maneras, según el paper:\n\n- **Estrategia simétrica**: una sola distribución repartida en todo el cluster para todos los modelos. Cada llamada queda **sobreparalelizada**: un modelo de crítico de 7B partido en 64 GPU pasa más tiempo sincronizando que calculando.\n- **Estrategia asimétrica**: dividís el cluster en grupos fijos, uno por modelo. Algunas llamadas corren a la vez, pero por las dependencias del grafo hay grupos que **esperan sin hacer nada** mientras otro termina.\n\nLa propuesta de ReaL es la **reasignación de parámetros**: entre una llamada y otra, el sistema mueve los pesos de un modelo entre GPU para que cada llamada corra en su propia **malla de dispositivos** (un rectángulo de GPU, por ejemplo 1 nodo de 8, o 4 nodos de 8) con su propia estrategia (grados de datos, tensor y pipeline, y cantidad de microlotes). La redistribución es jerárquica: cada par de etapas de pipeline intercambia los parámetros de las capas que comparten, y cada GPU de destino recibe de la fuente más barata, con difusiones en paralelo. El paper dice que generaliza el HybridEngine de DeepSpeed-Chat, que solo hacía esto para el actor en una malla.\n\nLa asignación completa (malla y estrategia para cada llamada, más los nodos de transferencia, redistribución y descarga) es el **plan de ejecución**. El espacio es enorme: en un cluster de 8 nodos de 8 GPU hay más de 500 opciones por llamada y más de $10^{16}$ planes. Por eso ReaL no prueba todo:\n\n1. Un **estimador** liviano, perfilado en minutos, calcula el costo de un plan candidato en cientos de microsegundos (correrlo de verdad tarda minutos). Se equivoca en menos de 25 %, pero respeta el orden entre planes, que es lo que importa para elegir.\n2. Una búsqueda **Metropolis-Hastings** (MCMC) muestrea planes con probabilidad proporcional a $e^{-\\beta \\cdot costo}$, cambiando una llamada por vez y penalizando los planes que no entran en memoria.\n3. Un **motor de ejecución** con un maestro en CPU que resuelve dependencias y trabajadores por GPU que atienden pedidos en orden.\n\n**El caso real.** En 128 GPU H100, con modelos LLaMA-3 de 7B a 70B, ReaL llegó a **3,58 veces** el rendimiento de los sistemas base (DeepSpeed-Chat, OpenRLHF, NeMo-Aligner y veRL). Contra una heurística al estilo Megatron (paralelismo 3D simétrico) ganó **54 % en promedio**, **81 %** con contexto de 8.192 tokens y **87 %** en promedio sobre DPO, ReMax y GRPO. Un detalle que enseña mucho: para actor de 70B y crítico de 7B, el plan encontrado genera con TP=2, PP=4, DP=16 y entrena el actor con TP=2, PP=16, DP=4, mientras que la heurística usa TP=8, PP=4, DP=4 para todo. Generar pide mucho paralelismo de datos; entrenar, mucho pipeline.\n\n**Límites que el mismo paper reconoce**: el método necesita costos predecibles. Si el cluster es inestable o el largo de las respuestas varía muchísimo entre lotes, el estimador deja de acertar y el plan elegido puede ser malo. Tampoco garantiza el óptimo: en un caso chico de 8 GPU llegó a más de 95 % del mejor en 5 segundos."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Tiempo por iteración de RLHF: plan buscado contra heurística fija",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "Actor 7B + crítico 7B",
+            "Actor 70B + crítico 7B"
+          ],
+          "datasets": [
+            {
+              "label": "ReaL (plan buscado), segundos",
+              "data": [
+                64.0,
+                383.1
+              ]
+            },
+            {
+              "label": "Heurística simétrica, segundos",
+              "data": [
+                122.6,
+                546.8
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "title": {
+                "display": true,
+                "text": "Segundos por iteración"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Datos reales de la tabla 6 del paper de ReaL (arXiv 2406.14088), columnas con CUDAGraph. En el caso 7B + 7B el plan buscado tarda casi la mitad; en 70B + 7B, un 30 % menos."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Modelo de juguete: buscar el mejor plan por llamada",
+      "lenguaje": "python",
+      "codigo": "import itertools\n\n# Tiempos ilustrativos (segundos) de cada llamada de una iteración de RLHF\n# según la estrategia de paralelismo (tp, pp, dp) en 8 GPU. No son mediciones.\nTIEMPOS = {\n    \"generar_actor\":    {(8, 1, 1): 30.0, (2, 4, 1): 41.0, (2, 1, 4): 14.0, (1, 8, 1): 55.0},\n    \"inferir_reward\":   {(8, 1, 1): 3.0,  (2, 4, 1): 2.6,  (2, 1, 4): 2.2,  (1, 8, 1): 2.9},\n    \"inferir_ref\":      {(8, 1, 1): 3.0,  (2, 4, 1): 2.6,  (2, 1, 4): 2.2,  (1, 8, 1): 2.9},\n    \"inferir_critico\":  {(8, 1, 1): 3.0,  (2, 4, 1): 2.6,  (2, 1, 4): 2.2,  (1, 8, 1): 2.9},\n    \"entrenar_actor\":   {(8, 1, 1): 26.0, (2, 4, 1): 17.0, (2, 1, 4): None, (1, 8, 1): 15.5},\n    \"entrenar_critico\": {(8, 1, 1): 9.0,  (2, 4, 1): 6.5,  (2, 1, 4): 7.5,  (1, 8, 1): 6.0},\n}\nCOSTO_REASIGNAR = 1.2   # s por cada cambio de estrategia entre llamadas (ilustrativo)\nORDEN = list(TIEMPOS)\nESTRATEGIAS = list(TIEMPOS[\"generar_actor\"])\n\ndef costo(plan):\n    total, previa = 0.0, plan[-1]          # la iteración siguiente arranca donde terminó esta\n    for llamada, est in zip(ORDEN, plan):\n        t = TIEMPOS[llamada][est]\n        if t is None:                      # no entra en memoria con esa estrategia\n            return float(\"inf\")\n        total += t + (COSTO_REASIGNAR if est != previa else 0.0)\n        previa = est\n    return total\n\nfijos = {est: costo([est] * len(ORDEN)) for est in ESTRATEGIAS}\nfor est, c in fijos.items():\n    print(f\"Plan fijo tp,pp,dp={est}: {c:.1f} s\")\nmejor_fijo = min(fijos.values())\n\nplanes = itertools.product(ESTRATEGIAS, repeat=len(ORDEN))\nmejor = min(planes, key=costo)\nprint(f\"Planes evaluados: {len(ESTRATEGIAS) ** len(ORDEN)}\")\nfor llamada, est in zip(ORDEN, mejor):\n    print(f\"  {llamada:17s} -> tp,pp,dp={est}\")\nprint(f\"Mejor plan por llamada: {costo(mejor):.1f} s  (aceleración {mejor_fijo / costo(mejor):.2f}x)\")",
+      "salida": "Plan fijo tp,pp,dp=(8, 1, 1): 74.0 s\nPlan fijo tp,pp,dp=(2, 4, 1): 72.3 s\nPlan fijo tp,pp,dp=(2, 1, 4): inf s\nPlan fijo tp,pp,dp=(1, 8, 1): 85.2 s\nPlanes evaluados: 4096\n  generar_actor     -> tp,pp,dp=(2, 1, 4)\n  inferir_reward    -> tp,pp,dp=(2, 1, 4)\n  inferir_ref       -> tp,pp,dp=(2, 1, 4)\n  inferir_critico   -> tp,pp,dp=(2, 1, 4)\n  entrenar_actor    -> tp,pp,dp=(1, 8, 1)\n  entrenar_critico  -> tp,pp,dp=(1, 8, 1)\nMejor plan por llamada: 44.5 s  (aceleración 1.62x)",
+      "pie": "Biblioteca estándar; corrido con python3. Los tiempos y el costo de reasignar son ilustrativos, no mediciones. Con 4 estrategias y 6 llamadas hay 4.096 planes y se pueden probar todos; con mallas reales hay más de 10^16 y por eso ReaL usa un estimador y MCMC. El None marca una estrategia que no entra en memoria para entrenar el actor."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Mejor KV cache para serving: el KV cache como dato",
+      "md": "Segundo tema, la charla de Junchen Jiang. Arranquemos desde abajo. Cuando un transformer procesa un texto, cada capa calcula para cada token una **clave** (K) y un **valor** (V). Al generar el token siguiente, la atención necesita las K y V de **todos** los anteriores. Guardarlas en vez de recalcularlas es el **KV cache**: convierte cada paso de decodificación en trabajo proporcional a un token nuevo, no a todo el contexto.\n\nLa charla propone dar un paso más: tratar el KV cache como **un dato nativo de la IA**, que se guarda, se comparte, se comprime y se reutiliza entre pedidos, como hacemos con archivos. ¿Por qué ahora? Porque es mucho y es caro de recalcular. Las diapositivas estiman que una sola GPU MI300X sirviendo DeepSeek R1 en FP16 genera unos **15 TB de KV cache por día** (86.400 segundos por 2.625 tokens por segundo por unos 68,6 KB por token). Y cuentan que hoy la mayor parte del KV cache vive **fuera de la memoria de la GPU**: en RAM de CPU, en SSD, en pools de memoria o en almacenamiento remoto.\n\nLa cuenta económica de la charla (un modelo ilustrativo con nodo de 8 GPU a US$ 2 por GPU por hora y 1 TB de almacenamiento de segundo nivel a US$ 0,15 por hora) dice que guardar KV cache **se paga solo si alrededor del 1,06 % de los pedidos lo reutiliza**, unas 2 o 3 veces por semana por prompt guardado. Con 10 % de aciertos en 1.000 nodos, la estimación es de unos US$ 33 millones ahorrados en 3 años contra unos US$ 4 millones de almacenamiento.\n\n**De lo simple a lo difícil, cuatro formas de reutilizar:**\n\n1. **Caché de prefijos.** Si dos pedidos empiezan igual (el mismo prompt de sistema, la misma conversación), las K y V del comienzo son idénticas y se pueden copiar. Es lo que hacen vLLM y SGLang. Funciona solo si lo reutilizado está **al principio**.\n2. **Descarga a niveles más lentos** (*offloading*). Lo que no entra en la GPU baja a CPU, disco o almacenamiento remoto, y vuelve cuando hace falta. El problema pasa a ser **cuánto tarda en volver**.\n3. **Compresión (CacheGen).** Para que vuelva rápido, mandá menos bytes. CacheGen trata el KV cache como un video: cuantización adaptativa, transformaciones estadísticas (por ejemplo, guardar la diferencia con el token vecino, porque tokens cercanos tienen valores parecidos) y codificación aritmética. El paper reporta caches **3,5 a 4,3 veces** más chicos y una demora total de traer y procesar el contexto **3,2 a 3,7 veces** menor, con impacto despreciable en la calidad. Las diapositivas citan 3 a 10 veces menos tamaño y transferencia 2 a 8 veces más rápida. La sensibilidad a la cuantización cambia entre capas, cabezas y tokens, por eso conviene comprimir distinto cada parte.\n4. **Reutilizar lo que no es prefijo (CacheBlend).** En RAG armás el prompt pegando fragmentos recuperados. Cada fragmento podría tener su KV cache precalculado, pero ese cache se calculó **sin ver** los fragmentos de antes, y al pegarlos perdés la atención cruzada entre ellos. CacheBlend recalcula en cada capa **un subconjunto chico de tokens** para recuperar esa atención, y superpone ese recálculo con la carga del cache desde dispositivos lentos. El paper reporta tiempo al primer token (TTFT) **2,2 a 3,3 veces** menor y rendimiento **2,8 a 5 veces** mayor que recalcular todo, con la misma calidad."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Modelo de juguete: pegar caches sueltos, recalcular algunos tokens y decodificar con cache",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\nrng = np.random.default_rng(0)\nd, capas = 16, 2\nW = [{k: rng.normal(0, 0.4, (d, d)) for k in \"qkv\"} for _ in range(capas)]\n\ndef softmax(x):\n    x = x - x.max(axis=-1, keepdims=True)\n    e = np.exp(x)\n    return e / e.sum(axis=-1, keepdims=True)\n\ndef prefill(x, cache=None):\n    \"\"\"Transformer de juguete: 2 capas de atención causal con residual, sin MLP.\n    cache: lista por capa de (K, V) de tokens anteriores. Devuelve el cache completo.\"\"\"\n    h, nuevo = x, []\n    for l in range(capas):\n        Kp, Vp = cache[l] if cache else (np.zeros((0, d)), np.zeros((0, d)))\n        q, k, v = h @ W[l][\"q\"], h @ W[l][\"k\"], h @ W[l][\"v\"]\n        K, V = np.vstack([Kp, k]), np.vstack([Vp, v])\n        n0 = len(Kp)\n        s = q @ K.T / np.sqrt(d)\n        mask = np.arange(len(K))[None, :] > (n0 + np.arange(len(q)))[:, None]\n        s[mask] = -1e9\n        h = h + softmax(s) @ V\n        nuevo.append((K, V))\n    return nuevo\n\nA = rng.normal(size=(6, d))      # fragmento 1 (por ejemplo, un documento recuperado)\nB = rng.normal(size=(6, d))      # fragmento 2\n\ncompleto = prefill(np.vstack([A, B]))            # referencia: prefill de A+B junto\nsolo_B = prefill(B)                              # cache de B calculado aparte (reutilizable)\nfor l in range(capas):\n    err = np.abs(completo[l][0][6:] - solo_B[l][0]).max()\n    print(f\"capa {l + 1}: error máximo en K de B si pego el cache de B suelto = {err:.3f}\")\n\n# Recómputo selectivo en la capa 2: recalcular solo los r tokens de B con más desvío\ndesvio = np.abs(completo[1][0][6:] - solo_B[1][0]).sum(axis=1)\nfor r in [0, 2, 4, 6]:\n    K2 = solo_B[1][0].copy()\n    elegidos = np.argsort(desvio)[::-1][:r]\n    K2[elegidos] = completo[1][0][6:][elegidos]   # en el juguete copiamos el valor exacto\n    print(f\"recalculo {r} de 6 tokens -> error medio en K capa 2 = {np.abs(K2 - completo[1][0][6:]).mean():.4f}\")\n\n# Generar con cache: un token nuevo usa K,V guardados y no recalcula los 12 anteriores\nnuevo = rng.normal(size=(1, d))\ncon_cache = prefill(nuevo, completo)[1][0][-1]\nsin_cache = prefill(np.vstack([A, B, nuevo]))[1][0][-1]\nprint(\"decode con cache == recalcular todo:\", np.allclose(con_cache, sin_cache))",
+      "salida": "capa 1: error máximo en K de B si pego el cache de B suelto = 0.000\ncapa 2: error máximo en K de B si pego el cache de B suelto = 6.537\nrecalculo 0 de 6 tokens -> error medio en K capa 2 = 1.6588\nrecalculo 2 de 6 tokens -> error medio en K capa 2 = 0.8666\nrecalculo 4 de 6 tokens -> error medio en K capa 2 = 0.2772\nrecalculo 6 de 6 tokens -> error medio en K capa 2 = 0.0000\ndecode con cache == recalcular todo: True",
+      "pie": "Solo NumPy; corrido con python3. Transformer de 2 capas sin MLP ni posiciones. En la capa 1 el cache suelto es exacto porque K depende solo del token; desde la capa 2 aparece el error de atención cruzada. Para elegir qué tokens recalcular, el juguete hace trampa y mira el desvío exacto; un sistema real como CacheBlend tiene que elegirlos sin hacer el prefill completo (en un modelo con RoPE, además, las posiciones cambian al mover un fragmento)."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Modelo de juguete: cuantizar y codificar diferencias entre tokens vecinos",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\nrng = np.random.default_rng(1)\n# KV de juguete: 512 tokens x 64 canales; tokens vecinos se parecen (camino aleatorio suave)\nbase = rng.normal(0, 1, (1, 64))\npasos = rng.normal(0, 0.15, (512, 64))\nkv = (base + np.cumsum(pasos, axis=0)).astype(np.float16)\n\ndef cuantizar(x, bits):\n    escala = np.abs(x).max(axis=0, keepdims=True) / (2 ** (bits - 1) - 1)   # una escala por canal\n    q = np.round(x / escala).astype(np.int32)\n    return q, escala\n\ndef entropia_bits(q):\n    _, cuentas = np.unique(q, return_counts=True)\n    p = cuentas / cuentas.sum()\n    return float(-(p * np.log2(p)).sum())       # bits por valor con un codificador ideal\n\nx = kv.astype(np.float32)\noriginal = x.size * 16\nprint(f\"original fp16: {original / 8 / 1024:.0f} KiB\")\nfor bits in [8, 4]:\n    q, esc = cuantizar(x, bits)\n    err = np.abs(q * esc - x).mean()\n    directo = entropia_bits(q) * q.size\n    delta = np.vstack([q[:1], np.diff(q, axis=0)])       # guardar diferencias con el token anterior\n    con_delta = entropia_bits(delta) * q.size\n    print(f\"{bits} bits: error medio {err:.4f} | codificado directo {directo / 8 / 1024:.0f} KiB \"\n          f\"| con deltas {con_delta / 8 / 1024:.0f} KiB | reducción total {original / con_delta:.1f}x\")",
+      "salida": "original fp16: 64 KiB\n8 bits: error medio 0.0082 | codificado directo 32 KiB | con deltas 18 KiB | reducción total 3.6x\n4 bits: error medio 0.1503 | codificado directo 15 KiB | con deltas 4 KiB | reducción total 15.5x",
+      "pie": "Solo NumPy; corrido con python3. El tamaño codificado usa la entropía (lo que lograría un codificador aritmético ideal), no un codificador real. Los datos son sintéticos con tokens vecinos parecidos, que es la propiedad que aprovecha CacheGen; con datos reales las proporciones cambian."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Dónde vive el KV cache y cómo vuelve a la GPU",
+      "mermaid": "flowchart TB\n  Q[\"Pedido nuevo con contexto conocido\"] --> H{\"¿Está en la GPU?\"}\n  H -- sí --> U[\"Usar directo y calcular solo los tokens nuevos\"]\n  H -- no --> C{\"¿Está en CPU, SSD o remoto?\"}\n  C -- no --> P[\"Prefill completo y guardar el KV resultante\"]\n  C -- sí --> T[\"Traer comprimido y descomprimir en GPU\"]\n  T --> X{\"¿Es prefijo del prompt?\"}\n  X -- sí --> U\n  X -- no --> S[\"Recalcular unos pocos tokens por capa y mezclar\"]\n  S --> U",
+      "pie": "Esquema propio que junta las técnicas de la charla: caché de prefijos, descarga a niveles, compresión al estilo CacheGen y mezcla de caches que no son prefijo al estilo CacheBlend."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "LMCache y las lecciones de la charla",
+      "md": "**LMCache** es la pieza que lleva esta investigación a producción. Según las diapositivas, las bibliotecas de KV cache tradicionales corren **dentro del proceso del motor de inferencia**: agregan sobrecarga, obligan a tocar el motor y ofrecen una interfaz limitada. LMCache corre como **servicio aparte** de gestión de KV cache (un diseño multiproceso), con un pool de CPU compartido que lleva las copias de 2 a 0 en el camino entre GPU y almacenamiento. Tiene ganchos para que un investigador enchufe su propia política de desalojo, compresión, mezcla de caches, backends de almacenamiento (CPU, SSD, RDMA) u observabilidad sin reconstruir el motor. La charla lo describe como la biblioteca abierta de KV cache de hecho, con unas 8.000 estrellas en GitHub.\n\n**El caso real con números.** Las diapositivas muestran dos pruebas contra la descarga hecha dentro del proceso:\n\n- Chat de varios turnos con 380 usuarios concurrentes (unos 0,4 GB de KV cada uno), Qwen3-235B-A22B en FP8 sobre un nodo de 4 MI300: TTFT medio de **0,33 s contra 0,80 s** y velocidad de decodificación media de 14,93 contra 6,56 tokens por segundo.\n- 19 usuarios con unos 1,6 GB de KV cada uno, Llama-3.1-70B en una MI300X con descarga a disco: TTFT medio de **0,15 s contra 1,63 s** (10,8 veces mejor).\n\n**Tres lecciones que deja la charla**, útiles más allá de LMCache:\n\n1. **Se está armando una arquitectura en capas**, como la de un sistema operativo: procesadores (motores de inferencia), un almacén de datos (el KV cache), un planificador (el orquestador) y programas de alto nivel, con una interfaz angosta en el medio.\n2. **Esa interfaz angosta hoy es la API de OpenAI**: la aplicación solo ve tokens de entrada y de salida, así que el backend no recibe pistas de qué contexto se va a reutilizar ni por cuánto tiempo conviene guardarlo. La charla menciona que Anthropic probó tiempos de vida de caché definidos por el usuario y los retiró después de un año, y compara el problema con la migración de IPv4 a IPv6: cambiar una interfaz que todos usan es muy difícil.\n3. **ML y sistemas se están mezclando**: antes una optimización con pérdida era mala palabra en sistemas de ML; con LLM, los usuarios ya toleran variación en la salida, así que comprimir con pérdida o reutilizar por similitud semántica se vuelve aceptable, con cuidado en consultas de datos exactos o de formato estricto. El consejo para estudiantes de sistemas es aprender a fondo una arquitectura de modelo popular."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "TTFT medio con LMCache contra descarga dentro del proceso",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "Chat multiturno, 380 usuarios (Qwen3-235B FP8)",
+            "Descarga a CPU y disco, 19 usuarios (Llama-3.1-70B)"
+          ],
+          "datasets": [
+            {
+              "label": "LMCache, segundos",
+              "data": [
+                0.33,
+                0.15
+              ]
+            },
+            {
+              "label": "Descarga dentro del proceso, segundos",
+              "data": [
+                0.8,
+                1.63
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "title": {
+                "display": true,
+                "text": "TTFT medio (s)"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Datos de las diapositivas de Junchen Jiang publicadas en el sitio del curso (llmsys-26-LMCache_junchenjiang.pdf). Son mediciones del equipo de LMCache, no una evaluación independiente."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Técnicas de KV cache: qué resuelven y qué cuestan",
+      "columnas": [
+        "Técnica",
+        "Qué resuelve",
+        "Costo o límite",
+        "Dato publicado"
+      ],
+      "filas": [
+        [
+          "Caché de prefijos",
+          "No recalcular un comienzo repetido (prompt de sistema, historial)",
+          "Solo sirve si lo reutilizado es prefijo exacto",
+          "Base de vLLM y SGLang"
+        ],
+        [
+          "Descarga a CPU, SSD o remoto",
+          "Guardar mucho más KV del que entra en la GPU",
+          "La transferencia puede tardar más que recalcular",
+          "La mayor parte del KV ya vive fuera de la GPU (charla)"
+        ],
+        [
+          "Compresión (CacheGen)",
+          "Mover y guardar menos bytes",
+          "Pérdida controlada; hay que descomprimir",
+          "3,5 a 4,3 veces menos tamaño (paper)"
+        ],
+        [
+          "Mezcla de caches (CacheBlend)",
+          "Reutilizar fragmentos que no son prefijo, como en RAG",
+          "Recalcular algunos tokens por capa",
+          "TTFT 2,2 a 3,3 veces menor (paper)"
+        ],
+        [
+          "Servicio separado (LMCache)",
+          "Compartir KV entre motores sin copias extra",
+          "Un componente más para operar",
+          "TTFT medio 10,8 veces mejor en la prueba con disco (charla)"
+        ]
+      ],
+      "pie": "Cifras de los papers de CacheGen (arXiv 2310.07240) y CacheBlend (arXiv 2405.16444) y de las diapositivas de la charla."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: cuánto pesa el KV cache y cuándo conviene traerlo",
+      "md": "El tamaño del KV cache por token es $2 \\cdot L \\cdot h_{kv} \\cdot d_{cabeza} \\cdot b$: dos tensores (K y V), por capas, por cabezas de clave y valor, por dimensión de cabeza, por bytes por número. En palabras: cuanto más profundo y ancho es el modelo, más pesa cada token que guardás. Usamos una configuración ilustrativa parecida a un modelo de 8B con atención de consultas agrupadas.",
+      "pasos": [
+        "Configuración ilustrativa: L = 32 capas, 8 cabezas KV, dimensión de cabeza 128, FP16 (2 bytes).",
+        "Por token: 2 × 32 × 8 × 128 × 2 = 131.072 bytes = 128 KiB.",
+        "Un documento de 8.192 tokens: 8.192 × 128 KiB = 1.048.576 KiB = 1 GiB, unos 1,07 GB.",
+        "Traerlo por un enlace de 10 GB/s (valor ilustrativo): 1,07 / 10 = 0,107 s. Comprimido 4 veces, como en el rango de CacheGen: 0,027 s más lo que tarde descomprimir.",
+        "Comparalo con recalcular: si el prefill de esos 8.192 tokens tarda, digamos, 0,8 s (ilustrativo), traer el cache gana por mucho. Si el enlace fuera de 0,5 GB/s, traerlo sin comprimir tardaría 2,1 s y convendría recalcular. La decisión depende del cociente entre ancho de banda y velocidad de prefill.",
+        "Verificá la cifra de la charla: 86.400 s × 2.625 tokens/s = 226.800.000 tokens por día; × 68,6 KB = 15.558.480.000 KB, unos 15,6 TB. Coincide con los 15 TB por día de las diapositivas."
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes y límites al llevar esto a tu proyecto",
+      "md": "- **Medir solo el caso feliz.** Un KV cache compartido brilla cuando hay aciertos. Reportá también la tasa de aciertos real de tu carga y el TTFT cuando no hay acierto, porque traer de disco y fallar es peor que no haber buscado.\n- **Olvidar las posiciones.** Si el modelo usa codificación posicional rotatoria (RoPE), las K de un fragmento dependen de su posición. Mover un fragmento de lugar exige corregir eso; el juguete de esta lección no tiene posiciones justamente para aislar el otro problema.\n- **Confundir velocidad con calidad.** La compresión y la mezcla de caches tienen pérdida. Medí calidad en tu tarea, no solo latencia: la charla misma advierte sobre consultas de datos exactos y de formato estricto.\n- **En RLHF, tomar el estimador como verdad.** Un plan elegido con un estimador que se equivoca hasta 25 % puede perder si las respuestas varían mucho de largo. Medí el plan elegido de punta a punta antes de reportarlo.\n- **Comparar con una base débil.** ReaL se compara con cuatro sistemas reales y con una heurística razonable; LMCache, con descarga dentro del proceso. Si tu proyecto compara contra \"sin optimizar\", la mejora va a parecer más grande de lo que es."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Presentaciones finales: qué pide el curso",
+      "md": "El tercer encuentro de la semana es la **presentación del proyecto final** (4/12), y el **informe final** vence el 6/12. El proyecto pesa **44 % de la nota**: propuesta 2 %, informe de mitad de cuatrimestre 2 %, **presentación 20 %** e **informe final 20 %**. Esto es lo que publica la página de proyectos:\n\n- **Equipos de 2 o 3 personas**, con un proyecto que tenga una parte de sistemas y una parte de LLM.\n- **Dos tipos de proyecto.** Tipo 1: diseñar componentes escalables y acelerados en **MiniTorch** reimplementando un paper reciente de sistemas para LLM (la lista semilla propone FlashAttention, PagedAttention, entrenamiento en precisión mixta, la optimización de memoria de LightSeq o entrenamiento con DPO). Tipo 2: atacar un problema de investigación abierto con la meta de enviar un paper a una conferencia (entre las ideas aparecen MoE, entrenamiento cuantizado, inferencia en navegador, hardware heterogéneo y **gestión de KV cache**).\n- **Propuesta**, con la plantilla LaTeX del curso: el problema y sus desafíos de sistemas, el estado del arte (y si hay código o modelos disponibles), direcciones posibles, cómo vas a evaluar y con qué cargas, roles del equipo, cronograma con hitos y necesidades de CPU, GPU y almacenamiento con tiempo de cómputo estimado.\n- **Informe de mitad**: sin límite de páginas pero conciso (por ejemplo, 6 como máximo), con introducción, trabajo relacionado enfocado en los pocos trabajos que difieren mínimamente del tuyo, metodología e implementación, experimentos y trabajo restante.\n- **Informe final**: conciso (por ejemplo, 8 páginas como máximo), puede reutilizar el de mitad, y agrega fragmentos de código, análisis y ablaciones (\"qué funciona y qué no\"), conclusión con limitaciones y **contribuciones de cada integrante lo más concretas posible** (qué archivos o experimentos hizo cada uno).\n\nEl sitio **no publica el formato, la duración ni los criterios de evaluación de la exposición**. Lo que sigue es consejo nuestro para presentar un proyecto de sistemas, no una regla del curso:\n\n1. **Una pregunta, un número.** Abrí con el cuello de botella que atacaste y la mejora principal, con su unidad y su base de comparación (\"TTFT medio de 1,6 s a 0,4 s en 8K tokens, contra recalcular todo\").\n2. **El diagrama antes que el código.** Una figura del sistema con qué corre dónde (GPU, CPU, disco) explica más que diez líneas de kernel.\n3. **Mostrá dónde se va el tiempo.** Un desglose como la tabla 6 de ReaL (tiempo por llamada) convence más que un único total.\n4. **Decí qué no funcionó.** Es parte del informe final y en sistemas suele ser lo más útil para quien escucha.\n5. **Repartí la exposición** de forma que coincida con las contribuciones declaradas en el informe."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Mini proyecto: un gestor de KV cache con dos niveles y presentación de 5 minutos",
+      "md": "Vas a armar, en NumPy, el núcleo de un proyecto tipo 2 sobre gestión de KV cache, y a presentarlo como si fuera la exposición final. La idea: una tienda de dos niveles (\"GPU\" chica y \"CPU\" grande) que guarda caches de documentos y decide si traer o recalcular.",
+      "pasos": [
+        "Reutilizá `prefill` del juguete de la lección. Generá 20 documentos sintéticos de 6 tokens y una carga de 200 pedidos donde cada pedido pega 2 documentos elegidos con una distribución sesgada (algunos documentos se piden mucho más que otros).",
+        "Implementá una tienda con capacidad de 4 caches en el nivel rápido y 16 en el lento, con desalojo LRU (el menos usado recientemente baja de nivel o se descarta).",
+        "Asigná costos ilustrativos por documento: recalcular 6 unidades, traer del nivel lento 2, usar del rápido 0, y recalcular 1 unidad por cada token que la mezcla corrige.",
+        "Para el segundo documento de cada pedido (que no es prefijo), probá dos políticas: recalcular todo el documento, o reutilizar su cache y recalcular los 2 tokens con más desvío en la capa 2.",
+        "Medí: tasa de aciertos por nivel, costo total de las 200 consultas con cada política y error medio de K en la capa 2 contra el prefill completo.",
+        "Armá 4 diapositivas: problema y número principal, diagrama de la tienda, tabla de costo y error por política, y qué no funcionó."
+      ],
+      "listo": "Está bien si: la tasa de aciertos del nivel rápido sube cuando la carga es más sesgada; la política de mezcla cuesta menos que recalcular todo y su error en la capa 2 queda claramente por debajo de pegar el cache sin corregir; los números de las diapositivas salen de tu script y no de esta lección; y podés explicar en una frase cuándo convendría recalcular en vez de traer.",
+      "solucion": "**Una forma de resolverlo.** Usá `collections.OrderedDict` para cada nivel: al leer un cache llamá `move_to_end(clave)`; al insertar con el nivel lleno, `popitem(last=False)` saca el más viejo y lo bajás al nivel lento (o lo descartás si el lento también está lleno). La carga sesgada sale con `rng.choice(20, p=p)` donde `p` es proporcional a `1/(i+1)`. Para el costo, sumá por pedido: primer documento (prefijo) = 0, 2 o 6 según el nivel donde lo encontraste; segundo documento = 6 con la política de recalcular, o el costo de traerlo más 2 con la política de mezcla. **Qué deberías ver**: con 4 lugares rápidos y una carga sesgada, la mayoría de los aciertos cae en el nivel rápido; la política de mezcla ahorra porque reemplaza 6 unidades por 2 o 4 en casi todos los pedidos con acierto; y el error en la capa 2 baja más o menos a la mitad al recalcular 2 de 6 tokens, en línea con la salida del juguete (1,66 a 0,87). Si tu error no baja, revisá que la máscara causal use el desplazamiento del cache previo."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "La última semana del curso tiene un hilo común: **el trabajo de un LLM no es homogéneo, y el sistema tiene que adaptarse a cada parte**. En RLHF, generar, inferir y entrenar piden paralelismos distintos, y ReaL gana moviendo los pesos para darle a cada llamada el suyo. En serving, el KV cache deja de ser un detalle interno de la atención y pasa a ser **un dato que se guarda, se comprime, se mezcla y se comparte**, con una cuenta simple detrás: traerlo conviene cuando moverlo es más barato que recalcularlo. Y en tu proyecto final, la mejor forma de mostrarlo es la misma: decir dónde se va el tiempo y con qué base comparás."
+    }
+  ],
+  "resumen": [
+    "Una iteración de **RLHF con PPO** son seis llamadas a cuatro modelos (actor, reward, referencia y crítico) con dependencias entre sí, y cada llamada tiene otro perfil de cómputo y memoria.",
+    "Generar está limitado por la memoria y pide paralelismo de datos y de tensor; entrenar está limitado por el cómputo y pide pipeline con microlotes, así que una estrategia fija desperdicia GPU.",
+    "**ReaL** mueve los pesos entre llamadas (**reasignación de parámetros**) y busca un **plan de ejecución** con un estimador y MCMC; reportó hasta 3,58 veces el rendimiento de los sistemas base en 128 H100.",
+    "El **KV cache** pesa $2 \\cdot L \\cdot h_{kv} \\cdot d_{cabeza} \\cdot b$ bytes por token y hoy vive mayormente fuera de la GPU; reutilizarlo conviene cuando traerlo es más barato que recalcularlo.",
+    "**CacheGen** comprime el cache (3,5 a 4,3 veces menos tamaño), **CacheBlend** reutiliza fragmentos que no son prefijo recalculando unos pocos tokens, y **LMCache** los lleva a producción como servicio aparte.",
+    "El proyecto final vale 44 % de la nota; la presentación y el informe pesan 20 % cada uno, y el informe pide análisis de qué funcionó, limitaciones y contribuciones concretas de cada integrante."
+  ],
+  "glosario": [
+    {
+      "es": "Reasignación de parámetros",
+      "en": "parameter reallocation",
+      "def": "Mover los pesos de un modelo entre GPU entre una llamada y otra para que cada llamada corra con su propia malla y estrategia de paralelismo."
+    },
+    {
+      "es": "Plan de ejecución (RLHF)",
+      "en": "execution plan",
+      "def": "En ReaL, la asignación de malla de dispositivos y estrategia de paralelismo para cada llamada a modelo de una iteración, más las transferencias entre ellas."
+    },
+    {
+      "es": "Caché KV",
+      "en": "KV cache",
+      "def": "Claves y valores de atención ya calculados para los tokens anteriores, que se guardan para no recalcularlos."
+    },
+    {
+      "es": "Caché de prefijos",
+      "en": "prefix caching",
+      "def": "Reutilizar el KV cache de un comienzo idéntico entre pedidos; solo sirve si lo reutilizado está al principio del prompt."
+    },
+    {
+      "es": "Descarga de caché KV",
+      "en": "KV cache offloading",
+      "def": "Mover el KV cache que no entra en la GPU a RAM de CPU, SSD o almacenamiento remoto, y traerlo cuando hace falta."
+    },
+    {
+      "es": "Compresión de caché KV",
+      "en": "KV cache compression",
+      "def": "Reducir los bytes del KV cache con cuantización y codificación para guardarlo y transferirlo más rápido, como hace CacheGen."
+    },
+    {
+      "es": "Recómputo selectivo de KV",
+      "en": "selective KV recompute",
+      "def": "Técnica de CacheBlend: reutilizar caches de fragmentos que no son prefijo recalculando solo unos pocos tokens por capa para recuperar la atención cruzada."
+    },
+    {
+      "es": "LMCache",
+      "en": "LMCache",
+      "def": "Biblioteca abierta que gestiona el KV cache como un servicio separado del motor de inferencia, con niveles de almacenamiento y ganchos para compresión y mezcla."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "En una iteración de RLHF con PPO como la del paper de ReaL, ¿cuántos modelos y cuántas llamadas a modelos hay?",
+      "opciones": [
+        "Dos modelos y dos llamadas",
+        "Cuatro modelos y seis llamadas",
+        "Cuatro modelos y cuatro llamadas",
+        "Tres modelos y seis llamadas"
+      ],
+      "correcta": 1,
+      "explicacion": "Actor, reward, referencia y crítico son **cuatro modelos**; hay **seis llamadas**: generación del actor, tres inferencias y dos entrenamientos (actor y crítico)."
+    },
+    {
+      "pregunta": "¿Por qué la generación del actor y su entrenamiento prefieren paralelismos distintos?",
+      "opciones": [
+        "Porque usan datos distintos",
+        "Porque generar está limitado por la memoria en muchos pasos chicos y entrenar está limitado por el cómputo",
+        "Porque el entrenamiento no usa GPU",
+        "Porque la generación no necesita los pesos"
+      ],
+      "correcta": 1,
+      "explicacion": "Decodificar son muchos pasos chicos que dependen del ancho de banda de memoria (conviene tensor y datos); entrenar es cómputo pesado que aprovecha pipeline con muchos microlotes."
+    },
+    {
+      "pregunta": "Tenés el KV cache de dos fragmentos de RAG calculados por separado y los pegás. ¿Qué se pierde?",
+      "opciones": [
+        "Nada, el resultado es exacto",
+        "La atención cruzada del segundo fragmento hacia el primero, desde la segunda capa en adelante",
+        "Solo la primera capa",
+        "El vocabulario del modelo"
+      ],
+      "correcta": 1,
+      "explicacion": "El cache del segundo fragmento se calculó sin ver el primero. En la primera capa K y V dependen solo del token, pero desde la segunda las representaciones ya mezclaron contexto. CacheBlend recalcula algunos tokens por capa para recuperarlo."
+    },
+    {
+      "pregunta": "Un modelo tiene 32 capas, 8 cabezas KV, dimensión de cabeza 128 y guarda en FP16. ¿Cuánto pesa el KV cache por token?",
+      "opciones": [
+        "64 KiB",
+        "128 KiB",
+        "256 KiB",
+        "1 MiB"
+      ],
+      "correcta": 1,
+      "explicacion": "2 × 32 × 8 × 128 × 2 bytes = 131.072 bytes = **128 KiB**."
+    },
+    {
+      "pregunta": "Según la página de proyectos de 11-868, ¿qué tiene que incluir el informe final además de experimentos?",
+      "opciones": [
+        "Solo el código completo",
+        "Análisis de qué funciona y qué no, limitaciones y contribuciones concretas de cada integrante",
+        "Una demo en video obligatoria",
+        "La aprobación de un revisor externo"
+      ],
+      "correcta": 1,
+      "explicacion": "La página pide análisis y ablaciones, conclusión con limitaciones conocidas y contribuciones de cada integrante lo más concretas posible."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "11-868 LLM Systems (otoño 2026): cronograma oficial",
+      "url": "https://llmsystem.github.io/llmsystem2026fall/docs/Syllabus"
+    },
+    {
+      "nombre": "11-868 LLM Systems: proyectos del curso",
+      "url": "https://llmsystem.github.io/llmsystem2026fall/docs/Projects"
+    },
+    {
+      "nombre": "11-868 LLM Systems: logística y evaluación",
+      "url": "https://llmsystem.github.io/llmsystem2026fall/docs/Logistics"
+    },
+    {
+      "nombre": "Mei y otros (2024): ReaL, Efficient RLHF Training of Large Language Models with Parameter Reallocation",
+      "url": "https://arxiv.org/abs/2406.14088"
+    },
+    {
+      "nombre": "Diapositivas de Junchen Jiang: KV Cache, A New AI Memory Abstraction",
+      "url": "https://llmsystem.github.io/llmsystem2026fall/slides/llmsys-26-LMCache_junchenjiang.pdf"
+    },
+    {
+      "nombre": "Liu y otros: CacheGen, KV Cache Compression and Streaming for Fast LLM Serving",
+      "url": "https://arxiv.org/abs/2310.07240"
+    },
+    {
+      "nombre": "Yao y otros: CacheBlend, Fast LLM Serving for RAG with Cached Knowledge Fusion",
+      "url": "https://arxiv.org/abs/2405.16444"
+    },
+    {
+      "nombre": "Tarea 6 del curso: Introduction to RLHF",
+      "url": "https://llmsystem.github.io/llmsystemhomework/assignment_6/"
+    }
+  ],
+  "verificado": "2026-12-16",
+  "videos": [
+    {
+      "titulo": "KV Cache en menos de 15 minutos",
+      "url": "https://www.youtube.com/watch?v=qNqNqKaHBQU",
+      "idioma": "es",
+      "tema": "Qué es el KV cache y por qué acelera la generación",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "Next-Gen Long-Context LLM Inference with LMCache - Junchen Jiang (UChicago & LMCache)",
+      "url": "https://www.youtube.com/watch?v=Z4vmQhV4w-I",
+      "idioma": "en",
+      "tema": "LMCache contado por el invitado de la semana",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "[KV Cache] CacheBlend: Fast Large Language Model Serving for RAG with Cached Knowledge Fusion (ES25)",
+      "url": "https://www.youtube.com/watch?v=Eg7xsre-t2I",
+      "idioma": "en",
+      "tema": "Mezcla de caches que no son prefijo en RAG",
+      "verificado": "2026-12-16"
+    }
+  ]
+}

@@ -1,0 +1,386 @@
+{
+  "id": "C-1511",
+  "titulo": "Semana 12",
+  "subtitulo": "Entender cómo ORCA, vLLM y SGLang atienden muchos pedidos por GPU, y dimensionar la caché KV de tu propio servicio",
+  "modulo": "Carnegie Mellon University · 11-868: Large Language Model Systems · Módulo 11",
+  "programa": "cmu-11-868-llm-systems",
+  "minutos": 39,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Explicar las fases de prefill y decode y qué miden el throughput y la latencia en un servicio de LLM",
+    "Comparar la planificación por pedido con la planificación por iteración de ORCA y calcular su efecto en un ejemplo",
+    "Calcular el tamaño de la caché KV y explicar los tres desperdicios de la memoria contigua",
+    "Describir PagedAttention: bloques, tabla de bloques, copia en escritura y desalojo",
+    "Explicar cómo SGLang reusa la caché KV con RadixAttention y acelera salidas estructuradas, y levantar un servidor compatible con OpenAI"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla la **semana 12 de 11-868: Large Language Model Systems**, el curso de sistemas para modelos de lenguaje grandes del Language Technologies Institute de Carnegie Mellon (edición de otoño de 2026, docente Lei Li). Según el cronograma oficial, la semana tiene estos dos temas:\n\n1. **Serving de LLM y PagedAttention** (clase del 9/11, *LLM serving and PagedAttention*). Lecturas: el paper de vLLM (*Efficient Memory Management for Large Language Model Serving with PagedAttention*) y el de ORCA (*A Distributed Serving System for Transformer-Based Generative Models*).\n2. **Serving con SGLang** (clase del 11/11, *LLM serving with SGLang*). Lectura: *SGLang: Efficient Execution of Structured Language Model Programs*.\n\nEl viernes 13/11 hay un práctico, *Recitation 11: SGLang and vLLM*, con su propia lección en [Recitations](#/leccion/C-1515), y vence la **Tarea 6** (HW6).\n\nLas diapositivas no se publican en texto, así que cada tema se desarrolla con los tres papers asignados y con la documentación oficial de vLLM y de SGLang. El recorrido: qué significa \"servir\" un modelo y qué se mide; cómo ORCA cambió la forma de armar lotes; por qué la **caché KV** es el recurso escaso y cómo PagedAttention la administra como la memoria virtual de un sistema operativo; y cómo SGLang reutiliza esa caché entre pedidos con RadixAttention y acelera las salidas estructuradas. Si venís de la [semana 11](#/leccion/C-1510), acá pasás del entrenamiento a producción."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Serving de LLM: qué se sirve y qué se mide",
+      "md": "**Servir** (*serving*) un modelo es tenerlo cargado en GPUs y contestar pedidos de muchos usuarios a la vez. Pensá en el asistente de un e-commerce de Córdoba: a las 21 hs, cuando la gente vuelve del trabajo, llegan cientos de preguntas por minuto sobre envíos, cuotas y stock. Cada pedido tiene dos fases, que ya viste en [Inferencia](#/leccion/C-1210):\n\n- **Prefill**: el modelo procesa todo el prompt de una vez. Son muchas multiplicaciones de matrices en paralelo; la GPU trabaja a pleno.\n- **Decode**: el modelo genera la respuesta **un token por vez**. Cada paso es una pasada completa del modelo para producir un solo token por pedido. Para no recalcular todo el prompt en cada paso, se guardan las claves y valores de atención de los tokens anteriores: la **caché KV**.\n\nEn decode, cada paso lee todos los pesos del modelo de la HBM para hacer muy pocas cuentas por pedido. Si atendés un solo pedido, la GPU pasa la mayor parte del tiempo esperando memoria. La salida obvia es **atender muchos pedidos en el mismo paso** (un lote): leés los pesos una vez y los usás para todos. Por eso todo el serving moderno gira alrededor de una pregunta: **¿cuántos pedidos entran juntos en la GPU?**\n\nLo que se mide:\n\n- **Throughput**: pedidos o tokens por segundo que despacha el sistema. Es lo que baja el costo por respuesta.\n- **Latencia**: cuánto espera cada usuario. Se separa en el tiempo hasta el primer token (lo que tarda en \"empezar a escribir\") y el tiempo por token de salida (la velocidad a la que escribe).\n\nLas dos tiran para lados opuestos: lotes más grandes suben el throughput pero pueden hacer esperar a cada pedido. Los tres papers de la semana comparan siempre **throughput a igual latencia**, y conviene leerlos así."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "ORCA: armar lotes por iteración, no por pedido",
+      "md": "Antes de ORCA (Yu y otros, OSDI 2022), los sistemas de serving armaban lotes **por pedido**: juntaban, por ejemplo, cuatro pedidos, los corrían hasta que **todos** terminaban y recién ahí tomaban los cuatro siguientes. Con modelos generativos eso es malo por dos razones:\n\n- Un pedido que termina en 5 tokens queda esperando al que necesita 40. El usuario ya tenía su respuesta y no la recibe.\n- Un pedido nuevo que llega mientras corre el lote tiene que esperar a que termine el lote entero, aunque haya lugar.\n\nORCA propone dos técnicas:\n\n1. **Planificación a nivel de iteración** (*iteration-level scheduling*). El planificador decide **en cada iteración del modelo** (cada paso que produce un token) qué pedidos corren. Un pedido que termina se devuelve en ese mismo momento y libera su lugar; uno nuevo entra en la iteración siguiente. Esta idea es la base de lo que hoy se llama **batching continuo**.\n2. **Batching selectivo** (*selective batching*). Para juntar pedidos de distinto largo en una iteración, ORCA aplica el lote a casi todas las operaciones (las capas lineales, que solo ven tokens) pero procesa la **atención pedido por pedido**, porque sus entradas tienen formas distintas. Como la atención no tiene parámetros, separarla casi no cuesta eficiencia.\n\nEl resultado del paper: sobre GPT-3 175B, ORCA logra **36,9 veces** más throughput que NVIDIA FasterTransformer **al mismo nivel de latencia**."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: lotes por pedido contra lotes por iteración",
+      "lenguaje": "python",
+      "codigo": "# 8 pedidos que llegan juntos; cada uno necesita esta cantidad de tokens de salida\nlargos = [5, 40, 8, 12, 30, 6, 9, 35]\nLOTE = 4\n\ndef por_pedido(largos):\n    \"\"\"Planificacion a nivel de pedido: el lote entero espera al mas largo.\"\"\"\n    t, fin = 0, []\n    for i in range(0, len(largos), LOTE):\n        lote = largos[i:i + LOTE]\n        t += max(lote)                      # iteraciones que dura este lote\n        fin += [t] * len(lote)              # todos devuelven recien al final\n    return fin, t\n\ndef por_iteracion(largos):\n    \"\"\"Planificacion a nivel de iteracion (ORCA): se decide en cada paso del modelo.\"\"\"\n    cola, activos, t, fin = list(enumerate(largos)), {}, 0, [0] * len(largos)\n    while cola or activos:\n        while cola and len(activos) < LOTE:  # entra un pedido apenas hay lugar\n            i, n = cola.pop(0); activos[i] = n\n        t += 1                               # una iteracion: un token para cada activo\n        for i in list(activos):\n            activos[i] -= 1\n            if activos[i] == 0:              # termino: devuelve ya y libera el lugar\n                fin[i] = t; del activos[i]\n    return fin, t\n\nfor nombre, f in [(\"por pedido\", por_pedido), (\"por iteracion\", por_iteracion)]:\n    fin, total = f(largos)\n    print(f\"{nombre:13s} iteraciones={total:3d} latencia media={sum(fin) / len(fin):5.1f} \"\n          f\"tokens/iteracion={sum(largos) / total:.2f}\")",
+      "salida": "por pedido    iteraciones= 75 latencia media= 57.5 tokens/iteracion=1.93\npor iteracion iteraciones= 49 latencia media= 23.0 tokens/iteracion=2.96",
+      "pie": "Solo biblioteca estándar. Cada iteración produce un token para cada pedido activo y cuesta lo mismo sin importar cuántos haya (supuesto ilustrativo, razonable mientras el lote no sature la GPU). Con la misma GPU y los mismos pedidos, planificar por iteración termina antes y baja la latencia media a menos de la mitad."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: la latencia media de los dos planificadores",
+      "md": "Ocho pedidos llegan juntos con largos de salida 5, 40, 8, 12, 30, 6, 9 y 35 tokens, y entran 4 por lote. La latencia de cada pedido es la iteración en la que recibe su último token; la media es la suma dividida por 8.",
+      "pasos": [
+        "Por pedido, lote 1 = {5, 40, 8, 12}: dura máx = 40 iteraciones y los cuatro devuelven en la 40.",
+        "Lote 2 = {30, 6, 9, 35}: dura 35 iteraciones más; los cuatro devuelven en la 40 + 35 = 75.",
+        "Latencia media por pedido: (4 × 40 + 4 × 75) / 8 = (160 + 300) / 8 = 57,5 iteraciones.",
+        "Throughput: el total de tokens es 5 + 40 + 8 + 12 + 30 + 6 + 9 + 35 = 145, en 75 iteraciones: 1,93 tokens por iteración. Con 4 lugares, la GPU estuvo a menos de la mitad.",
+        "Por iteración: en la iteración 5 termina el pedido de 5 y entra el de 30; en la 8 termina el de 8 y entra el de 6; así, cada lugar libre se ocupa al toque. El juguete lo simula y da 49 iteraciones en total.",
+        "Throughput por iteración: 145 / 49 = 2,96 tokens por iteración, un 53 % más (2,96 / 1,93 ≈ 1,53). Latencia media: 23,0 contra 57,5, 2,5 veces menos.",
+        "Lo que no cambió: la cantidad de trabajo (145 tokens). Lo que cambió es cuánto tiempo estuvo la GPU con lugares vacíos."
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "La caché KV: el recurso que de verdad se acaba",
+      "md": "Con lotes por iteración, el límite ya no es el planificador: es **cuántos pedidos entran en memoria**. Y lo que ocupa memoria por pedido es la caché KV. El paper de vLLM hace la cuenta para OPT-13B: por cada token se guardan claves y valores (×2), de dimensión 5.120, en 40 capas, en FP16 (2 bytes):\n\n2 × 5.120 × 40 × 2 = 819.200 bytes ≈ **800 KB por token**\n\nUna secuencia de 2.048 tokens puede llegar a **1,6 GB**. En una A100 de 40 GB, los pesos del modelo de 13.000 millones ocupan alrededor del **65 %** de la memoria y quedan fijos; la caché KV usa **más del 30 %**. Ese 30 % es todo el espacio que tenés para atender pedidos.\n\nEl problema es que la caché KV es rara: **crece** a medida que el pedido genera, y no sabés de antemano cuánto va a crecer. Los sistemas anteriores la guardaban en memoria **contigua** y reservaban de entrada el máximo posible. El paper de vLLM identifica tres desperdicios:\n\n- **Espacios reservados**: lugar para tokens futuros que queda tomado durante toda la vida del pedido, aunque todavía no se use.\n- **Fragmentación interna**: se reserva para el largo máximo (por ejemplo 2.048) y el pedido termina en 300; el resto nunca se usa.\n- **Fragmentación externa**: huecos entre bloques reservados de distinto tamaño, demasiado chicos para un pedido nuevo.\n\nMedido en sistemas existentes, solo entre el **20,4 % y el 38,2 %** de la memoria de caché KV guardaba estados de tokens reales. Más de la mitad de tu 30 % se iba en aire."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Qué parte de la caché KV guarda tokens de verdad",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "Sistemas previos (peor caso)",
+            "Sistemas previos (mejor caso)",
+            "vLLM"
+          ],
+          "datasets": [
+            {
+              "label": "% de la memoria de caché KV con estados de tokens",
+              "data": [
+                20.4,
+                38.2,
+                96.3
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "min": 0,
+              "max": 100,
+              "title": {
+                "display": true,
+                "text": "%"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Datos reales de la figura 2 del paper de vLLM (Kwon y otros, SOSP 2023), medidos por los autores. El resto de la memoria se pierde en reservas y fragmentación."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "PagedAttention: la caché KV como memoria virtual",
+      "md": "La solución de vLLM (Kwon y otros, SOSP 2023) viene de los sistemas operativos. Un proceso cree que tiene memoria contigua, pero el sistema operativo la parte en **páginas** de tamaño fijo, las ubica donde haya lugar y lleva una **tabla de páginas** que traduce direcciones lógicas a físicas.\n\n**PagedAttention** hace lo mismo con la caché KV:\n\n- La caché de cada pedido se parte en **bloques KV** de tamaño fijo: por defecto, **16 tokens** por bloque.\n- Los bloques de un pedido no tienen que estar uno al lado del otro en la GPU.\n- Cada pedido tiene una **tabla de bloques** que dice, para cada bloque lógico (tokens 0 a 15, 16 a 31...), en qué bloque físico está y cuántos lugares tiene ocupados.\n- Se asigna un bloque físico nuevo **solo cuando se llena el anterior**. Nada se reserva por adelantado.\n- El kernel de atención sabe leer bloques dispersos: recorre la tabla, trae cada bloque y calcula la atención de a pedazos, con la misma lógica de bloques que viste en FlashAttention.\n\nCon esto desaparecen las reservas y la fragmentación externa (todos los bloques son iguales), y la interna queda limitada al **último bloque** de cada pedido: como mucho 15 lugares. El paper habla de desperdicio **casi nulo**.\n\n¿Por qué 16 y no 1? Bloques más chicos desperdician menos, pero la tabla crece y el kernel lee pedazos más chicos, con menos paralelismo. El paper probó tamaños y encontró que entre **16 y 128** iba mejor para las conversaciones de ShareGPT, y 16 o 32 para Alpaca."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Tabla de bloques: de bloques lógicos a bloques físicos",
+      "mermaid": "flowchart LR\n  subgraph P1[\"Pedido A: 40 tokens\"]\n    L0[\"Lógico 0: tokens 0 a 15\"]\n    L1[\"Lógico 1: tokens 16 a 31\"]\n    L2[\"Lógico 2: tokens 32 a 39 (8 de 16)\"]\n  end\n  subgraph G[\"Memoria de la GPU\"]\n    F7[\"Físico 7\"]\n    F1[\"Físico 1\"]\n    F3[\"Físico 3\"]\n    FL[\"Bloques libres\"]\n  end\n  L0 --> F7\n  L1 --> F1\n  L2 --> F3\n  N{\"¿Se llenó el último bloque?\"}\n  F3 --> N\n  N -- sí --> FL\n  N -- no --> F3",
+      "pie": "Basado en la descripción de PagedAttention del paper de vLLM: los bloques lógicos de un pedido son contiguos, los físicos pueden estar en cualquier lugar, y se pide un bloque libre solo cuando se llena el último."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Compartir bloques: copia en escritura, muestreo paralelo y beam search",
+      "md": "Una ventaja que la memoria contigua no tenía: con una tabla por pedido, **dos pedidos pueden apuntar al mismo bloque físico**. Eso sirve cada vez que varias secuencias comparten un prefijo:\n\n- **Muestreo paralelo**: pedís 3 respuestas distintas al mismo prompt (por ejemplo, tres versiones de una descripción de producto). Las tres comparten la caché KV del prompt.\n- **Beam search**: los haces comparten buena parte de su historia y se separan en algún punto.\n- **Prefijos comunes**: un prompt de sistema largo que se repite en todos los pedidos.\n\nvLLM lleva un **contador de referencias** por bloque físico. Mientras nadie escribe, todos leen el mismo bloque. Cuando una secuencia necesita **escribir** en un bloque compartido (porque genera un token y el último bloque del prompt tenía lugar), se aplica **copia en escritura** (*copy-on-write*): se copia ese bloque a uno nuevo, se baja el contador del original y la secuencia escribe en su copia. Los bloques llenos del prompt nunca se copian.\n\nEl paper mide el ahorro de memoria: **6,1 % a 9,8 %** en muestreo paralelo (de 2 a 6 salidas) y **37,6 % a 55,2 %** en beam search (anchos de 2 a 6), donde se comparte mucho más.\n\n**Cuando la memoria no alcanza.** Si se acaban los bloques, vLLM **interrumpe pedidos** (*preemption*) con prioridad de llegada: los últimos en llegar son los primeros en salir. El desalojo es **todo o nada**: se sacan todos los bloques de una secuencia (y de todo su grupo de beam search o muestreo) o ninguno. Para recuperarlos hay dos caminos: **intercambiar** (*swapping*) los bloques a la memoria de la CPU y traerlos de vuelta, o **recalcular** la caché KV cuando el pedido vuelve a entrar, que es como hacer de nuevo el prefill.\n\nEl resultado global: vLLM mejora el throughput **2 a 4 veces** respecto de FasterTransformer y Orca a la misma latencia, y la ganancia es mayor con secuencias más largas, modelos más grandes y algoritmos de decodificación más complejos."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: tamaño de la caché KV, bloques y copia en escritura",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\n# 1) Cuanto pesa la cache KV por token (OPT-13B, como en el paper de vLLM)\ncapas, oculto, bytes_fp16 = 40, 5120, 2\npor_token = 2 * oculto * capas * bytes_fp16          # 2 = claves y valores\nprint(f\"KV por token: {por_token / 1024:.0f} KiB; 2048 tokens: {por_token * 2048 / 2**30:.2f} GiB\")\n\n# 2) Reservar el maximo contra paginar en bloques de 16 tokens\nrng = np.random.default_rng(3)\nMAX, BLOQUE, n = 2048, 16, 200\nlargos = rng.integers(50, 700, n)                    # tokens reales de 200 pedidos (ilustrativo)\nusados = largos.sum()\nreserva = n * MAX                                    # cada pedido reserva hasta el maximo\npaginado = (np.ceil(largos / BLOQUE) * BLOQUE).sum()   # solo se redondea el ultimo bloque\nprint(f\"Uso con reserva del maximo: {usados / reserva:6.1%}\")\nprint(f\"Uso con bloques de {BLOQUE}:      {usados / paginado:6.1%}\")\nprint(f\"Pedidos que entran en la memoria de 200 reservas: {int(reserva // (paginado / n))}\")\n\n# 3) Tabla de bloques y copia en escritura para muestreo paralelo\nclass Pool:\n    def __init__(self): self.ref, self.libres = {}, list(range(100))\n    def nuevo(self):\n        b = self.libres.pop(0); self.ref[b] = 1; return b\n    def soltar(self, tabla):\n        for b in tabla: self.ref[b] -= 1\n    def compartir(self, tabla):\n        for b in tabla: self.ref[b] += 1\n        return list(tabla)\n    def escribir_ultimo(self, tabla):\n        b = tabla[-1]\n        if self.ref[b] > 1:                          # bloque compartido: copiar antes de escribir\n            self.ref[b] -= 1; tabla[-1] = self.nuevo(); return f\"copia {b}->{tabla[-1]}\"\n        return f\"escribe en {b}\"\n\npool = Pool()\nprompt = [pool.nuevo() for _ in range(3)]            # prompt de 40 tokens: 3 bloques (16+16+8)\nsalidas = [pool.compartir(prompt) for _ in range(3)] # 3 muestras comparten el prompt\npool.soltar(prompt)                                  # el pedido original ya no escribe\nfor i, t in enumerate(salidas):\n    print(f\"muestra {i}: tabla {t} -> {pool.escribir_ultimo(t)}\")\nprint(\"bloques fisicos usados:\", 100 - len(pool.libres), \"en lugar de\", 3 * 3)",
+      "salida": "KV por token: 800 KiB; 2048 tokens: 1.56 GiB\nUso con reserva del maximo:  18.3%\nUso con bloques de 16:       98.0%\nPedidos que entran en la memoria de 200 reservas: 1068\nmuestra 0: tabla [0, 1, 2] -> copia 2->3\nmuestra 1: tabla [0, 1, 2] -> copia 2->4\nmuestra 2: tabla [0, 1, 2] -> escribe en 2\nbloques fisicos usados: 5 en lugar de 9",
+      "pie": "Solo NumPy. La primera línea reproduce la cuenta del paper para OPT-13B (800 KiB por token, 1,6 GB para 2.048 tokens). Los largos de los 200 pedidos son ilustrativos (entre 50 y 700 tokens); por eso el uso con reserva da 18,3 %, cerca del peor caso que midió el paper. La última parte muestra la copia en escritura: tres muestras comparten los dos bloques llenos del prompt y solo se copia el último, que tenía lugar libre."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "vLLM: inferencia por lotes y servidor compatible con OpenAI",
+      "lenguaje": "python",
+      "codigo": "# pip install vllm     (necesita GPU; descarga el modelo de Hugging Face)\nfrom vllm import LLM, SamplingParams\n\nprompts = [\n    \"Explicá en una línea qué es una factura C:\",\n    \"¿Cuánto tarda un envío de Córdoba a Mendoza?\",\n    \"Resumí la política de cambios de un comercio:\",\n]\nsampling_params = SamplingParams(temperature=0.8, top_p=0.95)\nllm = LLM(model=\"facebook/opt-125m\")          # vLLM administra la caché KV con PagedAttention\noutputs = llm.generate(prompts, sampling_params)\n\nfor output in outputs:\n    print(f\"Prompt: {output.prompt!r}, Generado: {output.outputs[0].text!r}\")\n\n# Servidor HTTP compatible con la API de OpenAI (puerto 8000 por defecto):\n#   vllm serve Qwen/Qwen2.5-1.5B-Instruct\n# Elegir el backend de atención:\n#   vllm serve Qwen/Qwen2.5-1.5B-Instruct --attention-backend FLASH_ATTN",
+      "pie": "Basado en el quickstart oficial de vLLM (LLM, SamplingParams, generate, `vllm serve`, puerto 8000 y `--attention-backend` con FLASH_ATTN o FLASHINFER en NVIDIA). Los prompts son nuestros. No se ejecutó acá: necesita GPU y descargar el modelo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "SGLang: programas de LLM, no pedidos sueltos",
+      "md": "vLLM optimiza pedidos individuales. Pero muchas aplicaciones reales no son \"un prompt, una respuesta\": son **programas** que llaman al modelo varias veces, con control de flujo, ramas en paralelo y salidas con formato. Un agente que razona en pasos, un evaluador que juzga un texto en varias dimensiones, un extractor que tiene que devolver JSON válido. **SGLang** (Zheng y otros, 2023, revisado en 2024), con varios autores en común con vLLM, ataca ese caso con dos partes.\n\n**1. Un lenguaje de frontend embebido en Python**, con primitivas para armar el programa:\n\n- `gen`: llama al modelo y guarda la salida con un nombre; acepta `regex` para forzar un formato.\n- `select`: elige la opción más probable de una lista (por ejemplo \"sí\" o \"no\").\n- `+=` (*extend*): agrega texto o resultados al estado del prompt.\n- `fork` y `join`: copian el estado para correr ramas en paralelo y las vuelven a juntar.\n- `image` y `video`: entradas multimodales.\n\nEl intérprete trata cada prompt como un **flujo asíncrono**: tu código Python sigue mientras el modelo genera, y las ramas de un `fork` se mandan juntas.\n\n**2. Un runtime** que aprovecha la estructura del programa con tres optimizaciones: **RadixAttention** (reusar la caché KV entre llamadas), la **máquina de estados finitos comprimida** (salidas estructuradas más rápidas) y la **ejecución especulativa de API** (para modelos que solo están detrás de una API).\n\nSegún el paper, SGLang logra hasta **6,4 veces** más throughput y hasta **3,7 veces** menos latencia que Guidance, vLLM y LMQL en tareas de control de agentes, razonamiento lógico, few-shot, decodificación de JSON, RAG y chat de varios turnos; y un programa equivalente escrito con la API de OpenAI tiene **2,1 veces** más líneas."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Un programa SGLang: juzgar un reclamo en varias dimensiones",
+      "lenguaje": "python",
+      "codigo": "# pip install sglang   (y un servidor corriendo: sglang serve MODELO --port 30000)\nimport sglang as sgl\n\nDIMENSIONES = [\"Claridad\", \"Urgencia\", \"Datos completos\"]\n\n@sgl.function\ndef juzgar_reclamo(s, reclamo):\n    s += sgl.system(\"Sos analista de atención al cliente de un comercio online.\")\n    s += sgl.user(\"Reclamo: \" + reclamo)\n    s += sgl.assistant(\"Leído.\")\n    # Corte temprano: select elige entre opciones fijas\n    s += sgl.user(\"¿Es un reclamo sobre una compra?\")\n    s += sgl.assistant(sgl.select(\"es_compra\", choices=[\"sí\", \"no\"]))\n    if s[\"es_compra\"] == \"no\":\n        return\n    # Ramas en paralelo: todas comparten el prefijo (y su caché KV)\n    ramas = s.fork(len(DIMENSIONES))\n    for r, dim in zip(ramas, DIMENSIONES):\n        r += sgl.user(\"Evaluá el reclamo según: \" + dim + \". Terminá con FIN.\")\n        r += sgl.assistant(sgl.gen(\"juicio\", stop=\"FIN\"))\n    resumen = \"\\n\".join(r[\"juicio\"] for r in ramas)\n    # Salida estructurada: el regex fuerza un JSON válido\n    esquema = r'\\{\"prioridad\": \"(alta|media|baja)\", \"area\": \"(envios|pagos|producto)\"\\}'\n    s += sgl.user(\"Con estos juicios:\\n\" + resumen + \"\\nDevolvé el JSON.\")\n    s += sgl.assistant(sgl.gen(\"salida\", regex=esquema))\n\nsgl.set_default_backend(sgl.RuntimeEndpoint(\"http://localhost:30000\"))\nestado = juzgar_reclamo.run(reclamo=\"Pagué el 3/11 y el pedido sigue sin despacharse.\")\nprint(estado[\"salida\"])",
+      "pie": "Sigue el programa de ejemplo del paper de SGLang (el juez de ensayos en varias dimensiones, con select, fork, gen con stop y gen con regex). La documentación actual de SGLang se centra en el servidor compatible con OpenAI y no muestra este lenguaje de frontend, así que los nombres pueden haber cambiado; revisalos contra tu versión. No se ejecutó acá: necesita el paquete, una GPU y un servidor."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "RadixAttention: reusar la caché KV entre pedidos",
+      "md": "Fijate en el programa anterior: las tres ramas del `fork` empiezan con el **mismo prefijo** (sistema, reclamo, la pregunta y su respuesta). Y si atendés mil reclamos, todos empiezan con el mismo prompt de sistema. vLLM ya comparte bloques dentro de un pedido; **RadixAttention** va más lejos y guarda la caché KV de prompts y respuestas **después de que el pedido terminó**, para que cualquier pedido futuro que empiece igual la reuse.\n\n**Lo intuitivo.** Es como el autocompletar de una búsqueda: si ya calculaste \"Sos analista de atención al cliente...\", no lo recalculás para el próximo pedido; arrancás desde donde difiere.\n\n**Lo formal.** SGLang guarda la caché KV en un **árbol radix** (un árbol de prefijos en el que cada arista puede llevar una secuencia de tokens, no uno solo). Sobre ese árbol:\n\n- **Buscar** el prefijo más largo ya calculado de un pedido nuevo y saltar su prefill.\n- **Insertar** lo que el pedido calcula de nuevo.\n- **Desalojar con LRU**: cuando falta memoria, se borran primero las **hojas** menos usadas recientemente. Los ancestros compartidos sobreviven más, porque siguen sirviendo a otras ramas.\n- **Contadores de referencias**: un nodo que usa un pedido en curso no se puede desalojar.\n- **Planificación consciente de la caché**: los pedidos en espera se ordenan por el **prefijo compartido más largo**, para atender juntos a los que reusan lo mismo. El paper reporta que eso llega en promedio a un **96 %** de la tasa de aciertos óptima.\n\n**¿Cuánto cuesta y cuánto rinde?** En una prueba sin ningún reuso (ShareGPT), mantener el árbol tomó **0,2 s de 74,3 s**, menos del 0,3 %. En los benchmarks del paper, las tasas de acierto de caché fueron del **50 % al 99 %**. En producción, en Chatbot Arena, se midieron aciertos de **52,4 %** con LLaVA-NeXT-34B y **74,1 %** con Vicuna-33B; en este último, el tiempo hasta el primer token bajó en promedio **1,7 veces**."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: caché de prefijos con LRU y salto hacia adelante",
+      "lenguaje": "python",
+      "codigo": "from collections import OrderedDict\n\nclass CachePrefijos:\n    \"\"\"Arbol de prefijos simplificado: cada nodo es un token; LRU sobre las hojas.\"\"\"\n    def __init__(self, capacidad):\n        self.raiz, self.capacidad, self.n = {}, capacidad, 0\n        self.uso = OrderedDict()                      # camino -> ultimo uso (para LRU)\n\n    def pedir(self, tokens):\n        nodo, reusados = self.raiz, 0\n        for i, t in enumerate(tokens):\n            if t in nodo:                             # prefijo ya calculado: se reusa su KV\n                reusados += 1\n            else:\n                while self.n >= self.capacidad:\n                    if not self.desalojar(protegido=tokens):\n                        return reusados               # sin lugar: el resto no se guarda\n                nodo[t] = {}\n                self.n += 1\n            nodo = nodo[t]\n            self.uso[tuple(tokens[:i + 1])] = True\n            self.uso.move_to_end(tuple(tokens[:i + 1]))\n        return reusados\n\n    def desalojar(self, protegido):\n        for camino in self.uso:                       # el menos usado recientemente...\n            if list(camino) == protegido[:len(camino)]:\n                continue                              # en uso por el pedido actual: no se toca\n            nodo = self.raiz\n            for t in camino[:-1]:\n                nodo = nodo[t]\n            if not nodo[camino[-1]]:                  # ...y que sea hoja\n                del nodo[camino[-1]]\n                del self.uso[camino]\n                self.n -= 1\n                return True\n        return False\n\nsistema = list(\"SYS\") * 10                            # prompt de sistema de 30 tokens\nejemplos = list(\"EJ\") * 20                            # 40 tokens de ejemplos few-shot\npreguntas = [\"dolar\", \"envio\", \"factura\", \"dolar\", \"stock\", \"envio\"]\ncache = CachePrefijos(capacidad=85)\ntotal = reus = 0\nfor p in preguntas:\n    toks = sistema + ejemplos + list(p)\n    r = cache.pedir(toks)\n    total += len(toks); reus += r\n    print(f\"{p:8s} tokens={len(toks):3d} reusados={r:3d}\")\nprint(f\"tasa de acierto: {reus / total:.1%}  nodos en cache: {cache.n}\")\n\n# Maquina de estados comprimida: en un esquema JSON fijo hay tramos forzados\n# (texto que el esquema obliga) y tramos libres (lo que decide el modelo).\nsalida = [(\"fijo\", ['{\"', 'c', 'uit', '\":\"']),\n          (\"libre\", ['20', '-', '123', '456', '78', '-', '9']),\n          (\"fijo\", ['\",\"', 'mon', 'to', '\":']),\n          (\"libre\", ['15', '000']),\n          (\"fijo\", ['}'])]\ntoken_a_token = sum(len(t) for _, t in salida)\ncon_salto = sum(len(t) if tipo == \"libre\" else 1 for tipo, t in salida)\nprint(f\"pasos token a token: {token_a_token}; con salto hacia adelante: {con_salto}\")\nprint(f\"pasos ahorrados: {1 - con_salto / token_a_token:.0%}\")",
+      "salida": "dolar    tokens= 75 reusados=  0\nenvio    tokens= 75 reusados= 70\nfactura  tokens= 77 reusados= 70\ndolar    tokens= 75 reusados= 73\nstock    tokens= 75 reusados= 70\nenvio    tokens= 75 reusados= 70\ntasa de acierto: 78.1%  nodos en cache: 85\npasos token a token: 18; con salto hacia adelante: 12\npasos ahorrados: 33%",
+      "pie": "Solo biblioteca estándar. Simplificaciones: cada nodo es un token (un árbol radix real comprime cadenas en una arista) y los \"tokens\" son letras. Con capacidad para 85 nodos, el árbol se llena y el LRU borra hojas de la rama \"dolar\"; cuando \"dolar\" vuelve, reusa 73 de 75 en lugar de 75. Un camino que usa el pedido en curso nunca se desaloja, como con los contadores de referencias. La tokenización del JSON es ilustrativa: lo que importa es que cada tramo fijo se agrega en un solo paso."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Salidas estructuradas y ejecución especulativa de API",
+      "md": "**Máquina de estados finitos comprimida.** Cuando pedís que la salida cumpla un `regex` o un esquema JSON, el sistema convierte esa restricción en una **máquina de estados finitos** y, en cada paso, solo deja elegir tokens que mantienen la salida válida (es la decodificación restringida). Los sistemas anteriores lo hacían **un token por vez**, incluso cuando el esquema no deja ninguna opción: en `{\"cuit\":\"`, después de `{` el texto está totalmente forzado, y aun así se gastaba una pasada del modelo por token.\n\nSGLang **comprime** las cadenas de la máquina en las que cada estado tiene una sola transición posible, y decodifica ese tramo entero en **una sola pasada** del modelo: el **salto hacia adelante** (*jump forward*). Como el texto forzado puede partirse en tokens de otra manera que como lo haría el modelo, SGLang **retokeniza** para que el texto quede alineado con el tokenizador. En el paper, esto subió el throughput de decodificación de JSON **1,6 veces**; y reconstruir la máquina en cada pedido en lugar de reusarla lo bajaba **2,4 veces**.\n\n**Ejecución especulativa de API.** Para modelos que solo están detrás de una API (el paper usa GPT-3.5), SGLang deja que una llamada siga generando **después** de su condición de corte y guarda los tokens de más. Si las primitivas siguientes del programa coinciden con esos tokens, los reusa y se ahorra una llamada entera. En una tarea de extraer tres campos de artículos de Wikipedia, el costo en tokens de entrada bajó **unas 3 veces**.\n\n**Dónde corrieron los experimentos.** La mayoría en instancias AWS EC2 G5 con GPUs **NVIDIA A10G de 24 GB**: Llama-7B en una y Mixtral-8x7B en ocho con paralelismo de tensores; Llama-2-70B en cuatro A100 de 80 GB. Es un buen recordatorio: estas ganancias no son solo para quien tiene un cluster de H100."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Tres sistemas, tres ideas",
+      "columnas": [
+        "Sistema",
+        "Problema que ataca",
+        "Técnica central",
+        "Resultado del paper"
+      ],
+      "filas": [
+        [
+          "ORCA (OSDI 2022)",
+          "Lotes por pedido dejan lugares vacíos y hacen esperar",
+          "Planificación por iteración y batching selectivo",
+          "36,9 veces el throughput de FasterTransformer en GPT-3 175B, a igual latencia"
+        ],
+        [
+          "vLLM (SOSP 2023)",
+          "Caché KV contigua desperdicia más de la mitad de la memoria",
+          "PagedAttention: bloques de 16 tokens, tabla de bloques, copia en escritura",
+          "2 a 4 veces el throughput de FasterTransformer y Orca, a igual latencia"
+        ],
+        [
+          "SGLang (2023-2024)",
+          "Programas con muchas llamadas recalculan prefijos y salidas forzadas",
+          "RadixAttention, máquina de estados comprimida, especulación de API",
+          "Hasta 6,4 veces el throughput y 3,7 veces menos latencia que Guidance, vLLM y LMQL"
+        ]
+      ],
+      "pie": "Fuentes: los resúmenes y los textos de los tres papers asignados en la semana 12. Cada fila compara contra lo mejor que había al momento de su publicación."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "SGLang hoy: un servidor de producción",
+      "md": "El paper describe la versión de investigación. Hoy SGLang es, según su documentación oficial, un **framework de serving de alto rendimiento** para modelos de lenguaje y multimodales, que va de una GPU a clusters distribuidos, compatible con las APIs de Hugging Face y de OpenAI, y que corre en GPUs de NVIDIA y AMD, Intel Xeon, TPU de Google, NPU Ascend y GPUs de Moore Threads. Lo aloja la organización sin fines de lucro LMSYS, y la documentación dice que impulsa despliegues que generan billones de tokens por día en **más de 400.000 GPUs**.\n\nEl uso más común ya no es el lenguaje de frontend sino el **servidor HTTP compatible con OpenAI**: levantás el modelo y le hablás con el mismo cliente que usarías con la API de OpenAI. RadixAttention y la caché de prefijos trabajan solas por detrás: si tus pedidos comparten prompt de sistema, ya estás ganando. Comparalo con vLLM: la diferencia que marca el paper de SGLang es la reutilización de la caché KV **entre** pedidos y las salidas estructuradas rápidas. Los dos proyectos evolucionan rápido, así que conviene **medir con tu carga** antes de elegir."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Levantar SGLang y consultarlo como si fuera la API de OpenAI",
+      "lenguaje": "bash",
+      "codigo": "# Instalar (según el quickstart oficial)\nuv venv --python 3.12\nsource .venv/bin/activate\nuv pip install --prerelease=allow sglang\n\n# Levantar el servidor con un modelo de Hugging Face\nsglang serve Qwen/Qwen3-0.6B --host 0.0.0.0 --port 30000\n\n# Mandar un pedido al endpoint compatible con OpenAI\ncurl http://localhost:30000/v1/chat/completions \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\n    \"model\": \"Qwen/Qwen3-0.6B\",\n    \"messages\": [\n      {\"role\": \"system\", \"content\": \"Sos el asistente de un comercio online de Córdoba.\"},\n      {\"role\": \"user\", \"content\": \"¿Hacen envíos a Mendoza?\"}\n    ]\n  }'\n# La respuesta está en choices[0].message.content\n# Desde Python: OpenAI(base_url=\"http://localhost:30000/v1\", api_key=\"EMPTY\")",
+      "pie": "Comandos del quickstart de la documentación de SGLang (instalación con uv, `sglang serve` y el curl al endpoint /v1/chat/completions); el `base_url` y `api_key=\"EMPTY\"` del cliente Python salen de su página de ejemplos. Los mensajes son nuestros. Mandá siempre el mismo prompt de sistema al principio: así RadixAttention reusa su caché KV. No se ejecutó acá: necesita GPU."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes, costos y límites",
+      "md": "- **Medir throughput sin mirar la latencia.** Cualquier sistema sube el throughput si lo dejás armar lotes enormes. Compará siempre a igual latencia, como hacen los tres papers, y mirá aparte el tiempo hasta el primer token.\n- **Romper el prefijo común sin querer.** Si ponés la fecha y hora o el nombre del usuario **al principio** del prompt de sistema, cada pedido tiene un prefijo distinto y la caché de prefijos deja de servir. Poné lo fijo adelante y lo variable al final.\n- **Creer que la memoria de la GPU es toda para la caché.** Con un modelo de 13.000 millones en 40 GB, los pesos se llevan el 65 %. Cuantizar los pesos (ver [semana 10](#/leccion/C-1509)) libera lugar para más pedidos simultáneos, que es throughput.\n- **Ignorar el desalojo.** Con poca memoria y pedidos largos, el sistema interrumpe y recalcula o intercambia con la CPU. Si ves latencias que saltan de golpe, mirá cuántas interrupciones hubo antes de culpar al modelo.\n- **Comparar versiones distintas.** Los números de los papers son de 2022 y 2023 contra los sistemas de ese momento. vLLM y SGLang cambian seguido; usá los papers para entender las ideas y tus propias mediciones para decidir.\n\n**Costo.** La cuenta que importa es tokens por segundo por GPU. Si una GPU entrega el doble de throughput con el mismo modelo, servís la misma demanda con la mitad de GPUs. Por eso las mejoras de 2 a 4 veces de vLLM o los aciertos de caché de SGLang se traducen casi directo en plata.\n\n**Caso real.** Chatbot Arena, la plataforma de LMSYS donde la gente compara modelos, sirvió modelos con SGLang: con Vicuna-33B la caché de prefijos acertó el 74,1 % de las veces y el tiempo hasta el primer token bajó en promedio 1,7 veces, según el paper de SGLang. Las clases siguientes del curso siguen por este camino: inferencia en TPU en la [semana 13](#/leccion/C-1512) y separar prefill y decode en máquinas distintas en la [semana 14](#/leccion/C-1513)."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: dimensionar la caché KV de tu servicio",
+      "md": "Vas a usar las fórmulas y los juguetes de la lección para responder una pregunta de producción: con una GPU y un modelo dados, ¿cuántos pedidos simultáneos podés atender, y cuánto cambia con bloques y con caché de prefijos?",
+      "pasos": [
+        "Tomá un modelo ilustrativo de 32 capas, dimensión 4.096, sin atención agrupada, en FP16. Calculá los bytes de caché KV por token con 2 × dimensión × capas × 2.",
+        "Supongamos una GPU de 80 GB y pesos de 14 GB, y que dejás 90 % de la memoria total para pesos más caché. Calculá cuántos GB quedan para la caché KV y cuántos tokens entran.",
+        "Si cada pedido reserva 4.096 tokens de entrada, ¿cuántos pedidos simultáneos entran? Si en cambio usan en promedio 700 tokens y paginás con bloques de 16, ¿cuántos entran?",
+        "En el juguete de lotes, cambiá el tamaño de lote a 8 y corré los dos planificadores. Anotá iteraciones y latencia media.",
+        "En el juguete de caché de prefijos, subí la capacidad a 200 y agregá las preguntas \"cuotas\" y \"retiro\". Anotá la tasa de acierto. Después alargá el prompt de sistema a 60 tokens (`list(\"SYS\") * 20`) y volvé a anotarla.",
+        "Escribí en dos frases qué cambiarías en el prompt de un chatbot real para aprovechar mejor la caché de prefijos."
+      ],
+      "listo": "Está bien si: tu cuenta da 524.288 bytes (512 KiB) por token; quedan 58 GB para la caché, unos 110.000 tokens; con reserva de 4.096 entran 27 pedidos y con paginación unos 156; con lote 8 los dos planificadores tardan 40 iteraciones pero la latencia media es 40,0 contra 18,1; la tasa de acierto da 82,8 % y sube a 84,1 % con el prompt de 60 tokens; y tu cambio pone lo fijo al principio del prompt.",
+      "solucion": "**Por token:** 2 × 4.096 × 32 × 2 = 524.288 bytes = 512 KiB.\n\n**Memoria:** 80 × 0,9 = 72 GB; menos 14 GB de pesos = 58 GB para caché. 58 × 10⁹ / 524.288 ≈ 110.626 tokens.\n\n**Pedidos:** con reserva de 4.096 tokens, 110.626 / 4.096 ≈ 27,0: entran 27, sin margen. Con 700 tokens promedio y bloques de 16, cada pedido usa en promedio unos 708 lugares (700 más medio bloque desperdiciado): 110.626 / 708 ≈ 156. Paginar multiplica casi por seis los pedidos simultáneos.\n\n**Lote 8:** con 8 lugares y 8 pedidos, entran todos desde el principio y los dos planificadores terminan en 40 iteraciones, el largo del pedido más largo: el throughput es el mismo (3,62 tokens por iteración). Pero por pedido todos esperan hasta la 40 (media 40,0), mientras que por iteración cada uno vuelve cuando termina (media 145 / 8 = 18,1). Cuando hay **más pedidos que lugares**, que es lo normal en producción, la planificación por iteración además sube el throughput.\n\n**Caché de prefijos:** con capacidad 200 no hay desalojos y la tasa da 82,8 % (cada pregunta nueva reusa los 70 tokens del prefijo). Con el prompt de 60 tokens el prefijo común pesa más sobre el total y sube a 84,1 %. Ojo: con la capacidad original de 85, un pedido de 105 tokens ni siquiera entra entero en el árbol; el juguete protege el camino en uso y deja de guardar el resto, como hacen los contadores de referencias.\n\n**Cambio en el prompt:** dejar el prompt de sistema, las instrucciones y los ejemplos idénticos y al principio, y poner al final lo que cambia por pedido (fecha, nombre del cliente, pregunta)."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Servir un LLM es un problema de **memoria y planificación**, no de cuentas. ORCA mostró que hay que decidir **en cada iteración** quién corre; vLLM, que la **caché KV** es el recurso escaso y que administrarla en **bloques con una tabla**, como la memoria virtual, casi elimina el desperdicio; y SGLang, que esa caché vale oro **entre** pedidos: guardada en un árbol radix, cualquier prefijo repetido se calcula una sola vez. Más pedidos por GPU es más throughput, y más throughput es menos costo por respuesta."
+    }
+  ],
+  "resumen": [
+    "Servir un LLM es atender muchos pedidos por GPU: el **decode** genera de a un token y conviene agrupar pedidos para leer los pesos una sola vez.",
+    "**ORCA** decide en cada iteración qué pedidos corren (base del batching continuo) y separa solo la atención: 36,9 veces el throughput de FasterTransformer en GPT-3.",
+    "La **caché KV** pesa unos 800 KB por token en OPT-13B y, guardada en memoria contigua, solo entre el 20,4 % y el 38,2 % se usaba de verdad.",
+    "**PagedAttention** (vLLM) la parte en bloques de 16 tokens con una **tabla de bloques**, comparte prefijos con **copia en escritura** y logra 2 a 4 veces más throughput.",
+    "**SGLang** ejecuta programas de LLM: **RadixAttention** guarda la caché en un árbol de prefijos con LRU, y la máquina de estados comprimida decodifica tramos forzados de una vez."
+  ],
+  "glosario": [
+    {
+      "es": "Planificación a nivel de iteración",
+      "en": "iteration-level scheduling",
+      "def": "Decidir en cada paso del modelo qué pedidos corren, para devolver los terminados y sumar los nuevos sin esperar al lote."
+    },
+    {
+      "es": "Caché KV",
+      "en": "KV cache",
+      "def": "Claves y valores de atención de los tokens ya procesados, guardados para no recalcularlos en cada paso de decode."
+    },
+    {
+      "es": "PagedAttention",
+      "en": "PagedAttention",
+      "def": "Algoritmo de atención de vLLM que guarda la caché KV en bloques no contiguos, como páginas de memoria virtual."
+    },
+    {
+      "es": "Tabla de bloques",
+      "en": "block table",
+      "def": "Tabla de cada pedido que traduce sus bloques lógicos de caché KV a bloques físicos en la GPU."
+    },
+    {
+      "es": "Copia en escritura",
+      "en": "copy-on-write",
+      "def": "Compartir un bloque entre secuencias y copiarlo solo cuando una de ellas necesita escribir en él."
+    },
+    {
+      "es": "RadixAttention",
+      "en": "RadixAttention",
+      "def": "Técnica de SGLang que guarda la caché KV en un árbol radix para reusar prefijos entre pedidos, con desalojo LRU."
+    },
+    {
+      "es": "SGLang",
+      "en": "SGLang",
+      "def": "Sistema de serving y lenguaje embebido en Python para ejecutar programas que llaman varias veces a un LLM."
+    },
+    {
+      "es": "Decodificación con salto hacia adelante",
+      "en": "jump-forward decoding",
+      "def": "Agregar en una sola pasada los tramos de salida que un esquema deja totalmente forzados."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Con lotes por pedido, un lote tiene pedidos de 5, 40, 8 y 12 tokens. ¿En qué iteración recibe su respuesta el pedido de 5 tokens?",
+      "opciones": [
+        "En la 5",
+        "En la 12",
+        "En la 40",
+        "En la 65"
+      ],
+      "correcta": 2,
+      "explicacion": "Todo el lote termina con el más largo: **40**. La planificación por iteración de ORCA lo devolvería en la 5."
+    },
+    {
+      "pregunta": "OPT-13B tiene 40 capas y dimensión 5.120. ¿Cuánto ocupa su caché KV por token en FP16?",
+      "opciones": [
+        "Unos 400 KB",
+        "Unos 800 KB",
+        "Unos 1,6 MB",
+        "Unos 13 GB"
+      ],
+      "correcta": 1,
+      "explicacion": "2 (K y V) × 5.120 × 40 × 2 bytes = 819.200 bytes ≈ **800 KB**; 2.048 tokens son unos 1,6 GB."
+    },
+    {
+      "pregunta": "Con PagedAttention y bloques de 16 tokens, ¿cuánta fragmentación interna puede tener como máximo un pedido?",
+      "opciones": [
+        "Ninguna",
+        "Hasta 15 lugares, en su último bloque",
+        "Hasta el largo máximo menos el real",
+        "La mitad de su caché"
+      ],
+      "correcta": 1,
+      "explicacion": "Solo el **último bloque** puede quedar a medio llenar; los demás están completos y no hay reservas por adelantado."
+    },
+    {
+      "pregunta": "Tres muestras comparten un prompt de 40 tokens (bloques de 16, 16 y 8). Al generar el primer token, ¿qué pasa con la copia en escritura?",
+      "opciones": [
+        "Se copian los tres bloques del prompt para cada muestra",
+        "No se copia nada nunca",
+        "Solo se copia el último bloque (el que tiene lugar), y no para la última muestra que queda sola con él",
+        "Se recalcula el prompt"
+      ],
+      "correcta": 2,
+      "explicacion": "Los bloques llenos se siguen compartiendo; el último se copia mientras su **contador de referencias** sea mayor que 1."
+    },
+    {
+      "pregunta": "Tu chatbot pone la fecha y hora al principio del prompt de sistema. ¿Qué efecto tiene en SGLang?",
+      "opciones": [
+        "Ninguno",
+        "Mejora la caché porque cada pedido es único",
+        "Cada pedido tiene un prefijo distinto y RadixAttention casi no puede reusar la caché KV",
+        "Hace que el servidor rechace los pedidos"
+      ],
+      "correcta": 2,
+      "explicacion": "RadixAttention reusa **prefijos**: lo que varía tiene que ir al final para que lo fijo se calcule una sola vez."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "CMU 11-868 LLM Systems, otoño 2026: cronograma oficial",
+      "url": "https://llmsystem.github.io/llmsystem2026fall/docs/Syllabus"
+    },
+    {
+      "nombre": "Kwon y otros: Efficient Memory Management for Large Language Model Serving with PagedAttention (arXiv)",
+      "url": "https://arxiv.org/abs/2309.06180"
+    },
+    {
+      "nombre": "Yu y otros: ORCA, OSDI 2022 (USENIX)",
+      "url": "https://www.usenix.org/system/files/osdi22-yu.pdf"
+    },
+    {
+      "nombre": "Zheng y otros: SGLang: Efficient Execution of Structured Language Model Programs (arXiv)",
+      "url": "https://arxiv.org/abs/2312.07104"
+    },
+    {
+      "nombre": "vLLM: Quickstart (documentación oficial)",
+      "url": "https://docs.vllm.ai/en/latest/getting_started/quickstart.html"
+    },
+    {
+      "nombre": "SGLang: documentación oficial",
+      "url": "https://docs.sglang.io/"
+    },
+    {
+      "nombre": "SGLang: Quickstart",
+      "url": "https://docs.sglang.io/docs/get-started/quickstart.md"
+    }
+  ],
+  "verificado": "2026-12-16",
+  "videos": [
+    {
+      "titulo": "vLLM: Fast & Affordable LLM Serving with PagedAttention",
+      "url": "https://www.youtube.com/watch?v=OJo4vG1M_mQ",
+      "idioma": "en",
+      "tema": "Serving de LLM y PagedAttention",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "Efficient LLM Inference with SGLang, Lianmin Zheng, xAI",
+      "url": "https://www.youtube.com/watch?v=Ny4xxErgFgQ",
+      "idioma": "en",
+      "tema": "Serving con SGLang",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "How LLM Serving Works: An Introduction to vLLM and SGLang",
+      "url": "https://www.youtube.com/watch?v=vM3kzJIPvvw",
+      "idioma": "en",
+      "tema": "vLLM y SGLang",
+      "verificado": "2026-12-16"
+    }
+  ]
+}

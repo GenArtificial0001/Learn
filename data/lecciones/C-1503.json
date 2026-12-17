@@ -1,0 +1,414 @@
+{
+  "id": "C-1503",
+  "titulo": "Semana 3",
+  "subtitulo": "Desarmar un LLM pieza por pieza (atención, posición, FFN, normalización, GQA y MLA) y entender cómo se preentrenaron el Transformer, T5, LLaMA y GPT-3",
+  "modulo": "Carnegie Mellon University · 11-868: Large Language Model Systems · Módulo 3",
+  "programa": "cmu-11-868-llm-systems",
+  "minutos": 35,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Distinguir modelos solo codificador, codificador-decodificador y solo decodificador, y explicar por qué el Transformer reemplazó a las redes recurrentes",
+    "Calcular a mano la atención de producto punto escalado con máscara causal y justificar la división por √d",
+    "Explicar codificación posicional senoidal, RoPE, FFN con SwiGLU, conexiones residuales y pre-norm frente a post-norm",
+    "Estimar el tamaño de la caché KV de un modelo y cuánto la reducen GQA y la atención latente multicabeza",
+    "Describir la receta de entrenamiento del Transformer original (teacher forcing, dropout, suavizado de etiquetas, Adam con calentamiento)",
+    "Comparar el preentrenamiento de T5, LLaMA y GPT-3 y estimar parámetros, tokens y cómputo con cuentas de servilleta"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla la **semana 3 de 11-868: Large Language Model Systems** de Carnegie Mellon (otoño de 2026, docente Lei Li). El lunes 7/9 no hay clase, así que la semana tiene una sola clase teórica y un práctico. El tema oficial es:\n\n1. **Arquitectura de LLM y preentrenamiento** (9/9, en el sitio *LLM Architecture and Pre-training*). Lecturas: *Attention Is All You Need* (Vaswani et al., 2017), *DeepSeek-V2* (2024) y *Language Models are Few-Shot Learners*, el paper de GPT-3 (2020).\n\nSegún las diapositivas, la clase recorre, en este orden: los tipos de modelos de lenguaje (solo codificador, codificador-decodificador y solo decodificador); por qué apareció el Transformer; sus piezas (embeddings, codificación posicional senoidal, atención multicabeza, atención de consultas agrupadas y atención latente multicabeza, máscara del decodificador, FFN con SwiGLU, conexiones residuales y LayerNorm, RoPE y atención dispersa); cómo se entrenó el Transformer original (pérdida, *teacher forcing*, dropout, suavizado de etiquetas, Adam con calentamiento, AdamW y Muon); y tres recetas de preentrenamiento: **T5**, **LLaMA** y **GPT-3**. Acá seguimos ese orden.\n\nEl 9/9 vence la **Tarea 2** (MiniTorch, que viste en la [semana 2](#/leccion/C-1502)). El viernes 11/9 hay un práctico, *Recitation 3: Annotated Transformers*, que recorre la implementación comentada de Harvard; tiene su propia lección ([Recitations](#/leccion/C-1515)). La tokenización y la decodificación quedan para la [semana 4](#/leccion/C-1504)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tres familias de modelos y por qué llegó el Transformer",
+      "md": "**Tres formas de usar el mismo bloque.** La clase arranca clasificando los modelos de lenguaje:\n\n- **Solo codificador** (*encoder-only*): ve toda la oración a la vez, en las dos direcciones, y se entrena adivinando palabras tapadas. No genera texto de izquierda a derecha. Ejemplos: BERT, RoBERTa y ESM (de proteínas).\n- **Codificador-decodificador**: un codificador lee la entrada completa y un decodificador genera la salida token por token mirando la entrada. Ejemplos: T5 y T5Gemma.\n- **Solo decodificador** (*decoder-only*): genera de izquierda a derecha, cada token condicionado a los anteriores. Ejemplos: GPT, LLaMA, Qwen y ProGen. Es la familia de casi todos los LLM de chat actuales.\n\n**De dónde venimos.** La traducción automática se plantea como estimar $p(y \\mid x)$, la probabilidad de la oración destino y dado el origen x, factorizada token por token: $p(y \\mid x) = \\prod_t p(y_t \\mid y_{<t}, x)$. Sutskever y colegas (2014) lo resolvían con redes recurrentes (LSTM o GRU): un codificador leía x palabra por palabra y un decodificador generaba y. Dos problemas: la recurrencia obliga a procesar **en serie** (el paso 50 espera al 49), así que no aprovecha una GPU; y todo el origen se comprime en un estado que se va olvidando.\n\n**La idea del Transformer.** Traducir necesita **alinear**: para generar \"movie\" conviene mirar \"película\", no la palabra de al lado. La **atención** hace eso explícito: cada posición calcula cuánto mirar a cada otra. El Transformer (Vaswani et al., 2017) se queda solo con atención, sin recurrencia ni convoluciones. Así logra **contexto completo** en codificador y decodificador, y el codificador procesa todas las posiciones **en paralelo**: justo lo que una GPU hace bien. El paper reportó 28,4 BLEU en inglés-alemán (más de 2 puntos sobre lo mejor previo) y 41,8 BLEU en inglés-francés después de 3,5 días en 8 GPU."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Un bloque de decodificador moderno (estilo LLaMA, pre-norm)",
+      "mermaid": "flowchart TD\n  A[\"Tokens\"] --> B[\"Embedding de tokens\"]\n  B --> C[\"Normalización\"]\n  C --> D[\"Atención causal multicabeza con RoPE en Q y K\"]\n  B --> E[\"Suma residual\"]\n  D --> E\n  E --> F[\"Normalización\"]\n  F --> G[\"FFN con SwiGLU\"]\n  E --> H[\"Suma residual\"]\n  G --> H\n  H --> I{\"¿Último de los L bloques?\"}\n  I -- no --> C\n  I -- sí --> J[\"Normalización final, proyección al vocabulario y softmax\"]",
+      "pie": "Esquema propio a partir de la diapositiva de LLaMA (pre-normalización de GPT-3, SwiGLU de PaLM y RoPE de RoFormer). En el Transformer original la normalización iba después de la suma (post-norm) y la posición se sumaba al embedding."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Embeddings, posición y atención multicabeza",
+      "md": "**Embeddings.** Cada token se convierte en un vector buscando su fila en una tabla (*lookup*). La clase marca que en el Transformer original la tabla de entrada y la de salida (la que convierte el último vector en puntajes por token) son **la misma**: se comparten los pesos.\n\n**Posición.** La atención, sola, no sabe en qué orden vienen los tokens: \"el perro mordió al cartero\" y \"el cartero mordió al perro\" tendrían las mismas parejas. El Transformer original suma a cada embedding un vector de posición de la misma dimensión, la **codificación posicional senoidal**: $PE(t, 2i) = \\sin(t / 10000^{2i/d})$ y $PE(t, 2i+1) = \\cos(t / 10000^{2i/d})$. Cada par de dimensiones es un reloj con otra velocidad: las primeras dan vueltas rápido, las últimas casi no se mueven.\n\n**Atención de producto punto escalado.** A partir de la entrada X (tokens × dimensión), tres proyecciones dan **consultas** Q = XW^Q, **claves** K = XW^K y **valores** V = XW^V. La intuición: cada token pregunta algo (Q), cada token ofrece una etiqueta (K) y un contenido (V). La salida es $\\text{Attention}(Q, K, V) = \\text{softmax}(QK^\\top / \\sqrt{d})\\,V$: el puntaje de i con j es el producto punto de su consulta con la clave de j; el softmax lo convierte en pesos que suman 1; y el resultado es el promedio de los valores con esos pesos.\n\n**¿Por qué dividir por √d?** La clase deja la pregunta. Si las componentes de q y k son independientes con media 0 y varianza 1, el producto punto es una suma de d términos de varianza 1: su varianza es d y su desvío, √d. Con d = 512 los puntajes rondan ±23, el softmax se satura (un peso cerca de 1 y el resto cerca de 0) y sus gradientes casi desaparecen. Dividir por √d devuelve el desvío a 1. El juguete de más abajo lo mide.\n\n**Multicabeza.** Una sola atención promedia todo en un único patrón. Con h **cabezas**, cada una tiene sus propias proyecciones de dimensión d/h y puede especializarse (una sigue concordancia sujeto-verbo, otra la palabra anterior): $\\text{MultiHead} = \\text{Concat}(\\text{head}_1, \\ldots, \\text{head}_h)\\,W^O$. El costo total es parecido al de una cabeza grande, porque cada una trabaja en un subespacio más chico.\n\n**Máscara del decodificador.** En el codificador la atención es bidireccional. En el decodificador, el token t no puede mirar el futuro: en entrenamiento la oración entera está disponible y sería hacer trampa. Antes del softmax, los puntajes de posiciones posteriores se ponen en −∞, que el softmax convierte en peso 0. La secuencia de la clase es: multiplicar, escalar, enmascarar (opcional), softmax, multiplicar."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: la atención de un token",
+      "md": "Calculamos la salida de atención del segundo token de una secuencia de dos, con d = 2. Usamos $a_j = \\text{softmax}_j(q \\cdot k_j / \\sqrt{d})$ y $\\text{salida} = \\sum_j a_j v_j$: los pesos son el softmax de los puntajes escalados, y la salida es el promedio ponderado de los valores.",
+      "pasos": [
+        "Datos: consulta del token 2, q = (1, 0). Claves: k₁ = (1, 1), k₂ = (0, 1). Valores: v₁ = (2, 0), v₂ = (0, 4).",
+        "Puntajes: q · k₁ = 1 × 1 + 0 × 1 = 1; q · k₂ = 0. Escalados por √2 ≈ 1,414: 0,7071 y 0.",
+        "Máscara causal: el token 2 puede mirar los tokens 1 y 2, así que no se tapa nada. (El token 1 solo se miraría a sí mismo: su peso sería 1.)",
+        "Softmax: e^0,7071 ≈ 2,0281 y e^0 = 1. Suma 3,0281. Pesos: 2,0281 / 3,0281 ≈ 0,670 y 1 / 3,0281 ≈ 0,330.",
+        "Salida: 0,670 × (2, 0) + 0,330 × (0, 4) = (1,340; 1,321). El token 2 se parece más a v₁ porque su consulta coincide más con k₁.",
+        "Sin escalar, los pesos serían softmax(1, 0) = 0,731 y 0,269: más extremos. Con d grande esa diferencia se vuelve enorme; para eso está la √d."
+      ]
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Modelo de juguete que corre: posición senoidal, atención causal y multicabeza",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nnp.set_printoptions(precision=3, suppress=True)\nrng = np.random.default_rng(0)\n\ndef posicional_senoidal(n_pos, d):\n    \"\"\"PE(t, 2i) = sin(t / 10000^(2i/d)),  PE(t, 2i+1) = cos(t / 10000^(2i/d))\"\"\"\n    t = np.arange(n_pos)[:, None]\n    i = np.arange(0, d, 2)[None, :]\n    ang = t / 10000 ** (i / d)\n    pe = np.zeros((n_pos, d))\n    pe[:, 0::2], pe[:, 1::2] = np.sin(ang), np.cos(ang)\n    return pe\n\ndef softmax(z):\n    z = z - z.max(axis=-1, keepdims=True)\n    e = np.exp(z)\n    return e / e.sum(axis=-1, keepdims=True)\n\ndef atencion(Q, K, V, causal=True):\n    d = Q.shape[-1]\n    S = Q @ K.T / np.sqrt(d)                       # puntajes escalados\n    if causal:                                     # el token t no mira el futuro\n        S = np.where(np.triu(np.ones_like(S), k=1) == 1, -np.inf, S)\n    A = softmax(S)\n    return A @ V, A\n\ndef multicabeza(X, Wq, Wk, Wv, Wo, h):\n    n, d = X.shape\n    dh = d // h\n    Q, K, V = X @ Wq, X @ Wk, X @ Wv\n    salidas = [atencion(Q[:, j*dh:(j+1)*dh], K[:, j*dh:(j+1)*dh], V[:, j*dh:(j+1)*dh])[0]\n               for j in range(h)]                  # cada cabeza mira su propio subespacio\n    return np.concatenate(salidas, axis=1) @ Wo\n\nn, d, h = 4, 8, 2\nprint(\"posicional, posiciones 0 y 1:\\n\", posicional_senoidal(2, d))\nX = rng.standard_normal((n, d)) + posicional_senoidal(n, d)   # embedding + posición\nWq, Wk, Wv, Wo = (rng.standard_normal((d, d)) / np.sqrt(d) for _ in range(4))\n_, A = atencion(X @ Wq, X @ Wk, X @ Wv)\nprint(\"pesos de atención causal (filas suman 1):\\n\", A)\nprint(\"salida multicabeza:\", multicabeza(X, Wq, Wk, Wv, Wo, h).shape)\n\n# ¿Por qué dividir por raíz de d? Varianza del producto punto de vectores al azar\nfor d_ in (8, 512):\n    q, k = rng.standard_normal((10000, d_)), rng.standard_normal((10000, d_))\n    pp = (q * k).sum(axis=1)\n    print(f\"d = {d_:>3}: desvío de q·k = {pp.std():6.2f} | escalado por raíz de d = {(pp / np.sqrt(d_)).std():.2f}\")",
+      "salida": "posicional, posiciones 0 y 1:\n [[0.    1.    0.    1.    0.    1.    0.    1.   ]\n [0.841 0.54  0.1   0.995 0.01  1.    0.001 1.   ]]\npesos de atención causal (filas suman 1):\n [[1.    0.    0.    0.   ]\n [0.942 0.058 0.    0.   ]\n [0.212 0.441 0.347 0.   ]\n [0.287 0.25  0.238 0.225]]\nsalida multicabeza: (4, 8)\nd =   8: desvío de q·k =   2.84 | escalado por raíz de d = 1.01\nd = 512: desvío de q·k =  22.74 | escalado por raíz de d = 1.00",
+      "pie": "Corre con Python y NumPy. Fijate en la matriz de atención: es triangular inferior (la máscara causal) y cada fila suma 1. La última parte mide el desvío de q·k para vectores al azar: crece como √d y vuelve a 1 al escalar."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "FFN con SwiGLU, residuales, normalización, RoPE y atención dispersa",
+      "md": "**La FFN.** Después de la atención, cada posición pasa sola por una red de dos capas: $\\text{FFN}(x) = \\max(0, xW_1 + b_1)\\,W_2 + b_2$, con capa interna de 4d. La atención mezcla información **entre** tokens; la FFN la transforma **dentro** de cada token, y es donde está la mayoría de los parámetros.\n\n**SwiGLU.** LLaMA (tomándolo de PaLM) y todos los LLM posteriores, según la clase, cambiaron la ReLU por una compuerta: $\\text{Swish}(x) = x\\,\\sigma(\\beta x)$ y $\\text{FFN}_{\\text{SwiGLU}}(x) = (\\text{Swish}(xW_1) \\odot xW_2)\\,W_3$. Una rama decide cuánto deja pasar (⊙ es el producto elemento a elemento) de la otra. Como hay **tres** matrices en lugar de dos, la capa interna baja a 2/3 × 4d: así los parámetros quedan iguales. El juguete lo verifica con d = 4.096: 134,2 millones en los dos casos.\n\n**Residuales y LayerNorm.** Cada subcapa (atención o FFN) va envuelta en una **conexión residual**: la salida es x + subcapa(x). El gradiente tiene un camino directo hacia las primeras capas, lo que permite apilar decenas. La **LayerNorm** normaliza cada vector a media 0 y varianza 1 y luego reescala: $y_i = w_i (x_i - \\mu)/\\sigma + b_i$. El original normalizaba **después** de la suma (*post-norm*); los modelos posteriores normalizan **antes** de la subcapa (*pre-norm*), que entrena más estable en redes profundas.\n\n**RoPE.** La posición absoluta tiene un problema que la clase muestra con un ejemplo: en \"I have a dream\" y \"Today I have a dream\", la relación entre \"have\" y \"dream\" es la misma, pero sus posiciones absolutas cambiaron. Lo que importa para la atención es la **distancia relativa**. **RoPE** (*rotary position embedding*, Su et al., 2021) no suma nada: **rota** cada par de dimensiones de q y k un ángulo proporcional a la posición, mθ, con una frecuencia distinta por par. Como el producto punto entre dos vectores rotados solo depende de la diferencia de ángulos, $f(x_m, m)^\\top f(x_n, n) = x_m^\\top R_{n-m}\\, x_n$: el puntaje depende de m − n. El juguete lo muestra: con distancia 2, el puntaje es el mismo en las posiciones (2, 0), (5, 3) y (40, 38).\n\n**Atención dispersa.** La atención completa cuesta n² puntajes por capa. GPT-3 alterna capas de atención densa con capas de atención **en bandas locales** (cada token mira solo una ventana cercana), que la clase llama atención dispersa: menos cuentas en la mitad de las capas, a cambio de no ver todo en cada una."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: RoPE, parámetros de SwiGLU y tamaño de la caché KV",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\ndef rope(x, pos, base=10000.0):\n    \"\"\"Rota cada par de dimensiones (2i, 2i+1) un ángulo pos * theta_i.\"\"\"\n    d = x.shape[-1]\n    theta = base ** (-np.arange(0, d, 2) / d)\n    ang = pos * theta\n    c, s = np.cos(ang), np.sin(ang)\n    x1, x2 = x[0::2], x[1::2]\n    out = np.empty_like(x)\n    out[0::2], out[1::2] = x1 * c - x2 * s, x1 * s + x2 * c\n    return out\n\nrng = np.random.default_rng(1)\nq, k = rng.standard_normal(8), rng.standard_normal(8)\nfor m, n in [(2, 0), (5, 3), (40, 38), (7, 0)]:\n    print(f\"consulta en {m:>2}, clave en {n:>2} (distancia {m-n}): q·k = {rope(q, m) @ rope(k, n):.4f}\")\n\n# Parámetros del bloque FFN: ReLU con 4d contra SwiGLU con 2/3 de 4d\nd = 4096\nrelu = 2 * d * (4 * d)                 # W1: d x 4d, W2: 4d x d\nh = int(2 / 3 * 4 * d)\nswiglu = 3 * d * h                     # W1, W2: d x h; W3: h x d\nprint(f\"FFN ReLU: {relu/1e6:.1f} M | FFN SwiGLU (h = {h}): {swiglu/1e6:.1f} M\")\n\n# Caché KV: 2 (K y V) x capas x cabezas de K/V x d_cabeza x bytes, por token\ndef kv_por_token(capas, cabezas_kv, d_cabeza, bytes_=2):\n    return 2 * capas * cabezas_kv * d_cabeza * bytes_\nmha = kv_por_token(96, 96, 128)        # forma de GPT-3 175B, fp16\ngqa = kv_por_token(96, 8, 128)         # misma forma con 8 grupos de K/V (hipotético)\nfor ctx in (2048, 8192):\n    print(f\"contexto {ctx}: MHA {mha*ctx/1e9:.2f} GB | GQA-8 {gqa*ctx/1e9:.2f} GB por secuencia\")",
+      "salida": "consulta en  2, clave en  0 (distancia 2): q·k = -1.1076\nconsulta en  5, clave en  3 (distancia 2): q·k = -1.1076\nconsulta en 40, clave en 38 (distancia 2): q·k = -1.1076\nconsulta en  7, clave en  0 (distancia 7): q·k = -0.3687\nFFN ReLU: 134.2 M | FFN SwiGLU (h = 10922): 134.2 M\ncontexto 2048: MHA 9.66 GB | GQA-8 0.81 GB por secuencia\ncontexto 8192: MHA 38.65 GB | GQA-8 3.22 GB por secuencia",
+      "pie": "Corre con Python y NumPy. La configuración de 96 capas, 96 cabezas y 128 dimensiones por cabeza es la de GPT-3 175B (tabla 2.1 del paper); la variante con 8 grupos de claves y valores es hipotética, para comparar. Se supone fp16 (2 bytes por número)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "La caché KV: GQA y atención latente multicabeza",
+      "md": "**Por qué importan K y V.** Al generar, el modelo produce un token por vez. Para no recalcular las claves y valores de todos los tokens anteriores en cada paso, los guarda: la **caché KV**. La clase lo dice sin vueltas: las claves y los valores dominan la memoria de la GPU. Por capa, la caché ocupa $2 \\cdot \\text{len} \\cdot n_h \\cdot d_h$ números (claves y valores, por largo, por cabezas, por dimensión de cabeza). Con la forma de GPT-3 175B en fp16 son 4,7 MB **por token**: una sola secuencia de 2.048 tokens ocupa 9,66 GB, y con 8.192, 38,65 GB, más que los 80 GB de una A100 en cuanto atendés a unos pocos usuarios a la vez.\n\n**GQA.** La **atención de consultas agrupadas** (Ainslie et al., EMNLP 2023) mantiene muchas cabezas de consulta pero hace que **grupos** de ellas compartan la misma cabeza de clave y valor. Si 96 cabezas de consulta comparten 8 cabezas de K/V, la caché se divide por 12: los 9,66 GB pasan a 0,81 GB. La calidad baja poco, porque las consultas siguen siendo distintas.\n\n**MLA.** La **atención latente multicabeza**, propuesta en DeepSeek-V2, va más lejos: en vez de guardar K y V, guarda una versión **comprimida**. Se proyecta la entrada a un espacio chico de rango r con una matriz $W^D_{KV}$ (d × r) que comparten claves y valores, y de ahí se reconstruyen K y V con proyecciones de subida $W^U_K$ y $W^U_V$ (r × n·d_h). La clase muestra el truco algebraico: la proyección de subida de K se puede **absorber** junto con la de Q ($W_{QK,h} = W^U_{Q,h} W^{U\\top}_{K,h}$), así que en la caché alcanza con guardar los latentes $C_{KV}$, mucho más chicos.\n\n**El caso real.** El paper de DeepSeek-V2 (2024) describe un modelo de **236.000 millones** de parámetros con solo **21.000 millones activos por token**, contexto de **128 K** tokens y preentrenamiento con **8,1 billones de tokens**. Contra su modelo anterior DeepSeek 67B, reporta una caché KV **93,3 % más chica**, **42,5 %** menos costo de entrenamiento y hasta **5,76 veces** más throughput de generación. No todo eso es MLA (el modelo también usa una mezcla de expertos, DeepSeekMoE), pero la reducción de la caché viene de comprimirla en un vector latente."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Caché KV por secuencia según el contexto: atención completa contra GQA",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "1.024",
+            "2.048",
+            "4.096",
+            "8.192",
+            "16.384"
+          ],
+          "datasets": [
+            {
+              "label": "96 cabezas de K/V (forma de GPT-3 175B), GB",
+              "data": [
+                4.83,
+                9.66,
+                19.33,
+                38.65,
+                77.31
+              ]
+            },
+            {
+              "label": "8 grupos de K/V (GQA hipotético), GB",
+              "data": [
+                0.4,
+                0.81,
+                1.61,
+                3.22,
+                6.44
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Tokens en la secuencia"
+              }
+            },
+            "y": {
+              "title": {
+                "display": true,
+                "text": "GB de caché (fp16)"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Calculado con 2 × 96 capas × cabezas de K/V × 128 × 2 bytes × tokens (fórmula de la clase y forma de GPT-3 175B según su paper). La curva con GQA es ilustrativa: GPT-3 no usa GQA."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Cómo se entrenó el Transformer original",
+      "md": "**La pérdida y el *teacher forcing*.** Se minimiza la entropía cruzada sumada sobre todas las oraciones y todas las posiciones. Durante el entrenamiento, el decodificador recibe como prefijo la **oración correcta**, no lo que él mismo generó: eso es *teacher forcing*. Gracias a la máscara causal, todas las posiciones de una oración se entrenan en una sola pasada en paralelo.\n\n**La configuración.** El original tenía 6 capas de codificador y 6 de decodificador, embeddings de 512 (base) o 1.024 (grande) y FFN de 2.048. Vocabulario: 37 K subpalabras BPE para inglés-alemán y 32 K *word-pieces* para inglés-francés. Lotes agrupados por largo parecido (para no rellenar de más) pero mezclados. Hardware: una máquina con 8 GPU; el modelo base hizo 100 mil pasos (unas 12 horas) y el grande 300 mil (unos 3,5 días).\n\n**Regularización.** *Dropout* con p entre 0,1 y 0,3 sobre la salida de cada subcapa antes de la suma residual y sobre embeddings y posiciones. Y **suavizado de etiquetas** (*label smoothing*) con ε = 0,1: en vez de pedirle al modelo 100 % a la clase correcta, el objetivo le da 1 − ε y reparte ε entre las demás, ε/(n − 1) a cada una. Así el modelo no gana nada por volverse arrogante: el juguete lo muestra, con un modelo casi seguro la pérdida suavizada es 1,20 y con uno moderado, 0,47.\n\n**Adam y calentamiento.** El optimizador es **Adam**: lleva un promedio móvil del gradiente (momento, $m_t$, con $\\beta_1$) y de su cuadrado (varianza, $v_t$, con $\\beta_2$), los corrige por sesgo ($\\hat m = m/(1-\\beta_1^t)$, $\\hat v = v/(1-\\beta_2^t)$) y actualiza $x_{t+1} = x_t - \\eta\\,\\hat m/(\\sqrt{\\hat v} + \\epsilon)$. Cada parámetro tiene su propio tamaño de paso efectivo. La tasa sigue un **calentamiento**: sube lineal durante $t_0$ pasos y después baja como $1/\\sqrt{t}$: $\\eta = d^{-0,5} \\min(t^{-0,5},\\ t \\cdot t_0^{-1,5})$. Al principio los momentos de Adam todavía no se estabilizaron y un paso grande puede romper el entrenamiento.\n\n**Optimizadores posteriores.** **AdamW** (el de LLaMA) separa el decaimiento de pesos del gradiente. **Muon** (usado en modelos de DeepSeek, según la clase) actualiza las matrices 2D con iteraciones de Newton-Schulz que ortogonalizan la actualización.\n\n**Inferencia.** El modelo base promediaba los últimos 5 *checkpoints* (guardados cada 10 minutos) y limitaba la salida al largo de la entrada más 50 tokens."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: suavizado de etiquetas, calentamiento y Adam",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\n# 1) Suavizado de etiquetas (epsilon = 0.1, como en la clase)\ndef objetivo_suavizado(clase, n, eps=0.1):\n    y = np.full(n, eps / (n - 1))\n    y[clase] = 1 - eps\n    return y\n\ndef entropia_cruzada(objetivo, logits):\n    logp = logits - np.log(np.exp(logits).sum())\n    return -(objetivo * logp).sum()\n\nn = 5\nlogits_seguro = np.array([12.0, 0, 0, 0, 0])      # modelo casi 100 % seguro de la clase 0\nlogits_moderado = np.array([4.0, 0, 0, 0, 0])\nprint(\"objetivo suavizado:\", objetivo_suavizado(0, n))\nfor nombre, z in [(\"muy seguro\", logits_seguro), (\"moderado \", logits_moderado)]:\n    duro = entropia_cruzada(np.eye(n)[0], z)\n    suave = entropia_cruzada(objetivo_suavizado(0, n), z)\n    print(f\"{nombre}: pérdida one-hot = {duro:.4f} | pérdida suavizada = {suave:.4f}\")\n\n# 2) Tasa de aprendizaje con calentamiento: d^-0.5 * min(t^-0.5, t * t0^-1.5)\ndef tasa(t, d=512, t0=4000):\n    return d ** -0.5 * min(t ** -0.5, t * t0 ** -1.5)\nprint(\"tasa:\", {t: f\"{tasa(t):.2e}\" for t in (1, 1000, 4000, 16000, 100000)})\n\n# 3) Adam sobre f(x) = (x - 3)^2, empezando en x = 0\nx, m, v = 0.0, 0.0, 0.0\nb1, b2, eta, eps = 0.9, 0.999, 0.1, 1e-8\nfor t in range(1, 201):\n    g = 2 * (x - 3)                  # gradiente (lo daría autograd)\n    m = b1 * m + (1 - b1) * g        # momento\n    v = b2 * v + (1 - b2) * g * g    # varianza\n    m_hat, v_hat = m / (1 - b1 ** t), v / (1 - b2 ** t)\n    x -= eta * m_hat / (np.sqrt(v_hat) + eps)\n    if t in (1, 2, 10, 50, 200):\n        print(f\"paso {t:>3}: x = {x:.4f}\")",
+      "salida": "objetivo suavizado: [0.9   0.025 0.025 0.025 0.025]\nmuy seguro: pérdida one-hot = 0.0000 | pérdida suavizada = 1.2000\nmoderado : pérdida one-hot = 0.0707 | pérdida suavizada = 0.4707\ntasa: {1: '1.75e-07', 1000: '1.75e-04', 4000: '6.99e-04', 16000: '3.49e-04', 100000: '1.40e-04'}\npaso   1: x = 0.1000\npaso   2: x = 0.1999\npaso  10: x = 0.9858\npaso  50: x = 3.1689\npaso 200: x = 3.0001",
+      "pie": "Corre con Python y NumPy. t0 = 4.000 y d = 512 son valores de ejemplo para la fórmula de calentamiento. En Adam fijate el primer paso: mueve x exactamente η = 0,1, sin importar que el gradiente valga −6, porque m̂/√v̂ = 1 en el paso 1."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Preentrenamiento: T5, LLaMA y GPT-3",
+      "md": "**T5: todo es texto a texto.** Es un Transformer codificador-decodificador estándar. Tamaños que muestra la clase: T5-base con 220 millones de parámetros, 12 bloques, d_model 768, FFN 3.072 y 12 cabezas; T5-3B y T5-11B con 24 bloques y d_model 1.024, pero FFN de 16.384 y 65.536 y 32 y 128 cabezas. Se preentrenó en **C4**, unos 750 GB de Common Crawl en inglés filtrado, con **corrupción de tramos** (*span corruption*): se tapa el 15 % del texto en tramos y el modelo tiene que reconstruirlos. Fueron 0,5 millones de pasos con lotes de 128 secuencias de 512 tokens; con empaquetado, unos 65 mil tokens por lote y unos 34 mil millones en total. Después viene el ajuste multitarea: cada tarea (GLUE, SuperGLUE, resúmenes de CNN/Daily Mail, SQuAD, traducción WMT) se escribe como una instrucción en lenguaje natural dentro de la entrada. Llevar eso más lejos dio T0 y Flan-T5.\n\n**LLaMA: decodificador con las mejores piezas.** Solo decodificador, con pre-normalización (de GPT-3), SwiGLU (de PaLM) y RoPE (de RoFormer). Pérdida de modelo de lenguaje estándar, sin suavizado de etiquetas, más una pérdida auxiliar que mantiene el normalizador del softmax cerca de 0. Lo distintivo, según la clase: se entrenó **solo con datos abiertos**.\n\n**GPT-3: escala y pocos ejemplos.** Transformer de decodificador con inicialización modificada, pre-normalización, tokenización reversible y atención densa alternada con atención dispersa en bandas. El paper entrenó ocho tamaños, de 125 millones a 175.000 millones de parámetros, **todos con 300.000 millones de tokens**. La mezcla de datos pesa más lo de mejor calidad: Common Crawl filtrado aporta 410.000 millones de tokens pero pesa 60 % y se recorre 0,44 veces; Wikipedia aporta 3.000 millones, pesa 3 % y se recorre 3,4 veces. El resultado central del paper: al escalar, el modelo resuelve tareas nuevas con **pocos ejemplos en el prompt**, sin actualizar gradientes."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "La familia GPT-3 (tabla 2.1 del paper)",
+      "columnas": [
+        "Modelo",
+        "Parámetros",
+        "Capas",
+        "d_model",
+        "Cabezas × d_cabeza",
+        "Lote (tokens)",
+        "Tasa de aprendizaje"
+      ],
+      "filas": [
+        [
+          "GPT-3 Small",
+          "125 M",
+          "12",
+          "768",
+          "12 × 64",
+          "0,5 M",
+          "6,0 × 10⁻⁴"
+        ],
+        [
+          "GPT-3 XL",
+          "1,3 B",
+          "24",
+          "2.048",
+          "24 × 128",
+          "1 M",
+          "2,0 × 10⁻⁴"
+        ],
+        [
+          "GPT-3 6.7B",
+          "6,7 B",
+          "32",
+          "4.096",
+          "32 × 128",
+          "2 M",
+          "1,2 × 10⁻⁴"
+        ],
+        [
+          "GPT-3 13B",
+          "13,0 B",
+          "40",
+          "5.140",
+          "40 × 128",
+          "2 M",
+          "1,0 × 10⁻⁴"
+        ],
+        [
+          "GPT-3 175B",
+          "175,0 B",
+          "96",
+          "12.288",
+          "96 × 128",
+          "3,2 M",
+          "0,6 × 10⁻⁴"
+        ]
+      ],
+      "pie": "Cinco de los ocho modelos de la tabla 2.1 de Brown et al. (2020), Language Models are Few-Shot Learners. Todos se entrenaron con 300.000 millones de tokens. Fijate que los modelos más grandes usan lotes más grandes y tasas de aprendizaje más chicas."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: cuántos parámetros, tokens y operaciones",
+      "md": "Tres cuentas de servilleta que conviene saber. En un Transformer, cada capa tiene unas $4d^2$ parámetros de atención (Q, K, V y salida) y $8d^2$ de FFN (dos matrices de d × 4d), así que $N \\approx 12\\,L\\,d^2$ sin contar embeddings. Y entrenar cuesta unas $6N$ operaciones por token, la regla que viste en la [semana 1](#/leccion/C-1501).",
+      "pasos": [
+        "GPT-3 175B: L = 96 y d = 12.288. d² = 150.994.944. 12 × 96 × 150.994.944 ≈ 173.900 millones. Con los embeddings se llega a los 175.000 millones de la tabla.",
+        "Cómputo de entrenamiento: 6 × 175 × 10⁹ × 300 × 10⁹ = 3,15 × 10²³ operaciones. A 19,5 TFLOPS sostenidos (una A100 en FP32) serían 1,6 × 10¹⁰ segundos, unos 500 años: por eso se entrena en miles de GPU y con Tensor Cores.",
+        "Tokens por parámetro de GPT-3: 300.000 millones / 175.000 millones ≈ 1,7.",
+        "T5: 0,5 millones de pasos son en realidad 2¹⁹ = 524.288, y 65 mil tokens por lote son 2¹⁶ = 65.536. 524.288 × 65.536 ≈ 34.360 millones de tokens: los 34 mil millones de la clase.",
+        "Caché KV de GPT-3 por token: 2 (K y V) × 96 capas × 96 cabezas × 128 × 2 bytes = 4.718.592 bytes ≈ 4,7 MB. Por 2.048 tokens, 9,66 GB, como da el juguete."
+      ]
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Un bloque de decodificador pre-norm en PyTorch",
+      "lenguaje": "python",
+      "codigo": "# pip install torch   (no se ejecutó acá: este entorno no tiene PyTorch)\nimport torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\n\nclass BloqueDecodificador(nn.Module):\n    def __init__(self, d=512, h=8):\n        super().__init__()\n        self.h = h\n        self.norm1, self.norm2 = nn.LayerNorm(d), nn.LayerNorm(d)\n        self.qkv = nn.Linear(d, 3 * d, bias=False)\n        self.salida = nn.Linear(d, d, bias=False)\n        oculta = int(2 / 3 * 4 * d)                 # SwiGLU: 2/3 de 4d\n        self.w1 = nn.Linear(d, oculta, bias=False)\n        self.w2 = nn.Linear(d, oculta, bias=False)\n        self.w3 = nn.Linear(oculta, d, bias=False)\n\n    def forward(self, x):                           # x: (lote, tokens, d)\n        b, n, d = x.shape\n        q, k, v = self.qkv(self.norm1(x)).split(d, dim=-1)       # pre-norm\n        q, k, v = (t.view(b, n, self.h, d // self.h).transpose(1, 2) for t in (q, k, v))\n        a = F.scaled_dot_product_attention(q, k, v, is_causal=True)  # máscara causal\n        x = x + self.salida(a.transpose(1, 2).reshape(b, n, d))  # residual\n        z = self.norm2(x)\n        return x + self.w3(F.silu(self.w1(z)) * self.w2(z))      # SwiGLU + residual\n\n\nx = torch.randn(2, 16, 512)\nprint(BloqueDecodificador()(x).shape)   # torch.Size([2, 16, 512])",
+      "pie": "Requiere PyTorch 2 o más nuevo (pip install torch); no se ejecutó en este entorno. Usa F.silu, que es Swish con β = 1, y F.scaled_dot_product_attention con is_causal=True para la máscara. Para que sea un LLaMA faltaría RoPE sobre q y k y RMSNorm en lugar de LayerNorm."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes y límites",
+      "md": "- **Olvidar la máscara causal al entrenar un decodificador.** La pérdida baja bárbaro porque el modelo copia el token siguiente, y al generar no sirve para nada. El ejercicio de abajo te da una prueba para detectarlo.\n- **No escalar por √d**, o escalar por d. Con d grande, el softmax se satura y el entrenamiento se estanca.\n- **Enmascarar con 0 en lugar de −∞.** Un puntaje 0 no es \"no mirar\": después del softmax sigue teniendo peso. Se usa −∞ (o un número muy negativo, como −10⁹ en la implementación anotada de Harvard).\n- **Calcular mal la caché KV.** Con GQA, la cantidad que va en la fórmula es la de cabezas de **K/V**, no la de consultas. Y la caché crece **lineal** con el contexto y con la cantidad de usuarios simultáneos: suele ser lo que limita cuántos usuarios atendés a la vez.\n- **Sacar el calentamiento** para \"ir más rápido\". Los primeros pasos con tasa alta pueden hacer diverger el entrenamiento de un Transformer.\n\n**Límites del Transformer que ataca el resto del curso:** la atención completa cuesta n² en tiempo y memoria; la caché KV limita cuántos usuarios atendés; y la generación es secuencial, un token por vez (la decodificación especulativa llega en la [semana 4](#/leccion/C-1504))."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: probar la máscara causal y dimensionar la caché de un modelo de 7.000 millones",
+      "md": "Vas a escribir una prueba que detecta si una atención \"espía\" el futuro, y a hacer las cuentas de memoria de un modelo de tamaño mediano.",
+      "pasos": [
+        "Copiá `softmax` y `atencion` del primer juguete. Armá X de 4 tokens × 8 dimensiones con `np.random.default_rng(0)` y tres matrices de proyección.",
+        "Calculá la salida Y1. Copiá X, sumale 10 al **último** token y calculá Y2.",
+        "Verificá que las salidas de los tokens 0, 1 y 2 no cambiaron (`np.allclose(Y1[:3], Y2[:3])`) y que la del token 3 sí.",
+        "Repetí con `causal=False`. ¿Qué pasa con los tokens 0 a 2?",
+        "Cuentas para un modelo ilustrativo de 32 capas, d = 4.096, 32 cabezas de 128 dimensiones: parámetros aproximados con 12·L·d², caché KV en fp16 por token y para 4.096 tokens.",
+        "Repetí la caché si el modelo usa GQA con 8 cabezas de K/V."
+      ],
+      "listo": "Está bien si: con máscara, los tokens 0 a 2 dan True y el token 3 da False; sin máscara, los tokens 0 a 2 cambian (False); y tus cuentas dan unos 6.440 millones de parámetros, 524.288 bytes por token, 2,15 GB para 4.096 tokens con atención completa y 0,54 GB con GQA de 8 grupos.",
+      "solucion": "```python\nrng = np.random.default_rng(0)\nX = rng.standard_normal((4, 8))\nWq, Wk, Wv = (rng.standard_normal((8, 8)) / np.sqrt(8) for _ in range(3))\nY1, _ = atencion(X @ Wq, X @ Wk, X @ Wv)\nX2 = X.copy(); X2[3] += 10.0\nY2, _ = atencion(X2 @ Wq, X2 @ Wk, X2 @ Wv)\nprint(np.allclose(Y1[:3], Y2[:3]), np.allclose(Y1[3], Y2[3]))   # True False\n```\n\nSin máscara, los tokens 0 a 2 también miran al token 3, así que sus salidas cambian: `np.allclose` da False. Esa es la prueba de que la máscara funciona.\n\nCuentas: 12 × 32 × 4.096² = 6.442.450.944, unos 6.440 millones. Caché por token: 2 × 32 × 32 × 128 × 2 bytes = 524.288 bytes (0,52 MB). Para 4.096 tokens: 524.288 × 4.096 = 2.147.483.648 bytes ≈ 2,15 GB. Con GQA de 8 grupos, las cabezas de K/V pasan de 32 a 8: 2,15 / 4 ≈ 0,54 GB. Con 16 usuarios a la vez, la diferencia es entre 34 GB y 8,6 GB de caché."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Un LLM moderno es una pila de bloques iguales: **atención** para mezclar información entre tokens (con máscara causal si genera) y **FFN** para transformarla dentro de cada token, unidas por **residuales** y **normalización**. Las mejoras de los últimos años (pre-norm, SwiGLU, RoPE) mejoran el entrenamiento; las que más importan para sistemas (**GQA** y **MLA**) atacan la **caché KV**, que crece con el contexto y con los usuarios. El preentrenamiento es la misma pérdida de siempre, predecir texto tapado o el próximo token, aplicada a cientos de miles de millones de tokens: unas 6N operaciones por token."
+    }
+  ],
+  "resumen": [
+    "Hay tres familias: **solo codificador** (BERT), **codificador-decodificador** (T5) y **solo decodificador** (GPT, LLaMA); el Transformer reemplazó la recurrencia por **atención**, que da contexto completo y paraleliza.",
+    "La atención calcula $\\text{softmax}(QK^\\top/\\sqrt{d})V$; el **escalado por √d** evita que el softmax se sature y la **máscara causal** impide mirar el futuro.",
+    "Los LLM actuales usan **pre-norm**, **SwiGLU** (con capa interna de 2/3 de 4d para no sumar parámetros) y **RoPE**, que hace que el puntaje dependa solo de la distancia relativa.",
+    "La **caché KV** crece con el contexto y los usuarios (4,7 MB por token con la forma de GPT-3); **GQA** comparte claves y valores entre cabezas y **MLA** los guarda comprimidos (DeepSeek-V2: 93,3 % menos caché).",
+    "El original se entrenó con teacher forcing, dropout, suavizado de etiquetas ε = 0,1 y Adam con calentamiento; después llegaron AdamW y Muon.",
+    "T5 se preentrenó con corrupción de tramos sobre C4, LLaMA solo con datos abiertos y GPT-3 con 300.000 millones de tokens, unas $6ND \\approx 3{,}15 \\times 10^{23}$ operaciones."
+  ],
+  "glosario": [
+    {
+      "es": "Modelo solo decodificador",
+      "en": "Decoder-only model",
+      "def": "Transformer que genera texto de izquierda a derecha con atención causal, como GPT y LLaMA."
+    },
+    {
+      "es": "Modelo solo codificador",
+      "en": "Encoder-only model",
+      "def": "Transformer con atención bidireccional que se entrena reconstruyendo tokens tapados y no genera de izquierda a derecha, como BERT."
+    },
+    {
+      "es": "Máscara causal",
+      "en": "Causal mask",
+      "def": "Puntajes en −∞ antes del softmax para que cada token solo atienda a los anteriores."
+    },
+    {
+      "es": "Caché KV",
+      "en": "KV cache",
+      "def": "Claves y valores de los tokens ya procesados que se guardan para no recalcularlos al generar."
+    },
+    {
+      "es": "Atención de consultas agrupadas",
+      "en": "Grouped-query attention",
+      "def": "Variante en la que grupos de cabezas de consulta comparten una cabeza de clave y valor, para achicar la caché KV."
+    },
+    {
+      "es": "RoPE",
+      "en": "Rotary position embedding",
+      "def": "Codificación de posición que rota pares de dimensiones de q y k según la posición, para que el puntaje dependa de la distancia relativa."
+    },
+    {
+      "es": "Atención dispersa",
+      "en": "Sparse attention",
+      "def": "Atención en la que cada token mira solo un subconjunto de posiciones, por ejemplo una banda local."
+    },
+    {
+      "es": "Dropout",
+      "en": "Dropout",
+      "def": "Regularización que, al entrenar, pone en cero al azar una fracción p de las activaciones."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Si las componentes de q y k tienen media 0 y varianza 1 y d = 512, ¿por qué se divide q·k por √d?",
+      "opciones": [
+        "Para que la atención sea más rápida",
+        "Porque el producto punto tiene desvío √d ≈ 22,6 y saturaría el softmax",
+        "Porque la máscara causal lo exige",
+        "Para que los pesos sumen 1"
+      ],
+      "correcta": 1,
+      "explicacion": "El producto punto suma d términos de varianza 1: varianza d, desvío √d. Al dividir, el desvío vuelve a 1 y el softmax no queda con un peso cerca de 1 y el resto cerca de 0."
+    },
+    {
+      "pregunta": "Una FFN con ReLU tiene capa interna de 4d. Si la cambiás por SwiGLU (tres matrices) y querés los mismos parámetros, ¿qué capa interna usás?",
+      "opciones": [
+        "4d",
+        "8d",
+        "2/3 × 4d",
+        "d/2"
+      ],
+      "correcta": 2,
+      "explicacion": "ReLU: 2 × d × 4d = 8d². SwiGLU con capa h: 3 × d × h. Igualando, h = 8d/3 = **2/3 × 4d**."
+    },
+    {
+      "pregunta": "Con RoPE, el puntaje entre una consulta en la posición 5 y una clave en la 3, ¿con cuál coincide?",
+      "opciones": [
+        "Consulta en 3 y clave en 5",
+        "Consulta en 40 y clave en 38",
+        "Consulta en 5 y clave en 0",
+        "Con ninguno: depende de las posiciones absolutas"
+      ],
+      "correcta": 1,
+      "explicacion": "RoPE rota q y k un ángulo proporcional a la posición; el producto punto depende solo de la diferencia, acá 2, igual que en (40, 38)."
+    },
+    {
+      "pregunta": "Un modelo tiene 96 capas y 96 cabezas de 128 dimensiones, en fp16. Si pasa a GQA con 8 grupos de clave y valor, ¿cuánto ocupa la caché de una secuencia de 2.048 tokens?",
+      "opciones": [
+        "9,66 GB",
+        "4,83 GB",
+        "0,81 GB",
+        "0,40 GB"
+      ],
+      "correcta": 2,
+      "explicacion": "2 × 96 × 8 × 128 × 2 bytes = 393.216 bytes por token; por 2.048 tokens, unos **0,81 GB**, doce veces menos que los 9,66 GB con 96 cabezas de K/V."
+    },
+    {
+      "pregunta": "Con suavizado de etiquetas ε = 0,1 y 5 clases, ¿qué objetivo recibe el modelo para la clase correcta 0?",
+      "opciones": [
+        "(1; 0; 0; 0; 0)",
+        "(0,9; 0,025; 0,025; 0,025; 0,025)",
+        "(0,9; 0,1; 0,1; 0,1; 0,1)",
+        "(0,2; 0,2; 0,2; 0,2; 0,2)"
+      ],
+      "correcta": 1,
+      "explicacion": "La clase correcta recibe 1 − ε = 0,9 y cada una de las otras 4, ε/(n − 1) = 0,025."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "11-868 LLM Systems (otoño 2026): cronograma oficial",
+      "url": "https://llmsystem.github.io/llmsystem2026fall/docs/Syllabus"
+    },
+    {
+      "nombre": "Diapositivas: LLM Architecture and Pre-training (Lei Li)",
+      "url": "https://llmsystem.github.io/llmsystem2026fall/slides/llmsys-05-LLM-architecture.pdf"
+    },
+    {
+      "nombre": "Vaswani et al. (2017): Attention Is All You Need",
+      "url": "https://arxiv.org/abs/1706.03762"
+    },
+    {
+      "nombre": "DeepSeek-AI (2024): DeepSeek-V2, A Strong, Economical, and Efficient Mixture-of-Experts Language Model",
+      "url": "https://arxiv.org/abs/2405.04434"
+    },
+    {
+      "nombre": "Brown et al. (2020): Language Models are Few-Shot Learners (GPT-3)",
+      "url": "https://arxiv.org/abs/2005.14165"
+    },
+    {
+      "nombre": "Harvard NLP: The Annotated Transformer",
+      "url": "https://nlp.seas.harvard.edu/annotated-transformer/"
+    }
+  ],
+  "verificado": "2026-12-16",
+  "videos": [
+    {
+      "titulo": "005.- Curso de IA Generativa. Auto-Atención con Cabezas múltiples. - YouTube",
+      "url": "https://www.youtube.com/watch?v=cMdE7_kBkZQ",
+      "idioma": "es",
+      "tema": "Autoatención con varias cabezas",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "Attention is all you need (Transformer) - Model explanation (including math), Inference and Training - YouTube",
+      "url": "https://www.youtube.com/watch?v=bCz4OMemCcA",
+      "idioma": "en",
+      "tema": "El Transformer original: matemática, entrenamiento e inferencia",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "LLaMA explained: KV-Cache, Rotary Positional Embedding, RMS Norm, Grouped Query Attention, SwiGLU - YouTube",
+      "url": "https://www.youtube.com/watch?v=Mn_9W1nCFLo",
+      "idioma": "en",
+      "tema": "Las piezas de LLaMA: caché KV, RoPE, GQA y SwiGLU",
+      "verificado": "2026-12-16"
+    }
+  ]
+}

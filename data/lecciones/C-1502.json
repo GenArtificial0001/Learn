@@ -1,0 +1,429 @@
+{
+  "id": "C-1502",
+  "titulo": "Semana 2",
+  "subtitulo": "Hacer que tus kernels CUDA no esperen a la memoria con mosaicos y coalescencia, y entender cómo un framework calcula todos los gradientes con diferenciación automática",
+  "modulo": "Carnegie Mellon University · 11-868: Large Language Model Systems · Módulo 2",
+  "programa": "cmu-11-868-llm-systems",
+  "minutos": 40,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Calcular la intensidad aritmética de un kernel y decidir si está limitado por memoria o por cómputo con los números de una A100 o una H100",
+    "Explicar y escribir la multiplicación de matrices por mosaicos en memoria compartida, con sus dos barreras __syncthreads()",
+    "Reconocer accesos no coalescidos y conflictos de bancos, y corregirlos con memoria compartida y relleno",
+    "Representar una matriz dispersa en CSR y ubicar cuBLAS (Sdot, Sgemv, Sgemm) como alternativa de producción",
+    "Construir un grafo de cómputo, recorrerlo en orden topológico y obtener gradientes con adjuntos y la regla de la cadena, verificándolos con diferencias finitas",
+    "Comparar grafos estáticos y dinámicos (TensorFlow, PyTorch, JAX) y organizar la Tarea 2 de MiniTorch"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla la **semana 2 de 11-868: Large Language Model Systems** de Carnegie Mellon (otoño de 2026, docente Lei Li). Según el cronograma oficial, la semana tiene dos clases teóricas y un práctico. Los temas oficiales son:\n\n1. **Aceleración en GPU** (31/8, en el sitio *GPU Acceleration*): eficiencia de acceso a memoria, mosaicos (*tiling*), restricciones de memoria y coalescencia, transposición con memoria compartida y conflictos de bancos, multiplicación de matrices por mosaicos, matrices dispersas en formato CSR y la biblioteca cuBLAS. Lectura: capítulos 5 y 6 de *Programming Massively Parallel Processors*, 4.ª edición.\n2. **Frameworks de deep learning y diferenciación automática** (2/9, en el sitio *Deep Learning Frameworks and Auto Differentiation*): el problema de aprendizaje, descenso por gradiente, grafo de cómputo, orden topológico, regla de la cadena y adjuntos, producto vector-Jacobiano, cómo se arma un framework (placeholders, variables, operaciones, sesión) y cómo se verifican gradientes. Lecturas: el paper de TensorFlow (OSDI 2016), el relevamiento *Automatic differentiation in machine learning: a survey* y *The Elements of Differentiable Programming*.\n\nEl 2/9 vence la **Tarea 1** (CUDA; en la diapositiva del 2/9 el plazo aparece extendido al 4/9 a medianoche). El viernes 4/9 hay un práctico (*Recitation 2: HW2, MiniTorch, More GPU*) donde se presenta la **Tarea 2: Minitorch Framework**, que vence el 9/9. El práctico tiene su propia lección (ver [Recitations](#/leccion/C-1515)); acá contamos qué pide la tarea. Si venís de la [semana 1](#/leccion/C-1501), ya sabés qué es un kernel, un bloque y un warp."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Aceleración en GPU: el kernel ingenuo espera a la memoria",
+      "md": "En la semana 1 escribiste una multiplicación de matrices donde cada hilo calcula un elemento de la salida. Es correcta y usa miles de hilos. ¿Por qué es lenta?\n\nPorque una GPU no es solo cómputo: es cómputo **alimentado por memoria**. La clase usa una A100 de 80 GB (PCIe) con estos números: **19,5 TFLOPS** en FP32, **156 TFLOPS** con Tensor Cores en TF32 y **1.935 GB/s** de ancho de banda de memoria global. Fijate la proporción: la GPU puede hacer unas 10 operaciones de punto flotante por cada byte que trae de memoria (19.500 / 1.935 ≈ 10). Si tu programa hace menos operaciones que eso por byte, los núcleos se quedan esperando datos.\n\nPara medir eso existe la **relación cómputo/acceso a memoria global**, también llamada **intensidad aritmética**: cuántas operaciones (FLOP) hacés por cada byte que leés de memoria global. En el bucle interno del kernel ingenuo, cada iteración hace **una multiplicación y una suma** (2 FLOP) y lee **dos floats** de memoria global, `a[row*N+k]` y `b[k*N+col]`, o sea 8 bytes. La intensidad es 2 / 8 = **0,25 FLOP/B**.\n\nCon esa intensidad, el techo no lo pone el cómputo sino la memoria: 1.935 GB/s × 0,25 FLOP/B = **483,75 GFLOPS**. Es el **2,48 %** del pico FP32 y el **0,3 %** del pico con Tensor Cores. El kernel está **limitado por memoria** (*memory-bound*): según la clase, leer de memoria global cuesta unos **500 ciclos**, contra **1** de un registro y unos **5** de la memoria compartida o la caché L1.\n\nEs un **techo pesimista**: las cachés L1 y L2 atrapan parte de las relecturas. Pero la conclusión no cambia: para acercarte al pico tenés que **reutilizar** cada dato que traés."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Jerarquía de memoria y mosaicos (tiling)",
+      "md": "**Dónde vive cada dato.** El modelo de memoria de CUDA que repasa la clase tiene cinco lugares, cada uno con su alcance:\n\n- **Registros** y **arreglos locales**: privados de cada hilo.\n- **Memoria compartida** (`__shared__`): la ven todos los hilos de un **bloque**; está dentro del SM y es rápida.\n- **Memoria global** (`__device__`): la ve toda la **grilla** y dura lo que dura la aplicación; es la grande y lenta.\n- **Memoria constante** (`__constant__`): de alcance de grilla, de solo lectura para los kernels y con caché propia.\n\n**La observación clave.** En C = A × B, los hilos de un mismo bloque usan muchas veces los mismos datos. Si el bloque calcula un cuadrado de T × T elementos de C, todos los hilos de una misma fila del bloque leen la misma fila de A, y todos los de una misma columna leen la misma columna de B. En el kernel ingenuo cada uno la vuelve a pedir a memoria global. Es como si en un depósito cada operario fuera a la estantería del fondo a buscar la misma caja.\n\n**El algoritmo por mosaicos.** Partís el recorrido en **fases**. En cada fase:\n\n1. Cada hilo del bloque copia **un** elemento de A y **uno** de B a dos arreglos en memoria compartida, `As` y `Bs`, de T × T cada uno.\n2. `__syncthreads()`: nadie sigue hasta que todo el mosaico esté cargado.\n3. Cada hilo hace T multiplicaciones y sumas leyendo solo de memoria compartida, y acumula en un registro.\n4. `__syncthreads()` otra vez: nadie pisa el mosaico mientras otro lo está usando.\n5. Pasás a la siguiente fase, con el siguiente mosaico de A (hacia la derecha) y de B (hacia abajo).\n\nDespués de N/T fases, cada hilo escribe su elemento de C. **Por qué funciona:** cada elemento que viaja desde memoria global ahora se usa **T veces** en vez de una. Por fase, cada hilo lee 2 floats (8 bytes) y hace 2T FLOP, así que la intensidad pasa a 2T / 8 = **T/4 FLOP/B**. Con T = 16 son 4 FLOP/B; con T = 32, 8 FLOP/B: treinta y dos veces más que el kernel ingenuo."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Multiplicación de matrices por mosaicos en CUDA C++",
+      "lenguaje": "texto",
+      "codigo": "// matmul_tile.cu -- compilar: nvcc -o matmul_tile matmul_tile.cu\n#define TILE_WIDTH 16\n\n// Supone N múltiplo de TILE_WIDTH y matrices guardadas por filas.\n__global__ void MatMulTiledKernel(const float* d_A, const float* d_B, float* d_C, int N) {\n    __shared__ float As[TILE_WIDTH][TILE_WIDTH];   // mosaico de A, compartido por el bloque\n    __shared__ float Bs[TILE_WIDTH][TILE_WIDTH];   // mosaico de B\n\n    int tx = threadIdx.x, ty = threadIdx.y;\n    int row = blockIdx.y * TILE_WIDTH + ty;         // fila de C que calcula este hilo\n    int col = blockIdx.x * TILE_WIDTH + tx;         // columna de C\n    float Cvalue = 0.0f;                            // acumulador en un registro\n\n    for (int fase = 0; fase < N / TILE_WIDTH; ++fase) {\n        // 1) cada hilo trae UN elemento de A y UNO de B (lecturas coalescidas: tx varía en la fila)\n        As[ty][tx] = d_A[row * N + fase * TILE_WIDTH + tx];\n        Bs[ty][tx] = d_B[(fase * TILE_WIDTH + ty) * N + col];\n        __syncthreads();                            // 2) esperar a que el mosaico esté completo\n\n        for (int k = 0; k < TILE_WIDTH; ++k)        // 3) TILE_WIDTH productos desde memoria compartida\n            Cvalue += As[ty][k] * Bs[k][tx];\n        __syncthreads();                            // 4) no pisar el mosaico mientras otro lo usa\n    }\n    d_C[row * N + col] = Cvalue;\n}\n// Lanzamiento: MatMulTiledKernel<<<dim3(N/TILE_WIDTH, N/TILE_WIDTH), dim3(TILE_WIDTH, TILE_WIDTH)>>>(d_A, d_B, d_C, N);",
+      "pie": "Basado en el kernel MatMulTiledKernel de la diapositiva 36 (que usa TILE_WIDTH 2 para poder seguirlo a mano) y en la demo cuda_acceleration_demo/matmul_tile.cu que cita la clase. Va con lenguaje 'texto' porque CUDA C++ no está en la lista de lenguajes de la web. No se compiló ni se ejecutó acá: necesita una GPU NVIDIA y el compilador nvcc del CUDA Toolkit."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Modelo de juguete que corre: contar lecturas globales con y sin mosaicos",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\ndef matmul_ingenuo(A, B):\n    \"\"\"Un 'hilo' por elemento de C; cada producto lee A y B de memoria global.\"\"\"\n    N = A.shape[0]\n    C = np.zeros((N, N), dtype=np.float32)\n    lecturas = 0\n    for f in range(N):\n        for c in range(N):\n            for k in range(N):\n                C[f, c] += A[f, k] * B[k, c]\n                lecturas += 2\n    return C, lecturas\n\ndef matmul_mosaicos(A, B, T):\n    \"\"\"Cada bloque copia un mosaico de A y uno de B a memoria compartida y los reutiliza T veces.\"\"\"\n    N = A.shape[0]\n    C = np.zeros((N, N), dtype=np.float32)\n    lecturas = 0\n    for bf in range(0, N, T):\n        for bc in range(0, N, T):\n            for fase in range(N // T):\n                As = A[bf:bf+T, fase*T:(fase+1)*T]     # __shared__ As\n                Bs = B[fase*T:(fase+1)*T, bc:bc+T]     # __shared__ Bs\n                lecturas += 2 * T * T                  # un float de A y uno de B por hilo\n                C[bf:bf+T, bc:bc+T] += As @ Bs         # T productos por hilo, entre barreras\n    return C, lecturas\n\nrng = np.random.default_rng(0)\nN = 32\nA = rng.standard_normal((N, N)).astype(np.float32)\nB = rng.standard_normal((N, N)).astype(np.float32)\nflops = 2 * N**3\nC0, l0 = matmul_ingenuo(A, B)\nprint(f\"ingenuo   : {l0:>6,} lecturas -> {flops/(4*l0):.2f} FLOP/byte, correcto: {np.allclose(C0, A @ B, atol=1e-4)}\")\nfor T in (4, 8, 16):\n    C1, l1 = matmul_mosaicos(A, B, T)\n    print(f\"mosaico {T:>2}: {l1:>6,} lecturas -> {flops/(4*l1):.2f} FLOP/byte, correcto: {np.allclose(C1, A @ B, atol=1e-4)}\")",
+      "salida": "ingenuo   : 65,536 lecturas -> 0.25 FLOP/byte, correcto: True\nmosaico  4: 16,384 lecturas -> 1.00 FLOP/byte, correcto: True\nmosaico  8:  8,192 lecturas -> 2.00 FLOP/byte, correcto: True\nmosaico 16:  4,096 lecturas -> 4.00 FLOP/byte, correcto: True",
+      "pie": "Corre con Python y NumPy, sin GPU. Simula el recorrido de los bloques y cuenta cuántos floats se leen de memoria global; el producto de cada fase se hace con NumPy porque solo nos interesa contar accesos. Con matrices chicas el resultado de la intensidad es exacto: T/4 FLOP por byte."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: del 2,5 % a casi el 80 % del pico",
+      "md": "Vamos a verificar la salida del juguete y a estimar cuánto rendimiento te da cada tamaño de mosaico en la A100 de la clase. El techo que pone la memoria es $P = \\min(P_{pico},\\ BW \\cdot I)$: el rendimiento alcanzable es el menor entre el pico de cómputo y el ancho de banda por la intensidad. En palabras: si traés pocos datos por operación, manda el cómputo; si traés muchos, manda la memoria.",
+      "pasos": [
+        "Kernel ingenuo con N = 32: hay 32 × 32 = 1.024 elementos de C y cada uno hace 32 iteraciones con 2 lecturas. Lecturas: 1.024 × 32 × 2 = 65.536, igual que el juguete.",
+        "FLOP totales: cada elemento hace 32 multiplicaciones y 32 sumas, 64 FLOP; 1.024 × 64 = 65.536. Bytes: 65.536 × 4 = 262.144. Intensidad: 65.536 / 262.144 = 0,25 FLOP/B.",
+        "Con mosaicos de T = 8: hay (32/8)² = 16 bloques, cada uno hace 32/8 = 4 fases y en cada fase lee 2 × 8 × 8 = 128 floats. Total: 16 × 4 × 128 = 8.192 lecturas, igual que el juguete. Intensidad: 65.536 / (8.192 × 4) = 2 FLOP/B, o sea T/4.",
+        "Techo del kernel ingenuo en la A100: 1.935 GB/s × 0,25 = 483,75 GFLOPS, el 2,48 % de 19.500 GFLOPS.",
+        "Con T = 16: intensidad 4, techo 1.935 × 4 = 7.740 GFLOPS (40 % del pico). Con T = 32: intensidad 8, techo 15.480 GFLOPS (79 % del pico).",
+        "Costo en memoria compartida con T = 32: As y Bs ocupan 32 × 32 × 4 bytes = 4 KB cada uno, 8 KB por bloque, muy por debajo de los 192 KB por SM de la A100. El límite que aparece antes es otro: un bloque de 32 × 32 son 1.024 hilos, el máximo por bloque. Por eso T = 64 no se puede hacer con un hilo por elemento."
+      ]
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Techo de rendimiento de la multiplicación de matrices según el tamaño del mosaico (A100)",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "Ingenuo (T = 1)",
+            "T = 2",
+            "T = 4",
+            "T = 8",
+            "T = 16",
+            "T = 32"
+          ],
+          "datasets": [
+            {
+              "label": "Techo por ancho de banda: 1.935 GB/s × T/4 (GFLOPS)",
+              "data": [
+                483.75,
+                967.5,
+                1935,
+                3870,
+                7740,
+                15480
+              ]
+            },
+            {
+              "label": "Pico FP32 de la A100 (GFLOPS)",
+              "data": [
+                19500,
+                19500,
+                19500,
+                19500,
+                19500,
+                19500
+              ],
+              "type": "line"
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "title": {
+                "display": true,
+                "text": "GFLOPS"
+              }
+            },
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Ancho del mosaico"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Valores calculados con los números de la A100 de la clase (19,5 TFLOPS FP32 y 1.935 GB/s) y la intensidad T/4 del algoritmo por mosaicos. Es un techo teórico: no incluye el efecto de las cachés ni la ocupación; no son mediciones."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Restricciones de memoria, coalescencia y transposición",
+      "md": "**Restricciones de memoria.** La memoria rápida es chica y se reparte. La clase compara la A100 con la H100: 104 contra 132 SM, 192 KB contra 256 KB de memoria compartida por SM y 2 contra 3,35 TB/s. Un ejemplo de la diapositiva: si un SM tiene 16.384 registros y le pedís 1.024 hilos, cada hilo tiene 16 registros. Si tu kernel necesita más, entran menos hilos a la vez (baja la **ocupación**) y queda menos trabajo para esconder la latencia de la memoria.\n\n**Coalescencia.** La memoria global (DRAM) no se lee de a un float: se lee en **ráfagas** de 32 bytes. Cuando los 32 hilos de un warp piden direcciones **contiguas**, el hardware junta (coalesce) esos pedidos en pocas transacciones. Cuando piden direcciones salteadas, cada hilo puede necesitar su propia transacción. Como las matrices se guardan **por filas** (*row-major*: el elemento (i, j) está en `i*N + j`), recorrer una fila con hilos consecutivos es barato y recorrer una columna es caro. El juguete de abajo lo cuenta: 4 segmentos contra 32.\n\n**El caso de la transposición.** Transponer es copiar `a[fila][col]` a `c[col][fila]`. Con el kernel ingenuo (el de la clase usa la macro `INDX(row, col, ld)` que vale `row*ld + col`) pasa algo inevitable: si la lectura es por filas, la escritura es por columnas, y viceversa. Una de las dos no está coalescida.\n\n**La solución: pasar por memoria compartida.** Cada bloque lee un mosaico de `a` por filas (coalescido) y lo guarda en `smemArray`; `__syncthreads()`; después escribe en `c`, también por filas, pero tomando los datos de `smemArray` con los índices dados vuelta. El salto lo pagás en la memoria compartida, que no tiene el problema de las ráfagas.\n\n**Conflictos de bancos.** La memoria compartida tiene un problema propio: está dividida en **32 bancos de 4 bytes**, y la palabra número w cae en el banco w mod 32. Si los 32 hilos de un warp piden palabras **distintas** del **mismo** banco, el hardware las sirve una tras otra: un conflicto de 32 vías convierte un acceso en 32. Al transponer, el warp lee una **columna** de `smemArray[32][32]`: las palabras están a 32 de distancia y caen todas en el mismo banco. El arreglo de la clase es elegante: declarar `smemArray[THREADS_PER_BLOCK_X][THREADS_PER_BLOCK_Y+1]`. Esa columna de **relleno** (*padding*) corre cada fila un banco, y la columna queda repartida en los 32 bancos. Cuesta 32 floats extra por bloque."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: segmentos de 32 bytes, bancos y una matriz dispersa",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\n# 1) Coalescencia: segmentos de 32 bytes que pide un warp (matriz 1024 x 1024 de float32, por filas)\nN, hilos = 1024, np.arange(32)\nfila = (5 * N + hilos) * 4          # el hilo t lee a[5][t]\ncolumna = (hilos * N + 7) * 4       # el hilo t lee a[t][7]\nprint(\"warp leyendo una fila   :\", len(set(fila // 32)), \"segmentos\")\nprint(\"warp leyendo una columna:\", len(set(columna // 32)), \"segmentos\")\n\n# 2) Bancos: 32 de 4 bytes; el warp lee una columna de smemArray[32][ancho]\nfor ancho in (32, 33):\n    palabras = [x * ancho + 3 for x in range(32)]\n    bancos = {}\n    for w in palabras:\n        bancos.setdefault(w % 32, set()).add(w)\n    print(f\"smemArray[32][{ancho}]: conflicto de {max(len(s) for s in bancos.values())} vías\")\n\n# 3) CSR y producto matriz-vector con un \"hilo\" por fila\nM = np.array([[3, 0, 1, 0], [0, 0, 0, 0], [0, 2, 4, 1], [1, 0, 0, 1]], dtype=float)\ndata, col_index, row_ptr = [], [], [0]\nfor r in M:\n    for j, v in enumerate(r):\n        if v != 0:\n            data.append(float(v)); col_index.append(j)\n    row_ptr.append(len(data))\nprint(\"data\", data, \"| col_index\", col_index, \"| row_ptr\", row_ptr)\nx = np.array([1.0, 2.0, 3.0, 4.0])\ny = np.zeros(4)\nfor r in range(4):\n    for el in range(row_ptr[r], row_ptr[r + 1]):\n        y[r] += data[el] * x[col_index[el]]\nprint(\"y =\", y, \"| igual a M @ x:\", np.allclose(y, M @ x))",
+      "salida": "warp leyendo una fila   : 4 segmentos\nwarp leyendo una columna: 32 segmentos\nsmemArray[32][32]: conflicto de 32 vías\nsmemArray[32][33]: conflicto de 1 vías\ndata [3.0, 1.0, 2.0, 4.0, 1.0, 1.0, 1.0] | col_index [0, 2, 1, 2, 3, 0, 3] | row_ptr [0, 2, 2, 5, 7]\ny = [ 6.  0. 20.  5.] | igual a M @ x: True",
+      "pie": "Corre con Python y NumPy. Las dos primeras partes reproducen las reglas de la clase (ráfagas de 32 bytes; 32 bancos de 4 bytes) sobre direcciones calculadas, sin GPU. La tercera arma el formato CSR y hace el producto matriz-vector con la misma lógica que SpMVCSRKernel: un hilo por fila."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Matrices dispersas (CSR) y cuBLAS",
+      "md": "**Matrices dispersas.** Muchas matrices reales tienen casi todo ceros (un grafo, una matriz documento-término, una red podada). El formato **CSR** (*Compressed Sparse Row*) que muestra la clase guarda solo los no ceros, con tres arreglos:\n\n- `data`: los valores no nulos, recorriendo la matriz por filas.\n- `col_index`: la columna de cada valor.\n- `row_ptr`: dónde empieza cada fila dentro de `data`; la fila r ocupa las posiciones `row_ptr[r]` a `row_ptr[r+1] - 1`. Tiene una posición más que filas.\n\nEl producto matriz-vector y = Mx en CPU recorre cada fila y suma `x[col_index[el]] * data[el]`. En la GPU, el kernel `SpMVCSRKernel` de la clase asigna **un hilo por fila** con guarda contra `num_rows`. Tiene dos límites: si las filas tienen largos muy distintos, los hilos de un warp terminan a destiempo, y los accesos a `x[col_index[el]]` no son coalescidos.\n\n**cuBLAS.** Antes de escribir tu propio GEMM (multiplicación general de matrices), mirá si ya existe. **cuBLAS** es la biblioteca de álgebra lineal básica de NVIDIA para CUDA; la clase la presenta como una biblioteca liviana dedicada a GEMM. El patrón de uso es: crear un *handle* con `cublasCreate`, llamar las rutinas y liberarlo con `cublasDestroy`. Las rutinas que muestra la clase cubren los tres niveles de BLAS:\n\n- `cublasSdot`: producto punto de dos vectores de floats (la S es de *single precision*).\n- `cublasSgemv`: matriz-vector, y = αAx + βy.\n- `cublasSgemm`: matriz-matriz, C = αAB + βC, con opciones para transponer A o B, dimensiones m, n, k y las *leading dimensions* `lda`, `ldb`, `ldc` (cuántos elementos hay que saltar para pasar a la columna siguiente).\n\nUn detalle que hace tropezar a todos: cuBLAS hereda de BLAS el orden **por columnas** (*column-major*), mientras C y NumPy guardan **por filas**. Si le pasás tus matrices tal cual, para cuBLAS están transpuestas. El truco habitual es calcular Cᵀ = BᵀAᵀ: pasás B donde iría A y A donde iría B, y el resultado queda bien en orden por filas. Tus mosaicos a mano son para entender; cuBLAS, para producción."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Frameworks de deep learning: el problema que resuelven",
+      "md": "La segunda clase arranca con una red que ya conocés de la semana 1, la que clasifica reseñas de películas: **embedding** (tabla de vectores por palabra) → **promedio** → **lineal** → **ReLU** → **lineal** → **softmax**, aplicada a \"It is a good movie\".\n\n**El problema de aprendizaje.** Tenés datos de entrenamiento D = {(xₙ, yₙ)}, n = 1…N. La arquitectura está fija; lo que aprendés son los **parámetros** θ, para que las salidas se parezcan lo más posible a las etiquetas. Para clasificar se usa la **entropía cruzada**: $L(\\theta) = \\frac{1}{N} \\sum_n -\\log f(x_n)_{y_n}$, el promedio de cuán sorprendido queda el modelo con la clase correcta. La clase marca un detalle de PyTorch: `nn.CrossEntropyLoss` recibe **logits** (los puntajes antes del softmax), no probabilidades; hace el softmax y el logaritmo adentro.\n\n**Descenso por gradiente.** Para minimizar f(x), partís de un punto y das pasos x_{t+1} = x_t + Δ. Con la aproximación de primer orden $f(x_t + \\Delta) \\approx f(x_t) + \\Delta^\\top \\nabla f$, el paso que más baja es ir en contra del gradiente: $x_{t+1} = x_t - \\eta \\nabla f(x_t)$, con η la **tasa de aprendizaje**. La versión estocástica recorre los datos por lotes (*batches*), acumula el gradiente de cada ejemplo y actualiza θ ← θ − η · g/N.\n\nTodo el truco está en **g**: necesitás ∂L/∂wᵢ para **cada** parámetro, y una red real tiene millones. La pregunta de la clase es: cuando escribís `loss.backward()`, ¿cómo sabe la biblioteca derivar **cualquier** red? La respuesta tiene dos piezas: el **grafo de cómputo** y la **diferenciación automática**."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Grafo de cómputo, orden topológico y regla de la cadena",
+      "md": "**Grafo de cómputo.** Cualquier cálculo se puede escribir como un grafo dirigido sin ciclos (DAG): los **nodos** son variables u operaciones, y las **aristas** llevan valores de una operación a la siguiente. Los parámetros también son nodos. En el ejemplo de la clase, x₁ · w₁ pasa por ReLU, se multiplica por w₂ y entra con la etiqueta a la entropía cruzada.\n\n**Evaluar el grafo (pasada hacia adelante).** No podés calcular un nodo antes que sus entradas. La clase lo resuelve con un **orden topológico**: procesar siempre un nodo cuyas entradas ya estén calculadas. La forma práctica (la que pide la Tarea 2) es una búsqueda en profundidad en **postorden**: visitás recursivamente las entradas de un nodo y recién después lo agregás a la lista.\n\n**Regla de la cadena y adjuntos.** Para la pasada hacia atrás, la herramienta es la regla de la cadena: si y depende de z y z depende de x, $\\frac{dy}{dx} = \\frac{dy}{dz} \\cdot \\frac{dz}{dx}$. La clase define el **adjunto** de cada nodo como $\\bar{x}_i = \\partial y / \\partial x_i$: cuánto cambia la salida si movés un poquito ese nodo. Se arranca con $\\bar{y} = 1$ (la salida respecto de sí misma) y se recorre el grafo **en orden topológico inverso**: cada nodo recibe el adjunto de su consumidor multiplicado por la derivada local de la operación.\n\n**Cuando un nodo alimenta a varios.** Si x se usa en y y en z, sus contribuciones se **suman**: $\\bar{x} = \\bar{y}\\,\\partial y/\\partial x + \\bar{z}\\,\\partial z/\\partial x$. En el ejemplo de abajo x₁ aparece dos veces.\n\n**Versión vectorial: producto vector-Jacobiano.** Con vectores, la derivada de y respecto de x es la **matriz Jacobiana** J = ∂y/∂x. La regla hacia atrás es $\\bar{x} = J^\\top \\bar{y}$. Para una capa lineal y = Wx, el Jacobiano es W, así que $\\bar{x} = W^\\top \\bar{y}$. Fijate que nunca hace falta armar J entera: alcanza con saber multiplicar por su traspuesta. Eso es lo que implementa cada operación en su `backward`, y por eso a esta forma se la llama **modo inverso** (*reverse mode*): con una sola pasada hacia atrás obtenés la derivada de una salida escalar (la pérdida) respecto de **todos** los parámetros a la vez.\n\n**Diferenciación automática.** En vez de derivar a mano para cada ejemplo, el framework construye un **grafo del gradiente**: para cada operación del grafo original agrega las operaciones que calculan su adjunto. Ese grafo sirve para cualquier dato de entrada. No es derivación **simbólica** (manipular fórmulas) ni **numérica** (diferencias finitas): aplica la regla de la cadena a los valores concretos y da derivadas exactas salvo redondeo."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "El ejemplo de la clase: y = x₁ + exp(1,5·x₁ + 2,0·x₂) con x₁ = 3 y x₂ = 0,5",
+      "mermaid": "flowchart LR\n  X1[\"x1 = 3\"] --> M1[\"multiplicar por 1,5: 4,5\"]\n  X2[\"x2 = 0,5\"] --> M2[\"multiplicar por 2,0: 1,0\"]\n  M1 --> S[\"sumar: 5,5\"]\n  M2 --> S\n  S --> E[\"exp: 244,69\"]\n  E --> Y[\"sumar: y = 247,69\"]\n  X1 --> Y\n  Y -.->|adjunto 1| E\n  E -.->|1 por 244,69| S\n  S -.->|244,69 por 1,5| X1\n  S -.->|244,69 por 2,0| X2\n  Y -.->|adjunto directo 1| X1",
+      "pie": "Ejemplo de la diapositiva de evaluación y retropropagación de la clase Deep Learning Frameworks and Auto Differentiation. Las flechas punteadas son la pasada hacia atrás; los valores numéricos los calculamos nosotros. x1 recibe dos contribuciones que se suman."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: hacia adelante y hacia atrás",
+      "md": "Resolvemos a mano el grafo de arriba y lo comparamos con el motor de juguete que viene después. La regla que usamos en cada paso es $\\bar{u} = \\bar{v} \\cdot \\partial v / \\partial u$: el adjunto de una entrada es el adjunto de la salida por la derivada local.",
+      "pasos": [
+        "Adelante, en orden topológico: 1,5 × 3 = 4,5; 2,0 × 0,5 = 1,0; 4,5 + 1,0 = 5,5; exp(5,5) ≈ 244,69; y = 3 + 244,69 = 247,69.",
+        "Semilla: el adjunto de y es 1.",
+        "La última suma pasa el adjunto tal cual a sus dos entradas: el nodo exp recibe 1, y x₁ recibe una primera contribución de 1.",
+        "exp: la derivada de eᵘ es eᵘ, que ya calculamos. El nodo de la suma interna recibe 1 × 244,69 = 244,69.",
+        "La suma interna reparte 244,69 a cada multiplicación. La de x₁ multiplica por 1,5: segunda contribución de x₁ = 367,04. La de x₂ multiplica por 2,0: adjunto de x₂ = 489,38.",
+        "Se suman las dos contribuciones de x₁: 1 + 367,04 = 368,04. Resultado: ∂y/∂x₁ ≈ 368,04 y ∂y/∂x₂ ≈ 489,38.",
+        "Control con diferencias centrales, como recomienda la clase: [f(x₁ + h, x₂) − f(x₁ − h, x₂)] / (2h) con h = 0,000001 en doble precisión. El juguete da 368,0379 y 489,3839 por los dos caminos: el gradiente está bien."
+      ]
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Modelo de juguete que corre: un motor de diferenciación automática en 80 líneas",
+      "lenguaje": "python",
+      "codigo": "import math\nimport numpy as np\n\nclass Valor:\n    \"\"\"Nodo del grafo: valor, entradas y una función que reparte el adjunto (grad).\"\"\"\n    def __init__(self, dato, entradas=(), op=\"\"):\n        self.dato, self.entradas, self.op = dato, entradas, op\n        self.grad = 0.0\n        self._backward = lambda: None\n\n    def __add__(self, otro):\n        otro = otro if isinstance(otro, Valor) else Valor(otro)\n        out = Valor(self.dato + otro.dato, (self, otro), \"+\")\n        def _backward():\n            self.grad += out.grad              # d(a+b)/da = 1; se ACUMULA con +=\n            otro.grad += out.grad\n        out._backward = _backward\n        return out\n\n    def __mul__(self, otro):\n        otro = otro if isinstance(otro, Valor) else Valor(otro)\n        out = Valor(self.dato * otro.dato, (self, otro), \"*\")\n        def _backward():\n            self.grad += out.grad * otro.dato  # d(a*b)/da = b\n            otro.grad += out.grad * self.dato\n        out._backward = _backward\n        return out\n\n    __radd__, __rmul__ = __add__, __mul__\n\n    def exp(self):\n        out = Valor(math.exp(self.dato), (self,), \"exp\")\n        def _backward():\n            self.grad += out.grad * out.dato   # d(e^a)/da = e^a\n        out._backward = _backward\n        return out\n\ndef orden_topologico(salida):\n    visto, orden = set(), []\n    def visitar(v):                            # DFS en postorden\n        if id(v) not in visto:\n            visto.add(id(v))\n            for e in v.entradas:\n                visitar(e)\n            orden.append(v)\n    visitar(salida)\n    return orden\n\ndef retropropagar(salida):\n    orden = orden_topologico(salida)\n    salida.grad = 1.0                          # semilla\n    for v in reversed(orden):                  # de la salida hacia las hojas\n        v._backward()\n    return orden\n\ndef f(x1, x2):\n    return x1 + (1.5 * x1 + 2.0 * x2).exp()\n\nx1, x2 = Valor(3.0), Valor(0.5)\ny = f(x1, x2)\norden = retropropagar(y)\nprint(\"orden:\", [v.op or f\"hoja {v.dato}\" for v in orden])\nprint(f\"y = {y.dato:.4f} | dy/dx1 = {x1.grad:.4f} | dy/dx2 = {x2.grad:.4f}\")\n\nh = 1e-6                                       # diferencias centrales en doble precisión\nn1 = (f(Valor(3 + h), Valor(0.5)).dato - f(Valor(3 - h), Valor(0.5)).dato) / (2 * h)\nn2 = (f(Valor(3.0), Valor(0.5 + h)).dato - f(Valor(3.0), Valor(0.5 - h)).dato) / (2 * h)\nprint(f\"numérico: dy/dx1 = {n1:.4f} | dy/dx2 = {n2:.4f}\")\n\n# Regla vectorial: si y = W x, el adjunto de x es W^T por el adjunto de y\nW = np.array([[1.0, 2.0, 0.0], [0.0, -1.0, 3.0]])\ny_bar = np.array([0.5, -2.0])\nprint(\"x_bar = W^T y_bar =\", W.T @ y_bar)",
+      "salida": "orden: ['hoja 3.0', 'hoja 1.5', '*', 'hoja 0.5', 'hoja 2.0', '*', '+', 'exp', '+']\ny = 247.6919 | dy/dx1 = 368.0379 | dy/dx2 = 489.3839\nnumérico: dy/dx1 = 368.0379 | dy/dx2 = 489.3839\nx_bar = W^T y_bar = [ 0.5  3.  -6. ]",
+      "pie": "Corre con Python (y NumPy solo para la última parte). Es un motor de modo inverso mínimo: cada operación guarda sus entradas y una función que reparte el adjunto; orden_topologico hace la DFS en postorden y retropropagar recorre al revés. No es la solución de la Tarea 2, que tiene otra interfaz (Variable, Function y tensores), pero la idea es la misma."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Lo mismo con PyTorch: el grafo se arma mientras calculás",
+      "lenguaje": "python",
+      "codigo": "# pip install torch   (no se ejecutó acá: este entorno no tiene PyTorch)\nimport torch\n\nx1 = torch.tensor(3.0, dtype=torch.float64, requires_grad=True)\nx2 = torch.tensor(0.5, dtype=torch.float64, requires_grad=True)\ny = x1 + torch.exp(1.5 * x1 + 2.0 * x2)\n\nprint(y.grad_fn)          # el nodo que creó y: la puerta de entrada al grafo hacia atrás\ny.backward()             # modo inverso desde y, semilla 1\nprint(x1.grad, x2.grad)  # deberían coincidir con el juguete: ~368.0379 y ~489.3839\n\n# Verificación automática con diferencias finitas (usa float64, como pide la clase)\nf = lambda a, b: a + torch.exp(1.5 * a + 2.0 * b)\nprint(torch.autograd.gradcheck(f, (x1, x2)))",
+      "pie": "Requiere instalar PyTorch (pip install torch); no se ejecutó en este entorno. gradcheck compara contra diferencias finitas y pide float64. Según la documentación oficial (Autograd mechanics), autograd es un sistema de modo inverso que graba un DAG de objetos Function, cada tensor apunta a él con grad_fn y el grafo se rehace desde cero en cada iteración."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Cómo se arma un framework: grafo estático, grafo dinámico y sesión",
+      "md": "**Qué le pedimos a un framework.** La clase lo resume en tres palabras: **expresivo** (cualquier red, operadores propios), **productivo** (no escribir CUDA a mano y tener diferenciación automática) y **eficiente** (escalar a datos y modelos grandes, con aceleración por hardware sin que vos la programes).\n\n**Los principios de diseño de TensorFlow.** El paper de TensorFlow (OSDI 2016) describe un programa en **dos fases**: primero definís un **grafo de flujo de datos** simbólico, con *placeholders* donde van a entrar los datos; después se **ejecuta una versión optimizada** de ese grafo en los dispositivos disponibles. Esa **ejecución diferida** le da al sistema una vista global del programa: puede reordenar, ubicar operaciones en distintos dispositivos y lanzar kernels según las dependencias. Los componentes que muestra la clase son **placeholders** (entradas que reciben valores al ejecutar, en TensorFlow 1), **variables** (estado que persiste: los parámetros), **constantes**, **operaciones** (con su `forward` y su `backward`) y la **sesión**, que liga el grafo a CPU o GPU y lo recorre en orden topológico tomando los datos de un diccionario `feed_dict`.\n\nEl ejemplo clásico es `h = tf.nn.relu(tf.matmul(x, W) + b)` con `W` de 784 × 100, `b` de 100 y `x` un placeholder de 1 × 784. La pérdida también es un nodo, y cuando pedís `GradientDescentOptimizer(0.5).minimize(cross_entropy)`, el optimizador **agrega al grafo** los nodos del gradiente. El paper explica que la biblioteca busca desde la pérdida hacia los parámetros y suma las contribuciones de cada camino, que es exactamente la regla de los adjuntos que vimos. Como el gradiente es parte del grafo, también se puede repartir entre dispositivos.\n\n**PyTorch: grafo dinámico.** PyTorch eligió lo contrario: ejecución **inmediata** (*eager*). Cada operación se calcula en el momento y, de paso, autograd anota el nodo en el grafo. La documentación oficial lo dice así: el grafo se recrea desde cero en cada iteración, y por eso podés usar `if` y `for` comunes de Python, y lo que se deriva es exactamente lo que corrió. Depurás como cualquier programa, a cambio de que el sistema vea una operación por vez. **JAX** toma un tercer camino: transformaciones funcionales como `grad` y `jit` aplicadas a funciones puras.\n\n**Un caso real.** El paper de TensorFlow cuenta que, en su primer año, **más de 150 equipos de Google** lo usaron, y muestra entrenamiento distribuido de Inception-v3 que llega a unas **2.300 imágenes por segundo con 200 *workers*** (con rendimientos decrecientes a medida que se agregan más). En una sola máquina, con AlexNet, su tiempo por paso (81 ms) iguala al de Torch."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "PyTorch, TensorFlow, JAX y NumPy según la clase",
+      "columnas": [
+        "",
+        "PyTorch",
+        "TensorFlow",
+        "JAX",
+        "NumPy"
+      ],
+      "filas": [
+        [
+          "Uso principal",
+          "Deep learning",
+          "Deep learning",
+          "Cómputo numérico y ML",
+          "Cómputo numérico"
+        ],
+        [
+          "Paradigma",
+          "Dinámico (inmediato)",
+          "Estático (modo grafo) o inmediato",
+          "Transformaciones funcionales",
+          "Procedural"
+        ],
+        [
+          "Autograd",
+          "Grafo dinámico",
+          "Grafo estático",
+          "Funcional, con grad y jit",
+          "No tiene"
+        ],
+        [
+          "Hardware",
+          "CPU, GPU, TPU",
+          "CPU, GPU, TPU",
+          "CPU, GPU, TPU",
+          "Solo CPU"
+        ],
+        [
+          "Paralelismo",
+          "DataParallel o DDP",
+          "tf.distribute",
+          "pmap",
+          "Ninguno"
+        ]
+      ],
+      "pie": "Tabla de la diapositiva de frameworks de la clase (Lei Li), traducida."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "La Tarea 2: Minitorch Framework",
+      "md": "La tarea de la semana te hace construir el corazón de **MiniTorch**, la biblioteca didáctica que venís completando: operaciones con tensores con **diferenciación automática**, y con eso una red que clasifica el sentimiento de oraciones de **SST-2**. Vale 100 puntos en tres problemas, y el código va solo entre las marcas `BEGIN HW2_x` y `END HW2_x`:\n\n- **Problema 1, diferenciación automática (40 puntos)**, en `minitorch/autodiff.py`. Las derivadas de cada operación ya están en `minitorch.Function.backward`; vos escribís el recorrido del grafo: `topological_sort(variable)`, que devuelve el orden topológico **invertido** con una DFS en postorden (cada nodo se agrega al **frente** después de visitar a sus hijos), y `backpropagate(variable, deriv)`, que recorre ese orden y acumula las derivadas en las hojas. La consigna recomienda leer primero el protocolo `Variable`.\n- **Problema 2, la red (30 puntos)**, en `project/run_sentiment.py`: una clase `Linear` (pesos 2D, sesgo 1D) y una `Network` que promedia los embeddings a lo largo de la oración, aplica una lineal a `hidden_dim`, ReLU, *dropout*, otra lineal al número de clases y una sigmoide. La entrada tiene forma [lote × largo de oración × dimensión de embedding].\n- **Problema 3, entrenamiento (30 puntos)**: `binary_cross_entropy_loss`, completar `SentenceSentimentTrain.train` con entrenamiento y validación, y entrenar con `bash run_sentiment.sh`. La meta es una **exactitud de validación de al menos 75 %**. La primera corrida baja los embeddings GloVe.\n\nPara el entorno, la consigna usa `uv venv --python=3.12`, clona `llmsys_hw2`, instala con `uv pip install -Ue .` y prueba cada parte con `python -m pytest -l -v -k autodiff` (o `linear`, `network`). Recordá que el curso prohíbe usar agentes de IA para hacer las tareas."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes, costos y límites",
+      "md": "**En los kernels:**\n\n- **Olvidar un `__syncthreads()`** en el bucle de mosaicos. Funciona casi siempre y falla de vez en cuando: corré varias veces y compará contra la versión de CPU.\n- **Poner `__syncthreads()` dentro de un `if`** que no todos los hilos del bloque cumplen. Algunos hilos esperan en la barrera y otros nunca llegan: el kernel se cuelga o da resultados indefinidos.\n- **Suponer que N es múltiplo del mosaico.** El kernel de la clase lo asume. Para tamaños arbitrarios, los hilos que caen fuera de la matriz tienen que cargar ceros en `As` y `Bs` y no escribir en C, pero igual tienen que llegar a las barreras.\n\n**En la diferenciación automática:**\n\n- **Pisar en lugar de acumular** el gradiente de un nodo que se usa varias veces. Con `=`, x₁ del ejemplo daría 367,04 en vez de 368,04.\n- **No poner a cero los gradientes entre pasos.** En PyTorch los gradientes de las hojas se acumulan; si no los reiniciás (por ejemplo con `optimizer.zero_grad()`), cada paso suma el anterior.\n\n**El costo que no se ve:** la pasada hacia atrás necesita los valores intermedios de la pasada hacia adelante (en el juguete, `out.dato` en `exp` y `otro.dato` en `*`). En una red grande, guardar las activaciones de todas las capas para la pasada hacia atrás es uno de los grandes consumos de memoria al entrenar, que se suma a los pesos y a sus gradientes."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: extender el motor de juguete y ubicar tu kernel en la H100",
+      "md": "Vas a agregarle dos operaciones al motor de diferenciación automática, verificar sus gradientes como pide la clase, y repetir la cuenta de intensidad con los números de la H100.",
+      "pasos": [
+        "Copiá el motor de juguete de la lección (la clase `Valor` con `orden_topologico` y `retropropagar`).",
+        "Agregá `relu()` (derivada 1 si la entrada es positiva, 0 si no) y `log()` (derivada 1/x), cada una con su `_backward` que **acumule** con `+=`.",
+        "Definí L = log(relu(w₁ · x) · w₂ + 1) con w₁ = 0,8, w₂ = −0,5 y x = 2. Calculá a mano L, ∂L/∂w₁ y ∂L/∂w₂.",
+        "Corré `retropropagar(L)` y compará con tu cuenta y con diferencias centrales (h = 10⁻⁶).",
+        "Con los datos de la H100 de la clase (67 TFLOPS FP32 y 3,35 TB/s), calculá el techo del kernel ingenuo y el del kernel con T = 32, y qué porcentaje del pico es cada uno.",
+        "Extra: probá w₁ = −0,8. ¿Qué gradiente recibe w₁ y por qué?"
+      ],
+      "listo": "Está bien si: L = −1,6094, ∂L/∂w₁ = −5 y ∂L/∂w₂ = 8 coinciden en tu cuenta, en el motor y en las diferencias finitas (hasta el cuarto decimal); el ingenuo da 837,5 GFLOPS (1,25 % del pico) y el de T = 32 da 26,8 TFLOPS (40 % del pico); y en el extra el gradiente de w₁ es 0.",
+      "solucion": "Código: `relu` hace `self.grad += out.grad * (1.0 if self.dato > 0 else 0.0)` y `log` hace `self.grad += out.grad / self.dato`; con eso, `L = ((w1 * 2.0).relu() * w2 + 1.0).log()` y `retropropagar(L)` dan `w1.grad = -5.0` y `w2.grad = 8.0`.\n\nA mano: h = relu(0,8 × 2) = 1,6; u = 1,6 × (−0,5) + 1 = 0,2; L = ln 0,2 = −1,6094. Hacia atrás: ∂L/∂u = 1/0,2 = 5; ∂L/∂w₂ = 5 × h = 8; ∂L/∂h = 5 × w₂ = −2,5; la ReLU deja pasar porque 1,6 > 0, así que ∂L/∂w₁ = −2,5 × x = −5.\n\nH100: ingenuo, 3.350 GB/s × 0,25 = 837,5 GFLOPS, que es 837,5 / 67.000 = 1,25 % del pico; con T = 32, 3.350 × 8 = 26.800 GFLOPS, el 40 %. En la H100 el mismo mosaico rinde menos fracción del pico que en la A100 (79 %): el cómputo creció más que el ancho de banda.\n\nExtra: con w₁ = −0,8, w₁ · x = −1,6 y la ReLU da 0 con derivada 0, así que ∂L/∂w₁ = 0. Es una neurona \"muerta\" para ese ejemplo: no aprende nada de él."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Esta semana tiene dos mitades que se tocan. Abajo, una GPU rinde lo que rinde su memoria: con 0,25 FLOP por byte usás el **2,5 %** de una A100, y la salida es **reutilizar** cada dato (mosaicos en memoria compartida), pedirlo **en bloque** (coalescencia) y no chocar en los **bancos**. Arriba, un framework convierte tu red en un **grafo de cómputo** y obtiene todos los gradientes con una sola pasada hacia atrás en **orden topológico inverso**, multiplicando por la derivada local y **sumando** cuando un nodo se usa varias veces. Cuando escribís `loss.backward()` en PyTorch, pasan las dos cosas: el grafo decide qué calcular y kernels como los de cuBLAS deciden qué tan rápido."
+    }
+  ],
+  "resumen": [
+    "Una GPU rinde lo que le da su memoria: el kernel ingenuo de multiplicación de matrices hace **0,25 FLOP por byte** y en una A100 queda limitado a unos 484 GFLOPS, el 2,5 % del pico FP32.",
+    "Con **mosaicos en memoria compartida** cada dato traído de memoria global se reutiliza T veces y la intensidad sube a **T/4**; las dos barreras `__syncthreads()` por fase son obligatorias.",
+    "Los accesos de un warp tienen que ser **contiguos** para coalescerse en ráfagas de 32 bytes, y la memoria compartida tiene **32 bancos**: una columna de relleno evita el conflicto de 32 vías al transponer.",
+    "CSR guarda solo los no ceros con `data`, `col_index` y `row_ptr`, y **cuBLAS** ofrece GEMM ya optimizado, con orden por columnas.",
+    "Un framework representa la red como **grafo de cómputo**, lo evalúa en orden topológico y obtiene todos los gradientes con una pasada hacia atrás que multiplica derivadas locales y **suma** contribuciones (**diferenciación automática** en modo inverso).",
+    "TensorFlow nació con **ejecución diferida** sobre un grafo estático; PyTorch rehace el grafo en cada iteración; la Tarea 2 te hace escribir `topological_sort` y `backpropagate` en MiniTorch."
+  ],
+  "glosario": [
+    {
+      "es": "Intensidad aritmética",
+      "en": "Arithmetic intensity",
+      "def": "Operaciones de punto flotante por byte leído de memoria global; decide si un kernel está limitado por memoria o por cómputo."
+    },
+    {
+      "es": "Mosaicos (tiling)",
+      "en": "Tiling",
+      "def": "Técnica que carga submatrices en memoria compartida para que cada dato traído de memoria global se reutilice muchas veces."
+    },
+    {
+      "es": "Coalescencia de memoria",
+      "en": "Memory coalescing",
+      "def": "Unión de los accesos contiguos de los hilos de un warp en pocas transacciones de memoria global."
+    },
+    {
+      "es": "Conflicto de bancos",
+      "en": "Shared memory bank conflict",
+      "def": "Serialización que ocurre cuando varios hilos de un warp piden palabras distintas de un mismo banco de memoria compartida."
+    },
+    {
+      "es": "Formato CSR",
+      "en": "Compressed Sparse Row",
+      "def": "Representación de una matriz dispersa con los valores no nulos, sus columnas y el inicio de cada fila."
+    },
+    {
+      "es": "cuBLAS",
+      "en": "CUDA Basic Linear Algebra Subroutines",
+      "def": "Biblioteca de NVIDIA con rutinas de álgebra lineal optimizadas para GPU, como cublasSgemm."
+    },
+    {
+      "es": "Grafo de cómputo",
+      "en": "Computation graph",
+      "def": "Grafo dirigido sin ciclos cuyos nodos son variables u operaciones y cuyas aristas llevan valores entre ellas."
+    },
+    {
+      "es": "Diferenciación automática",
+      "en": "Automatic differentiation",
+      "def": "Cálculo exacto de derivadas aplicando la regla de la cadena sobre el grafo de cómputo, sin derivar a mano."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Un kernel hace 2 FLOP por cada 8 bytes que lee de memoria global y corre en una GPU de 1.935 GB/s y 19,5 TFLOPS. ¿Cuál es su techo de rendimiento?",
+      "opciones": [
+        "19,5 TFLOPS",
+        "483,75 GFLOPS",
+        "7,74 TFLOPS",
+        "1.935 GFLOPS"
+      ],
+      "correcta": 1,
+      "explicacion": "La intensidad es 2/8 = 0,25 FLOP/B y el techo por memoria es 1.935 × 0,25 = **483,75 GFLOPS**, muy debajo del pico de cómputo: está limitado por memoria."
+    },
+    {
+      "pregunta": "En la multiplicación por mosaicos de ancho T, ¿por qué sube la intensidad aritmética a T/4?",
+      "opciones": [
+        "Porque cada hilo hace T veces menos operaciones",
+        "Porque cada float traído de memoria global se usa T veces desde memoria compartida",
+        "Porque la memoria compartida es T veces más grande",
+        "Porque __syncthreads() acelera la memoria global"
+      ],
+      "correcta": 1,
+      "explicacion": "Por fase, cada hilo lee 2 floats (8 bytes) y hace 2T FLOP: 2T/8 = T/4. La ganancia viene de la **reutilización** en memoria compartida."
+    },
+    {
+      "pregunta": "Al transponer con smemArray[32][32], el warp lee una columna del arreglo y tarda 32 veces más de lo esperado. ¿Qué lo arregla?",
+      "opciones": [
+        "Usar memoria global en lugar de compartida",
+        "Declarar smemArray[32][33]",
+        "Sacar el __syncthreads()",
+        "Usar bloques de 1.024 × 1.024 hilos"
+      ],
+      "correcta": 1,
+      "explicacion": "Con 32 bancos de 4 bytes, las palabras de una columna de ancho 32 caen en el mismo banco. La columna de **relleno** corre cada fila un banco y la columna queda repartida."
+    },
+    {
+      "pregunta": "Para y = x₁ + exp(1,5·x₁ + 2,0·x₂) con x₁ = 3 y x₂ = 0,5, ¿cuánto vale ∂y/∂x₁?",
+      "opciones": [
+        "1",
+        "244,69",
+        "367,04",
+        "368,04"
+      ],
+      "correcta": 3,
+      "explicacion": "x₁ aparece en dos caminos y sus contribuciones se **suman**: 1 por la suma directa y 1,5 × e^5,5 ≈ 367,04 por la exponencial, total ≈ 368,04."
+    },
+    {
+      "pregunta": "¿Qué diferencia de diseño señala la clase entre TensorFlow 1 y PyTorch?",
+      "opciones": [
+        "TensorFlow no tiene diferenciación automática",
+        "TensorFlow define primero un grafo simbólico y lo ejecuta después en una sesión; PyTorch arma el grafo mientras ejecuta",
+        "PyTorch solo corre en CPU",
+        "PyTorch necesita placeholders y sesiones"
+      ],
+      "correcta": 1,
+      "explicacion": "TensorFlow 1 usa **ejecución diferida** sobre un grafo estático; PyTorch usa ejecución inmediata y recrea el grafo en cada iteración."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "11-868 LLM Systems (otoño 2026): cronograma oficial",
+      "url": "https://llmsystem.github.io/llmsystem2026fall/docs/Syllabus"
+    },
+    {
+      "nombre": "Diapositivas: GPU Acceleration (Lei Li)",
+      "url": "https://llmsystem.github.io/llmsystem2026fall/slides/llmsys-03-gpu-acceleration.pdf"
+    },
+    {
+      "nombre": "Diapositivas: Deep Learning Framework and Auto Differentiation (Lei Li)",
+      "url": "https://llmsystem.github.io/llmsystem2026fall/slides/llmsys-04-dlframework.pdf"
+    },
+    {
+      "nombre": "Tarea 2: Minitorch Framework",
+      "url": "https://llmsystem.github.io/llmsystemhomework/assignment_2/"
+    },
+    {
+      "nombre": "Abadi et al. (OSDI 2016): TensorFlow: A System for Large-Scale Machine Learning",
+      "url": "https://www.usenix.org/system/files/conference/osdi16/osdi16-abadi.pdf"
+    },
+    {
+      "nombre": "Baydin et al.: Automatic differentiation in machine learning: a survey",
+      "url": "https://arxiv.org/abs/1502.05767"
+    },
+    {
+      "nombre": "PyTorch: Autograd mechanics",
+      "url": "https://docs.pytorch.org/docs/main/notes/autograd.html"
+    }
+  ],
+  "verificado": "2026-12-16",
+  "videos": [
+    {
+      "titulo": "Algoritmo Propagación hacia Atras (BackPropagation) - YouTube",
+      "url": "https://www.youtube.com/watch?v=tgImBcRgwTw",
+      "idioma": "es",
+      "tema": "Retropropagación paso a paso",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "L6.2 Understanding Automatic Differentiation via Computation Graphs - YouTube",
+      "url": "https://www.youtube.com/watch?v=oY6-i2Ybin4",
+      "idioma": "en",
+      "tema": "Diferenciación automática con grafos de cómputo",
+      "verificado": "2026-12-16"
+    },
+    {
+      "titulo": "CUDA Crash Course: Cache Tiled Matrix Multiplication - YouTube",
+      "url": "https://www.youtube.com/watch?v=3xfyiWhtvZw",
+      "idioma": "en",
+      "tema": "Multiplicación de matrices por mosaicos en CUDA",
+      "verificado": "2026-12-16"
+    }
+  ]
+}
