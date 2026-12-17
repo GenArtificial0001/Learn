@@ -2,13 +2,13 @@
 
 Este archivo es para retomar el proyecto sin contexto previo, sea una persona o una IA. Dice qué es Learn, cómo está hoy, qué se decidió y por qué, qué falta decidir y qué sigue. Se actualiza con cada subida a `main`, igual que [CHANGELOG.md](CHANGELOG.md).
 
-**Última actualización:** 17/12/2026 07:00 (Argentina) · versión 1.33.4
+**Última actualización:** 17/12/2026 07:30 (Argentina) · versión 1.33.5
 
 ## Cómo retomar (leé esto primero)
 
 Esta sección se actualiza al terminar cada paso, aunque sea chico, y se sube a `main` en el momento.
 
-**Último commit de trabajo:** el de la versión 1.33.4 (criterio del contador). Antes: `744bc0c` (1.33.3, harness) y `143b5d5` (1.33.2). Confirmalo con `git log --oneline -3`.
+**Último commit de trabajo:** el de la versión 1.33.5 (precios estimados en el contador). Antes: `f419145` (1.33.4) y `744bc0c` (1.33.3, harness). Confirmalo con `git log --oneline -3`.
 
 **Si es tu primera vez acá:** leé [AGENTS.md](AGENTS.md) antes de tocar nada.
 

@@ -2,7 +2,7 @@
 
 - **Estado:** Hecha
 - **Desde:** 17/12/2026 (1.33.0) · **Última revisión:** 17/12/2026
-- **Decisiones:** [0006](../decisiones/0006-contador-dinero-ahorrado.md), [0007](../decisiones/0007-precio-de-learn-se-resta.md), [0011](../decisiones/0011-contador-suma-todo.md)
+- **Decisiones:** [0006](../decisiones/0006-contador-dinero-ahorrado.md), [0007](../decisiones/0007-precio-de-learn-se-resta.md), [0011](../decisiones/0011-contador-suma-todo.md), [0012](../decisiones/0012-precios-estimados.md)
 
 ## Qué hace
 
@@ -14,7 +14,8 @@
 
 En `data/carreras.json`:
 
-- `programas[].costo`: `{monto, moneda (ARS o USD), detalle, cuenta, fuente (https), consultado (fecha)}`, o `{sin_precio: true, nota, consultado}` si la institución no publica precio. Puede tener `revisar` (fecha) si el monto ya no aparece en su página.
+- `programas[].costo`: `{monto, moneda (ARS o USD), detalle, cuenta, fuente (https), consultado (fecha)}`. Puede tener `revisar` (fecha) si el monto ya no aparece en su página, y `buscar` (la cifra que publica la fuente, como una cuota o una tarifa, cuando el monto es una cuenta).
+- Si la institución no publica precio: `estimado: true`, `comparable` (qué curso similar se usó) y `nota` (por qué, qué se tomó y en qué difiere), con la fuente del curso comparable. Solo entra en el total; la web no lo muestra por programa. Queda `{sin_precio: true, nota, consultado}` para un programa sin precio y sin comparable.
 - `cotizacion`: `{usd_ars, tipo, fuente, fecha}`, dólar oficial vendedor de DolarApi.
 - `precio_learn`: `{monto, moneda, nota}`, hoy 0.
 
@@ -24,9 +25,17 @@ En `data/carreras.json`:
 
 Los domingos la acción "Videos" corre `tools/actualizar_precios.py`: actualiza el dólar, entra a la fuente de cada precio y, si el monto sigue publicado, renueva `consultado`; si no aparece, marca `revisar`. Si la página no responde, no toca nada. Nunca cambia un monto. Resumen en `data/precios_revision.json`.
 
-## Estado de los datos (16/12/2026)
+## Estado de los datos (17/12/2026)
 
-26 programas: 21 con precio, 5 sin precio publicado (Digital House, ITBA, Henry, Berkeley y Microsoft AI-103). Total: ARS 461.193.910, con el dólar a 1.645.
+26 programas: 21 con precio publicado y 5 con precio estimado. Total: ARS 473.974.127 con el dólar a 1.645 (del 16/12/2026), de los cuales ARS 12.780.217 son estimados.
+
+| Programa | Estimado | Curso comparable |
+|---|---|---|
+| Digital House, IA en Programación | USD 108 | EducacionIT, Curso de IA para programadores (precio de lista; 12 h en vivo) |
+| ITBA, Desarrollador de Agentes de IA | ARS 1.615.602 | UCEMA, AI Summer Bootcamp (6 cuotas de $269.267; unas 40 h en vivo) |
+| Henry, AI Engineering | USD 4.000 | Total del pago diferido de Henry (Acuerdo de Ingresos Compartidos) |
+| UC Berkeley, Agentic AI | USD 2.580 | Berkeley Summer Sessions como visitante: 3 unidades × USD 660 + USD 600 (el MOOC se puede ver gratis) |
+| Microsoft, examen AI-103 | USD 99 | Lista de precios de Microsoft, examen role-based en Argentina |
 
 ## Criterio de cuenta (decidido)
 
@@ -36,3 +45,4 @@ Se suman todos los programas de Carreras, maestrías y licenciaturas incluidas (
 
 - 17/12/2026: implementado en la 1.33.0, con el criterio a confirmar.
 - 17/12/2026: criterio decidido, se suma todo (1.33.4). Hecha.
+- 17/12/2026: precio estimado con cursos similares para los 5 programas sin precio; la web muestra solo el total (1.33.5).

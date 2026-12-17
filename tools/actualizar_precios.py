@@ -9,6 +9,8 @@ Corre los domingos en la acción de GitHub "Videos", sin gastar tokens:
    - si la página carga pero el monto ya no está, lo marca con "revisar" (fecha) para que se revise a mano;
    - si la página no carga (o arma el precio con JavaScript), no toca nada.
    Nunca cambia un monto por su cuenta: un precio nuevo lo carga una persona (o Claude) leyendo la página.
+   Si el costo tiene "buscar", busca esa cifra (la cuota o la tarifa que publica la fuente) en vez del monto.
+   Los precios "estimado" (curso similar para un programa que no publica precio) se revisan igual, en la página del curso similar.
 3. Deja el resumen en data/precios_revision.json.
 
 Uso: python3 tools/actualizar_precios.py
@@ -86,7 +88,7 @@ def main():
         texto = cache[url]
         if texto is None:
             resumen["sin_respuesta"].append(p["id"])
-        elif aparece(k["monto"], texto):
+        elif aparece(k.get("buscar") or k["monto"], texto):  # 'buscar': la cifra que publica la fuente (cuota, tarifa) cuando el monto es una cuenta
             k["consultado"] = HOY
             k.pop("revisar", None)
             resumen["confirmados"].append(p["id"])

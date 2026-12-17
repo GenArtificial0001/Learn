@@ -188,7 +188,7 @@
   function costoProgramas(carreras) {
     const cot = (carreras && carreras.cotizacion) || null;
     const filas = [], sin = [];
-    let total = 0;
+    let total = 0, estimado = 0;
     const fechas = [];
     ((carreras && carreras.programas) || []).forEach((p) => {
       const k = p.costo;
@@ -197,14 +197,15 @@
       if (ars === null) { sin.push(p); return; }
       total += ars;
       if (k.consultado) fechas.push(k.consultado);
-      filas.push({ p, k, ars });
+      // los estimados (programas que no publican precio, con un curso similar) entran solo en el total, sin fila propia
+      if (k.estimado) estimado += ars; else filas.push({ p, k, ars });
     });
     fechas.sort();
     // precio de Learn (carreras.json → precio_learn, hoy 0): se resta de la suma para comparar
     const pl = (carreras && carreras.precio_learn) || { monto: 0, moneda: "ARS" };
     const learn = pl.moneda === "USD" ? (cot ? pl.monto * cot.usd_ars : 0) : (pl.monto || 0);
     const neto = Math.max(0, total - learn);
-    return { total, learn, neto, filas, sin, cot, desde: fechas[0] || "", hasta: fechas[fechas.length - 1] || "" };
+    return { total, estimado, learn, neto, filas, sin, cot, desde: fechas[0] || "", hasta: fechas[fechas.length - 1] || "" };
   }
   const pesos = (n) => "$" + Math.round(n).toLocaleString("es-AR");
 
@@ -1216,10 +1217,11 @@
     const tarjetaAhorro = costo.total ? `<div class="card ahorro" style="margin-top:16px" id="ahorro">
         <h3 style="margin-top:0">Dinero ahorrado</h3>
         <p class="ahorro-num"><b>${pesos(ahorro)}</b> <span class="muted">de ${pesos(costo.neto)}</span></p>
-        <p class="small muted">Es tu avance en el curso (${(pctCurso < 10 && pctCurso > 0 ? pctCurso.toFixed(1).replace(".", ",") : Math.round(pctCurso))}%) por lo que cuesta inscribirse en los programas que sigue Learn (${pesos(costo.total)})${costo.learn ? `, menos el precio de Learn (${pesos(costo.learn)})` : ", menos el precio de Learn, que hoy es gratis"}. Es un valor de referencia: suma los precios de inscripción de todos los programas de la sección Carreras, incluidas las maestrías y licenciaturas. Esos programas dan títulos oficiales (las universidades) o sus propios certificados (las escuelas y empresas); Learn no da títulos oficiales ni reemplaza esos títulos o certificados.</p>
+        <p class="small muted">Es tu avance en el curso (${(pctCurso < 10 && pctCurso > 0 ? pctCurso.toFixed(1).replace(".", ",") : Math.round(pctCurso))}%) por lo que cuesta inscribirse en los programas que sigue Learn (${pesos(costo.total)})${costo.learn ? `, menos el precio de Learn (${pesos(costo.learn)})` : ", menos el precio de Learn, que hoy es gratis"}. Es un valor de referencia: suma los precios de inscripción de todos los programas de la sección Carreras, incluidas las maestrías y licenciaturas. Esos programas dan títulos oficiales (las universidades) o sus propios certificados (las escuelas y empresas); Learn no da títulos oficiales ni reemplaza esos títulos o certificados.${costo.estimado ? " Incluye estimaciones para programas que no publican precio." : ""}</p>
         <details><summary>Ver los precios, sus fuentes y la cotización</summary>
         <div class="tabla-wrap"><table class="tabla"><thead><tr><th>Programa</th><th>Precio oficial</th><th>En pesos</th><th>Consultado</th></tr></thead><tbody>
         ${costo.filas.map(({ p, k, ars }) => `<tr><td>${esc(p.institucion)} · ${esc(p.nombre)}</td><td><a href="${esc(k.fuente)}" target="_blank" rel="noopener">${k.moneda === "USD" ? "US$" + k.monto.toLocaleString("es-AR") : pesos(k.monto)}</a>${k.detalle ? `<br><span class="small muted">${esc(k.detalle)}</span>` : ""}</td><td>${pesos(ars)}</td><td>${esc(k.consultado || "")}${k.revisar ? `<br><span class="small muted">a revisar</span>` : ""}</td></tr>`).join("")}
+        ${costo.estimado ? `<tr><td>Estimaciones para programas que no publican precio</td><td>—</td><td>${pesos(costo.estimado)}</td><td></td></tr>` : ""}
         </tbody></table></div>
         ${costo.cot ? `<p class="small">Los precios en dólares se pasan a pesos con el ${esc(costo.cot.tipo)} del ${esc(fechaLarga(costo.cot.fecha))}: ${pesos(costo.cot.usd_ars)} por dólar (<a href="${esc(costo.cot.fuente)}" target="_blank" rel="noopener">fuente</a>).</p>` : ""}
         ${costo.sin.length ? `<p class="small">Sin precio publicado, no se suman: ${costo.sin.map((p) => esc(p.institucion + " · " + p.nombre)).join("; ")}.</p>` : ""}

@@ -15,3 +15,4 @@ Un archivo por decisión, numerado en orden. Cada uno dice el contexto, la decis
 | [0009](0009-empresa-emisora-vacia.md) | Empresa emisora en blanco hasta que exista | 17/12/2026 | Vigente |
 | [0010](0010-harness-para-retomar.md) | Harness para retomar con cualquier IA | 17/12/2026 | Vigente |
 | [0011](0011-contador-suma-todo.md) | El contador suma todos los programas, maestrías incluidas | 17/12/2026 | Vigente |
+| [0012](0012-precios-estimados.md) | Precio estimado para los programas que no publican precio | 17/12/2026 | Vigente |

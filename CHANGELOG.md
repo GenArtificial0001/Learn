@@ -10,6 +10,12 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.33.5] - 2026-12-17
+
+### Cambiado
+- **Dinero ahorrado**: los 5 programas que no publican precio (Digital House, ITBA, Henry, UC Berkeley y el examen AI-103 de Microsoft) ahora suman al total con un precio estimado, tomado de un curso similar publicado. La web muestra solo el total, con la aclaración "Incluye estimaciones para programas que no publican precio". El total pasa a ARS 473.974.127. El curso comparable de cada uno está en data/carreras.json y en docs/specs/contador-ahorro.md (decisión 0012).
+- La revisión semanal de precios puede buscar en la fuente la cifra publicada (cuota o tarifa) cuando el monto es una cuenta.
+
 ## [1.33.4] - 2026-12-17
 
 ### Cambiado

@@ -229,6 +229,13 @@ def validar_carreras():
             https(donde, k.get("fuente"))
             if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(k.get("consultado", ""))):
                 errores.append(f"{donde}: falta 'consultado' (AAAA-MM-DD)")
+            # estimado: la institución no publica precio y se toma el de un curso similar, nombrado y con su fuente
+            if k.get("estimado") is not None and k.get("estimado") is not True:
+                errores.append(f"{donde}: 'estimado' va true o no va")
+            if k.get("estimado") and (not k.get("comparable") or not k.get("nota")):
+                errores.append(f"{donde}: un precio estimado necesita 'comparable' (qué curso se usó) y 'nota' (por qué y qué se tomó)")
+            if "buscar" in k and (not isinstance(k["buscar"], (int, float)) or isinstance(k["buscar"], bool) or k["buscar"] <= 0):
+                errores.append(f"{donde}: 'buscar' tiene que ser un número mayor que 0")
     pl = c.get("precio_learn")
     if not isinstance(pl, dict) or not isinstance(pl.get("monto"), (int, float)) or pl["monto"] < 0 or pl.get("moneda") not in ("ARS", "USD"):
         errores.append("carreras.json: falta 'precio_learn' con monto (0 si es gratis) y moneda ARS o USD")
