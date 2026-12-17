@@ -208,7 +208,13 @@ def main():
         if gusta is not None:
             v["me_gusta"] = gusta
 
+    inicio = time.time()
+    limite = float(os.environ.get("LIMITE_MIN", "0") or 0) * 60
+    cortado = 0
     for p in archivos:
+        if limite and time.time() - inicio > limite:
+            cortado += 1  # se acabó el tiempo de esta corrida: la próxima sigue desde acá
+            continue
         L = leer(p, {})
         lid = L.get("id")
         if not lid or (solo and lid not in solo):
@@ -312,6 +318,7 @@ def main():
     viejo = {k: v for k, v in rotos_prev.items() if k != "revisado"}
     if {k: v for k, v in nuevo.items() if k != "revisado"} != viejo or not ROTOS.exists():
         escribir(ROTOS, nuevo)
+    print(f"Lecciones que quedaron para la próxima corrida por tiempo: {cortado}")
     print(f"Rotos: {len(rotos)} · reemplazos: {len(cambios)} · lecciones que necesitan búsqueda: {len(set(sin_video))} · sin respuesta: {inciertos}")
 
 
