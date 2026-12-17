@@ -2,24 +2,27 @@
 
 Este archivo es para retomar el proyecto sin contexto previo, sea una persona o una IA. Dice qué es Learn, cómo está hoy, qué se decidió y por qué, qué falta decidir y qué sigue. Se actualiza con cada subida a `main`, igual que [CHANGELOG.md](CHANGELOG.md).
 
-**Última actualización:** 17/12/2026 08:29 (Argentina) · versión 1.36.0
+**Última actualización:** 17/12/2026 09:40 (Argentina) · versión 1.37.0
 
 ## Cómo retomar (leé esto primero)
 
 Esta sección se actualiza al terminar cada paso, aunque sea chico, y se sube a `main` en el momento.
 
-**Último commit de trabajo:** el de la 1.36.0 (módulos C-2301 a C-2308 de IBM y firma en la Certificación). Antes: `36d6b99` (1.35.0). Confirmalo con `git log --oneline -3`.
+**Último commit de trabajo:** el de la 1.37.0 (spec-driven development: 4 programas, 17 lecciones, exámenes, y correcciones del harness). Antes: `b120cb4` (1.36.0). Confirmalo con `git log --oneline -3`.
 
 **Si es tu primera vez acá:** leé [AGENTS.md](AGENTS.md) antes de tocar nada.
 
 **Qué se estaba haciendo y en qué paso exacto:**
-- **Certificación: publicada como prototipo (1.34.0).** Sección Certificación con los 31 cursos, exámenes de módulo, examen final (bancos en `data/examenes/`, 27 cursos), PDF con jsPDF y página Verificar con `data/certificaciones.json` vacía. Spec: [docs/specs/certificacion.md](docs/specs/certificacion.md). Cuando un programa termine sus módulos, `validar.py` avisa que le falta el banco del examen final: escribirlo como dice la spec.
+- **Spec-driven development: hecho (1.37.0).** 4 programas de referencia nuevos en Carreras (27 Platzi, 28 DeepLearning.AI, 29 Microsoft Learn, 30 Udemy), completos y certificables. Spec: [docs/specs/sdd.md](docs/specs/sdd.md), decisión [0014](docs/decisiones/0014-sdd-como-programas-de-referencia.md).
+- **Curso de harness: pedido, sin empezar.** El responsable lo pidió el 17/12/2026 como curso aparte de SDD (pasó dos cursos de Udemy, un informe de LangChain y un video). Va antes de seguir con C-2309.
+- **Certificación: publicada como prototipo (1.34.0).** Sección Certificación con los 35 cursos, exámenes de módulo, examen final (bancos en `data/examenes/`, 31 cursos), PDF con jsPDF y página Verificar con `data/certificaciones.json` vacía. Spec: [docs/specs/certificacion.md](docs/specs/certificacion.md). Cuando un programa termine sus módulos, `validar.py` avisa que le falta el banco del examen final: escribirlo como dice la spec.
 - Los módulos de programas van por **C-2308** (IBM AI Engineering, módulo 8). El próximo es **C-2309**. Quedan 23, listados en `tools/pendientes_programas.txt` (el primero de la lista es el próximo).
 - La acción "Videos" elige sola los videos de las lecciones nuevas al subir `data/videos_candidatos.json`; las anteriores ya los tienen.
 - No hay ningún archivo a medio editar: todo lo hecho está subido.
 
 **Siguiente paso concreto:**
-1. Seguir los módulos: `python3 tools/modulos/armar_entrada.py`, escribir de C-2309 en adelante siguiendo `tools/modulos/PROMPT_C.md` y `tools/modulos/AGREGADO.md`, integrar con `python3 tools/modulos/integrar.py C-2309 ...` y cerrar la tanda (CHANGELOG, `?v=`, `paginas.py`, `validar.py`, subir). Detalle en [tools/modulos/LEEME.md](tools/modulos/LEEME.md) y [docs/specs/modulos-programas.md](docs/specs/modulos-programas.md).
+1. Curso de harness: revisar los cursos de referencia, escribir la spec y las lecciones con el ejemplo del propio harness de Learn (como en SDD).
+2. Seguir los módulos: `python3 tools/modulos/armar_entrada.py`, escribir de C-2309 en adelante siguiendo `tools/modulos/PROMPT_C.md` y `tools/modulos/AGREGADO.md`, integrar con `python3 tools/modulos/integrar.py C-2309 ...` y cerrar la tanda (CHANGELOG, `?v=`, `paginas.py`, `validar.py`, subir). Detalle en [tools/modulos/LEEME.md](tools/modulos/LEEME.md) y [docs/specs/modulos-programas.md](docs/specs/modulos-programas.md).
 
 **Comandos que vas a usar:**
 
@@ -59,20 +62,20 @@ Antes de subir cualquier cambio: `python3 tools/validar.py` tiene que terminar e
 
 | Qué | Cuánto |
 |---|---|
-| Lecciones publicadas | 437 |
+| Lecciones publicadas | 454 |
 | Temario (L-) | 109 de 109, completo |
 | Práctica "Aprendé a usar" (P-) | 66 |
 | Carrera de AI Engineer (E-) | 40 |
-| Módulos de programas (C-) | 218 publicados, 23 pendientes |
+| Módulos de programas (C-) | 235 publicados, 23 pendientes (30 programas) |
 | Temas nuevos salidos de noticias (N-) | 4 |
 | Novedades | 54 |
-| Términos del diccionario | 1.904 |
+| Términos del diccionario | 2.015 |
 | Lecciones con videos elegidos por vistas y "me gusta" | todas |
-| Preguntas de cuestionario | 2.232, una tanda por lección |
+| Preguntas de cuestionario | 2.397, una tanda por lección |
 
 **Pendiente con números**
 
-- 23 módulos de programas sin lección. La lista exacta está en [`tools/pendientes_programas.txt`](tools/pendientes_programas.txt), que solo se achica. Faltan C-2309 en adelante: IBM AI Engineering (5), DeepLearning.AI, Hugging Face y Anthropic Academy. Se escriben en tandas de 16, con el mismo formato y detalle que las anteriores.
+- 23 módulos de programas sin lección. La lista exacta está en [`tools/pendientes_programas.txt`](tools/pendientes_programas.txt), que solo se achica. Faltan C-2309 en adelante: IBM AI Engineering (5), DeepLearning.AI, Hugging Face y Anthropic Academy. Se escriben en tandas de 8 a 17 lecciones con subagentes en paralelo (2 o 3 módulos cada uno), con el mismo formato y detalle que las anteriores.
 - Certificación de Learn: prototipo publicado (exámenes, PDF y Verificar). La firma ya está (Jorge Oscar Gamez · Ingeniero Informático). Falta definir por dónde se mandan los códigos a verificar.
 
 ## Decisiones y specs
@@ -87,5 +90,6 @@ Antes de subir cualquier cambio: `python3 tools/validar.py` tiene que terminar e
 
 ## Próximos pasos
 
-1. Seguir con los 23 módulos pendientes desde C-2309, en tandas validadas y anotadas en el CHANGELOG.
-2. Mantener la actualización diaria de las 00:00 (a mano si cambiás de IA, ver "Cómo retomar") y la pausa de subidas.
+1. Curso de harness (pedido el 17/12/2026).
+2. Seguir con los 23 módulos pendientes desde C-2309, en tandas validadas y anotadas en el CHANGELOG.
+3. Mantener la actualización diaria de las 00:00 (a mano si cambiás de IA, ver "Cómo retomar") y la pausa de subidas.

@@ -628,8 +628,28 @@ def validar_examenes():
                 errores.append(f"certificaciones.json: {k} necesita 'fecha' AAAA-MM-DD")
 
 
+def validar_spec_modulos():
+    # Compuerta contra el desvío de la spec: "Próxima:" de docs/specs/modulos-programas.md tiene que ser
+    # el primer pendiente de tools/pendientes_programas.txt (o "ninguna" si no quedan).
+    ruta = os.path.join(RAIZ, "docs", "specs", "modulos-programas.md")
+    if not os.path.exists(ruta):
+        return
+    txt = open(ruta, encoding="utf-8").read()
+    pend = [l.split()[0] for l in open(os.path.join(RAIZ, "tools", "pendientes_programas.txt"), encoding="utf-8") if l.startswith("C-")]
+    m = re.search(r"^- Próxima: (\S+?)\.?$", txt, re.M)
+    esperado = pend[0] if pend else "ninguna"
+    if not m:
+        errores.append("docs/specs/modulos-programas.md: falta la línea '- Próxima: C-XXXX.' en 'Dónde quedó'")
+    elif m.group(1) != esperado:
+        errores.append(f"docs/specs/modulos-programas.md dice 'Próxima: {m.group(1)}' y el primer pendiente es {esperado}: actualizá 'Dónde quedó'")
+    m = re.search(r"(\d+) pendientes", txt)
+    if m and int(m.group(1)) != len(pend):
+        errores.append(f"docs/specs/modulos-programas.md dice {m.group(1)} pendientes y tools/pendientes_programas.txt tiene {len(pend)}")
+
+
 main()
 validar_examenes()
+validar_spec_modulos()
 validar_candidatos_videos()
 validar_fuentes()
 validar_cambios()

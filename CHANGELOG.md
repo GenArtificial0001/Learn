@@ -10,6 +10,23 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.37.0] - 2026-12-17
+
+### Agregado
+- **Spec-driven development**: 4 programas de referencia nuevos en Carreras, completos, con su lección por módulo (17 lecciones, C-2701 a C-3008): Curso de Spec Driven Development de Platzi, Spec-Driven Development with Coding Agents de DeepLearning.AI con JetBrains, el módulo de GitHub Spec Kit de Microsoft Learn y Spec-Driven Development: From Vibe-Coding to AI Engineering de Udemy. Cada lección muestra el tema aplicado en el propio repositorio de Learn (constitución, specs con estado, decisiones, compuertas).
+- Grupo nuevo en Carreras: "Cursos en plataformas abiertas".
+- **Exámenes finales** de los 4 programas: ya se pueden certificar. Son 31 cursos certificables de 35.
+- 30 términos nuevos en el diccionario y los 4 videos que pasó el responsable como candidatos.
+- Acción de GitHub **"Validar"**: corre `tools/validar.py` en cada push a `main` y en cada pull request.
+
+### Cambiado
+- El contador "Dinero ahorrado" suma los 4 programas (Platzi US$249; DeepLearning.AI y Microsoft Learn gratis; Udemy estimado US$399,99).
+- `tools/validar.py` frena si la spec de módulos dice otra "Próxima" o otra cantidad de pendientes que `tools/pendientes_programas.txt`.
+- `CLAUDE.md` importa `AGENTS.md` con `@AGENTS.md`.
+
+### Corregido
+- La spec de módulos de programas decía "Última publicada: C-2103" con el registro en C-2308. Lo encontraron las propias lecciones nuevas.
+
 ## [1.36.0] - 2026-12-17
 
 ### Agregado

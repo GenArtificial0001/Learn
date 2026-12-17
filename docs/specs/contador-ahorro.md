@@ -28,7 +28,7 @@ Los domingos la acción "Videos" corre `tools/actualizar_precios.py`: actualiza 
 
 ## Estado de los datos (17/12/2026)
 
-26 programas: 21 con precio publicado y 5 con precio estimado. Total: ARS 473.974.127 con el dólar a 1.645 (del 16/12/2026), de los cuales ARS 12.780.217 son estimados.
+30 programas: 24 con precio publicado (algunos gratis) y 6 con precio estimado. Total: ARS 475.041.716 con el dólar a 1.645 (del 16/12/2026), de los cuales ARS 13.438.201 son estimados.
 
 | Programa | Estimado | Curso comparable |
 |---|---|---|
@@ -37,6 +37,7 @@ Los domingos la acción "Videos" corre `tools/actualizar_precios.py`: actualiza 
 | Henry, AI Engineering | USD 4.000 | Total del pago diferido de Henry (Acuerdo de Ingresos Compartidos) |
 | UC Berkeley, Agentic AI | USD 2.580 | Berkeley Summer Sessions como visitante: 3 unidades × USD 660 + USD 600 (el MOOC se puede ver gratis) |
 | Microsoft, examen AI-103 | USD 99 | Lista de precios de Microsoft, examen role-based en Argentina |
+| Udemy, Spec-Driven Development (Skliar) | USD 399,99 | Spec-Driven Development for Agentic AI (InformIT/Pearson, más de 4 h de video), precio de lista. Es un techo: en Udemy suele costar menos y su página no se pudo leer con precio |
 
 ## Criterio de cuenta (decidido)
 
@@ -48,3 +49,4 @@ Se suman todos los programas de Carreras, maestrías y licenciaturas incluidas (
 - 17/12/2026: criterio decidido, se suma todo (1.33.4). Hecha.
 - 17/12/2026: precio estimado con cursos similares para los 5 programas sin precio; la web muestra solo el total (1.33.5).
 - 17/12/2026: la barra muestra el total junto al ahorrado y el % y el dinero salen del mismo redondeo (1.33.6).
+- 17/12/2026: entran los 4 programas de spec-driven development: Platzi (US$249, plan anual como las otras rutas de Platzi), DeepLearning.AI y Microsoft Learn (gratis) y Udemy (estimado US$399,99). Total ARS 475.041.716 (1.37.0).

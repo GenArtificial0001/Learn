@@ -17,3 +17,4 @@ Un archivo por decisión, numerado en orden. Cada uno dice el contexto, la decis
 | [0011](0011-contador-suma-todo.md) | El contador suma todos los programas, maestrías incluidas | 17/12/2026 | Vigente |
 | [0012](0012-precios-estimados.md) | Precio estimado para los programas que no publican precio | 17/12/2026 | Vigente |
 | [0013](0013-alcance-certificacion.md) | Alcance de la Certificación y exámenes sin límite de tiempo | 17/12/2026 | Vigente |
+| [0014](0014-sdd-como-programas-de-referencia.md) | Spec-driven development como programas de referencia, con Learn como ejemplo | 17/12/2026 | Vigente |
