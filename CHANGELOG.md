@@ -10,6 +10,16 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.31.1] - 2026-12-17
+
+### Agregado
+- 6 novedades del 15 y 16 de diciembre: Gemini Titanium (modelo de ciberseguridad solo para socios aprobados), Gemini Live Duplex (Google, voz que escucha y habla a la vez), la "programación de máquinas raras" de OpenAI con GPT-6 Cyber, la propuesta de Anthropic de evaluadores independientes dentro de las empresas de IA, la red de reclutamiento para la guerra de Rusia que Anthropic sacó de Claude y el informe de OpenAI sobre IA en empresas.
+- Lección N-004: Criptografía post-cuántica: por qué la IA apuró la migración. Sale sin videos: se agotó el cupo de búsquedas y se completan en la próxima pasada.
+- 19 términos nuevos en el diccionario (1.818 en total) y formas nuevas para post-cuántica, criptografía de clave pública y firma digital.
+
+### Cambiado
+- Esta actualización diaria se hizo a mano: la rutina de las 00:00 armó el contenido pero no tenía permiso para subirlo a GitHub.
+
 ## [1.31.0] - 2026-12-17
 
 ### Agregado
