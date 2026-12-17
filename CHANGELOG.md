@@ -10,6 +10,12 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.27.1] - 2026-12-16
+
+### Agregado
+- **Videos para las 32 lecciones de 1.26.0 y 1.27.0** (C-1020 a C-1022, C-1101 a C-1120 y C-1201 a C-1209): 3 videos de YouTube en cada una, con uno en español primero cuando existe. Salen de 177 candidatos nuevos (5 o 6 por lección) que la acción "Videos" revisa con oEmbed y ordena por vistas.
+- C-1202, C-1203, C-1207, C-1208 y C-1209 (CS 336) solo tienen videos en inglés: las búsquedas en español no dieron nada que sirva.
+
 ## [1.27.0] - 2026-12-16
 
 ### Agregado
