@@ -1,0 +1,376 @@
+{
+  "id": "C-3630",
+  "titulo": "Pipelines y Optimización de Datos",
+  "subtitulo": "Convertí tus scripts en pipelines idempotentes e incrementales y hacé que usen menos memoria y tiempo",
+  "modulo": "Coderhouse · Carrera de Data Scientist · Módulo 30 (curso 3: Data Science II)",
+  "programa": "coderhouse-carrera-data-scientist",
+  "minutos": 26,
+  "nivel": "intermedio",
+  "objetivos": [
+    "Explicar qué es un pipeline de datos y diferenciar ETL de ELT",
+    "Diseñar etapas modulares con validación, carga idempotente con upsert y registro de corridas",
+    "Implementar cargas incrementales y elegir entre programar con cron u orquestar con un DAG",
+    "Medir tiempo y memoria antes de optimizar",
+    "Reducir memoria con tipos eficientes y tiempo con vectorización y cálculo en la base"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla el **módulo 30 de la Carrera de Data Scientist de Coderhouse**, el **módulo 6 de 17 del curso Data Science II: Machine Learning para la ciencia de datos** (nivel intermedio).\n\n**Título oficial del módulo:** Pipelines y Optimización de Datos\n\nCoderhouse publica solo el título; el detalle por clase está en un programa descargable sin enlace público. Lo que sigue es **desarrollo propio de Learn**, no el temario oficial ni una descripción de la clase de Coderhouse.\n\n**Lo que desarrollamos en Learn en este módulo:**\n\n1. Qué es un pipeline de datos y en qué se diferencia de un script suelto; ETL y ELT.\n2. Las propiedades de un buen pipeline: modular, validado, idempotente, incremental y observable.\n3. Cargas incrementales y *upsert* en la base.\n4. Programar y orquestar: cron, orquestadores y DAG.\n5. Optimizar: medir primero, tipos de datos eficientes, vectorización, leer menos y llevar el cálculo a la base.\n\nEste módulo trata pipelines **de datos**. Los pipelines **de machine learning** de scikit-learn (preprocesamiento y modelo encadenados) tienen su propio módulo más adelante: *ML Lab I: Preprocesamiento y Pipelines*. Viene después de *Data Acquisition II (APIs)*: lo que allá bajaste a mano, acá lo convertimos en un proceso que corre solo todos los días. En Learn tenés la base conceptual en [Extracción y transformación (ETL) e ingeniería de datos](#/leccion/L-031) y una mirada de nube en [Automatizar y orquestar pipelines](#/leccion/C-2205)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Del script que corrés a mano al pipeline que corre solo",
+      "md": "El primer análisis casi siempre es un notebook: leés un archivo, limpiás, unís, guardás. Funciona una vez. El problema aparece cuando hay que repetirlo **todos los días**: alguien tiene que acordarse de correrlo, en el orden correcto, con el archivo correcto, y darse cuenta si algo salió mal.\n\nUn **pipeline de datos** es una secuencia automatizada de pasos que lleva datos desde sus fuentes hasta un destino útil (una tabla analítica, un tablero, las features de un modelo), con reglas explícitas para cada paso. La forma clásica tiene tres etapas:\n\n- **Extraer** (*extract*): leer de las fuentes (bases, archivos, APIs), como vimos en los módulos de adquisición.\n- **Transformar** (*transform*): limpiar, validar, convertir tipos, unir, agregar, calcular columnas.\n- **Cargar** (*load*): escribir el resultado en el destino.\n\nSegún dónde ocurre la transformación se habla de **ETL** (se transforma antes de cargar, en un programa aparte) o **ELT** (se carga el dato crudo en el warehouse y se transforma ahí con SQL). ELT se volvió común con los warehouses en la nube, porque la base es la que tiene la potencia de cálculo y el crudo queda guardado para reprocesar. Para un data scientist la diferencia práctica es dónde vas a escribir la lógica: en pandas o en SQL."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Un pipeline diario con controles entre etapas",
+      "mermaid": "flowchart LR\n  A[\"Fuentes: base, CSV, API\"] --> B[\"Extraer\"]\n  B --> C[\"Guardar crudo con fecha\"]\n  C --> D[\"Validar esquema y reglas\"]\n  D --> E{\"¿Pasa los controles?\"}\n  E -- no --> F[\"Cuarentena y alerta\"]\n  E -- sí --> G[\"Transformar\"]\n  G --> H[\"Cargar con upsert en una transacción\"]\n  H --> I[\"Registrar corrida: filas, tiempo, estado\"]\n  I --> J[\"Tablero o features del modelo\"]",
+      "pie": "El crudo se guarda antes de transformar para poder reprocesar; la validación decide si la corrida sigue; la carga es una transacción, y cada corrida deja un registro."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Cinco propiedades de un buen pipeline",
+      "md": "**1. Modular.** Cada etapa es una función con entrada y salida claras (`extraer(dia) -> DataFrame`, `transformar(df) -> DataFrame`). Se puede probar por separado y reemplazar sin romper el resto. Nada de variables globales que una celda modifica y otra lee.\n\n**2. Validado.** Entre etapas se controla lo que pasa: columnas esperadas, tipos, rangos, cantidad de filas. Las filas que no cumplen no desaparecen en silencio: se cuentan, se guardan aparte (*cuarentena*) y se informan.\n\n**3. Idempotente.** Correr el pipeline dos veces con la misma entrada deja el destino igual que correrlo una vez. Es la propiedad más importante, porque los pipelines **fallan y se reintentan**: si un reintento duplica las ventas del día, el tablero miente. Se consigue cargando con una clave y *upsert* (insertar o actualizar), o borrando y recargando la partición del día dentro de una transacción.\n\n**4. Incremental.** Procesa solo lo nuevo o lo que cambió desde la última corrida, en lugar de todo el historial. Se guarda una **marca** de hasta dónde se procesó (la última fecha o el último id) y la próxima corrida pide desde ahí. Ahorra tiempo, dinero y cupo de APIs. Igual conviene poder hacer una **recarga completa** cuando cambian las reglas.\n\n**5. Observable.** Cada corrida deja registro: cuándo empezó y terminó, cuántas filas leyó, cargó y descartó, y si terminó bien. Si un día llegan 30 ventas cuando lo normal son 3.000, alguien tiene que enterarse antes de que el gerente vea el tablero.\n\nEl código que sigue arma un pipeline mínimo con las cinco propiedades, sobre SQLite: valida montos, carga con `INSERT ... ON CONFLICT DO UPDATE` (el *upsert* de SQLite, disponible desde la versión 3.24.0), registra cada corrida y se corre dos veces el mismo día para demostrar que no duplica."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Pipeline mínimo: extraer, validar, transformar, cargar con upsert y registrar",
+      "lenguaje": "python",
+      "codigo": "import sqlite3\nimport pandas as pd\n\n# Origen: lo que manda cada día el sistema de ventas (dos entregas simuladas)\nENTREGAS = {\n    \"2026-12-01\": \"id,fecha,sucursal,monto\\n1,2026-12-01,CBA-01,15000\\n2,2026-12-01,SAL-02,8200\\n3,2026-12-01,CBA-01,-50\\n\",\n    \"2026-12-02\": \"id,fecha,sucursal,monto\\n2,2026-12-01,SAL-02,8400\\n3,2026-12-01,CBA-01,5000\\n4,2026-12-02,SAL-02,9100\\n5,2026-12-02,MZA-07,12000\\n\",\n}\n\ndef extraer(dia):\n    from io import StringIO\n    return pd.read_csv(StringIO(ENTREGAS[dia]), dtype={\"sucursal\": \"string\"})\n\ndef transformar(df):\n    validas = df[df[\"monto\"] > 0].copy()                   # regla de calidad\n    validas[\"provincia\"] = validas[\"sucursal\"].str[:3].map({\"CBA\": \"Córdoba\", \"SAL\": \"Salta\", \"MZA\": \"Mendoza\"})\n    return validas, len(df) - len(validas)\n\ndef cargar(con, df):\n    con.executemany(\"\"\"\n        INSERT INTO venta (id, fecha, sucursal, provincia, monto) VALUES (?, ?, ?, ?, ?)\n        ON CONFLICT(id) DO UPDATE SET fecha = excluded.fecha, monto = excluded.monto\n    \"\"\", df[[\"id\", \"fecha\", \"sucursal\", \"provincia\", \"monto\"]].itertuples(index=False, name=None))\n\ndef correr(con, dia):\n    crudo = extraer(dia)\n    limpio, descartadas = transformar(crudo)\n    with con:                                              # transacción: todo o nada\n        cargar(con, limpio)\n        con.execute(\"INSERT OR REPLACE INTO corrida VALUES (?, ?, ?)\", (dia, len(limpio), descartadas))\n    total = con.execute(\"SELECT COUNT(*), SUM(monto) FROM venta\").fetchone()\n    print(f\"{dia}: leídas={len(crudo)} cargadas={len(limpio)} descartadas={descartadas} -> tabla={total}\")\n\ncon = sqlite3.connect(\":memory:\")\ncon.executescript(\"\"\"\nCREATE TABLE venta (id INTEGER PRIMARY KEY, fecha TEXT, sucursal TEXT, provincia TEXT, monto REAL);\nCREATE TABLE corrida (dia TEXT PRIMARY KEY, cargadas INTEGER, descartadas INTEGER);\n\"\"\")\ncorrer(con, \"2026-12-01\")\ncorrer(con, \"2026-12-02\")      # la 2 llega corregida (se actualiza) y la 3, rechazada ayer, entra\ncorrer(con, \"2026-12-02\")      # repetir la corrida no cambia nada: es idempotente\nprint(pd.read_sql_query(\"SELECT * FROM corrida\", con))",
+      "salida": "2026-12-01: leídas=3 cargadas=2 descartadas=1 -> tabla=(2, 23200.0)\n2026-12-02: leídas=4 cargadas=4 descartadas=0 -> tabla=(5, 49500.0)\n2026-12-02: leídas=4 cargadas=4 descartadas=0 -> tabla=(5, 49500.0)\n          dia  cargadas  descartadas\n0  2026-12-01         2            1\n1  2026-12-02         4            0",
+      "pie": "Corre con pandas y sqlite3; las entregas son ficticias. El día 1 la venta 3 tiene monto negativo y queda afuera; el día 2 llega corregida y entra, y la venta 2 llega con un monto corregido y se actualiza. Correr de nuevo el día 2 deja la tabla igual (5 ventas, 49.500 pesos): eso es idempotencia. En PostgreSQL la sintaxis `ON CONFLICT (id) DO UPDATE SET ... = EXCLUDED....` es equivalente; en SQL Server se usa `MERGE`."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Programar y orquestar",
+      "md": "Un pipeline que hay que lanzar a mano no es un pipeline. Hay dos niveles de automatización:\n\n**Programar** (*scheduling*): correr un comando a una hora. En Linux y macOS la herramienta clásica es **cron**, que lee líneas con cinco campos (minuto, hora, día del mes, mes, día de la semana) y un comando. `0 2 * * * python pipeline.py` corre todos los días a las 2:00. En Windows existe el Programador de tareas, y en la nube cada proveedor tiene su servicio equivalente. Alcanza para un solo script.\n\n**Orquestar**: cuando hay varias tareas con dependencias (bajar de la API, después cargar, después recalcular features, después reentrenar), reintentos, avisos y la necesidad de reprocesar días pasados. Los **orquestadores** como **Apache Airflow**, Prefect o Dagster representan el pipeline como un **DAG** (grafo dirigido acíclico): cada nodo es una tarea y cada flecha una dependencia; el orquestador corre cada tarea cuando sus dependencias terminaron bien, reintenta las que fallan, guarda el historial y permite volver a correr un día específico.\n\nPara la idempotencia y el reproceso es clave que cada corrida reciba **la fecha que procesa como parámetro**, en lugar de usar \"hoy\". Así correr el pipeline \"del 2 de diciembre\" el 5 de diciembre da exactamente lo mismo que correrlo el 2. En el pipeline de la lección, `correr(con, \"2026-12-02\")` ya funciona así."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "¿Script, cron u orquestador?",
+      "columnas": [
+        "Necesidad",
+        "Script a mano",
+        "cron",
+        "Orquestador (Airflow, Prefect, Dagster)"
+      ],
+      "filas": [
+        [
+          "Correr a una hora fija",
+          "No: depende de alguien",
+          "Sí",
+          "Sí"
+        ],
+        [
+          "Varias tareas con dependencias",
+          "Con cuidado y a mano",
+          "Difícil: horarios separados y esperanza",
+          "Sí: DAG de tareas"
+        ],
+        [
+          "Reintentos automáticos",
+          "No",
+          "Hay que programarlos en el script",
+          "Sí, configurables por tarea"
+        ],
+        [
+          "Reprocesar días pasados",
+          "Cambiando el código",
+          "Si el script recibe la fecha",
+          "Sí, con la fecha como parámetro"
+        ],
+        [
+          "Historial y alertas",
+          "No",
+          "Lo que escribas en logs",
+          "Sí: interfaz con estado de cada corrida"
+        ],
+        [
+          "Costo de montarlo",
+          "Ninguno",
+          "Muy bajo",
+          "Medio: un servicio más que mantener"
+        ]
+      ],
+      "pie": "Regla práctica: un solo script diario se resuelve con cron y un buen registro de corridas; cuando aparecen dependencias entre tareas y reprocesos frecuentes, conviene un orquestador."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Optimizar: primero medí, después cambiá",
+      "md": "Optimizar es lograr que el pipeline use menos tiempo, memoria o dinero **sin cambiar el resultado**. La regla número uno: **medí antes de tocar**. Las intuiciones sobre dónde se va el tiempo suelen fallar. Herramientas básicas: `time.perf_counter()` para cronometrar un bloque, `%timeit` en notebooks, `df.memory_usage(deep=True)` para la memoria de un DataFrame (con `deep=True` cuenta el contenido real del texto, no solo los punteros) y `cProfile` para ver qué funciones consumen el tiempo de un script entero.\n\nDespués, las palancas en orden de impacto típico:\n\n1. **Leer menos.** Pedí solo las columnas (`usecols` en `read_csv`, columnas explícitas en el `SELECT`) y las filas que necesitás (filtros en SQL o en la API). La documentación de pandas muestra que cargar 4 de 40 columnas usa aproximadamente una décima parte de la memoria.\n2. **Llevar el cálculo a donde están los datos.** Si la base puede agrupar, que agrupe: traer 4 filas de resumen cuesta menos que traer 200.000 para resumirlas en pandas. Es el mismo principio del ELT.\n3. **Tipos eficientes.** Enteros chicos para números chicos (`int8`, `uint32`), `float32` cuando no hace falta toda la precisión y `category` para texto con pocos valores distintos.\n4. **Vectorizar.** Reemplazar bucles de Python fila por fila por operaciones sobre columnas enteras de numpy y pandas, que corren en código compilado.\n5. **Procesar por partes** (*chunks*) cuando el archivo no entra en memoria: `read_csv(..., chunksize=100_000)` devuelve un iterador de DataFrames y vas acumulando un resumen.\n6. **Formatos columnares.** Parquet guarda por columna, comprimido y con tipos; leer unas pocas columnas de un Parquet es mucho más barato que de un CSV (en pandas necesita el paquete pyarrow)."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Medir y reducir la memoria de un DataFrame de un millón de filas",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nimport pandas as pd\n\nrng = np.random.default_rng(0)\nn = 1_000_000\ndf = pd.DataFrame({\n    \"id_venta\": np.arange(n, dtype=\"int64\"),\n    \"provincia\": rng.choice([\"Buenos Aires\", \"Córdoba\", \"Santa Fe\", \"Mendoza\", \"Tucumán\"], n),\n    \"cantidad\": rng.integers(1, 50, n).astype(\"int64\"),\n    \"monto\": rng.gamma(2.0, 9000.0, n).round(2),       # pesos con centavos\n}).astype({\"provincia\": \"object\"})      # como lo deja un CSV leído sin cuidado (texto como objetos Python)\n\ndef mb(d):\n    return (d.memory_usage(deep=True, index=False) / 1e6).round(1)\n\nantes = mb(df)\nopt = df.copy()\nopt[\"id_venta\"] = pd.to_numeric(opt[\"id_venta\"], downcast=\"unsigned\")\nopt[\"cantidad\"] = pd.to_numeric(opt[\"cantidad\"], downcast=\"integer\")\nopt[\"monto\"] = opt[\"monto\"].astype(\"float32\")         # ojo: pierde precisión\nopt[\"provincia\"] = opt[\"provincia\"].astype(\"category\")\ndespues = mb(opt)\n\ntabla = pd.DataFrame({\"tipo_antes\": df.dtypes.astype(str), \"MB_antes\": antes,\n                      \"tipo_después\": opt.dtypes.astype(str), \"MB_después\": despues})\nprint(tabla)\nprint(f\"Total: {antes.sum():.1f} MB -> {despues.sum():.1f} MB ({despues.sum() / antes.sum():.0%} del original)\")\nerror = (df[\"monto\"] - opt[\"monto\"].astype(\"float64\")).abs()\nprint(f\"float32: error máximo {error.max():.4f} pesos; montos con error > 0,005: {(error > 0.005).sum()}\")",
+      "salida": "          tipo_antes  MB_antes tipo_después  MB_después\nid_venta       int64       8.0       uint32         4.0\nprovincia     object      63.6     category         1.0\ncantidad       int64       8.0         int8         1.0\nmonto        float64       8.0      float32         4.0\nTotal: 87.6 MB -> 10.0 MB (11% del original)\nfloat32: error máximo 0.0063 pesos; montos con error > 0,005: 2",
+      "pie": "Corre con numpy y pandas; los datos son simulados. La columna de provincia se fuerza a `object` para reproducir lo que pasa cuando el texto queda como objetos de Python. El paso a `float32` ahorra 4 MB pero introduce errores de hasta medio centavo: para importes conviene quedarse en `float64` o guardar centavos como entero."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: cuánta memoria ocupa cada columna",
+      "md": "Rehacemos la cuenta del código para 1.000.000 de filas. La memoria de una columna numérica es filas × bytes por valor; 1 MB = 1.000.000 bytes.",
+      "pasos": [
+        "`id_venta` en `int64`: 8 bytes × 1.000.000 = 8.000.000 bytes = 8 MB. El id máximo es 999.999, que entra en `uint32` (hasta 4.294.967.295): 4 bytes × 1.000.000 = 4 MB.",
+        "`cantidad` va de 1 a 49 y entra en `int8` (de −128 a 127): 1 byte × 1.000.000 = 1 MB, contra 8 MB en `int64`. Ahorro de 7/8 = 87,5 %.",
+        "`monto` en `float32`: 4 MB en lugar de 8. Pero `float32` tiene 24 bits de mantisa, unos 7 dígitos significativos. Un monto como 123.456,78 tiene 8 dígitos: el último centavo ya no se guarda exacto. Por eso el código mide un error de hasta 0,0063 pesos.",
+        "`provincia` como `object`: cada fila guarda un puntero de 8 bytes a un objeto de texto de Python, que pesa decenas de bytes más. La medición da 63,6 MB, unos 64 bytes por fila para palabras como \"Córdoba\".",
+        "`provincia` como `category`: guarda las 5 provincias una sola vez y, por fila, un código entero. Con 5 categorías alcanza `int8`: 1 byte × 1.000.000 = 1 MB, más unos pocos bytes para las 5 palabras.",
+        "Total: antes 8 + 63,6 + 8 + 8 = 87,6 MB; después 4 + 1 + 1 + 4 = 10 MB. Proporción: 10 / 87,6 = 0,114, el 11 % del original, como imprime el código.",
+        "Lectura: el mayor ahorro no vino de los números sino del **texto repetido**. En casi cualquier tabla de negocio (provincias, rubros, estados, sucursales) convertir a `category` es lo primero que conviene probar."
+      ]
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Memoria por columna antes y después de optimizar tipos (MB)",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "id_venta",
+            "provincia",
+            "cantidad",
+            "monto"
+          ],
+          "datasets": [
+            {
+              "label": "Antes (int64, object, int64, float64)",
+              "data": [
+                8.0,
+                63.6,
+                8.0,
+                8.0
+              ]
+            },
+            {
+              "label": "Después (uint32, category, int8, float32)",
+              "data": [
+                4.0,
+                1.0,
+                1.0,
+                4.0
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "title": {
+                "display": true,
+                "text": "Megabytes para 1.000.000 de filas"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Valores medidos con `memory_usage(deep=True)` en el código de esta lección, sobre datos simulados. La memoria del texto como `object` depende de la versión de Python y de pandas."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Caso real: el ejemplo de la documentación de pandas",
+      "md": "La guía oficial de pandas para escalar a datasets grandes hace el mismo ejercicio con una serie de tiempo de **1.051.201 filas** y cuatro columnas (`id`, `name`, `x`, `y`), y publica las cifras:\n\n- La columna `name`, con solo 3 valores distintos, pasa de **13.667.585 bytes** a **1.051.241 bytes** al convertirla en `category`.\n- `id` pasa de `int64` a `uint16` con `pd.to_numeric(..., downcast=\"unsigned\")`: de 8.409.608 a 2.102.402 bytes.\n- `x` e `y` pasan de `float64` a `float32`: de 8.409.608 a 4.204.804 bytes cada una.\n- En total, el DataFrame pasa de unos **47,3 MB** a unos **20,0 MB**; la proporción que imprime el ejemplo es **0,42**. El índice no cambia y queda como un costo fijo.\n\nDos lecciones del caso: en su ejemplo el índice pesa lo mismo que una columna entera, así que su reducción total (58 %) es menor que la nuestra (89 %), donde excluimos el índice de la cuenta; y otra vez el mayor salto lo da el texto repetido convertido en `category`. La misma guía advierte que `category` deja de convenir cuando la cantidad de categorías se acerca a la cantidad de filas (por ejemplo, un id de texto distinto por fila)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Vectorizar y empujar el cálculo a la base",
+      "md": "Un bucle `for` de Python sobre una columna ejecuta, para cada fila, el intérprete de Python: leer el valor, crear un objeto número, comparar, multiplicar, agregarlo a una lista. Una operación **vectorizada** (`np.where(df[\"monto\"] > 20000, df[\"monto\"] * 0.9, df[\"monto\"])`) hace lo mismo sobre la columna entera dentro de código compilado de numpy, sin pasar por el intérprete fila por fila. `apply` con una función de Python parece vectorizado pero por dentro sigue llamando a tu función una vez por fila, así que su tiempo se parece al del bucle.\n\nEl mismo razonamiento vale para la base de datos: el motor está optimizado para filtrar y agrupar, y traer los datos tiene un costo (leerlos, convertirlos a objetos, pasarlos a pandas). Si lo que necesitás es la suma por provincia, pedile la suma a la base. En la medición de abajo, agrupar en SQL y traer 4 filas resulta entre 2,5 y 3 veces más rápido que traer 200.000 filas y agrupar en pandas, aun con una base en memoria en la misma máquina; contra una base remota, la diferencia crece con la red."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Bucle, apply y vectorizado; y agregar en pandas o en SQL",
+      "lenguaje": "python",
+      "codigo": "import sqlite3, time\nimport numpy as np\nimport pandas as pd\n\nrng = np.random.default_rng(1)\nn = 200_000\ndf = pd.DataFrame({\"monto\": rng.gamma(2.0, 9000.0, n).round(2),\n                   \"provincia\": rng.choice([\"Córdoba\", \"Salta\", \"Mendoza\", \"Chubut\"], n)})\n\ndef cronometrar(f):\n    t0 = time.perf_counter(); r = f(); return r, time.perf_counter() - t0\n\n# Regla: 10 % de descuento a compras de más de 20.000 pesos\ndef con_bucle():\n    out = []\n    for m in df[\"monto\"]:\n        out.append(m * 0.9 if m > 20000 else m)\n    return pd.Series(out)\n\ndef con_apply():\n    return df[\"monto\"].apply(lambda m: m * 0.9 if m > 20000 else m)\n\ndef vectorizado():\n    return pd.Series(np.where(df[\"monto\"] > 20000, df[\"monto\"] * 0.9, df[\"monto\"]))\n\nresultados = {}\nfor nombre, f in [(\"bucle for\", con_bucle), (\"apply\", con_apply), (\"vectorizado\", vectorizado)]:\n    r, t = cronometrar(f)\n    resultados[nombre] = r\n    print(f\"{nombre:12s} {t * 1000:8.1f} ms  total={r.sum():,.2f}\")\nprint(\"¿Mismo resultado?\", np.allclose(resultados[\"bucle for\"], resultados[\"vectorizado\"]))\n\n# Empujar el trabajo a la base: agregar en SQL y traer 4 filas, o traer todo y agregar en pandas\ncon = sqlite3.connect(\":memory:\")\ndf.to_sql(\"venta\", con, index=False)\n_, t_pd = cronometrar(lambda: pd.read_sql_query(\"SELECT * FROM venta\", con).groupby(\"provincia\")[\"monto\"].sum())\nr_sql, t_sql = cronometrar(lambda: pd.read_sql_query(\n    \"SELECT provincia, SUM(monto) AS monto FROM venta GROUP BY provincia\", con))\nprint(f\"traer {n:,} filas y agrupar en pandas: {t_pd * 1000:.1f} ms | agrupar en SQL y traer {len(r_sql)} filas: {t_sql * 1000:.1f} ms\")",
+      "salida": "bucle for        25.3 ms  total=3,366,356,297.08\napply            23.1 ms  total=3,366,356,297.08\nvectorizado       1.7 ms  total=3,366,356,297.08\n¿Mismo resultado? True\ntraer 200,000 filas y agrupar en pandas: 127.4 ms | agrupar en SQL y traer 4 filas: 46.8 ms",
+      "pie": "Corre con numpy, pandas y sqlite3; datos simulados. Los milisegundos se midieron en la máquina donde se armó la lección y cambian en la tuya; la relación entre ellos (vectorizado más de 10 veces más rápido que el bucle) es lo que importa. Los tres métodos dan exactamente el mismo total."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes, costos y límites",
+      "md": "- **Optimizar sin medir**: horas de trabajo para ganar milisegundos en la etapa que no era el cuello de botella.\n- **Pipelines que dependen de \"hoy\"**: imposibles de reprocesar. Pasá la fecha como parámetro.\n- **Cargas con `INSERT` simple**: cada reintento duplica. Usá clave y upsert, o borrá y recargá la partición dentro de una transacción.\n- **Descartar filas en silencio**: si la validación saca filas, contalas y guardalas. Un descarte que pasa de 1 % a 40 % es una alarma, no un detalle.\n- **`float32` para dinero**: ahorra memoria pero redondea centavos. Para importes, `float64` o enteros en centavos.\n- **`category` para todo**: con casi tantas categorías como filas no ahorra y complica las uniones (dos columnas categóricas con categorías distintas no se comparan igual que texto).\n- **Paralelizar antes de simplificar**: muchas veces leer menos columnas o agrupar en SQL resuelve lo que parecía necesitar un cluster. Cuando de verdad no entra en una máquina, existen herramientas fuera de memoria (Dask, Polars, Spark, DuckDB), pero ese es otro nivel.\n- **Costo en la nube**: en warehouses que cobran por datos leídos, un `SELECT *` diario sobre una tabla grande tiene precio. Columnas explícitas, particiones por fecha y cargas incrementales bajan la factura.\n\n**Límite de esta lección:** los ejemplos corren en una máquina y en segundos. La lógica (etapas, idempotencia, incremental, medición) es la misma que en un orquestador de producción; lo que cambia es la infraestructura."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Convertí tu descarga en un pipeline diario y optimizalo",
+      "md": "Retomá la API de juguete del módulo anterior (o simulá una fuente con numpy) y armá un pipeline que cargue ventas diarias en SQLite.",
+      "pasos": [
+        "Escribí tres funciones (`extraer(dia)`, `transformar(df)`, `cargar(con, df)`) y una función `correr(con, dia)` que las encadene y reciba la fecha como parámetro.",
+        "Agregá validaciones con conteo: montos positivos, sucursal en una lista conocida, sin ids repetidos. Guardá las filas rechazadas en una tabla `cuarentena` con el motivo.",
+        "Cargá con upsert por id y registrá cada corrida en una tabla `corrida` (día, leídas, cargadas, rechazadas, segundos).",
+        "Corré 5 días seguidos y después volvé a correr el día 3. Verificá que el total no cambia.",
+        "Hacé incremental la extracción: guardá en una tabla el último id procesado y pedí solo los posteriores.",
+        "Generá 1.000.000 de filas, medí `memory_usage(deep=True)` y bajá la memoria al menos un 70 % sin perder precisión en los montos.",
+        "Reemplazá un cálculo hecho con `apply` por uno vectorizado y medí la diferencia con `time.perf_counter()`.",
+        "Escribí la línea de cron que correría el pipeline todos los días a las 3:30."
+      ],
+      "listo": "Está bien si: volver a correr un día no cambia ni la cantidad de filas ni la suma; cada rechazo aparece en cuarentena con su motivo; la tabla corrida tiene una fila por día; la extracción incremental pide solo registros nuevos; la memoria baja 70 % o más con los montos idénticos al original; la versión vectorizada da el mismo resultado y es más rápida; y la línea de cron es `30 3 * * *` seguida del comando.",
+      "solucion": "Carga idempotente y registro:\n\n```python\ndef correr(con, dia):\n    t0 = time.perf_counter()\n    crudo = extraer(dia)\n    ok, malas = transformar(crudo)          # malas: DataFrame con columna \"motivo\"\n    with con:\n        cargar(con, ok)                     # INSERT ... ON CONFLICT(id) DO UPDATE\n        malas.to_sql(\"cuarentena\", con, if_exists=\"append\", index=False)\n        con.execute(\"INSERT OR REPLACE INTO corrida VALUES (?,?,?,?,?)\",\n                    (dia, len(crudo), len(ok), len(malas), time.perf_counter() - t0))\n```\n\nOjo: la cuarentena con `append` se duplica al reprocesar; para que todo sea idempotente, borrá antes las filas de cuarentena de ese día (`DELETE FROM cuarentena WHERE dia = ?`) dentro de la misma transacción.\n\nIncremental: `ultimo = con.execute(\"SELECT COALESCE(MAX(id), 0) FROM venta\").fetchone()[0]` y pedir `?after=ultimo` (o filtrar `df[df.id > ultimo]`).\n\nMemoria sin perder precisión: ids a `uint32`, cantidades a `int8` o `int16`, texto repetido a `category` y montos en `float64` (o enteros en centavos con `(monto * 100).round().astype(\"int64\")`). Con provincia y sucursal como `category` se supera el 70 %.\n\nVectorizado: `np.where(cond, a, b)` o `df[\"monto\"].mul(0.9).where(df[\"monto\"] > 20000, df[\"monto\"])`.\n\nCron: `30 3 * * * /usr/bin/python3 /ruta/pipeline.py`."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Un pipeline de datos es un análisis que **se puede repetir sin miedo**: etapas separadas, validación con conteo, carga **idempotente** (correrlo dos veces da lo mismo que una), procesamiento **incremental** y un registro de cada corrida, programado o orquestado con la fecha como parámetro. Optimizarlo empieza por **medir**, y casi siempre las mejores ganancias son leer menos, agrupar en la base, usar `category` y enteros chicos, y **vectorizar** en lugar de recorrer filas."
+    }
+  ],
+  "resumen": [
+    "Un **pipeline de datos** automatiza extraer, transformar y cargar; en **ETL** se transforma antes de cargar y en **ELT** dentro del warehouse.",
+    "Un buen pipeline es modular, validado, **idempotente**, incremental y observable.",
+    "La carga idempotente se logra con clave y **upsert** (o borrar y recargar la partición) dentro de una transacción.",
+    "Cron programa un comando; un **orquestador** maneja un DAG de tareas con dependencias, reintentos y reprocesos.",
+    "Optimizar empieza por medir; las palancas son leer menos, **empujar el cálculo a la base**, tipos eficientes (**downcasting**, category) y vectorización.",
+    "En el ejemplo, un millón de filas bajó de 87,6 MB a 10 MB, y el cálculo vectorizado fue más de 10 veces más rápido que el bucle."
+  ],
+  "glosario": [
+    {
+      "es": "Pipeline de datos",
+      "en": "data pipeline",
+      "def": "Secuencia automatizada de pasos que lleva datos de las fuentes a un destino útil."
+    },
+    {
+      "es": "Idempotencia",
+      "en": "idempotency",
+      "def": "Propiedad de una operación que, repetida con la misma entrada, deja el mismo resultado que una sola vez."
+    },
+    {
+      "es": "Upsert",
+      "en": "upsert",
+      "def": "Operación que inserta una fila si su clave no existe y la actualiza si ya existe."
+    },
+    {
+      "es": "Orquestación de datos",
+      "en": "data orchestration",
+      "def": "Coordinación de tareas de un pipeline con dependencias, horarios, reintentos y registro."
+    },
+    {
+      "es": "Downcasting",
+      "en": "downcasting",
+      "def": "Convertir una columna a un tipo numérico más chico que alcanza para sus valores, para ahorrar memoria."
+    },
+    {
+      "es": "Vectorización",
+      "en": "vectorization",
+      "def": "Operar sobre columnas o arreglos enteros en código compilado en lugar de recorrer fila por fila."
+    },
+    {
+      "es": "Empuje de predicados",
+      "en": "predicate pushdown",
+      "def": "Llevar filtros y agregaciones a la base o al formato de origen para traer menos datos."
+    },
+    {
+      "es": "Perfilado de código",
+      "en": "code profiling",
+      "def": "Medir cuánto tiempo o memoria consume cada parte de un programa para saber qué optimizar."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Un pipeline falla a mitad de la carga y el orquestador lo reintenta. Después, las ventas del día aparecen duplicadas. ¿Qué propiedad le falta?",
+      "opciones": [
+        "Vectorización",
+        "Idempotencia",
+        "Downcasting",
+        "Paralelismo"
+      ],
+      "correcta": 1,
+      "explicacion": "Con **idempotencia** (upsert por clave o recarga de la partición en una transacción), reintentar no duplica."
+    },
+    {
+      "pregunta": "Una columna de 1.000.000 de filas con 5 provincias ocupa 63,6 MB como object. ¿Qué cambio da el mayor ahorro?",
+      "opciones": [
+        "Pasarla a float32",
+        "Convertirla a category",
+        "Ordenarla",
+        "Ponerla como índice"
+      ],
+      "correcta": 1,
+      "explicacion": "Con **category** se guardan 5 textos una vez y un código de 1 byte por fila: unos 1 MB."
+    },
+    {
+      "pregunta": "Necesitás la suma de ventas por provincia de una tabla de 50 millones de filas en una base remota. ¿Qué conviene?",
+      "opciones": [
+        "Traer todo a pandas y agrupar",
+        "Agrupar en SQL y traer el resumen",
+        "Leerla por chunks sin filtro",
+        "Convertir todo a Parquet primero"
+      ],
+      "correcta": 1,
+      "explicacion": "**Empujar el cálculo a la base**: traer el resumen es mucho más barato que traer 50 millones de filas."
+    },
+    {
+      "pregunta": "¿Qué hace la línea de cron 0 2 * * * python pipeline.py?",
+      "opciones": [
+        "Corre cada 2 minutos",
+        "Corre todos los días a las 2:00",
+        "Corre el día 2 de cada mes",
+        "Corre dos veces por día"
+      ],
+      "correcta": 1,
+      "explicacion": "Los campos son minuto, hora, día del mes, mes y día de la semana: **minuto 0, hora 2, todos los días**."
+    },
+    {
+      "pregunta": "¿Por qué df['monto'].apply(f) suele tardar casi lo mismo que un bucle for?",
+      "opciones": [
+        "Porque usa la GPU",
+        "Porque llama a la función de Python una vez por fila",
+        "Porque copia el DataFrame",
+        "Porque ordena los datos"
+      ],
+      "correcta": 1,
+      "explicacion": "**apply** con una función de Python pasa por el intérprete en cada fila; la versión vectorizada opera la columna entera en código compilado."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Coderhouse: Data Science II, Machine Learning para la ciencia de datos (temario)",
+      "url": "https://www.coderhouse.com/ar/cursos/data-science-machine-learning-para-la-ciencia-de-datos"
+    },
+    {
+      "nombre": "pandas: Scaling to large datasets",
+      "url": "https://pandas.pydata.org/docs/user_guide/scale.html"
+    },
+    {
+      "nombre": "pandas: Categorical data",
+      "url": "https://pandas.pydata.org/docs/user_guide/categorical.html"
+    },
+    {
+      "nombre": "pandas: read_csv (usecols y chunksize)",
+      "url": "https://pandas.pydata.org/docs/reference/api/pandas.read_csv.html"
+    },
+    {
+      "nombre": "SQLite: UPSERT",
+      "url": "https://www.sqlite.org/lang_upsert.html"
+    },
+    {
+      "nombre": "Python: sqlite3 (transacciones con la conexión como gestor de contexto)",
+      "url": "https://docs.python.org/3/library/sqlite3.html"
+    }
+  ],
+  "verificado": "2026-12-18",
+  "videos": [
+    {
+      "titulo": "Datalive: \"Crea tu propio ETL de datos con Python y BigQuery desde cero\"",
+      "url": "https://www.youtube.com/watch?v=-evRnfzz9JU",
+      "idioma": "es",
+      "tema": "ETL con Python y BigQuery",
+      "verificado": "2026-12-18"
+    },
+    {
+      "titulo": "Optimización de Memoria en Pandas: Reduce el Tamaño de tus Datos Categóricos",
+      "url": "https://www.youtube.com/watch?v=QLnKv7CW_4c",
+      "idioma": "es",
+      "tema": "Memoria y tipo category en pandas",
+      "verificado": "2026-12-18"
+    },
+    {
+      "titulo": "Python Pandas Tutorial 15. Handle Large Datasets In Pandas",
+      "url": "https://www.youtube.com/watch?v=HNE0qHJ9A9o",
+      "idioma": "en",
+      "tema": "Datasets grandes en pandas",
+      "verificado": "2026-12-18"
+    }
+  ]
+}

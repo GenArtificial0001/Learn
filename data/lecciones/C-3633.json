@@ -1,0 +1,409 @@
+{
+  "id": "C-3633",
+  "titulo": "Automatización y Patrones de Datos",
+  "subtitulo": "Diseñar procesos de datos que corren solos y se pueden repetir sin daño: idempotencia, carga incremental, upsert, SCD tipo 2, capas, validaciones, reintentos y orquestación",
+  "modulo": "Coderhouse · Carrera de Data Scientist · Módulo 33 (curso 3: Data Science II, Machine Learning)",
+  "programa": "coderhouse-carrera-data-scientist",
+  "minutos": 32,
+  "nivel": "intermedio",
+  "objetivos": [
+    "Explicar qué es un proceso idempotente y lograrlo con upsert o con reemplazo por partición",
+    "Implementar una carga incremental con marca de agua que no pierda ni duplique filas",
+    "Guardar el historial de atributos que cambian con una dimensión SCD tipo 2",
+    "Agregar compuertas de calidad, cuarentena, reintentos con backoff y registros a un pipeline",
+    "Programar un proceso con cron o como DAG de Airflow, parametrizado por fecha para poder reprocesar"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla el **módulo 33 de la Carrera de Data Scientist de Coderhouse**, que es el **módulo 9 del curso Data Science II: Machine Learning para la ciencia de datos** (16 semanas, nivel intermedio).\n\nTítulo oficial del módulo:\n\n- Automatización y Patrones de Datos\n\nCoderhouse publica **solo el título**; el detalle de la clase está en un PDF sin enlace público. Lo que sigue es **desarrollo propio de Learn**: no reproduce la clase, la consigna ni el dataset de Coderhouse. Se apoya en *Pipelines y Optimización de Datos* y en los dos módulos de SQL anteriores, y prepara el terreno para *ML Lab I*, donde el pipeline pasa a ser de machine learning.\n\n**Lo que desarrollamos en Learn:**\n\n1. Qué significa automatizar un proceso de datos y qué cambia respecto de un notebook.\n2. **Idempotencia**: poder correr el mismo proceso dos veces sin romper nada.\n3. **Carga incremental** con marca de agua.\n4. **Upsert** para insertar o actualizar en un solo paso.\n5. Historial de cambios con **dimensiones lentamente cambiantes** (SCD tipo 2).\n6. Capas de datos: crudo, limpio y listo para usar (la arquitectura **medallón**).\n7. Validaciones de calidad como compuertas, reintentos con espera creciente y registros (*logs*).\n8. Programar y orquestar: `cron`, Apache Airflow, parámetros por fecha y reprocesos (*backfill*).\n9. Errores comunes, costos, un caso real y un ejercicio con solución.\n\nPara el contexto general de ETL mirá [Extracción y transformación (ETL) e ingeniería de datos](#/leccion/L-031); para la idea de orquestar procesos en un pipeline de ML, [Automatizar y orquestar pipelines](#/leccion/C-2205)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Del notebook al proceso que corre solo",
+      "md": "En un notebook corrés celdas a mano, mirás el resultado y, si algo sale raro, lo arreglás en el momento. Un proceso **automatizado** corre a las 3 de la mañana sin nadie mirando, todos los días, durante meses. Eso cambia las preguntas:\n\n- ¿Qué pasa si **corre dos veces** el mismo día (porque alguien lo relanzó o porque el orquestador reintentó)? ¿Duplica las ventas?\n- ¿Qué pasa si **falla a la mitad**? ¿Queda la tabla con la mitad de los datos?\n- ¿Qué pasa si el sistema de origen está caído cinco minutos?\n- ¿Qué pasa si llega un archivo con una columna de más, montos negativos o la mitad de las filas vacías?\n- ¿Quién se entera si falla, y cómo?\n\nLos **patrones de datos** son respuestas probadas a esas preguntas. No dependen de la herramienta: valen igual para un script de Python con `cron`, para un DAG de Airflow o para un pipeline en la nube. En esta lección los implementamos con Python y SQLite para que puedas correrlos y ver qué hacen, con el ejemplo de una distribuidora que todas las noches copia los comprobantes del sistema de facturación a una base de análisis."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Un pipeline nocturno con capas, compuertas y alertas",
+      "mermaid": "flowchart LR\n  O[\"Sistema de facturación (origen)\"] -->|\"extracción incremental desde la marca de agua\"| R[\"Capa cruda (bronce): copia fiel\"]\n  R --> V{\"¿Pasa las validaciones?\"}\n  V -- no --> Q[\"Cuarentena + alerta\"]\n  V -- sí --> L[\"Capa limpia (plata): tipos, duplicados, upsert\"]\n  L --> G[\"Capa de negocio (oro): ventas diarias, clientes\"]\n  G --> M[\"Tableros y modelos de ML\"]\n  L --> W[\"Actualizar marca de agua\"]",
+      "pie": "Esquema propio de Learn. Los nombres bronce, plata y oro son los de la arquitectura medallón; muchas empresas usan raw, staging y marts para lo mismo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Patrón 1 y 2: idempotencia y carga incremental",
+      "md": "**Idempotencia.** Un proceso es idempotente si correrlo una vez o diez veces con la misma entrada deja el destino en el mismo estado. Es la propiedad más importante de un pipeline, porque los reintentos y las corridas repetidas **van a pasar**. Formas típicas de lograrla:\n\n- **Borrar y volver a insertar por partición**: \"para el día 2026-12-17, borro lo que haya y cargo de nuevo ese día\", dentro de una transacción.\n- **Upsert por clave**: insertar si la clave no existe y actualizar si existe (patrón 3).\n- Nunca `INSERT` a ciegas sin clave: es la receta para duplicar ventas.\n\n**Carga incremental.** Copiar toda la tabla de origen cada noche (*carga completa*) es simple y a la larga insostenible: con 5 años de comprobantes, movés 5 años para incorporar un día. La carga incremental trae **solo lo nuevo o modificado**. Necesita una columna confiable que indique cuándo cambió cada fila (por ejemplo `actualizado_en`) y una **marca de agua** (*watermark*): el mayor valor de esa columna que ya procesaste. Cada corrida pide `WHERE actualizado_en > marca`, y al terminar bien guarda la nueva marca.\n\nDos detalles que separan un pipeline que funciona de uno que pierde datos:\n\n1. **Guardar la marca solo si la carga terminó bien**, en la misma transacción que los datos. Si guardás la marca antes y la carga falla, la próxima corrida se salta esas filas para siempre.\n2. **Usar `>` y combinarlo con upsert**, o restar un margen de seguridad y dejar que el upsert absorba las filas repetidas. Si dos filas tienen exactamente el mismo `actualizado_en` y una llegó tarde, una marca estricta puede perderla.\n\nEl código siguiente implementa los dos patrones juntos y lo demuestra: corre, vuelve a correr sin cambios, y después corre cuando en el origen aparece un comprobante nuevo y se corrige uno viejo."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Carga incremental idempotente con marca de agua y upsert",
+      "lenguaje": "python",
+      "codigo": "import sqlite3\n\norigen = sqlite3.connect(\":memory:\")      # sistema de facturación\ndestino = sqlite3.connect(\":memory:\")     # base de análisis\norigen.execute(\"CREATE TABLE comprobantes (nro INTEGER PRIMARY KEY, cliente TEXT, total REAL, actualizado_en TEXT)\")\norigen.executemany(\"INSERT INTO comprobantes VALUES (?, ?, ?, ?)\", [\n    (1, \"Almacén Don Pepe\", 15000, \"2026-12-16 10:00\"),\n    (2, \"Kiosco La Esquina\", 8200, \"2026-12-16 11:30\"),\n    (3, \"Súper Norte\", 43000, \"2026-12-16 18:45\")])\ndestino.executescript(\"\"\"\nCREATE TABLE comprobantes (nro INTEGER PRIMARY KEY, cliente TEXT, total REAL, actualizado_en TEXT);\nCREATE TABLE control (proceso TEXT PRIMARY KEY, marca TEXT);\nINSERT INTO control VALUES ('comprobantes', '1900-01-01 00:00');\n\"\"\")\n\ndef correr():\n    marca = destino.execute(\"SELECT marca FROM control WHERE proceso = 'comprobantes'\").fetchone()[0]\n    nuevas = origen.execute(\"SELECT * FROM comprobantes WHERE actualizado_en > ? ORDER BY actualizado_en\",\n                            (marca,)).fetchall()\n    with destino:                                   # una sola transacción: datos + marca\n        destino.executemany(\"\"\"\n            INSERT INTO comprobantes VALUES (?, ?, ?, ?)\n            ON CONFLICT (nro) DO UPDATE SET cliente = excluded.cliente, total = excluded.total,\n                                            actualizado_en = excluded.actualizado_en\"\"\", nuevas)\n        if nuevas:\n            destino.execute(\"UPDATE control SET marca = ? WHERE proceso = 'comprobantes'\", (nuevas[-1][3],))\n    filas, suma = destino.execute(\"SELECT COUNT(*), SUM(total) FROM comprobantes\").fetchone()\n    print(f\"leídas {len(nuevas)} | destino: {filas} filas, total ${suma:,.0f} | marca {nuevas[-1][3] if nuevas else marca}\")\n\ncorrer()                      # primera corrida: trae todo\ncorrer()                      # segunda corrida sin cambios: no trae nada, no duplica\norigen.execute(\"INSERT INTO comprobantes VALUES (4, 'Kiosco La Esquina', 5100, '2026-12-17 09:10')\")\norigen.execute(\"UPDATE comprobantes SET total = 41000, actualizado_en = '2026-12-17 09:30' WHERE nro = 3\")\ncorrer()                      # trae el nuevo y la corrección, y actualiza en lugar de duplicar",
+      "salida": "leídas 3 | destino: 3 filas, total $66,200 | marca 2026-12-16 18:45\nleídas 0 | destino: 3 filas, total $66,200 | marca 2026-12-16 18:45\nleídas 2 | destino: 4 filas, total $69,300 | marca 2026-12-17 09:30",
+      "pie": "Corrido con Python 3 y sqlite3 (biblioteca estándar). Montos ilustrativos. `with destino:` abre una transacción que confirma los datos y la marca juntos, o deshace las dos cosas si algo falla."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Patrón 3: upsert, insertar o actualizar en un paso",
+      "md": "El **upsert** (de *update* + *insert*) resuelve en una sola sentencia \"si la clave existe, actualizá; si no, insertá\". Sin él, hay que consultar primero y decidir en Python, lo que es más lento y abre una carrera entre dos procesos que escriben a la vez.\n\nLa sintaxis cambia según el motor:\n\n- **SQLite y PostgreSQL**: `INSERT ... ON CONFLICT (clave) DO UPDATE SET col = excluded.col`. Según la documentación de SQLite, la sintaxis sigue a la de PostgreSQL, se agregó en la versión 3.24.0 y **no es SQL estándar**. `excluded.col` es el valor que se intentó insertar; la columna sin prefijo es el valor que ya estaba.\n- **SQL Server, Snowflake, BigQuery, DuckDB y otros**: `MERGE INTO destino USING origen ON ... WHEN MATCHED THEN UPDATE ... WHEN NOT MATCHED THEN INSERT ...`, que es la forma del estándar.\n\nUn detalle que evita sorpresas: el `DO UPDATE` acepta un `WHERE`. Con `WHERE excluded.actualizado_en > comprobantes.actualizado_en` te protegés de que un dato **viejo** que llega tarde pise uno más nuevo. La documentación de SQLite trae exactamente ese ejemplo con una agenda telefónica. También aclara que el upsert solo reacciona a restricciones de unicidad (`PRIMARY KEY`, `UNIQUE`), no a `NOT NULL` ni `CHECK`: sin una clave única, no hay conflicto que detectar y el upsert se comporta como un `INSERT` común."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Upsert que no deja que un dato viejo pise uno nuevo",
+      "lenguaje": "sql",
+      "codigo": "DROP TABLE IF EXISTS precios;\nCREATE TABLE precios (sku TEXT PRIMARY KEY, precio REAL, vigente_desde TEXT);\nINSERT INTO precios VALUES ('YERBA-1KG', 4200, '2026-12-01');\n\n-- Llega una actualización nueva: se aplica\nINSERT INTO precios VALUES ('YERBA-1KG', 4500, '2026-12-15')\nON CONFLICT (sku) DO UPDATE SET precio = excluded.precio, vigente_desde = excluded.vigente_desde\nWHERE excluded.vigente_desde > precios.vigente_desde;\n\n-- Llega tarde un archivo viejo: el WHERE lo ignora\nINSERT INTO precios VALUES ('YERBA-1KG', 4300, '2026-12-10')\nON CONFLICT (sku) DO UPDATE SET precio = excluded.precio, vigente_desde = excluded.vigente_desde\nWHERE excluded.vigente_desde > precios.vigente_desde;\n\n-- Producto nuevo: se inserta\nINSERT INTO precios VALUES ('ACEITE-1.5L', 3900, '2026-12-15')\nON CONFLICT (sku) DO UPDATE SET precio = excluded.precio, vigente_desde = excluded.vigente_desde\nWHERE excluded.vigente_desde > precios.vigente_desde;\n\nSELECT * FROM precios ORDER BY sku;",
+      "salida": "sku | precio | vigente_desde\nACEITE-1.5L | 3900.0 | 2026-12-15\nYERBA-1KG | 4500.0 | 2026-12-15",
+      "pie": "Corrido con SQLite 3.45.1 desde Python (módulo sqlite3); la salida es lo que imprimió, columnas separadas por ` | `. Precios ilustrativos. En SQL Server se escribe con `MERGE`."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Patrón 4: guardar la historia con SCD tipo 2",
+      "md": "El upsert **sobrescribe**: si un cliente se mudó de Córdoba a Mendoza, la fila dice Mendoza y se perdió que antes estaba en Córdoba. Para muchos análisis eso es un problema. Si mañana calculás \"ventas de 2025 por provincia del cliente\", todas las compras que ese cliente hizo desde Córdoba aparecen en Mendoza.\n\nEn el modelado dimensional, las tablas que describen entidades (clientes, productos, sucursales) se llaman **dimensiones**, y cuando sus atributos cambian de vez en cuando se habla de **dimensiones lentamente cambiantes** (*slowly changing dimensions*, SCD). Las estrategias más usadas tienen número:\n\n- **Tipo 1**: sobrescribir. Simple, sin historia. Sirve para corregir errores (un nombre mal escrito).\n- **Tipo 2**: cerrar la fila vieja y abrir una nueva. Cada versión tiene `vigente_desde`, `vigente_hasta` y una marca `actual`. Las ventas se unen con la versión vigente en la fecha de la venta.\n- **Tipo 3**: guardar el valor anterior en otra columna (`provincia_anterior`). Solo recuerda un cambio.\n\nLa SCD tipo 2 es la que más aparece en entrevistas y en almacenes de datos reales. El código siguiente la implementa en pocas líneas: cuando llega un cambio, cierra la versión vigente con la fecha del cambio y abre una nueva. Correrlo dos veces con el mismo dato no crea una tercera versión, porque primero compara: también es idempotente."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "SCD tipo 2: el cliente que se mudó",
+      "lenguaje": "python",
+      "codigo": "import sqlite3\n\ncon = sqlite3.connect(\":memory:\")\ncon.execute(\"\"\"CREATE TABLE dim_cliente (id_cliente INTEGER, provincia TEXT,\n               vigente_desde TEXT, vigente_hasta TEXT, actual INTEGER)\"\"\")\n\ndef aplicar_cambio(id_cliente, provincia, fecha):\n    vig = con.execute(\"SELECT provincia FROM dim_cliente WHERE id_cliente = ? AND actual = 1\",\n                      (id_cliente,)).fetchone()\n    if vig and vig[0] == provincia:\n        return \"sin cambios\"                      # idempotente: el mismo dato no abre versión\n    with con:\n        con.execute(\"\"\"UPDATE dim_cliente SET vigente_hasta = ?, actual = 0\n                       WHERE id_cliente = ? AND actual = 1\"\"\", (fecha, id_cliente))\n        con.execute(\"INSERT INTO dim_cliente VALUES (?, ?, ?, '9999-12-31', 1)\",\n                    (id_cliente, provincia, fecha))\n    return \"nueva versión\"\n\nprint(aplicar_cambio(7, \"Córdoba\", \"2024-03-01\"))\nprint(aplicar_cambio(7, \"Mendoza\", \"2026-06-15\"))\nprint(aplicar_cambio(7, \"Mendoza\", \"2026-06-15\"))      # reproceso del mismo archivo\nfor fila in con.execute(\"SELECT * FROM dim_cliente ORDER BY vigente_desde\"):\n    print(fila)\n\n# ¿En qué provincia estaba el cliente cuando compró el 2025-11-20?\nprint(con.execute(\"\"\"SELECT provincia FROM dim_cliente\n                     WHERE id_cliente = 7 AND '2025-11-20' >= vigente_desde\n                       AND '2025-11-20' < vigente_hasta\"\"\").fetchone()[0])",
+      "salida": "nueva versión\nnueva versión\nsin cambios\n(7, 'Córdoba', '2024-03-01', '2026-06-15', 0)\n(7, 'Mendoza', '2026-06-15', '9999-12-31', 1)\nCórdoba",
+      "pie": "Corrido con Python 3 y sqlite3. Usar '9999-12-31' como fin de la versión vigente es una convención común que simplifica la consulta por fecha (el intervalo es cerrado al inicio y abierto al final)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Patrón 5: capas de datos y la arquitectura medallón",
+      "md": "Un error clásico es transformar los datos **en el mismo paso** en que se extraen y guardar solo el resultado final. El día que descubrís un bug en la limpieza, no tenés de dónde reconstruir: el dato original ya no está, o el sistema de origen solo guarda los últimos 90 días.\n\nPor eso los pipelines se organizan en **capas**. La versión más difundida es la **arquitectura medallón**:\n\n- **Bronce (cruda)**: copia fiel de lo que llegó, con la fecha de carga y el nombre del archivo o la API de origen. No se corrige nada. Es tu seguro para reprocesar.\n- **Plata (limpia)**: tipos correctos, fechas parseadas, duplicados eliminados, claves normalizadas (CUIT sin guiones, provincias con un solo nombre), upserts aplicados. Es la base para casi todo.\n- **Oro (de negocio)**: tablas pensadas para una pregunta: ventas diarias por sucursal, la tabla de *features* de un modelo de abandono, el tablero de cobranzas.\n\nCada capa se puede reconstruir desde la anterior. Eso hace posible el **backfill**: si cambiás la regla de limpieza, volvés a correr plata y oro desde bronce para todo el histórico. Y combina con lo anterior: si cada paso es idempotente y está particionado por fecha, reprocesar un mes es correr el mismo proceso con otra fecha."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Patrón 6 y 7: compuertas de calidad, reintentos y registros",
+      "md": "**Validaciones como compuertas.** Antes de publicar datos en la capa limpia, el proceso **verifica** reglas y, si no se cumplen, **frena** en lugar de propagar basura: un tablero vacío se nota; un tablero con ventas duplicadas puede pasar semanas sin que nadie lo vea. Reglas típicas:\n\n- Esquema: están las columnas esperadas con el tipo esperado.\n- Completitud: la clave no es nula; la cantidad de filas está en un rango razonable comparada con días anteriores.\n- Unicidad: no hay claves repetidas.\n- Dominio: montos no negativos, fechas no futuras, provincias dentro de una lista.\n\nLas filas que fallan una regla de dominio pueden ir a una tabla de **cuarentena** para revisarlas, y si fallan demasiadas, se detiene todo. Hay bibliotecas que formalizan esto (Great Expectations, pandera, las pruebas de dbt), pero la lógica es la misma que vas a escribir a mano abajo.\n\n**Reintentos con espera exponencial.** Muchas fallas son transitorias: la API devuelve un error 503, la base está ocupada. Reintentar enseguida suele empeorar las cosas. El patrón es esperar cada vez más, por ejemplo 1, 2, 4 y 8 segundos (*backoff* exponencial), con un poco de azar (*jitter*) para que cien procesos no reintenten todos en el mismo instante, y rendirse después de un máximo. Solo se reintentan errores transitorios: un error de validación no se arregla reintentando.\n\n**Registros y alertas.** Usá el módulo `logging` y no `print`: tiene niveles (`INFO`, `WARNING`, `ERROR`), hora y nombre del proceso, y se puede mandar a un archivo o a un servicio. Registrá al menos cuántas filas leíste, escribiste y rechazaste en cada corrida. Y asegurate de que **la alerta de falla llegue de verdad** a alguien: el caso real de esta lección muestra qué pasa cuando no llega."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Compuerta de validación y reintentos con espera exponencial",
+      "lenguaje": "python",
+      "codigo": "import logging, random, sys\n\nlogging.basicConfig(stream=sys.stdout, level=logging.INFO, format=\"%(levelname)s %(name)s: %(message)s\")\nlog = logging.getLogger(\"comprobantes\")\nrandom.seed(3)\n\ndef validar(filas, minimo_esperado):\n    errores = []\n    claves = [f[\"nro\"] for f in filas]\n    if len(claves) != len(set(claves)):\n        errores.append(\"claves repetidas\")\n    if len(filas) < minimo_esperado:\n        errores.append(f\"solo {len(filas)} filas, se esperaban al menos {minimo_esperado}\")\n    malas = [f for f in filas if f[\"total\"] is None or f[\"total\"] < 0]\n    return errores, malas\n\nlote = [{\"nro\": 10, \"total\": 1500.0}, {\"nro\": 11, \"total\": -30.0},\n        {\"nro\": 12, \"total\": 990.0}, {\"nro\": 12, \"total\": 990.0}]\nerrores, cuarentena = validar(lote, minimo_esperado=3)\nfor e in errores:\n    log.error(\"compuerta: %s -> no se publica el lote\", e)\nlog.warning(\"%d fila(s) a cuarentena: %s\", len(cuarentena), [f[\"nro\"] for f in cuarentena])\n\nclass ErrorTransitorio(Exception):\n    pass\n\nintentos_fallidos = iter([True, True, False])      # la API falla dos veces y después responde\ndef llamar_api():\n    if next(intentos_fallidos):\n        raise ErrorTransitorio(\"503 Service Unavailable\")\n    return {\"filas\": 120}\n\ndef con_reintentos(fn, maximo=5, base=1.0):\n    for intento in range(1, maximo + 1):\n        try:\n            return fn()\n        except ErrorTransitorio as e:\n            espera = base * 2 ** (intento - 1) + random.uniform(0, 0.5)   # backoff + jitter\n            log.warning(\"intento %d falló (%s); espero %.2f s\", intento, e, espera)\n            # time.sleep(espera)   # en producción se espera de verdad\n    raise RuntimeError(\"se agotaron los reintentos\")\n\nresultado = con_reintentos(llamar_api)\nlog.info(\"extracción ok: %d filas\", resultado[\"filas\"])",
+      "salida": "ERROR comprobantes: compuerta: claves repetidas -> no se publica el lote\nWARNING comprobantes: 1 fila(s) a cuarentena: [11]\nWARNING comprobantes: intento 1 falló (503 Service Unavailable); espero 1.12 s\nWARNING comprobantes: intento 2 falló (503 Service Unavailable); espero 2.27 s\nINFO comprobantes: extracción ok: 120 filas",
+      "pie": "Corrido con Python 3, solo biblioteca estándar. El `time.sleep` está comentado para que el ejemplo termine al instante; las esperas impresas son las que se usarían. El jitter usa `random` con semilla 3 para que la salida sea reproducible."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: tres noches de carga incremental y una espera exponencial",
+      "md": "Seguimos a mano un pipeline con marca de agua y upsert, y después calculamos cuánto espera una política de reintentos.",
+      "pasos": [
+        "Noche 1. Marca = 1900-01-01. El origen tiene los comprobantes 1 (16/12 10:00), 2 (16/12 11:30) y 3 (16/12 18:45). Se leen los 3, se insertan y la marca pasa a 16/12 18:45. Destino: 3 filas.",
+        "Noche 1, reintento por error del orquestador. Se pide actualizado_en > 16/12 18:45: no hay filas. Destino sigue con 3. Eso es idempotencia.",
+        "Noche 2. Aparece el comprobante 4 (17/12 09:10) y se corrige el 3 (total 43.000 a 41.000, actualizado 17/12 09:30). Se leen 2 filas. El 4 se inserta; el 3 entra en conflicto por clave y se actualiza. Destino: 4 filas, no 5. Marca = 17/12 09:30.",
+        "Qué hubiera pasado sin upsert: un INSERT común del comprobante 3 fallaría por clave primaria repetida o, si la tabla no tuviera clave, quedaría duplicado y las ventas de ese cliente sumarían 84.000 en lugar de 41.000.",
+        "Qué hubiera pasado guardando la marca antes de cargar: si la noche 2 falla después de guardar 17/12 09:30, la noche 3 pide lo posterior a esa hora y los comprobantes 3 y 4 no llegan nunca.",
+        "Reintentos: base 1 s, máximo 5 intentos, espera = base × 2^(intento − 1). Esperas: 1, 2, 4, 8 y 16 s.",
+        "Si fallan los 5 intentos, el proceso esperó 1 + 2 + 4 + 8 + 16 = 31 s más el jitter, y recién ahí se rinde y alerta. Si el corte dura 2 minutos, conviene más intentos o una base mayor; si dura 2 horas, ninguna política de reintentos alcanza y lo correcto es fallar y avisar."
+      ]
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Filas movidas por noche: carga completa contra incremental",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "Mes 1",
+            "Mes 6",
+            "Mes 12",
+            "Mes 24",
+            "Mes 36",
+            "Mes 60"
+          ],
+          "datasets": [
+            {
+              "label": "Carga completa (todo el histórico cada noche)",
+              "data": [
+                60000,
+                360000,
+                720000,
+                1440000,
+                2160000,
+                3600000
+              ]
+            },
+            {
+              "label": "Carga incremental (solo lo del día)",
+              "data": [
+                2000,
+                2000,
+                2000,
+                2000,
+                2000,
+                2000
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "title": {
+                "display": true,
+                "text": "Filas leídas por corrida"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Valores calculados con un supuesto ilustrativo: 2.000 comprobantes nuevos por día y meses de 30 días. La carga completa del mes n lee n × 30 × 2.000 filas; la incremental lee siempre las del día (más las correcciones, que acá no se cuentan)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Programar y orquestar: cron, Airflow y backfill",
+      "md": "Con los patrones resueltos, falta que el proceso **corra solo**. Hay dos niveles:\n\n**`cron`**, el programador de tareas de Linux y macOS (en Windows, el Programador de tareas). Una línea con cinco campos (minuto, hora, día del mes, mes, día de la semana) y un comando. Es perfecto para uno o dos scripts independientes. Sus límites aparecen rápido: no sabe que la tarea B depende de la A, no reintenta, no guarda un historial cómodo de corridas y, si la máquina estaba apagada, la corrida se pierde.\n\n**Un orquestador** como Apache Airflow (también Prefect, Dagster o los servicios de la nube) describe el proceso como un **DAG**, un grafo dirigido sin ciclos de tareas con dependencias. El orquestador decide cuándo correr cada tarea, reintenta según la política que le des, guarda el historial, muestra el estado en una interfaz web y permite **reprocesar** fechas pasadas. En Airflow 3 los DAG se escriben con la API TaskFlow: funciones de Python decoradas con `@dag` y `@task`, importadas desde `airflow.sdk`, y los valores que devuelve una tarea pasan a la siguiente.\n\n**Parametrizar por fecha.** El script no debería decidir \"hoy\" con `datetime.now()`, sino recibir la fecha lógica que procesa (`--fecha 2026-12-17`). Así la corrida de cualquier día pasado es el mismo comando con otro parámetro, y eso, sumado a la idempotencia, es lo que hace posible el **backfill**: reprocesar un rango de fechas después de corregir un error o de agregar una columna. En Airflow, el parámetro `catchup` controla si al activar un DAG se corren automáticamente los intervalos pasados desde su `start_date`."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "cron: correr el pipeline todas las noches a las 3:15",
+      "lenguaje": "bash",
+      "codigo": "# crontab -e   (minuto hora día-del-mes mes día-de-la-semana  comando)\n15 3 * * *  cd /opt/pipelines && ./venv/bin/python cargar_comprobantes.py --fecha \"$(date -d yesterday +\\%F)\" >> logs/comprobantes.log 2>&1\n\n# Backfill manual de una semana: el mismo script, otra fecha\nfor d in 2026-12-01 2026-12-02 2026-12-03 2026-12-04 2026-12-05 2026-12-06 2026-12-07; do\n    ./venv/bin/python cargar_comprobantes.py --fecha \"$d\"\ndone",
+      "pie": "No se ejecutó acá (no hay `cron` en este entorno). En `crontab` el signo `%` tiene significado especial y hay que escaparlo como `\\%`. `date -d yesterday` es de GNU date (Linux); en macOS sería `date -v-1d +%F`. Rutas ilustrativas."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "El mismo proceso como DAG de Airflow con TaskFlow",
+      "lenguaje": "python",
+      "codigo": "import pendulum\nfrom airflow.sdk import dag, task\n\n\n@dag(\n    schedule=\"15 3 * * *\",                         # todas las noches a las 3:15\n    start_date=pendulum.datetime(2026, 12, 1, tz=\"America/Argentina/Buenos_Aires\"),\n    catchup=False,                                 # no correr solo los días pasados al activarlo\n    tags=[\"comprobantes\"],\n)\ndef comprobantes_diarios():\n\n    @task(retries=3)\n    def extraer() -> list[dict]:\n        # leer del origen desde la marca de agua (patrón 2)\n        ...\n\n    @task()\n    def validar(filas: list[dict]) -> list[dict]:\n        # compuerta: si falla una regla, lanzar una excepción frena el DAG (patrón 6)\n        ...\n\n    @task()\n    def cargar(filas: list[dict]) -> int:\n        # upsert + marca de agua en una transacción (patrones 1 a 3)\n        ...\n\n    cargar(validar(extraer()))\n\n\ncomprobantes_diarios()",
+      "pie": "No se ejecutó acá: requiere instalar Apache Airflow. Imports y decoradores (`from airflow.sdk import dag, task`, `@dag` con `schedule`, `start_date`, `catchup` y `tags`) según el tutorial de TaskFlow de la documentación de Airflow 3.4.1; `retries` es un argumento estándar de las tareas. Los `...` son el código de los bloques anteriores."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Patrones de datos: qué problema resuelve cada uno",
+      "columnas": [
+        "Patrón",
+        "Problema que evita",
+        "Cómo se implementa"
+      ],
+      "filas": [
+        [
+          "Idempotencia",
+          "Datos duplicados al reintentar o relanzar",
+          "Upsert por clave o borrar y reinsertar la partición en una transacción"
+        ],
+        [
+          "Carga incremental con marca de agua",
+          "Mover todo el histórico cada noche",
+          "WHERE actualizado_en > marca; guardar la marca junto con los datos"
+        ],
+        [
+          "Upsert",
+          "Lógica de insertar o actualizar en Python, carreras entre procesos",
+          "ON CONFLICT DO UPDATE (SQLite, PostgreSQL) o MERGE"
+        ],
+        [
+          "SCD tipo 2",
+          "Perder la historia de atributos que cambian",
+          "Cerrar la versión vigente y abrir una nueva con vigencia"
+        ],
+        [
+          "Capas bronce, plata, oro",
+          "No poder reconstruir después de un bug",
+          "Guardar lo crudo intacto y derivar el resto"
+        ],
+        [
+          "Compuertas de calidad y cuarentena",
+          "Publicar datos rotos",
+          "Reglas de esquema, unicidad, completitud y dominio antes de publicar"
+        ],
+        [
+          "Reintentos con backoff y jitter",
+          "Fallas por cortes transitorios",
+          "Esperas 1, 2, 4, 8... con azar y un máximo"
+        ],
+        [
+          "Parámetro de fecha y backfill",
+          "No poder reprocesar el pasado",
+          "El script recibe la fecha lógica; el orquestador corre rangos"
+        ]
+      ],
+      "pie": "Resumen propio de Learn."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes, costos y límites",
+      "md": "- **`datetime.now()` dentro del proceso.** El reproceso del martes termina cargando datos del jueves. Recibí la fecha como parámetro.\n- **Confiar en una columna `actualizado_en` que el origen no mantiene.** Si el sistema de facturación no la actualiza al corregir un comprobante, tu incremental nunca ve la corrección. Verificalo con el dueño del sistema antes de diseñar.\n- **Borrados en el origen.** Una carga incremental por fecha no ve las filas borradas. Hace falta que el origen marque los borrados (borrado lógico), una conciliación periódica o captura de cambios (CDC) del registro de la base.\n- **Zonas horarias.** Si el origen guarda hora local y el servidor corre en UTC, la marca de agua se corre 3 horas. Elegí una y escribila.\n- **Alertas que no llegan.** Un proceso que falla en silencio es peor que uno que no existe, porque todos creen que funciona.\n- **Automatizar algo que no entendés.** Primero corré el proceso a mano varias veces; después automatizá.\n\n**Costos.** La carga completa crece con el histórico y la incremental con la novedad, por eso la segunda escala. Pero la incremental es más compleja: marca de agua, upsert, borrados. Para tablas chicas (unas decenas de miles de filas), una carga completa idempotente suele ser la opción más barata en tiempo de desarrollo. Un orquestador también tiene costo: servidores, mantenimiento y aprender la herramienta; no tiene sentido para dos scripts."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Caso real: cinco mecanismos de respaldo y ninguno funcionó",
+      "md": "El 31 de enero de 2017, un ingeniero de GitLab.com borró por error el directorio de datos del servidor primario de PostgreSQL creyendo que era el secundario; se eliminaron unos 300 GB antes de que pudiera frenarlo. La empresa publicó un análisis detallado en su blog. Al intentar recuperar, descubrieron que:\n\n- El respaldo diario automático con `pg_dump` hacia S3 estaba vacío: el script usaba `pg_dump` 9.2 contra una base PostgreSQL 9.6, y el error lo detenía.\n- Los correos que avisaban de esa falla eran **rechazados** por el servidor receptor porque no estaban firmados con DMARC: nadie se enteró.\n- Las instantáneas de disco de Azure estaban activadas para otros servidores, pero no para los de la base.\n- La replicación no es un respaldo: se rompió en el incidente y el secundario también se había borrado.\n\nRestauraron desde una instantánea de unas 6 horas antes, pensada para copiar datos a un entorno de pruebas, y perdieron al menos 5.000 proyectos, 5.000 comentarios y unos 700 usuarios nuevos de esa ventana. Entre las lecciones que publicaron: **probar los respaldos**, **monitorear las fallas silenciosas** con un canal que llegue de verdad y **asignar un responsable**.\n\nPara un data scientist la moraleja es directa: un proceso automatizado que nadie verifica no es un proceso, es una esperanza. Registrá cuántas filas movió cada corrida, alertá si el número es raro y practicá de vez en cuando reconstruir una capa desde la anterior."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: pipeline idempotente con compuerta y reproceso",
+      "md": "Extendé el bloque de carga incremental para que el pipeline de comprobantes sea seguro de reintentar, frene ante datos rotos y deje registro de cada corrida.",
+      "pasos": [
+        "Agregá al destino una tabla `corridas (inicio TEXT, leidas INTEGER, escritas INTEGER, rechazadas INTEGER, estado TEXT)`.",
+        "Antes del upsert, aplicá una compuerta: total no nulo y no negativo, número de comprobante no repetido dentro del lote. Las filas inválidas van a una tabla `cuarentena`; si son más del 10 % del lote, la corrida termina con estado 'frenada' y no toca la marca de agua.",
+        "Hacé que `correr()` registre siempre una fila en `corridas`, también cuando frena.",
+        "Simulá tres noches: una normal, una con un comprobante de total negativo (debe ir a cuarentena y el resto cargarse) y una donde 3 de 4 filas son inválidas (debe frenar).",
+        "Corré cada noche dos veces y verificá que el destino no cambia en la segunda corrida."
+      ],
+      "listo": "Está listo si la tabla de comprobantes nunca tiene números repetidos, la marca de agua no avanza en la noche frenada, la cuarentena tiene exactamente las filas inválidas, `corridas` tiene una fila por corrida (6 en total) y las segundas corridas de cada noche registran 0 filas escritas.",
+      "solucion": "Una forma de escribir la parte central (`UPSERT` es la sentencia `INSERT ... ON CONFLICT` del bloque de carga incremental):\n\n```python\ndef correr():\n    marca = destino.execute(\"SELECT marca FROM control\").fetchone()[0]\n    lote = origen.execute(\"SELECT * FROM comprobantes WHERE actualizado_en > ?\", (marca,)).fetchall()\n    vistos, buenas, malas = set(), [], []\n    for f in lote:\n        if f[2] is None or f[2] < 0 or f[0] in vistos:\n            malas.append(f)\n        else:\n            buenas.append(f); vistos.add(f[0])\n    with destino:\n        if lote and len(malas) / len(lote) > 0.10 and len(malas) > 1:\n            estado = 'frenada'; buenas = []\n        else:\n            estado = 'ok'\n            destino.executemany(UPSERT, buenas)\n            destino.executemany(\"INSERT INTO cuarentena VALUES (?, ?, ?, ?)\", malas)\n            if lote:\n                destino.execute(\"UPDATE control SET marca = ?\", (max(f[3] for f in lote),))\n        destino.execute(\"INSERT INTO corridas VALUES (datetime('now'), ?, ?, ?, ?)\",\n                        (len(lote), len(buenas), len(malas), estado))\n```\n\nDecisiones a discutir: acá una sola fila mala en un lote chico no frena (por eso `len(malas) > 1`), pero va a cuarentena y la marca avanza, así que esa fila no se vuelve a leer sola: alguien tiene que revisarla y reinyectarla. Si preferís que se reintente, no avances la marca más allá de la primera fila mala."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Automatizar no es poner un script en `cron`: es diseñar un proceso que **se puede repetir sin daño** (idempotencia), que **mueve solo lo nuevo** (marca de agua y upsert), que **no pierde historia** (SCD tipo 2 y capa cruda), que **frena antes de publicar basura** (compuertas), que **aguanta cortes** (reintentos con espera creciente) y que **avisa cuando falla** por un canal que alguien lee. Con eso, `cron` o Airflow son solo el reloj."
+    }
+  ],
+  "resumen": [
+    "Un proceso automatizado tiene que poder **correr dos veces sin daño**: eso es la idempotencia, y se logra con upsert por clave o reemplazando la partición en una transacción.",
+    "La **carga incremental** trae solo lo nuevo con una **marca de agua** que se guarda en la misma transacción que los datos.",
+    "El **upsert** (`ON CONFLICT DO UPDATE` o `MERGE`) inserta o actualiza en un paso, y la **SCD tipo 2** conserva la historia cerrando versiones en lugar de sobrescribir.",
+    "Las capas **bronce, plata y oro** permiten reconstruir y hacer backfill; las **compuertas de calidad** frenan datos rotos y los **reintentos con backoff** absorben cortes transitorios.",
+    "`cron` alcanza para pocos scripts; un orquestador como **Airflow** maneja dependencias, reintentos e historial, y en todos los casos la fecha se recibe como parámetro y las alertas tienen que llegar."
+  ],
+  "glosario": [
+    {
+      "es": "Idempotencia",
+      "en": "idempotency",
+      "def": "Propiedad de un proceso que deja el mismo resultado aunque se ejecute varias veces con la misma entrada."
+    },
+    {
+      "es": "Carga incremental",
+      "en": "incremental load",
+      "def": "Traer del origen solo las filas nuevas o modificadas desde la última corrida."
+    },
+    {
+      "es": "Marca de agua",
+      "en": "watermark",
+      "def": "Mayor valor de la columna de cambios ya procesado, desde el que arranca la próxima carga incremental."
+    },
+    {
+      "es": "Upsert",
+      "en": "upsert",
+      "def": "Operación que inserta una fila si su clave no existe y la actualiza si existe."
+    },
+    {
+      "es": "Dimensión lentamente cambiante",
+      "en": "slowly changing dimension (SCD)",
+      "def": "Tabla de atributos que cambian de vez en cuando; el tipo 2 guarda cada versión con su vigencia."
+    },
+    {
+      "es": "Arquitectura medallón",
+      "en": "medallion architecture",
+      "def": "Organización de los datos en capas bronce (cruda), plata (limpia) y oro (de negocio)."
+    },
+    {
+      "es": "Backoff exponencial",
+      "en": "exponential backoff",
+      "def": "Política de reintentos con esperas que se duplican en cada intento, con un máximo."
+    },
+    {
+      "es": "Backfill",
+      "en": "backfill",
+      "def": "Reprocesar un rango de fechas pasadas con el mismo proceso, por ejemplo después de corregir un error."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Un pipeline hace INSERT de las ventas del día y el orquestador lo reintenta después de un corte. ¿Qué pasa si no hay clave única ni upsert?",
+      "opciones": [
+        "Nada, la base detecta el duplicado",
+        "Las ventas de ese día quedan duplicadas",
+        "El reintento falla siempre",
+        "Se borra el día anterior"
+      ],
+      "correcta": 1,
+      "explicacion": "Sin clave ni upsert el proceso **no es idempotente**: cada corrida vuelve a insertar las mismas filas."
+    },
+    {
+      "pregunta": "¿Cuándo hay que guardar la nueva marca de agua?",
+      "opciones": [
+        "Al empezar la corrida",
+        "Antes de leer el origen",
+        "En la misma transacción que los datos, solo si la carga terminó bien",
+        "Una vez por semana"
+      ],
+      "correcta": 2,
+      "explicacion": "Si la marca se guarda antes y la carga falla, la próxima corrida **se saltea** esas filas para siempre."
+    },
+    {
+      "pregunta": "Un cliente se mudó de Córdoba a Mendoza y querés que las ventas viejas sigan contando en Córdoba. ¿Qué estrategia usás?",
+      "opciones": [
+        "SCD tipo 1: sobrescribir",
+        "SCD tipo 2: cerrar la versión vieja y abrir una nueva con vigencia",
+        "Borrar el cliente y crearlo de nuevo",
+        "Upsert sin condición"
+      ],
+      "correcta": 1,
+      "explicacion": "La **SCD tipo 2** guarda cada versión con vigente_desde y vigente_hasta, y las ventas se unen con la versión vigente en su fecha."
+    },
+    {
+      "pregunta": "Política de reintentos: base 2 s, esperas base × 2^(intento − 1), 4 intentos. ¿Cuánto espera en total si fallan todos (sin jitter)?",
+      "opciones": [
+        "8 s",
+        "16 s",
+        "30 s",
+        "32 s"
+      ],
+      "correcta": 2,
+      "explicacion": "Esperas de 2, 4, 8 y 16 s: suman **30 s**."
+    },
+    {
+      "pregunta": "¿Por qué el script debería recibir la fecha como parámetro en lugar de usar datetime.now()?",
+      "opciones": [
+        "Porque now() es lento",
+        "Para poder reprocesar cualquier día pasado con el mismo comando (backfill)",
+        "Porque cron no tiene reloj",
+        "Porque Airflow prohíbe now()"
+      ],
+      "correcta": 1,
+      "explicacion": "Con la **fecha lógica** como parámetro, reprocesar es correr lo mismo con otra fecha; con now() el reproceso del martes carga datos de hoy."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Coderhouse: Data Science II, Machine Learning para la ciencia de datos",
+      "url": "https://www.coderhouse.com/ar/cursos/data-science-machine-learning-para-la-ciencia-de-datos"
+    },
+    {
+      "nombre": "Coderhouse: Carrera de Data Scientist",
+      "url": "https://www.coderhouse.com/ar/carreras/carrera-online-de-data-scientist"
+    },
+    {
+      "nombre": "SQLite: UPSERT",
+      "url": "https://www.sqlite.org/lang_upsert.html"
+    },
+    {
+      "nombre": "Apache Airflow: Pythonic DAGs with the TaskFlow API",
+      "url": "https://airflow.apache.org/docs/apache-airflow/stable/tutorial/taskflow.html"
+    },
+    {
+      "nombre": "GitLab: Postmortem of database outage of January 31 (2017)",
+      "url": "https://about.gitlab.com/blog/2017/02/10/postmortem-of-database-outage-of-january-31/"
+    }
+  ],
+  "verificado": "2026-12-18",
+  "videos": [
+    {
+      "titulo": "Orquestación de Datos con Apache Airflow",
+      "url": "https://www.youtube.com/watch?v=qD1UF589K6E",
+      "idioma": "es",
+      "tema": "Orquestación de pipelines con Airflow",
+      "verificado": "2026-12-18"
+    },
+    {
+      "titulo": "Apache Airflow - 02: Anatomía de un DAG de Airflow 1/2",
+      "url": "https://www.youtube.com/watch?v=jBrhVcOc6vA",
+      "idioma": "es",
+      "tema": "Estructura de un DAG",
+      "verificado": "2026-12-18"
+    },
+    {
+      "titulo": "How to build ETL pipeline with Incremental Data Load with Python",
+      "url": "https://www.youtube.com/watch?v=a_T8xRaCO60",
+      "idioma": "en",
+      "tema": "Carga incremental en un ETL con Python",
+      "verificado": "2026-12-18"
+    }
+  ]
+}

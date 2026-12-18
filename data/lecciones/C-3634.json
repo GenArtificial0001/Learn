@@ -1,0 +1,404 @@
+{
+  "id": "C-3634",
+  "titulo": "ML Lab I: Preprocesamiento y Pipelines",
+  "subtitulo": "Preparar datos para machine learning sin fuga: imputar, escalar y codificar dentro de un Pipeline con ColumnTransformer, validarlo y llevarlo a producción",
+  "modulo": "Coderhouse · Carrera de Data Scientist · Módulo 34 (curso 3: Data Science II, Machine Learning)",
+  "programa": "coderhouse-carrera-data-scientist",
+  "minutos": 29,
+  "nivel": "intermedio",
+  "objetivos": [
+    "Explicar qué es la fuga de datos y evitarla dividiendo primero y aprendiendo el preprocesamiento solo con el entrenamiento",
+    "Imputar faltantes, escalar numéricas y codificar categóricas eligiendo la técnica según el modelo y los datos",
+    "Armar un Pipeline con ColumnTransformer que vaya del DataFrame crudo a la predicción",
+    "Validar el pipeline completo con validación cruzada y buscar hiperparámetros de cualquier paso",
+    "Guardar el pipeline con joblib e inspeccionar sus columnas para usarlo en producción"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla el **módulo 34 de la Carrera de Data Scientist de Coderhouse**, que es el **módulo 10 del curso Data Science II: Machine Learning para la ciencia de datos** (16 semanas, nivel intermedio).\n\nTítulo oficial del módulo:\n\n- ML Lab I: Preprocesamiento y Pipelines\n\nCoderhouse publica **solo el título**; el detalle de la clase está en un PDF sin enlace público. Lo que sigue es **desarrollo propio de Learn** en formato de laboratorio: no es la clase, la consigna ni el dataset de Coderhouse. Usamos datos generados con semilla fija para que todo se pueda correr y comparar. El módulo siguiente, *ML Lab II: Modelado y Métricas*, toma el pipeline que armamos acá y se concentra en elegir y evaluar modelos.\n\n**Lo que desarrollamos en Learn:**\n\n1. Dónde va el preprocesamiento en un proyecto de machine learning.\n2. Dividir primero: entrenamiento y prueba, estratificación y **fuga de datos** (*data leakage*).\n3. Valores faltantes: imputación e indicadores de faltante.\n4. Escalado: estándar, min-max y robusto, y qué modelos lo necesitan.\n5. Variables categóricas: one-hot, ordinal y codificación por objetivo.\n6. Transformaciones propias con `FunctionTransformer`.\n7. **`Pipeline` y `ColumnTransformer`**: todo el preprocesamiento y el modelo en un solo objeto.\n8. Validación cruzada y búsqueda de hiperparámetros sobre el pipeline completo.\n9. Guardar y reusar el pipeline, errores comunes, un caso real y un ejercicio.\n\nSi necesitás repasar la base: [Práctica: pandas, scikit-learn y matplotlib](#/leccion/L-028), [Sesgo, varianza y sobreajuste](#/leccion/L-024) y [Validación cruzada y métricas](#/leccion/L-025)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "El laboratorio: abandono de clientes",
+      "md": "Vamos a trabajar con un problema típico de una billetera virtual o un comercio con clientes recurrentes: predecir qué clientes van a **abandonar** (*churn*) en los próximos meses, para ofrecerles algo antes de que se vayan. Cada fila es un cliente con:\n\n- `ingreso_mensual` (numérica, en pesos, con faltantes porque no todos lo declaran),\n- `antiguedad_meses`, `compras_90d` y `reclamos_90d` (numéricas enteras),\n- `provincia` (categórica, con provincias poco frecuentes),\n- `canal` principal (app, web o sucursal; categórica con faltantes),\n- `abandona` (el objetivo: 1 si abandonó).\n\nLos datos son **inventados** con una regla conocida: abandonan más los clientes nuevos, con pocas compras, con reclamos y que usan la sucursal. Que la regla sea conocida es una ventaja para aprender: sabemos qué debería encontrar el modelo.\n\nCasi ningún modelo de scikit-learn acepta texto ni valores faltantes tal cual, y varios se comportan mal si las columnas tienen escalas muy distintas (ingresos de cientos de miles contra reclamos de 0 a 3). El **preprocesamiento** convierte la tabla cruda en una matriz numérica limpia. La pregunta del módulo no es solo *qué* transformaciones aplicar, sino **cómo** aplicarlas sin hacer trampa sin querer."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Generar el dataset y mirarlo antes de tocar nada",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nimport pandas as pd\n\nrng = np.random.default_rng(34)\nn = 2000\nprovincias = [\"Buenos Aires\", \"CABA\", \"Córdoba\", \"Santa Fe\", \"Mendoza\",\n              \"Tucumán\", \"Salta\", \"Neuquén\", \"Chubut\", \"Jujuy\"]\ndf = pd.DataFrame({\n    \"ingreso_mensual\": np.round(np.exp(rng.normal(13.6, 0.6, n)), -2),   # pesos, ilustrativo\n    \"antiguedad_meses\": rng.integers(1, 121, n),\n    \"compras_90d\": rng.poisson(4, n),\n    \"reclamos_90d\": rng.poisson(0.4, n),\n    \"provincia\": rng.choice(provincias, n, p=[.30, .22, .12, .10, .08, .06, .05, .04, .02, .01]),\n    \"canal\": rng.choice([\"app\", \"web\", \"sucursal\"], n, p=[0.5, 0.35, 0.15]),\n})\nz = (-0.6 - 0.025 * df[\"antiguedad_meses\"] - 0.35 * df[\"compras_90d\"] + 0.9 * df[\"reclamos_90d\"]\n     + 0.7 * (df[\"canal\"] == \"sucursal\") - 0.4 * (np.log(df[\"ingreso_mensual\"]) - 13.6)\n     + rng.normal(0, 0.8, n))\ndf[\"abandona\"] = (rng.random(n) < 1 / (1 + np.exp(-z))).astype(int)\ndf.loc[rng.random(n) < 0.12, \"ingreso_mensual\"] = np.nan    # faltantes\ndf.loc[rng.random(n) < 0.05, \"canal\"] = np.nan\ndf.to_csv(\"clientes.csv\", index=False)\n\nprint(df.shape)\nprint(df.head(3).to_string())\nprint(\"faltantes:\", df.isna().sum()[lambda s: s > 0].to_dict())\nprint(\"tasa de abandono:\", round(df[\"abandona\"].mean(), 3))\nprint(df[\"provincia\"].value_counts().tail(3).to_dict())",
+      "salida": "(2000, 7)\n   ingreso_mensual  antiguedad_meses  compras_90d  reclamos_90d     provincia canal  abandona\n0         787000.0                37            2             0       Córdoba   app         0\n1         379000.0               101            4             2          CABA   app         1\n2              NaN                88            4             0  Buenos Aires   web         0\nfaltantes: {'ingreso_mensual': 238, 'canal': 92}\ntasa de abandono: 0.092\n{'Neuquén': 83, 'Chubut': 36, 'Jujuy': 19}",
+      "pie": "Corrido con numpy 2 y pandas 3.0. Datos sintéticos de Learn (semilla 34), guardados en `clientes.csv` para los bloques siguientes. La tasa de abandono baja (menos del 10 %) es deliberada: es lo habitual en este tipo de problema y lo vamos a necesitar en ML Lab II."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Dividir primero: entrenamiento, prueba y fuga de datos",
+      "md": "La regla número uno del laboratorio: **separá el conjunto de prueba antes de mirar nada más**, y no lo toques hasta la evaluación final. El conjunto de prueba simula clientes que el modelo nunca vio; si alguna decisión de preprocesamiento usó esos clientes, la evaluación queda contaminada.\n\nEso se llama **fuga de datos** (*data leakage*): información que no tendrías al momento de predecir se cuela en el entrenamiento y produce métricas demasiado optimistas. La guía de *errores comunes* de scikit-learn lo resume en una frase: nunca llames a `fit` sobre los datos de prueba. Las formas más frecuentes:\n\n- **Preprocesar antes de dividir**: calcular la media para imputar, la media y el desvío para escalar o las categorías para codificar con **todos** los datos. El modelo \"ve\" estadísticas del conjunto de prueba.\n- **Seleccionar variables con todos los datos**: elegir las 25 columnas más correlacionadas con el objetivo y recién después validar.\n- **Variables del futuro**: usar \"cantidad de reclamos del mes siguiente\" para predecir el abandono de este mes.\n- **Filas relacionadas en los dos lados**: el mismo cliente en entrenamiento y en prueba. Se resuelve dividiendo por grupo (`GroupKFold`).\n\nPara la división usamos `train_test_split` con `stratify=y`, que mantiene la misma proporción de abandonos en los dos conjuntos. Con una clase minoritaria del 9 %, una división al azar sin estratificar puede dejar el conjunto de prueba con bastantes menos abandonos que el de entrenamiento.\n\nEl código siguiente reproduce el experimento de la documentación de scikit-learn con datos al azar: 200 filas, 10.000 columnas de ruido y un objetivo también al azar. Cualquier modelo honesto debería acertar cerca del 50 %."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Fuga de datos en vivo: seleccionar variables antes o después de dividir",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nfrom sklearn.feature_selection import SelectKBest\nfrom sklearn.linear_model import LogisticRegression\nfrom sklearn.model_selection import train_test_split, cross_val_score\nfrom sklearn.pipeline import make_pipeline\n\nrng = np.random.default_rng(0)\nX = rng.standard_normal((200, 10_000))      # ruido puro\ny = rng.integers(0, 2, 200)                 # objetivo al azar: no hay nada que aprender\n\n# MAL: elegir las 25 \"mejores\" columnas mirando TODOS los datos, después dividir\nX_sel = SelectKBest(k=25).fit_transform(X, y)\nXa, Xb, ya, yb = train_test_split(X_sel, y, random_state=42)\nmal = LogisticRegression().fit(Xa, ya).score(Xb, yb)\n\n# BIEN: dividir primero; la selección va dentro del pipeline y solo ve el entrenamiento\nXa, Xb, ya, yb = train_test_split(X, y, random_state=42)\npipe = make_pipeline(SelectKBest(k=25), LogisticRegression())\nbien = pipe.fit(Xa, ya).score(Xb, yb)\ncv = cross_val_score(pipe, X, y, cv=5)\n\nprint(f\"Exactitud con fuga:            {mal:.2f}\")\nprint(f\"Exactitud sin fuga (pipeline): {bien:.2f}\")\nprint(f\"Validación cruzada sin fuga:   {cv.mean():.2f} +/- {cv.std():.2f}\")",
+      "salida": "Exactitud con fuga:            0.84\nExactitud sin fuga (pipeline): 0.60\nValidación cruzada sin fuga:   0.63 +/- 0.08",
+      "pie": "Corrido con scikit-learn 1.10. Experimento basado en la sección de fuga de datos de la guía *Common pitfalls* de scikit-learn; allí, con otro modelo, la exactitud con fuga es 0,76 y sin fuga 0,5. Acá los números son los de esta corrida: con solo 50 filas de prueba, un 0,60 sin fuga está dentro de lo que da el azar (el desvío de la validación cruzada lo muestra), mientras que el valor con fuga es una ilusión."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "La misma tarea imposible, evaluada con y sin fuga",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "Selección con todos los datos (fuga)",
+            "Selección dentro del pipeline",
+            "Pipeline con validación cruzada",
+            "Azar esperado"
+          ],
+          "datasets": [
+            {
+              "label": "Exactitud en datos no vistos",
+              "data": [
+                0.84,
+                0.6,
+                0.63,
+                0.5
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "min": 0,
+              "max": 1,
+              "title": {
+                "display": true,
+                "text": "Exactitud"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Valores de la salida del bloque anterior (datos de ruido con semilla 0) y la línea de azar de 0,5. Con fuga, el modelo parece haber aprendido algo de un objetivo que es puro azar."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Valores faltantes: imputar sin esconder",
+      "md": "Un faltante puede significar cosas distintas: el cliente no declaró ingresos, el sistema viejo no tenía el campo, el dato se perdió en la migración. Antes de elegir una técnica, preguntá **por qué falta**: si los que no declaran ingresos abandonan más, el hecho de que falte **es información**.\n\nOpciones de scikit-learn, según su guía de imputación:\n\n- **`SimpleImputer`**: completa por columna con la media (`mean`), la mediana (`median`), el valor más frecuente (`most_frequent`) o una constante (`constant` con `fill_value`). La mediana es más robusta que la media cuando la variable tiene cola larga, como los ingresos. Para categóricas, `most_frequent` o una constante como `\"desconocido\"`.\n- **`add_indicator=True`**: agrega una columna 0/1 que marca dónde había un faltante. Le permite al modelo aprender si \"no declaró ingresos\" importa.\n- **`KNNImputer`**: completa con el promedio de los vecinos más parecidos. Más fino, más lento.\n- **`IterativeImputer`**: modela cada columna con faltantes en función de las demás, en rondas. Útil cuando las columnas están muy relacionadas.\n\nLa guía también recuerda dos cosas: descartar filas con faltantes puede introducir sesgo (si los que no declaran ingresos son distintos, los sacaste a todos), y algunos modelos basados en árboles aceptan faltantes directamente. Lo importante para este módulo: **el valor que se usa para imputar se aprende con el entrenamiento** (la mediana del entrenamiento) y se aplica igual a prueba y a producción."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Escalado y variables categóricas",
+      "md": "**Escalado.** Los modelos que usan distancias o gradientes (regresión logística con regularización, SVM, k vecinos, redes neuronales, k-means) son sensibles a la escala: una variable en cientos de miles domina a una de 0 a 3. Los árboles de decisión y sus ensambles, en cambio, solo comparan umbrales dentro de cada variable y no lo necesitan.\n\n- **`StandardScaler`**: resta la media y divide por el desvío estándar (z = (x − media) / desvío). Deja media 0 y varianza 1.\n- **`MinMaxScaler`**: lleva cada variable al rango [0, 1].\n- **`RobustScaler`**: usa estadísticos robustos (mediana y rango intercuartílico); conviene cuando hay valores extremos.\n- Para variables con cola larga, como ingresos, antes de escalar suele ayudar una transformación **logarítmica** (`np.log1p`), que hacemos con un `FunctionTransformer`.\n\n**Categóricas.** Hay que convertir texto en números sin inventar un orden que no existe:\n\n- **`OneHotEncoder`**: una columna 0/1 por categoría. Es la opción por defecto para categorías sin orden (provincia, canal). Tres parámetros salvan proyectos: `handle_unknown` decide qué pasa con una categoría que aparece en producción y no estaba en el entrenamiento (`'error'` falla, `'ignore'` deja todo en cero, `'infrequent_if_exist'` la trata como infrecuente); `min_frequency` agrupa las categorías raras en una sola columna \"infrecuente\"; `drop='first'` quita una columna por variable cuando el modelo no tolera colinealidad perfecta.\n- **`OrdinalEncoder`**: un entero por categoría. Solo tiene sentido si hay orden real (\"bajo\" < \"medio\" < \"alto\") o con árboles.\n- **`TargetEncoder`**: reemplaza cada categoría por el promedio del objetivo en esa categoría, suavizado hacia el promedio general. Sirve para variables con muchísimas categorías (localidades, códigos postales). La documentación advierte que usa *cross fitting* dentro de `fit_transform` para no filtrar el objetivo, y que `fit(X, y).transform(X)` no es equivalente: justamente ahí aparece la fuga."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: aprender en entrenamiento, aplicar en prueba",
+      "md": "Entrenamiento con 5 clientes: ingresos (en miles) 400, 600, faltante, 800, 1.200; canal app, web, app, sucursal, app. En prueba llega un cliente con ingreso faltante y canal \"tótem\", que nunca apareció.",
+      "pasos": [
+        "Imputación por mediana, aprendida en entrenamiento: valores conocidos 400, 600, 800, 1.200. Mediana = (600 + 800) / 2 = 700. El faltante del entrenamiento pasa a 700 y el indicador de faltante vale 1 solo en esa fila.",
+        "Escalado estándar, aprendido sobre la columna ya imputada: 400, 600, 700, 800, 1.200. Media = 3.700 / 5 = 740.",
+        "Desvío (poblacional, el que usa StandardScaler): desvíos al cuadrado 115.600, 19.600, 1.600, 3.600, 211.600; suma 352.000; dividido 5 = 70.400; raíz ≈ 265,3.",
+        "Valores escalados: (400 − 740) / 265,3 ≈ −1,28; 600 → −0,53; 700 → −0,15; 800 → 0,23; 1.200 → 1,73.",
+        "Cliente de prueba: ingreso faltante → se imputa con la mediana del ENTRENAMIENTO (700), no con nada calculado en prueba → escalado ≈ −0,15. Indicador de faltante = 1.",
+        "One-hot aprendido en entrenamiento: categorías app, sucursal, web → tres columnas. App = (1, 0, 0), web = (0, 0, 1).",
+        "\"Tótem\" no estaba en el entrenamiento. Con handle_unknown='error' el pipeline falla en producción; con 'ignore' queda (0, 0, 0). Fila final del cliente de prueba: (−0,15, indicador 1, 0, 0, 0)."
+      ]
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Un Pipeline con ColumnTransformer adentro",
+      "mermaid": "flowchart LR\n  X[\"DataFrame crudo\"] --> CT[\"ColumnTransformer\"]\n  CT --> N1[\"ingreso: imputar mediana + indicador\"]\n  N1 --> N2[\"log1p\"] --> N3[\"StandardScaler\"]\n  CT --> E1[\"antigüedad, compras, reclamos: imputar + escalar\"]\n  CT --> C1[\"provincia, canal: imputar + OneHotEncoder\"]\n  N3 --> U[\"Columnas unidas lado a lado\"]\n  E1 --> U\n  C1 --> U\n  U --> M[\"Modelo: LogisticRegression\"]\n  M --> P[\"predict / predict_proba\"]",
+      "pie": "Estructura del pipeline del bloque siguiente. Todo el objeto se entrena con un solo fit sobre el conjunto de entrenamiento."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Pipeline y ColumnTransformer: un solo objeto que no se equivoca",
+      "md": "Hacer cada paso a mano (`imputer.fit(X_train)`, `scaler.fit(...)`, `encoder.fit(...)`, y después repetir `transform` en prueba y en producción en el mismo orden) funciona hasta el día en que te olvidás de uno. La guía de errores comunes de scikit-learn muestra justamente eso: escalar el entrenamiento y olvidarse de escalar la prueba hace que el error de una regresión pase de 0,90 a 62,80.\n\nLas herramientas de composición resuelven el problema:\n\n- **`Pipeline(steps=[(nombre, estimador), ...])`** encadena transformadores y un estimador final. Todos los pasos menos el último tienen que tener `transform`. Un `fit` entrena todo en orden; un `predict` aplica todo en orden. `make_pipeline` hace lo mismo poniendo nombres automáticos.\n- **`ColumnTransformer([(nombre, transformador, columnas), ...])`** aplica transformaciones distintas a distintas columnas y concatena el resultado. Las columnas se indican por nombre, por posición o con `make_column_selector(dtype_include=...)`. El parámetro `remainder` decide qué pasa con las columnas no mencionadas: por defecto `'drop'` (se descartan), o `'passthrough'`.\n- Un transformador puede ser a su vez un `Pipeline` (imputar y después escalar).\n\nVentajas, además de no olvidarse pasos: el pipeline completo se puede **validar con validación cruzada** (cada pliegue reentrena imputación, escalado y codificación solo con su parte de entrenamiento), se pueden **buscar hiperparámetros de cualquier paso** con la sintaxis `paso__parametro`, y se guarda en **un solo archivo** para producción."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Lab: el pipeline completo, de DataFrame crudo a probabilidades",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nimport pandas as pd\nfrom sklearn.compose import ColumnTransformer\nfrom sklearn.impute import SimpleImputer\nfrom sklearn.linear_model import LogisticRegression\nfrom sklearn.model_selection import train_test_split\nfrom sklearn.pipeline import Pipeline, make_pipeline\nfrom sklearn.preprocessing import FunctionTransformer, OneHotEncoder, StandardScaler\n\ndf = pd.read_csv(\"clientes.csv\")\nX, y = df.drop(columns=\"abandona\"), df[\"abandona\"]\nX_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.25, stratify=y, random_state=1)\n\ningreso = make_pipeline(SimpleImputer(strategy=\"median\", add_indicator=True),\n                        FunctionTransformer(np.log1p, feature_names_out=\"one-to-one\"),\n                        StandardScaler())\nnumericas = make_pipeline(SimpleImputer(strategy=\"median\"), StandardScaler())\ncategoricas = make_pipeline(SimpleImputer(strategy=\"most_frequent\"),\n                            OneHotEncoder(handle_unknown=\"infrequent_if_exist\", min_frequency=60,\n                                          sparse_output=False))\nprepro = ColumnTransformer([\n    (\"ingreso\", ingreso, [\"ingreso_mensual\"]),\n    (\"num\", numericas, [\"antiguedad_meses\", \"compras_90d\", \"reclamos_90d\"]),\n    (\"cat\", categoricas, [\"provincia\", \"canal\"]),\n])\nmodelo = Pipeline([(\"prepro\", prepro), (\"clf\", LogisticRegression(max_iter=1000))])\nmodelo.fit(X_tr, y_tr)\n\nprint(\"columnas generadas:\", len(modelo[:-1].get_feature_names_out()))\nprint(list(modelo[:-1].get_feature_names_out())[-6:])\nprint(\"exactitud en prueba:\", round(modelo.score(X_te, y_te), 3))\nprint(\"tasa real de abandono en prueba:\", round(y_te.mean(), 3))\n\nnuevo = pd.DataFrame([{\"ingreso_mensual\": np.nan, \"antiguedad_meses\": 3, \"compras_90d\": 0,\n                       \"reclamos_90d\": 2, \"provincia\": \"Tierra del Fuego\", \"canal\": \"tótem\"}])\nprint(\"prob. de abandono del cliente nuevo:\", round(modelo.predict_proba(nuevo)[0, 1], 3))",
+      "salida": "columnas generadas: 17\n['cat__provincia_Santa Fe', 'cat__provincia_Tucumán', 'cat__provincia_infrequent_sklearn', 'cat__canal_app', 'cat__canal_sucursal', 'cat__canal_web']\nexactitud en prueba: 0.91\ntasa real de abandono en prueba: 0.092\nprob. de abandono del cliente nuevo: 0.457",
+      "pie": "Corrido con scikit-learn 1.10 y pandas 3.0 sobre `clientes.csv` (primer bloque). El cliente nuevo tiene una provincia y un canal que no estaban en el entrenamiento: con `handle_unknown=\"infrequent_if_exist\"` el pipeline no falla. Las provincias con menos de 60 clientes en el entrenamiento se agrupan en `provincia_infrequent_sklearn`."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Validación cruzada y búsqueda de hiperparámetros sobre todo el pipeline",
+      "md": "La exactitud del bloque anterior parece alta, pero ojo: con un 9 % de abandonos, un modelo que dice siempre \"no abandona\" acierta el 91 %, prácticamente lo mismo que obtuvimos. Elegir la métrica correcta es el tema de ML Lab II; acá usamos **ROC AUC**, que mide qué tan bien el modelo ordena a los que abandonan por encima de los que no, y no depende del umbral.\n\nCon el pipeline armado, la validación cruzada es honesta por construcción: en cada pliegue, scikit-learn clona el pipeline, lo entrena con la parte de entrenamiento (imputación, escalado y codificación incluidos) y lo evalúa en la parte de validación. Si el estimador es un clasificador y pasás `cv=5`, usa `StratifiedKFold`.\n\nPara buscar hiperparámetros, `GridSearchCV` recibe una grilla con nombres del tipo `paso__subpaso__parametro`. Así se puede probar, en la misma búsqueda, la fuerza de regularización del modelo (`clf__C`), la estrategia de imputación de las numéricas o incluso **reemplazar un paso entero**: el valor `'passthrough'` desactiva un paso, lo que permite preguntarle a los datos si el escalado sirve. Todo se hace **solo con el conjunto de entrenamiento**; el de prueba se usa una única vez, al final, para informar el resultado."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "GridSearchCV sobre el pipeline y evaluación final única",
+      "lenguaje": "python",
+      "codigo": "import warnings\nimport numpy as np\nimport pandas as pd\nfrom sklearn.compose import ColumnTransformer\nfrom sklearn.impute import SimpleImputer\nfrom sklearn.linear_model import LogisticRegression\nfrom sklearn.metrics import roc_auc_score\nfrom sklearn.model_selection import GridSearchCV, train_test_split\nfrom sklearn.pipeline import Pipeline, make_pipeline\nfrom sklearn.preprocessing import FunctionTransformer, OneHotEncoder, StandardScaler\nwarnings.filterwarnings(\"ignore\")\n\ndf = pd.read_csv(\"clientes.csv\")\nX, y = df.drop(columns=\"abandona\"), df[\"abandona\"]\nX_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.25, stratify=y, random_state=1)\n\nnum = Pipeline([(\"imp\", SimpleImputer(strategy=\"median\", add_indicator=True)),\n                (\"log\", FunctionTransformer(np.log1p, feature_names_out=\"one-to-one\")),\n                (\"esc\", StandardScaler())])\ncat = make_pipeline(SimpleImputer(strategy=\"most_frequent\"),\n                    OneHotEncoder(handle_unknown=\"infrequent_if_exist\", min_frequency=60))\nprepro = ColumnTransformer([(\"num\", num, [\"ingreso_mensual\", \"antiguedad_meses\", \"compras_90d\", \"reclamos_90d\"]),\n                            (\"cat\", cat, [\"provincia\", \"canal\"])])\npipe = Pipeline([(\"prepro\", prepro), (\"clf\", LogisticRegression(max_iter=2000))])\n\ngrilla = {\n    \"prepro__num__imp__strategy\": [\"mean\", \"median\"],\n    \"prepro__num__log\": [\"passthrough\", FunctionTransformer(np.log1p, feature_names_out=\"one-to-one\")],\n    \"clf__C\": [0.01, 0.1, 1, 10],\n}\nbusqueda = GridSearchCV(pipe, grilla, cv=5, scoring=\"roc_auc\", n_jobs=1)\nbusqueda.fit(X_tr, y_tr)\n\nres = pd.DataFrame(busqueda.cv_results_)\nprint(\"combinaciones probadas:\", len(res), \"| ajustes:\", len(res) * 5)\nprint(\"mejor ROC AUC en validación cruzada:\", round(busqueda.best_score_, 3))\nprint(\"mejores parámetros:\", {k: (v if not hasattr(v, \"func\") else \"log1p\")\n                               for k, v in busqueda.best_params_.items()})\nauc_test = roc_auc_score(y_te, busqueda.predict_proba(X_te)[:, 1])\nprint(\"ROC AUC en prueba (una sola vez):\", round(auc_test, 3))",
+      "salida": "combinaciones probadas: 16 | ajustes: 80\nmejor ROC AUC en validación cruzada: 0.772\nmejores parámetros: {'clf__C': 0.1, 'prepro__num__imp__strategy': 'mean', 'prepro__num__log': 'passthrough'}\nROC AUC en prueba (una sola vez): 0.682",
+      "pie": "Corrido con scikit-learn 1.10. Por defecto `GridSearchCV` reentrena el mejor pipeline con todo el entrenamiento (`refit=True`), así que `busqueda` ya es el modelo final. El `log1p` se aplica acá a todas las numéricas, una decisión que la búsqueda puede descartar con `'passthrough'`. La distancia entre el ROC AUC de validación cruzada y el de prueba es esperable con unos 46 abandonos en prueba: una sola evaluación tiene mucha varianza, y por eso las decisiones se toman con validación cruzada."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Guardar el pipeline y usarlo en producción",
+      "md": "Lo que se pone en producción **no es el modelo solo, es el pipeline entero**: la mediana para imputar, las medias y desvíos del escalado, las categorías conocidas y los coeficientes viajan juntos. Si guardás solo la regresión logística, el equipo que la usa tiene que reconstruir el preprocesamiento a mano, y ahí aparecen las diferencias entre entrenamiento y producción (*training-serving skew*).\n\n- **Guardar**: `joblib.dump(modelo, \"modelo_abandono.joblib\")`. Cargar: `joblib.load(...)`. Es la forma habitual en scikit-learn. El archivo está atado a la versión de scikit-learn con que se creó: anotá la versión y fijala en el entorno de producción.\n- **Seguridad**: `joblib` (como `pickle`) puede ejecutar código al cargar. **Nunca cargues un archivo de modelo de origen desconocido.**\n- **Salidas con nombre**: `set_output(transform=\"pandas\")` hace que los transformadores devuelvan DataFrames con nombres de columnas, cómodo para depurar. `get_feature_names_out()` devuelve los nombres de las columnas generadas, útil para leer los coeficientes.\n- **Validar la entrada**: en producción, chequeá que lleguen las columnas esperadas con tipos razonables antes de llamar a `predict`. El pipeline tolera categorías nuevas si lo configuraste así, pero no una columna que falta."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Guardar, cargar e inspeccionar el pipeline",
+      "lenguaje": "python",
+      "codigo": "import joblib, sklearn\nimport numpy as np\nimport pandas as pd\nfrom sklearn.compose import ColumnTransformer\nfrom sklearn.impute import SimpleImputer\nfrom sklearn.linear_model import LogisticRegression\nfrom sklearn.pipeline import Pipeline, make_pipeline\nfrom sklearn.preprocessing import OneHotEncoder, StandardScaler\n\ndf = pd.read_csv(\"clientes.csv\")\nX, y = df.drop(columns=\"abandona\"), df[\"abandona\"]\nprepro = ColumnTransformer([\n    (\"num\", make_pipeline(SimpleImputer(strategy=\"median\"), StandardScaler()),\n     [\"ingreso_mensual\", \"antiguedad_meses\", \"compras_90d\", \"reclamos_90d\"]),\n    (\"cat\", make_pipeline(SimpleImputer(strategy=\"most_frequent\"),\n                          OneHotEncoder(handle_unknown=\"ignore\", sparse_output=False)), [\"canal\"]),\n], verbose_feature_names_out=False).set_output(transform=\"pandas\")\nmodelo = Pipeline([(\"prepro\", prepro), (\"clf\", LogisticRegression(max_iter=1000))]).fit(X, y)\n\njoblib.dump(modelo, \"modelo_abandono.joblib\")\ncargado = joblib.load(\"modelo_abandono.joblib\")\nprint(\"versión de scikit-learn:\", sklearn.__version__)\nprint(cargado[:-1].transform(X.head(2)).round(2).to_string())\ncoef = pd.Series(cargado[-1].coef_[0], index=cargado[:-1].get_feature_names_out()).round(2)\nprint(coef.sort_values().to_string())",
+      "salida": "versión de scikit-learn: 1.10.0\n   ingreso_mensual  antiguedad_meses  compras_90d  reclamos_90d  canal_app  canal_sucursal  canal_web\n0            -0.27             -0.68        -0.98         -0.62        1.0             0.0        0.0\n1            -1.01              1.18         0.05          2.42        1.0             0.0        0.0\nantiguedad_meses   -0.75\ncompras_90d        -0.53\ncanal_web          -0.37\ningreso_mensual    -0.15\ncanal_app          -0.11\nreclamos_90d        0.49\ncanal_sucursal      0.49",
+      "pie": "Corrido con scikit-learn 1.10 y joblib 1.6. Este pipeline usa todos los datos y menos columnas solo para mostrar el guardado y los nombres; los coeficientes tienen el signo de la regla con que se generaron los datos (más antigüedad y compras, menos abandono; más reclamos y canal sucursal, más abandono)."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Machete de preprocesamiento en scikit-learn",
+      "columnas": [
+        "Necesidad",
+        "Herramienta",
+        "Detalle que importa"
+      ],
+      "filas": [
+        [
+          "Completar numéricas",
+          "SimpleImputer(strategy='median')",
+          "add_indicator=True agrega la marca de faltante"
+        ],
+        [
+          "Completar con vecinos o con un modelo",
+          "KNNImputer, IterativeImputer",
+          "Más lentos; útiles si las columnas están relacionadas"
+        ],
+        [
+          "Escalar",
+          "StandardScaler, MinMaxScaler, RobustScaler",
+          "Necesario para modelos lineales regularizados, SVM, kNN y redes; no para árboles"
+        ],
+        [
+          "Cola larga",
+          "FunctionTransformer(np.log1p)",
+          "feature_names_out='one-to-one' para conservar nombres"
+        ],
+        [
+          "Categorías sin orden",
+          "OneHotEncoder",
+          "handle_unknown y min_frequency evitan fallas y explosión de columnas"
+        ],
+        [
+          "Categorías con orden o para árboles",
+          "OrdinalEncoder",
+          "handle_unknown='use_encoded_value' con unknown_value"
+        ],
+        [
+          "Muchísimas categorías",
+          "TargetEncoder",
+          "Usar fit_transform en entrenamiento: tiene cross fitting incorporado"
+        ],
+        [
+          "Columnas distintas, pasos distintos",
+          "ColumnTransformer",
+          "remainder='drop' por defecto: lo no mencionado se pierde"
+        ],
+        [
+          "Encadenar y buscar hiperparámetros",
+          "Pipeline + GridSearchCV",
+          "Parámetros con paso__parametro; 'passthrough' desactiva un paso"
+        ]
+      ],
+      "pie": "Clases y parámetros según las guías de preprocesamiento, imputación y composición de estimadores de scikit-learn 1.10."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes, costos y límites",
+      "md": "- **`fit_transform` sobre todo el dataset** antes de dividir. Es la fuga más común y la más fácil de evitar con un pipeline.\n- **`remainder='drop'` sin darte cuenta.** Si te olvidás una columna en el `ColumnTransformer`, desaparece sin aviso. Revisá `get_feature_names_out()`.\n- **One-hot de una variable con miles de categorías** (DNI, número de comercio): miles de columnas casi vacías. Usá `min_frequency`, agrupá o `TargetEncoder`.\n- **Codificar un ID como número.** El número de cliente no tiene significado ordinal; sacalo de las variables o tratalo como categoría.\n- **Escalar para árboles.** No rompe nada, pero es trabajo inútil y te hace creer que importa.\n- **Usar la prueba para decidir.** Si probaste 20 variantes mirando el resultado de prueba, ese número ya no es una estimación honesta: decidí con validación cruzada.\n- **Mezclar el tiempo.** Si los datos tienen fecha, dividir al azar deja el futuro en entrenamiento; usá un corte temporal o `TimeSeriesSplit`.\n\n**Costos.** `GridSearchCV` entrena combinaciones × pliegues modelos: 16 combinaciones con 5 pliegues son 80 ajustes, más el reentrenamiento final. Con modelos lentos o grillas grandes conviene `RandomizedSearchCV` o `HalvingGridSearchCV`, y el parámetro `memory` del `Pipeline` para cachear transformadores que no cambian entre combinaciones."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Caso real: la fuga de datos en la ciencia publicada",
+      "md": "En 2022, Sayash Kapoor y Arvind Narayanan (Universidad de Princeton) publicaron *Leakage and the Reproducibility Crisis in ML-based Science* (arXiv 2207.07048). Revisaron trabajos científicos que usaban machine learning y encontraron errores por fuga de datos en **17 campos de investigación**, que afectaban a **329 papers** en total. Propusieron una taxonomía de **8 tipos de fuga**, desde errores de manual, como no separar entrenamiento y prueba o preprocesar con todos los datos, hasta problemas abiertos de investigación.\n\nEl dato que importa para este laboratorio: los errores más frecuentes no son sofisticados. Son exactamente los de este módulo: normalizar o seleccionar variables antes de dividir, usar información que no estaría disponible al predecir o tener registros duplicados en los dos conjuntos. Y en todos los casos el síntoma es el mismo: **métricas que parecen excelentes** y no se sostienen con datos nuevos. Si tu modelo de abandono da un ROC AUC de 0,99 en el primer intento, antes de festejar buscá la fuga."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: agregar una variable derivada sin fuga y medir si sirve",
+      "md": "Un analista propone una variable nueva: `compras_por_mes = compras_90d / 3` y otra, `ticket_relativo`, que es el ingreso del cliente dividido el **ingreso promedio de su provincia**. Incorporalas al pipeline sin fuga y medí con validación cruzada si mejoran el ROC AUC.",
+      "pasos": [
+        "Partí del pipeline del bloque de GridSearchCV con los mejores parámetros encontrados.",
+        "Para `compras_por_mes` usá un `FunctionTransformer` (no aprende nada, no hay riesgo de fuga).",
+        "Para `ticket_relativo` necesitás el promedio de ingreso por provincia, que **se aprende**: escribí un transformador propio que herede de `BaseEstimator` y `TransformerMixin`, calcule los promedios en `fit` y los use en `transform`.",
+        "Metelo en el `ColumnTransformer` con las columnas `ingreso_mensual` y `provincia`.",
+        "Compará con `cross_val_score(..., scoring='roc_auc', cv=5)` el pipeline con y sin las variables nuevas, usando solo el conjunto de entrenamiento.",
+        "Recién al final, evaluá una vez el mejor en prueba."
+      ],
+      "listo": "Está listo si el transformador propio calcula los promedios solo en fit (comprobalo entrenando con un subconjunto y viendo que los promedios cambian), si el pipeline corre sin errores con un cliente de provincia desconocida, y si reportás dos medias de ROC AUC de validación cruzada con su desvío. Con estos datos sintéticos lo esperable es que la mejora sea nula o mínima, porque la regla que generó el abandono no usa el ingreso relativo: es una buena lección sobre no agregar variables por intuición.",
+      "solucion": "```python\nfrom sklearn.base import BaseEstimator, TransformerMixin\n\nclass IngresoRelativo(BaseEstimator, TransformerMixin):\n    def fit(self, X, y=None):\n        X = pd.DataFrame(X, columns=[\"ingreso_mensual\", \"provincia\"])\n        self.global_ = X[\"ingreso_mensual\"].median()\n        self.por_prov_ = X.groupby(\"provincia\")[\"ingreso_mensual\"].mean()\n        return self\n\n    def transform(self, X):\n        X = pd.DataFrame(X, columns=[\"ingreso_mensual\", \"provincia\"])\n        prom = X[\"provincia\"].map(self.por_prov_).fillna(self.global_)\n        ing = X[\"ingreso_mensual\"].fillna(self.global_)\n        return (ing / prom).to_frame(\"ticket_relativo\").to_numpy()\n\n    def get_feature_names_out(self, input_features=None):\n        return np.array([\"ticket_relativo\"])\n\n# dentro del ColumnTransformer:\n# (\"rel\", make_pipeline(IngresoRelativo(), StandardScaler()), [\"ingreso_mensual\", \"provincia\"])\n```\n\nEl detalle clave es que `por_prov_` y `global_` terminan en guion bajo y se calculan en `fit`: es la convención de scikit-learn para lo que se aprende de los datos. Si calcularas el promedio por provincia con `df.groupby` antes de dividir, tendrías fuga."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Todo lo que el preprocesamiento **aprende** de los datos (medianas, medias, desvíos, categorías, promedios por grupo, variables seleccionadas) es parte del modelo y se aprende **solo con el entrenamiento**. Un `Pipeline` con un `ColumnTransformer` adentro hace que eso sea automático: un `fit` entrena todo, la validación cruzada y la búsqueda de hiperparámetros reentrenan todo en cada pliegue, y un solo archivo lleva todo a producción. Dividí primero, armá el pipeline, decidí con validación cruzada y mirá la prueba una sola vez."
+    }
+  ],
+  "resumen": [
+    "La **fuga de datos** aparece cuando información de prueba o del futuro entra en el entrenamiento; produce métricas optimistas que no se sostienen.",
+    "Todo lo que el preprocesamiento aprende (medianas, medias, categorías) se aprende **solo con el entrenamiento** y se aplica igual a prueba y producción.",
+    "`SimpleImputer` con `add_indicator`, los escaladores y `OneHotEncoder` con `handle_unknown` y `min_frequency` cubren la mayoría de los casos; `TargetEncoder` sirve para muchas categorías.",
+    "Un **`Pipeline`** con un **`ColumnTransformer`** adentro encadena todo en un objeto que se entrena con un `fit`, se valida con validación cruzada y se ajusta con `paso__parametro`.",
+    "Se guarda el **pipeline entero** con joblib, anotando la versión de scikit-learn, y nunca se carga un archivo de modelo de origen desconocido."
+  ],
+  "glosario": [
+    {
+      "es": "Fuga de datos",
+      "en": "data leakage",
+      "def": "Uso, al entrenar, de información que no estaría disponible al predecir; infla las métricas."
+    },
+    {
+      "es": "Imputación",
+      "en": "imputation",
+      "def": "Completar valores faltantes con un valor estimado, como la mediana aprendida en entrenamiento."
+    },
+    {
+      "es": "Indicador de faltante",
+      "en": "missing indicator",
+      "def": "Columna 0/1 que marca dónde faltaba un valor, para que el modelo aprenda si la ausencia importa."
+    },
+    {
+      "es": "Codificación one-hot",
+      "en": "one-hot encoding",
+      "def": "Convertir una variable categórica en una columna 0/1 por categoría."
+    },
+    {
+      "es": "Codificación por objetivo",
+      "en": "target encoding",
+      "def": "Reemplazar cada categoría por el promedio suavizado del objetivo en esa categoría."
+    },
+    {
+      "es": "ColumnTransformer",
+      "en": "ColumnTransformer",
+      "def": "Herramienta de scikit-learn que aplica transformaciones distintas a distintas columnas y concatena los resultados."
+    },
+    {
+      "es": "Pipeline",
+      "en": "Pipeline",
+      "def": "Objeto de scikit-learn que encadena transformadores y un estimador final y se entrena con un solo fit."
+    },
+    {
+      "es": "Estratificar",
+      "en": "stratify",
+      "def": "Dividir los datos manteniendo la misma proporción de cada clase en todos los conjuntos."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Escalaste con StandardScaler().fit_transform(X) y después dividiste en entrenamiento y prueba. ¿Qué problema hay?",
+      "opciones": [
+        "Ninguno, el escalado no aprende nada",
+        "Fuga de datos: la media y el desvío se calcularon incluyendo la prueba",
+        "El modelo no converge",
+        "StandardScaler no admite DataFrames"
+      ],
+      "correcta": 1,
+      "explicacion": "El escalador **aprende** media y desvío; si los aprende con todos los datos, la prueba influyó en el entrenamiento."
+    },
+    {
+      "pregunta": "En entrenamiento, los ingresos conocidos son 300, 500, 900 y 1.100. ¿Con qué valor imputa SimpleImputer(strategy='median') un faltante en producción?",
+      "opciones": [
+        "500",
+        "700",
+        "Con la mediana de los datos de producción",
+        "0"
+      ],
+      "correcta": 1,
+      "explicacion": "La mediana de 300, 500, 900 y 1.100 es (500 + 900) / 2 = **700**, aprendida en entrenamiento y aplicada siempre igual."
+    },
+    {
+      "pregunta": "En producción aparece el canal \"tótem\", que no estaba en el entrenamiento, y el pipeline falla. ¿Qué parámetro lo evita?",
+      "opciones": [
+        "remainder='passthrough'",
+        "handle_unknown='ignore' o 'infrequent_if_exist' en OneHotEncoder",
+        "add_indicator=True",
+        "drop='first'"
+      ],
+      "correcta": 1,
+      "explicacion": "**handle_unknown** define qué hacer con categorías no vistas; con 'error' (el valor por defecto) el pipeline falla."
+    },
+    {
+      "pregunta": "¿Cómo se llama en la grilla de GridSearchCV el parámetro C de una LogisticRegression que está en un Pipeline con el nombre 'clf'?",
+      "opciones": [
+        "C",
+        "clf.C",
+        "clf__C",
+        "LogisticRegression__C"
+      ],
+      "correcta": 2,
+      "explicacion": "Los parámetros anidados se escriben **paso__parametro**, con doble guion bajo."
+    },
+    {
+      "pregunta": "¿Qué modelo NO necesita que escales las variables numéricas?",
+      "opciones": [
+        "Regresión logística con regularización",
+        "k vecinos más cercanos",
+        "Bosque aleatorio (random forest)",
+        "Máquina de vectores de soporte"
+      ],
+      "correcta": 2,
+      "explicacion": "Los **árboles y sus ensambles** comparan umbrales dentro de cada variable, así que la escala no cambia sus divisiones."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Coderhouse: Data Science II, Machine Learning para la ciencia de datos",
+      "url": "https://www.coderhouse.com/ar/cursos/data-science-machine-learning-para-la-ciencia-de-datos"
+    },
+    {
+      "nombre": "Coderhouse: Carrera de Data Scientist",
+      "url": "https://www.coderhouse.com/ar/carreras/carrera-online-de-data-scientist"
+    },
+    {
+      "nombre": "scikit-learn: Common pitfalls and recommended practices",
+      "url": "https://scikit-learn.org/stable/common_pitfalls.html"
+    },
+    {
+      "nombre": "scikit-learn: Pipelines and composite estimators",
+      "url": "https://scikit-learn.org/stable/modules/compose.html"
+    },
+    {
+      "nombre": "scikit-learn: Preprocessing data",
+      "url": "https://scikit-learn.org/stable/modules/preprocessing.html"
+    },
+    {
+      "nombre": "scikit-learn: Imputation of missing values",
+      "url": "https://scikit-learn.org/stable/modules/impute.html"
+    },
+    {
+      "nombre": "Kapoor y Narayanan: Leakage and the Reproducibility Crisis in ML-based Science (arXiv)",
+      "url": "https://arxiv.org/abs/2207.07048"
+    }
+  ],
+  "verificado": "2026-12-18",
+  "videos": [
+    {
+      "titulo": "Use ColumnTransformer to apply different preprocessing to different columns",
+      "url": "https://www.youtube.com/watch?v=NGq8wnH5VSo",
+      "idioma": "en",
+      "tema": "ColumnTransformer en scikit-learn",
+      "verificado": "2026-12-18"
+    },
+    {
+      "titulo": "Scikit learn Pipelines, Column Transformer and Functional Transformer",
+      "url": "https://www.youtube.com/watch?v=OTEokOJ12ao",
+      "idioma": "en",
+      "tema": "Pipeline, ColumnTransformer y FunctionTransformer",
+      "verificado": "2026-12-18"
+    },
+    {
+      "titulo": "Data Leakage in Python: Train-Only Preprocessing and Real Cross-Validation",
+      "url": "https://www.youtube.com/watch?v=xJfIBOhHimk",
+      "idioma": "en",
+      "tema": "Fuga de datos y preprocesamiento solo con entrenamiento",
+      "verificado": "2026-12-18"
+    }
+  ]
+}

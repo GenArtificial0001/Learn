@@ -10,6 +10,15 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.44.0] - 2026-12-18
+
+### Agregado
+- **Carrera de Data Scientist de Coderhouse, completa.** Es el programa 36 de Carreras: 40 semanas, 4 cursos (Data Analytics; Data Science I, fundamentos; Data Science II, Machine Learning; Data Science III, NLP y Deep Learning) y **46 módulos, cada uno con su lección propia** (C-3601 a C-3646), de unas 4.300 a 6.000 palabras: explicación paso a paso, ejemplos con datos de comercios y provincias, código en SQL, pandas, scikit-learn y NumPy corrido de verdad con su salida, DAX y Power Query con su equivalente que corre, diagramas, gráficos, un ejemplo resuelto a mano, un ejercicio con solución, cuestionario, glosario, fuentes y videos. Los tres proyectos finales de los cursos y el de la carrera son proyectos guiados.
+- Coderhouse publica solo el título de cada módulo (el detalle por clase está en su PDF, sin enlace público), así que cada lección lo aclara al principio y desarrolla el tema con contenido propio de Learn, sin inventar lo que se da en la clase.
+- Precio en la ficha y en el contador de Dinero ahorrado: $1.276.000 ARS de lista, $765.600 con 40 % de descuento hasta el 21/12, leído en la página de Coderhouse el 18/12. La nota de la ficha trae también el precio de cada curso por separado.
+- **Examen final de la carrera** en Certificación: 15 preguntas integradoras nuevas. La carrera es el curso certificable número 41.
+- **219 términos nuevos en el diccionario** salidos de estas lecciones (SQL, Power BI, pandas, machine learning, visualización, datos espaciales y NLP), y candidatos de videos para cada lección, que la acción "Videos" elige al subir.
+
 ## [1.43.1] - 2026-12-18
 
 ### Arreglado

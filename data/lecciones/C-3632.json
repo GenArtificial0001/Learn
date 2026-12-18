@@ -1,0 +1,436 @@
+{
+  "id": "C-3632",
+  "titulo": "SQL Analítico Avanzado",
+  "subtitulo": "Responder preguntas de negocio dentro de la base con CTE, CTE recursivas y funciones de ventana: rankings, variaciones, acumulados, cohortes y retención",
+  "modulo": "Coderhouse · Carrera de Data Scientist · Módulo 32 (curso 3: Data Science II, Machine Learning)",
+  "programa": "coderhouse-carrera-data-scientist",
+  "minutos": 31,
+  "nivel": "intermedio",
+  "objetivos": [
+    "Escribir consultas por pasos con subconsultas y CTE, y generar jerarquías y calendarios con CTE recursivas",
+    "Usar funciones de ventana con PARTITION BY, ORDER BY y un marco explícito",
+    "Resolver top N por grupo, deduplicación, variaciones contra el período anterior, acumulados y medias móviles",
+    "Armar una tabla de retención por cohortes",
+    "Leer un plan de ejecución y decidir cuándo un índice ayuda"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla el **módulo 32 de la Carrera de Data Scientist de Coderhouse**, que es el **módulo 8 del curso Data Science II: Machine Learning para la ciencia de datos** (16 semanas, nivel intermedio).\n\nTítulo oficial del módulo:\n\n- SQL Analítico Avanzado\n\nCoderhouse publica **solo el título** del módulo; el programa detallado está en un PDF sin enlace público. Lo que sigue es **desarrollo propio de Learn**, no la clase, la consigna ni el dataset de Coderhouse. Partimos de lo que viste en *SQL Básico y Motores Modernos* (SELECT, WHERE, GROUP BY, JOIN) y llegamos a las herramientas que usa un analista o data scientist para responder preguntas de negocio sin salir de la base.\n\n**Lo que desarrollamos en Learn:**\n\n1. Subconsultas y **CTE** (`WITH`) para escribir consultas largas por partes.\n2. **CTE recursivas**: jerarquías y calendarios para rellenar huecos.\n3. **Funciones de ventana**: qué son y en qué se diferencian de `GROUP BY`.\n4. Ranking: `ROW_NUMBER`, `RANK`, `DENSE_RANK`, `NTILE`, top N por grupo y deduplicación.\n5. `LAG` y `LEAD`: variaciones contra el período anterior.\n6. Agregados de ventana y **marcos**: acumulados, medias móviles y participación sobre el total.\n7. Patrones analíticos: **cohortes y retención**.\n8. Rendimiento: `EXPLAIN QUERY PLAN` e índices, y diferencias entre motores.\n9. Errores comunes, un caso real con fuente y un ejercicio con solución.\n\nLa base teórica de SQL está en [Álgebra relacional y SQL](#/leccion/L-094) y en [Bases de Datos y SQL](#/leccion/C-0912)."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Crear la base analitica.db: pedidos de una cadena con tres sucursales",
+      "lenguaje": "python",
+      "codigo": "import os, random, sqlite3\n\nrandom.seed(32)\nif os.path.exists(\"analitica.db\"):\n    os.remove(\"analitica.db\")\ncon = sqlite3.connect(\"analitica.db\")\ncon.executescript(\"\"\"\nCREATE TABLE pedidos (id INTEGER PRIMARY KEY, id_cliente INTEGER, sucursal TEXT,\n                      fecha TEXT, monto REAL);\nCREATE TABLE empleados (id INTEGER PRIMARY KEY, nombre TEXT, jefe INTEGER REFERENCES empleados);\n\"\"\")\nsucursales = [\"Rosario\", \"Córdoba\", \"Mendoza\"]\nfilas, pid = [], 0\nfor cli in range(1, 301):\n    suc = sucursales[cli % 3]\n    m0 = random.randint(1, 6)                       # mes de primera compra (cohorte)\n    for m in range(m0, 13):\n        p = 1.0 if m == m0 else 0.45 * 0.85 ** (m - m0)\n        if random.random() < p:\n            pid += 1\n            monto = round(max(2000, random.gauss(18000, 6000)), 2)   # pesos, ilustrativo\n            filas.append((pid, cli, suc, f\"2025-{m:02d}-{random.randint(1, 28):02d}\", monto))\ncon.executemany(\"INSERT INTO pedidos VALUES (?, ?, ?, ?, ?)\", filas)\ncon.executemany(\"INSERT INTO empleados VALUES (?, ?, ?)\", [\n    (1, \"Directora\", None), (2, \"Gerente Rosario\", 1), (3, \"Gerente Córdoba\", 1),\n    (4, \"Gerente Mendoza\", 1), (5, \"Analista 1\", 2), (6, \"Analista 2\", 2),\n    (7, \"Repositor\", 3), (8, \"Pasante\", 5)])\ncon.commit()\nprint(\"pedidos:\", con.execute(\"SELECT COUNT(*) FROM pedidos\").fetchone()[0])\nprint(\"clientes:\", con.execute(\"SELECT COUNT(DISTINCT id_cliente) FROM pedidos\").fetchone()[0])\ncon.close()",
+      "salida": "pedidos: 867\nclientes: 300",
+      "pie": "Script propio de Learn con datos inventados (semilla 32). Cada cliente compra por primera vez entre enero y junio de 2025 y después vuelve con probabilidad decreciente, para que haya algo que medir en la retención. Montos en pesos ilustrativos."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Subconsultas y CTE: escribir una consulta larga por partes",
+      "md": "Las preguntas analíticas casi nunca se responden con un solo `GROUP BY`. \"¿Qué sucursales vendieron por encima del promedio de la cadena en cada mes?\" pide primero un resumen (ventas por sucursal y mes), después otro resumen sobre el primero (promedio por mes) y al final una comparación.\n\nLa herramienta clásica es la **subconsulta**: un `SELECT` adentro de otro. Puede devolver un valor (subconsulta escalar), una lista (`WHERE id IN (SELECT ...)`), una tabla (`FROM (SELECT ...) AS t`) o usarse con `EXISTS`. Una subconsulta **correlacionada** usa columnas de la consulta de afuera y conceptualmente se evalúa una vez por fila: es expresiva pero puede ser lenta.\n\nCuando hay varias capas, las subconsultas anidadas se vuelven ilegibles. Las **CTE** (*common table expressions*, expresiones de tabla comunes) resuelven eso: con `WITH nombre AS (SELECT ...)` le ponés nombre a un resultado intermedio y lo usás después como si fuera una tabla. La documentación de SQLite las define como vistas temporales que existen solo mientras dura la sentencia. Ventajas:\n\n- Se leen **de arriba hacia abajo**, como los pasos de un análisis.\n- Cada paso se puede probar solo: comentás el final y hacés `SELECT * FROM paso1`.\n- Un mismo resultado intermedio se puede usar varias veces.\n\nEn la mayoría de los motores una CTE no es más rápida ni más lenta que la subconsulta equivalente: el optimizador decide si la materializa o la integra. SQLite acepta las pistas `AS MATERIALIZED` y `AS NOT MATERIALIZED` desde la versión 3.35.0, pero su documentación recomienda no usarlas salvo que haya un motivo concreto."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "CTE: meses en que cada sucursal superó el promedio de la cadena",
+      "lenguaje": "sql",
+      "codigo": "WITH mensual AS (            -- paso 1: ventas por sucursal y mes\n    SELECT sucursal, substr(fecha, 1, 7) AS mes, SUM(monto) AS ventas\n    FROM pedidos\n    GROUP BY sucursal, mes\n),\npromedio AS (                -- paso 2: promedio de las sucursales en cada mes\n    SELECT mes, AVG(ventas) AS prom_cadena\n    FROM mensual\n    GROUP BY mes\n)\nSELECT m.mes, m.sucursal, ROUND(m.ventas) AS ventas, ROUND(p.prom_cadena) AS prom_cadena\nFROM mensual AS m\nJOIN promedio AS p ON p.mes = m.mes\nWHERE m.ventas > p.prom_cadena AND m.mes <= '2025-04'\nORDER BY m.mes, m.ventas DESC;",
+      "salida": "mes | sucursal | ventas | prom_cadena\n2025-01 | Mendoza | 371075.0 | 246775.0\n2025-02 | Mendoza | 563625.0 | 442860.0\n2025-02 | Rosario | 446607.0 | 442860.0\n2025-03 | Mendoza | 610384.0 | 540871.0\n2025-03 | Córdoba | 608334.0 | 540871.0\n2025-04 | Mendoza | 561074.0 | 538951.0\n2025-04 | Córdoba | 548845.0 | 538951.0",
+      "pie": "Corrido con SQLite 3.45.1 desde Python (módulo sqlite3) sobre `analitica.db`, que crea el primer bloque de código; la salida es lo que imprimió, columnas separadas por ` | `. Filtramos hasta abril solo para que la salida sea corta."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "CTE recursivas: jerarquías y calendarios",
+      "md": "Una CTE puede referirse a sí misma. Eso permite recorrer estructuras de profundidad desconocida, como un organigrama o un árbol de categorías, y también **generar filas**. La forma es siempre la misma:\n\n1. Una **parte inicial** (el caso base), por ejemplo la directora o el primer mes.\n2. `UNION ALL`.\n3. Una **parte recursiva** que toma las filas de la iteración anterior y produce las siguientes, con una condición de corte.\n\nLa documentación de SQLite recomienda `UNION ALL` cuando sea posible (es más eficiente que `UNION`, que descarta repetidos) y sugiere agregar un `LIMIT` como salvaguarda cuando conocés una cota, para que un error en la condición de corte no genere un bucle infinito.\n\nEl uso más útil en análisis es el **calendario**: si una sucursal no vendió nada en marzo, `GROUP BY` simplemente no tiene fila para marzo, y un gráfico o una variación mensual salen mal (comparás febrero con abril creyendo que es el mes anterior). La solución es generar todos los meses con una CTE recursiva, cruzarlos con todas las sucursales y hacer `LEFT JOIN` contra las ventas, completando con 0. En los datos de ejemplo no falta ningún mes, así que simulamos el hueco quitando marzo de Mendoza."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "CTE recursiva: organigrama por niveles y calendario sin huecos",
+      "lenguaje": "sql",
+      "codigo": "WITH RECURSIVE arbol(id, nombre, nivel) AS (\n    SELECT id, nombre, 0 FROM empleados WHERE jefe IS NULL      -- caso base\n    UNION ALL\n    SELECT e.id, e.nombre, a.nivel + 1\n    FROM empleados AS e JOIN arbol AS a ON e.jefe = a.id        -- paso recursivo\n)\nSELECT nivel, substr('......', 1, nivel * 2) || nombre AS puesto FROM arbol ORDER BY nivel, id;\n\nWITH RECURSIVE meses(m) AS (\n    SELECT '2025-01'\n    UNION ALL\n    SELECT strftime('%Y-%m', m || '-01', '+1 month') FROM meses WHERE m < '2025-06'\n),\nventas AS (                 -- simulamos que Mendoza no tuvo datos en marzo\n    SELECT substr(fecha, 1, 7) AS mes, SUM(monto) AS total\n    FROM pedidos WHERE sucursal = 'Mendoza' AND substr(fecha, 1, 7) <> '2025-03'\n    GROUP BY mes\n)\nSELECT meses.m AS mes, ROUND(COALESCE(v.total, 0)) AS total_mendoza\nFROM meses LEFT JOIN ventas AS v ON v.mes = meses.m\nORDER BY mes;",
+      "salida": "nivel | puesto\n0 | Directora\n1 | ..Gerente Rosario\n1 | ..Gerente Córdoba\n1 | ..Gerente Mendoza\n2 | ....Analista 1\n2 | ....Analista 2\n2 | ....Repositor\n3 | ......Pasante\n\nmes | total_mendoza\n2025-01 | 371075.0\n2025-02 | 563625.0\n2025-03 | 0.0\n2025-04 | 561074.0\n2025-05 | 705847.0\n2025-06 | 711685.0",
+      "pie": "Corrido con SQLite 3.45.1 desde Python (módulo sqlite3) sobre `analitica.db`, que crea el primer bloque de código; la salida es lo que imprimió, columnas separadas por ` | `. `strftime('%Y-%m', fecha, '+1 month')` es de SQLite; en PostgreSQL usarías `generate_series` y en SQL Server `DATEADD(month, 1, fecha)`."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "GROUP BY colapsa filas; una función de ventana las conserva",
+      "mermaid": "flowchart LR\n  A[\"6 pedidos de 2 sucursales\"] --> B[\"GROUP BY sucursal\"]\n  B --> C[\"2 filas: un total por sucursal\"]\n  A --> D[\"SUM(monto) OVER (PARTITION BY sucursal)\"]\n  D --> E[\"6 filas: cada pedido con el total de su sucursal al lado\"]\n  E --> F[\"Ahora podés calcular monto / total en la misma fila\"]",
+      "pie": "Esquema propio de Learn."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Funciones de ventana: el resumen al lado de cada fila",
+      "md": "Una **función de ventana** calcula algo sobre un conjunto de filas relacionadas con la fila actual (la *ventana*) **sin colapsarlas**. Con `GROUP BY` perdés el detalle; con una ventana cada fila conserva sus columnas y gana una nueva: su posición en un ranking, el valor del mes anterior, el acumulado hasta ahí o el total de su grupo.\n\nLa sintaxis es `función(...) OVER (PARTITION BY ... ORDER BY ... marco)`:\n\n- **`PARTITION BY`** divide las filas en grupos independientes (por sucursal, por cliente). Sin `PARTITION BY`, la ventana es todo el resultado.\n- **`ORDER BY`** dentro del `OVER` ordena las filas de cada partición. Es obligatorio para rankings, `LAG`/`LEAD` y acumulados. No tiene nada que ver con el `ORDER BY` final de la consulta.\n- **El marco** (*frame*) dice qué filas de la partición entran en el cálculo para la fila actual: `ROWS BETWEEN 2 PRECEDING AND CURRENT ROW` son la actual y las dos anteriores.\n\n**Dónde van.** Las funciones de ventana se evalúan **después** de `WHERE`, `GROUP BY` y `HAVING`, en la etapa del `SELECT`. Consecuencia práctica: no podés filtrar por una función de ventana en el `WHERE`. Para \"quedarme con el primer pedido de cada cliente\" calculás `ROW_NUMBER()` en una CTE y filtrás afuera. Algunos motores analíticos (DuckDB, Snowflake, BigQuery) agregan la cláusula `QUALIFY` para filtrar ventanas directamente; SQLite y SQL Server no la tienen.\n\n**El marco por defecto es una trampa.** Según la documentación de SQLite y la de SQL Server, si ponés `ORDER BY` en el `OVER` y no indicás marco, el marco es `RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW`: desde el principio hasta la fila actual **y sus empates**. Por eso `SUM(monto) OVER (ORDER BY fecha)` da un acumulado, y si dos pedidos tienen la misma fecha, los dos muestran el mismo acumulado. Si querés exactamente \"esta fila y las anteriores\", escribí `ROWS`.\n\nSQLite tiene funciones de ventana desde la versión 3.25.0 (2018), con estas funciones propias: `row_number`, `rank`, `dense_rank`, `percent_rank`, `cume_dist`, `ntile`, `lag`, `lead`, `first_value`, `last_value` y `nth_value`, además de cualquier agregado (`SUM`, `AVG`, `COUNT`...) usado con `OVER`."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: rankings, LAG, acumulado y media móvil",
+      "md": "Tomamos las ventas mensuales (en miles de pesos) de una sucursal: ene 100, feb 120, mar 120, abr 90, may 150. Calculamos a mano cuatro columnas de ventana ordenando por mes, y después rankeamos por ventas de mayor a menor.",
+      "pasos": [
+        "LAG(ventas) OVER (ORDER BY mes): el valor de la fila anterior. Ene no tiene anterior: NULL. Feb 100, mar 120, abr 120, may 90.",
+        "Variación % = (ventas − lag) / lag × 100. Feb: (120 − 100)/100 = 20 %. Mar: 0 %. Abr: (90 − 120)/120 = −25 %. May: (150 − 90)/90 = 66,7 %. Ene queda NULL, y está bien: no hay contra qué comparar.",
+        "SUM(ventas) OVER (ORDER BY mes ROWS UNBOUNDED PRECEDING): acumulado. 100, 220, 340, 430, 580.",
+        "AVG(ventas) OVER (ORDER BY mes ROWS BETWEEN 2 PRECEDING AND CURRENT ROW): media móvil de 3. Ene = 100/1 = 100 (solo hay una fila en el marco), feb = 220/2 = 110, mar = 340/3 = 113,3, abr = (120+120+90)/3 = 110, may = (120+90+150)/3 = 120. Fijate que los dos primeros meses promedian menos de 3 valores.",
+        "Ranking por ventas de mayor a menor: 150 (may), 120 (feb), 120 (mar), 100 (ene), 90 (abr).",
+        "ROW_NUMBER: 1, 2, 3, 4, 5. Desempata de forma arbitraria entre feb y mar si no agregás otro criterio al ORDER BY.",
+        "RANK: 1, 2, 2, 4, 5. Los empatados comparten puesto y se salta el 3.",
+        "DENSE_RANK: 1, 2, 2, 3, 4. Comparten puesto sin saltos.",
+        "Participación: SUM(ventas) OVER () = 580 en todas las filas; may representa 150/580 = 25,9 %."
+      ]
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Ranking: los dos mejores clientes de cada sucursal y deduplicación",
+      "lenguaje": "sql",
+      "codigo": "WITH por_cliente AS (\n    SELECT sucursal, id_cliente, SUM(monto) AS total\n    FROM pedidos GROUP BY sucursal, id_cliente\n),\nrankeado AS (\n    SELECT sucursal, id_cliente, ROUND(total) AS total,\n           ROW_NUMBER() OVER w AS fila,\n           RANK()       OVER w AS rk,\n           NTILE(4)     OVER w AS cuartil\n    FROM por_cliente\n    WINDOW w AS (PARTITION BY sucursal ORDER BY total DESC)\n)\nSELECT * FROM rankeado WHERE fila <= 2 ORDER BY sucursal, fila;\n\n-- Deduplicar: quedarse con el ÚLTIMO pedido de cada cliente (aquí, de los 3 primeros clientes)\nWITH ult AS (\n    SELECT id_cliente, fecha, monto,\n           ROW_NUMBER() OVER (PARTITION BY id_cliente ORDER BY fecha DESC, id DESC) AS rn\n    FROM pedidos\n)\nSELECT id_cliente, fecha, monto FROM ult WHERE rn = 1 AND id_cliente <= 3;",
+      "salida": "sucursal | id_cliente | total | fila | rk | cuartil\nCórdoba | 130 | 137878.0 | 1 | 1 | 1\nCórdoba | 124 | 93389.0 | 2 | 2 | 1\nMendoza | 182 | 107584.0 | 1 | 1 | 1\nMendoza | 116 | 102493.0 | 2 | 2 | 1\nRosario | 156 | 148047.0 | 1 | 1 | 1\nRosario | 276 | 116826.0 | 2 | 2 | 1\n\nid_cliente | fecha | monto\n1 | 2025-08-25 | 2000.0\n2 | 2025-05-02 | 18650.8\n3 | 2025-10-13 | 15850.87",
+      "pie": "Corrido con SQLite 3.45.1 desde Python (módulo sqlite3) sobre `analitica.db`, que crea el primer bloque de código; la salida es lo que imprimió, columnas separadas por ` | `. `WINDOW w AS (...)` le pone nombre a una ventana para no repetirla; SQLite la soporta y va después de `HAVING`. En el filtro por `fila` hace falta la CTE porque el `WHERE` no ve funciones de ventana. El segundo criterio `id DESC` desempata pedidos del mismo día."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Rosario mes a mes: variación, acumulado, media móvil y participación",
+      "lenguaje": "sql",
+      "codigo": "WITH mensual AS (\n    SELECT substr(fecha, 1, 7) AS mes, SUM(monto) AS ventas\n    FROM pedidos WHERE sucursal = 'Rosario' GROUP BY mes\n)\nSELECT mes,\n       ROUND(ventas) AS ventas,\n       ROUND(100.0 * (ventas - LAG(ventas) OVER (ORDER BY mes))\n             / LAG(ventas) OVER (ORDER BY mes), 1)                             AS var_pct,\n       ROUND(SUM(ventas) OVER (ORDER BY mes ROWS UNBOUNDED PRECEDING))       AS acumulado,\n       ROUND(AVG(ventas) OVER (ORDER BY mes ROWS BETWEEN 2 PRECEDING AND CURRENT ROW)) AS movil_3m,\n       ROUND(100.0 * ventas / SUM(ventas) OVER (), 1)                         AS pct_anual\nFROM mensual\nORDER BY mes;",
+      "salida": "mes | ventas | var_pct | acumulado | movil_3m | pct_anual\n2025-01 | 127721.0 | NULL | 127721.0 | 127721.0 | 2.4\n2025-02 | 446607.0 | 249.7 | 574327.0 | 287164.0 | 8.4\n2025-03 | 403896.0 | -9.6 | 978223.0 | 326074.0 | 7.6\n2025-04 | 506934.0 | 25.5 | 1485157.0 | 452479.0 | 9.5\n2025-05 | 802489.0 | 58.3 | 2287646.0 | 571106.0 | 15.1\n2025-06 | 917186.0 | 14.3 | 3204832.0 | 742203.0 | 17.2\n2025-07 | 363980.0 | -60.3 | 3568812.0 | 694552.0 | 6.8\n2025-08 | 549098.0 | 50.9 | 4117910.0 | 610088.0 | 10.3\n2025-09 | 336775.0 | -38.7 | 4454685.0 | 416618.0 | 6.3\n2025-10 | 332514.0 | -1.3 | 4787199.0 | 406129.0 | 6.3\n2025-11 | 230053.0 | -30.8 | 5017252.0 | 299781.0 | 4.3\n2025-12 | 301728.0 | 31.2 | 5318980.0 | 288098.0 | 5.7",
+      "pie": "Corrido con SQLite 3.45.1 desde Python (módulo sqlite3) sobre `analitica.db`, que crea el primer bloque de código; la salida es lo que imprimió, columnas separadas por ` | `. `SUM(ventas) OVER ()`, con la ventana vacía, es el total de todas las filas: así se calcula un porcentaje sobre el total sin subconsulta."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Rosario 2025: ventas mensuales y media móvil de 3 meses",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "2025-01",
+            "2025-02",
+            "2025-03",
+            "2025-04",
+            "2025-05",
+            "2025-06",
+            "2025-07",
+            "2025-08",
+            "2025-09",
+            "2025-10",
+            "2025-11",
+            "2025-12"
+          ],
+          "datasets": [
+            {
+              "label": "Ventas del mes (pesos)",
+              "data": [
+                127721.0,
+                446607.0,
+                403896.0,
+                506934.0,
+                802489.0,
+                917186.0,
+                363980.0,
+                549098.0,
+                336775.0,
+                332514.0,
+                230053.0,
+                301728.0
+              ]
+            },
+            {
+              "label": "Media móvil de 3 meses",
+              "data": [
+                127721.0,
+                287164.0,
+                326074.0,
+                452479.0,
+                571106.0,
+                742203.0,
+                694552.0,
+                610088.0,
+                416618.0,
+                406129.0,
+                299781.0,
+                288098.0
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "title": {
+                "display": true,
+                "text": "Pesos (datos ilustrativos)"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Datos calculados con la consulta anterior sobre la base de ejemplo inventada; no son ventas reales. La media móvil suaviza los saltos: por eso se usa para ver la tendencia."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Patrón analítico: cohortes y retención",
+      "md": "Una **cohorte** es un grupo de clientes que comparte un punto de partida, típicamente el **mes de su primera compra**. El análisis de cohortes responde una pregunta que el total de ventas esconde: *de los clientes que llegaron en enero, ¿qué porcentaje volvió a comprar al mes siguiente, a los dos meses, a los tres?* Si la facturación crece pero cada cohorte nueva retiene peor que la anterior, el negocio está comprando crecimiento con adquisición y tiene un problema.\n\nLa receta en SQL combina todo lo anterior:\n\n1. Con `MIN(fecha) OVER (PARTITION BY id_cliente)` (o un `GROUP BY`) obtenés el mes de primera compra de cada cliente: su cohorte.\n2. Para cada pedido calculás cuántos meses pasaron desde la cohorte: el **período** 0, 1, 2...\n3. Contás clientes distintos por cohorte y período.\n4. Dividís por el tamaño de la cohorte (los clientes en el período 0), otra vez con una ventana: `FIRST_VALUE(clientes) OVER (PARTITION BY cohorte ORDER BY periodo)`.\n\nEl resultado suele mostrarse como una tabla triangular: cohortes en filas, períodos en columnas. Con la misma estructura se arman **embudos** (cuántos usuarios pasan de visita a carrito a compra) cambiando \"meses desde la cohorte\" por \"etapa alcanzada\". Más sobre segmentación de clientes en [Clasificación y agrupamiento aplicados](#/leccion/L-032)."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Retención por cohorte de primera compra (enero a marzo, primeros 4 meses)",
+      "lenguaje": "sql",
+      "codigo": "WITH base AS (\n    SELECT DISTINCT id_cliente, substr(fecha, 1, 7) AS mes\n    FROM pedidos\n),\ncon_cohorte AS (\n    SELECT id_cliente, mes,\n           MIN(mes) OVER (PARTITION BY id_cliente) AS cohorte\n    FROM base\n),\nperiodos AS (\n    SELECT cohorte,\n           (CAST(substr(mes, 6, 2) AS INTEGER) - CAST(substr(cohorte, 6, 2) AS INTEGER)) AS periodo,\n           COUNT(*) AS clientes\n    FROM con_cohorte\n    GROUP BY cohorte, periodo\n)\nSELECT cohorte, periodo, clientes,\n       ROUND(100.0 * clientes / FIRST_VALUE(clientes) OVER (PARTITION BY cohorte ORDER BY periodo), 1) AS retencion_pct\nFROM periodos\nWHERE cohorte <= '2025-03' AND periodo <= 3\nORDER BY cohorte, periodo;",
+      "salida": "cohorte | periodo | clientes | retencion_pct\n2025-01 | 0 | 41 | 100.0\n2025-01 | 1 | 12 | 29.3\n2025-01 | 2 | 15 | 36.6\n2025-01 | 3 | 9 | 22.0\n2025-02 | 0 | 61 | 100.0\n2025-02 | 1 | 23 | 37.7\n2025-02 | 2 | 21 | 34.4\n2025-02 | 3 | 27 | 44.3\n2025-03 | 0 | 52 | 100.0\n2025-03 | 1 | 22 | 42.3\n2025-03 | 2 | 11 | 21.2\n2025-03 | 3 | 19 | 36.5",
+      "pie": "Corrido con SQLite 3.45.1 desde Python (módulo sqlite3) sobre `analitica.db`, que crea el primer bloque de código; la salida es lo que imprimió, columnas separadas por ` | `. El cálculo del período con `substr` funciona porque todos los datos son de 2025; con varios años usá `(año − año_cohorte) * 12 + (mes − mes_cohorte)`."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Machete de funciones de ventana",
+      "columnas": [
+        "Función",
+        "Qué devuelve",
+        "Uso típico"
+      ],
+      "filas": [
+        [
+          "ROW_NUMBER()",
+          "Número correlativo dentro de la partición, sin empates",
+          "Top N por grupo, deduplicar, paginar"
+        ],
+        [
+          "RANK() / DENSE_RANK()",
+          "Puesto con empates; RANK salta números, DENSE_RANK no",
+          "Rankings que se publican"
+        ],
+        [
+          "NTILE(n)",
+          "En qué de n grupos de tamaño parecido cae la fila",
+          "Cuartiles o deciles de clientes"
+        ],
+        [
+          "LAG(x, k) / LEAD(x, k)",
+          "Valor de x k filas antes o después",
+          "Variación contra el período anterior, tiempo entre compras"
+        ],
+        [
+          "FIRST_VALUE / LAST_VALUE",
+          "Primer o último valor del marco",
+          "Tamaño de cohorte, precio inicial"
+        ],
+        [
+          "SUM / AVG / COUNT ... OVER",
+          "Agregado sobre el marco",
+          "Acumulados, medias móviles, participación sobre el total"
+        ],
+        [
+          "PERCENT_RANK / CUME_DIST",
+          "Posición relativa entre 0 y 1",
+          "Percentiles"
+        ]
+      ],
+      "pie": "Funciones listadas en la documentación de funciones de ventana de SQLite; existen con los mismos nombres en SQL Server, PostgreSQL y DuckDB. Ojo con LAST_VALUE: con el marco por defecto devuelve la fila actual, no la última de la partición."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Rendimiento: leer el plan y usar índices",
+      "md": "Una consulta analítica correcta puede tardar demasiado. Antes de reescribirla a ciegas, mirá **qué plan eligió el motor**. En SQLite es `EXPLAIN QUERY PLAN`; en PostgreSQL y DuckDB, `EXPLAIN` (y `EXPLAIN ANALYZE` para medir de verdad); en SQL Server, el plan de ejecución de Management Studio.\n\nLo que buscás en el plan:\n\n- **`SCAN`**: recorre la tabla entera. En una tabla chica está bien; en una grande, con un filtro selectivo, es la señal de que falta un índice.\n- **`SEARCH ... USING INDEX`**: usa un índice para ir directo a las filas.\n- **`USE TEMP B-TREE FOR ORDER BY`** o `GROUP BY`: tiene que ordenar en una estructura temporal. Las funciones de ventana casi siempre ordenan por `PARTITION BY` + `ORDER BY`, y ese orden es lo caro.\n\nUn **índice** es una estructura ordenada (en SQLite y la mayoría de motores OLTP, un árbol B) sobre una o más columnas. Acelera búsquedas y ordenamientos, pero ocupa espacio y hace más lentas las escrituras, porque hay que mantenerlo. Un índice compuesto `(sucursal, fecha)` sirve para filtrar por sucursal y, dentro de ella, por rango de fechas, que es justo la forma de muchas ventanas. En los motores columnares (DuckDB, almacenes en la nube) los índices clásicos importan menos: ahí pesan más el **particionado** por fecha y elegir pocas columnas."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "EXPLAIN QUERY PLAN antes y después de crear un índice",
+      "lenguaje": "sql",
+      "codigo": "EXPLAIN QUERY PLAN\nSELECT fecha, monto FROM pedidos\nWHERE sucursal = 'Rosario' AND fecha >= '2025-06-01'\nORDER BY fecha;\n\nCREATE INDEX IF NOT EXISTS ix_pedidos_suc_fecha ON pedidos (sucursal, fecha);\n\nEXPLAIN QUERY PLAN\nSELECT fecha, monto FROM pedidos\nWHERE sucursal = 'Rosario' AND fecha >= '2025-06-01'\nORDER BY fecha;",
+      "salida": "id | parent | notused | detail\n3 | 0 | 0 | SCAN pedidos\n15 | 0 | 0 | USE TEMP B-TREE FOR ORDER BY\n\nid | parent | notused | detail\n4 | 0 | 0 | SEARCH pedidos USING INDEX ix_pedidos_suc_fecha (sucursal=? AND fecha>?)",
+      "pie": "Corrido con SQLite 3.45.1 desde Python (módulo sqlite3) sobre `analitica.db`, que crea el primer bloque de código; la salida es lo que imprimió, columnas separadas por ` | `. Las columnas `id`, `parent` y `notused` son internas del plan; lo que importa es `detail`. Después del índice, el motor busca directo y ya no necesita un árbol temporal para ordenar."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Modelo de juguete: las mismas ventanas en pandas, para comprobar",
+      "lenguaje": "python",
+      "codigo": "import sqlite3\nimport pandas as pd\n\ncon = sqlite3.connect(\"analitica.db\")\nm = pd.read_sql_query(\"\"\"SELECT substr(fecha, 1, 7) AS mes, SUM(monto) AS ventas\n                         FROM pedidos WHERE sucursal = 'Rosario' GROUP BY mes ORDER BY mes\"\"\", con)\nm[\"var_pct\"] = (m[\"ventas\"].pct_change() * 100).round(1)                    # LAG\nm[\"acumulado\"] = m[\"ventas\"].cumsum().round()                               # ROWS UNBOUNDED PRECEDING\nm[\"movil_3m\"] = m[\"ventas\"].rolling(3, min_periods=1).mean().round()        # 2 PRECEDING .. CURRENT ROW\nm[\"pct_anual\"] = (100 * m[\"ventas\"] / m[\"ventas\"].sum()).round(1)           # SUM() OVER ()\nm[\"ventas\"] = m[\"ventas\"].round()\nprint(m.head(4).to_string(index=False))\n\n# Rankings con empates: method='first' ~ ROW_NUMBER, 'min' ~ RANK, 'dense' ~ DENSE_RANK\ns = pd.Series([100, 120, 120, 90, 150], index=[\"ene\", \"feb\", \"mar\", \"abr\", \"may\"])\nprint(pd.DataFrame({\"v\": s,\n                    \"row_number\": s.rank(method=\"first\", ascending=False).astype(int),\n                    \"rank\": s.rank(method=\"min\", ascending=False).astype(int),\n                    \"dense_rank\": s.rank(method=\"dense\", ascending=False).astype(int)}).T.to_string())\ncon.close()",
+      "salida": "    mes   ventas  var_pct  acumulado  movil_3m  pct_anual\n2025-01 127721.0      NaN   127721.0  127721.0        2.4\n2025-02 446607.0    249.7   574327.0  287164.0        8.4\n2025-03 403896.0     -9.6   978223.0  326074.0        7.6\n2025-04 506934.0     25.5  1485157.0  452479.0        9.5\n            ene  feb  mar  abr  may\nv           100  120  120   90  150\nrow_number    4    2    3    5    1\nrank          4    2    2    5    1\ndense_rank    3    2    2    4    1",
+      "pie": "Corrido con pandas 3.0. Las cuatro primeras filas coinciden con la consulta SQL de Rosario; la segunda tabla reproduce el ejemplo resuelto a mano. `rolling(3, min_periods=1)` imita el marco que en los primeros meses tiene menos de 3 filas."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes, costos y límites",
+      "md": "- **Filtrar una ventana en el `WHERE`.** No se puede: calculala en una CTE y filtrá afuera (o usá `QUALIFY` donde exista).\n- **Olvidar el marco.** `SUM(x) OVER (ORDER BY fecha)` usa `RANGE` y suma los empates juntos; `LAST_VALUE` con el marco por defecto devuelve la fila actual. Escribí el marco explícito.\n- **`ROW_NUMBER` con empates sin desempate.** El resultado puede cambiar entre corridas. Agregá una columna única al `ORDER BY` de la ventana.\n- **`LAG` sobre meses con huecos.** El \"mes anterior\" pasa a ser el último mes con datos. Primero completá el calendario con una CTE recursiva.\n- **Promediar porcentajes.** El promedio de las tasas de retención de tres cohortes no es la retención total si las cohortes tienen tamaños distintos: sumá clientes y dividí.\n- **CTE recursiva sin corte.** Siempre una condición de parada y, si podés, un `LIMIT`.\n\n**Costos.** Las ventanas ordenan, y ordenar es lo más caro: una ventana sobre una tabla de cientos de millones de filas sin `PARTITION BY` obliga a ordenar todo en una sola máquina. En almacenes en la nube con cobro por datos escaneados, cada CTE que vuelve a leer una tabla grande puede sumar costo. Medí con `EXPLAIN` y probá con un rango de fechas chico antes de correr todo el histórico."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Caso real: el total dice una cosa y los grupos dicen otra",
+      "md": "El ejemplo clásico es el de las admisiones de posgrado de la Universidad de California en Berkeley en 1973, resumido en el artículo *Simpson's paradox* de Wikipedia. En el total, se presentaron 8.442 hombres con un 44 % de admitidos y 4.321 mujeres con un 35 %. Parecía un sesgo contra las mujeres. Al desagregar por departamento, en cambio, de 85 departamentos 6 mostraban un sesgo significativo a favor de las mujeres y 4 en contra; en los seis departamentos más grandes, las mujeres tenían mayor tasa de admisión en 4. La explicación: las mujeres se postulaban más a departamentos muy competitivos, con tasas de admisión bajas para todos.\n\nEl mismo artículo cita un estudio de tratamientos de cálculos renales: el tratamiento A tenía mejor tasa de éxito tanto en cálculos chicos (93 % contra 87 %) como en grandes (73 % contra 69 %), pero peor en el total (78 % contra 83 %), porque a A le tocaban más casos difíciles.\n\nEsto es la **paradoja de Simpson**, y es la razón por la que el SQL analítico existe: un `GROUP BY` con una sola dimensión puede contar la historia al revés. Antes de concluir, partí por las variables que pueden confundir (departamento, tamaño del caso, sucursal, cohorte) y mirá la **participación de cada grupo** con `SUM(...) OVER (PARTITION BY ...)`. La desagregación no te da la causa, pero te impide afirmar una que los datos no sostienen."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: tiempo entre compras y clientes que se enfrían",
+      "md": "Con `analitica.db`, escribí una consulta que calcule, para cada cliente, el **promedio de días entre compras consecutivas** y la **fecha de su última compra**, y que devuelva los 5 clientes con más de 3 pedidos cuyo promedio de días entre compras sea más alto. Un analista de CRM usaría esa lista para una campaña de reactivación.",
+      "pasos": [
+        "Con `LAG(fecha) OVER (PARTITION BY id_cliente ORDER BY fecha, id)` traé la fecha del pedido anterior de cada cliente.",
+        "Calculá los días entre las dos fechas. En SQLite: `julianday(fecha) - julianday(fecha_anterior)`.",
+        "En otra CTE agrupá por cliente: `COUNT(*)` de pedidos, `AVG` de los días (el primer pedido tiene NULL y AVG lo ignora, que es lo que querés) y `MAX(fecha)`.",
+        "Filtrá clientes con más de 3 pedidos y ordená por el promedio de días de mayor a menor; quedate con 5.",
+        "Verificá a mano uno de los clientes: listá sus pedidos ordenados y recalculá el promedio."
+      ],
+      "listo": "Está listo si obtenés 5 filas con id_cliente, cantidad de pedidos (todas mayores a 3), promedio de días y última compra, y si el promedio que recalculaste a mano para un cliente coincide con el de la consulta.",
+      "solucion": "```sql\nWITH con_lag AS (\n    SELECT id_cliente, fecha,\n           julianday(fecha) - julianday(LAG(fecha) OVER (PARTITION BY id_cliente ORDER BY fecha, id)) AS dias\n    FROM pedidos\n),\nresumen AS (\n    SELECT id_cliente, COUNT(*) AS pedidos, ROUND(AVG(dias), 1) AS prom_dias, MAX(fecha) AS ultima\n    FROM con_lag\n    GROUP BY id_cliente\n)\nSELECT * FROM resumen\nWHERE pedidos > 3\nORDER BY prom_dias DESC, id_cliente\nLIMIT 5;\n```\n\nOjo con un detalle: si un cliente compró dos veces el mismo día, `dias` vale 0 y baja el promedio. Si para tu negocio eso es una sola visita, deduplicá por cliente y día antes de calcular el `LAG`."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "El SQL analítico se apoya en dos ideas. Las **CTE** te dejan escribir el análisis por pasos con nombre, y las recursivas generan jerarquías y calendarios. Las **funciones de ventana** calculan rankings, valores anteriores, acumulados y participaciones **sin perder el detalle de cada fila**, con `PARTITION BY` para los grupos, `ORDER BY` para el orden y un **marco explícito** para no caer en el `RANGE` por defecto. Con eso armás cohortes, retención y comparaciones contra el período anterior, y podés desagregar antes de concluir, que es lo que te protege de la paradoja de Simpson."
+    }
+  ],
+  "resumen": [
+    "Una **CTE** (`WITH`) le pone nombre a un resultado intermedio y permite escribir un análisis por pasos que se leen de arriba hacia abajo.",
+    "Las **CTE recursivas** tienen un caso base, `UNION ALL` y un paso recursivo con condición de corte; sirven para jerarquías y para generar calendarios sin huecos.",
+    "Una **función de ventana** calcula sobre filas relacionadas sin colapsarlas: `PARTITION BY` arma grupos, `ORDER BY` ordena y el **marco** dice qué filas entran.",
+    "Con `ORDER BY` y sin marco, el marco por defecto es `RANGE ... CURRENT ROW`, que suma los empates juntos: conviene escribir `ROWS` explícito.",
+    "`ROW_NUMBER`, `RANK`, `LAG` y `SUM() OVER` resuelven top N, deduplicación, variaciones, acumulados, participación y **cohortes**, y desagregar evita conclusiones falsas como la de la **paradoja de Simpson**."
+  ],
+  "glosario": [
+    {
+      "es": "Expresión de tabla común (CTE)",
+      "en": "common table expression",
+      "def": "Resultado intermedio con nombre, definido con WITH, que existe solo durante la sentencia."
+    },
+    {
+      "es": "CTE recursiva",
+      "en": "recursive CTE",
+      "def": "CTE que se refiere a sí misma: un caso base unido con UNION ALL a un paso recursivo con condición de corte."
+    },
+    {
+      "es": "Función de ventana",
+      "en": "window function",
+      "def": "Función que calcula sobre un conjunto de filas relacionadas con la fila actual sin colapsarlas."
+    },
+    {
+      "es": "Partición",
+      "en": "partition",
+      "def": "Grupo de filas definido por PARTITION BY dentro del cual se calcula una función de ventana."
+    },
+    {
+      "es": "Marco de ventana",
+      "en": "window frame",
+      "def": "Subconjunto de la partición que entra en el cálculo para cada fila, por ejemplo ROWS BETWEEN 2 PRECEDING AND CURRENT ROW."
+    },
+    {
+      "es": "Cohorte",
+      "en": "cohort",
+      "def": "Grupo de clientes que comparte un punto de partida, como el mes de su primera compra."
+    },
+    {
+      "es": "Paradoja de Simpson",
+      "en": "Simpson's paradox",
+      "def": "Situación en la que una tendencia en los datos agregados se invierte o desaparece al desagregar por grupos."
+    },
+    {
+      "es": "Plan de ejecución",
+      "en": "query plan",
+      "def": "Estrategia que elige el motor para resolver una consulta: qué tablas recorre, qué índices usa y qué ordena."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Querés el pedido más reciente de cada cliente. ¿Cuál es el enfoque correcto en SQLite?",
+      "opciones": [
+        "WHERE ROW_NUMBER() OVER (...) = 1",
+        "ROW_NUMBER() en una CTE particionando por cliente y ordenando por fecha descendente, y filtrar rn = 1 afuera",
+        "GROUP BY id_cliente y SELECT monto",
+        "ORDER BY fecha DESC LIMIT 1"
+      ],
+      "correcta": 1,
+      "explicacion": "Las ventanas se calculan después del WHERE, así que se filtran **en una consulta exterior**. GROUP BY con monto suelto da un valor arbitrario y LIMIT 1 da un solo pedido en total."
+    },
+    {
+      "pregunta": "Ventas: 50, 80, 80, 70. ¿Qué devuelve DENSE_RANK() OVER (ORDER BY ventas DESC)?",
+      "opciones": [
+        "1, 2, 3, 4",
+        "3, 1, 1, 2",
+        "4, 1, 1, 3",
+        "3, 1, 2, 2"
+      ],
+      "correcta": 1,
+      "explicacion": "Orden descendente: 80, 80, 70, 50. Los 80 comparten el puesto 1, el 70 es 2 y el 50 es 3 **sin saltos**: en el orden original, 3, 1, 1, 2."
+    },
+    {
+      "pregunta": "¿Qué marco usa SUM(monto) OVER (ORDER BY fecha) si no escribís ninguno?",
+      "opciones": [
+        "Solo la fila actual",
+        "Toda la partición",
+        "RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW, que incluye los empates de la fila actual",
+        "ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING"
+      ],
+      "correcta": 2,
+      "explicacion": "Es el marco por defecto según SQLite y SQL Server: un acumulado donde **las filas con la misma fecha suman juntas**."
+    },
+    {
+      "pregunta": "Media móvil de 3 meses con ROWS BETWEEN 2 PRECEDING AND CURRENT ROW sobre 60, 90, 30, 120. ¿Cuánto da en el cuarto mes?",
+      "opciones": [
+        "75",
+        "80",
+        "60",
+        "120"
+      ],
+      "correcta": 1,
+      "explicacion": "El marco del cuarto mes son 90, 30 y 120: (90 + 30 + 120) / 3 = **80**."
+    },
+    {
+      "pregunta": "El tratamiento A gana en casos chicos y en grandes, pero pierde en el total. ¿Qué explica la contradicción?",
+      "opciones": [
+        "Un error de redondeo",
+        "Que A recibió proporcionalmente más casos difíciles: es la paradoja de Simpson",
+        "Que el total siempre es más confiable",
+        "Que faltó un índice"
+      ],
+      "correcta": 1,
+      "explicacion": "La **composición** de los grupos cambia el promedio total; por eso hay que desagregar antes de concluir."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Coderhouse: Data Science II, Machine Learning para la ciencia de datos",
+      "url": "https://www.coderhouse.com/ar/cursos/data-science-machine-learning-para-la-ciencia-de-datos"
+    },
+    {
+      "nombre": "Coderhouse: Carrera de Data Scientist",
+      "url": "https://www.coderhouse.com/ar/carreras/carrera-online-de-data-scientist"
+    },
+    {
+      "nombre": "SQLite: Window Functions",
+      "url": "https://www.sqlite.org/windowfunctions.html"
+    },
+    {
+      "nombre": "SQLite: The WITH clause",
+      "url": "https://www.sqlite.org/lang_with.html"
+    },
+    {
+      "nombre": "Microsoft Learn: SELECT, cláusula OVER (Transact-SQL)",
+      "url": "https://learn.microsoft.com/en-us/sql/t-sql/queries/select-over-clause-transact-sql"
+    },
+    {
+      "nombre": "Wikipedia: Simpson's paradox",
+      "url": "https://en.wikipedia.org/wiki/Simpson%27s_paradox"
+    }
+  ],
+  "verificado": "2026-12-18",
+  "videos": [
+    {
+      "titulo": "SQL Server 2022 - ROW_NUMBER y Funciones de Ventana",
+      "url": "https://www.youtube.com/watch?v=ajrquglT8ro",
+      "idioma": "es",
+      "tema": "Funciones de ventana y ROW_NUMBER",
+      "verificado": "2026-12-18"
+    },
+    {
+      "titulo": "Cómo usar CTEs (WITH) para hacer consultas más claras",
+      "url": "https://www.youtube.com/watch?v=9rFGR_sqprU",
+      "idioma": "es",
+      "tema": "CTE con WITH",
+      "verificado": "2026-12-18"
+    },
+    {
+      "titulo": "CTEs Recursivos En SQL Server",
+      "url": "https://www.youtube.com/watch?v=W2P-MtAyLTY",
+      "idioma": "es",
+      "tema": "CTE recursivas",
+      "verificado": "2026-12-18"
+    }
+  ]
+}

@@ -1,7 +1,7 @@
 # Certificación y exámenes
 
 - **Estado:** Hecha (prototipo) · cuando haya cuentas, pasa a corregirse en el servidor
-- **Desde:** 17/12/2026 (1.34.0) · **Última revisión:** 17/12/2026
+- **Desde:** 17/12/2026 (1.34.0) · **Última revisión:** 18/12/2026
 - **Decisiones:** [0008](../decisiones/0008-certificacion-propia.md), [0009](../decisiones/0009-empresa-emisora-vacia.md), [0013](../decisiones/0013-alcance-certificacion.md)
 
 ## Reglas fijas
@@ -47,3 +47,4 @@ Con la web estática las respuestas están en el repositorio público y el avanc
 - 17/12/2026: firma "Jorge Oscar Gamez · Ingeniero Informático", definida por el responsable de Learn.
 - 17/12/2026: exámenes finales de los 2 últimos programas de harness; 40 cursos, 36 certificables (1.39.0).
 - 17/12/2026: exámenes finales de IBM AI Engineering, la ruta de AI Engineering de DeepLearning.AI, Hugging Face y Anthropic Academy al terminar sus módulos; 40 cursos, 40 certificables (1.40.0).
+- 18/12/2026: entra la Carrera de Data Scientist de Coderhouse (curso 41, completo) con su banco de 15 preguntas en `data/examenes/coderhouse-carrera-data-scientist.json` (1.44.0).
