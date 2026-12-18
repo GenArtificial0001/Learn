@@ -10,6 +10,15 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.45.0] - 2026-12-18
+
+### Agregado
+- **ORT Argentina, Analista de Sistemas + IA & Data Science, completo.** Es el programa 37 de Carreras. ORT no tiene una carrera de IA aparte: la enseña como un trayecto de 5 semestres virtuales ("Una trayectoria. Dos títulos"): Analista Programador al primer año, Analista de Sistemas al segundo y, con un semestre más, la Tecnicatura superior en Inteligencia Artificial y Ciencia de Datos. Son **30 materias, cada una con su lección propia** (C-3701 a C-3730), de unas 5.100 a 7.000 palabras: explicación paso a paso, ejemplos argentinos, código corrido de verdad con su salida, diagramas, gráficos, un ejemplo resuelto a mano, un ejercicio con solución, cuestionario, glosario, fuentes y videos.
+- ORT publica en su plan (PDF oficial) solo el nombre de cada materia de Analista, y una descripción corta con herramientas para las 6 de IA. Cada lección lo aclara al principio y desarrolla la materia con contenido propio de Learn. El PDF repite por error el nombre "Modelizado de minería de datos" en el bloque 3; la lección C-3728 lo aclara y usa el nombre del resumen, "Procesamiento de aprendizaje automático".
+- ORT no publica el precio: el programa entra sin precio en el contador de Dinero ahorrado hasta decidir con qué curso comparable estimarlo.
+- **Examen final del trayecto** en Certificación: 15 preguntas integradoras nuevas. Es el curso certificable número 42.
+- **145 términos nuevos en el diccionario** salidos de estas lecciones, y candidatos de videos para cada lección, que la acción "Videos" elige al subir.
+
 ## [1.44.0] - 2026-12-18
 
 ### Agregado

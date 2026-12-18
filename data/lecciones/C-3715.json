@@ -1,0 +1,482 @@
+{
+  "id": "C-3715",
+  "titulo": "Base de Datos II",
+  "subtitulo": "Llevá una base a producción: transacciones ACID, concurrencia sin perder datos, índices medidos con EXPLAIN, SQL analítico, copias que se prueban y bases NoSQL y vectoriales",
+  "modulo": "ORT Argentina · Analista de Sistemas + IA & Data Science · Materia 15 (3er semestre)",
+  "programa": "ort-analista-sistemas-ia-data-science",
+  "minutos": 37,
+  "nivel": "intermedio",
+  "objetivos": [
+    "Usar transacciones y explicar cada propiedad ACID con un ejemplo de transferencia",
+    "Reconocer los fenómenos de concurrencia, elegir un nivel de aislamiento y evitar la actualización perdida",
+    "Decidir qué indexar, medir el efecto de un índice y leer un plan con EXPLAIN",
+    "Escribir consultas con CTE y funciones de ventana, y usar vistas y vistas materializadas",
+    "Definir permisos, una política de copias con RPO y RTO, y distinguir replicación de copia de seguridad",
+    "Comparar bases relacionales, de documentos, clave-valor, grafos, columnares y vectoriales según el uso"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla la **materia 15 del trayecto Analista de Sistemas + IA & Data Science de ORT Argentina**: **Base de Datos II**, del **3er semestre** (segundo año, el tramo que da el título de Analista de Sistemas). En el plan oficial figura con un 2 al lado, sin que el PDF aclare la unidad. El tema oficial es:\n\n- **Base de Datos II**\n\nORT publica en su plan de estudios **solo el nombre de la materia**, sin descripción ni unidades. La página de la carrera agrega, como contexto general y no como temario de esta materia, que la formación incluye \"manejo integral de SQL, MySQL, PostgreSQL y NoSQL\" y \"bases de datos tradicionales y modernas (SQL, NoSQL, Big Data)\". Por eso, **todo lo que sigue es desarrollo propio de Learn**: lo que se espera de un segundo curso de bases de datos, que continúa **Base de Datos I** (materia 13), no el programa oficial de la materia.\n\nLo que desarrollamos en Learn, en este orden:\n\n1. Transacciones y propiedades ACID, con una transferencia que se deshace sola cuando algo falla.\n2. Concurrencia: niveles de aislamiento, MVCC, bloqueos y la actualización perdida, con un ejemplo resuelto a mano.\n3. Índices y rendimiento: cómo funciona un índice B-tree, cuánto cuesta y cómo leer un plan con EXPLAIN.\n4. SQL avanzado: CTE, funciones de ventana, vistas, vistas materializadas, procedimientos y disparadores.\n5. Operación: permisos, copias de seguridad, recuperación y replicación, con el caso real de GitLab.\n6. Más allá del modelo relacional: bases de documentos, clave-valor, grafos y vectores para IA.\n7. La IA y las bases de datos, errores comunes y un ejercicio integrador con solución."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Transacciones: todo o nada",
+      "md": "En Base de Datos I diseñamos tablas para una persona que carga datos. En la vida real la base la usan decenas de personas y programas a la vez, se corta la luz, se cae la red y alguien ejecuta un comando en el servidor equivocado. Esta materia trata de cómo la base **sigue diciendo la verdad** en esas condiciones.\n\nLa herramienta central es la **transacción**: un grupo de operaciones que la base trata como una unidad. El ejemplo clásico es una transferencia: restar $20.000 de una cuenta y sumarlos a otra son dos `UPDATE`. Si se ejecuta el primero y el sistema se cae antes del segundo, desaparece plata. Con una transacción, o se aplican las dos o ninguna.\n\nEn SQL se escribe `BEGIN`, las operaciones, y al final `COMMIT` (confirmar) o `ROLLBACK` (deshacer). Las transacciones cumplen cuatro propiedades conocidas como **ACID**:\n\n- **Atomicidad**: todo o nada. Si falla una parte, se deshace lo hecho.\n- **Consistencia**: la transacción lleva la base de un estado válido a otro estado válido; las restricciones (claves, `CHECK`) se cumplen al final.\n- **Aislamiento** (*isolation*): las transacciones que corren al mismo tiempo no ven los cambios a medio hacer de las otras, en el grado que defina el nivel de aislamiento.\n- **Durabilidad**: lo confirmado sobrevive a un corte. Los motores lo logran escribiendo primero cada cambio en un registro secuencial (el *write-ahead log* o WAL) antes de tocar los archivos de datos; al reiniciar, rehacen lo confirmado y descartan lo que no llegó a confirmarse.\n\nEl programa que sigue lo muestra con `sqlite3`. La documentación del módulo explica que usar la conexión con `with` confirma la transacción si el bloque termina sin excepciones y la deshace si hay una. Fijate el orden a propósito: primero se **acredita** al proveedor y después se **debita** a la ferretería. En el segundo intento el débito viola el `CHECK (saldo_cent >= 0)` y en el tercero simulamos un corte entre las dos operaciones. En ambos casos el crédito ya aplicado se deshace y el total sigue en $60.000: la plata ni aparece ni desaparece."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Una transferencia que se deshace sola",
+      "lenguaje": "python",
+      "codigo": "import sqlite3\n\ndef pesos(cent):\n    return \"$\" + f\"{cent // 100:,}\".replace(\",\", \".\")\n\ncon = sqlite3.connect(\":memory:\")\ncon.execute(\"\"\"CREATE TABLE cuenta (\n    titular TEXT PRIMARY KEY,\n    saldo_cent INTEGER NOT NULL CHECK (saldo_cent >= 0))\"\"\")\ncon.executemany(\"INSERT INTO cuenta VALUES (?, ?)\",\n                [(\"Ferretería Sur\", 50_000_00), (\"Proveedor Norte\", 10_000_00)])\ncon.commit()\n\ndef transferir(origen, destino, monto_cent, falla_a_mitad=False):\n    try:\n        with con:                                   # una transacción: todo o nada\n            con.execute(\"UPDATE cuenta SET saldo_cent = saldo_cent + ? WHERE titular = ?\",\n                        (monto_cent, destino))\n            if falla_a_mitad:\n                raise RuntimeError(\"se cortó la conexión\")\n            con.execute(\"UPDATE cuenta SET saldo_cent = saldo_cent - ? WHERE titular = ?\",\n                        (monto_cent, origen))\n        print(f\"OK: {origen} -> {destino} {pesos(monto_cent)}\")\n    except (sqlite3.IntegrityError, RuntimeError) as e:\n        print(f\"ROLLBACK ({e})\")\n\ndef saldos():\n    total = 0\n    for t, s in con.execute(\"SELECT titular, saldo_cent FROM cuenta ORDER BY titular\"):\n        print(f\"   {t:<16} {pesos(s):>11}\")\n        total += s\n    print(f\"   {'TOTAL':<16} {pesos(total):>11}\")\n\ntransferir(\"Ferretería Sur\", \"Proveedor Norte\", 20_000_00)\nsaldos()\ntransferir(\"Ferretería Sur\", \"Proveedor Norte\", 40_000_00)          # no alcanza el saldo\nsaldos()\ntransferir(\"Ferretería Sur\", \"Proveedor Norte\", 5_000_00, falla_a_mitad=True)\nsaldos()",
+      "salida": "OK: Ferretería Sur -> Proveedor Norte $20.000\n   Ferretería Sur       $30.000\n   Proveedor Norte      $30.000\n   TOTAL                $60.000\nROLLBACK (CHECK constraint failed: saldo_cent >= 0)\n   Ferretería Sur       $30.000\n   Proveedor Norte      $30.000\n   TOTAL                $60.000\nROLLBACK (se cortó la conexión)\n   Ferretería Sur       $30.000\n   Proveedor Norte      $30.000\n   TOTAL                $60.000",
+      "pie": "Corre con la biblioteca estándar de Python. El comportamiento de la conexión como context manager (commit al salir sin errores, rollback ante una excepción) es el que describe la documentación oficial de sqlite3. Los montos se guardan en centavos enteros."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Concurrencia: niveles de aislamiento y MVCC",
+      "md": "Si cada transacción esperara a que termine la anterior, la base sería correcta pero lentísima. Los motores dejan que corran **en paralelo** y ofrecen distintos grados de aislamiento: más aislamiento da más garantías y más esperas o reintentos.\n\nLa documentación de PostgreSQL define los **fenómenos** que cada nivel puede permitir:\n\n- **Lectura sucia** (*dirty read*): leer datos que otra transacción escribió y todavía no confirmó.\n- **Lectura no repetible**: volver a leer una fila y encontrar que otra transacción la modificó y confirmó en el medio.\n- **Lectura fantasma**: repetir una consulta con una condición y encontrar que el conjunto de filas cambió porque otra transacción agregó o borró filas.\n- **Anomalía de serialización**: el resultado de un grupo de transacciones confirmadas no coincide con ningún orden posible de ejecutarlas una tras otra.\n\nEl estándar SQL define cuatro niveles, de menos a más estricto: **Read Uncommitted**, **Read Committed**, **Repeatable Read** y **Serializable**. PostgreSQL usa **Read Committed por defecto** y, según su documentación, su Read Uncommitted se comporta como Read Committed, así que en PostgreSQL nunca hay lecturas sucias. Los detalles cambian de motor a motor: MySQL, SQL Server y Oracle tienen sus propios valores por defecto y matices, y conviene leer la documentación del que uses.\n\n**MVCC.** PostgreSQL y muchos motores modernos implementan el aislamiento con **control de concurrencia multiversión**: cuando una transacción modifica una fila, no la pisa, sino que crea una versión nueva. Cada transacción ve las versiones que corresponden a su momento. La consecuencia práctica es que **las lecturas no bloquean a las escrituras ni las escrituras a las lecturas**; dos escrituras sobre la misma fila sí tienen que esperarse.\n\n**Bloqueos e interbloqueos.** Cuando dos transacciones quieren modificar la misma fila, la segunda espera a que la primera termine. Si A bloqueó la fila 1 y espera la 2, mientras B bloqueó la 2 y espera la 1, ninguna puede seguir: es un **interbloqueo** (*deadlock*). El motor lo detecta, cancela una de las dos y la aplicación tiene que reintentar. Una forma simple de reducirlos es que todos los programas tomen los recursos **en el mismo orden** (por ejemplo, siempre por número de producto creciente)."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Niveles de aislamiento y fenómenos posibles (PostgreSQL)",
+      "columnas": [
+        "Nivel",
+        "Lectura sucia",
+        "Lectura no repetible",
+        "Lectura fantasma",
+        "Anomalía de serialización"
+      ],
+      "filas": [
+        [
+          "Read Uncommitted",
+          "Permitida por el estándar, no en PostgreSQL",
+          "Posible",
+          "Posible",
+          "Posible"
+        ],
+        [
+          "Read Committed (por defecto)",
+          "No",
+          "Posible",
+          "Posible",
+          "Posible"
+        ],
+        [
+          "Repeatable Read",
+          "No",
+          "No",
+          "Permitida por el estándar, no en PostgreSQL",
+          "Posible"
+        ],
+        [
+          "Serializable",
+          "No",
+          "No",
+          "No",
+          "No"
+        ]
+      ],
+      "pie": "Traducción de la tabla de niveles de aislamiento de la documentación de PostgreSQL (Transaction Isolation)."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: la actualización perdida en el stock",
+      "md": "Un corralón tiene 10 bolsas de cemento. Dos vendedores, en dos computadoras, venden 3 y 4 bolsas casi al mismo tiempo. El programa hace lo que haría cualquiera que no conoce el problema: lee el stock, resta en Python y escribe el resultado.",
+      "pasos": [
+        "T1 (vendedor A) lee `stock = 10`.",
+        "T2 (vendedor B) lee `stock = 10`. Con Read Committed puede hacerlo: T1 todavía no escribió nada.",
+        "T1 calcula 10 − 3 = 7 y ejecuta `UPDATE producto SET stock = 7 WHERE id = 5`. Confirma.",
+        "T2 calcula 10 − 4 = 6 y ejecuta `UPDATE producto SET stock = 6 WHERE id = 5`. Confirma.",
+        "Resultado en la base: 6. Resultado correcto: 10 − 3 − 4 = 3. Se perdió la venta de A: la base cree que hay 3 bolsas más de las que hay. Esto se llama **actualización perdida** (*lost update*).",
+        "Arreglo 1, el más simple: que la cuenta la haga la base en una sola sentencia, `UPDATE producto SET stock = stock - 3 WHERE id = 5 AND stock >= 3`. La segunda transacción espera el bloqueo de la fila, relee el valor ya confirmado (7) y deja 7 − 4 = 3. El `AND stock >= 3` además evita vender lo que no hay: si la sentencia no actualiza ninguna fila, no había stock.",
+        "Arreglo 2, cuando hay que leer y decidir en el programa: `SELECT stock FROM producto WHERE id = 5 FOR UPDATE` bloquea la fila hasta el `COMMIT`; T2 se queda esperando en su `SELECT` y lee 7.",
+        "Arreglo 3: correr la transacción en `SERIALIZABLE` y **reintentar** si el motor la cancela por un conflicto de serialización. Es el más general y el que más reintentos genera bajo carga.",
+        "Verificación: con cualquiera de los tres arreglos, después de vender 3 y 4 bolsas el stock final es 3, y la suma de lo vendido más lo que queda sigue siendo 10."
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Índices: encontrar sin leer todo",
+      "md": "Sin índice, para encontrar las ventas de un CUIT la base tiene que leer **todas** las filas de la tabla y quedarse con las que coinciden: un **recorrido secuencial**. Con 300.000 ventas son 300.000 comparaciones por consulta. Un **índice** es una estructura aparte, ordenada por una o más columnas, que apunta a las filas, como el índice alfabético al final de un libro.\n\n**B-tree.** El tipo de índice más común es el árbol B (*B-tree*): un árbol muy ancho y muy bajo. Cada nodo ocupa una página del disco y guarda cientos de claves ordenadas. Para buscar un valor se baja desde la raíz eligiendo en cada nodo la rama correcta, como cuando buscás en una guía telefónica abriendo primero por la letra. Si cada nodo tiene unas 200 ramas, con 3 niveles se cubren 8 millones de valores (200³) y con 4 niveles, 1.600 millones: encontrar una fila entre 100 millones cuesta leer unas pocas páginas. Además, como las claves están ordenadas, el B-tree sirve para igualdades, rangos (`fecha BETWEEN ...`), `ORDER BY` y prefijos (`LIKE 'Ferre%'`).\n\n**El costo.** La documentación de PostgreSQL lo dice claramente: una vez creado, el sistema tiene que mantener el índice sincronizado con la tabla, lo que agrega trabajo a cada `INSERT`, `UPDATE` y `DELETE`, y por eso los índices que casi no se usan deberían eliminarse. Los índices también ocupan espacio. Indexar todas las columnas \"por las dudas\" hace más lentas las escrituras sin mejorar nada.\n\n**Qué indexar.** Las columnas que aparecen en `WHERE`, `JOIN` y `ORDER BY` de las consultas frecuentes, sobre todo si son **selectivas** (cada valor trae pocas filas: un CUIT sí, un campo `activo` con dos valores no). Las **claves foráneas** casi siempre, porque se usan en cada JOIN. Un **índice compuesto** `(cuit, fecha)` sirve para buscar por CUIT, y por CUIT y fecha, pero no para buscar solo por fecha: el orden de las columnas importa, como en una guía ordenada por apellido y nombre que no te ayuda a buscar solo por nombre.\n\n**Cuándo no se usa un índice.** Si la consulta trae una gran parte de la tabla, al motor le conviene leerla entera. Y si aplicás una función a la columna (`WHERE upper(razon) = 'KIOSCO SUR'`), un índice común sobre `razon` no sirve; hace falta un índice sobre la expresión.\n\nEl programa que sigue crea 300.000 ventas en SQLite, mide una consulta por CUIT sin índice y con índice, y muestra el plan que eligió el motor (`SCAN` es recorrido completo; `SEARCH ... USING INDEX` es búsqueda por índice). Después mide el costo en escrituras."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Medir un índice: lectura más rápida, escritura más cara",
+      "lenguaje": "python",
+      "codigo": "import sqlite3, time, random\n\nrandom.seed(42)\ncon = sqlite3.connect(\":memory:\")\ncon.execute(\"CREATE TABLE venta (id INTEGER PRIMARY KEY, cuit TEXT, fecha TEXT, monto_cent INTEGER)\")\ncuits = [f\"30-{70_000_000 + i}-{i % 10}\" for i in range(20_000)]      # 20.000 clientes\nfilas = [(i, random.choice(cuits), f\"2026-{random.randint(1, 12):02d}-{random.randint(1, 28):02d}\",\n          random.randint(1_000, 500_000) * 100) for i in range(300_000)]\ncon.executemany(\"INSERT INTO venta VALUES (?, ?, ?, ?)\", filas)\n\nconsulta = \"SELECT COUNT(*), SUM(monto_cent) FROM venta WHERE cuit = ?\"\nbuscado = cuits[1234]\n\ndef medir(etiqueta, repeticiones=50):\n    plan = con.execute(\"EXPLAIN QUERY PLAN \" + consulta, (buscado,)).fetchall()\n    t0 = time.perf_counter()\n    for _ in range(repeticiones):\n        resultado = con.execute(consulta, (buscado,)).fetchone()\n    ms = (time.perf_counter() - t0) / repeticiones * 1000\n    print(f\"{etiqueta}: plan = {plan[0][-1]}\")\n    print(f\"   {resultado[0]} ventas, {ms:.3f} ms por consulta\")\n    return ms\n\nsin = medir(\"Sin índice\")\ncon.execute(\"CREATE INDEX idx_venta_cuit ON venta (cuit)\")\ncon_idx = medir(\"Con índice\")\nprint(f\"El índice hizo la consulta unas {sin / con_idx:.0f} veces más rápida en esta corrida\")\n\n# El costo: cada escritura también tiene que mantener el índice\nnuevas = [(i, random.choice(cuits), \"2026-12-18\", 100_000) for i in range(100_000)]\nfor con_indice in (False, True):\n    con.execute(\"DROP TABLE IF EXISTS carga\")\n    con.execute(\"CREATE TABLE carga (id INTEGER PRIMARY KEY, cuit TEXT, fecha TEXT, monto_cent INTEGER)\")\n    if con_indice:\n        con.execute(\"CREATE INDEX idx_carga_cuit ON carga (cuit)\")\n    t0 = time.perf_counter()\n    con.executemany(\"INSERT INTO carga VALUES (?, ?, ?, ?)\", nuevas)\n    print(f\"Insertar 100.000 filas {'con' if con_indice else 'sin'} índice: \"\n          f\"{(time.perf_counter() - t0) * 1000:.0f} ms\")",
+      "salida": "Sin índice: plan = SCAN venta\n   15 ventas, 8.552 ms por consulta\nCon índice: plan = SEARCH venta USING INDEX idx_venta_cuit (cuit=?)\n   15 ventas, 0.006 ms por consulta\nEl índice hizo la consulta unas 1514 veces más rápida en esta corrida\nInsertar 100.000 filas sin índice: 54 ms\nInsertar 100.000 filas con índice: 123 ms",
+      "pie": "Corre con la biblioteca estándar (SQLite 3.45 en esta máquina). Los tiempos dependen de la computadora y cambian en cada corrida; lo que se mantiene es el orden de magnitud: la búsqueda pasa de recorrer la tabla a leer unas pocas páginas, y la carga masiva tarda más porque además mantiene el índice."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Comparaciones para encontrar un valor: recorrido completo contra búsqueda ordenada",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "1.000",
+            "10.000",
+            "100.000",
+            "1 millón",
+            "10 millones",
+            "100 millones"
+          ],
+          "datasets": [
+            {
+              "label": "Recorrido secuencial (peor caso: n comparaciones)",
+              "data": [
+                1000,
+                10000,
+                100000,
+                1000000,
+                10000000,
+                100000000
+              ]
+            },
+            {
+              "label": "Búsqueda binaria (log2 n, redondeado hacia arriba)",
+              "data": [
+                10,
+                14,
+                17,
+                20,
+                24,
+                27
+              ]
+            },
+            {
+              "label": "Niveles de un B-tree con 200 ramas por nodo",
+              "data": [
+                2,
+                2,
+                3,
+                3,
+                4,
+                4
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Filas en la tabla"
+              }
+            },
+            "y": {
+              "type": "logarithmic",
+              "title": {
+                "display": true,
+                "text": "Comparaciones o páginas (escala logarítmica)"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Valores calculados: n para el recorrido, techo de log2(n) para la búsqueda binaria y techo de log200(n) para los niveles de un B-tree, con el supuesto ilustrativo de 200 claves por nodo. La escala del eje vertical es logarítmica: sin ella, las otras dos series no se verían."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Leer un plan con EXPLAIN en PostgreSQL",
+      "lenguaje": "sql",
+      "codigo": "-- Muchas filas: al planificador le conviene leer la tabla entera\nEXPLAIN SELECT * FROM tenk1 WHERE unique1 < 7000;\n--  Seq Scan on tenk1  (cost=0.00..470.00 rows=7000 width=244)\n--    Filter: (unique1 < 7000)\n\n-- Una fila: usa el índice\nEXPLAIN SELECT * FROM tenk1 WHERE unique1 = 42;\n--  Index Scan using tenk1_unique1 on tenk1  (cost=0.29..8.30 rows=1 width=244)\n--    Index Cond: (unique1 = 42)\n\n-- EXPLAIN ANALYZE ejecuta de verdad: para medir una escritura sin aplicarla\nBEGIN;\nEXPLAIN ANALYZE UPDATE tenk1 SET hundred = hundred + 1 WHERE unique1 < 100;\nROLLBACK;",
+      "pie": "Ejemplos y salidas de la documentación de PostgreSQL (Using EXPLAIN), sobre su tabla de prueba tenk1. En cost=0.00..470.00, el primer número es el costo hasta devolver la primera fila y el segundo el costo total, en unidades arbitrarias; rows es la cantidad estimada de filas que devuelve el nodo. EXPLAIN ANALYZE agrega tiempos y filas reales; si las filas estimadas y las reales difieren mucho, conviene correr ANALYZE para actualizar estadísticas. No se ejecutó acá: requiere un servidor PostgreSQL."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Qué hacer con una consulta lenta",
+      "mermaid": "flowchart TD\n  A[\"Consulta lenta reportada\"] --> B[\"Correr EXPLAIN ANALYZE en un ambiente de prueba o dentro de BEGIN y ROLLBACK\"]\n  B --> C{\"¿Las filas estimadas difieren mucho de las reales?\"}\n  C -- sí --> C1[\"Actualizar estadísticas con ANALYZE y volver a medir\"]\n  C -- no --> D{\"¿Hay un Seq Scan sobre una tabla grande que devuelve pocas filas?\"}\n  D -- sí --> D1[\"Crear un índice sobre las columnas del WHERE o del JOIN\"]\n  D -- no --> E{\"¿La consulta trae columnas o filas que nadie usa?\"}\n  E -- sí --> E1[\"Listar solo las columnas necesarias, filtrar antes, paginar\"]\n  E -- no --> F{\"¿Es un reporte pesado que se pide muchas veces?\"}\n  F -- sí --> F1[\"Vista materializada o tabla de resumen que se actualiza cada tanto\"]\n  F -- no --> G[\"Revisar bloqueos y carga del servidor\"]\n  D1 --> H[\"Volver a medir y comparar\"]\n  E1 --> H\n  F1 --> H\n  C1 --> H",
+      "pie": "Recorrido de diagnóstico propuesto por Learn, apoyado en la documentación de PostgreSQL sobre EXPLAIN e índices. La regla de oro: medir antes y después de cada cambio."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "SQL avanzado: CTE, funciones de ventana, vistas y procedimientos",
+      "md": "**CTE.** Una *common table expression* (`WITH nombre AS (...)`) le pone nombre a una subconsulta y la deja usar más abajo como si fuera una tabla. No cambia lo que se puede calcular, pero vuelve legibles consultas de 40 líneas: cada paso tiene nombre y se puede probar por separado.\n\n**Funciones de ventana.** El tutorial de PostgreSQL las define como un cálculo sobre un conjunto de filas relacionadas con la fila actual, parecido a una agregación, pero **sin agrupar las filas en una sola**: cada fila conserva su identidad. Se reconocen por la cláusula `OVER`. `PARTITION BY` define los grupos y `ORDER BY` dentro de `OVER` define el orden en que se procesan. Con eso se resuelven preguntas que con `GROUP BY` son incómodas:\n\n- **Ranking**: `RANK()` numera dentro de cada grupo; los empates comparten puesto y el siguiente número se saltea. `ROW_NUMBER()` numera sin repetir.\n- **Acumulados**: `SUM(total) OVER (PARTITION BY vendedor ORDER BY mes)` da el total acumulado del año a cada mes.\n- **Comparar con la fila anterior**: `LAG(total)` trae el valor del mes anterior para calcular la variación.\n- **Porcentaje del total**: `total / SUM(total) OVER (PARTITION BY mes)`.\n\nEn el programa de abajo fijate noviembre: Beto y Caro empatan con 1.100 y los dos quedan en el puesto 2. Si hubiera un cuarto vendedor, tendría el puesto 4.\n\n**Vistas.** Una vista es una consulta guardada con nombre (`CREATE VIEW ventas_por_cliente AS SELECT ...`). Se consulta como una tabla, pero no guarda datos: cada vez que la leés, se ejecuta la consulta. Sirven para simplificar y para **seguridad**: le das permiso a un usuario sobre la vista y no sobre las tablas, y así ve solo algunas columnas.\n\n**Vistas materializadas.** Guardan el **resultado** de la consulta. Se leen muy rápido, pero quedan desactualizadas hasta que las refrescás (en PostgreSQL, `REFRESH MATERIALIZED VIEW`). Son ideales para tableros que se miran mucho y pueden tener datos de hace una hora.\n\n**Procedimientos, funciones y disparadores.** Los motores permiten guardar código dentro de la base (en PostgreSQL, por ejemplo, en PL/pgSQL). Un **disparador** (*trigger*) ejecuta ese código automáticamente ante un `INSERT`, `UPDATE` o `DELETE`: registrar en una tabla de auditoría quién cambió un precio y cuándo, por ejemplo. Son potentes y peligrosos: la lógica escondida en disparadores es difícil de seguir y de probar. Regla práctica: usalos para auditoría e integridad, no para la lógica de negocio que cambia seguido.\n\nPara más consultas analíticas, mirá [SQL Analítico Avanzado](#/leccion/C-3632)."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "CTE y funciones de ventana: ranking, acumulado y variación",
+      "lenguaje": "python",
+      "codigo": "import sqlite3\n\ncon = sqlite3.connect(\":memory:\")\ncon.execute(\"CREATE TABLE venta (vendedor TEXT, mes TEXT, monto INTEGER)\")\ncon.executemany(\"INSERT INTO venta VALUES (?, ?, ?)\", [\n    (\"Ana\", \"2026-10\", 900), (\"Beto\", \"2026-10\", 1200), (\"Caro\", \"2026-10\", 700),\n    (\"Ana\", \"2026-11\", 1500), (\"Beto\", \"2026-11\", 1100), (\"Caro\", \"2026-11\", 1100),\n    (\"Ana\", \"2026-12\", 800), (\"Beto\", \"2026-12\", 1300), (\"Caro\", \"2026-12\", 1600)])\n\nsql = \"\"\"\nWITH por_mes AS (                       -- CTE: una consulta con nombre\n    SELECT vendedor, mes, SUM(monto) AS total\n    FROM venta GROUP BY vendedor, mes\n)\nSELECT mes, vendedor, total,\n       RANK() OVER (PARTITION BY mes ORDER BY total DESC)          AS puesto,\n       SUM(total) OVER (PARTITION BY vendedor ORDER BY mes)        AS acumulado,\n       total - LAG(total) OVER (PARTITION BY vendedor ORDER BY mes) AS vs_mes_anterior,\n       ROUND(100.0 * total / SUM(total) OVER (PARTITION BY mes), 1) AS pct_del_mes\nFROM por_mes\nORDER BY mes, puesto, vendedor\n\"\"\"\nprint(f\"{'mes':<8}{'vend.':<6}{'total':>6}{'puesto':>7}{'acum.':>7}{'vs ant.':>8}{'% mes':>7}\")\nfor mes, v, t, p, ac, d, pct in con.execute(sql):\n    d = \"-\" if d is None else f\"{d:+d}\"\n    print(f\"{mes:<8}{v:<6}{t:>6}{p:>7}{ac:>7}{d:>8}{pct:>7}\")",
+      "salida": "mes     vend.  total puesto  acum. vs ant.  % mes\n2026-10 Beto    1200      1   1200       -   42.9\n2026-10 Ana      900      2    900       -   32.1\n2026-10 Caro     700      3    700       -   25.0\n2026-11 Ana     1500      1   2400    +600   40.5\n2026-11 Beto    1100      2   2300    -100   29.7\n2026-11 Caro    1100      2   1800    +400   29.7\n2026-12 Caro    1600      1   3400    +500   43.2\n2026-12 Beto    1300      2   3600    +200   35.1\n2026-12 Ana      800      3   3200    -700   21.6",
+      "pie": "Corre con la biblioteca estándar: SQLite soporta funciones de ventana y CTE. Datos ilustrativos, en miles de pesos."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Operación: permisos, copias de seguridad y replicación",
+      "md": "**Permisos y mínimo privilegio.** Cada programa se conecta con **su propio usuario** de base y con los permisos justos: el sistema de ventas puede insertar ventas pero no borrar clientes; el tablero de gerencia, solo leer vistas; un asistente de IA que genera consultas, solo leer y con límite de tiempo. Se hace con `GRANT` y `REVOKE`. El usuario administrador no se usa en ninguna aplicación.\n\n**Copias de seguridad.** Hay dos grandes tipos. Las **lógicas** exportan el contenido como sentencias SQL o un archivo propio del motor (en PostgreSQL, `pg_dump`); son portables y fáciles de restaurar en otra versión. Las **físicas** copian los archivos de datos y, combinadas con los registros del WAL, permiten la **recuperación a un punto en el tiempo**: restaurar la base tal como estaba a las 17:19, un minuto antes del error.\n\nDos números ordenan las decisiones:\n\n- **RPO** (*recovery point objective*): cuántos datos podés perder como máximo. Si hacés una copia por noche, tu RPO es de hasta 24 horas de trabajo.\n- **RTO** (*recovery time objective*): cuánto tiempo podés estar sin sistema mientras restaurás.\n\nUn kiosco puede vivir con un RPO de un día; un sistema de cobros, no. La regla que no se negocia: **una copia que nunca restauraste no es una copia**. Hay que probar la restauración de forma periódica, medir cuánto tarda y que alguien sea responsable de hacerlo.\n\n**Replicación.** Un servidor **primario** recibe las escrituras y envía los cambios a una o más **réplicas**. Las réplicas sirven para repartir lecturas (los reportes no frenan las ventas) y para reemplazar al primario si se cae. Pero la replicación **no es una copia de seguridad**: si alguien borra una tabla en el primario, el borrado se replica en segundos. Hacen falta las dos cosas."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Caso real: GitLab y las cinco copias que no estaban",
+      "md": "El 31 de enero de 2017, un ingeniero de GitLab.com intentaba reconstruir la replicación de la base de datos, que se había roto por una carga anormal de spam. Tenía que borrar el directorio de datos del servidor **secundario** y ejecutó el comando en el **primario**. Lo frenó a los pocos segundos, pero ya se habían borrado unos 300 GB.\n\nSegún el informe posterior que publicó la empresa, el servicio estuvo caído unas 18 horas y se perdieron unas 6 horas de datos de la base, con una estimación de al menos 5.000 proyectos, 5.000 comentarios y 700 cuentas de usuario afectadas; los repositorios Git y las wikis no se perdieron. Lo más instructivo es por qué no pudieron recuperar todo:\n\n- La copia lógica diaria con `pg_dump` fallaba porque usaba una versión de la herramienta (9.2) distinta de la del servidor (9.6), y el almacenamiento donde debía quedar estaba vacío.\n- Los correos que avisaban de esos errores eran rechazados por una configuración de correo, así que nadie se enteró.\n- Las instantáneas de disco del proveedor de nube no estaban activadas en los servidores de base de datos.\n- La única copia útil era una instantánea de unas 6 horas antes, y copiarla tardó muchísimo por discos lentos.\n- **Nadie tenía asignada la responsabilidad de probar la recuperación.**\n\nLas lecciones que sacó la propia empresa: probar las copias con regularidad y con un responsable, alertar los fallos por canales confiables, hacer evidente en qué servidor estás antes de ejecutar algo destructivo, y diseñar para **recuperarse rápido de los errores**, no solo para evitarlos. Cada una se traduce en una tarea concreta para quien administra una base, chica o grande."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Más allá del modelo relacional: NoSQL y vectores",
+      "md": "El modelo relacional es la mejor opción por defecto para datos de negocio, pero hay problemas donde otras familias encajan mejor. \"NoSQL\" no es una tecnología: es un nombre para varias.\n\n**Documentos (MongoDB y similares).** Guardan documentos tipo JSON. Los documentos de una misma colección pueden tener campos distintos, y el esquema puede evolucionar sin migraciones. La documentación de MongoDB resume su principio central así: los datos que se acceden juntos deberían guardarse juntos. Las relaciones se modelan **incrustando** un documento dentro de otro (el pedido con sus renglones adentro) o **referenciando** por identificador, según cómo los lea la aplicación. Encaja con catálogos de productos con atributos distintos por rubro.\n\n**Clave-valor (Redis y similares).** Un diccionario gigante en memoria: guardás y leés por clave. Muy rápido y muy simple. Se usa para cachés, sesiones de usuarios y colas.\n\n**Grafos (Neo4j y similares).** Nodos y relaciones como ciudadanos de primera clase. Encajan cuando la pregunta es el camino: quién conoce a quién, qué cuentas comparten dispositivo en un análisis de fraude.\n\n**Columnares y analíticas.** Guardan los datos por columna en lugar de por fila, lo que acelera mucho las sumas y promedios sobre millones de filas. Son la base de los almacenes de datos y del mundo *Big Data* que menciona la página de la carrera.\n\n**Vectores, el puente con la IA.** Un modelo de *embeddings* convierte un texto en un vector de números de forma que textos de significado parecido quedan cerca. Buscar \"los 5 fragmentos más parecidos a esta pregunta\" es la base de RAG, la técnica para que un asistente responda con tus documentos. No hace falta una base nueva: **pgvector** es una extensión de código abierto que agrega a PostgreSQL un tipo `vector`, operadores de distancia (`<->` euclidiana, `<=>` coseno, `<#>` producto interno negativo) e índices aproximados **HNSW** e **IVFFlat**. Así los vectores viven junto al resto de los datos, con las mismas transacciones y permisos. El tema se profundiza en [Bases de datos vectoriales: Pinecone, Qdrant y pgvector](#/leccion/E-014) y [Persistencia de datos y vector DBs](#/leccion/C-0103).\n\nLa elección no es por moda: se elige por **cómo se leen y escriben los datos** y por cuánta consistencia necesitás. Muchas empresas usan varias a la vez: PostgreSQL para ventas, Redis como caché y un índice vectorial para el buscador."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Familias de bases de datos",
+      "columnas": [
+        "Familia",
+        "Unidad de datos",
+        "Ejemplos",
+        "Encaja con",
+        "No encaja con"
+      ],
+      "filas": [
+        [
+          "Relacional",
+          "Filas en tablas con esquema",
+          "PostgreSQL, MySQL, SQL Server, SQLite",
+          "Ventas, stock, facturación, sueldos",
+          "Datos de forma muy variable sin estructura común"
+        ],
+        [
+          "Documentos",
+          "Documento JSON",
+          "MongoDB",
+          "Catálogos con atributos distintos, perfiles",
+          "Muchas relaciones cruzadas y reportes con JOIN"
+        ],
+        [
+          "Clave-valor",
+          "Par clave → valor",
+          "Redis",
+          "Caché, sesiones, contadores",
+          "Consultas por cualquier campo"
+        ],
+        [
+          "Grafos",
+          "Nodos y aristas",
+          "Neo4j",
+          "Redes, recomendaciones, fraude",
+          "Sumas masivas de importes"
+        ],
+        [
+          "Columnar",
+          "Columnas comprimidas",
+          "Almacenes de datos analíticos",
+          "Reportes sobre millones de filas",
+          "Muchas escrituras de a una fila"
+        ],
+        [
+          "Vectorial",
+          "Vector de embeddings",
+          "pgvector, Pinecone, Qdrant",
+          "Búsqueda por significado, RAG",
+          "Búsquedas exactas por código o CUIT"
+        ]
+      ],
+      "pie": "Síntesis de Learn. Datos de pgvector según su repositorio oficial y principio de modelado de MongoDB según su documentación."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Búsqueda por significado dentro de PostgreSQL con pgvector",
+      "lenguaje": "sql",
+      "codigo": "CREATE EXTENSION vector;\n\nCREATE TABLE fragmento (\n    id        bigserial PRIMARY KEY,\n    documento text NOT NULL,          -- por ejemplo: 'Manual de garantías 2026'\n    texto     text NOT NULL,\n    embedding vector(1536)            -- la dimensión depende del modelo de embeddings\n);\n\n-- Índice aproximado HNSW para distancia coseno\nCREATE INDEX ON fragmento USING hnsw (embedding vector_cosine_ops);\n\n-- Los 5 fragmentos más parecidos a la pregunta ($1 = embedding de la pregunta)\nSELECT documento, texto, 1 - (embedding <=> $1) AS similitud\nFROM fragmento\nORDER BY embedding <=> $1\nLIMIT 5;",
+      "pie": "Sintaxis según el repositorio oficial de pgvector: tipo vector(n), operador <=> de distancia coseno, similitud como 1 menos la distancia e índice USING hnsw con vector_cosine_ops. Requiere PostgreSQL con la extensión instalada y un modelo de embeddings que genere los vectores; no se ejecutó acá."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "La IA y las bases de datos en producción",
+      "md": "La carrera aplica IA en todas las materias. En una base de datos en producción, estos son los usos que valen la pena y los cuidados que no se negocian.\n\n- **Diagnosticar consultas lentas.** Pegar el plan de `EXPLAIN ANALYZE` y pedir una explicación ayuda mucho a aprender a leerlo. Toda sugerencia de índice se prueba en un ambiente de prueba y se mide antes y después: un índice innecesario cuesta en cada escritura.\n- **Escribir SQL analítico.** Funciones de ventana y CTE son terreno donde un asistente ahorra tiempo. Verificá con totales conocidos: si el acumulado de diciembre no coincide con la suma del año, algo está mal.\n- **Agentes con acceso a la base.** Si un agente consulta la base por su cuenta (por ejemplo con un servidor MCP), aplicá lo de esta lección: **usuario propio de solo lectura**, acceso a vistas y no a tablas con datos sensibles, límite de tiempo por consulta y registro de todo lo que ejecuta. Nunca le des un usuario que pueda hacer `DELETE` sin una persona que apruebe; el caso GitLab muestra lo que puede hacer un comando en el servidor equivocado, y un agente puede equivocarse igual.\n- **RAG con tus datos.** Con pgvector, los fragmentos de manuales y políticas viven en la misma base que los clientes y pedidos, con las mismas copias de seguridad y permisos. Eso simplifica mucho la operación frente a tener un sistema aparte.\n- **Datos para entrenar modelos.** En la tecnicatura en IA vas a entrenar modelos con datos que salen de estas bases. Una consulta con un JOIN que duplica filas, o una lectura hecha en medio de una carga sin transacción, produce un dataset inconsistente antes de empezar."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes",
+      "md": "- **Leer, calcular en el programa y escribir** sin transacción ni bloqueo: actualizaciones perdidas en stock, saldos y numeradores de facturas.\n- **Transacciones larguísimas** que quedan abiertas mientras el usuario mira la pantalla: retienen bloqueos y versiones viejas. Una transacción se abre, hace su trabajo y se cierra.\n- **No reintentar** cuando el motor cancela una transacción por interbloqueo o por conflicto de serialización.\n- **Indexar todo** o, al revés, no indexar las claves foráneas.\n- **Optimizar sin medir**: cambiar consultas a ciegas en lugar de mirar el plan.\n- **Correr `EXPLAIN ANALYZE` sobre un `UPDATE` o `DELETE` en producción** sin `BEGIN` y `ROLLBACK`: la documentación advierte que la consulta se ejecuta de verdad.\n- **Confundir réplica con copia de seguridad.**\n- **Copias que nadie restauró nunca**, y alertas que llegan a un correo que nadie lee.\n- **Aplicaciones conectadas como administrador.**\n- **Elegir NoSQL por moda** para datos de facturación que necesitan transacciones y JOIN, o meter un catálogo de formas muy variables en 80 columnas casi vacías."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio integrador: el mostrador de un corralón bajo carga",
+      "md": "Vas a tomar la base de pedidos de Base de Datos I y prepararla para producción: varios vendedores a la vez, reportes pesados y copias de seguridad.",
+      "pasos": [
+        "En Python con `sqlite3`, creá `producto(id, nombre, stock CHECK (stock >= 0))` con 10 bolsas de cemento y una tabla `venta(id, id_producto, cantidad, fecha)`.",
+        "Escribí una función `vender(id_producto, cantidad)` que, en una sola transacción, descuente el stock con `UPDATE ... SET stock = stock - ? WHERE id = ? AND stock >= ?` e inserte la venta. Si el `UPDATE` no modificó ninguna fila (`cursor.rowcount == 0`), tiene que deshacer todo y devolver False.",
+        "Probala vendiendo 3, 4 y 5 bolsas en ese orden. Anotá el stock final y cuántas ventas quedaron registradas.",
+        "Cargá 200.000 ventas aleatorias, medí `SELECT SUM(cantidad) FROM venta WHERE id_producto = ?` con y sin un índice en `id_producto`, y guardá el plan de `EXPLAIN QUERY PLAN` de cada caso.",
+        "Escribí una consulta con CTE y funciones de ventana que muestre, por mes, el producto más vendido y el acumulado del año de cada producto.",
+        "Redactá en 5 renglones una política de copias para este sistema: tipo de copia, frecuencia, RPO, RTO, quién prueba la restauración y cada cuánto."
+      ],
+      "listo": "Está bien si: después de vender 3, 4 y 5, el stock es 3 y hay exactamente 2 ventas registradas (la de 5 se rechazó entera); el plan pasa de SCAN a SEARCH ... USING INDEX al crear el índice; la suma de los acumulados de diciembre coincide con un SUM sobre todo el año; y la política dice explícitamente quién prueba la restauración.",
+      "solucion": "```python\nimport sqlite3\ncon = sqlite3.connect(\":memory:\")\ncon.execute(\"CREATE TABLE producto (id INTEGER PRIMARY KEY, nombre TEXT, stock INTEGER CHECK (stock >= 0))\")\ncon.execute(\"CREATE TABLE venta (id INTEGER PRIMARY KEY, id_producto INTEGER REFERENCES producto, cantidad INTEGER, fecha TEXT)\")\ncon.execute(\"INSERT INTO producto VALUES (5, 'Cemento 50 kg', 10)\")\ncon.commit()\n\ndef vender(idp, cant):\n    try:\n        with con:\n            cur = con.execute(\"UPDATE producto SET stock = stock - ? WHERE id = ? AND stock >= ?\", (cant, idp, cant))\n            if cur.rowcount == 0:\n                raise ValueError(\"sin stock\")\n            con.execute(\"INSERT INTO venta (id_producto, cantidad, fecha) VALUES (?, ?, date('now'))\", (idp, cant))\n        return True\n    except ValueError:\n        return False\n\nprint([vender(5, c) for c in (3, 4, 5)])      # [True, True, False]\nprint(con.execute(\"SELECT stock FROM producto WHERE id = 5\").fetchone())   # (3,)\nprint(con.execute(\"SELECT COUNT(*) FROM venta\").fetchone())               # (2,)\n```\n\n**Política de copias (ejemplo).** Copia lógica completa todas las noches a las 2:00 en un almacenamiento distinto del servidor; registros de cambios cada 5 minutos para recuperar a un punto en el tiempo. RPO: 5 minutos. RTO: 2 horas. El primer lunes de cada mes, la persona responsable de sistemas restaura la copia en un servidor de prueba, compara la cantidad de ventas del último día con producción y registra cuánto tardó. Si una copia falla, la alerta llega por el canal del equipo, no solo por correo."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Una base en producción tiene que seguir diciendo la verdad con **muchos usuarios, mucho volumen y fallas**. Las **transacciones ACID** garantizan que cada operación se aplique entera o nada; los **niveles de aislamiento** y MVCC permiten trabajar en paralelo sin perder actualizaciones si la cuenta la hace la base; los **índices** cambian recorrer todo por leer unas pocas páginas, a cambio de escrituras más caras; y la operación se sostiene con **mínimo privilegio**, **copias que se prueban** y réplicas que no son copias. Las otras familias (documentos, clave-valor, grafos, vectores) se eligen por cómo se usan los datos, y con pgvector la IA puede vivir dentro de la misma base."
+    }
+  ],
+  "resumen": [
+    "Una **transacción** agrupa operaciones que se aplican enteras o no se aplican; sus propiedades son **atomicidad, consistencia, aislamiento y durabilidad** (ACID).",
+    "Los **niveles de aislamiento** permiten distintos fenómenos; PostgreSQL usa **Read Committed** por defecto y MVCC para que lecturas y escrituras no se bloqueen entre sí.",
+    "La **actualización perdida** se evita haciendo la cuenta en la base (`stock = stock - 3`), con `SELECT ... FOR UPDATE` o con Serializable y reintentos.",
+    "Un **índice B-tree** reduce una búsqueda a unas pocas páginas, pero agrega costo a cada escritura; `EXPLAIN` muestra si el motor lo usa.",
+    "Las **funciones de ventana** calculan rankings, acumulados y variaciones sin agrupar filas; las **vistas materializadas** guardan resultados para leerlos rápido.",
+    "Una **copia que nunca se restauró no es una copia**; la replicación no reemplaza las copias, y las bases NoSQL y vectoriales se eligen por el uso de los datos."
+  ],
+  "glosario": [
+    {
+      "es": "Transacción",
+      "en": "Transaction",
+      "def": "Grupo de operaciones que la base aplica como una unidad: se confirman todas con COMMIT o se deshacen con ROLLBACK."
+    },
+    {
+      "es": "ACID",
+      "en": "Atomicity, Consistency, Isolation, Durability",
+      "def": "Las cuatro propiedades que garantiza una transacción: todo o nada, estados válidos, aislamiento entre transacciones y permanencia de lo confirmado."
+    },
+    {
+      "es": "Control de concurrencia multiversión (MVCC)",
+      "en": "Multiversion concurrency control",
+      "def": "Técnica que guarda varias versiones de cada fila para que cada transacción vea una foto coherente y las lecturas no bloqueen a las escrituras."
+    },
+    {
+      "es": "Actualización perdida",
+      "en": "Lost update",
+      "def": "Error de concurrencia en el que dos transacciones leen el mismo valor, lo modifican y la segunda escritura pisa a la primera."
+    },
+    {
+      "es": "Índice B-tree",
+      "en": "B-tree index",
+      "def": "Estructura de árbol ancho y bajo, ordenada por una o más columnas, que permite encontrar filas por igualdad o rango leyendo pocas páginas."
+    },
+    {
+      "es": "Vista materializada",
+      "en": "Materialized view",
+      "def": "Resultado guardado de una consulta que se lee rápido y se actualiza al refrescarla."
+    },
+    {
+      "es": "Replicación",
+      "en": "Database replication",
+      "def": "Envío continuo de los cambios de un servidor primario a réplicas, para repartir lecturas y tener un reemplazo ante fallas."
+    },
+    {
+      "es": "Objetivo de punto de recuperación (RPO)",
+      "en": "Recovery point objective",
+      "def": "Cantidad máxima de datos, medida en tiempo, que una organización acepta perder ante una falla."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Una transferencia acredita al destino y falla antes de debitar al origen. Con una transacción bien usada, ¿qué queda en la base?",
+      "opciones": [
+        "El crédito aplicado y el débito pendiente",
+        "Nada de la transferencia: se deshace el crédito",
+        "El débito aplicado sin el crédito",
+        "Depende del nivel de aislamiento"
+      ],
+      "correcta": 1,
+      "explicacion": "Por **atomicidad**, si una parte falla la transacción se deshace entera con ROLLBACK."
+    },
+    {
+      "pregunta": "Dos vendedores leen stock 10 y escriben 7 y 6 respectivamente. ¿Qué arreglo evita el problema?",
+      "opciones": [
+        "Agregar un índice en stock",
+        "Usar UPDATE producto SET stock = stock - 3 WHERE id = 5 AND stock >= 3",
+        "Hacer copias de seguridad más seguido",
+        "Usar Read Uncommitted"
+      ],
+      "correcta": 1,
+      "explicacion": "Es una **actualización perdida**. Si la cuenta la hace la base en una sola sentencia, la segunda transacción espera el bloqueo y usa el valor ya confirmado."
+    },
+    {
+      "pregunta": "Según la documentación de PostgreSQL, ¿qué nivel de aislamiento usa por defecto?",
+      "opciones": [
+        "Read Uncommitted",
+        "Read Committed",
+        "Repeatable Read",
+        "Serializable"
+      ],
+      "correcta": 1,
+      "explicacion": "PostgreSQL usa **Read Committed** por defecto, y su Read Uncommitted se comporta igual que Read Committed."
+    },
+    {
+      "pregunta": "Creaste un índice compuesto (cuit, fecha). ¿Qué consulta NO lo aprovecha bien?",
+      "opciones": [
+        "WHERE cuit = ?",
+        "WHERE cuit = ? AND fecha >= ?",
+        "WHERE fecha >= ? (sin cuit)",
+        "WHERE cuit = ? ORDER BY fecha"
+      ],
+      "correcta": 2,
+      "explicacion": "El índice está ordenado primero por CUIT; buscar solo por fecha es como buscar por nombre en una guía ordenada por apellido."
+    },
+    {
+      "pregunta": "Tenés una réplica que recibe los cambios del primario en segundos. ¿Por qué igual necesitás copias de seguridad?",
+      "opciones": [
+        "Porque la réplica es más lenta",
+        "Porque un borrado por error también se replica a la réplica",
+        "Porque las réplicas no admiten lecturas",
+        "No hacen falta"
+      ],
+      "correcta": 1,
+      "explicacion": "La **replicación** copia también los errores. Solo una copia de seguridad probada permite volver a un momento anterior."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "ORT Argentina: plan de estudio Analista de Sistemas + IA & Data Science (PDF)",
+      "url": "https://www.ort.edu.ar/terciario/plandeestudios/plan_analista_sistemas.pdf"
+    },
+    {
+      "nombre": "PostgreSQL Documentation: Transaction Isolation",
+      "url": "https://www.postgresql.org/docs/current/transaction-iso.html"
+    },
+    {
+      "nombre": "PostgreSQL Documentation: Introduction to Indexes",
+      "url": "https://www.postgresql.org/docs/current/indexes-intro.html"
+    },
+    {
+      "nombre": "PostgreSQL Documentation: Using EXPLAIN",
+      "url": "https://www.postgresql.org/docs/current/using-explain.html"
+    },
+    {
+      "nombre": "PostgreSQL Documentation: Window Functions (tutorial)",
+      "url": "https://www.postgresql.org/docs/current/tutorial-window.html"
+    },
+    {
+      "nombre": "GitLab: Postmortem of database outage of January 31",
+      "url": "https://about.gitlab.com/blog/2017/02/10/postmortem-of-database-outage-of-january-31/"
+    },
+    {
+      "nombre": "pgvector: Open-source vector similarity search for Postgres",
+      "url": "https://github.com/pgvector/pgvector"
+    },
+    {
+      "nombre": "MongoDB Manual: Data Modeling",
+      "url": "https://www.mongodb.com/docs/manual/data-modeling/"
+    }
+  ],
+  "verificado": "2026-12-18",
+  "videos": [
+    {
+      "titulo": "ACID Transactions: Fundamentos de bases de datos",
+      "url": "https://www.youtube.com/watch?v=0tAqp3w_K2o",
+      "idioma": "es",
+      "tema": "Transacciones ACID",
+      "verificado": "2026-12-18"
+    },
+    {
+      "titulo": "Cómo crear y optimizar tus consultas",
+      "url": "https://www.youtube.com/watch?v=xVccd5g20DQ",
+      "idioma": "es",
+      "tema": "Optimizar consultas",
+      "verificado": "2026-12-18"
+    },
+    {
+      "titulo": "Lesson 3, PostgreSQL Indexes and B-Trees (and an introduction to EXPLAIN)",
+      "url": "https://www.youtube.com/watch?v=YZSHpDn7GP4",
+      "idioma": "en",
+      "tema": "Índices B-tree y EXPLAIN en PostgreSQL",
+      "verificado": "2026-12-18"
+    }
+  ]
+}

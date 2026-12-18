@@ -1,6 +1,6 @@
 # Módulos de programas (lecciones C-)
 
-- **Estado:** Hecha · 338 publicadas, 0 pendientes
+- **Estado:** Hecha · 368 publicadas, 0 pendientes
 - **Desde:** 16/12/2026 · **Última revisión:** 18/12/2026
 - **Decisión:** [0001](../decisiones/0001-nunca-solo-el-titulo.md)
 
@@ -17,6 +17,7 @@ El kit y el paso a paso están en [tools/modulos/LEEME.md](../../tools/modulos/L
 - Última publicada en la lista de pendientes: C-2611 (versión 1.40.0). Con eso la lista quedó vacía: los 35 programas tienen todos sus módulos con lección.
 - Próxima: ninguna.
 - 18/12/2026: entró el programa 36, Carrera de Data Scientist de Coderhouse, completo (C-3601 a C-3646).
+- 18/12/2026: entró el programa 37, ORT Argentina, Analista de Sistemas + IA & Data Science, completo (C-3701 a C-3730).
 - Programas con módulos pendientes: ninguno. Un programa nuevo entra completo, con cada módulo y su lección.
 - `tools/validar.py` frena si "Próxima" o la cantidad de pendientes de esta spec no coinciden con `tools/pendientes_programas.txt`.
 
@@ -32,3 +33,4 @@ El kit y el paso a paso están en [tools/modulos/LEEME.md](../../tools/modulos/L
 - 17/12/2026: tanda 15 (18 lecciones, C-3401 a C-3508): programas nuevos de harness de Udemy (Masterclass) y Udacity, completos. Ver [harness.md](harness.md). Quedan 23 (1.39.0).
 - 17/12/2026: tanda 16 (23 lecciones, C-2309 a C-2611): se terminan IBM AI Engineering, la ruta de AI Engineering de DeepLearning.AI, los cursos de Hugging Face y Anthropic Academy. Quedan 0 (1.40.0).
 - 18/12/2026: tanda 17 (46 lecciones, C-3601 a C-3646): programa nuevo, Carrera de Data Scientist de Coderhouse, completo, con su examen final. Coderhouse publica solo el título de cada módulo: cada lección lo dice y desarrolla el tema con contenido propio. Quedan 0 (1.44.0).
+- 18/12/2026: tanda 18 (30 lecciones, C-3701 a C-3730): programa nuevo, ORT Argentina, Analista de Sistemas + IA & Data Science (24 materias de Analista y 6 de la Tecnicatura en IA), completo, con su examen final. ORT publica solo el nombre de cada materia (y una descripción corta en las 6 de IA): cada lección lo dice y desarrolla la materia con contenido propio. Quedan 0 (1.45.0).

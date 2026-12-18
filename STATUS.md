@@ -2,17 +2,18 @@
 
 Este archivo es para retomar el proyecto sin contexto previo, sea una persona o una IA. Dice qué es Learn, cómo está hoy, qué se decidió y por qué, qué falta decidir y qué sigue. Se actualiza con cada subida a `main`, igual que [CHANGELOG.md](CHANGELOG.md).
 
-**Última actualización:** 18/12/2026 (Argentina) · versión 1.44.0
+**Última actualización:** 18/12/2026 (Argentina) · versión 1.45.0
 
 ## Cómo retomar (leé esto primero)
 
 Esta sección se actualiza al terminar cada paso, aunque sea chico, y se sube a `main` en el momento.
 
-**Último commit de trabajo:** el de la 1.44.0 (18/12: Carrera de Data Scientist de Coderhouse, programa 36, 46 lecciones C-3601 a C-3646, examen final y 219 términos). Antes: el que activa el asistente en STATUS y la spec (18/12: clave cargada por el responsable, Publicar corrido y probado con Gemini en vivo). Antes: el de Publicar con workflow_run. Antes: el de la 1.43.1 (18/12: arreglo de la caja de texto del asistente). Antes: el de la 1.43.0 (18/12: asistente de IA flotante "Preguntale a Learn", spec [docs/specs/asistente.md](docs/specs/asistente.md), decisión [0019](docs/decisiones/0019-asistente-gemini-gratis.md)). Antes: el de la 1.42.0 (18/12: diccionario de IA completo: paso diario del diccionario, 22 términos nuevos, tipo y estado por término, lecciones donde aparece cada término, primeros candidatos de videos por término y listado por palabra). Antes: el de la 1.41.1 (18/12: AG2 y BeeAI en el diccionario, con la tabla "Tecnologías utilizadas"; LangGraph y CrewAI también la suman). Antes: el de la 1.41.0 (18/12: acierto en verde neón y sonido de acierto y error en los cuestionarios, spec [docs/specs/respuestas-y-sonido.md](docs/specs/respuestas-y-sonido.md)). Antes: el de la actualización diaria del 18/12 (1.40.2: lección N-005 sobre voz full-duplex, 6 novedades y 9 términos). Antes: el de la 1.40.1 (suscriptores del canal como desempate al elegir videos, decisión [0017](docs/decisiones/0017-suscriptores-solo-desempatan.md)). Confirmalo con `git log --oneline -3`.
+**Último commit de trabajo:** el de la 1.45.0 (18/12: ORT Argentina, Analista de Sistemas + IA & Data Science, programa 37, 30 lecciones C-3701 a C-3730, examen final y 145 términos). Antes: el de la 1.44.0 (18/12: Carrera de Data Scientist de Coderhouse, programa 36, 46 lecciones C-3601 a C-3646, examen final y 219 términos). Antes: el que activa el asistente en STATUS y la spec (18/12: clave cargada por el responsable, Publicar corrido y probado con Gemini en vivo). Antes: el de Publicar con workflow_run. Antes: el de la 1.43.1 (18/12: arreglo de la caja de texto del asistente). Antes: el de la 1.43.0 (18/12: asistente de IA flotante "Preguntale a Learn", spec [docs/specs/asistente.md](docs/specs/asistente.md), decisión [0019](docs/decisiones/0019-asistente-gemini-gratis.md)). Antes: el de la 1.42.0 (18/12: diccionario de IA completo: paso diario del diccionario, 22 términos nuevos, tipo y estado por término, lecciones donde aparece cada término, primeros candidatos de videos por término y listado por palabra). Antes: el de la 1.41.1 (18/12: AG2 y BeeAI en el diccionario, con la tabla "Tecnologías utilizadas"; LangGraph y CrewAI también la suman). Antes: el de la 1.41.0 (18/12: acierto en verde neón y sonido de acierto y error en los cuestionarios, spec [docs/specs/respuestas-y-sonido.md](docs/specs/respuestas-y-sonido.md)). Antes: el de la actualización diaria del 18/12 (1.40.2: lección N-005 sobre voz full-duplex, 6 novedades y 9 términos). Antes: el de la 1.40.1 (suscriptores del canal como desempate al elegir videos, decisión [0017](docs/decisiones/0017-suscriptores-solo-desempatan.md)). Confirmalo con `git log --oneline -3`.
 
 **Si es tu primera vez acá:** leé [AGENTS.md](AGENTS.md) antes de tocar nada.
 
 **Qué se estaba haciendo y en qué paso exacto:**
+- **ORT Argentina, Analista de Sistemas + IA & Data Science: hecho (1.45.0).** Programa 37 de Carreras, 30 materias (24 de Analista de Sistemas y 6 de la Tecnicatura superior en IA y Ciencia de Datos), cada una con lección completa (C-3701 a C-3730); examen final en `data/examenes/ort-analista-sistemas-ia-data-science.json`. Fuente: el plan oficial en PDF (www.ort.edu.ar/terciario/plandeestudios/plan_analista_sistemas.pdf), que publica solo el nombre de cada materia de Analista y una descripción corta en las de IA; cada lección es desarrollo propio de Learn y lo dice en su primer bloque. ORT no publica precio: entra con `costo.sin_precio` (ver Preguntas abiertas, 4). Las Microcredenciales IA de ORT no se sumaron.
 - **Carrera de Data Scientist de Coderhouse: hecha (1.44.0).** Programa 36 de Carreras, 4 cursos y 46 módulos (C-3601 a C-3646), cada uno con lección completa; examen final en `data/examenes/coderhouse-carrera-data-scientist.json`. Coderhouse publica solo el título de cada módulo, así que cada lección es desarrollo propio de Learn y lo dice en su primer bloque. Los candidatos de video están en `data/videos_candidatos.json` y la acción "Videos" los elige al subir.
 - **Spec-driven development: hecho (1.37.0).** 4 programas de referencia nuevos en Carreras (27 Platzi, 28 DeepLearning.AI, 29 Microsoft Learn, 30 Udemy), completos y certificables. Spec: [docs/specs/sdd.md](docs/specs/sdd.md), decisión [0014](docs/decisiones/0014-sdd-como-programas-de-referencia.md).
 - **Curso de harness: hecho, 5 de 5 programas (1.38.0 y 1.39.0).** 31 DeepLearning.AI, 32 Coursera (Eden Marco), 33 Udemy (Fikayo Adepoju), 34 Udemy (Harness Engineering Masterclass, 10 módulos, C-3401 a C-3410) y 35 Udacity (Harness Engineering with Claude and Claude Code, 8 módulos, C-3501 a C-3508), todos completos y certificables. El precio de Udacity (US$999) es el del programa AI Engineering with Claude que incluye el curso; la spec lo aclara. Spec: [docs/specs/harness.md](docs/specs/harness.md), decisión [0016](docs/decisiones/0016-harness-como-curso-aparte.md).
@@ -24,7 +25,7 @@ Esta sección se actualiza al terminar cada paso, aunque sea chico, y se sube a 
 - **Respuestas de los cuestionarios: hecho (1.41.0).** Acierto en verde neón (`--acierto`), error en rojo con cruz, sonido generado con Web Audio (`assets/js/sonido.js`) y botón para silenciar guardado en `learn.sonido`. Spec: [docs/specs/respuestas-y-sonido.md](docs/specs/respuestas-y-sonido.md).
 - **Diccionario de IA completo: en curso (1.42.0).** Spec [docs/specs/diccionario.md](docs/specs/diccionario.md), decisión [0018](docs/decisiones/0018-diccionario-de-ia-completo.md). Paso fijo en UPDATE.md, sección 3 (A: términos nuevos; B: videos por tandas; C: regenerar el listado; D: lo de siempre). **El listado por palabra está en [docs/diccionario-estado.md](docs/diccionario-estado.md)**: ahí ves, término por término, qué tiene y qué le falta, y cuál es la próxima tanda de videos. Lo generan `python3 tools/diccionario_usos.py` (tarda 1 o 2 minutos) y `python3 tools/diccionario_estado.py`; corrélos después de cada tanda.
   - Hecho: 22 términos nuevos (tanda 1), candidatos de videos para 30 términos (los 22 nuevos y 8 de la tanda de más uso: token, agente, modelo de lenguaje, prompt, API, RAG, embedding y GPU). La acción "Videos" ya eligió 2 videos para cada uno de los 30 (18/12/2026, sin rotos). La próxima tanda arranca por "Parámetros", "Contexto", "Entrenamiento", "Flujo" y "Repositorio" (ver el listado).
-  - Falta: candidatos de videos para los otros 2.434 términos, en tandas de 25 por orden de uso; los 44 términos de la cola `data/diccionario_pendientes.json`; tabla de tecnologías para 75 herramientas que todavía no la tienen; desarrollo completo (analogía y fuentes) para los términos básicos.
+  - Falta: candidatos de videos para los otros 2.579 términos, en tandas de 25 por orden de uso; los 44 términos de la cola `data/diccionario_pendientes.json`; tabla de tecnologías para 75 herramientas que todavía no la tienen; desarrollo completo (analogía y fuentes) para los términos básicos.
 - **Asistente de IA flotante: hecho y activo con Gemini (1.43.1; probado en la web en vivo el 18/12 con clave).** Botón en todas las páginas; busca primero en el diccionario y los títulos de lecciones, después pregunta a Gemini (nivel gratuito, con búsqueda de Google en los modelos 2.5) con esa base, y dibuja diagramas Mermaid. Configuración en `assets/js/asistente-config.js`, capa de acceso única en `assets/js/asistente-servicio.js`, ventana en `assets/js/asistente.js`. La clave está en el secreto `GEMINI_API_KEY` y la pone la acción Publicar (`.github/workflows/publicar.yml`, nombre en Actions: "Publicar") solo en la copia publicada; Pages ya publica desde GitHub Actions (18/12). Prueba en vivo: "¿Qué es RAG?" respondió con la lección P-049 y el diccionario; "¿Qué es ARC-AGI?" (no está en Learn) lo dijo y respondió con un enlace de fuente. Para sacar la clave de la página: [docs/asistente-migrar.md](docs/asistente-migrar.md).
 - No hay ningún archivo a medio editar: todo lo hecho está subido.
 
@@ -70,16 +71,16 @@ Antes de subir cualquier cambio: `python3 tools/validar.py` tiene que terminar e
 
 | Qué | Cuánto |
 |---|---|
-| Lecciones publicadas | 558 |
+| Lecciones publicadas | 588 |
 | Temario (L-) | 109 de 109, completo |
 | Práctica "Aprendé a usar" (P-) | 66 |
 | Carrera de AI Engineer (E-) | 40 |
-| Módulos de programas (C-) | 338 publicados, 0 pendientes (36 programas) |
+| Módulos de programas (C-) | 368 publicados, 0 pendientes (37 programas) |
 | Temas nuevos salidos de noticias (N-) | 5 |
 | Novedades | 60 |
-| Términos del diccionario | 2.464 (detalle por palabra en [docs/diccionario-estado.md](docs/diccionario-estado.md)); con videos: 30 (2 cada uno, elegidos por la acción "Videos" el 18/12); sin videos: 2.434 |
-| Lecciones con videos elegidos por vistas y "me gusta" | todas menos N-005 y C-3601 a C-3646, que tienen candidatos y la acción "Videos" los elige al subir |
-| Preguntas de cuestionario | 2.917, una tanda por lección |
+| Términos del diccionario | 2.609 (detalle por palabra en [docs/diccionario-estado.md](docs/diccionario-estado.md)); con videos: 30 (2 cada uno, elegidos por la acción "Videos" el 18/12); sin videos: 2.579 |
+| Lecciones con videos elegidos por vistas y "me gusta" | todas menos N-005, C-3601 a C-3646 y C-3701 a C-3730, que tienen candidatos y la acción "Videos" los elige al subir |
+| Preguntas de cuestionario | 3.067, una tanda por lección |
 
 **Pendiente con números**
 
@@ -97,6 +98,7 @@ Antes de subir cualquier cambio: `python3 tools/validar.py` tiene que terminar e
 1. **Por dónde se mandan los códigos a verificar** y si en la lista pública va el nombre de la persona o solo código, curso y fecha: lo define el responsable de Learn.
 2. **Fila de programas estimados en "Tu avance por curso":** si la persona empezó un solo programa estimado, esa fila deja ver la estimación de ese programa. Ver [decisión 0015](docs/decisiones/0015-progreso-en-el-navegador.md).
 3. **Precio de Skliar (SDD):** se estimó antes de tener un comparable de harness; queda por decidir si se re-estima con el precio de Adepoju (US$119,99). Ver [docs/specs/harness.md](docs/specs/harness.md).
+4. **Precio de ORT Argentina (programa 37):** ORT no publica el arancel (se revisaron el PDF del plan, la página de la carrera y la nota de presentación). Por la decisión 0012 debería entrar con un precio estimado de un curso comparable; falta que el responsable de Learn diga si se estima y con cuál. Mientras tanto no suma al contador.
 
 ## Próximos pasos
 
