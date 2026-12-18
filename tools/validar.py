@@ -10,6 +10,9 @@ import sys
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(RAIZ, "data")
+TIPOS_TERMINO = ("concepto", "modelo", "herramienta", "empresa")
+ESTADOS_TERMINO = ("activo", "renombrado", "discontinuado")
+MAX_VIDEOS_TERMINO = 2
 WIDGETS = {"mundo-aspiradora", "busqueda-grilla", "crecimiento-arbol", "router-moe", "ajustar-parametros", "calculadora-tokens"}
 TIPOS = {"texto", "idea", "analogia", "diagrama", "grafico", "formula", "codigo", "tabla", "interactivo", "pasos", "ejercicio", "prompt", "sesion"}
 ROLES_SESION = {"usuario", "ia", "herramienta", "resultado", "sistema"}
@@ -132,16 +135,69 @@ def validar_diccionario(publicadas, lecciones):
         for a in t.get("ambito", []):
             if a not in ("lecciones", "noticias"):
                 errores.append(f"{donde}: ámbito inválido {a}")
+        if t.get("tipo", "concepto") not in TIPOS_TERMINO:
+            errores.append(f"{donde}: tipo inválido {t.get('tipo')} (usá {', '.join(TIPOS_TERMINO)})")
+        if t.get("estado", "activo") not in ESTADOS_TERMINO:
+            errores.append(f"{donde}: estado inválido {t.get('estado')} (usá {', '.join(ESTADOS_TERMINO)})")
+        if t.get("estado", "activo") != "activo" and not t.get("estado_nota"):
+            errores.append(f"{donde}: está {t.get('estado')} y falta 'estado_nota' (qué pasó, cuándo y con qué fuente)")
+        if "revisado" in t and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(t["revisado"])):
+            errores.append(f"{donde}: 'revisado' tiene que ser AAAA-MM-DD")
+        validar_videos(donde, t.get("videos"))
+        if t.get("videos") and len(t["videos"]) > MAX_VIDEOS_TERMINO:
+            errores.append(f"{donde}: más de {MAX_VIDEOS_TERMINO} videos; un término lleva 1 o 2")
     for t in d.get("terminos", []):
         for r in t.get("relacionados", []):
             if r not in ids:
                 errores.append(f"diccionario {t.get('id')}: relacionado '{r}' no existe")
+        if t.get("reemplazo") and t["reemplazo"] not in ids:
+            errores.append(f"diccionario {t.get('id')}: el reemplazo '{t['reemplazo']}' no existe en el diccionario")
+        if t.get("tipo") == "herramienta" and t.get("revisado") and not any(b.get("tipo") == "tabla" and "ecnolog" in str(b.get("titulo", "")) for b in t.get("visual", [])):
+            errores.append(f"diccionario {t.get('id')}: herramienta revisada sin la tabla 'Tecnologías utilizadas'")
+    validar_diccionario_extras(d, ids, variantes)
     for lid, L in lecciones:
         for g in L.get("glosario", []):
             es = g.get("es", "").lower()
             formas = {es} | {x.strip() for x in re.split(r"\s*/\s*", es)}
             if not formas & set(variantes):
                 avisos.append(f"{lid}: el término de glosario '{g.get('es')}' no está en el diccionario")
+
+
+def normalizar_forma(s):
+    """Minúsculas, sin tildes y sin signos: así 'Weights & Biases' y 'weights and biases' chocan."""
+    import unicodedata
+    s = unicodedata.normalize("NFKD", str(s).lower())
+    s = "".join(c for c in s if not unicodedata.combining(c))
+    s = s.replace("&", " and ")
+    return re.sub(r"[^a-z0-9]+", "", s)
+
+
+def validar_diccionario_extras(d, ids, variantes):
+    """Cola de pendientes y conteo de usos del diccionario (ver docs/specs/diccionario.md)."""
+    pend = cargar("diccionario_pendientes.json")
+    if pend is not None:
+        normal = {normalizar_forma(v): i for v, i in variantes.items()}
+        vistos = set()
+        for p in pend.get("pendientes", []):
+            nombre = p.get("termino", "")
+            donde = f"diccionario_pendientes.json '{nombre}'"
+            for k in ("termino", "tipo", "motivo", "detectado"):
+                if not p.get(k):
+                    errores.append(f"{donde}: falta '{k}'")
+            if p.get("tipo") not in TIPOS_TERMINO:
+                errores.append(f"{donde}: tipo inválido {p.get('tipo')}")
+            propias = {normalizar_forma(f) for f in [nombre] + p.get("alias", [])}
+            for n in propias:
+                if n in normal:
+                    errores.append(f"{donde}: '{n}' ya está en el diccionario como '{normal[n]}'; sacalo de pendientes")
+                if n in vistos:
+                    errores.append(f"{donde}: '{n}' está repetido en otra entrada de pendientes")
+            vistos |= propias
+    usos = cargar("diccionario_usos.json")
+    if usos is not None:
+        sobran = set(usos.get("usos", {})) - ids
+        if sobran:
+            avisos.append(f"diccionario_usos.json tiene términos que ya no existen ({', '.join(sorted(sobran)[:5])}); corré python3 tools/diccionario_usos.py")
 
 
 def validar_practica():
@@ -565,6 +621,21 @@ def validar_candidatos_videos():
                 errores.append(f"videos_candidatos.json: {lid} tiene una URL inválida: {c.get('url')}")
             if c.get("idioma") not in ("es", "en"):
                 errores.append(f"videos_candidatos.json: {lid} tiene un candidato con 'idioma' distinto de es o en: {c.get('url')}")
+    ids_dicc = {t.get("id") for t in (cargar("diccionario.json") or {}).get("terminos", [])}
+    for tid, lista in cand.get("terminos", {}).items():
+        if tid not in ids_dicc:
+            errores.append(f"videos_candidatos.json: el término '{tid}' no existe en el diccionario")
+        urls = set()
+        for c in lista:
+            if not YOUTUBE_URL.fullmatch(str(c.get("url", ""))):
+                errores.append(f"videos_candidatos.json: término {tid} tiene una URL inválida: {c.get('url')}")
+            if c.get("url") in urls:
+                errores.append(f"videos_candidatos.json: término {tid} repite el candidato {c.get('url')}")
+            urls.add(c.get("url"))
+            if c.get("idioma") not in ("es", "en"):
+                errores.append(f"videos_candidatos.json: término {tid} tiene un candidato con 'idioma' distinto de es o en: {c.get('url')}")
+            if not str(c.get("titulo", "")).strip():
+                errores.append(f"videos_candidatos.json: término {tid} tiene un candidato sin 'titulo': {c.get('url')}")
 
 
 def validar_examenes():

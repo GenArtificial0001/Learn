@@ -465,6 +465,24 @@
     modalFoco = null;
   }
 
+  const TIPOS_TERMINO = { concepto: "Concepto", modelo: "Modelo", herramienta: "Herramienta", empresa: "Empresa u organización" };
+  const ESTADOS_TERMINO = { activo: "Activo", renombrado: "Renombrado", discontinuado: "Discontinuado" };
+  // data/diccionario_usos.json: en qué lecciones aparece cada término (lo arma tools/diccionario_usos.py).
+  let usosDicc = null;
+  async function pintarUsos(t, caja) {
+    if (!caja) return;
+    try {
+      if (!usosDicc) usosDicc = cargar("data/diccionario_usos.json").catch(() => ({ usos: {} }));
+      const [u, { indice }] = await Promise.all([usosDicc, datos()]);
+      const titulos = new Map(leccionesPublicadas(indice).map((l) => [l.id, l.titulo]));
+      const info = (u.usos || {})[t.id];
+      const ids = ((info && info.lecciones) || []).filter((id) => titulos.has(id) && id !== t.leccion);
+      if (!ids.length || !caja.isConnected) return;
+      const resto = info.total - ids.length - (t.leccion ? 1 : 0);
+      caja.innerHTML = `<b>Aparece en estas lecciones:</b><ul>${ids.map((id) => `<li><a href="#/leccion/${esc(id)}">${esc(id)} · ${esc(titulos.get(id))}</a></li>`).join("")}</ul>${resto > 0 ? `<p class="small muted">Y en ${resto} lecciones más.</p>` : ""}`;
+    } catch (e) { /* sin conteo: no se muestra */ }
+  }
+
   async function abrirTermino(id, opc = {}) {
     await diccionario();
     const t = dicc.porId.get(id);
@@ -476,19 +494,29 @@
     while (modalCharts.length) { try { modalCharts.pop().destroy(); } catch (e) { /* nada */ } }
     const cuerpo = fondo.querySelector(".modal-cuerpo");
     const rel = (t.relacionados || []).map((r) => dicc.porId.get(r)).filter(Boolean);
+    const reemp = t.reemplazo && dicc.porId.get(t.reemplazo);
+    const tipo = t.tipo && t.tipo !== "concepto" ? TIPOS_TERMINO[t.tipo] : "";
     cuerpo.innerHTML = `
       <h2 id="modal-titulo" style="margin-top:0">${esc(t.termino)}</h2>
-      <div style="margin-bottom:8px"><span class="chip">en inglés: ${esc(t.en)}</span> <span class="chip accent">${esc(t.categoria)}</span>
+      <div style="margin-bottom:8px"><span class="chip">en inglés: ${esc(t.en)}</span> <span class="chip accent">${esc(t.categoria)}</span>${tipo ? ` <span class="chip">${esc(tipo)}</span>` : ""}${t.estado && t.estado !== "activo" ? ` <span class="chip estado-${esc(t.estado)}">${esc(ESTADOS_TERMINO[t.estado] || t.estado)}</span>` : ""}
         ${hayVoz() ? `<button type="button" class="chip-btn voz-termino no-voz">${Ico("parlante")} Escuchar</button>` : ""}</div>
+      ${t.estado && t.estado !== "activo" ? `<p class="aviso no-voz">${esc(t.estado_nota || "")}${reemp ? ` <button type="button" class="chip-btn" data-t="${esc(reemp.id)}">Ver ${esc(reemp.termino)}</button>` : ""}</p>` : ""}
       <p class="lead modal-corto">${esc(t.corto)}</p>
       <div class="modal-visual"></div>
       <div class="modal-texto">${md(t.explicacion)}</div>
       ${t.analogia ? `<div class="analogia"><b>${Ico("lupa")} Para imaginarlo</b>${md(t.analogia)}</div>` : ""}
       ${rel.length ? `<div class="modal-rel"><b>Conceptos relacionados:</b> ${rel.map((r) => `<button type="button" class="chip-btn" data-t="${esc(r.id)}">${esc(r.termino)}</button>`).join(" ")}</div>` : ""}
+      ${(t.videos || []).length ? `<div class="modal-videos no-voz"><b>${Ico("play")} Para verlo en video</b><ul>${t.videos.map((v) => {
+        const det = [v.canal, Number.isFinite(v.vistas) ? `${cifraCorta(v.vistas)} vistas` : "", v.idioma === "en" ? "en inglés" : "en español"].filter(Boolean).join(" · ");
+        return `<li><a href="${esc(safeUrl(v.url))}" target="_blank" rel="noopener noreferrer">${esc(v.titulo)}</a>${det ? ` <span class="small muted">(${esc(det)})</span>` : ""}</li>`;
+      }).join("")}</ul></div>` : ""}
+      <div class="modal-usos no-voz"></div>
       <div class="modal-pie small">
         ${t.leccion ? `<a href="#/leccion/${esc(t.leccion)}">Ver la lección ${esc(t.leccion)} →</a>` : ""}
         <a href="#/diccionario">Ver todo el diccionario →</a>
-      </div>`;
+      </div>
+      ${t.revisado ? `<p class="small muted no-voz">Revisado el ${esc(t.revisado.split("-").reverse().join("/"))}.</p>` : ""}`;
+    pintarUsos(t, cuerpo.querySelector(".modal-usos"));
     fondo.querySelector(".modal-atras").hidden = profModal() < 2;
     fondo.hidden = false;
     document.body.classList.add("modal-abierto");
@@ -1465,7 +1493,10 @@
     const pub = new Set(leccionesPublicadas(indice).map((l) => l.id));
     const terminos = dicc.terminos.slice().sort((a, b) => a.termino.localeCompare(b.termino, "es"));
     const cats = ["Todas", ...[...new Set(terminos.map((t) => t.categoria))].sort((a, b) => a.localeCompare(b, "es"))];
-    const inicial = (t) => t.termino.normalize("NFD").replace(/[̀-ͯ]/g, "").charAt(0).toUpperCase();
+    const sinTildes = (x) => String(x || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    const inicial = (t) => sinTildes(t.termino).charAt(0).toUpperCase();
+    const tipos = ["Todos", ...Object.keys(TIPOS_TERMINO).filter((k) => terminos.some((t) => (t.tipo || "concepto") === k))];
+    const busca = new Map(terminos.map((t) => [t.id, sinTildes([t.termino, t.en, t.corto, ...(t.variantes || [])].join(" "))]));
     app.innerHTML = `
       <h1>Diccionario de IA</h1>
       <p class="lead">Cada concepto explicado en palabras simples, con un dibujo, un gráfico o un interactivo. En las lecciones y novedades, las palabras <button type="button" class="termino no-click" tabindex="-1" aria-hidden="true">subrayadas así</button> abren esta misma ayuda sin salir de la página.</p>
@@ -1476,14 +1507,15 @@
         <div class="card stat"><div class="num">${terminos.filter((t) => t.leccion && pub.has(t.leccion)).length}</div><div class="label">con lección publicada</div></div>
       </div>
       <input type="search" id="bd" placeholder="Buscar un concepto, en español o en inglés…" aria-label="Buscar en el diccionario" style="width:100%;margin:8px 0 10px">
+      <div class="filtros" id="tipos" aria-label="Filtrar por tipo">${tipos.map((c, i) => `<button class="${i === 0 ? "on" : ""}" data-c="${esc(c)}">${esc(c === "Todos" ? "Todos los tipos" : TIPOS_TERMINO[c] + "s")}</button>`).join("")}</div>
       <div class="filtros" id="cats">${cats.map((c, i) => `<button class="${i === 0 ? "on" : ""}" data-c="${esc(c)}">${esc(c)}</button>`).join("")}</div>
       <div id="dic"></div>
       <div class="card" style="margin-top:16px"><h3 style="margin-top:0">Conceptos por tema</h3><div style="position:relative;height:260px"><canvas id="ch-dic"></canvas></div></div>`;
-    let cat = "Todas";
+    let cat = "Todas", tipo = "Todos";
     const pintar = () => {
-      const q = document.getElementById("bd").value.trim().toLowerCase();
-      const lista = terminos.filter((t) => (cat === "Todas" || t.categoria === cat) &&
-        (!q || [t.termino, t.en, t.corto, ...(t.variantes || [])].join(" ").toLowerCase().includes(q)));
+      const q = sinTildes(document.getElementById("bd").value.trim());
+      const lista = terminos.filter((t) => (cat === "Todas" || t.categoria === cat) && (tipo === "Todos" || (t.tipo || "concepto") === tipo) &&
+        (!q || busca.get(t.id).includes(q)));
       const grupos = {};
       lista.forEach((t) => (grupos[inicial(t)] = grupos[inicial(t)] || []).push(t));
       document.getElementById("dic").innerHTML = Object.entries(grupos).map(([l, ts]) => `
@@ -1493,13 +1525,17 @@
             <span class="tt">${esc(t.termino)}</span>
             <span class="en">${esc(t.en)}</span>
             <span class="corto">${esc(t.corto)}</span>
-            <span class="chip">${esc(t.categoria)}</span>
+            <span><span class="chip">${esc(t.categoria)}</span>${t.tipo && t.tipo !== "concepto" ? `<span class="chip">${esc(TIPOS_TERMINO[t.tipo])}</span>` : ""}${t.estado && t.estado !== "activo" ? `<span class="chip estado-${esc(t.estado)}">${esc(ESTADOS_TERMINO[t.estado] || t.estado)}</span>` : ""}</span>
           </button>`).join("")}</div>`).join("") || '<p class="aviso">No encontré ese concepto. Probá con otra palabra o en inglés.</p>';
     };
     document.getElementById("bd").addEventListener("input", pintar);
     document.querySelectorAll("#cats button").forEach((b) => b.addEventListener("click", () => {
       document.querySelectorAll("#cats button").forEach((x) => x.classList.toggle("on", x === b));
       cat = b.dataset.c; pintar();
+    }));
+    document.querySelectorAll("#tipos button").forEach((b) => b.addEventListener("click", () => {
+      document.querySelectorAll("#tipos button").forEach((x) => x.classList.toggle("on", x === b));
+      tipo = b.dataset.c; pintar();
     }));
     document.getElementById("dic").addEventListener("click", (e) => {
       const b = e.target.closest(".tarjeta-termino");

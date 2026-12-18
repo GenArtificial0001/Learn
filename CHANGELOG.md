@@ -10,6 +10,23 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.42.0] - 2026-12-18
+
+### Agregado
+- **22 términos nuevos en el diccionario, completos y con fuentes:** LangChain, AutoGen (archivado, con su reemplazo), Microsoft Agent Framework, Pinecone, Qdrant, pgvector, MLflow, Weights & Biases, Whisper, llama.cpp, GGUF, n8n, OpenAI, Anthropic, Google DeepMind, ChatGPT, Claude, Gemini, GPT, inteligencia artificial general (AGI), BERT y Mamba. Cada uno trae qué es, cómo funciona, una comparación cotidiana, un diagrama o gráfico y una tabla con fuentes; las herramientas traen su tabla **Tecnologías utilizadas** y varias un ejemplo de código probado.
+- **Tipo y estado de cada término.** El diccionario distingue conceptos, modelos, herramientas y empresas, y avisa si una herramienta fue **renombrada o discontinuada**, con un botón a la que la reemplaza. Los términos revisados muestran la fecha de revisión.
+- **Filtro por tipo y búsqueda sin tildes** en el diccionario: "regresion" encuentra "regresión".
+- **"Aparece en estas lecciones"**: la ventana de cada término lista las lecciones donde se usa, con enlace.
+- **Videos de YouTube por término**: hasta 2 por término, como enlace, elegidos con el mismo criterio que los videos de las lecciones (vistas y "me gusta", español primero). Esta subida carga los primeros candidatos para 30 términos; la acción "Videos" los revisa y elige.
+- **Listado por palabra** en [docs/diccionario-estado.md](docs/diccionario-estado.md): cada término con su tipo, estado, desarrollo, tabla de tecnologías, videos, fecha de revisión, lecciones y lo que le falta, más la próxima tanda de videos. Y una **cola de 44 términos detectados** que todavía faltan, en `data/diccionario_pendientes.json`.
+
+### Cambiado
+- **La actualización diaria suma un paso fijo del diccionario**: buscar palabras y herramientas nuevas de IA (con criterio de uso real), sumarlas completas y sin duplicar, revisar el estado de las herramientas y seguir con la próxima tanda de videos. Ver UPDATE.md, sección 3, y la decisión 0018.
+- **"Llamadas a herramientas"** también se marca cuando una lección dice "function calling" o "llamada a funciones". "Reconocimiento de voz" también se marca con "ASR".
+
+### Arreglado
+- **"Denegación de servicio" marcaba cada "dos" de las lecciones** (por la sigla DoS). Ahora solo se marca con "DDoS", "ataque DoS" y formas parecidas.
+
 ## [1.41.1] - 2026-12-18
 
 ### Agregado

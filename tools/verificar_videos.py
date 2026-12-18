@@ -21,7 +21,14 @@ Modos:
                                                "me gusta" (ver puntaje()), primero los que están en español.
                                                Los suscriptores del canal solo desempatan entre videos con
                                                puntaje casi igual (ver ordenar() y DESEMPATE).
-Opciones: --solo L-001,L-002 (solo esas lecciones), --sin-red (no consulta nada; para probar el formato).
+Opciones: --solo L-001,L-002 (solo esas lecciones o términos), --sin-red (no consulta nada; para probar el formato).
+
+Términos del diccionario (data/diccionario.json): mismo criterio, con dos diferencias. Cada término lleva
+como máximo MAX_VIDEOS_TERMINO (2) videos, y como la web los muestra como enlace y no insertados, un video
+que el dueño no deja insertar (401) NO cuenta como roto: solo se saca si está borrado o es privado.
+Los candidatos de cada término están en data/videos_candidatos.json → "terminos", y los que se descartaron
+en "descartados_terminos". Los términos que perdieron sus videos sin reserva van a "terminos_necesitan_busqueda"
+de data/videos_rotos.json.
 """
 import datetime
 import json
@@ -40,7 +47,10 @@ DATA = RAIZ / "data"
 LECCIONES = DATA / "lecciones"
 CANDIDATOS = DATA / "videos_candidatos.json"
 ROTOS = DATA / "videos_rotos.json"
+DICC = DATA / "diccionario.json"
 MAX_VIDEOS = 3
+MAX_VIDEOS_TERMINO = 2
+NO_INSERTA = "el dueño no deja insertarlo en otras páginas"
 MIN_VISTAS_ES = 1000  # un video en español con menos vistas que esto no pasa adelante de uno en inglés
 # Regla de Jorge (17/12/2026): los suscriptores del canal solo desempatan. Un video pasa adelante de otro
 # por tener un canal con más suscriptores solo si su puntaje es al menos el 97 % del puntaje del otro.
@@ -245,7 +255,11 @@ def main():
     cands = cand_doc.setdefault("lecciones", {})
     descartados = cand_doc.setdefault("descartados", {})
     rotos_prev = leer(ROTOS, {})
+    tcands = cand_doc.setdefault("terminos", {})
+    tdescartados = cand_doc.setdefault("descartados_terminos", {})
+    dicc = leer(DICC, None)
     rotos, cambios, sin_video, inciertos = [], [], [], 0
+    terminos_sin_video = []
     cache = {}
 
     def estado(vid):
@@ -264,6 +278,13 @@ def main():
         if solo and L.get("id") not in solo:
             continue
         for v in L.get("videos", []) + (cands.get(L.get("id"), []) if elegir else []):
+            m = URL_OK.fullmatch(v.get("url", ""))
+            if m:
+                todos.add(m.group(1))
+    for t in (dicc or {}).get("terminos", []):
+        if solo and t.get("id") not in solo:
+            continue
+        for v in t.get("videos", []) + (tcands.get(t.get("id"), []) if elegir else []):
             m = URL_OK.fullmatch(v.get("url", ""))
             if m:
                 todos.add(m.group(1))
@@ -391,6 +412,105 @@ def main():
             else:
                 L.pop("videos", None)
             escribir(p, L)
+    # ---- términos del diccionario ----
+    cambio_dicc = False
+    for t in (dicc or {}).get("terminos", []):
+        tid = t.get("id")
+        if solo and tid not in solo:
+            continue
+        if limite and time.time() - inicio > limite:
+            cortado += 1
+            continue
+        actuales = t.get("videos", [])
+        malos = set(tdescartados.get(tid, []))
+        reserva = [dict(c) for c in tcands.get(tid, []) if c.get("url") not in malos]
+        if not actuales and not (elegir and reserva):
+            continue
+        quedan = []
+        for v in actuales:
+            m = URL_OK.fullmatch(v.get("url", ""))
+            est, info = ("roto", "URL inválida") if not m else estado(m.group(1))
+            if est == "roto" and info != NO_INSERTA:  # un enlace no necesita que lo dejen insertar
+                rotos.append({"termino": tid, "titulo": v.get("titulo", ""), "url": v.get("url"), "motivo": info})
+                tdescartados.setdefault(tid, []).append(v.get("url"))
+                malos.add(v.get("url"))
+                cambio_dicc = True
+                continue
+            if est == "incierto":
+                inciertos += 1
+            elif isinstance(info, dict) and info.get("author_name") and not v.get("canal"):
+                v["canal"] = info["author_name"]
+                cambio_dicc = True
+            quedan.append(v)
+        nunca_elegido = not t.get("videos_elegidos") or (bool(api) and t.get("elegidos_con") != "api")
+        reserva = [c for c in reserva if c.get("url") not in malos]
+        if elegir and nunca_elegido and reserva:
+            pool = {v["url"]: v for v in quedan}
+            for c in reserva:
+                pool.setdefault(c["url"], c)
+            vivos = []
+            for pos, v in enumerate(pool.values()):
+                m = URL_OK.fullmatch(v.get("url", ""))
+                if not m:
+                    continue
+                est, info = estado(m.group(1))
+                if est == "roto" and info != NO_INSERTA:
+                    malos.add(v["url"])
+                    tdescartados.setdefault(tid, []).append(v["url"])
+                    continue
+                if isinstance(info, dict) and info.get("author_name"):
+                    v["canal"] = info["author_name"]
+                if est in ("ok", "roto") and not sin_red and not isinstance(v.get("verificado"), str):
+                    v["verificado"] = HOY  # existe (aunque no se deje insertar, como enlace sirve)
+                medir(v)
+                vivos.append((clave_orden(v, pos), v))
+            nuevos = [v for _, v in ordenar(vivos)[:MAX_VIDEOS_TERMINO]]
+            if nuevos != quedan:
+                quedan, cambio_dicc = nuevos, True
+            if any("medido" in v for v in nuevos):
+                t["videos_elegidos"] = HOY
+                if any(URL_OK.fullmatch(v["url"]).group(1) in api for v in nuevos):
+                    t["elegidos_con"] = "api"
+                cambio_dicc = True
+        else:
+            for v in quedan:
+                antes = (v.get("vistas"), v.get("me_gusta"), v.get("suscriptores"))
+                medir(v)
+                if (v.get("vistas"), v.get("me_gusta"), v.get("suscriptores")) != antes:
+                    cambio_dicc = True
+            usados = {v["url"] for v in actuales}
+            for c in reserva:
+                if len(quedan) >= min(MAX_VIDEOS_TERMINO, len(actuales)):
+                    break
+                if c["url"] in usados or c["url"] in {v["url"] for v in quedan}:
+                    continue
+                m = URL_OK.fullmatch(c.get("url", ""))
+                est, info = estado(m.group(1)) if m else ("roto", "")
+                if est == "roto" and info != NO_INSERTA:
+                    tdescartados.setdefault(tid, []).append(c["url"])
+                    continue
+                if est == "incierto":
+                    continue
+                if isinstance(info, dict) and info.get("author_name"):
+                    c["canal"] = info["author_name"]
+                if not sin_red and not isinstance(c.get("verificado"), str):
+                    c["verificado"] = HOY
+                medir(c)
+                quedan.append(c)
+                cambios.append({"termino": tid, "puesto": c["url"]})
+                cambio_dicc = True
+        for v in quedan:
+            v.pop("busqueda", None)
+        if len(quedan) < len(actuales):
+            terminos_sin_video.append(tid)
+        if quedan:
+            t["videos"] = quedan
+        else:
+            t.pop("videos", None)
+    if dicc is not None and cambio_dicc:
+        DICC.write_text(json.dumps(dicc, ensure_ascii=False, indent=1), encoding="utf-8")  # formato del diccionario: sangría 1, sin salto final
+    for k in list(tdescartados):
+        tdescartados[k] = sorted(set(tdescartados[k]))
     for lid in list(descartados):
         descartados[lid] = sorted(set(descartados[lid]))
     escribir(CANDIDATOS, cand_doc)
@@ -400,13 +520,14 @@ def main():
         "rotos": rotos,
         "reemplazos": cambios,
         "necesitan_busqueda": sorted(set(sin_video)),
+        "terminos_necesitan_busqueda": sorted(set(terminos_sin_video)),
         "inciertos": inciertos,
     }
     viejo = {k: v for k, v in rotos_prev.items() if k != "revisado"}
     if {k: v for k, v in nuevo.items() if k != "revisado"} != viejo or not ROTOS.exists():
         escribir(ROTOS, nuevo)
     print(f"Lecciones que quedaron para la próxima corrida por tiempo: {cortado}")
-    print(f"Rotos: {len(rotos)} · reemplazos: {len(cambios)} · lecciones que necesitan búsqueda: {len(set(sin_video))} · sin respuesta: {inciertos}")
+    print(f"Rotos: {len(rotos)} · reemplazos: {len(cambios)} · lecciones que necesitan búsqueda: {len(set(sin_video))} · términos que necesitan búsqueda: {len(set(terminos_sin_video))} · sin respuesta: {inciertos}")
 
 
 if __name__ == "__main__":

@@ -139,7 +139,28 @@ Si una lección necesita un interactivo nuevo, se puede agregar en `assets/js/wi
 
 La web tiene un **diccionario de IA** en `data/diccionario.json`. En lecciones y novedades, cada palabra que aparece en el diccionario se marca **sola** (subrayado punteado) y, al tocarla, abre una ventana con la explicación y un visual, sin salir de la página. También hay una página con todo el diccionario (`#/diccionario`).
 
+**Objetivo (pedido del responsable de Learn, 18/12/2026): un diccionario de IA completo.** Todo lo que sigue está explicado con detalle en [docs/specs/diccionario.md](docs/specs/diccionario.md) y en la decisión [0018](docs/decisiones/0018-diccionario-de-ia-completo.md). Para saber dónde quedó, leé primero [docs/diccionario-estado.md](docs/diccionario-estado.md): el listado alfabético, palabra por palabra, con lo que tiene y lo que le falta a cada una.
+
 Por eso, en cada corrida:
+
+**A. Buscar palabras y herramientas nuevas (paso fijo).**
+
+1. Mirá las novedades del día y las fuentes que publican primero (sección 1): modelos, frameworks, librerías, productos, empresas y conceptos de IA que se nombran. Sumá también los términos de glosario que el validador avisa que faltan.
+2. Por cada uno, buscalo **sin duplicar**: nombre, sigla, nombre en inglés, nombres viejos y alias (AutoGen → AG2 y Microsoft Agent Framework) en las `variantes` de todos los términos y en `data/diccionario_pendientes.json`. Si ya existe con otra forma, sumá esa forma a sus `variantes`.
+3. **Criterio de entrada**: una herramienta o producto entra solo si tiene uso real (repositorio activo, una empresa u organización detrás, o presencia en varias fuentes serias). Lo que no cumple, no entra.
+4. Lo que cumple y no llegás a desarrollar hoy va a la cola `data/diccionario_pendientes.json` (`termino`, `alias`, `tipo`, `motivo`, `detectado`).
+5. Desarrollá **completos** los más importantes del día y los primeros de la cola (al menos 3 por corrida si hay): definición corta, explicación de varios párrafos, analogía, un visual, fuentes en el `pie`, `tipo` y, para modelos, herramientas y empresas, `revisado` con la fecha de hoy. **Herramientas**: tabla "Tecnologías utilizadas" (ver abajo). Al publicar uno, sacalo de la cola.
+6. Si una herramienta que ya está se renombró o se discontinuó, no la borres: poné `estado` (`renombrado` o `discontinuado`), `estado_nota` (qué pasó, cuándo y la fuente) y `reemplazo` (el id del término que la reemplaza).
+
+**B. Videos de la próxima tanda.** Tomá la "Próxima tanda de videos" de `docs/diccionario-estado.md` (las palabras sin videos más usadas en lecciones) y, para cada una y para cada término nuevo del día, sumá de 4 a 6 candidatos en `data/videos_candidatos.json` → `terminos["<id>"]`, con el mismo formato y las mismas reglas que los de las lecciones (sección "Videos de YouTube"): **copiados solo de resultados reales de una búsqueda** limitada a youtube.com, nunca un id armado a mano; canal oficial o reconocido; español cuando haya. No los cargues en el término: al subir, la acción "Videos" los comprueba, los mide y deja los **2 mejores** como enlace. Seguí así cada día hasta cubrir todas las palabras.
+
+**C. Al terminar el diccionario de la corrida.**
+
+1. `python3 tools/diccionario_usos.py` (en qué lecciones aparece cada término; tarda un minuto y medio).
+2. `python3 tools/diccionario_estado.py` (regenera el listado alfabético). Hacelo después de **cada** tanda, no solo al final, así si la sesión se corta el listado ya dice dónde quedó.
+3. En el reporte de la corrida: cuántos términos nuevos, cuántas palabras tienen enlaces de YouTube y cuántas faltan (están en el resumen del listado).
+
+**D. Además, con lo que agregues en la corrida:**
 
 1. Revisá el texto de la lección y de las novedades que agregaste. Por cada **término técnico de IA** que no esté en el diccionario (buscalo en `variantes` de todos los términos), agregá una entrada. También todos los términos del `glosario` de la lección nueva (el validador avisa si falta alguno).
 2. Si el término ya existe pero aparece escrito de otra forma (plural, sigla, en inglés), sumá esa forma a sus `variantes`. Así se marca solo.
@@ -160,7 +181,12 @@ Formato de cada término (en la lista `terminos`; el orden no importa, la web lo
   "visual": [ { "tipo": "diagrama", "titulo": "…", "mermaid": "flowchart LR\n  A[\"…\"] --> B[\"…\"]", "pie": "…" } ],
   "relacionados": ["entrenamiento", "red-neuronal"],
   "leccion": "N-001",
-  "ambito": ["lecciones"]
+  "ambito": ["lecciones"],
+  "tipo": "herramienta",
+  "estado": "discontinuado",
+  "estado_nota": "Qué pasó, cuándo y según qué fuente.",
+  "reemplazo": "id-del-termino-que-lo-reemplaza",
+  "revisado": "2026-12-18"
 }
 ```
 
@@ -172,6 +198,11 @@ Formato de cada término (en la lista `terminos`; el orden no importa, la web lo
 - `relacionados`: ids que ya existan en el diccionario.
 - `leccion` (opcional): la lección publicada que lo explica a fondo.
 - `ambito` (opcional): `["lecciones"]` o `["noticias"]` si la palabra solo es técnica en ese contexto (por ejemplo, "frontera" en búsqueda vs. "modelo de frontera" en noticias). Sin `ambito`, se marca en los dos.
+- `tipo` (opcional si es un concepto): `concepto`, `modelo`, `herramienta` o `empresa` (también organizaciones). La página del diccionario filtra por tipo.
+- `estado` (opcional si está activo): `activo`, `renombrado` o `discontinuado`; si no es `activo`, van `estado_nota` y, si existe, `reemplazo`.
+- `revisado`: fecha en que lo comprobaste contra sus fuentes. Obligatorio en modelos, herramientas y empresas nuevas.
+- **Nombres que también son palabras del español** (Llama, Cursor, Phi) o siglas que coinciden con palabras ("DoS" y "dos"): usá un `termino` y `variantes` que no se confundan ("Meta Llama", "Llama 3", "editor Cursor", "ataque DoS"), porque la web marca el `termino` en todo el texto.
+- `videos`: no se cargan a mano; los elige la acción "Videos" a partir de los candidatos (paso B).
 - Si cambiás algo, actualizá también `actualizado` (fecha) al principio del archivo.
 
 ## Videos de YouTube (todas las corridas)

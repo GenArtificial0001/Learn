@@ -23,6 +23,8 @@ Este es el punto de entrada. Si sos una IA o una persona nueva, leé este archiv
 | Automatizaciones y horarios | AUTOMATIZACION.md |
 | Historial de versiones (lo ve la web) | CHANGELOG.md |
 | Contenido | data/*.json y data/lecciones/*.json |
+| Estado del diccionario, palabra por palabra | docs/diccionario-estado.md (lo genera tools/diccionario_estado.py) |
+| Cola de términos detectados sin desarrollar | data/diccionario_pendientes.json |
 | Cursos certificables | tools/cursos.py (la web arma la misma lista en app.js) |
 | Bancos del examen final | data/examenes/<curso>.json |
 | Códigos de Certificación verificados | data/certificaciones.json |

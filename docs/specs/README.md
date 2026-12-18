@@ -16,4 +16,5 @@ Si una spec tiene preguntas pendientes, también figuran en "Preguntas abiertas"
 | [Harness de agentes](harness.md) | En curso (3 de 5 programas) | 17/12/2026 |
 | [Progreso en el navegador](progreso-en-navegador.md) | Hecha (probada en el sitio publicado) | 17/12/2026 |
 | [Respuestas de los cuestionarios y sonido](respuestas-y-sonido.md) | Hecha | 18/12/2026 |
+| [Diccionario de IA](diccionario.md) | En curso (videos y términos nuevos por tandas) | 18/12/2026 |
 | [Cuentas, progreso por persona y base de datos](cuentas-y-base-de-datos.md) | Objetivo, sin diseño | 17/12/2026 |
