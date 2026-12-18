@@ -10,6 +10,11 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.43.1] - 2026-12-18
+
+### Arreglado
+- En la ventana del asistente, la caja para escribir mostraba flechitas de desplazamiento con una sola línea después de mandar la primera pregunta. Ahora solo aparecen si escribís más de lo que entra.
+
 ## [1.43.0] - 2026-12-18
 
 ### Agregado

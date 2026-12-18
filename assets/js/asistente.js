@@ -313,8 +313,12 @@ ${contextoLearn(enc)}`;
 
   // ---------- botón y ventana ----------
   function ajustarAlto() {
+    // scrollHeight no cuenta el borde: se lo sumamos para que no aparezca una barra de desplazamiento con una sola línea
     entrada.style.height = "auto";
-    entrada.style.height = Math.min(entrada.scrollHeight, 140) + "px";
+    const borde = entrada.offsetHeight - entrada.clientHeight;
+    const alto = entrada.scrollHeight + borde;
+    entrada.style.height = Math.min(alto, 140) + "px";
+    entrada.style.overflowY = alto > 140 ? "auto" : "hidden";
   }
 
   function abrir(si) {
