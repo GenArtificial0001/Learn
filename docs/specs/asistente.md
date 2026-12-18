@@ -75,3 +75,4 @@ Si se hace el paso 4 antes del 3, la web se publica igual, con el asistente sin 
 
 - 18/12/2026: pedido, hecho y publicado en la 1.43.0, sin clave. Falta que el responsable cargue el secreto `GEMINI_API_KEY` y pase Pages a GitHub Actions.
 - 18/12/2026: probado en la web publicada sin clave (botón, ventana, tarjeta "En Learn", aviso sin clave, entrada del diccionario, celular y modo claro). 1.43.1: arreglo de la barra de desplazamiento de la caja de texto.
+- 18/12/2026: la acción Publicar también corre al terminar "Videos", porque las subidas hechas con el token de GitHub no disparan `push`. Con Pages en GitHub Actions, toda subida a `main` se publica sola.
