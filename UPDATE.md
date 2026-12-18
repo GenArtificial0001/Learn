@@ -167,6 +167,7 @@ Formato de cada término (en la lista `terminos`; el orden no importa, la web lo
 - `id`: minúsculas, números y guiones, sin acentos; no se cambia nunca.
 - `variantes`: todas las formas en que aparece en el texto (singular, plural, sigla, inglés). La búsqueda no distingue mayúsculas. **Una misma forma no puede estar en dos términos** (el validador lo controla); si dos términos se pisan, usá formas más largas ("heurística admisible" en vez de "admisible").
 - `visual`: **al menos uno**, con los mismos tipos de bloque de las lecciones (`diagrama`, `grafico`, `formula`, `tabla`, `interactivo`…). Las mismas reglas de datos: reales con su fuente en `pie`, calculados, o marcados como ilustrativos.
+- **Frameworks, librerías y herramientas** (LangGraph, CrewAI, AG2, BeeAI…): sumá en `visual` una `tabla` titulada **"Tecnologías utilizadas"**, con columnas `Qué` y `Tecnología` (lenguajes, librerías base, modelos o proveedores, protocolos, observabilidad, licencia) y las fuentes en `pie` (repositorio, documentación y PyPI o npm, con versión y fecha). Lo pidió el responsable de Learn el 18/12/2026.
 - `categoria`: usá una de las que ya existen (Fundamentos, Modelos, Modelos de lenguaje, Arquitecturas, Agentes, Búsqueda, Evaluación, Infraestructura, Ecosistema, Seguridad, Ciencia) o una nueva solo si hace falta.
 - `relacionados`: ids que ya existan en el diccionario.
 - `leccion` (opcional): la lección publicada que lo explica a fondo.

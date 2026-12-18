@@ -10,6 +10,15 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.41.1] - 2026-12-18
+
+### Agregado
+- **2 términos nuevos en el diccionario: AG2 y BeeAI**, los dos frameworks de agentes que faltaban. Cada uno trae qué es y de dónde viene, cómo trabaja (la Network con registro de AG2 y las reglas y permisos del RequirementAgent de BeeAI), una comparación cotidiana, un diagrama, la tabla **Tecnologías utilizadas** (lenguajes, librerías, modelos, protocolos, observabilidad y licencia) y un ejemplo de código, con sus fuentes.
+
+### Cambiado
+- **LangGraph y CrewAI ahora también muestran sus tecnologías utilizadas** en una tabla con fuentes, y su explicación suma con qué se combinan (LangSmith en LangGraph; memoria en LanceDB, MCP y LiteLLM en CrewAI).
+- **Framework de agentes** compara cinco frameworks en vez de tres: suma AG2 y BeeAI.
+
 ## [1.41.0] - 2026-12-18
 
 ### Cambiado
