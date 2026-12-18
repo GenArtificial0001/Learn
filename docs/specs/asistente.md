@@ -1,6 +1,6 @@
 # Asistente de IA flotante ("Preguntale a Learn")
 
-- **Estado:** Hecha · publicada en la 1.43.0 · el modo con IA se activa cuando el responsable carga la clave (ver "Cómo se activa")
+- **Estado:** Hecha · publicada en la 1.43.0 · modo con IA activo desde el 18/12/2026 (clave en el secreto `GEMINI_API_KEY`)
 - **Desde:** 18/12/2026 · **Última revisión:** 18/12/2026
 - **Relacionadas:** decisión [0019](../decisiones/0019-asistente-gemini-gratis.md), guía [docs/asistente-migrar.md](../asistente-migrar.md) (cómo pasar la clave a un servidor), diccionario (`data/diccionario.json`)
 
@@ -63,16 +63,16 @@ Si se hace el paso 4 antes del 3, la web se publica igual, con el asistente sin 
 - **El cupo gratuito es por proyecto de Google, no por persona**: si mucha gente pregunta el mismo día, se termina para todos hasta el día siguiente (se reinicia a la medianoche del Pacífico, las 5:00 de Argentina). El asistente avisa y sigue mostrando lo que hay en Learn.
 - **En el nivel gratuito Google puede usar las preguntas para mejorar sus productos.** Por eso el aviso al pie.
 - La búsqueda en Learn mira títulos de lecciones, no su texto completo.
-- No se probó contra Gemini de verdad: falta la clave. Se probó con respuestas simuladas (ver abajo).
 
 ## Cómo se probó
 
 - `python3 tools/validar.py` (controla que la clave quede vacía y que los tres scripts estén en `index.html` en orden).
 - Prueba con jsdom y respuestas simuladas de Gemini (fuera del repo, 22 controles): búsqueda en Learn (RAG, transformers en plural, LLM, MCP, "IA" sola, "historia" que no marca "IA"), modo sin clave, paso al segundo modelo después de un 429, clave en el encabezado y no en la URL, contexto de Learn en las instrucciones, enlaces al diccionario como botón, enlaces externos en otra pestaña, `javascript:`, `img`, `script` y `onclick` eliminados, Mermaid, fuentes solo https, sugerencias de Google sin scripts, clave inválida y cupo agotado en los cuatro modelos.
-- En la web publicada: botón, ventana, tarjeta de Learn y aviso sin clave, en computadora y en celular.
+- En la web publicada: botón, ventana, tarjeta de Learn y aviso sin clave, en computadora y en celular. Con clave (18/12): "¿Qué es RAG?" (está en Learn) y "¿Qué es ARC-AGI?" (no está), las dos respondidas por Gemini.
 
 ## Registro de estado
 
 - 18/12/2026: pedido, hecho y publicado en la 1.43.0, sin clave. Falta que el responsable cargue el secreto `GEMINI_API_KEY` y pase Pages a GitHub Actions.
 - 18/12/2026: probado en la web publicada sin clave (botón, ventana, tarjeta "En Learn", aviso sin clave, entrada del diccionario, celular y modo claro). 1.43.1: arreglo de la barra de desplazamiento de la caja de texto.
 - 18/12/2026: la acción Publicar también corre al terminar "Videos", porque las subidas hechas con el token de GitHub no disparan `push`. Con Pages en GitHub Actions, toda subida a `main` se publica sola.
+- 18/12/2026: el responsable cargó `GEMINI_API_KEY` y pasó Pages a GitHub Actions. Publicar corrió a mano (workflow_dispatch) y puso la clave. Probado en vivo: responde Gemini, con Learn primero y con fuentes cuando el término no está.
