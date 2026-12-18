@@ -10,6 +10,16 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.43.0] - 2026-12-18
+
+### Agregado
+- **Asistente de IA "Preguntale a Learn" en todas las páginas.** Un botón flotante abajo a la derecha abre una charla para preguntar cualquier sigla o concepto de IA. Primero muestra al instante lo que hay en Learn: el término del diccionario con su resumen y el botón que abre la explicación completa, y las lecciones relacionadas. Después un modelo gratuito (Gemini de Google) lo explica con esa base y te deja el enlace a la entrada o la lección. Si el tema no está en Learn, lo busca en la web y lo explica con sus fuentes. Si le pedís un diagrama, lo dibuja como los de las lecciones, y si le pedís enlaces, solo da los de Learn o los de la búsqueda. Recuerda la charla mientras la página esté abierta, así podés pedirle "más simple" o "hacé un diagrama de eso". En el celular ocupa casi toda la pantalla y sigue el modo claro y oscuro.
+- Mientras la web no tenga la clave del modelo, el asistente igual responde con el diccionario y las lecciones, y avisa que la parte con IA todavía no está activada.
+- Al pie de la ventana avisa que las respuestas son de IA y pueden tener errores, y que no hay que escribir datos personales, porque la pregunta va a Google.
+
+### Para quien mantiene la web
+- La clave va en el secreto del repositorio `GEMINI_API_KEY` y la pone la acción nueva **Publicar** solo en la copia publicada (en el repositorio queda vacía). Para que funcione, GitHub Pages tiene que publicar con GitHub Actions. Toda la conexión con el modelo pasa por un solo archivo, así se puede pasar a un servidor propio cambiando una línea. Detalle en `docs/specs/asistente.md`, decisión 0019 y `docs/asistente-migrar.md`.
+
 ## [1.42.0] - 2026-12-18
 
 ### Agregado

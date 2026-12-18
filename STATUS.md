@@ -2,13 +2,13 @@
 
 Este archivo es para retomar el proyecto sin contexto previo, sea una persona o una IA. Dice qué es Learn, cómo está hoy, qué se decidió y por qué, qué falta decidir y qué sigue. Se actualiza con cada subida a `main`, igual que [CHANGELOG.md](CHANGELOG.md).
 
-**Última actualización:** 18/12/2026 07:45 (Argentina) · versión 1.42.0
+**Última actualización:** 18/12/2026 07:20 (Argentina) · versión 1.43.0
 
 ## Cómo retomar (leé esto primero)
 
 Esta sección se actualiza al terminar cada paso, aunque sea chico, y se sube a `main` en el momento.
 
-**Último commit de trabajo:** el de la 1.42.0 (18/12: diccionario de IA completo: paso diario del diccionario, 22 términos nuevos, tipo y estado por término, lecciones donde aparece cada término, primeros candidatos de videos por término y listado por palabra). Antes: el de la 1.41.1 (18/12: AG2 y BeeAI en el diccionario, con la tabla "Tecnologías utilizadas"; LangGraph y CrewAI también la suman). Antes: el de la 1.41.0 (18/12: acierto en verde neón y sonido de acierto y error en los cuestionarios, spec [docs/specs/respuestas-y-sonido.md](docs/specs/respuestas-y-sonido.md)). Antes: el de la actualización diaria del 18/12 (1.40.2: lección N-005 sobre voz full-duplex, 6 novedades y 9 términos). Antes: el de la 1.40.1 (suscriptores del canal como desempate al elegir videos, decisión [0017](docs/decisiones/0017-suscriptores-solo-desempatan.md)). Confirmalo con `git log --oneline -3`.
+**Último commit de trabajo:** el de la 1.43.0 (18/12: asistente de IA flotante "Preguntale a Learn", spec [docs/specs/asistente.md](docs/specs/asistente.md), decisión [0019](docs/decisiones/0019-asistente-gemini-gratis.md)). Antes: el de la 1.42.0 (18/12: diccionario de IA completo: paso diario del diccionario, 22 términos nuevos, tipo y estado por término, lecciones donde aparece cada término, primeros candidatos de videos por término y listado por palabra). Antes: el de la 1.41.1 (18/12: AG2 y BeeAI en el diccionario, con la tabla "Tecnologías utilizadas"; LangGraph y CrewAI también la suman). Antes: el de la 1.41.0 (18/12: acierto en verde neón y sonido de acierto y error en los cuestionarios, spec [docs/specs/respuestas-y-sonido.md](docs/specs/respuestas-y-sonido.md)). Antes: el de la actualización diaria del 18/12 (1.40.2: lección N-005 sobre voz full-duplex, 6 novedades y 9 términos). Antes: el de la 1.40.1 (suscriptores del canal como desempate al elegir videos, decisión [0017](docs/decisiones/0017-suscriptores-solo-desempatan.md)). Confirmalo con `git log --oneline -3`.
 
 **Si es tu primera vez acá:** leé [AGENTS.md](AGENTS.md) antes de tocar nada.
 
@@ -24,6 +24,7 @@ Esta sección se actualiza al terminar cada paso, aunque sea chico, y se sube a 
 - **Diccionario de IA completo: en curso (1.42.0).** Spec [docs/specs/diccionario.md](docs/specs/diccionario.md), decisión [0018](docs/decisiones/0018-diccionario-de-ia-completo.md). Paso fijo en UPDATE.md, sección 3 (A: términos nuevos; B: videos por tandas; C: regenerar el listado; D: lo de siempre). **El listado por palabra está en [docs/diccionario-estado.md](docs/diccionario-estado.md)**: ahí ves, término por término, qué tiene y qué le falta, y cuál es la próxima tanda de videos. Lo generan `python3 tools/diccionario_usos.py` (tarda 1 o 2 minutos) y `python3 tools/diccionario_estado.py`; corrélos después de cada tanda.
   - Hecho: 22 términos nuevos (tanda 1), candidatos de videos para 30 términos (los 22 nuevos y 8 de la tanda de más uso: token, agente, modelo de lenguaje, prompt, API, RAG, embedding y GPU). La acción "Videos" los elige al subir; si después de subir siguen sin videos, mirá el registro de la acción.
   - Falta: candidatos de videos para los otros 2.215 términos, en tandas de 25 por orden de uso; los 44 términos de la cola `data/diccionario_pendientes.json`; tabla de tecnologías para 75 herramientas que todavía no la tienen; desarrollo completo (analogía y fuentes) para los términos básicos.
+- **Asistente de IA flotante: hecho y publicado sin clave (1.43.0).** Botón en todas las páginas; busca primero en el diccionario y los títulos de lecciones, después pregunta a Gemini (nivel gratuito, con búsqueda de Google en los modelos 2.5) con esa base, y dibuja diagramas Mermaid. Configuración en `assets/js/asistente-config.js`, capa de acceso única en `assets/js/asistente-servicio.js`, ventana en `assets/js/asistente.js`. La clave va en el secreto `GEMINI_API_KEY` y la pone la acción Publicar (`.github/workflows/publicar.yml`) solo en la copia publicada. **Falta (lo hace el responsable):** crear la clave en AI Studio en un proyecto sin facturación, cargar el secreto y pasar Settings → Pages → Source a "GitHub Actions". Hasta entonces responde solo con Learn. Para sacar la clave de la página: [docs/asistente-migrar.md](docs/asistente-migrar.md).
 - No hay ningún archivo a medio editar: todo lo hecho está subido.
 
 **Siguiente paso concreto:**
@@ -82,6 +83,7 @@ Antes de subir cualquier cambio: `python3 tools/validar.py` tiene que terminar e
 **Pendiente con números**
 
 - Módulos de programas: ninguno pendiente desde la 1.40.0.
+- Asistente de IA: publicado sin clave; falta el secreto `GEMINI_API_KEY` y pasar Pages a GitHub Actions (pasos en [docs/specs/asistente.md](docs/specs/asistente.md), "Cómo se activa").
 - Certificación de Learn: prototipo publicado (exámenes, PDF y Verificar). La firma ya está (Jorge Oscar Gamez · Ingeniero Informático). Falta definir por dónde se mandan los códigos a verificar.
 
 ## Decisiones y specs

@@ -10,6 +10,7 @@ Web didáctica y **auto actualizable** para aprender Inteligencia Artificial en 
 - **Novedades** de IA de los últimos 6 meses, explicadas, de la más nueva a la más vieja y siempre con enlace a la fuente original. Las más viejas pasan a un archivo.
 - **Diccionario de IA**: cada concepto técnico que aparece en lecciones y novedades se puede tocar y abre una ventana con su explicación y un gráfico, diagrama o interactivo, sin salir de la página.
 - **Escuchar con voz**: botón 🔊 Escuchar en cada lección, novedad y concepto del diccionario. Se escucha con la **voz del navegador**, sin descargar audio, así la web es liviana con datos del celular. Tiene pausa, velocidad, salto de párrafo, un modo que lee las lecciones seguidas y pantalla completa al escuchar. Se puede elegir la voz del dispositivo, y la elección queda guardada.
+- **Asistente de IA "Preguntale a Learn"**: un botón flotante en todas las páginas abre una charla. Primero muestra lo que hay en el diccionario y las lecciones; después un modelo gratuito (Gemini) lo explica con esa base, busca en la web lo que no está en Learn y dibuja diagramas si se lo pedís. Ver [docs/specs/asistente.md](docs/specs/asistente.md).
 - **Estilo oscuro**, negro con rojo neón, con íconos lineales en rojo brillante (`assets/js/iconos.js`) y diagramas de flujo con tarjetas, flechas curvas y etiquetas en píldoras (`assets/js/diagramas.js`).
 - **Menú lateral** con botón ☰ (en pantallas anchas queda fijo al costado) y **barra de avance del curso** abajo de todo, con el porcentaje de lecciones estudiadas.
 - **Fuentes**: canales de YouTube, podcasts, newsletters, repositorios y comunidades para estar al día con IA, con filtros por formato, idioma y nivel.
@@ -35,6 +36,10 @@ tools/audio/             saca el texto de cada página como se lee (se usa en la
 assets/js/app.js         vistas: inicio, temario, lección, novedades, progreso, diccionario
 assets/js/avance.js      avance por curso, dónde quedaste y ahorro desglosado (se prueba con node)
 assets/js/widgets.js     interactivos de las lecciones
+assets/js/asistente-config.js   configuración del asistente de IA (proveedor, modelos; la clave la pone la acción Publicar)
+assets/js/asistente-servicio.js capa única de acceso al modelo (Gemini, API compatible con OpenAI o servidor propio)
+assets/js/asistente.js   ventana del asistente: busca en Learn, pregunta al modelo y muestra la respuesta segura
+.github/workflows/publicar.yml  acción "Publicar": publica en Pages con la clave del secreto GEMINI_API_KEY
 data/temario.json        temario completo por bloques y módulos
 data/practica.json       programa de la sección práctica "Aprendé a usar" (rutas y niveles)
 data/lecciones/*.json    una lección por archivo + indice.json

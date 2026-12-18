@@ -8,7 +8,7 @@ Todo lo que se actualiza solo, cuándo corre, qué hace y dónde queda registrad
 | Revisión y elección de videos | Domingos a las 2:00, al sumar candidatos, o a mano | Acción de GitHub "Videos" |
 | Revisión de precios y dólar | Domingos a las 2:00, o a mano | Acción de GitHub "Videos" |
 | Verificación semanal de videos | Domingos a las 3:00 | Rutina de Claude "Verificar videos de Learn" |
-| Publicación de la web | Con cada cambio en `main` | GitHub Pages |
+| Publicación de la web | Con cada cambio en `main` | GitHub Pages (desde la rama) o la acción "Publicar" cuando Pages pase a GitHub Actions |
 
 ## 1. Actualización diaria (00:00)
 
@@ -39,3 +39,5 @@ Archivo: [`.github/workflows/videos.yml`](.github/workflows/videos.yml). Corre e
 ## 4. Publicación (GitHub Pages)
 
 Cada cambio en `main` se publica solo en la web. Pendiente de Jorge: poner `main` como rama por defecto del repositorio.
+
+Desde la 1.43.0 hay además una acción **"Publicar"** (`.github/workflows/publicar.yml`), para el asistente de IA: baja `main`, pone la clave del secreto `GEMINI_API_KEY` en la copia que se publica (`tools/asistente_clave.py`) y la sube a Pages. Solo publica si en Settings → Pages la fuente es **GitHub Actions**; mientras siga en "Deploy from a branch", deja un aviso y no hace nada, y la web se sigue publicando desde la rama como antes. Corre con cada subida a `main` y a mano (Run workflow). Ver [docs/specs/asistente.md](docs/specs/asistente.md).

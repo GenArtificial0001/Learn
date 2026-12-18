@@ -610,6 +610,20 @@ def validar_paginas():
                 errores.append(f"{carpeta}/index.html no está al día con index.html (corré python3 tools/paginas.py)")
 
 
+def validar_asistente():
+    """El asistente de IA: la clave queda vacía en el repo (la pone la acción Publicar) y los 3 scripts están en index.html."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("asistente_clave", os.path.join(RAIZ, "tools", "asistente_clave.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    errores.extend(mod.revisar())
+    with open(os.path.join(RAIZ, "index.html"), encoding="utf-8") as f:
+        base = f.read()
+    orden = [base.find(f"assets/js/{n}.js") for n in ("asistente-config", "asistente-servicio", "asistente")]
+    if min(orden) < 0 or orden != sorted(orden):
+        errores.append("index.html: tienen que estar asistente-config.js, asistente-servicio.js y asistente.js, en ese orden")
+
+
 def validar_candidatos_videos():
     """Candidatos de videos (los revisa y elige tools/verificar_videos.py): solo URLs limpias de YouTube."""
     if not os.path.exists(os.path.join(DATA, "videos_candidatos.json")):
@@ -725,6 +739,7 @@ validar_candidatos_videos()
 validar_fuentes()
 validar_cambios()
 validar_paginas()
+validar_asistente()
 for a in avisos:
     print("AVISO:", a)
 for e in errores:
