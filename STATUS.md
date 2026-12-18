@@ -2,13 +2,13 @@
 
 Este archivo es para retomar el proyecto sin contexto previo, sea una persona o una IA. Dice qué es Learn, cómo está hoy, qué se decidió y por qué, qué falta decidir y qué sigue. Se actualiza con cada subida a `main`, igual que [CHANGELOG.md](CHANGELOG.md).
 
-**Última actualización:** 17/12/2026 18:57 (Argentina) · versión 1.40.1
+**Última actualización:** 18/12/2026 00:35 (Argentina) · versión 1.40.2
 
 ## Cómo retomar (leé esto primero)
 
 Esta sección se actualiza al terminar cada paso, aunque sea chico, y se sube a `main` en el momento.
 
-**Último commit de trabajo:** el de la 1.40.1 (suscriptores del canal como desempate al elegir videos, decisión [0017](docs/decisiones/0017-suscriptores-solo-desempatan.md)). Antes: el de la 1.40.0 (los 23 módulos que faltaban). Confirmalo con `git log --oneline -3`.
+**Último commit de trabajo:** el de la actualización diaria del 18/12 (1.40.2: lección N-005 sobre voz full-duplex, 6 novedades y 9 términos). Antes: el de la 1.40.1 (suscriptores del canal como desempate al elegir videos, decisión [0017](docs/decisiones/0017-suscriptores-solo-desempatan.md)). Confirmalo con `git log --oneline -3`.
 
 **Si es tu primera vez acá:** leé [AGENTS.md](AGENTS.md) antes de tocar nada.
 
@@ -62,16 +62,16 @@ Antes de subir cualquier cambio: `python3 tools/validar.py` tiene que terminar e
 
 | Qué | Cuánto |
 |---|---|
-| Lecciones publicadas | 511 |
+| Lecciones publicadas | 512 |
 | Temario (L-) | 109 de 109, completo |
 | Práctica "Aprendé a usar" (P-) | 66 |
 | Carrera de AI Engineer (E-) | 40 |
 | Módulos de programas (C-) | 292 publicados, 0 pendientes (35 programas) |
-| Temas nuevos salidos de noticias (N-) | 4 |
-| Novedades | 54 |
-| Términos del diccionario | 2.212 |
-| Lecciones con videos elegidos por vistas y "me gusta" | todas |
-| Preguntas de cuestionario | 2.682, una tanda por lección |
+| Temas nuevos salidos de noticias (N-) | 5 |
+| Novedades | 60 |
+| Términos del diccionario | 2.221 |
+| Lecciones con videos elegidos por vistas y "me gusta" | todas menos N-005, que tiene candidatos y la acción "Videos" la elige al subir |
+| Preguntas de cuestionario | 2.687, una tanda por lección |
 
 **Pendiente con números**
 

@@ -10,6 +10,13 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.40.2] - 2026-12-18
+
+### Agregado
+- **Lección nueva N-005: "Modelos de voz full-duplex: escuchar y hablar al mismo tiempo".** Qué cambia entre un asistente por turnos y uno que escucha mientras habla (a partir del lanzamiento de Gemini Live Duplex 1), cómo funciona por dentro con el caso de Moshi (dos canales de audio, el códec Mimi y el monólogo interno), cuánto tardamos las personas en contestar, una simulación en Python de umbrales de silencio e interrupciones, cómo se mide con Full-Duplex-Bench, errores comunes y ejercicio con solución. Con 3 videos candidatos.
+- **6 novedades:** Claude Conjectures de Anthropic (ideas de biología encontradas con Claude y becas para probarlas), el fondo de Google.org y Google DeepMind para validar en el laboratorio hipótesis de IA, el interruptor de Adobe para apagar la IA generativa en Photoshop y Lightroom, Arm como codesarrollador del Model Hardware Standard, Gemini Decision 2 (un modelo que clasifica sin escribir texto) y Lyria 4 en Google Flow Music.
+- **9 términos nuevos en el diccionario:** half-duplex, toma de turnos, señal de escucha (backchannel), pipeline de voz en cascada, códec neuronal de audio, token de audio, monólogo interno, modelo de lenguaje hablado y modelo de decisión.
+
 ## [1.40.1] - 2026-12-17
 
 ### Cambiado
