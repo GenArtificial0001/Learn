@@ -30,6 +30,7 @@ assets/js/rutas.js       la dirección de cada sección y los enlaces viejos con
 tools/paginas.py         vuelve a armar las páginas de sección cuando cambia index.html
 assets/css/style.css     estilos (modo claro y oscuro)
 assets/js/voz.js         escuchar con la voz del navegador
+assets/js/sonido.js      sonidos de acierto y de error de los cuestionarios (Web Audio, sin archivos)
 tools/audio/             saca el texto de cada página como se lee (se usa en las pruebas)
 assets/js/app.js         vistas: inicio, temario, lección, novedades, progreso, diccionario
 assets/js/avance.js      avance por curso, dónde quedaste y ahorro desglosado (se prueba con node)

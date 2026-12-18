@@ -2,13 +2,13 @@
 
 Este archivo es para retomar el proyecto sin contexto previo, sea una persona o una IA. Dice qué es Learn, cómo está hoy, qué se decidió y por qué, qué falta decidir y qué sigue. Se actualiza con cada subida a `main`, igual que [CHANGELOG.md](CHANGELOG.md).
 
-**Última actualización:** 18/12/2026 00:35 (Argentina) · versión 1.40.2
+**Última actualización:** 18/12/2026 05:15 (Argentina) · versión 1.41.0
 
 ## Cómo retomar (leé esto primero)
 
 Esta sección se actualiza al terminar cada paso, aunque sea chico, y se sube a `main` en el momento.
 
-**Último commit de trabajo:** el de la actualización diaria del 18/12 (1.40.2: lección N-005 sobre voz full-duplex, 6 novedades y 9 términos). Antes: el de la 1.40.1 (suscriptores del canal como desempate al elegir videos, decisión [0017](docs/decisiones/0017-suscriptores-solo-desempatan.md)). Confirmalo con `git log --oneline -3`.
+**Último commit de trabajo:** el de la 1.41.0 (18/12: acierto en verde neón y sonido de acierto y error en los cuestionarios, spec [docs/specs/respuestas-y-sonido.md](docs/specs/respuestas-y-sonido.md)). Antes: el de la actualización diaria del 18/12 (1.40.2: lección N-005 sobre voz full-duplex, 6 novedades y 9 términos). Antes: el de la 1.40.1 (suscriptores del canal como desempate al elegir videos, decisión [0017](docs/decisiones/0017-suscriptores-solo-desempatan.md)). Confirmalo con `git log --oneline -3`.
 
 **Si es tu primera vez acá:** leé [AGENTS.md](AGENTS.md) antes de tocar nada.
 
@@ -19,6 +19,7 @@ Esta sección se actualiza al terminar cada paso, aunque sea chico, y se sube a 
 - **Certificación: publicada como prototipo (1.34.0).** Sección Certificación con los 40 cursos, exámenes de módulo, examen final (bancos en `data/examenes/`, los 40 cursos), PDF con jsPDF y página Verificar con `data/certificaciones.json` vacía. Spec: [docs/specs/certificacion.md](docs/specs/certificacion.md). Cuando un programa termine sus módulos, `validar.py` avisa que le falta el banco del examen final: escribirlo como dice la spec.
 - **Módulos de programas: hechos (1.40.0).** Los 292 módulos de los 35 programas tienen su lección; `tools/pendientes_programas.txt` quedó sin ids. Los últimos 23 (C-2309 a C-2611: IBM, DeepLearning.AI, Hugging Face y Anthropic Academy) entraron con el examen final de esos 4 programas. Spec: [docs/specs/modulos-programas.md](docs/specs/modulos-programas.md).
 - La acción "Videos" elige sola los videos de las lecciones nuevas al subir `data/videos_candidatos.json`; las anteriores ya los tienen. Desde la 1.40.1 los suscriptores del canal solo desempatan (puntaje dentro del 3 %); las lecciones ya elegidas no se re-eligen.
+- **Respuestas de los cuestionarios: hecho (1.41.0).** Acierto en verde neón (`--acierto`), error en rojo con cruz, sonido generado con Web Audio (`assets/js/sonido.js`) y botón para silenciar guardado en `learn.sonido`. Spec: [docs/specs/respuestas-y-sonido.md](docs/specs/respuestas-y-sonido.md).
 - No hay ningún archivo a medio editar: todo lo hecho está subido.
 
 **Siguiente paso concreto:**

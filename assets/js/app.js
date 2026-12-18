@@ -1209,8 +1209,29 @@
     mermaid.run({ nodes: nodos, suppressErrors: true }).catch(() => {}).finally(() => { if (D) nodos.forEach((n) => D.pulir(n)); });
   }
 
+  // Resultado de una pregunta: acierto en verde neón con su tilde, error en rojo con su cruz, y el texto
+  // escondido "(correcta)" / "(tu respuesta, incorrecta)" para lectores de pantalla. Ver docs/specs/respuestas-y-sonido.md.
+  function marcarOpcion(op, bien, elegida) {
+    if (op.querySelector(".op-marca")) return;
+    op.classList.add(bien ? "bien" : "mal");
+    op.insertAdjacentHTML("afterbegin", `<span class="op-marca">${Ico(bien ? "bien" : "mal")}</span>`);
+    op.insertAdjacentHTML("beforeend", `<span class="sr">${bien ? (elegida ? " (tu respuesta, correcta)" : " (correcta)") : " (tu respuesta, incorrecta)"}</span>`);
+  }
+  const textoResultado = (bien) => bien ? `${Ico("bien")} <b class="res-bien">¡Bien!</b> ` : `${Ico("mal")} <b class="res-mal">No exactamente.</b> `;
+  // botón del parlante arriba a la derecha del cuestionario (sonido.js)
+  function ponerBotonSonido(cont) {
+    if (!window.LearnSonido || cont.querySelector(".sonido-btn")) return;
+    const h = cont.querySelector("h3");
+    const fila = document.createElement("div");
+    fila.className = "quiz-cabecera";
+    if (h) { h.replaceWith(fila); fila.appendChild(h); } else cont.prepend(fila);
+    fila.appendChild(window.LearnSonido.boton());
+  }
+  const sonar = (tipo) => { if (window.LearnSonido) window.LearnSonido.tocar(tipo); };
+
   function renderQuiz(cont, id, preguntas) {
     let respondidas = 0, aciertos = 0;
+    ponerBotonSonido(cont);
     preguntas.forEach((q, qi) => {
       const p = document.createElement("div");
       p.className = "pregunta";
@@ -1220,11 +1241,14 @@
         p.dataset.ok = "1";
         const elegida = Number(btn.dataset.i);
         const bien = elegida === q.correcta;
-        btn.classList.add(bien ? "bien" : "mal");
-        p.querySelectorAll(".opcion")[q.correcta].classList.add("bien");
+        marcarOpcion(btn, bien, true);
+        if (!bien) marcarOpcion(p.querySelectorAll(".opcion")[q.correcta], true, false);
         const ex = p.querySelector(".explicacion");
-        ex.innerHTML = (bien ? Ico("bien") + " ¡Bien! " : Ico("mal") + " No exactamente. ") + mdInline(q.explicacion || "");
+        ex.classList.add(bien ? "es-bien" : "es-mal");
+        ex.setAttribute("role", "status");
+        ex.innerHTML = textoResultado(bien) + mdInline(q.explicacion || "");
         ex.classList.remove("oculto");
+        sonar(bien ? "bien" : "mal");
         respondidas++; if (bien) aciertos++;
         if (respondidas === preguntas.length) {
           const qz = leer(LS_QUIZ); qz[id] = { aciertos, total: preguntas.length, fecha: hoyISO() }; guardar(LS_QUIZ, qz);
@@ -1816,6 +1840,7 @@
       <p><button class="btn ex-entregar" disabled>Entregar</button> <span class="small muted ex-faltan">Faltan ${preguntas.length}</span></p>
       <div class="ex-resultado"></div></div>`;
     const lista = cont.querySelector(".ex-preguntas"), btn = cont.querySelector(".ex-entregar"), faltan = cont.querySelector(".ex-faltan");
+    ponerBotonSonido(cont.querySelector(".examen"));
     preguntas.forEach((q, qi) => {
       const p = document.createElement("div");
       p.className = "pregunta";
@@ -1839,13 +1864,16 @@
         const q = preguntas[qi], bien = elegidas[qi] === q.correcta;
         if (bien) aciertos++;
         const ops = p.querySelectorAll(".opcion");
-        ops[elegidas[qi]].classList.add(bien ? "bien" : "mal");
-        ops[q.correcta].classList.add("bien");
+        ops.forEach((o) => o.classList.remove("elegida"));
+        marcarOpcion(ops[elegidas[qi]], bien, true);
+        if (!bien) marcarOpcion(ops[q.correcta], true, false);
         const ex = p.querySelector(".explicacion");
-        ex.innerHTML = (bien ? Ico("bien") + " ¡Bien! " : Ico("mal") + " No exactamente. ") + mdInline(q.explicacion) + (q.de ? ` <span class="small muted">(${esc(q.de)})</span>` : "");
+        ex.classList.add(bien ? "es-bien" : "es-mal");
+        ex.innerHTML = textoResultado(bien) + mdInline(q.explicacion) + (q.de ? ` <span class="small muted">(${esc(q.de)})</span>` : "");
         ex.classList.remove("oculto");
       });
       const ok = aprobo(aciertos, preguntas.length);
+      sonar(ok ? "bien" : "mal");
       const exs = leer(LS_EXAMENES);
       const previo = exs[clave];
       // se guarda el último intento; si ya estaba aprobado, sigue aprobado

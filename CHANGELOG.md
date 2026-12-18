@@ -10,6 +10,14 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.41.0] - 2026-12-18
+
+### Cambiado
+- **Cuestionarios: el acierto ahora se ve en verde neón.** En "Ponete a prueba" y en los exámenes de Certificación, la respuesta correcta lleva borde, fondo y brillo verde neón, un tilde verde y "¡Bien!" en verde. Antes salía en naranja con el tilde rojo y parecía un error. El error sigue en rojo, con una cruz, así se distinguen también sin mirar el color. El tilde de "Aprobado" en Certificación y en Verificar también pasó a verde.
+
+### Agregado
+- **Sonido de acierto y de error.** Al responder suenan dos notas cortas que suben si acertaste o dos notas graves si no. En los exámenes suena al entregar. Los tonos se generan en el navegador, sin archivos de audio: suman menos de 3 KB a la página. Cada cuestionario tiene un botón con el parlante para silenciarlo, y la elección queda guardada en tu navegador.
+
 ## [1.40.2] - 2026-12-18
 
 ### Agregado

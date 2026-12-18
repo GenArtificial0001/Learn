@@ -13,6 +13,7 @@
     info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
     auriculares: '<path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3"/>',
     parlante: '<path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>',
+    silencio: '<path d="M11 5 6 9H2v6h4l5 4z"/><path d="m22 9-6 6"/><path d="m16 9 6 6"/>',
     lupa: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
     idea: '<path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/>',
     lapiz: '<path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/>',
@@ -54,8 +55,11 @@
   // ícono de cada ruta de "Aprendé a usar" (las rutas nuevas sin ícono propio usan "capas")
   const RUTA = { empezar: "brujula", claude: "chat", chatgpt: "globo", gemini: "gema", codex: "terminal", antigravity: "cohete",
     meta: "infinito", otras: "caja", n8n: "ciclo", apis: "enchufe", desarrollo: "codigo" };
+  // "bien" sale siempre en verde neón y "mal" en rojo (clases ico-bien e ico-mal del CSS)
+  const COLOR = { bien: "ico-bien", mal: "ico-mal" };
   function Ico(nombre, clase) {
     const d = P[nombre] || P.capas;
+    if (COLOR[nombre]) clase = clase ? clase + " " + COLOR[nombre] : COLOR[nombre];
     return `<svg class="ico${clase ? " " + clase : ""}" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${d}</svg>`;
   }
   Ico.ruta = (id) => Ico(RUTA[id] || "capas");
