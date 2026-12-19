@@ -6,6 +6,7 @@ Todo lo que se actualiza solo, cuándo corre, qué hace y dónde queda registrad
 |---|---|---|
 | Actualización diaria | Todos los días a las 00:00 | La rutina de Claude avisa; la hace la sesión de Claude que lleva el proyecto (o a mano) |
 | Revisión y elección de videos | Domingos a las 2:00, al sumar candidatos, o a mano | Acción de GitHub "Videos" |
+| Medición de las charlas de Novedades | Al cambiar `data/charlas.json`, domingos a las 2:00, o a mano | Acción de GitHub "Videos" (`tools/medir_charlas.py`) |
 | Revisión de precios y dólar | Domingos a las 2:00, o a mano | Acción de GitHub "Videos" |
 | Verificación semanal de videos | Domingos a las 3:00 | Rutina de Claude "Verificar videos de Learn" |
 | Publicación de la web | Con cada cambio en `main` | GitHub Pages (desde la rama) o la acción "Publicar" cuando Pages pase a GitHub Actions |

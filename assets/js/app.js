@@ -1451,6 +1451,49 @@
     return Object.entries(g).map(([ym, xs]) => `<h2>${esc(mesLargo(ym))} <span class="cuenta-mes">${xs.length}</span></h2><div class="grid">${xs.map(tarjetaNoticia).join("")}</div>`).join("");
   };
 
+  // Charlas TED y de conferencias sobre IA (data/charlas.json), con resumen en español. Van arriba en Novedades.
+  const IDIOMAS_CHARLA = { es: "Español", en: "Inglés", pt: "Portugués", fr: "Francés", it: "Italiano", de: "Alemán", ja: "Japonés", zh: "Chino" };
+  const BASE_CHARLA = { transcripcion: "la transcripción de la charla", cronica: "la crónica oficial del blog de TED", descripcion: "la descripción oficial de la charla" };
+  const tarjetaCharla = (c) => {
+    const id = idYoutube(c.url);
+    if (!id) return "";
+    const datos = [c.evento, (c.fecha || "").slice(0, 4), IDIOMAS_CHARLA[c.idioma] ? `en ${IDIOMAS_CHARLA[c.idioma].toLowerCase()}` : "", c.canal, Number.isFinite(c.vistas) ? `${cifraCorta(c.vistas)} vistas` : "", Number.isFinite(c.me_gusta) ? `${cifraCorta(c.me_gusta)} me gusta` : ""].filter(Boolean);
+    const fuente = c.fuente_resumen || {};
+    return `<article class="card charla" data-idioma="${esc(c.idioma)}">
+      <figure class="video-ficha" data-yt="${esc(id)}">
+        <button type="button" class="video-play" aria-label="Ver la charla: ${esc(c.titulo_es || c.titulo)}">
+          <img src="https://i.ytimg.com/vi/${esc(id)}/hqdefault.jpg" alt="" loading="lazy" decoding="async" width="480" height="360">
+          <span class="video-boton">${Ico("play")}</span>
+        </button>
+      </figure>
+      <h3>${esc(c.titulo_es || c.titulo)}</h3>
+      <p class="small"><b>${esc(c.orador)}</b>${c.quien ? ` · ${esc(c.quien)}` : ""}</p>
+      <p class="small muted">${esc(datos.join(" · "))}</p>
+      <div class="charla-resumen">${md(c.resumen)}</div>
+      ${(c.ideas || []).length ? `<details><summary>Ideas clave</summary><ul>${c.ideas.map((x) => `<li>${mdInline(x)}</li>`).join("")}</ul></details>` : ""}
+      <p class="small muted">${c.titulo_es && c.titulo_es !== c.titulo ? `Título original: <i>${esc(c.titulo)}</i>. ` : ""}Resumen hecho a partir de ${esc(BASE_CHARLA[c.base] || "lo publicado")}: <a href="${esc(safeUrl(fuente.url))}" target="_blank" rel="noopener noreferrer">${esc(fuente.nombre || "fuente")}</a>.${c.leccion ? ` Para profundizar: <a href="#/leccion/${esc(c.leccion)}">${esc(c.leccion)}</a>.` : ""} <a href="${esc(safeUrl(c.url))}" target="_blank" rel="noopener noreferrer">Abrir en YouTube</a></p>
+    </article>`;
+  };
+  async function seccionCharlas() {
+    let doc;
+    try { doc = await cargar("data/charlas.json"); } catch (e) { return; }
+    const caja = document.getElementById("charlas-n");
+    if (!caja) return;
+    const lista = (doc.charlas || []).filter((c) => !c.no_disponible && idYoutube(c.url))
+      .sort((a, b) => (a.idioma === "es" ? 0 : 1) - (b.idioma === "es" ? 0 : 1) || (b.vistas || 0) - (a.vistas || 0));
+    if (!lista.length) { caja.remove(); return; }
+    const idiomas = [...new Set(lista.map((c) => c.idioma))];
+    caja.querySelector(".charlas-cuenta").textContent = lista.length;
+    caja.querySelector(".charlas-cuerpo").innerHTML = `
+      <p class="muted">Charlas TED, TEDx y de conferencias de gente que trabaja en IA, en varios idiomas. Cada una tiene su resumen en español y dice de dónde sale. Tocá la imagen para verla acá mismo; YouTube permite activar subtítulos traducidos.</p>
+      <div class="filtros" id="filtros-charlas">${["todas", ...idiomas].map((i, k) => `<button class="${k === 0 ? "on" : ""}" data-i="${esc(i)}">${esc(i === "todas" ? "Todas" : IDIOMAS_CHARLA[i] || i)}</button>`).join("")}</div>
+      <div class="charlas-grid">${lista.map(tarjetaCharla).join("")}</div>`;
+    caja.querySelectorAll("#filtros-charlas button").forEach((b) => b.addEventListener("click", () => {
+      caja.querySelectorAll("#filtros-charlas button").forEach((x) => x.classList.toggle("on", x === b));
+      caja.querySelectorAll(".charla").forEach((el) => { el.hidden = b.dataset.i !== "todas" && el.dataset.idioma !== b.dataset.i; });
+    }));
+  }
+
   async function vistaNoticias() {
     const { noticias } = await datos();
     const corte = corteNovedades();
@@ -1462,6 +1505,10 @@
       <h1>Novedades de IA</h1>
       <p class="lead">Lo más importante que pasó en IA en los últimos ${MESES_NOVEDADES} meses, explicado en español. Primero las fuentes que publican primero: laboratorios, papers y universidades.</p>
       ${hayVoz() ? `<div class="btn-row" style="margin-bottom:8px">${botonVoz("voz-todas-n", `${Ico("auriculares")} Escuchar todas las que se ven`)}</div>` : ""}
+      <details class="card charlas-n" id="charlas-n">
+        <summary>${Ico("play")} <b>Charlas para entender la IA</b> <span class="cuenta-mes charlas-cuenta"></span> <span class="small muted">TED y conferencias, con resumen en español</span></summary>
+        <div class="charlas-cuerpo"><p class="muted">Cargando…</p></div>
+      </details>
       <div class="filtros" id="filtros">${cats.map((c, i) => `<button class="${i === 0 ? "on" : ""}" data-c="${esc(c)}">${esc(c)}</button>`).join("")}</div>
       <div class="card" style="margin-bottom:16px"><div class="chart-box" style="position:relative;height:220px"><canvas id="ch-cat"></canvas></div></div>
       <div id="lista-noticias"></div>
@@ -1480,6 +1527,7 @@
     }));
     await diccionario();
     pintar("Todas");
+    seccionCharlas();
     const arch = document.getElementById("archivo-noticias");
     arch.addEventListener("toggle", async () => {
       if (!arch.open || arch.dataset.listo) return;

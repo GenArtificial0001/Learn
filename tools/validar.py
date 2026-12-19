@@ -691,6 +691,45 @@ def validar_fuentes():
             errores.append(f"fuentes: {fid} necesita una URL https")
 
 
+def validar_charlas():
+    """Charlas TED y de conferencias (data/charlas.json), que se muestran en Novedades."""
+    doc = cargar("charlas.json")
+    if doc is None:
+        return
+    vistos, urls = set(), set()
+    for c in doc.get("charlas", []):
+        cid = c.get("id")
+        for k in ("id", "titulo", "titulo_es", "orador", "evento", "tipo", "fecha", "idioma", "url", "tema", "resumen", "base", "fuente_resumen", "verificado"):
+            if not c.get(k):
+                errores.append(f"charlas: {cid} no tiene '{k}'")
+        if cid in vistos:
+            errores.append(f"charlas: id repetido {cid}")
+        vistos.add(cid)
+        for u in [c.get("url", "")] + list(c.get("alternativas", [])):
+            if not YOUTUBE_URL.fullmatch(str(u)):
+                errores.append(f"charlas: {cid} con URL de YouTube inválida: {u}")
+            if u in urls:
+                errores.append(f"charlas: URL repetida {u}")
+            urls.add(u)
+        if c.get("idioma") not in ("es", "en", "pt", "fr", "it", "de", "ja", "zh"):
+            errores.append(f"charlas: {cid} con idioma inválido")
+        if c.get("tipo") not in ("TED", "TEDx", "Conferencia"):
+            errores.append(f"charlas: {cid} con tipo inválido (TED, TEDx o Conferencia)")
+        if c.get("base") not in ("transcripcion", "cronica", "descripcion"):
+            errores.append(f"charlas: {cid}: 'base' dice de dónde sale el resumen (transcripcion, cronica o descripcion)")
+        if not str((c.get("fuente_resumen") or {}).get("url", "")).startswith("https://"):
+            errores.append(f"charlas: {cid}: la fuente del resumen necesita una URL https")
+        if not re.fullmatch(r"\d{4}-\d{2}(-\d{2})?", str(c.get("fecha", ""))):
+            errores.append(f"charlas: {cid}: fecha AAAA-MM o AAAA-MM-DD")
+        for k in ("vistas", "me_gusta", "suscriptores"):
+            if k in c and not (isinstance(c[k], int) and c[k] >= 0):
+                errores.append(f"charlas: {cid}: '{k}' tiene que ser un entero (lo mide tools/medir_charlas.py; nunca a mano)")
+        if ("vistas" in c) != ("medido" in c):
+            errores.append(f"charlas: {cid}: 'vistas' sin 'medido' (o al revés)")
+        if len(str(c.get("resumen", "")).split()) < 30:
+            errores.append(f"charlas: {cid}: el resumen es muy corto (regla: nunca solo el título)")
+
+
 def validar_cambios():
     ruta = os.path.join(RAIZ, "CHANGELOG.md")
     if not os.path.isfile(ruta):
@@ -861,6 +900,7 @@ validar_examenes()
 validar_spec_modulos()
 validar_candidatos_videos()
 validar_fuentes()
+validar_charlas()
 validar_cambios()
 validar_paginas()
 validar_asistente()

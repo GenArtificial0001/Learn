@@ -10,6 +10,12 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.60.0] - 2026-12-19
+
+### Agregado
+- **Charlas para entender la IA, en Novedades.** Una sección plegable arriba de todo con 16 charlas TED, TEDx y de conferencias de gente que trabaja en IA, en cuatro idiomas: 9 en inglés (Fei-Fei Li, Stuart Russell, Noriko Arai, Joy Buolamwini, Yejin Choi, Sal Khan, Greg Brockman, Gary Marcus y Mustafa Suleyman), 5 en español (Diego Fernández Slezak, Santiago Bilinkis, Cecilia Danesi, Juan Lombana y Marc Cortés), 1 en portugués (Mariana Perroni) y 1 en francés (Vincent Le Cerf). Cada una tiene su resumen en español, las ideas clave y de dónde sale el resumen (la crónica oficial del blog de TED o la descripción oficial de la charla), con filtros por idioma; la charla se ve en la misma página al tocar la imagen.
+- `data/charlas.json`, la validación de charlas en `tools/validar.py` y `tools/medir_charlas.py`, que la acción "Videos" corre para medir vistas, "me gusta" y canal de cada charla (nunca se escriben a mano). Spec: [docs/specs/charlas.md](docs/specs/charlas.md).
+
 ## [1.59.0] - 2026-12-19
 
 ### Agregado
