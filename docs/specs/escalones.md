@@ -22,7 +22,7 @@ Se clasifica por **lo que el programa es** (lo que da y quién lo emite), no por
 
 ## Cómo está armado
 
-- **Menú** (`index.html`, grupos): Inicio · Estudiá en Learn (Temario, Carrera de AI Engineer) · Aprendé de las empresas (Aprendé a usar) · Elegí dónde estudiar (los 7 escalones) · Al día (Novedades, Diccionario, Fuentes) · Mi avance (Progreso, Certificación) · Learn (Acerca). Cambios se abre desde el número de versión del pie.
+- **Menú** (`index.html`, grupos): Inicio · Estudiá en Learn (Ciclo básico común, Temario, Carrera de AI Engineer, Carrera de Ciencia de Datos) · Aprendé de las empresas (Aprendé a usar) · Elegí dónde estudiar (los 7 escalones) · Al día (Novedades, Diccionario, Fuentes) · Mi avance (Progreso, Certificación) · Learn (Acerca). Cambios se abre desde el número de versión del pie.
 - Cada escalón del menú es un `<details class="m-esc" data-esc="…">` que se abre y muestra: "Ver todo …" (la página del escalón) y **un submenú con sus programas**, que `app.js` (`llenarMenuEscalones`) arma desde `data/carreras.json`. Se abre solo el escalón de la página que estás viendo.
 - **Carpeta y página propia por escalón** (`doctorado/index.html`, …): las arma `tools/paginas.py`; la ruta está en `assets/js/rutas.js` (`SECCIONES`) y la dibuja `vistaEscalon` en `app.js`.
 - **Datos:** todo sigue en `data/carreras.json`.
@@ -60,7 +60,7 @@ La página del programa muestra cada materia con su desarrollo (desplegable), su
 - 01 Doctorado: sin programas (hay un thread aparte que los suma).
 - 04 Universitario: solo materias sueltas (Stanford, CMU, Berkeley); faltan carreras de grado y pregrado.
 - 03 Posgrados: solo el certificado de posgrado de CMU.
-- "Estudiá en Learn" todavía usa Temario y Carrera de AI Engineer; el ciclo básico común y la carrera de Ciencia de Datos propios quedan para un paso siguiente.
+- "Estudiá en Learn" (ciclo básico común y carrera de Ciencia de Datos): hecho en 1.49.0, ver [escuela.md](escuela.md).
 
 ## Registro
 

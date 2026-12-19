@@ -432,6 +432,38 @@ def validar_programas(publicadas, lecciones):
             errores.append(f"{i}: lección de programa que ningún módulo de carreras.json usa")
 
 
+def validar_escuela(publicadas):
+    """data/escuela.json: carreras propias de "Estudiá en Learn" (ciclo básico común y Ciencia de Datos). Cada
+    materia va con desarrollo propio + "estudialo" (decisión 0021), con las mismas reglas que en los programas."""
+    e = cargar("escuela.json")
+    if not e:
+        return
+    ids = [c.get("id") for c in e.get("carreras", [])]
+    if ids != ["ciclo-basico", "ciencia-de-datos"]:
+        errores.append("escuela.json: las carreras tienen que ser ciclo-basico y ciencia-de-datos (cada una tiene su carpeta)")
+    for c in e.get("carreras", []):
+        if len(str(c.get("md", "")).split()) < 80:
+            errores.append(f"escuela.json {c.get('id')}: falta la presentación 'md' desarrollada")
+        if not c.get("modulos"):
+            errores.append(f"escuela.json {c.get('id')}: no tiene materias")
+        for i, m in enumerate(c.get("modulos", []), 1):
+            donde = f"escuela.json {c.get('id')} materia {i} ({m.get('titulo')})"
+            des = str(m.get("desarrollo") or "")
+            if len(des.split()) < MIN_PALABRAS["materia"]:
+                errores.append(f"{donde}: el 'desarrollo' tiene {len(des.split())} palabras; tiene que tener al menos {MIN_PALABRAS['materia']}")
+            for t in ("¿Qué es", "Qué aprendés", "Por qué importa"):
+                if _norm(t).strip("¿") not in _norm(des):
+                    errores.append(f"{donde}: al 'desarrollo' le falta la parte '{t}'")
+            faltan = [t for t in m.get("temas", []) if _norm(t)[:30] not in _norm(des)]
+            if not m.get("temas") or faltan:
+                errores.append(f"{donde}: faltan temas o el desarrollo no los explica: {faltan[:3]}")
+            if not m.get("estudialo"):
+                errores.append(f"{donde}: falta 'estudialo'")
+            for x in m.get("estudialo", []):
+                if x not in publicadas:
+                    errores.append(f"{donde}: 'estudialo' nombra {x}, que no está publicada")
+
+
 def main():
     temario = cargar("temario.json")
     indice = cargar("lecciones/indice.json")
@@ -512,6 +544,7 @@ def main():
     validar_archivo_noticias(noticias, urls, nids)
     validar_diccionario(vistos, lecciones)
     validar_programas(vistos, lecciones)
+    validar_escuela(vistos)
     prox = progreso.get("proximo", {})
     if prox.get("temario") and prox["temario"] in vistos:
         errores.append(f"progreso: próxima lección {prox['temario']} ya está publicada")

@@ -37,6 +37,9 @@
     acerca: { dir: "acerca" },
     certificacion: { dir: "certificacion", param: "curso" },
     verificar: { dir: "verificar", param: "codigo" },
+    // Estudiá en Learn: las carreras propias armadas con lecciones de Learn (data/escuela.json)
+    "ciclo-basico": { dir: "ciclo-basico" },
+    "ciencia-de-datos": { dir: "ciencia-de-datos" },
     // Elegí dónde estudiar: un escalón por carpeta, del más alto al más corto
     doctorado: { dir: "doctorado" },
     maestrias: { dir: "maestrias" },

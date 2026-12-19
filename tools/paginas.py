@@ -29,6 +29,8 @@ PAGINAS = {
     "cambios": ("Cambios", "Qué cambió en cada versión de Learn."),
     "acerca": ("Acerca", "Qué es Learn, en qué se basa y cómo se actualiza."),
     "certificacion": ("Certificación", "Certificación de finalización de los cursos de Learn: cuestionarios, exámenes de módulo y examen final integrador. No es un título oficial."),
+    "ciclo-basico": ("Ciclo básico común", "El ciclo básico común de Learn: probabilidad y estadística, álgebra lineal, análisis matemático, lógica, Python, algoritmos y bases de datos."),
+    "ciencia-de-datos": ("Carrera de Ciencia de Datos", "La carrera de Ciencia de Datos de Learn: SQL, estadística aplicada, Pandas, visualización, Power BI, pipelines, machine learning, NLP y proyecto final."),
     "doctorado": ("01. Doctorado", "Doctorados (PhD) en Inteligencia Artificial e investigación: qué son, cuánto duran y cómo se entra."),
     "maestrias": ("02. Maestrías", "Maestrías (MSc, Másters y MBA) en Inteligencia Artificial, con su temario estudiado módulo por módulo en Learn."),
     "posgrados": ("03. Posgrados", "Especializaciones, diplomaturas y certificados de posgrado en Inteligencia Artificial, módulo por módulo."),

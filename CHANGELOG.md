@@ -10,6 +10,13 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.49.0] - 2026-12-19
+
+### Agregado
+- **Ciclo básico común**, en Estudiá en Learn: 7 materias que comparten las carreras de Learn, como el primer año de una facultad. Matemática (probabilidad y estadística, álgebra lineal, análisis matemático, lógica y matemática discreta) y programación (Python para IA y datos, algoritmos y estructuras de datos, bases de datos y SQL).
+- **Carrera de Ciencia de Datos** de Learn: 12 materias en 5 áreas (análisis de datos, ingeniería de datos, machine learning, deep learning y lenguaje natural, y proyecto final).
+- Cada materia tiene su explicación propia (qué es, qué aprendés, por qué importa para la IA, un ejemplo y los errores comunes) y "Estudialo en Learn" con las lecciones completas para estudiarla. Cada página muestra tu avance y te lleva a la próxima lección que te falta.
+
 ## [1.48.0] - 2026-12-19
 
 ### Agregado

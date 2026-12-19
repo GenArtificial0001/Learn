@@ -1019,6 +1019,51 @@
     if (abrir) setTimeout(() => document.getElementById("mod-" + abrir)?.scrollIntoView({ block: "start" }), 0);
   }
 
+  // ---------- Estudiá en Learn: ciclo básico común y carrera de Ciencia de Datos ----------
+  // Carreras propias armadas con lecciones que ya están en Learn (data/escuela.json). Cada materia tiene su
+  // desarrollo propio y "Estudialo en Learn" con las lecciones completas, como las materias de los escalones.
+  async function vistaEscuela(id) {
+    const d = await datos();
+    const E = await cargar("data/escuela.json");
+    const c = (E.carreras || []).find((x) => x.id === id);
+    if (!c) { app.innerHTML = '<h1>No encontrado</h1><p><a href="#/">Volver al inicio</a></p>'; return; }
+    const tit = new Map(leccionesPublicadas(d.indice).map((l) => [l.id, l.titulo]));
+    const est = leer(LS_ESTUDIADAS);
+    const ms = c.modulos || [];
+    const todas = [...new Set(ms.flatMap((m) => m.estudialo || []))];
+    const hechas = todas.filter((x) => est[x]).length;
+    const listas = ms.filter((m) => (m.estudialo || []).every((x) => est[x])).length;
+    const sig = ms.flatMap((m) => m.estudialo || []).find((x) => tit.has(x) && !est[x]);
+    const otra = (E.carreras || []).filter((x) => x.id !== id);
+    app.innerHTML = `
+      <p class="small muted no-voz migas">Estudiá en Learn › ${esc(c.titulo)}</p>
+      <h1>${esc(c.titulo)}</h1>
+      ${E.frase ? `<p class="car-frase">${esc(E.frase)}</p>` : ""}
+      <div class="card">${md(c.md || "")}</div>
+      <div class="btn-row" style="margin-top:14px">${sig ? `<a class="btn" href="#/leccion/${esc(sig)}">${hechas ? "Seguir donde quedaste" : "Empezar"}: ${esc(tit.get(sig))}</a>` : ""}${otra.map((o) => `<a class="btn secondary" href="#/${esc(o.id)}">${esc(o.titulo)}</a>`).join("")}</div>
+      <div class="grid cols-4" style="margin-top:14px">
+        <div class="card stat"><div class="num">${ms.length}</div><div class="label">materias</div></div>
+        <div class="card stat"><div class="num">${todas.length}</div><div class="label">lecciones de Learn</div></div>
+        <div class="card stat"><div class="num">${listas}/${ms.length}</div><div class="label">materias hechas</div></div>
+        <div class="card stat"><div class="num">${hechas}/${todas.length}</div><div class="label">lecciones estudiadas por vos</div></div>
+      </div>
+      <h2>Las materias</h2>
+      <ol class="prog-mods">
+        ${ms.map((m, i) => {
+          const hecha = (m.estudialo || []).every((x) => est[x]);
+          const previa = ms[i - 1];
+          return `${m.area && (!previa || previa.area !== m.area) ? `<li class="pm-area"><h3>${esc(m.area)}</h3></li>` : ""}<li class="card prog-mod${hecha ? " hecha" : ""}">
+            <div class="pm-cab"><span class="pm-n">Materia ${i + 1}</span>${hecha ? ` <span class="chip ok">${Ico("check")} estudiada</span>` : ""}</div>
+            <h3>${esc(m.titulo)}</h3>
+            <details class="pm-des"><summary>Leer el desarrollo de la materia</summary>${md(m.desarrollo || "")}</details>
+            ${(m.temas || []).length ? `<b class="small">Temas</b><ul class="pm-temas">${m.temas.map((t) => `<li>${mdInline(t)}</li>`).join("")}</ul>` : ""}
+            <b class="small">Estudialo en Learn</b>
+            <ul class="pm-estudialo no-voz">${(m.estudialo || []).map((x) => `<li>${tit.has(x) ? `<a href="#/leccion/${esc(x)}">${esc(x)} · ${esc(tit.get(x))}</a>${est[x] ? ` <span class="chip ok">${Ico("check")}</span>` : ""}` : esc(x)}</li>`).join("")}</ul>
+          </li>`;
+        }).join("")}
+      </ol>`;
+  }
+
   // ---------- Un escalón de Elegí dónde estudiar ----------
   // Qué es el escalón (desarrollado en data/carreras.json → escalones) y sus programas, cada uno con la misma
   // etiqueta para comparar: duración, modalidad, país, precio y nivel, y el enlace para estudiarlo en Learn.
@@ -2196,6 +2241,7 @@
       else if (r === "carreras") await vistaCarreras(param ? decodeURIComponent(param) : null);
       else if (r === "programa" && param) await vistaPrograma(decodeURIComponent(param));
       else if (ESCALONES.includes(r)) await vistaEscalon(r);
+      else if (r === "ciclo-basico" || r === "ciencia-de-datos") await vistaEscuela(r);
       else if (r === "leccion" && param) await vistaLeccion(decodeURIComponent(param));
       else if (r === "noticias") await vistaNoticias();
       else if (r === "progreso") await vistaProgreso();

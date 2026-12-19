@@ -17,6 +17,7 @@ Si una spec tiene preguntas pendientes, también figuran en "Preguntas abiertas"
 | [Progreso en el navegador](progreso-en-navegador.md) | Hecha (probada en el sitio publicado) | 17/12/2026 |
 | [Respuestas de los cuestionarios y sonido](respuestas-y-sonido.md) | Hecha | 18/12/2026 |
 | [Diccionario de IA](diccionario.md) | En curso (videos y términos nuevos por tandas) | 18/12/2026 |
+| [Estudiá en Learn: ciclo básico y Ciencia de Datos](escuela.md) | Hecha | 19/12/2026 |
 | [Elegí dónde estudiar: los 7 escalones](escalones.md) | En curso (estructura hecha) | 19/12/2026 |
 | [Asistente de IA flotante](asistente.md) | Hecha (falta que el responsable cargue la clave) | 18/12/2026 |
 | [Cuentas, progreso por persona y base de datos](cuentas-y-base-de-datos.md) | Objetivo, sin diseño | 17/12/2026 |
