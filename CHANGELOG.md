@@ -10,6 +10,11 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.56.0] - 2026-12-19
+
+### Cambiado
+- **El Temario ahora es Grado Learn**, el programa de grado en Inteligencia Artificial de Learn, y está en el menú dentro de 04. Universitario, primero y destacado. Recopila los programas de Berkeley, Stanford, MIT, Tokio, Tsinghua y la UTN, y va a sumar los temas de las carreras de grado del escalón. Son las mismas lecciones: tus enlaces, tu avance y tus certificaciones siguen igual. Los cursos de Certificación se llaman ahora "Grado Learn, bloque A", "B" y "C".
+
 ## [1.55.0] - 2026-12-19
 
 ### Agregado

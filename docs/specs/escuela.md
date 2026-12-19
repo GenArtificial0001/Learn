@@ -6,7 +6,7 @@
 
 ## Qué es
 
-El grupo "Estudiá en Learn" del menú reúne las carreras propias de Learn: **Ciclo básico común** (`ciclo-basico/`), **Temario** (`temario/`), **Carrera de AI Engineer** (`carreras/`) y **Carrera de Ciencia de Datos** (`ciencia-de-datos/`). Se acordó con el responsable de Learn el 18/12/2026 (ciclo básico con matemática, estadística y Python; carreras de IA y de Ciencia de Datos).
+El grupo "Estudiá en Learn" del menú reúne las carreras propias de Learn: **Ciclo básico común** (`ciclo-basico/`), **Carrera de AI Engineer** (`carreras/`) y **Carrera de Ciencia de Datos** (`ciencia-de-datos/`). Se acordó con el responsable de Learn el 18/12/2026 (ciclo básico con matemática, estadística y Python; carreras de IA y de Ciencia de Datos).
 
 ## Datos
 

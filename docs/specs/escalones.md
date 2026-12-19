@@ -22,7 +22,7 @@ Se clasifica por **lo que el programa es** (lo que da y quién lo emite), no por
 
 ## Cómo está armado
 
-- **Menú** (`index.html`, grupos): Inicio · Estudiá en Learn (Ciclo básico común, Temario, Carrera de AI Engineer, Carrera de Ciencia de Datos) · Aprendé de las empresas (Aprendé a usar) · Elegí dónde estudiar (los 7 escalones) · Al día (Novedades, Diccionario, Fuentes) · Mi avance (Progreso, Certificación) · Learn (Acerca). Cambios se abre desde el número de versión del pie.
+- **Menú** (`index.html`, grupos): Inicio · Estudiá en Learn (Ciclo básico común, Carrera de AI Engineer, Carrera de Ciencia de Datos; Grado Learn, el antes llamado Temario, está dentro de 04. Universitario) · Aprendé de las empresas (Aprendé a usar) · Elegí dónde estudiar (los 7 escalones) · Al día (Novedades, Diccionario, Fuentes) · Mi avance (Progreso, Certificación) · Learn (Acerca). Cambios se abre desde el número de versión del pie.
 - Cada escalón del menú es un `<details class="m-esc" data-esc="…">` que se abre y muestra: "Ver todo …" (la página del escalón) y **un submenú con sus programas**, que `app.js` (`llenarMenuEscalones`) arma desde `data/carreras.json`. Se abre solo el escalón de la página que estás viendo.
 - **Carpeta y página propia por escalón** (`doctorado/index.html`, …): las arma `tools/paginas.py`; la ruta está en `assets/js/rutas.js` (`SECCIONES`) y la dibuja `vistaEscalon` en `app.js`.
 - **Datos:** todo sigue en `data/carreras.json`.
@@ -51,6 +51,10 @@ Pedido del responsable de Learn (19/12/2026): en cada escalón, Learn arma **su 
 - Lo demás es igual que cualquier programa: cada materia con su lección C-PPPMM completa o con `desarrollo` + `estudialo` (lo que Learn ya enseña), `temas`, etiqueta (`duracion`, `modalidad`, `otorga` = "Certificación de finalización de Learn. No es un título oficial.", `admision`, `pais` = "Online", `nivel`), `url` = la página del escalón en Learn (por ejemplo `https://genartificial0001.github.io/Learn/maestrias/`), `costo` = `{"monto": 0, "moneda": "ARS", "fuente": "https://genartificial0001.github.io/Learn/", "consultado": "AAAA-MM-DD"}` y banco de examen final.
 - **Cómo se arma:** juntá los temas de todos los programas del escalón, agrupá los que se repiten (eso es el núcleo), ordená de lo básico a lo avanzado y sumá lo valioso que aparece en uno solo. Cada materia nombra en `de` todos los programas que la enseñan.
 
+### Universitario: el programa de Learn es Grado Learn (el antes llamado Temario)
+
+El responsable de Learn pidió (19/12/2026) que el Temario pase a Universitario como su programa de Learn, con el nombre "Grado Learn" (eligió entre "Universidad Learn" y "Grado Learn"; "Universidad" en el nombre puede traer problemas legales en Argentina). Por eso **en Universitario no hay un programa síntesis en `carreras.json` y el pp 173 queda sin usar**: Grado Learn es `data/temario.json`, con sus lecciones L-, la dirección `temario/` y los ids de curso `temario-a`, `temario-b` y `temario-c`, así no cambia ningún enlace, avance ni certificación. El menú lo muestra primero dentro de 04. Universitario y la página del escalón, arriba y destacado. Cada módulo de `temario.json` puede llevar `de` (ids de programas de Universitario de los que sale; `validar.py` lo controla) y se muestra como "Sale de: …". Los temas de las carreras de grado que Grado Learn no cubre se suman como módulos o lecciones L- nuevas, completas, siguiendo UPDATE.md.
+
 ## Materias de carreras largas: desarrollo propio + "Estudialo en Learn"
 
 El responsable de Learn eligió el 19/12/2026 ("Desarrollo + lecciones de Learn") que en una carrera de grado, maestría o posgrado **no se escriba una lección nueva para cada materia que Learn ya enseña**. Decisión [0021](../decisiones/0021-materias-con-estudialo.md). Cada módulo de `modulos` de un programa va de una de estas dos formas:
@@ -74,6 +78,7 @@ La página del programa muestra cada materia con su desarrollo (desplegable), su
 
 ## Registro
 
+- 19/12/2026: el Temario pasa a ser Grado Learn, el programa de Learn de Universitario (1.56.0).
 - 19/12/2026: programa síntesis de Learn por escalón (`sintesis`, `de`, pp 170–176) (1.54.0).
 - 19/12/2026: 01 Doctorado con 12 programas (pp 38–49): CMU, Stanford, MIT, Berkeley, ETH, Oxford AIMS, Tsinghua, Peking, NYU, Tokio, Kioto y UBA; 5 lecciones nuevas de investigación (C-3804, C-3805, C-3806, C-4003, C-4302) que usan como "Estudialo" los demás (1.53.0).
 - 19/12/2026: campo `lineas` (líneas de investigación) en ficha y página del programa (1.48.0).

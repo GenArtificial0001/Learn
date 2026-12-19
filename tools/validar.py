@@ -456,6 +456,19 @@ def validar_programas(publicadas, lecciones):
             errores.append(f"{i}: lección de programa que ningún módulo de carreras.json usa")
 
 
+def validar_grado():
+    """Grado Learn (data/temario.json) es el programa de Learn del escalón Universitario: el campo opcional "de"
+    de cada módulo nombra programas de carreras.json con escalon "universitario" (docs/specs/escalones.md)."""
+    t = cargar("temario.json") or {}
+    c = cargar("carreras.json") or {}
+    uni = {p.get("id") for p in c.get("programas", []) if p.get("escalon") == "universitario"}
+    for b in t.get("bloques", []):
+        for m in b.get("modulos", []):
+            for x in m.get("de", []) or []:
+                if x not in uni:
+                    errores.append(f"temario.json {m.get('id')}: 'de' nombra {x}, que no es un programa de Universitario")
+
+
 def validar_escuela(publicadas):
     """data/escuela.json: carreras propias de "Estudiá en Learn" (ciclo básico común y Ciencia de Datos). Cada
     materia va con desarrollo propio + "estudialo" (decisión 0021), con las mismas reglas que en los programas."""
@@ -569,6 +582,7 @@ def main():
     validar_diccionario(vistos, lecciones)
     validar_programas(vistos, lecciones)
     validar_escuela(vistos)
+    validar_grado()
     prox = progreso.get("proximo", {})
     if prox.get("temario") and prox["temario"] in vistos:
         errores.append(f"progreso: próxima lección {prox['temario']} ya está publicada")
