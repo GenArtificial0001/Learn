@@ -10,6 +10,11 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.47.2] - 2026-12-19
+
+### Arreglado
+- **Lecciones en el celular:** algunas lecciones quedaban un poco más anchas que la pantalla y se movían de costado. Ahora el código, las tablas y los diagramas se deslizan dentro de su recuadro y la página queda fija.
+
 ## [1.47.1] - 2026-12-19
 
 ### Arreglado
