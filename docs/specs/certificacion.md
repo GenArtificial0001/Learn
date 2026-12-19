@@ -49,3 +49,4 @@ Con la web estática las respuestas están en el repositorio público y el avanc
 - 17/12/2026: exámenes finales de IBM AI Engineering, la ruta de AI Engineering de DeepLearning.AI, Hugging Face y Anthropic Academy al terminar sus módulos; 40 cursos, 40 certificables (1.40.0).
 - 18/12/2026: entra la Carrera de Data Scientist de Coderhouse (curso 41, completo) con su banco de 15 preguntas en `data/examenes/coderhouse-carrera-data-scientist.json` (1.44.0).
 - 18/12/2026: entra ORT Argentina, Analista de Sistemas + IA & Data Science (curso 42, completo) con su banco de 15 preguntas en `data/examenes/ort-analista-sistemas-ia-data-science.json` (1.45.0).
+- 19/12/2026: entran los 12 doctorados del escalón 01 Doctorado (pp 38–49), cada uno con su banco de 15 preguntas en `data/examenes/<id>.json` (1.53.0).

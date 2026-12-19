@@ -10,6 +10,14 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.53.0] - 2026-12-19
+
+### Agregado
+- **01. Doctorado (PhD / Investigación): 12 doctorados de los mejores del mundo en IA, Machine Learning y Ciencia de Datos**, de 7 países: Carnegie Mellon (PhD in Machine Learning), Stanford (PhD in Computer Science), MIT (doctorado de EECS, área IA y decisión), UC Berkeley (PhD de EECS, área IA), ETH Zürich (doctorado en Computer Science), Oxford (CDT en Autonomous Intelligent Machines and Systems), Tsinghua (PhD in Advanced Computing), Peking University (doctorado en Ciencia y Tecnología de la Inteligencia), NYU (PhD in Data Science), Universidad de Tokio (doctorado en Computer Science), Universidad de Kioto (doctorado en Informática, curso de Ciencia y Tecnología de la Inteligencia) y UBA (Doctorado en Ciencias de la Computación). Todo sale de las páginas oficiales, con fuente.
+- Cada ficha tiene duración, modalidad, título que otorga (cuando la institución lo publica), admisión, país, precio y financiamiento, y sus **líneas de investigación**. Cada etapa del doctorado (materias, exámenes de calificación, propuesta, docencia, tesis y defensa) va desarrollada con todos sus temas oficiales y "Estudialo en Learn"; cada doctorado tiene su examen final de 15 preguntas.
+- **5 lecciones nuevas de formación en investigación** (lo que Learn no cubría), que también usan los otros doctorados: C-3804 oratoria, escritura científica y docencia; C-3805 la propuesta de tesis; C-3806 investigación de tesis y defensa; C-4003 el examen de calificación en investigación; C-4302 mini-proyectos y rotaciones de investigación. 23 términos nuevos en el diccionario.
+- ETH, Oxford, Tsinghua, Peking, Tokio y Kioto publican sus aranceles en francos, libras, yuanes y yenes: los montos están en la nota de la ficha y no suman al contador. NYU y la UBA no publican arancel (en la UBA los cursos son sin costo para admitidos).
+
 ## [1.52.1] - 2026-12-19
 
 ### Arreglado

@@ -57,13 +57,14 @@ La página del programa muestra cada materia con su desarrollo (desplegable), su
 
 ## Pendiente
 
-- 01 Doctorado: sin programas (hay un thread aparte que los suma).
+- 01 Doctorado: 12 programas (pp 38 a 49), hecho en 1.53.0. Se pueden sumar más con los mismos números libres del rango (no queda ninguno: 38–49 está completo; si hace falta, acordar otro rango).
 - 04 Universitario: solo materias sueltas (Stanford, CMU, Berkeley); faltan carreras de grado y pregrado.
 - 03 Posgrados: solo el certificado de posgrado de CMU.
 - "Estudiá en Learn" (ciclo básico común y carrera de Ciencia de Datos): hecho en 1.49.0, ver [escuela.md](escuela.md).
 
 ## Registro
 
+- 19/12/2026: 01 Doctorado con 12 programas (pp 38–49): CMU, Stanford, MIT, Berkeley, ETH, Oxford AIMS, Tsinghua, Peking, NYU, Tokio, Kioto y UBA; 5 lecciones nuevas de investigación (C-3804, C-3805, C-3806, C-4003, C-4302) que usan como "Estudialo" los demás (1.53.0).
 - 19/12/2026: campo `lineas` (líneas de investigación) en ficha y página del programa (1.48.0).
 - 19/12/2026: materias con `desarrollo` + `estudialo` + `area` (1.47.0), por elección del responsable.
 - 19/12/2026: campo `pp` (número de programa fijo, por rangos de escalón) y campo `admision` con su fila en la etiqueta (1.46.1).
