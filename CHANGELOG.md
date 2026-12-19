@@ -10,6 +10,11 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.55.0] - 2026-12-19
+
+### Agregado
+- **04. Universitario: 3 carreras de grado más, de Japón y Argentina.** Universidad Hitotsubashi, Facultad de Ciencia de Datos Social (Japón, abierta en 2023; 11 materias y bloques que unen ciencias sociales, estadística, IA y programación); UBA, Licenciatura en Ciencias de Datos de Exactas (Argentina, gratuita; CBC, 14 materias del segundo ciclo con su descripción oficial, optativas del tercer ciclo y tesis), y UTN, Licenciatura en Inteligencia Artificial, Plan 2026 (Argentina, gratuita; las 26 asignaturas en 18 materias, con los contenidos mínimos oficiales de la Ordenanza 2188). Cada materia tiene su desarrollo propio y "Estudialo en Learn", y cada carrera su examen final de 12 preguntas. Con estas, Universitario tiene 8 carreras de grado completas.
+
 ## [1.54.0] - 2026-12-19
 
 ### Agregado
