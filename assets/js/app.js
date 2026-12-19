@@ -148,9 +148,9 @@
     const progs = C.programas || [];
     document.querySelectorAll("#menu details.m-esc").forEach((det) => {
       const lista = det.querySelector(".m-lista");
-      const ps = progs.filter((p) => p.escalon === det.dataset.esc);
+      const ps = progs.filter((p) => p.escalon === det.dataset.esc).sort((a, b) => (b.sintesis ? 1 : 0) - (a.sintesis ? 1 : 0));
       lista.insertAdjacentHTML("beforeend", ps.length
-        ? ps.map((p) => `<a href="#/programa/${esc(p.id)}" data-r="programa-${esc(p.id)}">${esc(p.nombre)} <span class="m-sub">${esc(String(p.institucion).split(",")[0])}</span></a>`).join("")
+        ? ps.map((p) => `<a href="#/programa/${esc(p.id)}" data-r="programa-${esc(p.id)}"${p.sintesis ? ' class="m-learn"' : ""}>${esc(p.nombre)} <span class="m-sub">${p.sintesis ? "Programa de Learn" : esc(String(p.institucion).split(",")[0])}</span></a>`).join("")
         : `<span class="m-vacio">Todavía sin programas</span>`);
     });
     setMenu(document.querySelector("#menu a.active")?.dataset.r || menuPendiente);
@@ -222,6 +222,7 @@
     let total = 0, estimado = 0;
     const fechas = [];
     ((carreras && carreras.programas) || []).forEach((p) => {
+      if (p.sintesis) return; // el programa síntesis es de Learn: no tiene precio de inscripción de afuera
       const k = p.costo;
       if (!k || k.sin_precio || typeof k.monto !== "number") { sin.push(p); return; }
       const ars = AV.precioPesos(k, cot);
@@ -1083,7 +1084,8 @@
     if (!e) { app.innerHTML = '<h1>No encontrado</h1><p><a href="#/">Volver al inicio</a></p>'; return; }
     const des = desgloseAvance(d);
     const pubG = new Set(leccionesPublicadas(indice).map((l) => l.id));
-    const progs = (C.programas || []).filter((p) => p.escalon === id);
+    const progs = (C.programas || []).filter((p) => p.escalon === id).sort((a, b) => (b.sintesis ? 1 : 0) - (a.sintesis ? 1 : 0));
+    const nombreDe = new Map((C.programas || []).map((p) => [p.id, p]));
     const i = (C.escalones || []).indexOf(e);
     const ant = C.escalones[i - 1], sig = C.escalones[i + 1];
     const fila = (t, v) => (v ? `<div><dt>${esc(t)}</dt><dd>${esc(v)}</dd></div>` : "");
@@ -1096,8 +1098,9 @@
         <p>Cada ficha tiene la misma etiqueta para comparar. Tocá <b>Estudialo en Learn</b> para ver sus módulos oficiales y la lección de Learn que desarrolla cada uno.</p>
         <div class="esc-fichas">${progs.map((p) => {
           const n = (p.modulos || []).length, k = (p.modulos || []).filter((m) => leccionesMateria(m).length && leccionesMateria(m).every((x) => pubG.has(x))).length, fp = des.porId.get(p.id);
-          return `<article class="card esc-ficha">
-            <span class="p-inst">${esc(p.institucion)}</span>
+          const fuentesS = p.sintesis ? [...new Set((p.modulos || []).flatMap((m) => m.de || []))].filter((x) => nombreDe.has(x)) : [];
+          return `<article class="card esc-ficha${p.sintesis ? " esc-learn" : ""}">
+            <span class="p-inst">${p.sintesis ? `<span class="chip accent">Programa de Learn</span> Recopila ${fuentesS.length} programas de este escalón` : esc(p.institucion)}</span>
             <h3>${esc(p.nombre)}</h3>
             <dl class="esc-etiqueta">
               ${fila("Duración", p.duracion)}${fila("Modalidad", p.modalidad)}${fila("Qué da", p.otorga)}${fila("Admisión", p.admision)}${fila("País", p.pais)}${fila("Precio", precioFicha(p.costo, C.cotizacion))}${fila("Nivel", p.nivel)}
@@ -1165,6 +1168,7 @@
             <div class="pm-cab"><span class="pm-n">Materia ${i + 1}</span>${hecha ? ` <span class="chip ok">${Ico("check")} estudiada</span>` : ""}</div>
             <h3>${esc(m.titulo)}</h3>
             <details class="pm-des"><summary>Leer el desarrollo de la materia</summary>${md(m.desarrollo || "")}</details>
+            ${(m.de || []).length ? `<p class="small muted pm-de">Sale de: ${m.de.map((x) => { const q = (C.programas || []).find((y) => y.id === x); return q ? `<a href="#/programa/${esc(q.id)}">${esc(String(q.institucion).split(",")[0])}</a>` : ""; }).filter(Boolean).join(" · ")}</p>` : ""}
             ${(m.temas || []).length ? `<b class="small">Temas oficiales</b><ul class="pm-temas">${m.temas.map((t) => `<li>${mdInline(t)}</li>`).join("")}</ul>` : ""}
             <b class="small">Estudialo en Learn</b>
             <ul class="pm-estudialo no-voz">${m.estudialo.map((x) => `<li>${tit.has(x) ? `<a href="#/leccion/${esc(x)}">${esc(x)} · ${esc(tit.get(x))}</a>${est[x] ? ` <span class="chip ok">${Ico("check")}</span>` : ""}` : esc(x)}</li>`).join("")}</ul>
@@ -1174,6 +1178,7 @@
           return `<li class="card prog-mod${ok && est[m.leccion] ? " hecha" : ""}">
             <div class="pm-cab"><span class="pm-n">Módulo ${i + 1}</span>${ok && est[m.leccion] ? ` <span class="chip ok">${Ico("check")} estudiado</span>` : ""}</div>
             <h3>${ok ? `<a href="#/leccion/${esc(m.leccion)}">${esc(m.titulo)}</a>` : esc(m.titulo)}</h3>
+            ${(m.de || []).length ? `<p class="small muted pm-de">Sale de: ${m.de.map((x) => { const q = (C.programas || []).find((y) => y.id === x); return q ? `<a href="#/programa/${esc(q.id)}">${esc(String(q.institucion).split(",")[0])}</a>` : ""; }).filter(Boolean).join(" · ")}</p>` : ""}
             ${(m.temas || []).length ? `<b class="small">Temas</b><ul class="pm-temas">${m.temas.map((t) => `<li>${mdInline(t)}</li>`).join("")}</ul>` : ""}
             ${ok ? `<a class="btn" href="#/leccion/${esc(m.leccion)}">Estudiar el módulo ${i + 1}</a>` : `<p class="small muted">La lección de este módulo se está escribiendo.</p>`}
           </li>`;

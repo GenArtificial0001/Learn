@@ -269,6 +269,8 @@ def validar_carreras():
                 errores.append(f"carreras.json escalón {e.get('id')}: falta '{k}'")
         if len(str(e.get("md", ""))) < 400:
             errores.append(f"carreras.json escalón {e.get('id')}: el texto 'md' es muy corto (nunca solo el título)")
+    SINTESIS_PP = {e: 170 + i for i, e in enumerate(ESCALONES)}  # doctorado 170 … cursos 176
+    sintesis_vistas = set()
     pids = set()
     for p in c.get("programas", []):
         if p.get("id") in pids:
@@ -279,6 +281,28 @@ def validar_carreras():
                 errores.append(f"carreras.json programa {p.get('id')}: falta '{k}'")
         if "lineas" in p and (not isinstance(p["lineas"], list) or not 3 <= len(p["lineas"]) <= 20 or not all(isinstance(x, str) and len(x.split()) >= 2 for x in p["lineas"])):
             errores.append(f"carreras.json programa {p.get('id')}: 'lineas' tiene que ser una lista de 3 a 20 líneas de investigación, cada una con al menos dos palabras")
+        if p.get("sintesis"):
+            # programa síntesis de Learn: recopila los temas de los programas de su escalón (docs/specs/escalones.md)
+            pp_s = SINTESIS_PP.get(p.get("escalon"))
+            if p.get("institucion") != "Learn":
+                errores.append(f"carreras.json {p.get('id')}: un programa síntesis lleva institucion 'Learn'")
+            if p.get("pp") != pp_s:
+                errores.append(f"carreras.json {p.get('id')}: el programa síntesis de {p.get('escalon')} lleva pp {pp_s}")
+            if p.get("escalon") in sintesis_vistas:
+                errores.append(f"carreras.json {p.get('id')}: ya hay un programa síntesis en {p.get('escalon')}")
+            sintesis_vistas.add(p.get("escalon"))
+            del_escalon = {q.get("id") for q in c.get("programas", []) if q.get("escalon") == p.get("escalon") and not q.get("sintesis")}
+            usados = set()
+            for mi, m in enumerate(p.get("modulos", []), 1):
+                de = m.get("de") or []
+                if not de:
+                    errores.append(f"carreras.json {p.get('id')} módulo {mi}: falta 'de' (de qué programas del escalón sale)")
+                for x in de:
+                    if x not in del_escalon:
+                        errores.append(f"carreras.json {p.get('id')} módulo {mi}: 'de' nombra {x}, que no es un programa de {p.get('escalon')}")
+                usados |= set(de)
+            if len(del_escalon) >= 2 and len(usados) < 2:
+                errores.append(f"carreras.json {p.get('id')}: un programa síntesis tiene que recopilar temas de al menos 2 programas del escalón")
         if p.get("escalon") not in ESCALONES:
             errores.append(f"carreras.json programa {p.get('id')}: escalón desconocido {p.get('escalon')} (uno de {', '.join(ESCALONES)})")
         if p.get("grupo") not in grupos:

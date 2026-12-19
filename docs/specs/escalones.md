@@ -41,6 +41,16 @@ Un programa nuevo entra **completo** como cualquier programa de `data/carreras.j
 - El programa nuevo va **al final** de `programas`; no se reordena la lista (cambiaría el número de los que no tienen `pp`).
 - El submenú y la página del escalón lo muestran solos: no hace falta tocar `index.html` ni `app.js`.
 
+## El programa de Learn de cada escalón (síntesis)
+
+Pedido del responsable de Learn (19/12/2026): en cada escalón, Learn arma **su propio programa**, un híbrido que recopila los temas de todos los programas de ese escalón para hacer "el mejor curso del mundo" de ese nivel, igual que el Temario recopila temas de distintas universidades. Ejemplos: "Maestría Learn en Inteligencia Artificial", "Posgrado Learn …".
+
+- Es un programa más de `programas`, con `"sintesis": true`, `"institucion": "Learn"`, su `escalon` y un **`pp` reservado**: doctorado 170, maestrias 171, posgrados 172, universitario 173, terciario 174, certificaciones 175, cursos 176. Hay uno solo por escalón. `validar.py` controla todo esto.
+- Va al final de `programas`, como cualquier programa nuevo. La página del escalón y el submenú lo muestran **primero y destacado** ("Programa de Learn · Recopila N programas de este escalón"); no cuenta en el Dinero ahorrado (no es un precio de afuera).
+- Cada módulo o materia lleva **`de`**: la lista de ids de los programas del mismo escalón de los que sale ese tema (al menos uno; el programa entero tiene que recopilar de al menos 2 programas si el escalón tiene 2 o más). La página del programa lo muestra como "Sale de: CMU · Johns Hopkins …".
+- Lo demás es igual que cualquier programa: cada materia con su lección C-PPPMM completa o con `desarrollo` + `estudialo` (lo que Learn ya enseña), `temas`, etiqueta (`duracion`, `modalidad`, `otorga` = "Certificación de finalización de Learn. No es un título oficial.", `admision`, `pais` = "Online", `nivel`), `url` = la página del escalón en Learn (por ejemplo `https://genartificial0001.github.io/Learn/maestrias/`), `costo` = `{"monto": 0, "moneda": "ARS", "fuente": "https://genartificial0001.github.io/Learn/", "consultado": "AAAA-MM-DD"}` y banco de examen final.
+- **Cómo se arma:** juntá los temas de todos los programas del escalón, agrupá los que se repiten (eso es el núcleo), ordená de lo básico a lo avanzado y sumá lo valioso que aparece en uno solo. Cada materia nombra en `de` todos los programas que la enseñan.
+
 ## Materias de carreras largas: desarrollo propio + "Estudialo en Learn"
 
 El responsable de Learn eligió el 19/12/2026 ("Desarrollo + lecciones de Learn") que en una carrera de grado, maestría o posgrado **no se escriba una lección nueva para cada materia que Learn ya enseña**. Decisión [0021](../decisiones/0021-materias-con-estudialo.md). Cada módulo de `modulos` de un programa va de una de estas dos formas:
@@ -64,6 +74,7 @@ La página del programa muestra cada materia con su desarrollo (desplegable), su
 
 ## Registro
 
+- 19/12/2026: programa síntesis de Learn por escalón (`sintesis`, `de`, pp 170–176) (1.54.0).
 - 19/12/2026: 01 Doctorado con 12 programas (pp 38–49): CMU, Stanford, MIT, Berkeley, ETH, Oxford AIMS, Tsinghua, Peking, NYU, Tokio, Kioto y UBA; 5 lecciones nuevas de investigación (C-3804, C-3805, C-3806, C-4003, C-4302) que usan como "Estudialo" los demás (1.53.0).
 - 19/12/2026: campo `lineas` (líneas de investigación) en ficha y página del programa (1.48.0).
 - 19/12/2026: materias con `desarrollo` + `estudialo` + `area` (1.47.0), por elección del responsable.

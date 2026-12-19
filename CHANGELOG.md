@@ -10,6 +10,11 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.54.0] - 2026-12-19
+
+### Agregado
+- **Programa de Learn en cada escalón.** Cada escalón de Elegí dónde estudiar va a tener su propio programa de Learn, que junta los temas de todos los programas de ese nivel en uno solo, como el Temario junta los de varias universidades. Aparece primero y destacado, en la página del escalón y en el menú, y cada materia dice de qué programas sale.
+
 ## [1.53.0] - 2026-12-19
 
 ### Agregado
