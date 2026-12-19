@@ -130,14 +130,14 @@
       const si = a.dataset.r === r;
       a.classList.toggle("active", si);
       if (si) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
-      // en "Elegí dónde estudiar" cada escalón se abre solo si adentro está la página que estás viendo
+      // en "«Estudiá en Learn los programas de»" cada escalón se abre solo si adentro está la página que estás viendo
       const det = a.closest("details.m-esc");
       if (si && det) det.open = true;
     });
     document.querySelectorAll("#menu details.m-esc").forEach((x) => x.classList.toggle("activo", !!x.querySelector("a.active")));
   }
 
-  // ---------- Elegí dónde estudiar: los 7 escalones ----------
+  // ---------- «Estudiá en Learn los programas de»: los 7 escalones ----------
   // Cada escalón del menú (doctorado/, maestrias/, … cursos/) se abre y muestra sus programas, que salen de
   // data/carreras.json (campo "escalon" de cada programa y lista "escalones" con el título y la explicación).
   const ESCALONES = ["doctorado", "maestrias", "posgrados", "universitario", "terciario", "certificaciones", "cursos"];
@@ -689,7 +689,7 @@
       ${totalC ? `<a class="card card-practica" href="#/carreras" style="margin-top:16px">
         <span class="chip accent">Nuevo</span>
         <h2>Carrera de AI Engineer</h2>
-        <p>${esc(carreras.frase || "")}. La carrera propia de Learn: los 6 perfiles del puesto, el stack que se usa hoy, en qué se diferencia del ML Engineer y ${totalC} lecciones en orden. Los temarios de ${(carreras.programas || []).length} programas del mundo están en Elegí dónde estudiar, del doctorado a los cursos.</p>
+        <p>${esc(carreras.frase || "")}. La carrera propia de Learn: los 6 perfiles del puesto, el stack que se usa hoy, en qué se diferencia del ML Engineer y ${totalC} lecciones en orden. Los temarios de ${(carreras.programas || []).length} programas del mundo están en el menú, en «Estudiá en Learn los programas de», del doctorado a los cursos.</p>
         <span class="small muted">${pubC.length} lecciones listas · Ir a la sección →</span>
       </a>` : ""}
 
@@ -946,10 +946,10 @@
       <div class="grid cols-4" style="margin-top:14px">
         <div class="card stat"><div class="num">${(C.roles || []).length}</div><div class="label">perfiles del AI Engineer</div></div>
         <div class="card stat"><div class="num">${totalL}</div><div class="label">lecciones en ${mods.length} módulos</div></div>
-        <div class="card stat"><div class="num">${progs.length}</div><div class="label">programas comparados en Elegí dónde estudiar</div></div>
+        <div class="card stat"><div class="num">${progs.length}</div><div class="label">programas de otras instituciones para estudiar en Learn</div></div>
         <div class="card stat"><div class="num">${hechas}/${totalL}</div><div class="label">estudiadas por vos</div></div>
       </div>
-      <p class="card small" style="margin-top:14px">Los ${progs.length} programas de otras escuelas, universidades y empresas que usamos para armar esta carrera están en el menú, en <b>Elegí dónde estudiar</b>, ordenados en 7 escalones: ${(C.escalones || []).map((e) => enlaceEscalon(e)).join(", ")}.</p>
+      <p class="card small" style="margin-top:14px">Los ${progs.length} programas de otras escuelas, universidades y empresas que usamos para armar esta carrera están en el menú, en <b>Estudiá en Learn los programas de</b>, ordenados en 7 escalones: ${(C.escalones || []).map((e) => enlaceEscalon(e)).join(", ")}.</p>
       <nav class="car-indice no-voz" aria-label="Partes de esta página">${secciones.map(([id, t]) => `<a href="#/carreras" data-ir="${id}">${esc(t)}</a>`).join("")}</nav>
 
       <section class="car-sec" id="car-dif">
@@ -1068,7 +1068,7 @@
       </ol>`;
   }
 
-  // ---------- Un escalón de Elegí dónde estudiar ----------
+  // ---------- Un escalón de «Estudiá en Learn los programas de» ----------
   // Qué es el escalón (desarrollado en data/carreras.json → escalones) y sus programas, cada uno con la misma
   // etiqueta para comparar: duración, modalidad, país, precio y nivel, y el enlace para estudiarlo en Learn.
   function precioFicha(k, cot) {
@@ -1093,7 +1093,7 @@
     const ant = C.escalones[i - 1], sig = C.escalones[i + 1];
     const fila = (t, v) => (v ? `<div><dt>${esc(t)}</dt><dd>${esc(v)}</dd></div>` : "");
     app.innerHTML = `
-      <p class="small muted no-voz migas">Elegí dónde estudiar › ${esc(e.n)}. ${esc(e.titulo)}</p>
+      <p class="small muted no-voz migas">Estudiá en Learn los programas de › ${esc(e.n)}. ${esc(e.titulo)}</p>
       <h1>${esc(e.n)}. ${esc(e.titulo)}</h1>
       ${e.sub ? `<p class="lead">${esc(e.sub)}</p>` : ""}
       <div class="card">${md(e.md || "")}</div>
@@ -1130,7 +1130,7 @@
       <nav class="esc-nav btn-row no-voz" aria-label="Otros escalones">${ant ? `<a class="btn secondary" href="#/${esc(ant.id)}">← ${esc(ant.n)}. ${esc(ant.titulo)}</a>` : ""}${sig ? `<a class="btn secondary" href="#/${esc(sig.id)}">${esc(sig.n)}. ${esc(sig.titulo)} →</a>` : ""}</nav>`;
   }
 
-  // ---------- Un programa de Elegí dónde estudiar, módulo por módulo ----------
+  // ---------- Un programa de «Estudiá en Learn los programas de», módulo por módulo ----------
   // Cada módulo muestra sus temas oficiales y abre la lección C- que los desarrolla.
   async function vistaPrograma(pid) {
     const d = await datos();
@@ -1577,7 +1577,7 @@
           ${filasProg}
           ${ps.estimados.empezados ? `<tr><td>Programas con precio estimado (${ps.estimados.empezados} ${ps.estimados.empezados === 1 ? "empezado" : "empezados"})</td><td></td><td></td><td>${pesos(ps.estimados.ahorro)}</td></tr>` : ""}
           <tr><th scope="row">Todos los programas</th><th>${pctTexto(pctRedondo(ps.total ? (100 * ps.hechas) / ps.total : 0))}</th><th>${ps.hechas} de ${ps.total}</th><th>${pesos(ps.ahorro)} <span class="small muted">de ${pesos(ps.valor)}</span></th></tr>
-        </tbody></table></div>` : `<p>Todavía no estudiaste módulos de ningún programa. Están en el menú, en Elegí dónde estudiar: de <a href="#/doctorado">01. Doctorado</a> a <a href="#/cursos">07. Cursos</a>.</p>`}
+        </tbody></table></div>` : `<p>Todavía no estudiaste módulos de ningún programa. Están en el menú, en «Estudiá en Learn los programas de»: de <a href="#/doctorado">01. Doctorado</a> a <a href="#/cursos">07. Cursos</a>.</p>`}
         <p class="small muted" style="margin-bottom:0">Es otra cuenta, aparte del Dinero ahorrado: cada programa vale su precio en pesos (con la misma cotización${costo.learn ? " y menos la parte que le toca del precio de Learn" : ""}) y su ahorro es ese precio por el porcentaje de sus módulos que estudiaste. No se suma al total de arriba, que ya compara el curso de Learn con todos los programas juntos. Los programas que no publican precio van juntos en una fila, con su precio estimado.</p>
       </div>`;
   }
@@ -1604,7 +1604,7 @@
     const tarjetaAhorro = costo.total ? `<div class="card ahorro" style="margin-top:16px" id="ahorro">
         <h3 style="margin-top:0">Dinero ahorrado</h3>
         <p class="ahorro-num"><b>${pesos(ahorro)}</b> <span class="muted">de ${pesos(costo.neto)}</span></p>
-        <p class="small muted">Es tu avance en el curso (${pctTexto(prCurso)}) por lo que cuesta inscribirse en los programas que sigue Learn (${pesos(costo.total)})${costo.learn ? `, menos el precio de Learn (${pesos(costo.learn)})` : ", menos el precio de Learn, que hoy es gratis"}. Es un valor de referencia: suma los precios de inscripción de todos los programas de Elegí dónde estudiar, incluidas las maestrías y licenciaturas. Esos programas dan títulos oficiales (las universidades) o sus propios certificados (las escuelas y empresas); Learn no da títulos oficiales ni reemplaza esos títulos o certificados.${costo.estimado ? " Incluye estimaciones para programas que no publican precio." : ""}</p>
+        <p class="small muted">Es tu avance en el curso (${pctTexto(prCurso)}) por lo que cuesta inscribirse en los programas que sigue Learn (${pesos(costo.total)})${costo.learn ? `, menos el precio de Learn (${pesos(costo.learn)})` : ", menos el precio de Learn, que hoy es gratis"}. Es un valor de referencia: suma los precios de inscripción de todos los programas de «Estudiá en Learn los programas de», incluidas las maestrías y licenciaturas. Esos programas dan títulos oficiales (las universidades) o sus propios certificados (las escuelas y empresas); Learn no da títulos oficiales ni reemplaza esos títulos o certificados.${costo.estimado ? " Incluye estimaciones para programas que no publican precio." : ""}</p>
         <details><summary>Ver los precios, sus fuentes y la cotización</summary>
         <div class="tabla-wrap"><table class="tabla"><thead><tr><th>Programa</th><th>Precio oficial</th><th>En pesos</th><th>Consultado</th></tr></thead><tbody>
         ${costo.filas.map(({ p, k, ars }) => `<tr><td>${esc(p.institucion)} · ${esc(p.nombre)}</td><td><a href="${esc(k.fuente)}" target="_blank" rel="noopener">${k.moneda === "USD" ? "US$" + k.monto.toLocaleString("es-AR") : pesos(k.monto)}</a>${k.detalle ? `<br><span class="small muted">${esc(k.detalle)}</span>` : ""}</td><td>${pesos(ars)}</td><td>${esc(k.consultado || "")}${k.revisar ? `<br><span class="small muted">a revisar</span>` : ""}</td></tr>`).join("")}

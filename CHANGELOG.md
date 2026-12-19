@@ -10,6 +10,11 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.60.1] - 2026-12-19
+
+### Cambiado
+- **El grupo del menú "Elegí dónde estudiar" ahora se llama "Estudiá en Learn los programas de"**, con los 7 escalones debajo (01. Doctorado a 07. Cursos), por pedido del responsable. Deja claro que el contenido se estudia en Learn y que los programas son de otras instituciones: Learn no da esos títulos. Cambia también en las migas de cada escalón, en los textos de Inicio, Carrera, Progreso y en lo que sabe el asistente.
+
 ## [1.60.0] - 2026-12-19
 
 ### Agregado

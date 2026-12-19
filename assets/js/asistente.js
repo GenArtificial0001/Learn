@@ -2,7 +2,7 @@
  *
  * Un botón abajo a la derecha, en todas las páginas, abre una charla. Cada pregunta sigue tres pasos:
  *   1. Busca en todo Learn (diccionario, lecciones, carreras propias, Carrera de AI Engineer, Aprendé a usar, Temario,
- *      escalones y programas de Elegí dónde estudiar con sus materias, Novedades) y muestra al instante lo que encontró,
+ *      escalones y programas de «Estudiá en Learn los programas de» con sus materias, Novedades) y muestra al instante lo que encontró,
  *      con sus enlaces. Esto anda aunque no haya modelo.
  *   2. Le pasa al modelo esa información como base, para que conteste con lo que dice Learn y enlace la lección.
  *   3. Si el tema no está en Learn, el modelo lo busca en la web (búsqueda de Google) y lo explica con fuentes.
@@ -29,7 +29,7 @@
 
   // ---------- datos de Learn (se bajan la primera vez que alguien pregunta) ----------
   // El asistente conoce todo Learn: diccionario, lecciones, Estudiá en Learn (carreras propias y sus materias),
-  // la Carrera de AI Engineer, Aprendé a usar, el Temario, Elegí dónde estudiar (escalones, programas y materias)
+  // la Carrera de AI Engineer, Aprendé a usar, el Temario, «Estudiá en Learn los programas de» (escalones, programas y materias)
   // y Novedades. Cada cosa es una "ficha" con su enlace; la búsqueda elige las fichas que van al modelo.
   const TIPOS = { escalon: "Escalón", programa: "Programa", materia: "Materia", carrera: "Carrera de Learn", modulo: "Módulo", leccion: "Lección", ruta: "Aprendé a usar", rol: "Perfil", stack: "Herramientas", noticia: "Novedad" };
   // lo que se muestra primero cuando dos fichas empatan
@@ -93,7 +93,7 @@
     const escalones = C.escalones || [];
     const nombreEsc = new Map(escalones.map((e) => [e.id, `${e.titulo}${e.sub ? ` (${e.sub})` : ""}`]));
 
-    // Elegí dónde estudiar: escalones
+    // «Estudiá en Learn los programas de»: escalones
     for (const e of escalones) {
       const progs = programas.filter((p) => p.escalon === e.id);
       add({ tipo: "escalon", titulo: e.titulo, sub: e.sub, enlace: `#/${e.id}`, buscar: e.md,
@@ -191,7 +191,7 @@
     if (propias.length) partes.push("Estudiá en Learn (carreras propias de Learn, gratis):\n" + propias.join("\n"));
     if (pra && pra.rutas) partes.push("Aprendé a usar:\n" + pra.rutas.map((r) => `- ${r.titulo}: #/practica/${r.id}`).join("\n"));
     if ((C.escalones || []).length) {
-      let t = `Elegí dónde estudiar (${progs.length} programas de otras instituciones, en 7 escalones; cada programa tiene página en Learn con sus materias explicadas):`;
+      let t = `En «Estudiá en Learn los programas de» hay ${progs.length} programas de otras instituciones, en 7 escalones; cada programa tiene página en Learn con sus materias explicadas:`;
       for (const e of C.escalones) {
         const ps = progs.filter((p) => p.escalon === e.id);
         t += `\n${e.titulo}${e.sub ? ` (${e.sub})` : ""}: #/${e.id}` + (ps.length ? "\n" + ps.map((p) => `  - ${p.nombre}, ${p.institucion}${p.pais ? `, ${p.pais}` : ""}: #/programa/${p.id}`).join("\n") : " (todavía sin programas)");
@@ -371,7 +371,7 @@
 
   async function sistema(enc) {
     return `Sos el asistente de Learn, una web gratuita para aprender inteligencia artificial en español. Lema: "Inteligencia Artesanal para Dominar la Era Artificial".
-Conocés todo Learn: el diccionario, las lecciones, las carreras propias de Learn (Estudiá en Learn), la Carrera de AI Engineer, Aprendé a usar, el Temario, Novedades y Elegí dónde estudiar (programas de universidades, escuelas y empresas, ordenados en 7 escalones, con sus materias explicadas).
+Conocés todo Learn: el diccionario, las lecciones, las carreras propias de Learn (Estudiá en Learn), la Carrera de AI Engineer, Aprendé a usar, el Temario, Novedades y «Estudiá en Learn los programas de» (programas de universidades, escuelas y empresas, ordenados en 7 escalones, con sus materias explicadas).
 Respondé en español rioplatense (voseo), claro y didáctico, para alguien que está aprendiendo. Poné los términos técnicos también en inglés la primera vez.
 
 Reglas:

@@ -1,4 +1,4 @@
-# Elegí dónde estudiar: los 7 escalones
+# «Estudiá en Learn los programas de»: los 7 escalones
 
 - **Estado:** En curso (estructura hecha en 1.46.0; faltan programas en Doctorado, carreras de grado en Universitario y más posgrados)
 - **Última revisión:** 19/12/2026
@@ -22,7 +22,7 @@ Se clasifica por **lo que el programa es** (lo que da y quién lo emite), no por
 
 ## Cómo está armado
 
-- **Menú** (`index.html`, grupos): Inicio · Estudiá en Learn (Ciclo básico común, Carrera de AI Engineer, Carrera de Ciencia de Datos; Grado Learn, el antes llamado Temario, está dentro de 04. Universitario) · Aprendé de las empresas (Aprendé a usar) · Elegí dónde estudiar (los 7 escalones) · Al día (Novedades, Diccionario, Fuentes) · Mi avance (Progreso, Certificación) · Learn (Acerca). Cambios se abre desde el número de versión del pie.
+- **Menú** (`index.html`, grupos): Inicio · Estudiá en Learn (Ciclo básico común, Carrera de AI Engineer, Carrera de Ciencia de Datos; Grado Learn, el antes llamado Temario, está dentro de 04. Universitario) · Aprendé de las empresas (Aprendé a usar) · «Estudiá en Learn los programas de» (los 7 escalones) · Al día (Novedades, Diccionario, Fuentes) · Mi avance (Progreso, Certificación) · Learn (Acerca). Cambios se abre desde el número de versión del pie.
 - Cada escalón del menú es un `<details class="m-esc" data-esc="…">` que se abre y muestra: "Ver todo …" (la página del escalón) y **un submenú con sus programas**, que `app.js` (`llenarMenuEscalones`) arma desde `data/carreras.json`. Se abre solo el escalón de la página que estás viendo.
 - **Carpeta y página propia por escalón** (`doctorado/index.html`, …): las arma `tools/paginas.py`; la ruta está en `assets/js/rutas.js` (`SECCIONES`) y la dibuja `vistaEscalon` en `app.js`.
 - **Datos:** todo sigue en `data/carreras.json`.

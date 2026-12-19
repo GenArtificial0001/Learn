@@ -18,7 +18,7 @@ Si una spec tiene preguntas pendientes, también figuran en "Preguntas abiertas"
 | [Respuestas de los cuestionarios y sonido](respuestas-y-sonido.md) | Hecha | 18/12/2026 |
 | [Diccionario de IA](diccionario.md) | En curso (videos y términos nuevos por tandas) | 18/12/2026 |
 | [Estudiá en Learn: ciclo básico y Ciencia de Datos](escuela.md) | Hecha | 19/12/2026 |
-| [Elegí dónde estudiar: los 7 escalones](escalones.md) | En curso (estructura hecha) | 19/12/2026 |
+| [«Estudiá en Learn los programas de»: los 7 escalones](escalones.md) | En curso (estructura hecha) | 19/12/2026 |
 | [Asistente de IA flotante](asistente.md) | Hecha (falta que el responsable cargue la clave) | 18/12/2026 |
 | [Charlas para entender la IA](charlas.md) | Hecha (primera tanda de 16) | 19/12/2026 |
 | [Cuentas, progreso por persona y base de datos](cuentas-y-base-de-datos.md) | Objetivo, sin diseño | 17/12/2026 |

@@ -8,7 +8,7 @@
  *   Una lección       leccion/?id=L-001
  *   Un programa       programa/?id=coderhouse-ai-engineering (sus módulos y las lecciones C-)
  *   Certificación     certificacion/ (?curso=temario-a)   Verificar   verificar/ (?codigo=LRN-…)
- *   Elegí dónde estudiar, un escalón por carpeta: doctorado/ maestrias/ posgrados/ universitario/
+ *   «Estudiá en Learn los programas de», un escalón por carpeta: doctorado/ maestrias/ posgrados/ universitario/
  *                     terciario/ certificaciones/ cursos/ (los programas de cada uno salen de data/carreras.json, campo escalon)
  *
  * Cada carpeta tiene su index.html (los arma tools/paginas.py a partir del index.html de la raíz).
@@ -40,7 +40,7 @@
     // Estudiá en Learn: las carreras propias armadas con lecciones de Learn (data/escuela.json)
     "ciclo-basico": { dir: "ciclo-basico" },
     "ciencia-de-datos": { dir: "ciencia-de-datos" },
-    // Elegí dónde estudiar: un escalón por carpeta, del más alto al más corto
+    // «Estudiá en Learn los programas de»: un escalón por carpeta, del más alto al más corto
     doctorado: { dir: "doctorado" },
     maestrias: { dir: "maestrias" },
     posgrados: { dir: "posgrados" },

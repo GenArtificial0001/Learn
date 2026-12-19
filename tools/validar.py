@@ -258,7 +258,7 @@ def validar_carreras():
         for t in a.get("tecnologias", []):
             https("stack " + str(t.get("nombre")), t.get("url"))
     grupos = {g.get("id") for g in c.get("grupos", [])}
-    # los 7 escalones de "Elegí dónde estudiar" (docs/specs/escalones.md): cada uno con su texto desarrollado
+    # los 7 escalones de "«Estudiá en Learn los programas de»" (docs/specs/escalones.md): cada uno con su texto desarrollado
     ESCALONES = ["doctorado", "maestrias", "posgrados", "universitario", "terciario", "certificaciones", "cursos"]
     ids_esc = [e.get("id") for e in c.get("escalones", [])]
     if ids_esc != ESCALONES:

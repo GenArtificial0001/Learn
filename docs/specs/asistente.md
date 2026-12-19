@@ -8,7 +8,7 @@
 
 18/12/2026, a partir de la idea de un post sobre alguien que escucha siglas de IA que no conoce: "no es mejor incluir un modelo gratuito de IA que devuelva este resultado en la página poner un asistente flotante [...] para evitar que sea estática. Igualmente un asistente para todo Learn". Después: "dejemos los dos" (diccionario y asistente), "que se base en nuestro diccionario si existe y si no existe lo busque y si el usuario quiere una explicación u otra cosa relacionada se lo dé por ejemplo un diagrama o enlace", modelo gratuito "ilimitado como Gemini o grok", y la clave "en variables de github como hicimos" (como `YOUTUBE_API_KEY`), con una estructura que permita pasar todo a un servidor más adelante.
 
-19/12/2026, con la web ya ordenada en Estudiá en Learn y los 7 escalones de Elegí dónde estudiar: "Tiene que estar en todos lados es una entidad completa para todo" ("Sí, el asistente"). Desde la 1.51.0 el asistente conoce todo el contenido de Learn, no solo el diccionario y las lecciones.
+19/12/2026, con la web ya ordenada en Estudiá en Learn y los 7 escalones de «Estudiá en Learn los programas de»: "Tiene que estar en todos lados es una entidad completa para todo" ("Sí, el asistente"). Desde la 1.51.0 el asistente conoce todo el contenido de Learn, no solo el diccionario y las lecciones.
 
 ## Qué hace
 
@@ -20,7 +20,7 @@
      - las lecciones (título);
      - Estudiá en Learn: el Ciclo básico común, la Carrera de Ciencia de Datos (`data/escuela.json`) y sus materias, y la Carrera de AI Engineer con sus módulos, perfiles y stack (`data/carreras.json`);
      - Aprendé a usar (`data/practica.json`) y los módulos del Temario (`data/temario.json`);
-     - Elegí dónde estudiar: los 7 escalones y cada programa con su ficha (institución, país, modalidad, duración, nivel, lo que otorga, admisión, precio, líneas de investigación) y sus materias o módulos (temas oficiales, desarrollo propio y "Estudialo en Learn");
+     - «Estudiá en Learn los programas de»: los 7 escalones y cada programa con su ficha (institución, país, modalidad, duración, nivel, lo que otorga, admisión, precio, líneas de investigación) y sus materias o módulos (temas oficiales, desarrollo propio y "Estudialo en Learn");
      - Novedades (`data/noticias.json`).
 
      Cada cosa es una "ficha" con su enlace. La búsqueda pesa más las palabras que aparecen en pocas fichas y las que están en el título; si la pregunta trae el título entero ("¿qué hace un AI Agentic Engineer?") esa ficha va primero, y un programa sube cuando coinciden sus materias (muestra a lo sumo 2 materias por programa). Muestra una tarjeta "En Learn" con hasta 4 términos (resumen y botón "Ver la explicación completa", que abre la misma ventana del diccionario) y hasta 6 fichas, cada una con su tipo (Escalón, Programa, Materia, Carrera de Learn, Lección…) y su enlace. "IA" y "AI" se reconocen como sigla de inteligencia artificial solo cuando no hay otro término en la pregunta.
