@@ -10,6 +10,11 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.50.0] - 2026-12-19
+
+### Agregado
+- **04. Universitario: las primeras 3 carreras de grado en IA del mundo, completas.** Carnegie Mellon, Bachelor of Science in Artificial Intelligence (Estados Unidos, la primera carrera de grado en IA del país; 20 materias y grupos de electivas); MIT, Artificial Intelligence and Decision Making, Course 6-4 (Estados Unidos; 13 materias y los cinco centros), y la Clase de Inteligencia Artificial de la Universidad Tsinghua, del instituto de Andrew Yao (China; 13 materias y bloques). Cada materia tiene su desarrollo propio (qué es, qué aprendés con cada tema oficial y por qué importa para la IA, con un ejemplo resuelto) y "Estudialo en Learn" con las lecciones que la enseñan completa. Cada ficha trae duración, modalidad, título que otorga, admisión, país y precio con su fuente (Tsinghua publica en yuanes: el monto está en la nota y no suma al contador), y cada carrera tiene su examen final de 12 preguntas integradoras.
+
 ## [1.49.0] - 2026-12-19
 
 ### Agregado
