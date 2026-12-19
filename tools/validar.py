@@ -258,6 +258,17 @@ def validar_carreras():
         for t in a.get("tecnologias", []):
             https("stack " + str(t.get("nombre")), t.get("url"))
     grupos = {g.get("id") for g in c.get("grupos", [])}
+    # los 7 escalones de "Elegí dónde estudiar" (docs/specs/escalones.md): cada uno con su texto desarrollado
+    ESCALONES = ["doctorado", "maestrias", "posgrados", "universitario", "terciario", "certificaciones", "cursos"]
+    ids_esc = [e.get("id") for e in c.get("escalones", [])]
+    if ids_esc != ESCALONES:
+        errores.append(f"carreras.json: 'escalones' tiene que ser, en este orden, {', '.join(ESCALONES)}")
+    for e in c.get("escalones", []):
+        for k in ("id", "n", "titulo", "md"):
+            if not e.get(k):
+                errores.append(f"carreras.json escalón {e.get('id')}: falta '{k}'")
+        if len(str(e.get("md", ""))) < 400:
+            errores.append(f"carreras.json escalón {e.get('id')}: el texto 'md' es muy corto (nunca solo el título)")
     pids = set()
     for p in c.get("programas", []):
         if p.get("id") in pids:
@@ -266,6 +277,8 @@ def validar_carreras():
         for k in ("id", "nombre", "institucion", "grupo", "url"):
             if not p.get(k):
                 errores.append(f"carreras.json programa {p.get('id')}: falta '{k}'")
+        if p.get("escalon") not in ESCALONES:
+            errores.append(f"carreras.json programa {p.get('id')}: escalón desconocido {p.get('escalon')} (uno de {', '.join(ESCALONES)})")
         if p.get("grupo") not in grupos:
             errores.append(f"carreras.json programa {p.get('id')}: grupo desconocido {p.get('grupo')}")
         https("programa " + str(p.get("id")), p.get("url"))

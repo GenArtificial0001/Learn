@@ -19,8 +19,8 @@ RAIZ = pathlib.Path(__file__).resolve().parent.parent
 PAGINAS = {
     "temario": ("Temario", "El temario completo de Inteligencia Artificial, módulo por módulo, basado en Berkeley, Stanford, MIT, Tokio, Tsinghua y la UTN."),
     "practica": ("Aprendé a usar", "Rutas prácticas para usar Claude, ChatGPT, Gemini, Codex, Antigravity, n8n y APIs de IA, paso a paso."),
-    "carreras": ("Carreras de AI Engineer", "Carreras de AI Engineer: módulos, roles, stack y lecciones para trabajar construyendo con IA."),
-    "programa": ("Programa", "Un programa de AI Engineer módulo por módulo: los temas oficiales de cada módulo y la lección que los desarrolla."),
+    "carreras": ("Carrera de AI Engineer", "La carrera de AI Engineer de Learn: perfiles, stack y 40 lecciones en orden para trabajar construyendo con IA."),
+    "programa": ("Programa", "Un programa de estudio módulo por módulo: los temas oficiales de cada módulo y la lección que los desarrolla."),
     "leccion": ("Lección", "Una lección de Learn con explicación, diagramas, gráficos, glosario y cuestionario."),
     "novedades": ("Novedades", "Las novedades de IA de los últimos 6 meses, de la más nueva a la más vieja, con su fuente original."),
     "progreso": ("Progreso", "Tu avance en Learn: lecciones estudiadas, cuestionarios y actualizaciones de la web."),
@@ -29,6 +29,13 @@ PAGINAS = {
     "cambios": ("Cambios", "Qué cambió en cada versión de Learn."),
     "acerca": ("Acerca", "Qué es Learn, en qué se basa y cómo se actualiza."),
     "certificacion": ("Certificación", "Certificación de finalización de los cursos de Learn: cuestionarios, exámenes de módulo y examen final integrador. No es un título oficial."),
+    "doctorado": ("01. Doctorado", "Doctorados (PhD) en Inteligencia Artificial e investigación: qué son, cuánto duran y cómo se entra."),
+    "maestrias": ("02. Maestrías", "Maestrías (MSc, Másters y MBA) en Inteligencia Artificial, con su temario estudiado módulo por módulo en Learn."),
+    "posgrados": ("03. Posgrados", "Especializaciones, diplomaturas y certificados de posgrado en Inteligencia Artificial, módulo por módulo."),
+    "universitario": ("04. Universitario", "Carreras de grado y pregrado y materias universitarias de Inteligencia Artificial, con su temario en Learn."),
+    "terciario": ("05. Terciario", "Tecnicaturas superiores y carreras terciarias de Inteligencia Artificial y Ciencia de Datos, materia por materia."),
+    "certificaciones": ("06. Certificaciones", "Exámenes oficiales de certificación de la industria en IA (AWS, Microsoft, Google Cloud) y cómo prepararlos en Learn."),
+    "cursos": ("07. Cursos", "Rutas, bootcamps, talleres y MOOCs de Inteligencia Artificial, con su temario estudiado módulo por módulo en Learn."),
     "verificar": ("Verificar", "Comprobá si el código de una Certificación de finalización de Learn figura en la lista de Learn."),
 }
 

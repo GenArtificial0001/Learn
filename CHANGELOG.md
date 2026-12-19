@@ -10,6 +10,15 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.46.0] - 2026-12-19
+
+### Cambiado
+- **Menú nuevo, por grupos:** Estudiá en Learn (Temario y Carrera de AI Engineer), Aprendé de las empresas (Aprendé a usar), **Elegí dónde estudiar**, Al día (Novedades, Diccionario y Fuentes), Mi avance (Progreso y Certificación) y Acerca.
+- **Elegí dónde estudiar, en 7 escalones:** 01. Doctorado (PhD / Investigación), 02. Maestrías (MSc / Másters / MBA), 03. Posgrados (Especializaciones y Diplomaturas), 04. Universitario (Grado y Pregrado), 05. Terciario, 06. Certificaciones (Exámenes oficiales de industria) y 07. Cursos (Rutas, Bootcamps, Talleres y MOOCs). Cada uno tiene su propia página (doctorado/, maestrias/, … cursos/) con la explicación de qué es, cuánto dura, qué da y cómo se entra, y se abre en el menú con la lista de sus programas.
+- Los 37 programas que estaban juntos en "Carreras de AI Engineer" pasaron a su escalón según lo que son: 3 maestrías, 1 posgrado, 6 materias universitarias, 1 terciario (ORT), 3 exámenes de certificación y 23 cursos, rutas y bootcamps.
+- **Cada programa tiene una ficha con la misma etiqueta** para comparar (duración, modalidad, país, precio y nivel) y el botón "Estudialo en Learn".
+- La página Carreras pasa a ser la **Carrera de AI Engineer** de Learn: perfiles, stack, diferencia con ML Engineer y sus 40 lecciones. Las direcciones viejas, tu avance y tus certificaciones siguen igual.
+
 ## [1.45.1] - 2026-12-19
 
 ### Agregado

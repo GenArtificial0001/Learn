@@ -1,0 +1,51 @@
+# Elegí dónde estudiar: los 7 escalones
+
+- **Estado:** En curso (estructura hecha en 1.46.0; faltan programas en Doctorado, carreras de grado en Universitario y más posgrados)
+- **Última revisión:** 19/12/2026
+- **Decisión:** [0020](../decisiones/0020-menu-por-escalones.md)
+
+## Qué es
+
+Los programas de otras escuelas, universidades y empresas (antes todos juntos en "Carreras de AI Engineer", agrupados por origen) se ordenan en 7 escalones, del más alto al más corto. Los nombres los dio el responsable de Learn el 19/12/2026 y van **tal cual** en el menú:
+
+| Carpeta | Nombre en el menú | Qué entra |
+|---|---|---|
+| `doctorado/` | 01. Doctorado (PhD / Investigación) | Doctorados y programas de investigación |
+| `maestrias/` | 02. Maestrías (MSc / Másters / MBA) | Maestrías de universidad |
+| `posgrados/` | 03. Posgrados (Especializaciones y Diplomaturas) | Especializaciones, diplomaturas universitarias y certificados de posgrado (*Graduate Certificate*) |
+| `universitario/` | 04. Universitario (Grado y Pregrado) | Licenciaturas, ingenierías y tecnicaturas universitarias; también materias universitarias sueltas con temario público |
+| `terciario/` | 05. Terciario | Tecnicaturas superiores y carreras de analista de institutos no universitarios |
+| `certificaciones/` | 06. Certificaciones (Exámenes oficiales de industria) | Exámenes de AWS, Microsoft, Google Cloud y similares |
+| `cursos/` | 07. Cursos (Rutas, Bootcamps, Talleres y MOOCs) | Todo lo demás, aunque la escuela lo llame "carrera" o "diplomatura" |
+
+Se clasifica por **lo que el programa es** (lo que da y quién lo emite), no por cómo se llama: la "Carrera de Data Scientist" de Coderhouse y la "Diplomatura" de Coderhouse son bootcamps, van a Cursos.
+
+## Cómo está armado
+
+- **Menú** (`index.html`, grupos): Inicio · Estudiá en Learn (Temario, Carrera de AI Engineer) · Aprendé de las empresas (Aprendé a usar) · Elegí dónde estudiar (los 7 escalones) · Al día (Novedades, Diccionario, Fuentes) · Mi avance (Progreso, Certificación) · Learn (Acerca). Cambios se abre desde el número de versión del pie.
+- Cada escalón del menú es un `<details class="m-esc" data-esc="…">` que se abre y muestra: "Ver todo …" (la página del escalón) y **un submenú con sus programas**, que `app.js` (`llenarMenuEscalones`) arma desde `data/carreras.json`. Se abre solo el escalón de la página que estás viendo.
+- **Carpeta y página propia por escalón** (`doctorado/index.html`, …): las arma `tools/paginas.py`; la ruta está en `assets/js/rutas.js` (`SECCIONES`) y la dibuja `vistaEscalon` en `app.js`.
+- **Datos:** todo sigue en `data/carreras.json`.
+  - `escalones`: lista fija de 7, en este orden, cada uno con `id`, `n` ("01"), `titulo`, `sub` (el paréntesis) y `md` (qué es el escalón, desarrollado: qué es, cuánto dura, qué da, cómo se entra). `validar.py` controla el orden y que el texto no sea corto.
+  - Cada programa lleva `escalon` (uno de los 7 ids). `validar.py` lo controla. El campo viejo `grupo` sigue (lo usan otras partes), pero ya no ordena la página.
+- La página `carreras/` es ahora solo la **Carrera de AI Engineer** de Learn (lecciones E-, perfiles, stack, diferencia con ML Engineer, canales). Las direcciones viejas `carreras/?modulo=…` y `programa/?id=…` siguen iguales; el avance y las certificaciones no cambian porque los ids de programa no cambian.
+
+## Ficha de un programa (para quien sume programas a un escalón)
+
+Un programa nuevo entra **completo** como cualquier programa de `data/carreras.json` ([modulos-programas.md](modulos-programas.md), kit en [tools/modulos/LEEME.md](../../tools/modulos/LEEME.md)): cada módulo o materia con su lección `C-PPMM` desarrollada, fuentes oficiales, precio con fuente (o `sin_precio` con nota) y el banco de su examen final. Nunca solo el título. Además:
+
+- `escalon`: el id del escalón (por ejemplo `"doctorado"`).
+- La etiqueta de la ficha sale de estos campos, en este orden: `duracion`, `modalidad`, `otorga` (opcional: qué título o certificado da, tal como lo dice la institución), `pais`, `costo` (precio) y `nivel`. Si un dato no está publicado, no se pone.
+- El programa nuevo va **al final** de `programas` (el número PP de sus lecciones sale de su posición; no se reordena).
+- El submenú y la página del escalón lo muestran solos: no hace falta tocar `index.html` ni `app.js`.
+
+## Pendiente
+
+- 01 Doctorado: sin programas (hay un thread aparte que los suma).
+- 04 Universitario: solo materias sueltas (Stanford, CMU, Berkeley); faltan carreras de grado y pregrado.
+- 03 Posgrados: solo el certificado de posgrado de CMU.
+- "Estudiá en Learn" todavía usa Temario y Carrera de AI Engineer; el ciclo básico común y la carrera de Ciencia de Datos propios quedan para un paso siguiente.
+
+## Registro
+
+- 19/12/2026: hecha la estructura (1.46.0): menú por grupos, 7 escalones con carpeta, submenú y ficha con etiqueta común.

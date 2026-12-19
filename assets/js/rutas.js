@@ -1,13 +1,15 @@
 /* Learn: cada sección tiene su propia página y su propia dirección.
  *
  *   Inicio            ./                      Temario        temario/
- *   Aprendé a usar    practica/  (?ruta=…)    Carreras       carreras/ (?modulo=…)
+ *   Aprendé a usar    practica/  (?ruta=…)    Carrera AI Eng. carreras/ (?modulo=…)
  *   Novedades         novedades/              Progreso       progreso/
  *   Diccionario       diccionario/ (?termino=…)  Fuentes     fuentes/
  *   Cambios           cambios/                Acerca         acerca/
  *   Una lección       leccion/?id=L-001
  *   Un programa       programa/?id=coderhouse-ai-engineering (sus módulos y las lecciones C-)
  *   Certificación     certificacion/ (?curso=temario-a)   Verificar   verificar/ (?codigo=LRN-…)
+ *   Elegí dónde estudiar, un escalón por carpeta: doctorado/ maestrias/ posgrados/ universitario/
+ *                     terciario/ certificaciones/ cursos/ (los programas de cada uno salen de data/carreras.json, campo escalon)
  *
  * Cada carpeta tiene su index.html (los arma tools/paginas.py a partir del index.html de la raíz).
  * Por dentro la web sigue nombrando cada página como antes ("#/temario", "#/leccion/L-001"):
@@ -35,6 +37,14 @@
     acerca: { dir: "acerca" },
     certificacion: { dir: "certificacion", param: "curso" },
     verificar: { dir: "verificar", param: "codigo" },
+    // Elegí dónde estudiar: un escalón por carpeta, del más alto al más corto
+    doctorado: { dir: "doctorado" },
+    maestrias: { dir: "maestrias" },
+    posgrados: { dir: "posgrados" },
+    universitario: { dir: "universitario" },
+    terciario: { dir: "terciario" },
+    certificaciones: { dir: "certificaciones" },
+    cursos: { dir: "cursos" },
   };
   const PORDIR = {};
   Object.keys(SECCIONES).forEach((k) => { if (!PORDIR[SECCIONES[k].dir]) PORDIR[SECCIONES[k].dir] = k; });
