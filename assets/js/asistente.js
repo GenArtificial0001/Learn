@@ -37,7 +37,7 @@
   // lo que hace cada sección del menú (el menú en sí se lee de la página, así sigue los cambios)
   const SECCION = {
     "": "Página de inicio: lección más nueva, avance y novedades.",
-    temario: "Temario de Inteligencia Artificial en bloques y módulos, armado con programas de universidades (Berkeley, Stanford, MIT, Tokio, Tsinghua) y la Licenciatura en IA de la UTN.",
+    temario: "Programa completo Learn (antes Grado Learn y Temario): el programa propio de Learn, en bloques y módulos, que suma lo que enseñan en IA los grados, posgrados, maestrías, doctorados y cursos del mundo; cada tema que un programa enseña y Learn no cubre se agrega acá como lección nueva.",
     practica: "Aprendé a usar: rutas prácticas para usar herramientas de IA en el día a día.",
     carreras: "Carrera de AI Engineer: qué hace un AI Engineer, sus perfiles, el stack y las lecciones en orden.",
     noticias: "Novedades de IA explicadas, con su fuente.",
@@ -163,7 +163,7 @@
     for (const b of (tem && tem.bloques) || []) {
       for (const m of b.modulos || []) {
         const ls = (m.lecciones || []).map(idDe).filter((id) => leccionPorId.has(id));
-        add({ tipo: "modulo", titulo: m.titulo, sub: `Temario, bloque ${b.id}: ${b.titulo}`, enlace: ls.length ? `#/leccion/${ls[0]}` : "#/temario", buscar: `${m.base || ""} ${(m.lecciones || []).map((l) => l.titulo || "").join(" ")}`,
+        add({ tipo: "modulo", titulo: m.titulo, sub: `Programa completo Learn, bloque ${b.id}: ${b.titulo}`, enlace: ls.length ? `#/leccion/${ls[0]}` : "#/temario", buscar: `${m.base || ""} ${(m.lecciones || []).map((l) => l.titulo || "").join(" ")}`,
           detalle: `${m.base ? `Base: ${m.base}\n` : ""}Lecciones:\n${listaLec(ls)}` });
       }
     }

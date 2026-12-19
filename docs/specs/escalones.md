@@ -51,7 +51,11 @@ Pedido del responsable de Learn (19/12/2026): en cada escalón, Learn arma **su 
 - Lo demás es igual que cualquier programa: cada materia con su lección C-PPPMM completa o con `desarrollo` + `estudialo` (lo que Learn ya enseña), `temas`, etiqueta (`duracion`, `modalidad`, `otorga` = "Certificación de finalización de Learn. No es un título oficial.", `admision`, `pais` = "Online", `nivel`), `url` = la página del escalón en Learn (por ejemplo `https://genartificial0001.github.io/Learn/maestrias/`), `costo` = `{"monto": 0, "moneda": "ARS", "fuente": "https://genartificial0001.github.io/Learn/", "consultado": "AAAA-MM-DD"}` y banco de examen final.
 - **Cómo se arma:** juntá los temas de todos los programas del escalón, agrupá los que se repiten (eso es el núcleo), ordená de lo básico a lo avanzado y sumá lo valioso que aparece en uno solo. Cada materia nombra en `de` todos los programas que la enseñan.
 
-### Universitario: el programa de Learn es Grado Learn (el antes llamado Temario)
+### Programa completo Learn (antes Grado Learn y Temario)
+
+El 19/12/2026 el responsable pidió que todo tema que ningún programa de Learn cubra completo se sume como lección nueva al programa propio de Learn, para que estudiando en un solo lugar se llegue a experto en IA, y aceptó cambiarle el nombre: **Grado Learn pasa a llamarse "Programa completo Learn"** (1.63.0), porque va a tener temas de todos los niveles, no solo de grado. Sale de 04. Universitario y va **primero y destacado** en el grupo "Estudiá en Learn los programas de". No cambia nada técnico: sigue siendo `data/temario.json`, la dirección `temario/`, las lecciones L- y los ids de curso `temario-a`, `temario-b` y `temario-c`, así que el avance guardado y las certificaciones siguen andando; en Certificación los cursos se llaman "Programa completo Learn, bloque A/B/C". La página de Universitario lo sigue mostrando arriba como su programa de Learn.
+
+### Universitario: el programa de Learn es Grado Learn (el antes llamado Temario) [histórico; ver arriba]
 
 El responsable de Learn pidió (19/12/2026) que el Temario pase a Universitario como su programa de Learn, con el nombre "Grado Learn" (eligió entre "Universidad Learn" y "Grado Learn"; "Universidad" en el nombre puede traer problemas legales en Argentina). Por eso **en Universitario no hay un programa síntesis en `carreras.json` y el pp 173 queda sin usar**: Grado Learn es `data/temario.json`, con sus lecciones L-, la dirección `temario/` y los ids de curso `temario-a`, `temario-b` y `temario-c`, así no cambia ningún enlace, avance ni certificación. El menú lo muestra primero dentro de 04. Universitario y la página del escalón, arriba y destacado. Cada módulo de `temario.json` puede llevar `de` (ids de programas de Universitario de los que sale; `validar.py` lo controla) y se muestra como "Sale de: …". Los temas de las carreras de grado que Grado Learn no cubre se suman como módulos o lecciones L- nuevas, completas, siguiendo UPDATE.md.
 
@@ -87,6 +91,8 @@ Pedido del responsable (19/12/2026): en una materia con desarrollo + "Estudialo 
 - "Estudiá en Learn" (ciclo básico común y carrera de Ciencia de Datos): hecho en 1.49.0, ver [escuela.md](escuela.md).
 
 ## Registro
+
+- 19/12/2026: Grado Learn pasa a llamarse Programa completo Learn y sube al principio del menú (1.63.0).
 
 - 19/12/2026: 02 Maestrías con 12 programas nuevos (pp 50–61): MIT MBAn, Stanford MSCS IA, CMU MS ML, NUS MComp AI, NTU MSc AI, Berkeley MIDS, Cambridge MLMI, Tsinghua Advanced Computing, ETH MSc Data Science, Imperial MSc AI, UBA Explotación de Datos y Wharton MBA IA; cada bloque con lección propia (C-5001 a C-6104) y examen final (1.57.0).
 - 19/12/2026: el Temario pasa a ser Grado Learn, el programa de Learn de Universitario (1.56.0).

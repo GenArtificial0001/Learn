@@ -5,7 +5,7 @@ cada tema oficial, busca sus palabras clave (siglas, nombres propios y palabras 
 Guarda en la materia `temas_lecciones`: una lista paralela a `temas`, con los ids de las lecciones que
 nombran la mayor parte de las palabras clave de ese tema. Una lista vacía es un tema que ninguna
 lección de la materia desarrolla: va a la lista de temas sin cubrir (regla del responsable, 19/12/2026:
-se escribe una lección nueva en Grado Learn y se suma a la materia).
+se escribe una lección nueva en el Programa completo Learn y se suma a la materia).
 
     python3 tools/cobertura_temas.py            # escribe temas_lecciones y muestra el resumen
     python3 tools/cobertura_temas.py --informe  # además lista los temas sin cubrir, por escalón

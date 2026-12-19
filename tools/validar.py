@@ -460,7 +460,7 @@ def validar_programas(publicadas, lecciones):
 
 
 def validar_grado():
-    """Grado Learn (data/temario.json) es el programa de Learn del escalón Universitario: el campo opcional "de"
+    """El Programa completo Learn (data/temario.json, antes Grado Learn) también es el programa de Learn del escalón Universitario: el campo opcional "de"
     de cada módulo nombra programas de carreras.json con escalon "universitario" (docs/specs/escalones.md)."""
     t = cargar("temario.json") or {}
     c = cargar("carreras.json") or {}

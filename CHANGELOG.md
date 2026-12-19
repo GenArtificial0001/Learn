@@ -10,6 +10,11 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.63.0] - 2026-12-19
+
+### Cambiado
+- **Grado Learn pasa a llamarse "Programa completo Learn"** y va primero y destacado en el menú, arriba de los 7 escalones, porque va a sumar los temas de todos los niveles (grado, posgrado, maestría, doctorado y cursos), no solo los de grado. Pedido del responsable. Las direcciones, las lecciones, el avance guardado y las certificaciones no cambian; en Certificación los cursos se llaman "Programa completo Learn, bloque A/B/C".
+
 ## [1.62.0] - 2026-12-19
 
 ### Cambiado
