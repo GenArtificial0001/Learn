@@ -10,6 +10,11 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.63.2] - 2026-12-19
+
+### Agregado
+- **Programa completo Learn: cada módulo dice de qué carreras de grado sale.** Debajo de cada uno de los 25 módulos aparece "Sale de:" con las carreras de grado de 04. Universitario cuyo plan oficial enseña ese tema (CMU, MIT, Tsinghua, Edinburgh, JKU Linz, Hitotsubashi, UBA y UTN; en modelos de lenguaje, también los cursos de Stanford, CMU y Berkeley), con enlace a cada ficha.
+
 ## [1.63.1] - 2026-12-19
 
 ### Cambiado
