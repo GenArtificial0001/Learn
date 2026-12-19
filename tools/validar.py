@@ -277,6 +277,8 @@ def validar_carreras():
         for k in ("id", "nombre", "institucion", "grupo", "url"):
             if not p.get(k):
                 errores.append(f"carreras.json programa {p.get('id')}: falta '{k}'")
+        if "lineas" in p and (not isinstance(p["lineas"], list) or not 3 <= len(p["lineas"]) <= 20 or not all(isinstance(x, str) and len(x.split()) >= 2 for x in p["lineas"])):
+            errores.append(f"carreras.json programa {p.get('id')}: 'lineas' tiene que ser una lista de 3 a 20 líneas de investigación, cada una con al menos dos palabras")
         if p.get("escalon") not in ESCALONES:
             errores.append(f"carreras.json programa {p.get('id')}: escalón desconocido {p.get('escalon')} (uno de {', '.join(ESCALONES)})")
         if p.get("grupo") not in grupos:

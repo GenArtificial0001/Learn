@@ -10,6 +10,11 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.48.0] - 2026-12-19
+
+### Agregado
+- **Líneas de investigación** en las fichas de Elegí dónde estudiar y en la página de cada programa, para los doctorados y maestrías que las publican. En la página del programa también se ven "Qué da" y "Admisión" cuando la institución los publica.
+
 ## [1.47.2] - 2026-12-19
 
 ### Arreglado

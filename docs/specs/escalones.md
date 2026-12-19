@@ -36,6 +36,7 @@ Un programa nuevo entra **completo** como cualquier programa de `data/carreras.j
 
 - `escalon`: el id del escalón (por ejemplo `"doctorado"`).
 - La etiqueta de la ficha sale de estos campos, en este orden: `duracion`, `modalidad`, `otorga` (opcional: qué título o certificado da, tal como lo dice la institución), `admision` (opcional: requisitos de admisión en un texto corto, tomado de la página oficial), `pais`, `costo` (precio) y `nivel`. Si un dato no está publicado, no se pone.
+- `lineas` (opcional, sobre todo en Doctorado y Maestrías): lista de 3 a 20 líneas de investigación del programa, cada una un texto corto tomado de la página oficial (por ejemplo "Aprendizaje por refuerzo"). Se muestran en la ficha del escalón (desplegable) y en la página del programa, debajo de la etiqueta.
 - **Número de programa (`pp`).** El PP de los ids `C-PPMM` es el campo `pp` del programa si lo tiene; si no, su posición en `programas` (los 37 de hoy no lo tienen y usan su posición). Todo programa nuevo lleva `pp`, del rango de su escalón, para que dos tareas en paralelo no choquen: Doctorado 38–49, Maestrías 50–69, Posgrados 70–89, Universitario 90–119, y del 120 en adelante Terciario, Certificaciones y Cursos. Con PP de 3 cifras el id queda `C-PPPMM` (por ejemplo `C-10501`). El orden en el índice es `1000 + PP×100 + MM`. `validar.py` controla que no se repita, `armar_entrada.py` e `integrar.py` lo usan.
 - El programa nuevo va **al final** de `programas`; no se reordena la lista (cambiaría el número de los que no tienen `pp`).
 - El submenú y la página del escalón lo muestran solos: no hace falta tocar `index.html` ni `app.js`.
@@ -63,6 +64,7 @@ La página del programa muestra cada materia con su desarrollo (desplegable), su
 
 ## Registro
 
+- 19/12/2026: campo `lineas` (líneas de investigación) en ficha y página del programa (1.48.0).
 - 19/12/2026: materias con `desarrollo` + `estudialo` + `area` (1.47.0), por elección del responsable.
 - 19/12/2026: campo `pp` (número de programa fijo, por rangos de escalón) y campo `admision` con su fila en la etiqueta (1.46.1).
 - 19/12/2026: hecha la estructura (1.46.0): menú por grupos, 7 escalones con carpeta, submenú y ficha con etiqueta común.

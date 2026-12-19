@@ -1057,6 +1057,7 @@
             <dl class="esc-etiqueta">
               ${fila("Duración", p.duracion)}${fila("Modalidad", p.modalidad)}${fila("Qué da", p.otorga)}${fila("Admisión", p.admision)}${fila("País", p.pais)}${fila("Precio", precioFicha(p.costo, C.cotizacion))}${fila("Nivel", p.nivel)}
             </dl>
+            ${(p.lineas || []).length ? `<details class="esc-lineas"><summary>Líneas de investigación (${p.lineas.length})</summary><ul>${p.lineas.map((x) => `<li>${mdInline(x)}</li>`).join("")}</ul></details>` : ""}
             <p class="small">${n} módulos · ${k === n ? "todas las lecciones listas" : `${k} de ${n} lecciones listas`}${fp && fp.hechas ? ` · Tu avance: ${pctTexto(fp.pr)}` : ""}</p>
             <div class="btn-row no-voz"><a class="btn" href="#/programa/${esc(p.id)}">Estudialo en Learn</a>${p.url ? `<a class="btn secondary" href="${esc(safeUrl(p.url))}" target="_blank" rel="noopener noreferrer">${Ico("externo")} Página oficial</a>` : ""}</div>
           </article>`;
@@ -1093,6 +1094,8 @@
       <p class="lead">${esc(p.institucion)}</p>
       <div class="car-datos">${[p.pais, p.modalidad, p.duracion, p.horas ? numero(p.horas) + " horas" : "", p.nivel ? "Nivel " + p.nivel : "", p.precio].filter(Boolean).map((x) => `<span>${esc(x)}</span>`).join("")}</div>
       ${p.nota ? `<p class="car-nota">${mdInline(p.nota)}</p>` : ""}
+      ${[["Qué da", p.otorga], ["Admisión", p.admision]].filter((x) => x[1]).map((x) => `<p class="small"><b>${x[0]}:</b> ${mdInline(x[1])}</p>`).join("")}
+      ${(p.lineas || []).length ? `<div class="card prog-lineas"><h2 style="margin-top:0">Líneas de investigación</h2><ul>${p.lineas.map((x) => `<li>${mdInline(x)}</li>`).join("")}</ul></div>` : ""}
       <div class="btn-row">
         ${contG}
         ${primero ? `<a class="btn${contG ? " secondary" : ""}" href="#/leccion/${esc(primero.leccion)}">${hechos ? "Seguir con el módulo " + (ms.indexOf(primero) + 1) : "Empezar por el módulo " + (ms.indexOf(primero) + 1)}</a>` : ""}
