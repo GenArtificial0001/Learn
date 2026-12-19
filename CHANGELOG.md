@@ -10,6 +10,13 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.51.0] - 2026-12-19
+
+### Cambiado
+- **El asistente "Preguntale a Learn" conoce toda la web.** Además del diccionario y las lecciones, ahora busca y responde con Estudiá en Learn (Ciclo básico común, Carrera de Ciencia de Datos, Carrera de AI Engineer y sus materias, módulos y perfiles), Aprendé a usar, el Temario, Novedades y Elegí dónde estudiar: los 7 escalones y cada programa con su ficha (duración, modalidad, país, precio, lo que otorga, admisión) y sus materias. Podés preguntarle "¿dónde puedo estudiar una maestría en IA?", "¿cuánto cuesta Coderhouse?" o "¿qué ve la materia Álgebra lineal?", y te lleva a la página de Learn que corresponde.
+- Sabe en qué página estás: en un programa o una lección podés preguntar "¿cuánto dura esta carrera?" o "explicame esta lección".
+- La tarjeta "En Learn" muestra de qué tipo es cada resultado (Escalón, Programa, Materia, Carrera de Learn, Lección…).
+
 ## [1.50.0] - 2026-12-19
 
 ### Agregado
