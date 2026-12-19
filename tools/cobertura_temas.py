@@ -9,6 +9,12 @@ se escribe una lección nueva en el Programa completo Learn y se suma a la mater
 
     python3 tools/cobertura_temas.py            # escribe temas_lecciones y muestra el resumen
     python3 tools/cobertura_temas.py --informe  # además lista los temas sin cubrir, por escalón
+
+Revisión a mano: tools/cobertura_manual.json manda sobre la búsqueda automática. Cada entrada se identifica por
+programa, materia (título) y tema (texto exacto) y dice "lecciones": [ids publicados que lo desarrollan completo]
+(se suman al estudialo de la materia si no estaban) o "requisito": true (es un trámite o requisito del programa,
+no un tema para estudiar) o "falta": true con "propuesta" (el título de la lección nueva del Programa completo Learn que
+lo va a cubrir). Así una revisión hecha por una persona o una IA no se pierde al volver a correr esto.
 """
 import json
 import pathlib
@@ -94,6 +100,12 @@ def materias(doc):
 def main():
     informe = "--informe" in sys.argv
     cache = {}
+    try:
+        manual = json.loads((RAIZ / "tools" / "cobertura_manual.json").read_text(encoding="utf-8")).get("temas", [])
+    except FileNotFoundError:
+        manual = []
+    man = {(x["programa"], x["materia"], x["tema"]): x for x in manual}
+    publicadas = {x["id"] for x in json.loads((DATA / "lecciones" / "indice.json").read_text(encoding="utf-8"))["lecciones"]}
     sin = []
     total = 0
     for nombre in ("carreras.json", "escuela.json"):
@@ -101,14 +113,31 @@ def main():
         raw = p.read_text(encoding="utf-8")
         d = json.loads(raw)
         for prog, m in materias(d):
-            tl = []
-            for tema in m.get("temas", []):
+            tl, req = [], []
+            for i, tema in enumerate(m.get("temas", [])):
                 total += 1
-                el, _ = cubrir(tema, m["estudialo"], cache)
+                x = man.get((prog["id"], m["titulo"], tema))
+                if x and x.get("requisito"):
+                    tl.append([])
+                    req.append(i)
+                    continue
+                if x and x.get("falta"):
+                    el = []
+                elif x and x.get("lecciones"):
+                    el = [l for l in x["lecciones"] if l in publicadas]
+                    for l in el:
+                        if l not in m["estudialo"]:
+                            m["estudialo"].append(l)
+                else:
+                    el, _ = cubrir(tema, m["estudialo"], cache)
                 tl.append(el)
                 if not el:
                     sin.append((prog.get("escalon", "escuela"), prog["id"], m["titulo"], tema))
             m["temas_lecciones"] = tl
+            if req:
+                m["temas_requisito"] = req
+            else:
+                m.pop("temas_requisito", None)
         p.write_text(json.dumps(d, ensure_ascii=False, indent=1) + ("\n" if raw.endswith("\n") else ""), encoding="utf-8")
     print(f"temas: {total}, sin lección que los desarrolle según el texto: {len(sin)}")
     if informe:

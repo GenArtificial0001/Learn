@@ -163,6 +163,7 @@
     const tl = m.temas_lecciones || [];
     return `<b class="small">${rotulo}</b><ul class="pm-temas pm-temas-lec">${m.temas.map((t, i) => {
       const ls = (tl[i] || []).filter((x) => tit.has(x));
+      if ((m.temas_requisito || []).includes(i)) return `<li><span>${mdInline(t)}</span><span class="small muted pm-tema-lec no-voz">Requisito del programa, no un tema para estudiar.</span></li>`;
       return `<li><span>${mdInline(t)}</span>${ls.length
         ? `<span class="pm-tema-lec no-voz">${ls.map((x) => `<a href="#/leccion/${esc(x)}">${Ico("libro")} Estudiar este tema completo: ${esc(tit.get(x))}</a>${est[x] ? ` <span class="chip ok">${Ico("check")}</span>` : ""}`).join("")}</span>`
         : `<span class="small muted pm-tema-lec no-voz">Lo explica el desarrollo de arriba; la lección completa de este tema se está escribiendo en el Programa completo Learn.</span>`}</li>`;

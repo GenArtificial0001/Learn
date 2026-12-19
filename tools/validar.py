@@ -428,7 +428,7 @@ def validar_programas(publicadas, lecciones):
                     if re.fullmatch(r"C-\d{4,5}", str(e)) and str(e).startswith(f"C-{pi:02d}"):
                         errores.append(f"{donde}: 'estudialo' no puede usar lecciones de este mismo programa")
                 tl = m.get("temas_lecciones")
-                if tl is not None and (len(tl) != len(m.get("temas", [])) or any(x not in ests for xs in tl for x in xs)):
+                if tl is not None and (len(tl) != len(m.get("temas", [])) or any(x not in ests for xs in tl for x in xs) or any(not (isinstance(k, int) and 0 <= k < len(tl)) for k in m.get("temas_requisito", []))):
                     errores.append(f"{donde}: 'temas_lecciones' no coincide con 'temas' o 'estudialo'; corré python3 tools/cobertura_temas.py")
                 if cid in pend:
                     errores.append(f"{donde}: ya está desarrollado; sacalo de tools/pendientes_programas.txt")

@@ -10,6 +10,11 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.63.1] - 2026-12-19
+
+### Cambiado
+- **Revisión a mano de los temas sin cubrir.** De los 223 temas que la revisión automática había marcado, 61 son requisitos o trámites del programa (la materia ahora lo dice: "Requisito del programa, no un tema para estudiar"), 81 ya los desarrolla una lección de Learn (se sumaron a la materia con su enlace "Estudiar este tema completo") y 81 faltan de verdad: quedan en [docs/temas-sin-cubrir.md](docs/temas-sin-cubrir.md) agrupados en 50 lecciones nuevas para el Programa completo Learn. La revisión queda en `tools/cobertura_manual.json`.
+
 ## [1.63.0] - 2026-12-19
 
 ### Agregado

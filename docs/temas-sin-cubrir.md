@@ -1,245 +1,191 @@
-# Temas oficiales que ninguna lección de su materia desarrolla todavía
+# Temas oficiales que ninguna lección de Learn cubre todavía
 
-Regla del responsable de Learn (19/12/2026): todo tema oficial de cualquier programa (grado, posgrado, maestría, doctorado, cursos) que ninguna lección de Learn cubra completo se agrega como **lección nueva del programa completo de Learn** y se suma a la materia, para que estudiando en un solo lugar se pueda llegar a experto en IA.
+Regla del responsable de Learn (19/12/2026): todo tema oficial de cualquier programa (grado, posgrado, maestría, doctorado, cursos) que ninguna lección de Learn cubra completo se agrega como **lección nueva del Programa completo Learn** (`data/temario.json`) y se suma a la materia, para que estudiando en un solo lugar se pueda llegar a experto en IA.
 
-Esta lista la arma `python3 tools/cobertura_temas.py --informe`, que lee el texto de las lecciones de "Estudialo en Learn" de cada materia y busca las palabras clave de cada tema. **Es una revisión automática, no un veredicto:** incluye requisitos administrativos que no son temas para estudiar (unidades, plazos, trámites, tasas), temas escritos en inglés o con códigos de materia que no aparecen así en lecciones en español, y materias de otras disciplinas (idioma chino, cultura). Antes de escribir una lección, confirmá a mano que el tema es de IA o de su base y que de verdad no está cubierto.
+**Cómo se armó (19/12/2026):** `tools/cobertura_temas.py` marcó 223 de 955 temas en los que ninguna lección de la materia nombraba las palabras clave. Una revisión a mano, leyendo las lecciones, los separó en 61 requisitos o trámites (no son temas para estudiar), 81 que ya cubre alguna lección de Learn (se sumaron a la materia) y **81 que de verdad faltan**. Todo quedó en `tools/cobertura_manual.json`, que manda sobre la búsqueda automática.
 
-Cuando se escribe la lección nueva, se suma al `estudialo` de la materia y se vuelve a correr el script.
+Abajo, las lecciones nuevas que hay que escribir, cada una con los temas que cubre. Cuando una se publica: se suma al módulo que corresponda de `data/temario.json`, en `cobertura_manual.json` se cambia `"falta": true` por `"lecciones": ["L-xxx"]` en sus temas, se corre `python3 tools/cobertura_temas.py` y se saca de esta lista.
 
-Total: 223 temas (doctorado: 92, posgrados: 30, universitario: 99, escuela: 2).
+## 50 lecciones por escribir (81 temas)
 
-
-## doctorado
-
-- `berkeley-phd-eecs-ai` · Materias de formación (mayor, menor y electivas externas) · Tiempo completo: al menos 12 unidades por semestre; todas las materias, salvo 299/297, con calificación de letra (letter grade).
-- `berkeley-phd-eecs-ai` · Materias de formación (mayor, menor y electivas externas) · Menor externo (outside minor): al menos 6 unidades fuera de EECS, al menos una de posgrado, promedio mínimo 3.0, con orientación distinta al mayor.
-- `berkeley-phd-eecs-ai` · Requisito preliminar: examen oral y materias de amplitud (breadth) · El EECS Preliminary Requirement tiene dos partes: el examen oral y las materias de amplitud (breadth courses).
-- `berkeley-phd-eecs-ai` · Requisito preliminar: examen oral y materias de amplitud (breadth) · Arriba de la línea, IA: 280, 281A, 281B, 283, 285, 287, 288, 289A; Teoría: 270, 271, 273, 274, 276, 278, EE227BT, EE227C; Gráficos/HCI: 260A/B, 284.
-- `berkeley-phd-eecs-ai` · Requisito preliminar: examen oral y materias de amplitud (breadth) · Abajo de la línea: Programación 263, 264, 265, 267, EE219C; Sistemas 261, 261N, 262A, 262B, 268, 286B; Arquitectura/VLSI 250, 252, 258.
-- `berkeley-phd-eecs-ai` · Requisito preliminar: examen oral y materias de amplitud (breadth) · Tras aprobar el oral se completa la Tentative Program of Study Card (Blue Card).
-- `berkeley-phd-eecs-ai` · Docencia (Graduate Student Instructor) · Curso de pedagogía 375 (EE 375 o CS 375), antes o a la par de la primera ayudantía.
-- `berkeley-phd-eecs-ai` · Seguimiento anual del avance · Student Review obligatorio cada primavera para todos los doctorandos; en otoño, para los de primer año y quienes necesiten seguimiento.
-- `berkeley-phd-eecs-ai` · Seguimiento anual del avance · Reunión de 20 minutos con el director, Student Progress Questionnaire en línea y Faculty Review Form.
-- `berkeley-phd-eecs-ai` · Tesis, charla de tesis y depósito · Depósito electrónico de la tesis en ProQuest y firma electrónica de todo el comité por CalCentral.
-- `berkeley-phd-eecs-ai` · Tesis, charla de tesis y depósito · Para depositar hay que estar inscripto (12 unidades) o pagar el Filing Fee.
-- `cmu-phd-machine-learning` · Materias obligatorias (núcleo, primer semestre) · Desde Fall 2025 rige el nuevo plan de estudios ("new curriculum"), pensado para dar amplitud y flexibilidad.
-- `cmu-phd-machine-learning` · Materias obligatorias (núcleo, primer semestre) · 10-715 Advanced Topics in Machine Learning (obligatoria, solo en otoño; se cursa el primer semestre).
-- `cmu-phd-machine-learning` · Materias obligatorias (núcleo, primer semestre) · 36-705 Intermediate Statistics for PhD (obligatoria, solo en otoño; se cursa el primer semestre).
-- `cmu-phd-machine-learning` · Materias de menú: Teoría, Métodos y Práctica (una de cada una) · Teoría (una): 10-708 Probabilistic Graphical Models; 10-716 Advanced ML: Theory and Methods; 10-725 Optimization for Machine Learning; 10-726 Machine Learning Theory; 10-734 Foundations of Autonomous Decision Making under Uncertainty; 36-709 Advanced Statistical Theory I; 36-710 Advanced Statistical Theory II.
-- `cmu-phd-machine-learning` · Materias de menú: Teoría, Métodos y Práctica (una de cada una) · Métodos (una): 10-723 Generative AI; 10-703 Deep Reinforcement Learning & Control; 10-707 Advanced Deep Learning; 10-714 Deep Learning Systems; 15-750 Algorithms in the Real World; 15-850 Advanced Algorithms; 15-780 Graduate Artificial Intelligence; 36-707 Regression Analysis.
-- `cmu-phd-machine-learning` · Materias de menú: Teoría, Métodos y Práctica (una de cada una) · Práctica (una): 10-718 ML in Practice; 10-805 ML with Large Datasets.
-- `cmu-phd-machine-learning` · Materias de menú: Teoría, Métodos y Práctica (una de cada una) · Calendario sugerido: dos materias de menú en la primavera del año 1 y la tercera en el otoño del año 2.
-- `cmu-phd-machine-learning` · Electivas (dos) · Se eligen con el director; materias fuera de la SCS o de Estadística necesitan aprobación del director, que la envía al PhD Program Manager.
-- `eth-doctorado-computer-science` · Admisión provisoria y contrato inicial · Al recibir la confirmación de admisión se emite un contrato inicial de 18 meses.
-- `eth-doctorado-computer-science` · Admisión provisoria y contrato inicial · Se recibe contrato de empleo y confirmación de admisión provisoria.
-- `eth-doctorado-computer-science` · Admisión provisoria y contrato inicial · La admisión puede venir con 'extended doctoral studies' (estudios doctorales ampliados) si se detectan huecos en el área de investigación; se informa en la carta de admisión.
-- `eth-doctorado-computer-science` · Admisión provisoria y contrato inicial · Inscripción obligatoria en myStudies cada semestre hasta obtener el título.
-- `eth-doctorado-computer-science` · Estudios doctorales: al menos 12 créditos ECTS · Categoría 1, consolidación del conocimiento: cursos de nivel máster o doctorado de ETH o Universidad de Zúrich y coloquios de institutos o doctorales de D-INFK (con presentación).
-- `eth-doctorado-computer-science` · Estudios doctorales: al menos 12 créditos ECTS · Categoría 2, competencias transferibles: al menos 1 crédito de ética y buenas prácticas científicas (obligatorio el curso 264-5814-00L Ethics and Scientific Integrity for Doctoral Students at D-INFK), cursos D-GESS, didáctica, idiomas o un año en comisiones universitarias.
-- `eth-doctorado-computer-science` · Tesis y examen doctoral · Tasa única de CHF 1.500 facturada al inscribirse al examen.
-- `kyoto-doctorado-informatica` · Admisión e ingreso · Convocatorias para ingreso en abril y en octubre (la de abril de 2027 incluye una ronda complementaria con examen en febrero de 2027), más una selección especial AO para postulantes del exterior.
-- `kyoto-doctorado-informatica` · Programas complementarios (opcionales) · Kyoto University School of Platforms (KUSP): programa doctoral de 5 años que exige seis competencias, como 'Outstanding core expertise' y 'The ability to integrate humanities and sciences'.
-- `kyoto-doctorado-informatica` · Programas complementarios (opcionales) · Participación en otros programas doctorales de 5 años entre escuelas, como el Collaborative Graduate Program in Design.
-- `kyoto-doctorado-informatica` · Programas complementarios (opcionales) · DoGS SPRING y DoGS Next AI: programas de apoyo con estipendio, fondo de investigación y exención de arancel.
-- `mit-phd-eecs-ai` · Evaluación de calificación técnica (TQE): cuatro materias de posgrado · Cuatro materias: dos de un mismo Grupo y dos de otros dos Grupos (plan presentado al Graduate Office; para ingresantes de otoño 2026, plan hasta el 1 de febrero de 2027)
-- `mit-phd-eecs-ai` · Evaluación de calificación técnica (TQE): cuatro materias de posgrado · Grupo 3, Artificial Intelligence (AI): 6.7900 Machine Learning; 6.7960 Deep Learning; 6.7810 Algorithms for Inference; 6.7800 Inference and Information; 6.7930 Machine Learning for Healthcare
-- `mit-phd-eecs-ai` · Evaluación de calificación técnica (TQE): cuatro materias de posgrado · Grupo 3 (cont.): 6.8300 Advances in Computer Vision; 6.8610 Quantitative Methods for Natural Language Processing; 6.8620 Spoken Language Processing; 6.8630 Natural Language and the Computer Representation of Knowledge
-- `mit-phd-eecs-ai` · Evaluación de calificación técnica (TQE): cuatro materias de posgrado · Grupo 3 (cont.): 6.4212 Robotic Manipulation; 6.8200 Sensorimotor Learning; 6.8210 Underactuated Robotics; 6.8410 Shape Analysis; 6.8420 Computational Design and Fabrication (solo como segunda materia de IA)
-- `mit-phd-eecs-ai` · Evaluación de calificación técnica (TQE): cuatro materias de posgrado · Grupo 3 (cont.): 6.8700 Advanced Computational Biology: Genomes, Networks, Evolution; 6.8710 Generative AI for Biology; 6.S977 Ethical Machine Learning in Human Deployments
-- `mit-phd-eecs-ai` · Evaluación de calificación técnica (TQE): cuatro materias de posgrado · Otros Grupos de la grilla: Systems in CS; Theoretical Computer Science; System Science and Control Engineering; Circuits and Electronic Systems; Information Science and Communication; Biological Engineering; Electromagnetics; Physical Science and Engineering
-- `mit-phd-eecs-ai` · Minor, perspectiva profesional y docencia · Professional Perspective Requirement (PPR): 6.9940 en el SM y 6.9950 en el PhD (1 unidad cada una); 1 actividad para Dual-SM y 2 para el resto; desde el 24/8/2026 el MIT pausó nuevas autorizaciones CPT, incluido el PPR
-- `mit-phd-eecs-ai` · Minor, perspectiva profesional y docencia · Sin requisito de idioma extranjero
-- `nyu-phd-data-science` · Materias obligatorias (núcleo, hasta el fin del 3.er semestre) · DS-GA 2003 Introduction to Data Science for PhD Students
-- `nyu-phd-data-science` · Materias obligatorias (núcleo, hasta el fin del 3.er semestre) · DS-GA 1003 Machine Learning
-- `nyu-phd-data-science` · Materias obligatorias (núcleo, hasta el fin del 3.er semestre) · DS-GA 1005 Inference and Representation
-- `nyu-phd-data-science` · Materias obligatorias (núcleo, hasta el fin del 3.er semestre) · Se pueden dar por cumplidas si se acredita formación equivalente
-- `nyu-phd-data-science` · Rotaciones de investigación y electivas · 39 créditos de electivas, por ejemplo: DS-GA 1008 Deep Learning, DS-GA 1009 Practical Training, DS-GA 1010 Independent Study, DS-GA 1011 NLP, DS-GA 1012 LLMs
-- `nyu-phd-data-science` · Rotaciones de investigación y electivas · Más electivas de ejemplo: DS-GA 1013 Mathematical Tools, DS-GA 1014 Optimization, DS-GA 1015 Text as Data, DS-GA 1016 Computational Cognitive Modeling, DS-GA 1017 Responsible Data Science, DS-GA 1018 Probabilistic Time Series
-- `nyu-phd-data-science` · Rotaciones de investigación y electivas · Trayecto de Medicina: electivas en la NYU School of Medicine, mentor en CDS y mentor en Medicina, y rotaciones con profesores de Medicina
-- `nyu-phd-data-science` · Exámenes de calificación · Comprehensive Exam (ingresantes antes de otoño 2024): A- o más en DS-GA 1003 y DS-GA 1004, al fin del 2.º semestre
-- `nyu-phd-data-science` · Docencia · Ingresantes de otoño 2020 a otoño 2022: un curso
-- `nyu-phd-data-science` · Docencia · Cursos afines fuera del CDS pueden contar con aprobación del DGS; la capacitación docente es obligatoria
-- `oxford-cdt-aims` · Año 1: cursos de formación (núcleo) · Optimisation
-- `oxford-cdt-aims` · Año 1: cursos de formación (núcleo) · Embedded Systems Programming
-- `oxford-cdt-aims` · Año 1: cursos de formación (núcleo) · Systems Verification
-- `oxford-cdt-aims` · Año 1: cursos de formación (núcleo) · Security in Wireless and Mobile Networks
-- `oxford-cdt-aims` · Año 1: cursos de formación (núcleo) · Deep Learning in Distributed & Constrained Systems
-- `oxford-cdt-aims` · Año 1: cursos de formación (núcleo) · Internet of Things
-- `oxford-cdt-aims` · Año 1: cursos de formación (núcleo) · Autonomous Robotics
-- `oxford-cdt-aims` · Año 1: cursos de formación (núcleo) · Cooperative AI: Foundations & Frontiers
-- `oxford-cdt-aims` · Formación transversal, pasantía y comunidad · Evento de divulgación para mostrar sistemas a empresas, gobierno, escuelas y comunidades.
-- `pku-phd-inteligencia-artificial` · Plan de estudios y créditos · Régimen maestría-doctorado continuo (硕博连读): 40 créditos en total, 35 obligatorios y 5 electivos; las materias de maestría pasan al analítico de doctorado
-- `pku-phd-inteligencia-artificial` · Plan de estudios y créditos · Duración básica del régimen maestría-doctorado continuo (硕博连读): 5 años desde el ingreso a la maestría
-- `pku-phd-inteligencia-artificial` · Examen integral del área (学科综合考试) · Se rinde con las materias básicamente terminadas
-- `stanford-phd-computer-science` · Requisitos de amplitud (breadth, no se eximen) · Formal Foundations: p. ej. CS154, CS166, CS168, CS229M, CS254, CS261, CS265, EE364A, STATS 200, STATS 300B.
-- `stanford-phd-computer-science` · Requisitos de amplitud (breadth, no se eximen) · Learning and Modeling ("seek to build models of observed phenomena"): CS221, CS223A, CS224N, CS224R, CS224S, CS224U, CS 224V, CS224W, CS228, CS229, CS229B, CS229M, CS230, CS231A, CS231N, CS234, CS236, CS238, CS330, CS336, entre otras.
-- `stanford-phd-computer-science` · Requisitos de amplitud (breadth, no se eximen) · Systems: p. ej. CS143, CS144, CS149, CS229S, CS243, CS244, CS245, CS246, EE282.
-- `stanford-phd-computer-science` · Requisitos de amplitud (breadth, no se eximen) · People and Society: p. ej. CS 147, 181, 182, 247 (serie), 281, 329T, MS&E 231, 234.
-- `stanford-phd-computer-science` · Unidades, investigación y candidatura · CS 499 o CS 499P Advanced Reading and Research (1-15 unidades): al menos 3 unidades.
-- `stanford-phd-computer-science` · Unidades, investigación y candidatura · Al menos 3 unidades de cursada con cada uno de cuatro docentes distintos (miembros del Academic Council).
-- `tsinghua-phd-computer-science` · Materias obligatorias (compulsory subjects) · Chinese Language (idioma chino)
-- `tsinghua-phd-computer-science` · Materias obligatorias (compulsory subjects) · Chinese Culture and Society (cultura y sociedad chinas)
-- `tsinghua-phd-computer-science` · Materias obligatorias (compulsory subjects) · Academic Activities and Symposia (actividades académicas y simposios)
-- `tsinghua-phd-computer-science` · Materias académicas fundamentales · Numerical Analysis (análisis numérico)
-- `tsinghua-phd-computer-science` · Electivas académicas · Natural Language Processing
-- `tsinghua-phd-computer-science` · Electivas académicas · Advanced Theoretical Computer Science
-- `tsinghua-phd-computer-science` · Electivas académicas · Hot Topics in Computational Biology
-- `tsinghua-phd-computer-science` · Electivas académicas · Distributed Database System
-- `tsinghua-phd-computer-science` · Electivas académicas · Fundamentals of Computer Graphics
-- `tsinghua-phd-computer-science` · Electivas académicas · Advance Computer Networks
-- `tsinghua-phd-computer-science` · Electivas académicas · Advanced Network Management
-- `tsinghua-phd-computer-science` · Electivas académicas · Human Computer Interaction Technologies
-- `tsinghua-phd-computer-science` · Electivas académicas · Topics in Advanced Multimedia Technologies
-- `tsinghua-phd-computer-science` · Electivas académicas · Process and Methods of Software Project Management
-- `tsinghua-phd-computer-science` · Examen integral y candidatura · Aprobarlo da paso a la candidatura (advancement to candidacy)
-- `uba-doctorado-ciencias-computacion` · Plan de estudios: 20 puntos de cursos · El/la consejero/a de estudios (profesor/a de la Facultad) orienta la elección de cursos
-- `uba-doctorado-ciencias-computacion` · Cursos de doctorado del Departamento de Computación en IA y datos (2026) · Seminario de Equidad en Algoritmos: comprensión y abordaje (1 punto); NLP Aplicado (1 punto)
-- `uba-doctorado-ciencias-computacion` · Tesis, jurado y defensa · Pedir jurado al menos 8 meses antes del vencimiento (el trámite tarda 3 a 4 meses)
-- `uba-doctorado-ciencias-computacion` · Tesis, jurado y defensa · Jurado impar de al menos 3 titulares; al menos un titular y un suplente no son profesores de la UBA; 2 meses para evaluar
-- `uba-doctorado-ciencias-computacion` · Tesis, jurado y defensa · Defensa pública con calificación aprobado, bueno, distinguido o sobresaliente; el director/a debe estar presente
-- `utokyo-doctorado-informatica` · Admisión e ingreso · Cupo previsto del departamento en la convocatoria de verano: 17 estudiantes.
-- `utokyo-doctorado-informatica` · Ética, electivas y pasantía (hasta completar 20 créditos) · Internship I / Internship II.
-- `utokyo-doctorado-informatica` · Ética, electivas y pasantía (hasta completar 20 créditos) · Áreas de electivas: System Architecture and Foundational Software; Foundations of Software, Software Engineering, Language Processing, Database; Vision, Computer Graphics and User Interface; Computer Network, Information Security; Algorithms and Mathematical Models; Robotics, Control, and Intelligent Systems; Brain, Bionics, and Bioinformatics.
-- `utokyo-doctorado-informatica` · Ética, electivas y pasantía (hasta completar 20 créditos) · Créditos requeridos para completar el doctorado: 20.
-- `utokyo-doctorado-informatica` · Investigación con director y codirectores · Colaboración con la industria e intercambios con universidades e institutos del exterior para formar habilidades internacionales y de liderazgo.
-- `utokyo-doctorado-informatica` · Tesis y defensa · Entrega de la tesis doctoral: principios de junio (para egresar en septiembre) o principios de diciembre (para egresar en marzo).
-
-## posgrados
-
-- `eth-cas-ai-data-ml` · AI and in Industry · MLOps
-- `fiuba-ceia` · Gestión de proyectos · Ejecución
-- `fiuba-ceia` · Aprendizaje de máquina I · Calibración de modelos
-- `fiuba-ceia` · Operaciones de aprendizaje automático I · Orquestadores y sincronizadores
-- `fiuba-ceia` · Procesamiento del lenguaje natural · Librerías de preprocesamiento para NLP
-- `fiuba-ceia` · Procesamiento del lenguaje natural · Information-retrieval
-- `fiuba-ceia` · Procesamiento del lenguaje natural · Limitaciones
-- `fiuba-ceia` · Procesamiento del lenguaje natural · Pre-training
-- `fiuba-ceia` · Asignaturas optativas (se eligen 2) · Agricultura digital
-- `nus-iss-intelligent-reasoning-systems` · Reasoning Systems · Reasoning systems overview
-- `nus-iss-intelligent-reasoning-systems` · Reasoning Systems · Search representation workshop
-- `nus-iss-intelligent-reasoning-systems` · Reasoning Systems · Informed search techniques
-- `nus-iss-intelligent-reasoning-systems` · Reasoning Systems · Search-based applications
-- `nus-iss-intelligent-reasoning-systems` · Reasoning Systems · Search reasoning workshop
-- `nus-iss-intelligent-reasoning-systems` · Reasoning Systems · Optimisation techniques
-- `nus-iss-intelligent-reasoning-systems` · Reasoning Systems · Optimisation-based applications
-- `nus-iss-intelligent-reasoning-systems` · Reasoning Systems · Optimisation workshop
-- `nus-iss-intelligent-reasoning-systems` · Reasoning Systems · Knowledge discovery through data mining and algorithms
-- `nus-iss-intelligent-reasoning-systems` · Reasoning Systems · Data mining applications and workshop
-- `nus-iss-intelligent-reasoning-systems` · Reasoning Systems · Hybrid reasoning systems
-- `nus-iss-intelligent-reasoning-systems` · Reasoning Systems · Hybrid systems workshop
-- `nus-iss-intelligent-reasoning-systems` · Reasoning Systems · Course assessment
-- `nus-iss-intelligent-reasoning-systems` · Cognitive Systems · Introduction of Cognitive Systems
-- `nus-iss-intelligent-reasoning-systems` · Cognitive Systems · Cognitive System Case-Study
-- `nus-iss-intelligent-reasoning-systems` · Cognitive Systems · Vision Cognition Systems
-- `nus-iss-intelligent-reasoning-systems` · Cognitive Systems · Workshops
-- `nus-iss-intelligent-reasoning-systems` · Machine Reasoning · Reasoning Under Uncertainty
-- `nus-iss-intelligent-reasoning-systems` · Practice Module for Intelligent Reasoning Systems · Uno o más proyectos, individuales o en equipo, que aplican lo de los tres cursos (por ejemplo un asesor de inversiones, un recomendador de seguros o un chatbot)
-- `uw-modern-ai-methods` · CSE D 501 Modern Artificial Intelligence and Machine Learning · Trampas y desventajas de estos métodos
-- `uw-modern-ai-methods` · CSE D 503 Natural Language Processing · Consideraciones éticas en NLP
-
-## universitario
-
-- `cmu-bs-ai` · 15-151 Mathematical Foundations for Computer Science · 15-151 Mathematical Foundations for Computer Science
-- `cmu-bs-ai` · 21-122 Integration and Approximation · 21-122 Integration and Approximation
-- `cmu-bs-ai` · 21-259 Calculus in Three Dimensions · 21-259 Calculus in Three Dimensions
-- `cmu-bs-ai` · 15-122 Principles of Imperative Computation · 15-122 Principles of Imperative Computation
-- `cmu-bs-ai` · 15-213 Introduction to Computer Systems · 15-213 Introduction to Computer Systems
-- `cmu-bs-ai` · 15-251 Great Ideas in Theoretical Computer Science · 15-251 Great Ideas in Theoretical Computer Science
-- `cmu-bs-ai` · 07-280 Artificial Intelligence and Machine Learning I · Feature Engineering and Regularization
-- `cmu-bs-ai` · 07-380 Artificial Intelligence and Machine Learning II · Continuous Optimization: LP
-- `cmu-bs-ai` · 07-380 Artificial Intelligence and Machine Learning II · Discrete Optimization: ILP
-- `cmu-bs-ai` · 07-380 Artificial Intelligence and Machine Learning II · Practical & Responsible ML
-- `cmu-bs-ai` · Grupo de electivas: Decision Making and Robotics · 15-386 Neural Computation
-- `cmu-bs-ai` · Grupo de electivas: Decision Making and Robotics · 15-482 Autonomous Agents
-- `cmu-bs-ai` · Grupo de electivas: Decision Making and Robotics · 15-494 Cognitive Robotics
-- `cmu-bs-ai` · Grupo de electivas: Decision Making and Robotics · 16-280 Intelligent Robotic Systems
-- `cmu-bs-ai` · Grupo de electivas: Decision Making and Robotics · 16-362 Mobile Robot Programming Laboratory
-- `cmu-bs-ai` · Grupo de electivas: Machine Learning · 10-414 Deep Learning Systems: Algorithms and Implementation
-- `cmu-bs-ai` · Grupo de electivas: Machine Learning · 10-422 Foundations of Learning, Game Theory, and Their Connections
-- `cmu-bs-ai` · Grupo de electivas: Machine Learning · 10-425 Introduction to Convex Optimization
-- `cmu-bs-ai` · Grupo de electivas: Machine Learning · 36-402 Advanced Methods for Data Analysis
-- `cmu-bs-ai` · Grupo de electivas: Perception and Language · 15-387 Computational Perception
-- `cmu-bs-ai` · Grupo de electivas: Perception and Language · 15-463 Computational Photography
-- `cmu-bs-ai` · Grupo de electivas: Human-AI Interaction · 05-317 Design of Artificial Intelligence Products
-- `cmu-bs-ai` · Grupo de electivas: Human-AI Interaction · 05-318 Human-AI Interaction
-- `cmu-bs-ai` · Grupo de electivas: Human-AI Interaction · 05-391 Designing Human-Centered Software
-- `cmu-bs-ai` · Grupo de electivas: Human-AI Interaction · 16-467 Human-Robot Interaction
-- `cmu-bs-ai` · Electiva de ética de la IA · 16-735 Ethics and Robotics
-- `cmu-bs-ai` · Electiva de ética de la IA · 17-200 Ethics and Policy Issues in Computing
-- `edinburgh-bsc-ai` · Informatics 1: Introduction to Programming y Foundations of Computing · Informatics 1 - Introduction to Programming
-- `edinburgh-bsc-ai` · Informatics 1: Introduction to Programming y Foundations of Computing · Informatics 1 - Foundations of Computing
-- `edinburgh-bsc-ai` · Informatics 1: Critical Skills and Practice · Informatics 1 - Critical Skills and Practice
-- `edinburgh-bsc-ai` · Linear Algebra 1 y Calculus and Algebra Fundamentals for Informatics · Calculus and Algebra Fundamentals for Informatics
-- `edinburgh-bsc-ai` · Software Engineering and Professional Practice y Professional Issues · Professional Issues
-- `edinburgh-bsc-ai` · Informatics Large Practical y System Design Project · Informatics Large Practical
-- `edinburgh-bsc-ai` · Informatics Large Practical y System Design Project · System Design Project
-- `edinburgh-bsc-ai` · Optativas de IA de tercer año · Introduction to Mobile Robotics
-- `edinburgh-bsc-ai` · Optativas de IA de tercer año · Computational Cognitive Science
-- `edinburgh-bsc-ai` · Honours Project (Informatics) · Honours Project (Informatics)
-- `hitotsubashi-social-data-science` · Ciencias sociales con datos (materias avanzadas) · Data-Driven Management Decision-Making (データに基づく経営意思決定)
-- `hitotsubashi-social-data-science` · Ciencias sociales con datos (materias avanzadas) · Management of Technology (技術経営論)
-- `hitotsubashi-social-data-science` · Ciencias sociales con datos (materias avanzadas) · Advanced Information Systems (先端情報システム論)
-- `hitotsubashi-social-data-science` · Ciencias sociales con datos (materias avanzadas) · Evidence-Based Science and Technology Policy (エビデンスに基づく科学技術政策)
-- `hitotsubashi-social-data-science` · Ciencias sociales con datos (materias avanzadas) · Long-Run Economic Statistics and Data Analysis of the Japanese Economy (長期経済統計と日本経済のデータ分析)
-- `hitotsubashi-social-data-science` · Ciencias sociales con datos (materias avanzadas) · Quantitative Political Science (計量政治学)
-- `hitotsubashi-social-data-science` · IA e información (materias avanzadas) · Cognitive Science (認知科学)
-- `hitotsubashi-social-data-science` · IA e información (materias avanzadas) · Applied Artificial Intelligence (応用人工知能)
-- `hitotsubashi-social-data-science` · Ejercicios con proyectos (PBL) y seminario con tesis · Project-Based Learning Exercises A–F (ＰＢＬ演習A〜F)
-- `hitotsubashi-social-data-science` · Ejercicios con proyectos (PBL) y seminario con tesis · Seminar (ゼミナール)
-- `hitotsubashi-social-data-science` · Matemática e informática comunes de la universidad · Calculus I and II (微分積分Ⅰ・Ⅱ)
-- `hitotsubashi-social-data-science` · Matemática e informática comunes de la universidad · Information Literacy (情報リテラシー)
-- `jku-bsc-ai` · Lecture Series AI, Responsible AI, Technology and Society y Gender Studies · Lecture Series Artificial Intelligence
-- `jku-bsc-ai` · Lecture Series AI, Responsible AI, Technology and Society y Gender Studies · Technology and Society
-- `jku-bsc-ai` · Algorithms and Data Structures 1 y 2 · Algorithmen und Datenstrukturen 2
-- `jku-bsc-ai` · Computational Data Analytics y Learning from User-generated Data · Computational Data Analytics
-- `jku-bsc-ai` · Mathematics for AI I, II y III · Mathematics for AI II
-- `jku-bsc-ai` · Mathematics for AI I, II y III · Mathematics for AI III
-- `jku-bsc-ai` · Bachelor's Thesis Seminar in AI · Bachelor's Thesis Seminar in AI
-- `mit-6-4-ai-decision-making` · Programación introductoria en Python (6.100A o 6.100L) · 6.100L Introduction to Computer Science and Programming
-- `mit-6-4-ai-decision-making` · 6.1210 Introduction to Algorithms · 6.1210 Introduction to Algorithms
-- `mit-6-4-ai-decision-making` · Probabilidad (6.3700, 6.3800 o 18.05) · 6.3700 Introduction to Probability
-- `mit-6-4-ai-decision-making` · Probabilidad (6.3700, 6.3800 o 18.05) · 6.3800 Introduction to Inference
-- `mit-6-4-ai-decision-making` · Centro Data-centric (datos) · Modeling with Machine Learning: from Algorithms to Applications
-- `mit-6-4-ai-decision-making` · Centro Model-centric (modelos) · Computational Design and Fabrication
-- `mit-6-4-ai-decision-making` · Centro Model-centric (modelos) · Computer Graphics
-- `mit-6-4-ai-decision-making` · Centro Decision-centric (decisiones) · Dynamical System Modeling and Control Design
-- `mit-6-4-ai-decision-making` · Centro Decision-centric (decisiones) · Representation, Inference, and Reasoning in AI
-- `mit-6-4-ai-decision-making` · Centro Computation-centric (computación) · Design and Analysis of Algorithms
-- `mit-6-4-ai-decision-making` · Centro Computation-centric (computación) · Computability and Complexity Theory
-- `mit-6-4-ai-decision-making` · Centro Computation-centric (computación) · Optimization Methods
-- `mit-6-4-ai-decision-making` · Centro Human-centric (personas y sociedad) · Networks
-- `mit-6-4-ai-decision-making` · Centro Human-centric (personas y sociedad) · Computational Cognitive Science
-- `mit-6-4-ai-decision-making` · Centro Human-centric (personas y sociedad) · Foundations of Information Policy
-- `mit-6-4-ai-decision-making` · Electivas avanzadas, ética (SERC) y segunda CI-M · One subject from the AI+D Advanced Undergraduate Subjects list
-- `mit-6-4-ai-decision-making` · Electivas avanzadas, ética (SERC) y segunda CI-M · Social and Ethical Responsibilities of Computing (SERC)
-- `mit-6-4-ai-decision-making` · Electivas avanzadas, ética (SERC) y segunda CI-M · One additional CI-M subject from the department's CIM2 list
-- `mit-6-4-ai-decision-making` · Electivas avanzadas, ética (SERC) y segunda CI-M · One subject satisfying a degree requirement in Course 6 or Course 18
-- `tsinghua-clase-ia` · Introducción a los sistemas computacionales · 计算机系统概论 · Introduction to Computer Systems 计算机系统概论
-- `tsinghua-clase-ia` · IA: principios y técnicas · 人工智能：原理与技术 · AI: Principles and Techniques 人工智能：原理与技术
-- `tsinghua-clase-ia` · Electivas de computación, teoría y sistemas · Introduction to Programming (C/C++) 编程入门（C/C++）
-- `tsinghua-clase-ia` · Electivas de computación, teoría y sistemas · Introduction to Computing 计算机入门
-- `tsinghua-clase-ia` · Electivas de computación, teoría y sistemas · Applied Mathematics for Computing 计算机应用数学
-- `tsinghua-clase-ia` · Electivas de computación, teoría y sistemas · Fundamentals of Computer Networks 计算网络基础
-- `tsinghua-clase-ia` · Electivas de computación, teoría y sistemas · Distributed Systems and Blockchain 分布式系统与区块链
-- `tsinghua-clase-ia` · Electivas de computación, teoría y sistemas · Advanced Computer Graphics 高等计算机图形学
-- `tsinghua-clase-ia` · Electivas de IA aplicada, robótica y frontera · Intelligent Systems and Robotics 智能系统与机器人
-- `tsinghua-clase-ia` · Electivas de IA aplicada, robótica y frontera · Quantum Computer Science 量子计算机科学
-- `tsinghua-clase-ia` · Electivas de IA aplicada, robótica y frontera · Autonomous Driving 自动驾驶
-- `tsinghua-clase-ia` · Electivas de IA aplicada, robótica y frontera · Introduction to AI Chips: From HDL to FPGA 人工智能芯片入门
-- `tsinghua-clase-ia` · Electivas de IA aplicada, robótica y frontera · Computational Biology 计算生物学
-- `tsinghua-clase-ia` · Formación en investigación y tesis · 专题训练实践 · 人工智能交叉项目 · 人工智能研究实践 · 综合论文训练 · Topic Training Practice 专题训练实践
-- `tsinghua-clase-ia` · Formación en investigación y tesis · 专题训练实践 · 人工智能交叉项目 · 人工智能研究实践 · 综合论文训练 · Comprehensive Thesis Training 综合论文训练
-- `uba-lic-ciencias-de-datos` · Ciclo Básico Común (CBC) · Introducción al Pensamiento Científico
-- `uba-lic-ciencias-de-datos` · Análisis I y Análisis II · Análisis II
-- `uba-lic-ciencias-de-datos` · Análisis Avanzado · Análisis Avanzado
-- `uba-lic-ciencias-de-datos` · Laboratorio de Datos · Laboratorio de Datos
-- `uba-lic-ciencias-de-datos` · Introducción a la Investigación Operativa y Optimización · Introducción a la Investigación Operativa y Optimización
-- `uba-lic-ciencias-de-datos` · Materias optativas del tercer ciclo (640 horas) · Investigación operativa y optimización
-- `utn-lic-inteligencia-artificial` · Lógica y Estructuras Discretas · Análisis Combinatorio
-- `utn-lic-inteligencia-artificial` · Algoritmos y Estructuras de Datos · Estrategias de Resolución de problemas
-- `utn-lic-inteligencia-artificial` · Trabajo Final Integrador · Normas estándares para efectuar citas bibliográficas
-
-## escuela
-
-- `ciencia-de-datos` · Proyecto final · Proyecto integrador
-- `ciencia-de-datos` · Proyecto final · Portafolio
+1. **Algoritmos avanzados y teoría de la complejidad computacional** (1 tema)
+   - `tsinghua-phd-computer-science` · Electivas académicas · Advanced Theoretical Computer Science
+   - Qué tiene que enseñar: Clases P, NP, PSPACE y BPP, reducciones y NP-completitud, algoritmos aleatorizados y de aproximación, más allá de lo que nombran L-082, L-090 y L-091.
+2. **Algoritmos avanzados: flujos en redes, algoritmos aleatorizados y de aproximación** (1 tema)
+   - `mit-6-4-ai-decision-making` · Centro Computation-centric (computación) · Design and Analysis of Algorithms
+   - Qué tiene que enseñar: Enseñar, sobre C-1801 y C-5702, flujo máximo y corte mínimo, análisis amortizado, algoritmos aleatorizados y de aproximación con demostraciones de correctitud y costo.
+3. **Análisis numérico: errores, raíces, interpolación, integración y ecuaciones diferenciales** (1 tema)
+   - `tsinghua-phd-computer-science` · Materias académicas fundamentales · Numerical Analysis (análisis numérico)
+   - Qué tiene que enseñar: Punto flotante y condicionamiento, bisección y Newton, interpolación y splines, integración numérica, sistemas lineales iterativos y métodos para ecuaciones diferenciales.
+4. **Análisis real: números reales, espacios métricos, convergencia y medida** (1 tema)
+   - `uba-lic-ciencias-de-datos` · Análisis Avanzado · Análisis Avanzado
+   - Qué tiene que enseñar: Enseñar números reales y cardinalidad, espacios métricos, convergencia, continuidad y compacidad rigurosas, convergencia uniforme de funciones e integral y medida como base de la probabilidad moderna.
+5. **Arquitecturas de agentes autónomos y robótica cognitiva: percibir, planificar, ejecutar y monitorear** (2 temas)
+   - `cmu-bs-ai` · Grupo de electivas: Decision Making and Robotics · 15-482 Autonomous Agents
+   - `cmu-bs-ai` · Grupo de electivas: Decision Making and Robotics · 15-494 Cognitive Robotics
+   - Qué tiene que enseñar: Enseñar cómo se arma un agente que actúa solo durante mucho tiempo en el mundo físico: arquitecturas sentir-planificar-actuar y en capas, ejecución y monitoreo de planes, recuperación de fallas y máquinas de estados o árboles de comportamiento.
+6. **Biología computacional: secuencias, estructuras y redes** (1 tema)
+   - `tsinghua-clase-ia` · Electivas de IA aplicada, robótica y frontera · Computational Biology 计算生物学
+   - Qué tiene que enseñar: Tema de otra disciplina (biología) donde se aplica IA: alineamiento de secuencias, filogenia, predicción de estructura de proteínas (AlphaFold) y redes biológicas.
+7. **Calibración de probabilidades: Platt, regresión isotónica y diagramas de confiabilidad** (1 tema)
+   - `fiuba-ceia` · Aprendizaje de máquina I · Calibración de modelos
+   - Qué tiene que enseñar: Enseñar por qué un clasificador puede ordenar bien y dar probabilidades mal calibradas, cómo medirlo (diagrama de confiabilidad, ECE, Brier) y cómo corregirlo con Platt scaling, regresión isotónica y temperature scaling sobre un conjunto de validación.
+8. **Ciencia cognitiva computacional: modelos de cómo perciben, aprenden y razonan las personas** (3 temas)
+   - `edinburgh-bsc-ai` · Optativas de IA de tercer año · Computational Cognitive Science
+   - `hitotsubashi-social-data-science` · IA e información (materias avanzadas) · Cognitive Science (認知科学)
+   - `mit-6-4-ai-decision-making` · Centro Human-centric (personas y sociedad) · Computational Cognitive Science
+   - Qué tiene que enseñar: Enseñar modelos computacionales de la mente: aprendizaje de conceptos con pocos ejemplos, razonamiento probabilístico bayesiano, lenguaje e inferencia de intenciones, y qué le enseñan a la IA.
+9. **Ciencia de redes: estructura, difusión y comportamiento en redes** (1 tema)
+   - `mit-6-4-ai-decision-making` · Centro Human-centric (personas y sociedad) · Networks
+   - Qué tiene que enseñar: Enseñar cómo se forman las redes sociales, económicas y tecnológicas (mundo pequeño, libre de escala), centralidad, difusión de información y contagio, y juegos entre agentes conectados.
+10. **Complejidad computacional: P, NP, NP-completitud y reducciones** (2 temas)
+   - `cmu-bs-ai` · 15-251 Great Ideas in Theoretical Computer Science · 15-251 Great Ideas in Theoretical Computer Science
+   - `mit-6-4-ai-decision-making` · Centro Computation-centric (computación) · Computability and Complexity Theory
+   - Qué tiene que enseñar: Enseñar, sobre la computabilidad de L-091, las clases P y NP, reducciones polinomiales, NP-completitud (SAT, Cook-Levin), y su consecuencia práctica en IA: buscar heurísticas o aproximaciones para planificación, CSP e inferencia.
+11. **Computación cuántica: qubits, compuertas y algoritmos de Shor y Grover** (1 tema)
+   - `tsinghua-clase-ia` · Electivas de IA aplicada, robótica y frontera · Quantum Computer Science 量子计算机科学
+   - Qué tiene que enseñar: Enseñar qubits y superposición, entrelazamiento, compuertas y circuitos cuánticos, los algoritmos de Deutsch-Jozsa, Grover y Shor y los límites reales del hardware actual.
+12. **Computación gráfica: transformaciones, iluminación, renderizado y animación** (2 temas)
+   - `mit-6-4-ai-decision-making` · Centro Model-centric (modelos) · Computer Graphics
+   - `tsinghua-clase-ia` · Electivas de computación, teoría y sistemas · Advanced Computer Graphics 高等计算机图形学
+   - Qué tiene que enseñar: Enseñar el pipeline gráfico: transformaciones y cámaras, rasterización, modelos de iluminación, trazado de rayos, texturas y animación, y su vínculo con datos sintéticos y render neuronal.
+13. **Conducción autónoma: percepción, predicción, planificación y control** (1 tema)
+   - `tsinghua-clase-ia` · Electivas de IA aplicada, robótica y frontera · Autonomous Driving 自动驾驶
+   - Qué tiene que enseñar: Enseñar el stack de un auto autónomo: fusión de sensores y percepción, predicción de trayectorias de otros agentes, planificación de movimiento y control, y cómo se valida su seguridad.
+14. **Cultura y sociedad chinas (otra disciplina)** (1 tema)
+   - `tsinghua-phd-computer-science` · Materias obligatorias (compulsory subjects) · Chinese Culture and Society (cultura y sociedad chinas)
+   - Qué tiene que enseñar: Es de otra disciplina (ciencias sociales): historia, filosofía, sociedad y economía de la China contemporánea.
+15. **Cálculo en varias variables: derivadas parciales, integrales múltiples y cálculo vectorial** (4 temas)
+   - `cmu-bs-ai` · 21-259 Calculus in Three Dimensions · 21-259 Calculus in Three Dimensions
+   - `hitotsubashi-social-data-science` · Matemática e informática comunes de la universidad · Calculus I and II (微分積分Ⅰ・Ⅱ)
+   - `jku-bsc-ai` · Mathematics for AI I, II y III · Mathematics for AI II
+   - `uba-lic-ciencias-de-datos` · Análisis I y Análisis II · Análisis II
+   - Qué tiene que enseñar: Enseñar funciones de varias variables, curvas de nivel, derivadas parciales, gradiente, derivada direccional, regla de la cadena multivariable, extremos con multiplicadores de Lagrange e integrales dobles y triples.
+16. **Dinámica y control de robots: del PID al control óptimo y los robots subactuados** (1 tema)
+   - `mit-phd-eecs-ai` · Evaluación de calificación técnica (TQE): cuatro materias de posgrado · Grupo 3 (cont.): 6.4212 Robotic Manipulation; 6.8200 Sensorimotor Learning; 6.8210 Underactuated Robotics; 6.8410 Shape Analysis; 6.8420 Computational Design an
+   - Qué tiene que enseñar: Dinámica de manipuladores, control PID, LQR y control predictivo, optimización de trayectorias y robots subactuados, como complemento de C-12004 y C-5604.
+17. **Diseño y fabricación computacional: geometría, impresión 3D y optimización de formas** (1 tema)
+   - `mit-6-4-ai-decision-making` · Centro Model-centric (modelos) · Computational Design and Fabrication
+   - Qué tiene que enseñar: Tema de otra disciplina (diseño e ingeniería mecánica) cercana a la IA: representación geométrica, fabricación digital, simulación y optimización de formas.
+18. **Fotografía computacional: HDR, panorámicas y edición en el dominio del gradiente** (1 tema)
+   - `cmu-bs-ai` · Grupo de electivas: Perception and Language · 15-463 Computational Photography
+   - Qué tiene que enseñar: Enseñar el pipeline de la cámara, HDR y mapeo de tonos, alineación con homografías y armado de panorámicas, edición en el dominio del gradiente (Poisson blending) y cámaras no convencionales.
+19. **Fundamentos de computación gráfica: transformaciones, rasterización y trazado de rayos** (1 tema)
+   - `tsinghua-phd-computer-science` · Electivas académicas · Fundamentals of Computer Graphics
+   - Qué tiene que enseñar: Transformaciones homogéneas, pipeline gráfico, rasterización, curvas y superficies, iluminación y trazado de rayos con código.
+20. **Hardware para IA: de lenguajes de descripción de hardware a FPGA y aceleradores** (1 tema)
+   - `tsinghua-clase-ia` · Electivas de IA aplicada, robótica y frontera · Introduction to AI Chips: From HDL to FPGA 人工智能芯片入门
+   - Qué tiene que enseñar: Enseñar cómo se diseña hardware digital con Verilog o VHDL, cómo se sintetiza en una FPGA y cómo se arma un acelerador simple de multiplicación de matrices para redes neuronales.
+21. **IA aplicada al agro: agricultura digital y de precisión** (1 tema)
+   - `fiuba-ceia` · Asignaturas optativas (se eligen 2) · Agricultura digital
+   - Qué tiene que enseñar: Tema de otra disciplina (agronomía) con aplicación de IA: sistemas agropecuarios, teledetección con satélites y drones (NDVI), sensores, estimación de rindes y ganadería de precisión.
+22. **IA cooperativa: teoría de juegos, dilemas sociales y aprendizaje multiagente** (1 tema)
+   - `oxford-cdt-aims` · Año 1: cursos de formación (núcleo) · Cooperative AI: Foundations & Frontiers
+   - Qué tiene que enseñar: Juegos de suma no cero, equilibrios, dilemas sociales, diseño de mecanismos, comunicación y cooperación entre agentes artificiales y con personas.
+23. **IA en el borde: deep learning en sistemas distribuidos y con pocos recursos** (1 tema)
+   - `oxford-cdt-aims` · Año 1: cursos de formación (núcleo) · Deep Learning in Distributed & Constrained Systems
+   - Qué tiene que enseñar: Cuantización, poda, destilación, aprendizaje federado y despliegue en dispositivos (ONNX, TensorRT), integrando lo disperso en C-1509, C-1507 y C-1403.
+24. **IA para biología computacional: secuencias, proteínas y fármacos** (2 temas)
+   - `mit-phd-eecs-ai` · Evaluación de calificación técnica (TQE): cuatro materias de posgrado · Grupo 3 (cont.): 6.8700 Advanced Computational Biology: Genomes, Networks, Evolution; 6.8710 Generative AI for Biology; 6.S977 Ethical Machine Learning in Human
+   - `tsinghua-phd-computer-science` · Electivas académicas · Hot Topics in Computational Biology
+   - Qué tiene que enseñar: Otra disciplina aplicada (biología): alineamiento de secuencias, evolución, predicción de estructura de proteínas, diseño de moléculas y modelos generativos para biología.
+25. **Idioma chino (otra disciplina)** (1 tema)
+   - `tsinghua-phd-computer-science` · Materias obligatorias (compulsory subjects) · Chinese Language (idioma chino)
+   - Qué tiene que enseñar: Es de otra disciplina (lengua): pinyin y tonos, caracteres y gramática básica del mandarín.
+26. **Inferencia bayesiana: prior, posterior, MAP y modelos conjugados** (1 tema)
+   - `mit-6-4-ai-decision-making` · Probabilidad (6.3700, 6.3800 o 18.05) · 6.3800 Introduction to Inference
+   - Qué tiene que enseñar: Enseñar inferencia bayesiana completa: prior, verosimilitud y posterior, modelos conjugados (beta-binomial, normal-normal), estimación MAP, intervalos creíbles y su comparación con la inferencia frecuentista de L-070 y L-071.
+27. **Inferencia causal para evaluar políticas: experimentos, diferencias en diferencias y variables instrumentales** (2 temas)
+   - `hitotsubashi-social-data-science` · Ciencias sociales con datos (materias avanzadas) · Evidence-Based Science and Technology Policy (エビデンスに基づく科学技術政策)
+   - `hitotsubashi-social-data-science` · Ciencias sociales con datos (materias avanzadas) · Quantitative Political Science (計量政治学)
+   - Qué tiene que enseñar: Es en parte de otra disciplina (políticas públicas); la lección enseñaría a estimar efectos con experimentos aleatorizados, diferencias en diferencias, regresión discontinua y variables instrumentales, aplicados a evaluar políticas de ciencia y tecnología.
+28. **Interacción humano-IA: confianza, explicaciones y control en productos y robots** (3 temas)
+   - `cmu-bs-ai` · Grupo de electivas: Human-AI Interaction · 05-317 Design of Artificial Intelligence Products
+   - `cmu-bs-ai` · Grupo de electivas: Human-AI Interaction · 05-318 Human-AI Interaction
+   - `cmu-bs-ai` · Grupo de electivas: Human-AI Interaction · 16-467 Human-Robot Interaction
+   - Qué tiene que enseñar: Enseñar a diseñar productos con IA: elegir si conviene IA, diseñar para el error del modelo, comunicar incertidumbre y aplicar guías de interacción humano-IA como las de Amershi y colegas.
+29. **Investigación operativa avanzada: optimización estocástica, simulación y teoría de colas** (1 tema)
+   - `uba-lic-ciencias-de-datos` · Materias optativas del tercer ciclo (640 horas) · Investigación operativa y optimización
+   - Qué tiene que enseñar: Enseñar, después de la programación lineal y entera, optimización estocástica, simulación de eventos discretos, teoría de colas y teoría de grafos avanzada.
+30. **La computadora por dentro: representación de datos, lenguaje de máquina, enlazado y memoria dinámica** (2 temas)
+   - `cmu-bs-ai` · 15-213 Introduction to Computer Systems · 15-213 Introduction to Computer Systems
+   - `tsinghua-clase-ia` · Introducción a los sistemas computacionales · 计算机系统概论 · Introduction to Computer Systems 计算机系统概论
+   - Qué tiene que enseñar: Enseñar complemento a dos y punto flotante IEEE 754, cómo un programa en C se traduce a instrucciones x86-64 con pila y registros, pipeline del procesador, enlazado, excepciones, malloc y concurrencia, en la línea de CS:APP.
+31. **Machine learning para salud: datos clínicos, imágenes médicas y validación** (1 tema)
+   - `mit-phd-eecs-ai` · Evaluación de calificación técnica (TQE): cuatro materias de posgrado · Grupo 3, Artificial Intelligence (AI): 6.7900 Machine Learning; 6.7960 Deep Learning; 6.7810 Algorithms for Inference; 6.7800 Inference and Information; 6.7930 
+   - Qué tiene que enseñar: Historias clínicas y series fisiológicas, imágenes médicas, sesgos, causalidad y validación clínica de modelos.
+32. **Modelado cognitivo computacional** (1 tema)
+   - `nyu-phd-data-science` · Rotaciones de investigación y electivas · Más electivas de ejemplo: DS-GA 1013 Mathematical Tools, DS-GA 1014 Optimization, DS-GA 1015 Text as Data, DS-GA 1016 Computational Cognitive Modeling, DS-GA 10
+   - Qué tiene que enseñar: Modelos bayesianos y de redes neuronales de la percepción, el aprendizaje y la decisión humanos, y cómo compararlos con datos de experimentos.
+33. **Modelos de variables latentes: algoritmo EM e inferencia variacional** (1 tema)
+   - `nyu-phd-data-science` · Materias obligatorias (núcleo, hasta el fin del 3.er semestre) · DS-GA 1005 Inference and Representation
+   - Qué tiene que enseñar: Mezclas de gaussianas y EM, cota ELBO, inferencia variacional y su relación con MCMC, para completar los modelos gráficos de L-010, L-011, L-013 y C-5202.
+34. **Máquinas de vectores de soporte, métodos de kernel y boosting** (2 temas)
+   - `cmu-phd-machine-learning` · Materias obligatorias (núcleo, primer semestre) · 10-715 Advanced Topics in Machine Learning (obligatoria, solo en otoño; se cursa el primer semestre).
+   - `nyu-phd-data-science` · Materias obligatorias (núcleo, hasta el fin del 3.er semestre) · DS-GA 1003 Machine Learning
+   - Qué tiene que enseñar: Margen máximo, formulación dual, truco del kernel, regresión con kernel y boosting (AdaBoost, gradient boosting), que completan lo que ya dan L-016 a L-026 y C-5201.
+35. **Métodos estadísticos no paramétricos: suavizado, splines, modelos aditivos y remuestreo** (1 tema)
+   - `cmu-bs-ai` · Grupo de electivas: Machine Learning · 36-402 Advanced Methods for Data Analysis
+   - Qué tiene que enseñar: Enseñar regresión no paramétrica con kernels y splines, modelos aditivos generalizados, estimación de densidades, bootstrap y validación cruzada para elegir el suavizado, en la línea de Advanced Data Analysis de Shalizi.
+36. **Neurociencia computacional: neuronas, percepción y aprendizaje en el cerebro** (2 temas)
+   - `cmu-bs-ai` · Grupo de electivas: Decision Making and Robotics · 15-386 Neural Computation
+   - `cmu-bs-ai` · Grupo de electivas: Perception and Language · 15-387 Computational Perception
+   - Qué tiene que enseñar: Enseñar modelos matemáticos de neuronas (integrar y disparar, Hodgkin-Huxley), codificación neural, plasticidad y aprendizaje hebbiano, y su relación con las redes neuronales artificiales.
+37. **Optimización con restricciones: programación lineal y entera** (6 temas)
+   - `nus-iss-intelligent-reasoning-systems` · Reasoning Systems · Optimisation-based applications
+   - `nus-iss-intelligent-reasoning-systems` · Reasoning Systems · Optimisation workshop
+   - `cmu-bs-ai` · 07-380 Artificial Intelligence and Machine Learning II · Continuous Optimization: LP
+   - `cmu-bs-ai` · 07-380 Artificial Intelligence and Machine Learning II · Discrete Optimization: ILP
+   - `mit-6-4-ai-decision-making` · Centro Computation-centric (computación) · Optimization Methods
+   - `uba-lic-ciencias-de-datos` · Introducción a la Investigación Operativa y Optimización · Introducción a la Investigación Operativa y Optimización
+   - Qué tiene que enseñar: Enseñar a formular problemas de decisión con variables, objetivo y restricciones duras y blandas, resolver programación lineal (geometría, símplex, dualidad y precios sombra) y entera (ramificación y acotamiento) con un solver como PuLP u OR-Tools, y aplicarlo a horarios, asignación y producción.
+38. **Pensamiento científico y manejo de la información: evidencia, fuentes y citas** (4 temas)
+   - `edinburgh-bsc-ai` · Informatics 1: Critical Skills and Practice · Informatics 1 - Critical Skills and Practice
+   - `hitotsubashi-social-data-science` · Matemática e informática comunes de la universidad · Information Literacy (情報リテラシー)
+   - `uba-lic-ciencias-de-datos` · Ciclo Básico Común (CBC) · Introducción al Pensamiento Científico
+   - `utn-lic-inteligencia-artificial` · Trabajo Final Integrador · Normas estándares para efectuar citas bibliográficas
+   - Qué tiene que enseñar: Enseñar las habilidades de base del oficio que aún faltan: uso de la terminal, escritura técnica clara, evaluar afirmaciones con evidencia y citar fuentes (Git ya está en C-0903).
+39. **Programación en C y C++: tipos, punteros, memoria dinámica y estructuras** (1 tema)
+   - `tsinghua-clase-ia` · Electivas de computación, teoría y sistemas · Introduction to Programming (C/C++) 编程入门（C/C++）
+   - Qué tiene que enseñar: Enseñar a programar en C y C++ con manejo explícito de memoria (punteros, malloc/free, new/delete), arreglos y structs, clases y la biblioteca estándar, y los errores típicos de memoria.
+40. **SVD, cálculo matricial y ecuaciones diferenciales para aprendizaje automático** (1 tema)
+   - `jku-bsc-ai` · Mathematics for AI I, II y III · Mathematics for AI III
+   - Qué tiene que enseñar: Enseñar la descomposición en valores singulares y otras factorizaciones, cálculo matricial (gradientes respecto de matrices y vectores), nociones de ecuaciones diferenciales ordinarias y su uso en ML (compresión, difusión).
+41. **Seguridad en redes inalámbricas y móviles** (1 tema)
+   - `oxford-cdt-aims` · Año 1: cursos de formación (núcleo) · Security in Wireless and Mobile Networks
+   - Qué tiene que enseñar: Amenazas y defensas propias de Wi-Fi (WPA2/WPA3), redes celulares, Bluetooth y dispositivos móviles, sobre la base de criptografía de L-109.
+42. **Series de tiempo: pronóstico, cambios y detección de anomalías** (1 tema)
+   - `tsinghua-phd-computer-science` · Electivas académicas · Advanced Network Management
+   - Qué tiene que enseñar: Autocorrelación, ARIMA, modelos de espacio de estados, detección de puntos de cambio y de anomalías, y pronóstico con redes neuronales.
+43. **Series de tiempo: tendencia, estacionalidad, ARIMA y pronóstico** (1 tema)
+   - `hitotsubashi-social-data-science` · Ciencias sociales con datos (materias avanzadas) · Long-Run Economic Statistics and Data Analysis of the Japanese Economy (長期経済統計と日本経済のデータ分析)
+   - Qué tiene que enseñar: Es en parte de otra disciplina (historia económica de Japón); la lección enseñaría los métodos para series largas: tendencia, ciclos, estacionalidad, deflactar, ARIMA y pronóstico con validación hacia adelante.
+44. **Sistemas cognitivos: integrar percepción, lenguaje, conocimiento y razonamiento** (3 temas)
+   - `nus-iss-intelligent-reasoning-systems` · Cognitive Systems · Introduction of Cognitive Systems
+   - `nus-iss-intelligent-reasoning-systems` · Cognitive Systems · Cognitive System Case-Study
+   - `nus-iss-intelligent-reasoning-systems` · Cognitive Systems · Workshops
+   - Qué tiene que enseñar: Enseñar qué es un sistema cognitivo (asistentes conversacionales, recomendadores con explicación, apoyo al experto) y su arquitectura percibir-comprender-razonar-actuar-aprender alrededor de una base de conocimiento.
+45. **Sistemas de razonamiento híbridos: reglas, optimización y modelos aprendidos juntos** (2 temas)
+   - `nus-iss-intelligent-reasoning-systems` · Reasoning Systems · Hybrid reasoning systems
+   - `nus-iss-intelligent-reasoning-systems` · Reasoning Systems · Hybrid systems workshop
+   - Qué tiene que enseñar: Enseñar a descomponer un problema de negocio en subproblemas y a integrar en una arquitectura un modelo predictivo, un motor de reglas y un optimizador (y hoy un LLM que los llama como herramientas), con un prototipo que combine al menos dos técnicas y cómo evaluarlo.
+46. **Sistemas dinámicos y control: modelado, estabilidad, realimentación y PID** (1 tema)
+   - `mit-6-4-ai-decision-making` · Centro Decision-centric (decisiones) · Dynamical System Modeling and Control Design
+   - Qué tiene que enseñar: Enseñar a modelar sistemas dinámicos con ecuaciones diferenciales y espacio de estados, analizar estabilidad y diseñar controladores por realimentación (PID, LQR) con criterios de desempeño y robustez.
+47. **Sistemas distribuidos: consenso, tolerancia a fallas y cadenas de bloques** (1 tema)
+   - `tsinghua-clase-ia` · Electivas de computación, teoría y sistemas · Distributed Systems and Blockchain 分布式系统与区块链
+   - Qué tiene que enseñar: Enseñar modelos de sistemas distribuidos, relojes y orden de eventos, replicación, consenso (Paxos, Raft, tolerancia bizantina) y cadenas de bloques con prueba de trabajo y de participación.
+48. **Sistemas embebidos e Internet de las cosas** (2 temas)
+   - `oxford-cdt-aims` · Año 1: cursos de formación (núcleo) · Embedded Systems Programming
+   - `oxford-cdt-aims` · Año 1: cursos de formación (núcleo) · Internet of Things
+   - Qué tiene que enseñar: Programar microcontroladores (C, interrupciones, tiempo real), sensores y actuadores, protocolos IoT (MQTT, BLE) y llevar un modelo de IA a un dispositivo.
+49. **Verificación formal de sistemas: lógica temporal y model checking** (1 tema)
+   - `oxford-cdt-aims` · Año 1: cursos de formación (núcleo) · Systems Verification
+   - Qué tiene que enseñar: Modelar sistemas como autómatas, especificar propiedades en LTL y CTL, model checking, verificación de software y de redes neuronales.
+50. **Ética profesional y políticas de la computación: privacidad, propiedad intelectual, regulación y responsabilidad** (5 temas)
+   - `cmu-bs-ai` · Electiva de ética de la IA · 16-735 Ethics and Robotics
+   - `cmu-bs-ai` · Electiva de ética de la IA · 17-200 Ethics and Policy Issues in Computing
+   - `edinburgh-bsc-ai` · Software Engineering and Professional Practice y Professional Issues · Professional Issues
+   - `jku-bsc-ai` · Lecture Series AI, Responsible AI, Technology and Society y Gender Studies · Technology and Society
+   - `mit-6-4-ai-decision-making` · Centro Human-centric (personas y sociedad) · Foundations of Information Policy
+   - Qué tiene que enseñar: Incluir los dilemas de las máquinas que actúan en el mundo físico: responsabilidad cuando un robot causa daño, armas autónomas y robots de cuidado.
