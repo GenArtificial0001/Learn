@@ -10,6 +10,16 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.45.1] - 2026-12-19
+
+### Agregado
+- **Lección nueva N-006: "Modelos de decisión: clasificar y puntuar sin generar texto".** A partir de Gemini Decision 2: qué es un modelo que devuelve la probabilidad de cada opción en vez de escribir, cómo se pasa de logprobs y logits a probabilidades, un umbral de confianza para decidir qué revisa una persona, cuánto cuesta clasificar miles de documentos, por qué hay que calibrar, código con su salida, errores comunes y ejercicio con solución.
+- **6 novedades:** GPT-Live-1.2 de OpenAI (voz full-duplex con video), el estudio de OpenAI sobre cuánto entienden sus investigadores lo que decide Codex, Intelligent UI en ChatGPT, el bloqueo de Anthropic a que Claude ayude a preentrenar modelos, lo que lograron científicos con Gemini 4 y los modelos CANOS de Google DeepMind para redes eléctricas.
+- **Diccionario: 7 términos nuevos, completos y con fuentes:** logprob, umbral de confianza, red neuronal de grafos, multiplicador de cómputo, Meta Llama, DeepSeek y Qwen (estos tres salieron de la cola de pendientes, con fecha de revisión). Codex, Google Antigravity, GPT-Live y CASP quedan en la cola.
+
+### Cambiado
+- **Diccionario:** los 9 términos sumados el 18/12 (half-duplex, toma de turnos, señal de escucha y los demás de voz full-duplex, y modelo de decisión) ahora tienen analogía y fuentes con enlace, así que cuentan como desarrollo completo.
+
 ## [1.45.0] - 2026-12-18
 
 ### Agregado

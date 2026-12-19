@@ -2,13 +2,13 @@
 
 Este archivo es para retomar el proyecto sin contexto previo, sea una persona o una IA. Dice qué es Learn, cómo está hoy, qué se decidió y por qué, qué falta decidir y qué sigue. Se actualiza con cada subida a `main`, igual que [CHANGELOG.md](CHANGELOG.md).
 
-**Última actualización:** 18/12/2026 (Argentina) · versión 1.45.0
+**Última actualización:** 19/12/2026 00:35 (Argentina) · versión 1.45.1
 
 ## Cómo retomar (leé esto primero)
 
 Esta sección se actualiza al terminar cada paso, aunque sea chico, y se sube a `main` en el momento.
 
-**Último commit de trabajo:** el de la 1.45.0 (18/12: ORT Argentina, Analista de Sistemas + IA & Data Science, programa 37, 30 lecciones C-3701 a C-3730, examen final y 145 términos). Antes: el de la 1.44.0 (18/12: Carrera de Data Scientist de Coderhouse, programa 36, 46 lecciones C-3601 a C-3646, examen final y 219 términos). Antes: el que activa el asistente en STATUS y la spec (18/12: clave cargada por el responsable, Publicar corrido y probado con Gemini en vivo). Antes: el de Publicar con workflow_run. Antes: el de la 1.43.1 (18/12: arreglo de la caja de texto del asistente). Antes: el de la 1.43.0 (18/12: asistente de IA flotante "Preguntale a Learn", spec [docs/specs/asistente.md](docs/specs/asistente.md), decisión [0019](docs/decisiones/0019-asistente-gemini-gratis.md)). Antes: el de la 1.42.0 (18/12: diccionario de IA completo: paso diario del diccionario, 22 términos nuevos, tipo y estado por término, lecciones donde aparece cada término, primeros candidatos de videos por término y listado por palabra). Antes: el de la 1.41.1 (18/12: AG2 y BeeAI en el diccionario, con la tabla "Tecnologías utilizadas"; LangGraph y CrewAI también la suman). Antes: el de la 1.41.0 (18/12: acierto en verde neón y sonido de acierto y error en los cuestionarios, spec [docs/specs/respuestas-y-sonido.md](docs/specs/respuestas-y-sonido.md)). Antes: el de la actualización diaria del 18/12 (1.40.2: lección N-005 sobre voz full-duplex, 6 novedades y 9 términos). Antes: el de la 1.40.1 (suscriptores del canal como desempate al elegir videos, decisión [0017](docs/decisiones/0017-suscriptores-solo-desempatan.md)). Confirmalo con `git log --oneline -3`.
+**Último commit de trabajo:** el de la actualización diaria del 19/12 (1.45.1: lección N-006 sobre modelos de decisión, 6 novedades, 7 términos nuevos completos y 9 completados; la búsqueda no devolvió videos de YouTube, así que la tanda de videos del diccionario sigue igual). Antes: el de la 1.45.0 (18/12: ORT Argentina, Analista de Sistemas + IA & Data Science, programa 37, 30 lecciones C-3701 a C-3730, examen final y 145 términos). Antes: el de la 1.44.0 (18/12: Carrera de Data Scientist de Coderhouse, programa 36, 46 lecciones C-3601 a C-3646, examen final y 219 términos). Antes: el que activa el asistente en STATUS y la spec (18/12: clave cargada por el responsable, Publicar corrido y probado con Gemini en vivo). Antes: el de Publicar con workflow_run. Antes: el de la 1.43.1 (18/12: arreglo de la caja de texto del asistente). Antes: el de la 1.43.0 (18/12: asistente de IA flotante "Preguntale a Learn", spec [docs/specs/asistente.md](docs/specs/asistente.md), decisión [0019](docs/decisiones/0019-asistente-gemini-gratis.md)). Antes: el de la 1.42.0 (18/12: diccionario de IA completo: paso diario del diccionario, 22 términos nuevos, tipo y estado por término, lecciones donde aparece cada término, primeros candidatos de videos por término y listado por palabra). Antes: el de la 1.41.1 (18/12: AG2 y BeeAI en el diccionario, con la tabla "Tecnologías utilizadas"; LangGraph y CrewAI también la suman). Antes: el de la 1.41.0 (18/12: acierto en verde neón y sonido de acierto y error en los cuestionarios, spec [docs/specs/respuestas-y-sonido.md](docs/specs/respuestas-y-sonido.md)). Antes: el de la actualización diaria del 18/12 (1.40.2: lección N-005 sobre voz full-duplex, 6 novedades y 9 términos). Antes: el de la 1.40.1 (suscriptores del canal como desempate al elegir videos, decisión [0017](docs/decisiones/0017-suscriptores-solo-desempatan.md)). Confirmalo con `git log --oneline -3`.
 
 **Si es tu primera vez acá:** leé [AGENTS.md](AGENTS.md) antes de tocar nada.
 
@@ -71,16 +71,16 @@ Antes de subir cualquier cambio: `python3 tools/validar.py` tiene que terminar e
 
 | Qué | Cuánto |
 |---|---|
-| Lecciones publicadas | 588 |
+| Lecciones publicadas | 589 |
 | Temario (L-) | 109 de 109, completo |
 | Práctica "Aprendé a usar" (P-) | 66 |
 | Carrera de AI Engineer (E-) | 40 |
 | Módulos de programas (C-) | 368 publicados, 0 pendientes (37 programas) |
-| Temas nuevos salidos de noticias (N-) | 5 |
-| Novedades | 60 |
-| Términos del diccionario | 2.609 (detalle por palabra en [docs/diccionario-estado.md](docs/diccionario-estado.md)); con videos: 30 (2 cada uno, elegidos por la acción "Videos" el 18/12); sin videos: 2.579 |
-| Lecciones con videos elegidos por vistas y "me gusta" | todas menos N-005, C-3601 a C-3646 y C-3701 a C-3730, que tienen candidatos y la acción "Videos" los elige al subir |
-| Preguntas de cuestionario | 3.067, una tanda por lección |
+| Temas nuevos salidos de noticias (N-) | 6 |
+| Novedades | 66 |
+| Términos del diccionario | 2.616 (detalle por palabra en [docs/diccionario-estado.md](docs/diccionario-estado.md)); con videos: 30 (2 cada uno, elegidos por la acción "Videos" el 18/12); sin videos: 2.586 |
+| Lecciones con videos elegidos por vistas y "me gusta" | todas menos N-006 (sin candidatos todavía), N-005, C-3601 a C-3646 y C-3701 a C-3730, que tienen candidatos y la acción "Videos" los elige al subir |
+| Preguntas de cuestionario | 3.072, una tanda por lección |
 
 **Pendiente con números**
 
