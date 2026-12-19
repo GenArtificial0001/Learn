@@ -10,6 +10,15 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.59.0] - 2026-12-19
+
+### Agregado
+- **07. Cursos: inglés en cuatro niveles, de los mejores cursos del mundo.** Cuatro programas de universidades de Estados Unidos en Coursera, del más básico al más avanzado: UC Irvine, Learn English: Beginning Grammar (inicial, orientación A1-A2; 3 cursos); UC Irvine, Learn English: Intermediate Grammar (intermedio, orientación B1; 4 cursos); University of Pennsylvania, English for Science, Technology, Engineering, and Mathematics (inglés técnico y científico; 5 unidades) y UC Irvine, Learn English: Advanced Academic Speaking and Listening (avanzado, orientación C1; escuchar y tomar notas, presentar, discutir y proyecto final). Las páginas no dicen el nivel del Marco Común Europeo: la orientación es de Learn y cada ficha lo aclara.
+- **16 lecciones nuevas (C-12401 a C-12704)**, una por curso o unidad oficial, con todos sus temas desarrollados en español: gramática explicada con tablas, muchos ejemplos con traducción, errores típicos de hispanohablantes, pronunciación aproximada, diálogos, ejemplos de tecnología e IA (un README, un issue de GitHub, una reunión con un equipo de otro país), ejercicios con solución y cuestionario. Cada programa tiene su examen final de 15 preguntas.
+
+### Cambiado
+- **Los 23 cursos que ya estaban en Cursos suman lo que les faltaba en la ficha:** qué certificado o constancia dan (19 de 23) y los requisitos de admisión (18 de 23), sacados de sus páginas oficiales; nivel en Henry, las dos rutas de Platzi y Anthropic Academy, y duración en Anthropic Academy (9 h, 67 lecciones y 8 quizzes, con insignia de finalización). Lo que la institución no publica no se puso.
+
 ## [1.58.0] - 2026-12-19
 
 ### Agregado
