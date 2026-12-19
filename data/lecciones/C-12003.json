@@ -1,0 +1,424 @@
+{
+  "id": "C-12003",
+  "titulo": "Semana 3: navegación autónoma",
+  "subtitulo": "Hacer que un robot móvil dibuje el mapa de un lugar con GMapping y después vaya solo de un punto a otro con la navegación de ROS",
+  "modulo": "Delft University of Technology (DelftX, en edX) · Hello (Real) World with ROS – Robot Operating System · Módulo 3",
+  "programa": "tudelft-hello-real-world-ros",
+  "minutos": 36,
+  "nivel": "intermedio",
+  "objetivos": [
+    "Explicar qué es SLAM, qué es una grilla de ocupación y por qué se actualiza en log-odds",
+    "Describir cómo GMapping usa un filtro de partículas con un mapa por partícula y ajustar sus parámetros principales",
+    "Crear y guardar un mapa con slam_gmapping y map_saver en ROS 1",
+    "Explicar las piezas de la navegación de ROS: map_server, AMCL, mapas de costos con inflación, planificador global, controlador local y recuperación",
+    "Mandar objetivos de navegación como acción a move_base y reconocer el equivalente en ROS 2 con slam_toolbox y Nav2"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla el **módulo 3 del curso *Hello (Real) World with ROS – Robot Operating System*** de TU Delft (DelftX, en edX): la **semana 3, \"navegación autónoma\"**. Hasta acá el robot móvil se movía porque vos le publicabas velocidades a mano. Esta semana aprende a hacer dos cosas solo: **dibujar un mapa** del lugar mientras lo recorre y **usar ese mapa** para ir de un punto a otro sin chocar.\n\nLos temas oficiales de la semana, en el orden del curso, son:\n\n1. Crear mapas con el paquete GMapping\n2. Navegar un mapa conocido con la navegación de ROS\n\nLos desarrollamos en orden: primero el problema de mapear (qué es una grilla de ocupación, por qué mapear y ubicarse a la vez es difícil, cómo lo resuelve GMapping y qué significan sus parámetros), después la navegación (servidor de mapas, localización con AMCL, mapas de costos, planificador global, controlador local y comportamientos de recuperación). Hay un modelo de juguete en Python que arma un mapa con rayos de láser y planea con A* sobre un mapa de costos inflado, cuentas a mano, un ejercicio y el equivalente en ROS 2 con slam_toolbox y Nav2.\n\nSi querés repasar el algoritmo de búsqueda que usa el planificador, está en la lección L-003 de Learn (búsqueda heurística: A* y funciones heurísticas). Acá no lo repetimos: lo usamos."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Crear mapas con el paquete GMapping",
+      "md": "**La intuición: dibujar el plano de un galpón a oscuras.** Imaginá que entrás a un depósito sin luz con una linterna que mide distancias (eso es un **láser 2D**, o lidar) y un podómetro en las ruedas (la **odometría**). Cada vez que apuntás, sabés a cuántos metros hay una pared en esa dirección. Si supieras exactamente dónde estás parado, dibujar el plano sería fácil: marcás \"pared\" donde pega el haz y \"libre\" todo lo que el haz atravesó. Si tuvieras el plano, saber dónde estás también sería fácil: comparás lo que medís con el plano. El problema es que **no tenés ninguna de las dos cosas**: necesitás el mapa para ubicarte y la ubicación para hacer el mapa. Eso es **SLAM** (*Simultaneous Localization and Mapping*, localización y mapeo simultáneos).\n\n**Por qué no alcanza con la odometría.** Las ruedas patinan, el piso no es perfecto y los encoders tienen error. Ese error se **acumula**: un desvío de un grado al girar, después de recorrer 20 metros, te deja a unos 35 centímetros de donde creés estar (20 × tan 1° ≈ 0,35 m). Un mapa armado solo con odometría sale con paredes dobles y pasillos torcidos. El láser sirve para corregir: si lo que ves ahora calza mejor con el mapa corriéndote 10 cm a la izquierda, probablemente estés 10 cm a la izquierda.\n\n**La grilla de ocupación.** El mapa que produce GMapping es una **grilla de ocupación** (*occupancy grid*): el piso dividido en celdas cuadradas (con el valor por defecto de GMapping, de 5 cm de lado) y, en cada celda, la probabilidad de que esté ocupada. Cada medición del láser actualiza las celdas: la celda donde pegó el haz sube su probabilidad de ocupada; las celdas que el haz atravesó, la bajan. Para que estas actualizaciones se sumen en lugar de multiplicarse, se guarda el **logaritmo de las chances** (*log-odds*): $l = \\ln\\frac{p}{1-p}$. Un impacto suma un número positivo, un rayo que pasa suma uno negativo, y $p$ se recupera al final. Una celda que nunca vio un rayo queda en $l = 0$, o sea $p = 0{,}5$: **desconocida**.\n\n**Cómo lo resuelve GMapping: un filtro de partículas con un mapa por partícula.** El paquete `gmapping` de ROS 1 es un envoltorio de la biblioteca de SLAM GMapping. Su idea central es un **filtro de partículas de Rao-Blackwell**: en lugar de una sola hipótesis de por dónde anduvo el robot, mantiene muchas (**partículas**, 30 por defecto). Cada partícula es una trayectoria posible del robot **y tiene su propio mapa**, armado como si esa trayectoria fuera la verdadera. En cada paso:\n\n1. **Predecir.** Cada partícula mueve su pose según la odometría, con un poco de ruido distinto en cada una (los parámetros `srr`, `srt`, `str` y `stt` dicen cuánto ruido de odometría asumir).\n2. **Ajustar con el láser.** Cada partícula corrige su pose buscando dónde calza mejor el escaneo actual con *su* mapa (*scan matching*; `iterations`, `lstep` y `astep` controlan esa búsqueda).\n3. **Pesar.** A cada partícula se le asigna un peso según qué tan bien explica el escaneo.\n4. **Remuestrear.** Cuando los pesos están muy desparejos, se clonan las partículas buenas y se descartan las malas. Para no hacerlo de más, GMapping mide la **cantidad efectiva de partículas** y remuestrea solo si baja de un umbral (`resampleThreshold`, 0,5 por defecto).\n5. **Actualizar el mapa** de cada partícula con el escaneo, en su propia pose.\n\nEl mapa que publica es el de la mejor partícula. Lo lindo del método es el **cierre de lazo**: cuando el robot vuelve a un lugar que ya vio, las partículas cuya trayectoria \"derivó\" no logran que el escaneo calce con lo que dibujaron al principio, pierden peso y desaparecen. Las que sobreviven tienen un mapa coherente.\n\n**No procesa todos los escaneos.** Para ahorrar cómputo, GMapping integra un escaneo nuevo solo cuando el robot avanzó `linearUpdate` metros (1,0 por defecto) o giró `angularUpdate` radianes (0,5 por defecto); con `temporalUpdate` en −1, el tiempo solo no dispara actualizaciones. Y vuelve a publicar el mapa cada `map_update_interval` segundos (5 por defecto).\n\n**Qué entra y qué sale.** El nodo `slam_gmapping` se suscribe al tópico `scan` (`sensor_msgs/LaserScan`) y lee la odometría a través de las transformaciones (**TF**): necesita la transformación del marco `odom` al marco de la base (`base_link` por defecto) y la del láser. Publica el mapa en `map` (`nav_msgs/OccupancyGrid`), sus metadatos en `map_metadata`, la entropía de la distribución de partículas en `~entropy`, ofrece el servicio `dynamic_map` y, muy importante, publica la transformación de `map` a `odom`: la corrección que el SLAM le aplica a la odometría.\n\n**Guardar el mapa.** Cuando el recorrido terminó, el mapa se guarda con `map_saver` del paquete `map_server`, que escribe una imagen `.pgm` (cada píxel, una celda) y un `.yaml` con la resolución, el origen y los umbrales: una celda se considera ocupada por encima de 0,65 y libre por debajo de 0,196. Ese par de archivos es lo que va a usar la navegación en la segunda parte de la semana."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Parámetros de slam_gmapping que más vas a tocar (valores por defecto del código)",
+      "columnas": [
+        "Parámetro",
+        "Por defecto",
+        "Qué controla",
+        "Cuándo cambiarlo"
+      ],
+      "filas": [
+        [
+          "particles",
+          "30",
+          "Cantidad de partículas (trayectorias con su mapa)",
+          "Más si el mapa sale torcido en lugares grandes; cuesta memoria y CPU"
+        ],
+        [
+          "delta",
+          "0.05",
+          "Resolución del mapa en metros por celda",
+          "Más grande (0.1) para lugares enormes o computadoras chicas"
+        ],
+        [
+          "linearUpdate / angularUpdate",
+          "1.0 / 0.5",
+          "Cuánto tiene que avanzar (m) o girar (rad) el robot para integrar un escaneo",
+          "Más chicos en lugares con pocos rasgos o para mapas más densos"
+        ],
+        [
+          "map_update_interval",
+          "5.0",
+          "Segundos entre publicaciones del mapa",
+          "Más chico para ver el mapa crecer más seguido; cuesta CPU"
+        ],
+        [
+          "maxUrange",
+          "Alcance del láser − 0,01",
+          "Hasta qué distancia se usan las lecturas",
+          "Recortarlo si las lecturas lejanas son ruidosas"
+        ],
+        [
+          "srr, srt, str, stt",
+          "0.1, 0.2, 0.1, 0.2",
+          "Ruido de odometría asumido (traslación y rotación)",
+          "Subirlos si las ruedas patinan mucho"
+        ],
+        [
+          "resampleThreshold",
+          "0.5",
+          "Umbral de cantidad efectiva de partículas para remuestrear",
+          "Rara vez"
+        ],
+        [
+          "base_frame / odom_frame / map_frame",
+          "base_link / odom / map",
+          "Nombres de los marcos de TF",
+          "Cuando tu robot usa otros nombres"
+        ]
+      ]
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Una sesión de mapeo con GMapping en ROS 1",
+      "lenguaje": "bash",
+      "codigo": "# 1) Simulación del robot móvil corriendo (con láser y odometría)\n\n# 2) GMapping, reasignando el tópico si tu láser no publica en 'scan'\nrosrun gmapping slam_gmapping scan:=scan _particles:=30 _delta:=0.05\n\n# 3) Manejar el robot por todo el lugar, despacio y cerrando vueltas\nrostopic pub -r 10 /cmd_vel geometry_msgs/Twist \\\n  '{linear: {x: 0.15}, angular: {z: 0.0}}'\n\n# 4) Ver el mapa crecer: en RViz agregar Map (tópico /map), LaserScan y TF\nrviz\n\n# 5) Revisar la cadena de marcos: tiene que haber map -> odom -> base_link\nrosrun tf view_frames\n\n# 6) Guardar el mapa: escribe mi_mapa.pgm y mi_mapa.yaml\nrosrun map_server map_saver -f mi_mapa",
+      "pie": "Nodo, tópicos y parámetros según el código de slam_gmapping (ros-perception/slam_gmapping) y uso de map_saver según su código (ros-planning/navigation, noetic-devel). Los parámetros privados se pasan con guion bajo (_particles). Necesita ROS 1, gmapping, map_server y un robot simulado; no se ejecutó acá. Para manejar con el teclado podés usar un nodo de teleoperación en lugar de rostopic pub."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "De los sensores al mapa guardado",
+      "mermaid": "flowchart LR\n  L[\"Láser: tópico scan\"] --> G[\"slam_gmapping: filtro de partículas\"]\n  O[\"Odometría: TF odom a base_link\"] --> G\n  G -- \"tópico map\" --> R[\"RViz: ver el mapa crecer\"]\n  G -- \"TF map a odom\" --> T[\"Árbol de transformaciones\"]\n  G -- \"servicio dynamic_map\" --> S[\"map_saver\"]\n  S --> F[\"mi_mapa.pgm + mi_mapa.yaml\"]",
+      "pie": "Entradas y salidas del nodo slam_gmapping según su código fuente; map_saver toma el mapa publicado y escribe los dos archivos."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Modelo de juguete: mapear con rayos y planear sobre un mapa de costos",
+      "md": "El programa que sigue corre con Python puro y muestra las dos mitades de la semana:\n\n- **Mapeo con poses conocidas.** Un \"robot\" se para en seis puntos de una habitación con un obstáculo en el medio, tira 24 rayos en cada punto y actualiza una grilla en log-odds: +0,85 donde pega, −0,4 donde el rayo pasa. Es exactamente lo que hace **cada partícula** de GMapping con su propia trayectoria; lo que el juguete no hace es estimar la pose. Se dibuja con los umbrales de `map_saver`: ocupado por encima de 0,65, libre por debajo de 0,196, desconocido en el medio.\n- **Mapa de costos inflado y A*.** Con el mapa estimado arma un mapa de costos al estilo de la navegación de ROS (254 letal, 253 \"el centro del robot ahí ya choca\", 255 desconocido y un costo que decae exponencialmente al alejarse de los obstáculos) y planea con A* dos veces: sin mirar los costos y pesándolos.\n\nFijate en dos cosas de la salida: aparecen celdas desconocidas **adentro** de la habitación (los rayos son pocos y dejan huecos entre sí), y el camino que pesa los costos es un poco más largo pero pasa más lejos del obstáculo."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: grilla de ocupación en log-odds, inflación y A*",
+      "lenguaje": "python",
+      "codigo": "import heapq\nimport math\n\n# Mundo real (lo que el robot NO conoce): '#' pared u obstáculo\nMUNDO = [\n    \"################\",\n    \"#..............#\",\n    \"#..............#\",\n    \"#..............#\",\n    \"#.....###......#\",\n    \"#.....###......#\",\n    \"#..............#\",\n    \"#..............#\",\n    \"#..............#\",\n    \"################\",\n]\nALTO, ANCHO = len(MUNDO), len(MUNDO[0])\nL_OCC, L_FREE = 0.85, -0.4                # log-odds de un impacto y de un rayo que pasa\nlogodds = [[0.0] * ANCHO for _ in range(ALTO)]\n\ndef rayo(f, c, ang, alcance=8.0, paso=0.25):\n    \"\"\"Avanza desde la celda (f, c) hasta chocar: devuelve celdas libres y la celda del impacto.\"\"\"\n    libres, d = [], 0.0\n    while d < alcance:\n        d += paso\n        ff, cc = int(round(f + d * math.sin(ang))), int(round(c + d * math.cos(ang)))\n        if MUNDO[ff][cc] == \"#\":\n            return libres, (ff, cc)\n        if (ff, cc) not in libres and (ff, cc) != (f, c):\n            libres.append((ff, cc))\n    return libres, None\n\ndef escanear(f, c, n_rayos=24):\n    for k in range(n_rayos):\n        libres, impacto = rayo(f, c, 2 * math.pi * k / n_rayos)\n        for (ff, cc) in libres:\n            logodds[ff][cc] += L_FREE\n        if impacto:\n            logodds[impacto[0]][impacto[1]] += L_OCC\n    logodds[f][c] += L_FREE                  # donde está el robot, está libre\n\ndef prob(l):\n    return 1 - 1 / (1 + math.exp(l))\n\ndef dibujar(camino=()):\n    filas = []\n    for f in range(ALTO):\n        fila = \"\"\n        for c in range(ANCHO):\n            p = prob(logodds[f][c])\n            fila += \"*\" if (f, c) in camino else \"#\" if p > 0.65 else \".\" if p < 0.196 else \"?\"\n        filas.append(fila)\n    return \"\\n\".join(filas)\n\n# Recorrido de mapeo con poses conocidas (en GMapping cada partícula hace esto con su propia pose)\nfor pose in [(2, 2), (2, 7), (7, 3), (7, 10), (2, 12), (6, 14)]:\n    escanear(*pose)\nprint(\"Mapa estimado ('#' ocupado, '.' libre, '?' desconocido):\")\nprint(dibujar())\ndesconocidas = sum(1 for f in range(ALTO) for c in range(ANCHO) if 0.196 <= prob(logodds[f][c]) <= 0.65)\nprint(\"Celdas desconocidas:\", desconocidas, \"de\", ALTO * ANCHO)\n\n# --- Mapa de costos con inflación (resolución 0,25 m por celda) ---\nRES, R_INS, R_INF, K = 0.25, 0.25, 0.75, 3.0\nocupadas = [(f, c) for f in range(ALTO) for c in range(ANCHO) if prob(logodds[f][c]) > 0.65]\ndef costo(f, c):\n    p = prob(logodds[f][c])\n    if p > 0.65:\n        return 254                                       # letal\n    if p >= 0.196:\n        return 255                                       # desconocido\n    d = min(math.hypot(f - of, c - oc) for of, oc in ocupadas) * RES\n    if d <= R_INS:\n        return 253                                       # el centro del robot ahí ya choca\n    if d <= R_INF:\n        return int(252 * math.exp(-K * (d - R_INS)))\n    return 0\n\ndef a_estrella(inicio, meta, peso):\n    abiertos, g, previo = [(0, inicio)], {inicio: 0.0}, {}\n    while abiertos:\n        _, actual = heapq.heappop(abiertos)\n        if actual == meta:\n            camino = [actual]\n            while actual in previo:\n                actual = previo[actual]; camino.append(actual)\n            return camino[::-1], g[meta]\n        f, c = actual\n        for df, dc in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)]:\n            v = (f + df, c + dc)\n            k = costo(*v)\n            if k >= 253:\n                continue\n            nuevo = g[actual] + math.hypot(df, dc) * (1 + peso * k / 252)\n            if nuevo < g.get(v, math.inf):\n                g[v], previo[v] = nuevo, actual\n                h = math.hypot(meta[0] - v[0], meta[1] - v[1])   # heurística admisible\n                heapq.heappush(abiertos, (nuevo + h, v))\n    return None, math.inf\n\nfor peso in (0.0, 3.0):\n    camino, g = a_estrella((7, 2), (2, 13), peso)\n    holgura = min(min(math.hypot(f - of, c - oc) for of, oc in ocupadas) * RES for f, c in camino)\n    print(f\"\\nA* con peso de costo {peso}: {len(camino)} celdas, costo {g:.2f}, holgura mínima {holgura:.2f} m\")\n    print(dibujar(set(camino)))\nprint(\"\\nCostos al alejarse de una pared (m -> costo):\",\n      [(d, int(252 * math.exp(-K * (d - R_INS)))) for d in (0.5, 0.75)])\n",
+      "salida": "Mapa estimado ('#' ocupado, '.' libre, '?' desconocido):\n################\n#..............#\n#.?.........?..#\n#..............#\n#....?###?.....#\n#....?###......#\n#....?.........#\n#..?..?...?....#\n#..............#\n?##############?\nCeldas desconocidas: 11 de 160\n\nA* con peso de costo 0.0: 13 celdas, costo 14.49, holgura mínima 0.35 m\n################\n#..............#\n#.?...******?*.#\n#....*......*..#\n#...*?###?.....#\n#..*.?###......#\n#..*.?.........#\n#.*?..?...?....#\n#..............#\n?##############?\n\nA* con peso de costo 3.0: 14 celdas, costo 31.69, holgura mínima 0.50 m\n################\n#..............#\n#.?..*****..?*.#\n#...*.....***..#\n#..*.?###?.....#\n#..*.?###......#\n#..*.?.........#\n#.*?..?...?....#\n#..............#\n?##############?\n\nCostos al alejarse de una pared (m -> costo): [(0.5, 119), (0.75, 56)]",
+      "pie": "Solo biblioteca estándar de Python. Simplificaciones: poses conocidas (sin SLAM), rayos por pasos fijos en lugar de un trazado exacto de celdas, resolución de 0,25 m para que el mapa entre en pantalla, y un costo de paso inventado para mezclar distancia y costo. La fórmula de inflación imita la de los mapas de costos de ROS; los números (radios y factor 3,0) son ilustrativos."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: probabilidades de celdas, inflación y memoria",
+      "md": "Tres cuentas para entender la salida del juguete y para dimensionar un mapa real. Fórmulas: $p = 1 - \\frac{1}{1+e^{l}}$ para pasar de log-odds a probabilidad, y para la inflación $c(d) = 252 \\cdot e^{-k\\,(d - r_{ins})}$, donde $d$ es la distancia al obstáculo más cercano, $r_{ins}$ el radio inscripto del robot y $k$ el factor de escala del costo. En palabras: el costo arranca en 252 justo al borde del robot y cae a la mitad cada vez que te alejás $\\ln 2 / k$ metros.",
+      "pasos": [
+        "Un impacto: l = 0,85. p = 1 − 1/(1 + e^0,85) = 1 − 1/3,34 = 0,70. El umbral de ocupado, 0,65, corresponde a l = ln(0,65/0,35) = 0,62. Como 0,85 > 0,62, con un solo impacto la celda ya se dibuja como pared.",
+        "Dos impactos: l = 1,70, p = 0,85. Tres: l = 2,55, p = 0,93. Cada medición coincidente sube la confianza, cada vez menos.",
+        "Rayos que pasan: uno, l = −0,4, p = 0,40; dos, −0,8, p = 0,31; tres, −1,2, p = 0,23. El umbral de libre (0,196) corresponde a l = ln(0,196/0,804) = −1,41: hacen falta **cuatro** rayos (l = −1,6, p = 0,17) para que una celda se dibuje libre. Por eso el juguete deja celdas desconocidas donde pasaron menos de cuatro rayos.",
+        "Inflación con radio inscripto 0,25 m y k = 3: a 0,5 m de la pared, c = 252 · e^(−3 · 0,25) = 252 · 0,472 = 119; a 0,75 m, c = 252 · e^(−1,5) = 252 · 0,223 = 56. Coincide con la última línea del juguete.",
+        "Con el valor por defecto de Nav2, k = 10: a 0,5 m, c = 252 · e^(−2,5) = 252 · 0,082 = 20. El costo cae mucho más rápido: el robot se anima a pasar más cerca de las paredes.",
+        "Memoria: GMapping arranca con un área de −100 a 100 m en cada eje y celdas de 0,05 m: 200 / 0,05 = 4.000 celdas por lado, 16 millones de celdas. Si cada una de las 30 partículas guardara una copia completa, serían 480 millones de celdas. Cuenta ingenua, pero muestra por qué más partículas no es gratis."
+      ]
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Costo de inflación según la distancia al obstáculo (calculado)",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "0,25",
+            "0,30",
+            "0,35",
+            "0,40",
+            "0,45",
+            "0,50",
+            "0,55",
+            "0,60",
+            "0,65",
+            "0,70",
+            "0,75"
+          ],
+          "datasets": [
+            {
+              "label": "k = 3 (juguete)",
+              "data": [
+                252,
+                216,
+                186,
+                160,
+                138,
+                119,
+                102,
+                88,
+                75,
+                65,
+                56
+              ]
+            },
+            {
+              "label": "k = 10 (valor por defecto de cost_scaling_factor en Nav2)",
+              "data": [
+                252,
+                152,
+                92,
+                56,
+                34,
+                20,
+                12,
+                7,
+                4,
+                2,
+                1
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Distancia al obstáculo (m)"
+              }
+            },
+            "y": {
+              "title": {
+                "display": true,
+                "text": "Costo de la celda (0 a 252)"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Calculado con c(d) = 252 · e^(−k·(d − 0,25)), con un radio inscripto ilustrativo de 0,25 m, truncando a entero. En un mapa real el costo además se corta a 0 más allá del radio de inflación (0,55 m por defecto en Nav2)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Navegar un mapa conocido con la navegación de ROS",
+      "md": "Con el mapa guardado empieza la segunda mitad de la semana: decirle al robot \"andá ahí\" y que vaya solo. En ROS 1 eso lo hace la **pila de navegación** (*navigation stack*), un conjunto de nodos que se reparten el problema en tres preguntas: **¿dónde estoy?**, **¿por dónde voy?** y **¿cómo me muevo ahora mismo sin chocar?**\n\n**1. El mapa: map_server.** El nodo `map_server` lee el `.yaml` y el `.pgm` que guardaste y publica el mapa en el tópico `map`. El mapa ya no cambia: ahora es un dato fijo, \"el plano del galpón\".\n\n**2. ¿Dónde estoy? AMCL.** **AMCL** (*Adaptive Monte Carlo Localization*) resuelve la mitad \"localización\" del SLAM, ahora con el mapa conocido. También es un filtro de partículas, pero sus partículas son solo poses (no llevan mapa): cada una es una hipótesis de dónde está el robot. Con cada movimiento se desplazan según la odometría con ruido; con cada escaneo se pesan según qué tan bien calza el láser con el mapa en esa pose; se remuestrea. *Adaptativo* quiere decir que ajusta la cantidad de partículas: muchas cuando no sabe dónde está, pocas cuando está seguro. Igual que GMapping, AMCL no mueve el robot: publica la transformación `map` → `odom`, la corrección de la odometría. Necesita una **pose inicial** aproximada; en RViz se la das con la herramienta \"2D Pose Estimate\", que publica en el tópico `initialpose`.\n\n**3. Los mapas de costos.** Para planear, el mapa de ocupación se transforma en un **mapa de costos** (*costmap*): cada celda tiene un costo de 0 (libre) a 254 (letal, hay un obstáculo), con 253 para las celdas donde, si el centro del robot estuviera ahí, alguna parte del robot ya tocaría el obstáculo (están dentro del **radio inscripto**), y 255 para lo desconocido. Alrededor de los obstáculos se agrega una **capa de inflación**: un costo que decae con la distancia, para que el robot prefiera pasar por el medio de los pasillos en lugar de rozar las paredes. Hay dos mapas de costos: uno **global**, sobre todo el mapa, para planear el recorrido completo, y uno **local**, chico y móvil alrededor del robot, que se actualiza con el láser en tiempo real para ver lo que no estaba en el mapa (una persona, una caja nueva).\n\n**4. ¿Por dónde voy? El planificador global.** Busca un camino de costo mínimo en el mapa de costos global desde la pose actual hasta el objetivo. El planificador global clásico de ROS 1 (`navfn`) calcula el camino con Dijkstra, y el paquete `global_planner` permite además A*: el mismo tipo de búsqueda en grafos que ves en la lección L-003, donde cada celda es un nodo y el costo de pasar por ella suma.\n\n**5. ¿Cómo me muevo ahora? El planificador local (controlador).** El camino global es una línea; el robot necesita velocidades. El planificador local simula muchas combinaciones de velocidad lineal y angular durante un instante, descarta las que chocan en el mapa de costos local y elige la que mejor sigue el camino global, se acerca al objetivo y se mantiene lejos de los obstáculos. El resultado se publica en `cmd_vel`, el mismo tópico que usaste en la semana 1.\n\n**6. Si algo sale mal: recuperación.** Si el robot queda trabado (no encuentra camino o no avanza), ejecuta **comportamientos de recuperación**: limpiar el mapa de costos local de obstáculos que quizás ya no estén, girar en el lugar para volver a mirar, y recién después rendirse.\n\n**Quién coordina: move_base.** En ROS 1, el nodo `move_base` junta los dos mapas de costos, los dos planificadores y la recuperación, y ofrece todo como una **acción** (`move_base_msgs/MoveBaseAction`): el objetivo es una pose (`target_pose`, un `PoseStamped`), el feedback es la posición actual del robot (`base_position`) y el resultado dice si llegó. Acá se ve por qué en la semana 1 importaba distinguir servicios de acciones: ir a un punto tarda, se sigue y se puede cancelar. En RViz, la herramienta \"2D Nav Goal\" manda un objetivo sin escribir código."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "La pila de navegación de ROS 1 alrededor de move_base",
+      "mermaid": "flowchart TD\n  MS[\"map_server: mapa guardado\"] -- \"tópico map\" --> AMCL[\"amcl: ¿dónde estoy?\"]\n  LS[\"Láser: tópico scan\"] --> AMCL\n  AMCL -- \"TF map a odom\" --> MB\n  OD[\"Odometría: TF odom a base_link\"] --> MB\n  G[\"Cliente: RViz o tu nodo\"] -- \"acción move_base: objetivo\" --> MB\n  subgraph MB[\"move_base\"]\n    CG[\"Mapa de costos global\"] --> PG[\"Planificador global\"]\n    PG --> PL[\"Planificador local\"]\n    CL[\"Mapa de costos local\"] --> PL\n    PL --> REC{\"¿Trabado?\"}\n    REC -- sí --> RB[\"Recuperación: limpiar costmap, girar\"]\n  end\n  REC -- no --> CMD[\"tópico cmd_vel a la base\"]\n  LS --> CL",
+      "pie": "Esquema de la pila de navegación de ROS 1. Los nombres de nodos y tópicos son los habituales; el archivo de configuración de cada robot puede cambiarlos."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Mandar un objetivo a move_base desde rospy (cliente de acción)",
+      "lenguaje": "python",
+      "codigo": "import rospy\nimport actionlib\nfrom move_base_msgs.msg import MoveBaseAction, MoveBaseGoal\n\nrospy.init_node('ir_a_estacion')\ncliente = actionlib.SimpleActionClient('move_base', MoveBaseAction)\ncliente.wait_for_server()\n\nobjetivo = MoveBaseGoal()\nobjetivo.target_pose.header.frame_id = 'map'          # coordenadas del mapa\nobjetivo.target_pose.header.stamp = rospy.Time.now()\nobjetivo.target_pose.pose.position.x = 2.0\nobjetivo.target_pose.pose.position.y = 1.5\nobjetivo.target_pose.pose.orientation.w = 1.0        # mirando hacia +x\n\ndef al_avanzar(feedback):\n    p = feedback.base_position.pose.position\n    rospy.loginfo('voy por x=%.2f y=%.2f', p.x, p.y)\n\ncliente.send_goal(objetivo, feedback_cb=al_avanzar)\nif not cliente.wait_for_result(rospy.Duration(120)):\n    cliente.cancel_goal()                              # más de 2 minutos: abortar\n    rospy.logwarn('Cancelado por tiempo')\nelse:\n    rospy.loginfo('Estado final: %d', cliente.get_state())",
+      "pie": "Campos target_pose (objetivo) y base_position (feedback) según la definición MoveBase.action de move_base_msgs (ros-planning/navigation_msgs). Necesita ROS 1 con la pila de navegación corriendo sobre un mapa; no se ejecutó acá. get_state devuelve un número de estado de actionlib (3 significa SUCCEEDED)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes, costos y límites",
+      "md": "- **El mapa sale con paredes dobles.** El robot se movió o giró demasiado rápido para el scan matching, o la odometría es mala. Mapeá despacio, girá despacio y **volvé a pasar por lugares conocidos** para que haya cierres de lazo.\n- **Pasillos largos y vacíos.** Si el láser ve dos paredes paralelas y nada más, no hay forma de saber cuánto avanzaste a lo largo del pasillo: el scan matching no tiene de qué agarrarse. Es un límite del método, no un bug.\n- **\"No transform from map to base_link\".** Falta un eslabón de la cadena `map` → `odom` → `base_link` → láser. `view_frames` muestra cuál. El enlace `map` → `odom` lo publica GMapping al mapear y AMCL al navegar: **nunca los dos a la vez**.\n- **El robot arranca \"perdido\".** AMCL necesita una pose inicial cercana a la real. Si se la das mal, las partículas convergen a un lugar equivocado y el robot navega en un mapa que no corresponde a lo que ve.\n- **No pasa por una puerta que claramente entra.** Radio de inflación o huella (*footprint*) demasiado grandes: la puerta queda pintada como costo alto o letal de lado a lado. Medí el robot y ajustá.\n- **Roza las paredes.** Lo contrario: inflación chica o factor de escala alto, el costo cae enseguida y al planificador le da lo mismo pasar pegado.\n- **Tiempo simulado.** Si un nodo usa el reloj de la computadora y otro el de Gazebo, las transformaciones parecen \"del futuro\" o viejas. Con simulación, `use_sim_time` en verdadero para todos.\n- **Costo de cómputo.** GMapping con muchas partículas y celdas chicas es pesado; el mapa de costos local y el planificador local corren varias veces por segundo. En una computadora modesta, subí la resolución del mapa (celdas más grandes) antes de bajar la frecuencia de control.\n- **Mapa viejo.** La navegación supone que el mapa sigue siendo válido. Si mueven las estanterías, el planificador global planea por donde ya no se puede pasar y el local se tiene que arreglar solo. En un depósito real, se vuelve a mapear cuando cambia el layout."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Lo mismo en ROS 2: slam_toolbox y Nav2",
+      "md": "En ROS 2 la navegación es **Nav2** y el SLAM recomendado es **slam_toolbox**. Lo que sigue sale de la documentación de Nav2 (docs.nav2.org, el sitio que reemplazó a navigation.ros.org), consultada el 19/12/2026.\n\n- **Mapear.** slam_toolbox ofrece herramientas de SLAM 2D para mapas potencialmente grandes y está soportado oficialmente en Nav2. Se instala con `sudo apt install ros-<ros2-distro>-slam-toolbox` y se lanza con `ros2 launch slam_toolbox online_async_launch.py`. Publica el mapa en `/map` y la transformación `map` → `odom`, igual que GMapping. Se puede **navegar mientras se mapea**: Nav2 se lanza sin AMCL ni servidor de mapas (`ros2 launch nav2_bringup navigation_launch.py`) porque el SLAM ya provee ambas cosas.\n- **Guardar el mapa.** `ros2 run nav2_map_server map_saver_cli -f ~/map`.\n- **Localizar.** Nav2 trae su AMCL, con parámetros como `min_particles` (500 por defecto), `max_particles` (2000), `update_min_d` (0,25: cuánto avanzar antes de actualizar el filtro), `update_min_a` (0,2) y `laser_model_type` (`likelihood_field` por defecto).\n- **Mapas de costos.** Grilla 2D con costos de 0 (libre) a 254 (letal) y capas como complementos (*plugins*): estática (el mapa), obstáculos (láser o nubes de puntos), vóxeles (3D), rango (sonar, infrarrojo) e inflación. La capa de inflación tiene `inflation_radius` de 0,55 m y `cost_scaling_factor` de 10,0 por defecto.\n- **Servidores.** Lo que en ROS 1 hacía `move_base` se reparte en servidores: **planificador** (camino de la pose actual al objetivo), **controlador** (seguir el camino; Nav2 aclara que en ROS 1 se llamaban planificadores locales), **comportamientos** (recuperación, como limpiar el mapa de costos o retroceder) y **suavizador** (quitar zigzags y giros bruscos del camino). Los coordina un **árbol de comportamiento** (*behavior tree*) en el BT Navigator, que recibe objetivos por la acción `NavigateToPose`.\n- **Marcos.** Se mantiene la misma cadena: `map` → `odom` (AMCL o SLAM), `odom` → `base_link` (odometría) y el resto desde el URDF, según la convención REP 105.\n- **Probar sin robot.** La documentación arranca la simulación de TurtleBot3 con SLAM con `ros2 launch nav2_bringup tb3_simulation_launch.py slam:=True`."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Ir a una pose con la API Simple Commander de Nav2 (ROS 2)",
+      "lenguaje": "python",
+      "codigo": "from geometry_msgs.msg import PoseStamped\nfrom nav2_simple_commander.robot_navigator import BasicNavigator, TaskResult\nimport rclpy\n\nrclpy.init()\nnav = BasicNavigator()\n\ninit_pose = PoseStamped()\ninit_pose.header.frame_id = 'map'\ninit_pose.header.stamp = nav.get_clock().now().to_msg()\ninit_pose.pose.position.x = 0.0\ninit_pose.pose.position.y = 0.0\ninit_pose.pose.orientation.w = 1.0\nnav.setInitialPose(init_pose)\nnav.waitUntilNav2Active()  # si Nav2 arrancó con autostart; si no, lifecycleStartup()\n\ngoal_pose = PoseStamped()\ngoal_pose.header.frame_id = 'map'\ngoal_pose.header.stamp = nav.get_clock().now().to_msg()\ngoal_pose.pose.position.x = 2.0\ngoal_pose.pose.position.y = 1.5\ngoal_pose.pose.orientation.w = 1.0\n\nnav.goToPose(goal_pose)          # no bloquea\nwhile not nav.isTaskComplete():\n    feedback = nav.getFeedback()\n    if feedback:\n        print('Faltan %.2f m' % feedback.distance_remaining)\n\nresult = nav.getResult()\nif result == TaskResult.SUCCEEDED:\n    print('Goal succeeded!')\nelif result == TaskResult.CANCELED:\n    print('Goal was canceled!')\nelif result == TaskResult.FAILED:\n    print('Goal failed!')\n\nnav.lifecycleShutdown()",
+      "pie": "Métodos según la página Simple Commander API de Nav2 (setInitialPose, waitUntilNav2Active, goToPose, isTaskComplete, getFeedback, getResult, TaskResult) y la construcción de PoseStamped y el campo distance_remaining del ejemplo example_nav_to_pose.py del repositorio de Nav2. Las coordenadas del objetivo son de ejemplo. Necesita ROS 2 con Nav2 y un robot (real o simulado) corriendo; no se ejecutó acá."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Caso real: el robot móvil de la línea de producción y el TurtleBot3 de Nav2",
+      "md": "Dos referencias concretas para ubicar lo que aprendiste.\n\n**El curso.** La página de TU Delft anuncia que el proyecto final combina un robot móvil con dos brazos industriales en una línea de producción. El papel del robot móvil es exactamente el de esta semana: llevar piezas entre estaciones. El flujo de trabajo realista es el que acabás de ver: (1) mapear una vez la planta con GMapping, manejándolo despacio y cerrando vueltas; (2) guardar el mapa; (3) en cada corrida, levantar `map_server` y AMCL con ese mapa, darle la pose inicial y (4) mandarle objetivos (\"estación de carga\", \"estación del brazo 1\") con la acción de `move_base` desde la máquina de estados que vas a diseñar en la semana 6. Las poses de cada estación son configuración: van al servidor de parámetros, como viste en la semana 2.\n\n**La documentación de Nav2.** El ejemplo con que la guía de inicio de Nav2 presenta todo esto es un **TurtleBot3** simulado en Gazebo: se instalan los paquetes `navigation2` y `nav2-bringup`, se exporta `TURTLEBOT3_MODEL=waffle` y se lanza un ejemplo que levanta Nav2 con AMCL en el mundo `turtlebot3_world`, el publicador del estado del robot, Gazebo y RViz. El tutorial de navegar mientras se mapea usa el mismo robot con slam_toolbox. Es la forma más corta de ver en una tarde, en ROS 2, lo que el curso enseña en ROS 1."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: mapear la planta y patrullar tres estaciones",
+      "md": "Vas a cerrar la semana con el ciclo completo: mapa, localización y una ronda de tres objetivos. Si no tenés ROS, hacé los pasos 5 y 6 con el modelo de juguete.",
+      "pasos": [
+        "Con la simulación del robot móvil corriendo, lanzá `slam_gmapping` y recorré todo el lugar a no más de 0,2 m/s, pasando dos veces por el punto de partida. Mirá el mapa en RViz.",
+        "Guardalo con `rosrun map_server map_saver -f planta` y abrí `planta.yaml`: anotá la resolución y el origen.",
+        "Cerrá GMapping. Lanzá `map_server` con `planta.yaml`, AMCL y `move_base` (con el launch de navegación de tu robot o el del curso). Dale la pose inicial con \"2D Pose Estimate\" y verificá en RViz que la nube de partículas de AMCL se achica al moverte.",
+        "Elegí tres poses de estaciones en el mapa (por ejemplo, con la herramienta \"Publish Point\" de RViz o leyendo coordenadas del mapa) y guardalas en un YAML en el servidor de parámetros.",
+        "Escribí un nodo que lea esas tres poses con `rospy.get_param` y las visite en orden con el cliente de acción de `move_base`, cancelando un objetivo si tarda más de 90 segundos.",
+        "Con el modelo de juguete: cambiá el peso de costo de A* a 0, 1, 3 y 10 y anotá largo del camino y holgura mínima. Después agregá un obstáculo nuevo en el MUNDO sin volver a mapear y explicá qué pasaría en la navegación real."
+      ],
+      "listo": "Está bien si: el mapa guardado tiene paredes simples (no dobles) y pocas zonas desconocidas en el área recorrida; AMCL converge en pocos metros después de la pose inicial; el robot visita las tres estaciones sin tocar nada y tu nodo informa el resultado de cada objetivo; un objetivo imposible (por ejemplo, dentro de una pared) termina en falla o cancelación en lugar de colgar el nodo; y en el juguete la holgura mínima crece (o se mantiene) a medida que sube el peso del costo.",
+      "solucion": "Lectura de poses y ronda (ROS 1, no ejecutado acá):\n\n```python\nimport rospy, actionlib\nfrom move_base_msgs.msg import MoveBaseAction, MoveBaseGoal\n\nrospy.init_node('patrulla')\nestaciones = rospy.get_param('~estaciones')   # lista de {x, y}\ncliente = actionlib.SimpleActionClient('move_base', MoveBaseAction)\ncliente.wait_for_server()\nfor i, e in enumerate(estaciones):\n    g = MoveBaseGoal()\n    g.target_pose.header.frame_id = 'map'\n    g.target_pose.header.stamp = rospy.Time.now()\n    g.target_pose.pose.position.x = e['x']\n    g.target_pose.pose.position.y = e['y']\n    g.target_pose.pose.orientation.w = 1.0\n    cliente.send_goal(g)\n    if not cliente.wait_for_result(rospy.Duration(90)):\n        cliente.cancel_goal()\n        rospy.logwarn('Estación %d: cancelada por tiempo', i)\n    else:\n        rospy.loginfo('Estación %d: estado %d', i, cliente.get_state())\n```\n\nSobre el juguete: con peso 0 el camino es el más corto (13 celdas, holgura 0,35 m) y con peso 3 es una celda más largo pero con holgura 0,50 m. Con pesos muy altos el camino puede dar más vueltas para quedarse en el centro de los espacios. Un obstáculo nuevo no está en el mapa guardado: en la navegación real lo vería el láser en el mapa de costos local (y en la capa de obstáculos del global), el planificador local lo esquivaría y, si tapa el paso, la recuperación limpiaría el mapa local y el planificador global buscaría otro camino."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Navegar es responder tres preguntas: **¿dónde estoy?** (localización), **¿por dónde voy?** (planificador global sobre un mapa de costos) y **¿cómo me muevo ahora sin chocar?** (controlador local). Para tener un mapa primero hay que resolver mapeo y localización a la vez, y GMapping lo hace con partículas que llevan cada una su trayectoria y su mapa. Después, con el mapa fijo, AMCL ubica al robot, el mapa de costos con inflación lo mantiene lejos de las paredes y `move_base` (o los servidores de Nav2 en ROS 2) lo lleva hasta el objetivo como una acción que podés seguir y cancelar."
+    }
+  ],
+  "resumen": [
+    "**SLAM** es construir el mapa y ubicarse en él al mismo tiempo; la odometría sola acumula error y el láser sirve para corregirla.",
+    "Una **grilla de ocupación** guarda en cada celda la probabilidad de estar ocupada, actualizada en log-odds: los impactos suman, los rayos que pasan restan y lo nunca visto queda desconocido.",
+    "**GMapping** usa un filtro de partículas de Rao-Blackwell (30 partículas por defecto), cada una con su trayectoria y su mapa; el cierre de lazo elimina las trayectorias que derivaron. El mapa se guarda con `map_saver` como `.pgm` más `.yaml`.",
+    "La navegación de ROS 1 combina `map_server`, **AMCL** (localización con partículas sobre el mapa conocido), mapas de costos global y local con inflación, un planificador global, uno local y comportamientos de recuperación, coordinados por `move_base` como una acción.",
+    "En ROS 2 el SLAM es **slam_toolbox** y la navegación es **Nav2**, con servidores de planificación, control, comportamientos y suavizado coordinados por un árbol de comportamiento."
+  ],
+  "glosario": [
+    {
+      "es": "SLAM",
+      "en": "Simultaneous Localization and Mapping",
+      "def": "Construir el mapa de un lugar y estimar la posición del robot en él al mismo tiempo."
+    },
+    {
+      "es": "Grilla de ocupación",
+      "en": "occupancy grid",
+      "def": "Mapa dividido en celdas, cada una con la probabilidad de estar ocupada."
+    },
+    {
+      "es": "Log-odds",
+      "en": "log-odds",
+      "def": "Logaritmo de p / (1 − p); permite actualizar probabilidades sumando."
+    },
+    {
+      "es": "GMapping",
+      "en": "GMapping",
+      "def": "Paquete de SLAM 2D de ROS 1 basado en un filtro de partículas de Rao-Blackwell con láser y odometría."
+    },
+    {
+      "es": "AMCL",
+      "en": "Adaptive Monte Carlo Localization",
+      "def": "Localización con un filtro de partículas que ajusta la cantidad de partículas, sobre un mapa conocido."
+    },
+    {
+      "es": "Mapa de costos",
+      "en": "costmap",
+      "def": "Grilla con un costo por celda (libre, inflado, letal o desconocido) que usan los planificadores."
+    },
+    {
+      "es": "Odometría",
+      "en": "odometry",
+      "def": "Estimación del movimiento del robot a partir de sus ruedas u otros sensores propios; acumula error."
+    },
+    {
+      "es": "Cierre de lazo",
+      "en": "loop closure",
+      "def": "Reconocer un lugar ya visitado y usarlo para corregir el error acumulado del mapa y la trayectoria."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Mientras mapeás con GMapping, ¿qué nodo publica la transformación map → odom?",
+      "opciones": [
+        "map_server",
+        "slam_gmapping",
+        "move_base",
+        "robot_state_publisher"
+      ],
+      "correcta": 1,
+      "explicacion": "Al mapear, **slam_gmapping** publica la corrección map → odom. Al navegar sobre un mapa guardado lo hace AMCL; nunca los dos a la vez."
+    },
+    {
+      "pregunta": "Una celda recibió un impacto de láser (+0,85) y dos rayos que la atravesaron (−0,4 cada uno). ¿Cómo la dibuja map_saver con sus umbrales de 0,65 y 0,196?",
+      "opciones": [
+        "Ocupada",
+        "Libre",
+        "Desconocida",
+        "Depende del radio de inflación"
+      ],
+      "correcta": 2,
+      "explicacion": "l = 0,85 − 0,8 = 0,05, p ≈ 0,51: está entre 0,196 y 0,65, así que queda **desconocida**."
+    },
+    {
+      "pregunta": "El robot no pasa por una puerta de 80 cm aunque mide 45 cm de ancho. ¿Qué revisás primero?",
+      "opciones": [
+        "La cantidad de partículas de GMapping",
+        "El radio de inflación y la huella del robot en el mapa de costos",
+        "La frecuencia del láser",
+        "El parámetro delta del mapa"
+      ],
+      "correcta": 1,
+      "explicacion": "Si la **inflación** o la huella son demasiado grandes, la puerta queda pintada con costo alto o letal de lado a lado y el planificador no encuentra camino."
+    },
+    {
+      "pregunta": "¿Por qué ir a una estación se manda a move_base como acción y no como servicio?",
+      "opciones": [
+        "Porque las acciones son más rápidas",
+        "Porque tarda, conviene recibir feedback y poder cancelar",
+        "Porque los servicios no aceptan poses",
+        "Porque move_base no tiene tópicos"
+      ],
+      "correcta": 1,
+      "explicacion": "Navegar tarda: una **acción** da feedback de la posición y se puede cancelar, cosa que un servicio no permite."
+    },
+    {
+      "pregunta": "En Nav2, ¿qué servidor reemplaza al planificador local de ROS 1?",
+      "opciones": [
+        "El servidor de planificación",
+        "El servidor de controladores",
+        "El servidor de suavizado",
+        "map_server"
+      ],
+      "correcta": 1,
+      "explicacion": "La documentación de Nav2 aclara que los **controladores** se llamaban planificadores locales en ROS 1: siguen el camino global y generan velocidades."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "edX: Hello (Real) World with ROS – Robot Operating System (DelftX)",
+      "url": "https://edx.org/es/course/hello-real-world-with-ros-robot-operating-system"
+    },
+    {
+      "nombre": "slam_gmapping: código del nodo (parámetros, tópicos y servicio)",
+      "url": "https://raw.githubusercontent.com/ros-perception/slam_gmapping/melodic-devel/gmapping/src/slam_gmapping.cpp"
+    },
+    {
+      "nombre": "map_server: map_saver.cpp (uso y umbrales)",
+      "url": "https://raw.githubusercontent.com/ros-planning/navigation/noetic-devel/map_server/src/map_saver.cpp"
+    },
+    {
+      "nombre": "move_base_msgs: MoveBase.action",
+      "url": "https://raw.githubusercontent.com/ros-planning/navigation_msgs/ros1/move_base_msgs/action/MoveBase.action"
+    },
+    {
+      "nombre": "Nav2: Navigation Concepts",
+      "url": "https://docs.nav2.org/concepts/index.html"
+    },
+    {
+      "nombre": "Nav2: Navigating while Mapping (SLAM)",
+      "url": "https://docs.nav2.org/tutorials/docs/navigation2_with_slam.html"
+    },
+    {
+      "nombre": "Nav2: Simple Commander API",
+      "url": "https://docs.nav2.org/commander_api/index.html"
+    },
+    {
+      "nombre": "Nav2: Inflation Layer Parameters",
+      "url": "https://docs.nav2.org/configuration/packages/costmap-plugins/inflation.html"
+    }
+  ],
+  "verificado": "2026-12-19",
+  "videos": [
+    {
+      "titulo": "[ROS Tutorials] Introduction to Gmapping and Navigation #1",
+      "url": "https://www.youtube.com/watch?v=8o4PPD9PJxc",
+      "idioma": "en",
+      "tema": "GMapping y navegación en ROS",
+      "verificado": "2026-12-19"
+    },
+    {
+      "titulo": "ROS Navigation by TurtleBot3",
+      "url": "https://www.youtube.com/watch?v=t9augoZPrIQ",
+      "idioma": "en",
+      "tema": "Navegación de ROS con TurtleBot3",
+      "verificado": "2026-12-19"
+    },
+    {
+      "titulo": "ROS2 Nav2 - Generate a Map with slam_toolbox",
+      "url": "https://www.youtube.com/watch?v=hMTxb8Y2cxI",
+      "idioma": "en",
+      "tema": "Mapear con slam_toolbox en ROS 2",
+      "verificado": "2026-12-19"
+    }
+  ]
+}

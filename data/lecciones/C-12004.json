@@ -1,0 +1,460 @@
+{
+  "id": "C-12004",
+  "titulo": "Semana 4: manipulación",
+  "subtitulo": "Planificar movimientos de un brazo con MoveIt y programar una secuencia de tomar y dejar sin choques",
+  "modulo": "Delft University of Technology (DelftX, en edX) · Hello (Real) World with ROS – Robot Operating System · Módulo 4",
+  "programa": "tudelft-hello-real-world-ros",
+  "minutos": 41,
+  "nivel": "intermedio",
+  "objetivos": [
+    "Explicar qué hace el nodo move_group y qué necesita: URDF, SRDF, joint_states, TF y un controlador",
+    "Resolver a mano la cinemática directa e inversa de un brazo plano de dos eslabones y reconocer las soluciones codo arriba y codo abajo",
+    "Describir cómo un obstáculo se convierte en una zona prohibida del espacio de configuraciones y por qué MoveIt usa planificadores por muestreo",
+    "Convertir un camino en trayectoria con un perfil trapezoidal y estimar tiempos de ciclo",
+    "Programar una secuencia de tomar y dejar con objetos en la escena, contacto permitido, adjuntar y caminos cartesianos",
+    "Traducir el flujo de ROS 1 con moveit_commander a ROS 2 con moveit_py y MoveIt Task Constructor"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla el **módulo 4 (semana 4) del curso *Hello (Real) World with ROS – Robot Operating System* de TU Delft (DelftX, en edX)**: manipulación. El curso dura 7 semanas, pide entre 8 y 12 horas por semana, es de nivel intermedio y se trabaja con robots industriales y móviles en el simulador Gazebo. Forma parte del proyecto europeo ROSIN y hoy figura como archivado en edX.\n\nLos temas oficiales de esta semana, en el orden del programa, son:\n\n1. Planificación de movimiento con MoveIt!\n2. Comportamientos de tomar y dejar (pick and place) con robots industriales\n\nLa página del curso no publica el detalle de cada clase ni la versión de ROS, pero las herramientas que nombra (MoveIt!, con signo de exclamación, y GMapping en la semana 3) son de **ROS 1**. Por eso explicamos los conceptos como en ROS 1, con la interfaz de Python `moveit_commander`, y en un bloque aparte contamos cómo se hace lo mismo en ROS 2 con MoveIt 2, según la documentación oficial de MoveIt leída el 19 de diciembre de 2026.\n\nNecesitás Python básico (el curso lo pide) y la idea de nodos que se pasan mensajes por tópicos, servicios y acciones. Al final vas a poder explicar qué hace MoveIt por dentro cuando le pedís \"llevá la pinza ahí\", resolver a mano la cinemática inversa de un brazo plano, programar una secuencia de tomar y dejar con objetos en la escena y reconocer los errores típicos que hacen que un plan falle."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "El problema: mover un brazo sin chocar",
+      "md": "Imaginá un brazo industrial al lado de una cinta transportadora. Querés que agarre una caja de 5 cm y la deje en una bandeja. Dicho así parece fácil, pero hay tres preguntas escondidas:\n\n1. **¿Qué ángulos tienen que tener las articulaciones para que la pinza quede justo arriba de la caja?** El robot no entiende \"x = 50 cm, y = 0\": entiende ángulos de motores. Pasar de una posición de la pinza a ángulos es la **cinemática inversa**. El camino contrario, de ángulos a posición, es la **cinemática directa**, y es mucho más fácil.\n2. **¿Por dónde paso para llegar sin chocar con la mesa, con la cinta o conmigo mismo?** Mover cada motor en línea recta desde donde está hasta donde tiene que estar puede llevar el codo contra un poste. Hay que buscar un **camino** libre de colisiones.\n3. **¿A qué velocidad recorro ese camino?** Un motor no puede pasar de 0 a máxima velocidad en un instante. El camino necesita tiempos: eso lo convierte en **trayectoria**.\n\nA la pieza de la punta del brazo (pinza, ventosa, soldadora) se la llama **efector final**. A la lista de ángulos de todas las articulaciones en un instante se la llama **configuración**. Un brazo de 6 articulaciones tiene configuraciones de 6 números, y el conjunto de todas las configuraciones posibles es el **espacio de configuraciones**. La idea central de la planificación de movimiento es esta: un obstáculo en el mundo se convierte en una \"zona prohibida\" dentro del espacio de configuraciones, y planificar es encontrar una curva entre la configuración inicial y la final que no entre en ninguna zona prohibida.\n\nMoveIt es el conjunto de herramientas de ROS que responde esas tres preguntas: vos le das el modelo del robot, el mundo y el objetivo, y te devuelve una trayectoria lista para el controlador."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Cómo se conecta move_group con el resto del robot",
+      "mermaid": "flowchart LR\n  U[\"Tu programa: moveit_commander, RViz o C++\"] -->|objetivo| MG[\"Nodo move_group\"]\n  P1[\"Parámetro robot_description: URDF\"] --> MG\n  P2[\"Parámetro robot_description_semantic: SRDF\"] --> MG\n  JS[\"Tópico /joint_states\"] --> MG\n  TF[\"TF publicado por robot_state_publisher\"] --> MG\n  S[\"Sensores: nubes de puntos\"] --> MG\n  MG --> PSM[\"Planning Scene Monitor: mundo y estado del robot\"]\n  MG -->|acción FollowJointTrajectory| C[\"Controlador del robot o de Gazebo\"]",
+      "pie": "Según la página de conceptos de move_group de la documentación de MoveIt: move_group solo escucha joint_states y TF, y es cliente de la acción del controlador; el servidor de esa acción lo tiene que dar el robot (o el simulador)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Planificación de movimiento con MoveIt!: las piezas",
+      "md": "**El nodo `move_group`.** Es el integrador: junta todas las piezas de MoveIt y ofrece acciones y servicios de ROS para que otros programas le pidan movimientos. Vos casi nunca hablás con los planificadores directamente; hablás con `move_group` a través de una interfaz: en ROS 1, la de Python `moveit_commander` o la de C++, o el plugin *Motion Planning* de RViz, que te deja arrastrar la pinza con el mouse y apretar *Plan*.\n\n**Qué necesita saber del robot.** Lee dos descripciones desde parámetros:\n\n- El **URDF** (`robot_description`): eslabones, articulaciones, límites, geometría visual y de colisión. Es lo que viste en la semana 2.\n- El **SRDF** (`robot_description_semantic`): información \"semántica\" que el URDF no tiene. Qué articulaciones forman un **grupo de planificación** (por ejemplo `panda_arm` y `hand`), cuál es el efector final, **poses con nombre** como \"ready\" o \"home\", y qué pares de eslabones nunca pueden chocar entre sí (porque son vecinos, por ejemplo) para no perder tiempo verificándolos.\n\nEl SRDF y los archivos de configuración (límites de velocidad, cinemática, planificadores) se generan una vez con el **MoveIt Setup Assistant**, que los guarda en la carpeta `config` de un paquete de configuración del robot.\n\n**Qué necesita saber del momento presente.** El estado de cada articulación llega por el tópico `/joint_states` (lo publica el driver del robot o Gazebo) y las transformaciones entre marcos llegan por TF, que publica `robot_state_publisher`. Con eso, `move_group` mantiene la **escena de planificación** (*planning scene*): el robot en su estado actual, los objetos del mundo y los objetos que el robot tiene agarrados.\n\n**Cinemática.** La cinemática directa y el jacobiano están dentro de la clase `RobotState`. La inversa se resuelve con un *plugin*; el que configura por defecto el Setup Assistant es un resolvedor numérico de KDL basado en el jacobiano. Numérico quiere decir que arranca de una semilla y la corrige de a pasos: puede devolver distintas soluciones según la semilla y a veces no encuentra ninguna aunque exista.\n\n**Planificadores.** MoveIt habla con los planificadores mediante una interfaz de plugins. El planificador por defecto de `move_group` es **OMPL** (Open Motion Planning Library), una biblioteca abierta de planificadores sobre todo aleatorizados, de la familia de RRT. También vienen disponibles **Pilz**, un planificador pensado para robots industriales, y **CHOMP**, que optimiza una trayectoria inicial para alejarla de los obstáculos.\n\n**Restricciones.** Además del objetivo, podés poner condiciones que se tienen que cumplir en todo el camino: de **posición** (un eslabón dentro de una región), de **orientación** (límites de roll, pitch y yaw, el clásico \"llevá el vaso sin volcarlo\"), de **visibilidad** (un punto dentro del cono de visión de un sensor), **articulares** (una articulación entre dos valores) y restricciones propias con una función tuya. Las colisiones se verifican siempre, por defecto.\n\n**Adaptadores.** Antes y después del planificador corre una cadena de *planning request adapters*: `CheckStartStateBounds` y `CheckStartStateCollision` corrigen un estado inicial apenas fuera de límites o \"tocando\" algo, `ValidateWorkspaceBounds` pone un espacio de trabajo por defecto de 10 m × 10 m × 10 m, `AddTimeParameterization` le pone tiempos al camino y `ResolveConstraintFrames` traduce restricciones sobre submarcos como `cup/handle`.\n\n**Colisiones.** Se calculan con **FCL** (Flexible Collision Library) sobre mallas (.stl, .dae), primitivas (cajas, cilindros, conos, esferas, planos) y Octomap. La **matriz de colisiones permitidas** (ACM) dice qué pares no hace falta revisar. No es un detalle: según la documentación de MoveIt, la verificación de colisiones suele llevarse cerca del 90 % del costo de cómputo de la planificación.\n\nEl resultado que devuelve `move_group` no es un camino sino una **trayectoria**: puntos con tiempos que respetan los límites de velocidad y aceleración de cada articulación. Esa trayectoria se manda al controlador por la acción `FollowJointTrajectory`."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Qué le podés pedir a MoveIt desde moveit_commander (ROS 1)",
+      "columnas": [
+        "Pedido",
+        "Llamada",
+        "Qué hace MoveIt por dentro"
+      ],
+      "filas": [
+        [
+          "Ir a ángulos concretos",
+          "brazo.go(joint_goal, wait=True)",
+          "No necesita cinemática inversa: planifica en el espacio articular hasta esa configuración"
+        ],
+        [
+          "Llevar la pinza a una pose",
+          "brazo.set_pose_target(pose) y brazo.go(wait=True)",
+          "Resuelve cinemática inversa con el plugin (KDL por defecto) y planifica con OMPL hasta alguna solución válida"
+        ],
+        [
+          "Moverse en línea recta",
+          "brazo.compute_cartesian_path(waypoints, 0.01)",
+          "Interpola la pose del efector cada 1 cm y resuelve IK en cada punto; devuelve el plan y la fracción lograda"
+        ],
+        [
+          "Ejecutar un plan ya calculado",
+          "brazo.execute(plan, wait=True)",
+          "Manda la trayectoria al controlador por la acción FollowJointTrajectory"
+        ],
+        [
+          "Agregar un obstáculo",
+          "escena.add_box(nombre, pose, size=(...))",
+          "Suma una caja a la escena de planificación; desde ahí se verifica contra ella"
+        ],
+        [
+          "Agarrar un objeto",
+          "escena.attach_box(efector, nombre, touch_links=...)",
+          "Pasa el objeto del mundo al robot: se mueve con la pinza y se permite que toque los eslabones indicados"
+        ],
+        [
+          "Soltar y borrar",
+          "escena.remove_attached_object(...) y escena.remove_world_object(...)",
+          "Devuelve el objeto al mundo; para borrarlo primero hay que desadjuntarlo"
+        ]
+      ],
+      "pie": "Llamadas tomadas del tutorial oficial de la interfaz de Python de MoveIt para ROS Noetic."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Del espacio cartesiano al espacio de configuraciones",
+      "md": "Para ver qué pasa por dentro, bajemos a un brazo **plano de dos eslabones**: un hombro en el origen, un eslabón de 40 cm, un codo y otro eslabón de 30 cm. Su configuración son dos ángulos, $q_1$ y $q_2$.\n\n**Cinemática directa.** La punta está en\n\n$x = L_1 \\cos q_1 + L_2 \\cos(q_1 + q_2)$, $\\quad y = L_1 \\sin q_1 + L_2 \\sin(q_1 + q_2)$.\n\nDados los ángulos, la cuenta es directa y tiene una sola respuesta.\n\n**Cinemática inversa.** Dados $x$ e $y$, por el teorema del coseno sale $\\cos q_2 = \\dfrac{x^2 + y^2 - L_1^2 - L_2^2}{2 L_1 L_2}$. Si ese valor está fuera de [−1, 1], el punto está fuera de alcance. Si está adentro, hay **dos** soluciones: $\\sin q_2$ positivo o negativo, el famoso **codo arriba** y **codo abajo**. Después $q_1 = \\operatorname{atan2}(y, x) - \\operatorname{atan2}(L_2 \\sin q_2, L_1 + L_2 \\cos q_2)$. Un brazo de 7 articulaciones, como el Panda de los tutoriales de MoveIt, tiene infinitas soluciones porque le sobra una; el plugin devuelve *una* y el planificador a veces prueba varias.\n\n**Obstáculos en el espacio de configuraciones.** Ponemos una caja en el mundo. Para cada par de ángulos nos preguntamos: ¿algún punto de los eslabones cae dentro de la caja? Si sí, ese par es una configuración en colisión. Dibujadas en un plano $q_1$-$q_2$, las configuraciones en colisión forman manchas con formas raras, aunque el obstáculo sea un rectángulo simple. Planificar es buscar un camino entre dos puntos de ese plano que esquive las manchas.\n\n**Cómo se busca el camino.** Con dos articulaciones podemos discretizar cada ángulo cada 5° (72 × 72 = 5.184 celdas) y correr A*, el algoritmo de búsqueda heurística de la lección L-003 de Learn. Con 6 o 7 articulaciones la grilla explota: 72 valores por articulación son 72⁶ ≈ 1,4 × 10¹¹ celdas. Por eso OMPL usa planificadores **por muestreo**: tiran configuraciones al azar, verifican colisión solo en las que tiran y van armando un árbol (RRT) o un grafo que conecta inicio y meta. No garantizan el camino más corto, pero encuentran uno en dimensiones donde una grilla es imposible. Los caminos de un planificador aleatorio suelen salir con zigzags, y por eso después se suavizan.\n\nEl modelo de juguete que sigue hace todo esto en Python puro: cinemática directa e inversa, verificación de colisión muestreando puntos sobre los eslabones, grilla del espacio de configuraciones y A*."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: IK, colisiones y A* en el espacio articular de un brazo de 2 eslabones",
+      "lenguaje": "python",
+      "codigo": "import math\nimport heapq\n\nL1, L2 = 0.40, 0.30                      # largo de los eslabones (m)\nCAJA = (0.25, 0.45, 0.10, 0.30)          # obstaculo: x_min, x_max, y_min, y_max (m)\n\ndef fk(q1, q2):\n    codo = (L1 * math.cos(q1), L1 * math.sin(q1))\n    punta = (codo[0] + L2 * math.cos(q1 + q2), codo[1] + L2 * math.sin(q1 + q2))\n    return codo, punta\n\ndef ik(x, y):\n    # devuelve [codo abajo, codo arriba]\n    c2 = (x * x + y * y - L1 * L1 - L2 * L2) / (2 * L1 * L2)\n    if abs(c2) > 1:\n        return []\n    sols = []\n    for s2 in (math.sqrt(1 - c2 * c2), -math.sqrt(1 - c2 * c2)):\n        q2 = math.atan2(s2, c2)\n        q1 = math.atan2(y, x) - math.atan2(L2 * s2, L1 + L2 * c2)\n        sols.append((q1, q2))\n    return sols\n\ndef choca(q1, q2, muestras=10):\n    codo, punta = fk(q1, q2)\n    for a, b in (((0.0, 0.0), codo), (codo, punta)):\n        for i in range(muestras + 1):\n            t = i / muestras\n            x, y = a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])\n            if CAJA[0] <= x <= CAJA[1] and CAJA[2] <= y <= CAJA[3]:\n                return True\n    return False\n\n# --- Espacio de configuraciones discretizado cada 5 grados ---\nPASO = 5\nN = 360 // PASO\ndef ang(i):\n    return math.radians(i * PASO - 180)\nlibre = [[not choca(ang(i), ang(j)) for j in range(N)] for i in range(N)]\nocupadas = sum(not v for fila in libre for v in fila)\nprint(f\"Configuraciones: {N*N}, en colision: {ocupadas} ({100*ocupadas/(N*N):.1f} %)\")\n\n# --- Objetivo en el espacio cartesiano -> IK ---\nmeta_xy = (0.10, 0.55)\nfor k, (q1, q2) in enumerate(ik(*meta_xy)):\n    print(f\"IK solucion {k}: q1={math.degrees(q1):6.1f} gr  q2={math.degrees(q2):6.1f} gr  choca={choca(q1, q2)}\")\n\ndef celda(q):\n    return (round((math.degrees(q[0]) + 180) / PASO) % N, round((math.degrees(q[1]) + 180) / PASO) % N)\n\ninicio = celda((math.radians(-30), math.radians(60)))\nq_meta = [q for q in ik(*meta_xy) if not choca(*q)][0]\nmeta = celda(q_meta)\n\n# --- A* en la grilla articular (vecinos 8, el angulo da la vuelta) ---\ndef h(c):\n    d1 = min(abs(c[0] - meta[0]), N - abs(c[0] - meta[0]))\n    d2 = min(abs(c[1] - meta[1]), N - abs(c[1] - meta[1]))\n    return math.hypot(d1, d2)\n\nabiertos = [(h(inicio), 0.0, inicio)]\npadre, costo = {inicio: None}, {inicio: 0.0}\nexpandidos = 0\nwhile abiertos:\n    _, g, c = heapq.heappop(abiertos)\n    if c == meta:\n        break\n    expandidos += 1\n    for di in (-1, 0, 1):\n        for dj in (-1, 0, 1):\n            if di == dj == 0:\n                continue\n            v = ((c[0] + di) % N, (c[1] + dj) % N)\n            if not libre[v[0]][v[1]]:\n                continue\n            ng = g + math.hypot(di, dj)\n            if ng < costo.get(v, 1e9):\n                costo[v], padre[v] = ng, c\n                heapq.heappush(abiertos, (ng + h(v), ng, v))\n\ncamino, c = [], meta\nwhile c is not None:\n    camino.append(c)\n    c = padre[c]\ncamino.reverse()\nprint(f\"A* expandio {expandidos} celdas; camino de {len(camino)} puntos, largo {costo[meta]*PASO:.0f} grados articulares\")\nfor c in camino[:: max(1, len(camino) // 5)] + [camino[-1]]:\n    q = (ang(c[0]), ang(c[1]))\n    _, p = fk(*q)\n    print(f\"  q=({math.degrees(q[0]):6.1f}, {math.degrees(q[1]):6.1f})  punta=({p[0]:.2f}, {p[1]:.2f})\")\n\n# --- Interpolacion articular directa ---\nqa, qb = (ang(inicio[0]), ang(inicio[1])), (ang(meta[0]), ang(meta[1]))\nchoques = sum(choca(qa[0] + t / 50 * (qb[0] - qa[0]), qa[1] + t / 50 * (qb[1] - qa[1])) for t in range(51))\nprint(f\"Interpolacion articular directa: {choques} de 51 puntos en colision\")",
+      "salida": "Configuraciones: 5184, en colision: 713 (13.8 %)\nIK solucion 0: q1=  48.5 gr  q2=  74.9 gr  choca=True\nIK solucion 1: q1= 110.9 gr  q2= -74.9 gr  choca=False\nA* expandio 1486 celdas; camino de 45 puntos, largo 276 grados articulares\n  q=( -30.0,   60.0)  punta=(0.61, -0.05)\n  q=( -75.0,   15.0)  punta=(0.25, -0.65)\n  q=(-120.0,    5.0)  punta=(-0.33, -0.62)\n  q=(-165.0,    5.0)  punta=(-0.67, -0.21)\n  q=( 150.0,  -40.0)  punta=(-0.45, 0.48)\n  q=( 110.0,  -75.0)  punta=(0.11, 0.55)\nInterpolacion articular directa: 14 de 51 puntos en colision",
+      "pie": "Solo biblioteca estándar; se ejecutó con python3. La caja ocupa x de 0,25 a 0,45 m e y de 0,10 a 0,30 m."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Qué muestra la salida",
+      "md": "Tres cosas que también vas a ver con MoveIt en un robot real:\n\n- **Una de las dos soluciones de IK choca.** Para llevar la punta a (0,10; 0,55), la solución codo abajo (q₁ = 48,5°, q₂ = 74,9°) mete el codo dentro de la caja; la de codo arriba (110,9°; −74,9°) está libre. Si MoveIt falla con una pose que \"claramente se alcanza\", muchas veces es esto.\n- **El 13,8 % del espacio de configuraciones está prohibido** por una caja de 20 cm × 20 cm. El obstáculo en el mundo es chico, pero su sombra en el espacio articular es grande, porque cualquier configuración en la que **cualquiera** de los dos eslabones la toque queda afuera.\n- **Ir en línea recta en ángulos choca**: 14 de los 51 puntos intermedios de la interpolación directa están en colisión. A* encuentra un camino de 45 puntos que da la vuelta por atrás (pasa por q₁ = −165° y vuelve por 150°, aprovechando que el ángulo da la vuelta). Es más largo, 276° de recorrido articular, pero es válido. Por eso conviene poner límites articulares y restricciones: un rodeo válido para el planificador puede ser peligroso en la celda de trabajo."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: la cinemática inversa del juguete",
+      "md": "Verifiquemos con lápiz y calculadora las dos soluciones que imprimió el programa para llevar la punta a $(x, y) = (0{,}10;\\ 0{,}55)$ con $L_1 = 0{,}40$ y $L_2 = 0{,}30$.",
+      "pasos": [
+        "Distancia al cuadrado: x² + y² = 0,01 + 0,3025 = 0,3125. Como √0,3125 ≈ 0,559 m es menor que L₁ + L₂ = 0,70 y mayor que L₁ − L₂ = 0,10, el punto está al alcance.",
+        "cos q₂ = (0,3125 − 0,16 − 0,09) / (2 · 0,40 · 0,30) = 0,0625 / 0,24 = 0,2604.",
+        "q₂ = ± arccos(0,2604) = ± 74,9°. El seno vale ± √(1 − 0,2604²) = ± 0,9655.",
+        "Ángulo hacia el punto: atan2(0,55; 0,10) = 79,7°.",
+        "Para codo arriba (sin q₂ = −0,9655): atan2(0,30 · (−0,9655); 0,40 + 0,30 · 0,2604) = atan2(−0,2896; 0,4781) = −31,2°. Entonces q₁ = 79,7° − (−31,2°) = 110,9°.",
+        "Para codo abajo (sin q₂ = +0,9655): el segundo atan2 da +31,2° y q₁ = 79,7° − 31,2° = 48,5°.",
+        "Control con cinemática directa para codo arriba: el codo queda en (0,40 cos 110,9°; 0,40 sin 110,9°) = (−0,143; 0,374). q₁ + q₂ = 36,0°, así que el segundo eslabón suma (0,30 cos 36°; 0,30 sin 36°) = (0,243; 0,176). La punta queda en (0,100; 0,550): coincide.",
+        "Por qué choca codo abajo: con q₁ = 48,5° el codo está en (0,265; 0,300), justo en el borde superior derecho de la caja (x entre 0,25 y 0,45, y entre 0,10 y 0,30). El chequeo lo marca en colisión."
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Camino, trayectoria y velocidad: la parametrización temporal",
+      "md": "El planificador devuelve una lista de configuraciones sin tiempos: un **camino**. El adaptador `AddTimeParameterization` lo convierte en **trayectoria**, calculando cuándo tiene que pasar el robot por cada punto sin superar la velocidad ni la aceleración máximas de ninguna articulación.\n\nLa forma más simple de entenderlo es el **perfil trapezoidal** de una sola articulación: acelera con $a_{max}$ hasta $v_{max}$, sigue a velocidad constante y frena con $a_{max}$. El tiempo de aceleración es $t_a = v_{max}/a_{max}$ y en ese tramo recorre $d_a = \\tfrac12 a_{max} t_a^2$. Si la distancia $d$ es menor que $2 d_a$, nunca llega a la velocidad máxima y el perfil es triangular. Si no, el tiempo total es $T = 2 t_a + (d - 2 d_a)/v_{max}$. En un brazo de varias articulaciones, la más lenta manda: las demás se estiran para llegar todas juntas.\n\nEn `moveit_commander` existen factores de escala de velocidad y de aceleración entre 0 y 1. En la práctica se arranca con valores bajos, como 0,1, al probar en un robot real, y se suben de a poco. Fijate en el gráfico que bajar la escala no estira el tiempo en la misma proporción: con escala 0,5 el movimiento de 90° tarda 2,59 s en lugar de 1,55 s (1,7 veces más, no 2), porque la parte de aceleración y la de velocidad constante escalan distinto. Ese cálculo importa cuando el cliente te pide un **tiempo de ciclo**: si una celda tiene que hacer 600 tomas por hora, tenés 6 segundos por toma, y cada movimiento lento se come parte de ese presupuesto."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Tiempo de un giro de 90° según el factor de escala",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "0,1",
+            "0,2",
+            "0,3",
+            "0,4",
+            "0,5",
+            "0,6",
+            "0,7",
+            "0,8",
+            "0,9",
+            "1,0"
+          ],
+          "datasets": [
+            {
+              "label": "Escalando velocidad y aceleración (s)",
+              "data": [
+                10.97,
+                5.74,
+                3.99,
+                3.12,
+                2.59,
+                2.25,
+                2.0,
+                1.81,
+                1.66,
+                1.55
+              ]
+            },
+            {
+              "label": "Escalando solo la velocidad (s)",
+              "data": [
+                10.52,
+                5.34,
+                3.64,
+                2.82,
+                2.34,
+                2.05,
+                1.85,
+                1.71,
+                1.61,
+                1.55
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Factor de escala"
+              }
+            },
+            "y": {
+              "title": {
+                "display": true,
+                "text": "Segundos"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Calculado con la fórmula del perfil trapezoidal de esta lección, con valores ilustrativos de 1,5 rad/s y 3 rad/s² a escala 1. No son datos de un robot real."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Comportamientos de tomar y dejar (pick and place) con robots industriales",
+      "md": "Tomar y dejar es la tarea más común de un robot industrial: sacar piezas de una cinta, cargar una máquina, paletizar cajas. Parece una sola acción, pero es una **secuencia de etapas**, y cada una usa una herramienta distinta de MoveIt.\n\n1. **Abrir la pinza** (o apagar la ventosa) antes de acercarse.\n2. **Ir al pre-agarre.** Una pose unos centímetros arriba (o delante) del objeto. Este movimiento es libre: lo resuelve el planificador (OMPL), que puede elegir cualquier camino sin choques.\n3. **Acercarse en línea recta.** De la pose de pre-agarre a la de agarre con un **camino cartesiano**: la pinza baja derecho, sin girar. Si dejaras que el planificador elija, podría llegar de costado y empujar la caja.\n4. **Permitir el contacto.** Para cerrar la pinza, los dedos *tienen* que tocar el objeto. Si la escena dice que tocarlo es una colisión, ningún plan es válido. Por eso se agrega el par pinza-objeto a la matriz de colisiones permitidas (en `moveit_commander`, `attach_box` lo hace con `touch_links`).\n5. **Cerrar y adjuntar.** Se cierra la pinza y el objeto pasa del mundo al robot. Desde ese momento el planificador sabe que la caja viaja con la pinza: si el brazo pasa cerca de la mesa, verifica que **la caja** tampoco choque.\n6. **Levantar** en línea recta, para despegar el objeto sin arrastrarlo.\n7. **Transportar** a la pose de pre-dejar, con planificador libre.\n8. **Bajar**, **abrir**, **desadjuntar** (el objeto vuelve al mundo en su nueva posición), **volver a prohibir** el contacto y **retirarse** en línea recta.\n\n¿De dónde salen las poses de agarre? En una fábrica con piezas siempre iguales en la misma posición, se enseñan una vez y quedan fijas. En cuanto la pieza puede estar en cualquier lado, la pose sale de un sensor (la semana 5 del curso, visión). Para una caja se generan varias poses candidatas girando la pinza alrededor del objeto; el tutorial de MoveIt Task Constructor lo hace de a 15° (π/12) y le pide a la cinemática inversa hasta 8 soluciones por candidata.\n\n**Pinza de dedos o ventosa.** Muchas líneas industriales usan ventosas de vacío, que agarran cajas planas sin precisión fina. Con dedos importa además la fuerza, y en la escena de planificación no hay fuerzas: solo geometría.\n\n**Por qué falla en la vida real.** La caja no está exactamente donde dice la escena (la percepción tiene error), la pinza patina, el objeto se cae durante el transporte. Un comportamiento robusto **verifica** cada paso (¿se cerró la pinza sin llegar al tope? ¿el sensor de vacío marca presión?) y tiene un plan B: reintentar el agarre, pedir otra pose o avisar a un operario. Eso es exactamente lo que se ordena con una máquina de estados, el tema de la semana 6."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Una toma con verificaciones",
+      "mermaid": "flowchart TD\n  A[\"Objeto agregado a la escena\"] --> B[\"Abrir pinza\"]\n  B --> C{\"¿Hay plan libre al pre-agarre?\"}\n  C -- no --> R[\"Probar otra pose de agarre\"]\n  R --> C\n  C -- sí --> D[\"Acercarse en línea recta\"]\n  D --> E{\"¿Camino cartesiano completo?\"}\n  E -- no --> R\n  E -- sí --> F[\"Permitir contacto, cerrar y adjuntar\"]\n  F --> G{\"¿El objeto quedó agarrado?\"}\n  G -- no --> H[\"Abrir, desadjuntar y reintentar\"]\n  H --> C\n  G -- sí --> I[\"Levantar, transportar y dejar\"]\n  I --> J[\"Desadjuntar, prohibir contacto y retirarse\"]",
+      "pie": "Esquema propio. Los reintentos necesitan un límite: si después de N intentos no hay agarre, el comportamiento tiene que parar y avisar."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Tomar y dejar en ROS 1 con moveit_commander",
+      "lenguaje": "python",
+      "codigo": "#!/usr/bin/env python3\n# tomar_y_dejar.py -- ROS 1 (Noetic) + MoveIt 1, interfaz moveit_commander\nimport sys\nimport rospy\nimport moveit_commander\nimport geometry_msgs.msg\n\nmoveit_commander.roscpp_initialize(sys.argv)\nrospy.init_node(\"tomar_y_dejar\", anonymous=True)\n\nrobot = moveit_commander.RobotCommander()\nescena = moveit_commander.PlanningSceneInterface()\nbrazo = moveit_commander.MoveGroupCommander(\"panda_arm\")   # grupo definido en el SRDF\npinza = moveit_commander.MoveGroupCommander(\"hand\")\nefector = brazo.get_end_effector_link()\n\ndef pose(x, y, z):\n    p = geometry_msgs.msg.Pose()\n    p.position.x, p.position.y, p.position.z = x, y, z\n    p.orientation.x = 1.0                      # orientación ilustrativa: ajustala a tu pinza\n    return p\n\ndef mover_pinza(apertura):\n    q = pinza.get_current_joint_values()\n    q[0] = q[1] = apertura                     # dos dedos, en metros\n    pinza.go(q, wait=True)\n    pinza.stop()\n\n# 1) Contarle a MoveIt que la caja existe (si no, la atraviesa)\ncaja = geometry_msgs.msg.PoseStamped()\ncaja.header.frame_id = robot.get_planning_frame()\ncaja.pose.position.x, caja.pose.position.z = 0.5, 0.025\ncaja.pose.orientation.w = 1.0\nescena.add_box(\"caja\", caja, size=(0.05, 0.05, 0.05))\nrospy.sleep(1.0)                               # dar tiempo a que la escena se actualice\n\n# 2) Pre-agarre: planificar en espacio libre hasta 15 cm arriba de la caja\nmover_pinza(0.04)\nbrazo.set_pose_target(pose(0.5, 0.0, 0.25))\nif not brazo.go(wait=True):\n    rospy.logerr(\"No encontré plan al pre-agarre\")\n    sys.exit(1)\nbrazo.stop()\nbrazo.clear_pose_targets()\n\n# 3) Acercamiento en línea recta (camino cartesiano, pasos de 1 cm)\nplan, fraccion = brazo.compute_cartesian_path([pose(0.5, 0.0, 0.13)], 0.01)\nif fraccion < 0.99:\n    rospy.logerr(\"Solo se pudo seguir el %.0f %% del acercamiento\", fraccion * 100)\n    sys.exit(1)\nbrazo.execute(plan, wait=True)\n\n# 4) Agarrar y adjuntar: desde acá la caja viaja con la pinza\nmover_pinza(0.02)\nescena.attach_box(efector, \"caja\", touch_links=robot.get_link_names(group=\"hand\"))\n\n# 5) Levantar, llevar, dejar (y retirarse igual que en el paso 3)\nplan, fraccion = brazo.compute_cartesian_path([pose(0.5, 0.0, 0.33)], 0.01)\nbrazo.execute(plan, wait=True)\nbrazo.set_pose_target(pose(0.0, 0.5, 0.15))\nbrazo.go(wait=True)\nbrazo.stop()\nbrazo.clear_pose_targets()\nmover_pinza(0.04)\nescena.remove_attached_object(efector, name=\"caja\")\n\nmoveit_commander.roscpp_shutdown()",
+      "pie": "Necesita ROS 1 Noetic, MoveIt 1 y un robot configurado (el ejemplo usa los nombres de grupo del Panda de los tutoriales de MoveIt). No se ejecutó acá. Las llamadas siguen el tutorial oficial de la interfaz de Python de MoveIt para Noetic; las coordenadas y la orientación son ilustrativas."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: perfil trapezoidal y escena de planificación durante una toma",
+      "lenguaje": "python",
+      "codigo": "import math\n\n# --- 1) Parametrizacion temporal trapezoidal de un movimiento articular ---\ndef trapecio(d, vmax, amax):\n    \"\"\"Tiempo para recorrer d (rad) arrancando y terminando quieto.\"\"\"\n    t_acel = vmax / amax\n    d_acel = 0.5 * amax * t_acel ** 2\n    if 2 * d_acel >= d:                       # no llega a vmax: perfil triangular\n        t_acel = math.sqrt(d / amax)\n        return 2 * t_acel, \"triangular\", amax * t_acel\n    t_cte = (d - 2 * d_acel) / vmax\n    return 2 * t_acel + t_cte, \"trapezoidal\", vmax\n\nfor escala in (1.0, 0.5, 0.1):                # como max_velocity_scaling_factor\n    t, forma, vpico = trapecio(math.radians(90), 1.5 * escala, 3.0 * escala)\n    print(f\"90 gr con escala {escala:.1f}: {t:.2f} s, perfil {forma}, v pico {vpico:.2f} rad/s\")\n\n# --- 2) Tomar y dejar como secuencia de etapas sobre una \"escena de planificacion\" ---\nescena = {\"mundo\": {\"caja\": (0.50, 0.00, 0.05)}, \"adjuntos\": {}, \"acm\": set()}\npinza = {\"pos\": (0.30, 0.00, 0.40), \"abierta\": False}\n\ndef mover(destino, nombre):\n    pinza[\"pos\"] = destino\n    for obj in escena[\"adjuntos\"]:            # lo adjunto viaja con la pinza\n        escena[\"adjuntos\"][obj] = destino\n    print(f\"{nombre:<32} pinza={destino}  adjuntos={list(escena['adjuntos'])}\")\n\ndef etapa(nombre, accion):\n    accion()\n    print(f\"{nombre:<32} mundo={list(escena['mundo'])} acm={sorted(escena['acm'])}\")\n\nx, y, z = escena[\"mundo\"][\"caja\"]\netapa(\"abrir pinza\", lambda: pinza.update(abierta=True))\nmover((x, y, z + 0.15), \"ir a pre-agarre (Connect)\")\nmover((x, y, z + 0.02), \"acercarse 13 cm (MoveRelative)\")\netapa(\"permitir choque pinza-caja\", lambda: escena[\"acm\"].add((\"caja\", \"pinza\")))\netapa(\"cerrar pinza\", lambda: pinza.update(abierta=False))\ndef adjuntar():\n    escena[\"adjuntos\"][\"caja\"] = escena[\"mundo\"].pop(\"caja\")\netapa(\"adjuntar caja\", adjuntar)\nmover((x, y, z + 0.22), \"levantar 20 cm (MoveRelative)\")\nmover((0.00, 0.50, 0.27), \"ir a dejar (Connect)\")\nmover((0.00, 0.50, 0.07), \"bajar a la pose de dejar\")\netapa(\"abrir pinza\", lambda: pinza.update(abierta=True))\netapa(\"prohibir choque pinza-caja\", lambda: escena[\"acm\"].discard((\"caja\", \"pinza\")))\ndef soltar():\n    p = escena[\"adjuntos\"].pop(\"caja\")\n    escena[\"mundo\"][\"caja\"] = (p[0], p[1], p[2] - 0.02)\netapa(\"desadjuntar caja\", soltar)\nmover((0.00, 0.50, 0.25), \"retirarse (MoveRelative)\")\nprint(\"caja quedo en\", escena[\"mundo\"][\"caja\"])",
+      "salida": "90 gr con escala 1.0: 1.55 s, perfil trapezoidal, v pico 1.50 rad/s\n90 gr con escala 0.5: 2.59 s, perfil trapezoidal, v pico 0.75 rad/s\n90 gr con escala 0.1: 10.97 s, perfil trapezoidal, v pico 0.15 rad/s\nabrir pinza                      mundo=['caja'] acm=[]\nir a pre-agarre (Connect)        pinza=(0.5, 0.0, 0.2)  adjuntos=[]\nacercarse 13 cm (MoveRelative)   pinza=(0.5, 0.0, 0.07)  adjuntos=[]\npermitir choque pinza-caja       mundo=['caja'] acm=[('caja', 'pinza')]\ncerrar pinza                     mundo=['caja'] acm=[('caja', 'pinza')]\nadjuntar caja                    mundo=[] acm=[('caja', 'pinza')]\nlevantar 20 cm (MoveRelative)    pinza=(0.5, 0.0, 0.27)  adjuntos=['caja']\nir a dejar (Connect)             pinza=(0.0, 0.5, 0.27)  adjuntos=['caja']\nbajar a la pose de dejar         pinza=(0.0, 0.5, 0.07)  adjuntos=['caja']\nabrir pinza                      mundo=[] acm=[('caja', 'pinza')]\nprohibir choque pinza-caja       mundo=[] acm=[]\ndesadjuntar caja                 mundo=['caja'] acm=[]\nretirarse (MoveRelative)         pinza=(0.0, 0.5, 0.25)  adjuntos=[]\ncaja quedo en (0.0, 0.5, 0.05)",
+      "pie": "Solo biblioteca estándar; se ejecutó con python3. No planifica: muestra cómo cambian la matriz de colisiones permitidas (acm), el mundo y los objetos adjuntos en cada etapa. Los nombres entre paréntesis son tipos de etapa de MoveIt Task Constructor. Velocidad y aceleración ilustrativas: 1,5 rad/s y 3 rad/s² a escala 1."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "El equivalente en ROS 2: MoveIt 2, moveit_py y MoveIt Task Constructor",
+      "md": "Todo lo conceptual de esta lección vale igual en ROS 2: `move_group`, URDF y SRDF, Setup Assistant, OMPL como planificador por defecto, Pilz y CHOMP, KDL como plugin de cinemática por defecto, FCL y la matriz de colisiones permitidas. Cambian las interfaces y la forma de armar el proyecto. Lo que sigue está tomado de la documentación de MoveIt 2 (moveit.picknik.ai) leída el 19 de diciembre de 2026.\n\n**Distribuciones.** La guía de inicio de MoveIt 2 deja elegir entre cuatro: Rolling (desarrollo continuo, se rompe seguido), **Lyrical Luth** (la LTS más nueva, de mayo de 2026), **Jazzy Jalisco** (LTS de mayo de 2024, la que recomienda para empezar, junto con Ubuntu 24.04) y Humble Hawksbill (LTS de mayo de 2022, con tutoriales menos mantenidos). Compilar MoveIt 2 desde código lleva de 20 a 30 minutos y la guía recomienda 32 GB de RAM.\n\n**Interfaces.** En C++ se usa `MoveGroupInterface` (`setPoseTarget`, `plan` y `execute`). En Python está **`moveit_py`**: creás un `MoveItPy`, pedís un componente de planificación por grupo, fijás estado inicial y meta, planificás y ejecutás (bloque de código siguiente).\n\n**Tomar y dejar con MoveIt Task Constructor (MTC).** En lugar de encadenar llamadas a mano como en el script de ROS 1, MTC describe la tarea como **etapas** que se pasan información. Hay etapas **generadoras** (crean estados, como `CurrentState` o `GenerateGraspPose`), **propagadoras** (toman un estado de un lado y calculan el otro, como `MoveRelative`), **conectoras** (`Connect`, que une con un plan libre el final de una etapa con el inicio de la siguiente) y **envolventes** (como `ComputeIK` alrededor del generador de poses de agarre). Los contenedores pueden ser **seriales** (todo en orden) o **paralelos** (alternativas). Para mover usa tres resolvedores: `PipelinePlanner` (el pipeline de MoveIt), `JointInterpolation` y `CartesianPath`.\n\nEl tutorial oficial de tomar y dejar con el Panda arma, en este orden: `current`, `open hand`, `move to pick` (Connect), un contenedor serial `pick object` con `approach object` (MoveRelative de 0,10 a 0,15 m), `generate grasp pose`, `grasp pose IK` (hasta 8 soluciones), `allow collision (hand,object)`, `close hand`, `attach object` y `lift object` (0,10 a 0,30 m); después `move to place` (Connect, con 5 s de tiempo límite), un serial `place object` con `generate place pose`, `place pose IK` (hasta 2 soluciones), `open hand`, `forbid collision (hand,object)`, `detach object` y `retreat`, y al final `return home`. Pide 5 planes con `task.plan(5)` y ejecuta el mejor. Es la misma secuencia de esta lección, con una ventaja: MTC busca soluciones de punta a punta, así que si una pose de agarre no tiene camino para dejar, la descarta antes de mover el robot."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "ROS 2: planificar y ejecutar con moveit_py",
+      "lenguaje": "python",
+      "codigo": "# ROS 2 + MoveIt 2, API de Python moveit_py (mismo flujo de planificar y ejecutar)\nimport rclpy\nfrom geometry_msgs.msg import PoseStamped\nfrom moveit.planning import MoveItPy          # verificá el import en tu versión\n\nrclpy.init()\npanda = MoveItPy(node_name=\"moveit_py\")\nbrazo = panda.get_planning_component(\"panda_arm\")\n\ndef planificar_y_ejecutar():\n    resultado = brazo.plan()\n    if resultado:\n        panda.execute(resultado.trajectory, controllers=[])\n    else:\n        print(\"Falló la planificación\")\n\n# 1) A una pose con nombre definida en el SRDF\nbrazo.set_start_state_to_current_state()\nbrazo.set_goal_state(configuration_name=\"ready\")\nplanificar_y_ejecutar()\n\n# 2) A una pose del efector\nmeta = PoseStamped()\nmeta.header.frame_id = \"panda_link0\"\nmeta.pose.position.x, meta.pose.position.y, meta.pose.position.z = 0.5, 0.0, 0.25\nmeta.pose.orientation.w = 1.0\nbrazo.set_start_state_to_current_state()\nbrazo.set_goal_state(pose_stamped_msg=meta, pose_link=\"panda_link8\")\nplanificar_y_ejecutar()",
+      "pie": "Necesita ROS 2 (por ejemplo Jazzy), MoveIt 2 con moveit_py y una configuración de MoveIt cargada (el tutorial usa el Panda). No se ejecutó acá. Las llamadas MoveItPy, get_planning_component, set_start_state_to_current_state, set_goal_state, plan y execute(…, controllers=[]) siguen el tutorial de la API de Python de MoveIt 2; la línea de import no aparece en esa página, verificala en tu instalación."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "ROS 1 (curso) frente a ROS 2",
+      "columnas": [
+        "Concepto",
+        "ROS 1 con MoveIt!",
+        "ROS 2 con MoveIt 2"
+      ],
+      "filas": [
+        [
+          "Interfaz de Python",
+          "moveit_commander (MoveGroupCommander, PlanningSceneInterface)",
+          "moveit_py (MoveItPy, componentes de planificación)"
+        ],
+        [
+          "Tomar y dejar",
+          "Secuencia programada a mano con planes y caminos cartesianos",
+          "MoveIt Task Constructor: etapas generadoras, propagadoras, conectoras y envolventes"
+        ],
+        [
+          "Configuración del robot",
+          "MoveIt Setup Assistant genera SRDF y config/",
+          "Igual: MoveIt Setup Assistant"
+        ],
+        [
+          "Planificador por defecto",
+          "OMPL",
+          "OMPL, con Pilz y CHOMP disponibles"
+        ],
+        [
+          "Compilar el espacio de trabajo",
+          "catkin",
+          "colcon build (con --mixin release o debug en los tutoriales)"
+        ]
+      ],
+      "pie": "Columna de ROS 2 según moveit.picknik.ai, leído el 19/12/2026. La columna de ROS 1 según el tutorial de MoveIt para Noetic."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes, costos y límites",
+      "md": "- **Olvidarte de agregar el objeto a la escena.** MoveIt solo evita lo que conoce. Si la mesa no está en la escena, el plan puede pasar por adentro de la mesa sin ningún aviso. En simulación se ve como un brazo que atraviesa cosas; en un robot real es un choque.\n- **No permitir el contacto al agarrar.** El plan al agarre falla \"sin razón\": la razón es que tocar el objeto cuenta como colisión.\n- **Aceptar un camino cartesiano parcial.** `compute_cartesian_path` devuelve la fracción lograda. Si es 0,6, el robot recorre el 60 % y se queda en el aire. Siempre verificá la fracción antes de ejecutar.\n- **Costo de cómputo.** Como la verificación de colisiones se lleva cerca del 90 % del tiempo de planificación, mallas de colisión muy detalladas hacen todo más lento. Para colisión conviene usar primitivas o mallas simplificadas y dejar la malla linda solo para lo visual.\n- **Los planificadores aleatorios no son repetibles**: dos corridas pueden dar caminos distintos, algo que en una línea de producción molesta.\n\n**Caso real: el proyecto del propio curso.** La semana 6 del curso integra esta manipulación en una línea de producción simulada en Gazebo con **dos brazos industriales y un robot móvil**, dentro del proyecto ROSIN financiado por la Unión Europea. Cada toma tiene que funcionar aunque la pieza llegue un poco corrida. Esa variación es la que justifica la semana 5, visión: detectar la pieza y estimar su pose para generar la pose de agarre."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: planificá en el espacio articular con dos obstáculos",
+      "md": "Usá el juguete de A* de esta lección como base. Vas a ver cómo un segundo obstáculo cambia el espacio de configuraciones y el camino.",
+      "pasos": [
+        "Copiá el primer juguete a un archivo nuevo y convertí `CAJA` en una lista `CAJAS` con dos cajas: la original y una segunda en x de −0,45 a −0,25 m, y de −0,30 a −0,10 m.",
+        "Cambiá `choca` para que devuelva True si algún punto de los eslabones cae en cualquiera de las cajas.",
+        "Corré el programa con el mismo inicio (−30°, 60°) y la misma meta (0,10; 0,55).",
+        "Anotá: porcentaje de configuraciones en colisión, cuál solución de IK queda libre, celdas expandidas por A* y largo del camino.",
+        "Explicá con tus palabras por qué el camino cambió respecto del original.",
+        "Agregá un límite articular q₁ entre −150° y 150° (marcá como no libres las celdas fuera de ese rango) y volvé a correr."
+      ],
+      "listo": "Está bien si el porcentaje de colisión sube respecto del 13,8 % original, la solución libre de IK sigue siendo la de codo arriba (110,9°; −74,9°), A* devuelve un camino que no pasa por ninguna celda en colisión y podés explicar el cambio mirando por dónde pasaba el camino original (que daba la vuelta por q₁ = −165°, cerca de la segunda caja). Con el límite articular, el camino ya no puede dar la vuelta por ±180°.",
+      "solucion": "La segunda caja ocupa configuraciones con q₁ cerca de −135°, justo por donde pasaba el camino original (q₁ = −120° y −165° con el brazo casi estirado). A* tiene que buscar otro paso, por ejemplo doblando más el codo para que la punta pase por fuera de la caja, o ir por el otro lado. Los números exactos dependen de cómo escribas el chequeo; lo importante es que ninguna celda del camino esté ocupada y que `fk` confirme que ningún punto intermedio cae en las cajas. Con el límite de ±150° la vuelta por atrás queda cerrada: si no hay paso, A* vacía la lista de abiertos y el programa tiene que avisar que no hay camino en lugar de fallar."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Planificar un movimiento es buscar un camino en el **espacio de configuraciones** del robot, donde cada obstáculo del mundo proyecta una zona prohibida. MoveIt hace por vos la cinemática inversa, la verificación de colisiones contra la **escena de planificación**, la búsqueda con OMPL y la **parametrización temporal**, pero solo evita lo que le contaste. Tomar y dejar es una secuencia: plan libre al pre-agarre, línea recta para acercarse, **permitir el contacto y adjuntar**, levantar, transportar y soltar. En ROS 2 la idea es la misma, con `moveit_py` y MoveIt Task Constructor."
+    }
+  ],
+  "resumen": [
+    "**MoveIt** resuelve tres problemas de un brazo: qué ángulos llevan la pinza a una pose (cinemática inversa), por dónde ir sin chocar (planificación) y con qué tiempos (parametrización temporal).",
+    "El nodo **move_group** lee el URDF y el SRDF, escucha /joint_states y TF, mantiene la **escena de planificación** y manda la trayectoria al controlador por la acción FollowJointTrajectory.",
+    "Un obstáculo del mundo proyecta una zona prohibida en el **espacio de configuraciones**; con muchas articulaciones no se puede usar una grilla y por eso OMPL, el planificador por defecto, usa métodos por muestreo.",
+    "Tomar y dejar es una secuencia: plan libre al pre-agarre, **camino cartesiano** para acercarse, permitir el contacto, cerrar y **adjuntar**, levantar, transportar, soltar y retirarse.",
+    "Los errores típicos son olvidar objetos en la escena, aceptar caminos cartesianos parciales y no permitir el contacto al agarrar; la verificación de colisiones se lleva cerca del 90 % del cómputo.",
+    "En ROS 2 los conceptos son los mismos; cambian las interfaces: **moveit_py**, MoveGroupInterface y MoveIt Task Constructor con etapas."
+  ],
+  "glosario": [
+    {
+      "es": "MoveIt",
+      "en": "MoveIt",
+      "def": "Conjunto de herramientas de ROS para planificación de movimiento, cinemática, verificación de colisiones y manipulación."
+    },
+    {
+      "es": "move_group",
+      "en": "move_group node",
+      "def": "Nodo de MoveIt que integra todas sus piezas y ofrece acciones y servicios para pedir movimientos."
+    },
+    {
+      "es": "SRDF",
+      "en": "Semantic Robot Description Format",
+      "def": "Archivo que agrega al URDF grupos de planificación, efector final, poses con nombre y pares de eslabones que no hace falta verificar."
+    },
+    {
+      "es": "Escena de planificación",
+      "en": "planning scene",
+      "def": "Representación del mundo y del estado del robot, incluidos los objetos que tiene agarrados, contra la que se verifican colisiones."
+    },
+    {
+      "es": "Matriz de colisiones permitidas",
+      "en": "Allowed Collision Matrix (ACM)",
+      "def": "Tabla de pares de cuerpos entre los que no se verifica colisión, por ejemplo la pinza y el objeto que agarra."
+    },
+    {
+      "es": "Espacio de configuraciones",
+      "en": "configuration space",
+      "def": "Conjunto de todas las combinaciones posibles de ángulos de las articulaciones de un robot."
+    },
+    {
+      "es": "Camino cartesiano",
+      "en": "Cartesian path",
+      "def": "Movimiento en el que el efector final sigue una línea recta en el espacio, interpolada en pasos cortos."
+    },
+    {
+      "es": "Parametrización temporal",
+      "en": "time parameterization",
+      "def": "Paso que agrega tiempos a un camino respetando velocidades y aceleraciones máximas, y lo convierte en trayectoria."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Le pedís a MoveIt llevar la pinza a una pose alcanzable y el plan falla. La pose está muy cerca de una caja que agregaste a la escena. ¿Cuál es la causa más probable?",
+      "opciones": [
+        "OMPL no puede planificar cerca de obstáculos",
+        "La solución de cinemática inversa que se probó pone algún eslabón en colisión",
+        "move_group no lee el URDF",
+        "La caja no existe para MoveIt"
+      ],
+      "correcta": 1,
+      "explicacion": "Como en el juguete, una pose puede tener varias soluciones de IK y algunas chocan; si el resolvedor no encuentra una libre, el plan falla."
+    },
+    {
+      "pregunta": "¿Por qué antes de cerrar la pinza se modifica la matriz de colisiones permitidas?",
+      "opciones": [
+        "Para que el planificador vaya más rápido",
+        "Porque los dedos tienen que tocar el objeto y, si no, ese contacto cuenta como colisión",
+        "Para que el objeto aparezca en RViz",
+        "Porque FCL no admite cajas"
+      ],
+      "correcta": 1,
+      "explicacion": "Sin permitir el par pinza-objeto, cualquier plan que termine con la pinza cerrada sobre la caja es inválido."
+    },
+    {
+      "pregunta": "compute_cartesian_path devuelve fraction = 0,6. ¿Qué conviene hacer?",
+      "opciones": [
+        "Ejecutar igual: el 60 % es suficiente",
+        "No ejecutar: solo se pudo seguir el 60 % de la línea recta y el robot quedaría a mitad de camino",
+        "Multiplicar la velocidad por 0,6",
+        "Cambiar OMPL por CHOMP"
+      ],
+      "correcta": 1,
+      "explicacion": "La fracción indica cuánto del camino pedido se logró; ejecutar un camino parcial deja la pinza en un lugar que no pediste."
+    },
+    {
+      "pregunta": "Con el perfil trapezoidal de la lección (1,5 rad/s y 3 rad/s²), ¿cuánto tarda un giro de 90° a escala 1?",
+      "opciones": [
+        "1,05 s",
+        "1,55 s",
+        "2,59 s",
+        "0,75 s"
+      ],
+      "correcta": 1,
+      "explicacion": "t_a = 0,5 s y d_a = 0,375 rad; quedan 1,571 − 0,75 = 0,821 rad a 1,5 rad/s, 0,547 s. Total: 2 · 0,5 + 0,547 ≈ 1,55 s."
+    },
+    {
+      "pregunta": "En ROS 2, ¿qué herramienta describe un tomar y dejar como etapas generadoras, propagadoras y conectoras?",
+      "opciones": [
+        "moveit_commander",
+        "MoveIt Task Constructor",
+        "robot_state_publisher",
+        "GMapping"
+      ],
+      "correcta": 1,
+      "explicacion": "MoveIt Task Constructor divide la tarea en etapas como CurrentState, GenerateGraspPose, ComputeIK, MoveRelative y Connect."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "edX: Hello (Real) World with ROS – Robot Operating System (DelftX)",
+      "url": "https://edx.org/es/course/hello-real-world-with-ros-robot-operating-system"
+    },
+    {
+      "nombre": "MoveIt: el nodo move_group",
+      "url": "https://moveit.picknik.ai/main/doc/concepts/move_group.html"
+    },
+    {
+      "nombre": "MoveIt: planificación de movimiento (planificadores, restricciones y adaptadores)",
+      "url": "https://moveit.picknik.ai/main/doc/concepts/motion_planning.html"
+    },
+    {
+      "nombre": "MoveIt: cinemática y verificación de colisiones",
+      "url": "https://moveit.picknik.ai/main/doc/concepts/kinematics.html"
+    },
+    {
+      "nombre": "MoveIt: MoveIt Task Constructor",
+      "url": "https://moveit.picknik.ai/main/doc/concepts/moveit_task_constructor/moveit_task_constructor.html"
+    },
+    {
+      "nombre": "MoveIt: tutorial de tomar y dejar con MoveIt Task Constructor",
+      "url": "https://moveit.picknik.ai/main/doc/tutorials/pick_and_place_with_moveit_task_constructor/pick_and_place_with_moveit_task_constructor.html"
+    },
+    {
+      "nombre": "MoveIt 1 (Noetic): interfaz de Python move_group",
+      "url": "https://moveit.github.io/moveit_tutorials/doc/move_group_python_interface/move_group_python_interface_tutorial.html"
+    },
+    {
+      "nombre": "MoveIt 2: API de Python para planificación de movimiento",
+      "url": "https://moveit.picknik.ai/main/doc/examples/motion_planning_python_api/motion_planning_python_api_tutorial.html"
+    }
+  ],
+  "verificado": "2026-12-19",
+  "videos": [
+    {
+      "titulo": "ROS 2 MoveIt 2 [1H Crash Course] - YouTube",
+      "url": "https://www.youtube.com/watch?v=-xDyxxRiW7M",
+      "idioma": "en",
+      "tema": "Planificación de movimiento con MoveIt 2",
+      "verificado": "2026-12-19"
+    },
+    {
+      "titulo": "Pick and Place Using MoveIt 2 and Perception",
+      "url": "https://www.youtube.com/watch?v=SqVqyGrzpag",
+      "idioma": "en",
+      "tema": "Tomar y dejar con MoveIt 2",
+      "verificado": "2026-12-19"
+    },
+    {
+      "titulo": "ROS Developers LIVE-Class #58: Use MoveIt! to Pick an Object. - YouTube",
+      "url": "https://www.youtube.com/watch?v=FeIC8taF9ag",
+      "idioma": "en",
+      "tema": "Tomar un objeto con MoveIt! en ROS 1",
+      "verificado": "2026-12-19"
+    }
+  ]
+}

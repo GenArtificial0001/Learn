@@ -10,6 +10,12 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.61.0] - 2026-12-19
+
+### Agregado
+- **07. Cursos suma robótica: Hello (Real) World with ROS de TU Delft** (pp 120), completo, con una lección por módulo (C-12001 a C-12006): lo esencial de ROS (tópicos, servicios, acciones y nodos), describir el robot con URDF, navegación autónoma con mapas, manipulación con MoveIt!, visión para robots y el proyecto final con máquinas de estados y una línea de producción. Cada lección explica el concepto como lo enseña el curso (con herramientas de ROS 1), cuenta su equivalente en ROS 2 y trae un modelo de juguete en Python que corre. Falta su examen final.
+- 35 términos nuevos en el diccionario y 32 videos candidatos.
+
 ## [1.60.1] - 2026-12-19
 
 ### Cambiado
