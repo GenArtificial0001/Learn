@@ -10,6 +10,13 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.57.0] - 2026-12-19
+
+### Agregado
+- **02. Maestrías (MSc / Másters / MBA): 12 maestrías y un MBA de los mejores del mundo en IA, Machine Learning y Ciencia de Datos**, elegidos con el ranking QS 2026 de Data Science e IA y CSRankings 2026, sin país principal: MIT Sloan (Master of Business Analytics), Stanford (MS in Computer Science, especialización en IA), Carnegie Mellon (MS in Machine Learning), NUS (Master of Computing in Artificial Intelligence), NTU Singapore (MSc in Artificial Intelligence), UC Berkeley (Master of Information and Data Science), Cambridge (MPhil in Machine Learning and Machine Intelligence), Tsinghua (Master in Advanced Computing), ETH Zürich (MSc in Data Science), Imperial College London (MSc Artificial Intelligence), UBA (Maestría en Explotación de Datos y Descubrimiento del Conocimiento) y Wharton (MBA con la mayor Artificial Intelligence for Business). Se suman a las 3 que ya estaban (CMU MS AIE, Johns Hopkins y Duke): 15 en total.
+- Cada ficha tiene duración, modalidad, título que otorga, admisión, país y precio, todo de las páginas oficiales y con fuente. Cada bloque del plan de estudios tiene su lección completa: **56 lecciones nuevas (C-5001 a C-6104)** con todas las materias oficiales desarrolladas, diagramas, código que corre, ejercicios y cuestionario, y cada maestría su examen final de 15 preguntas. 226 términos nuevos en el diccionario.
+- NUS, NTU, Tsinghua, ETH e Imperial publican sus aranceles en dólares de Singapur, yuanes, francos y libras: los montos están en la nota de la ficha y no suman al contador. Cambridge y la UBA no publican el arancel de la maestría.
+
 ## [1.56.0] - 2026-12-19
 
 ### Cambiado

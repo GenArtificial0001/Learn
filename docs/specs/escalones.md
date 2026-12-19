@@ -73,11 +73,13 @@ La página del programa muestra cada materia con su desarrollo (desplegable), su
 
 - 01 Doctorado: 12 programas (pp 38 a 49), hecho en 1.53.0. Se pueden sumar más con los mismos números libres del rango (no queda ninguno: 38–49 está completo; si hace falta, acordar otro rango).
 - 04 Universitario: solo materias sueltas (Stanford, CMU, Berkeley); faltan carreras de grado y pregrado.
+- 02 Maestrías: 15 programas (3 de antes y 12 nuevos, pp 50–61), hecho en 1.57.0. Quedan libres 62–69. Falta la síntesis Maestría Learn (pp 171).
 - 03 Posgrados: solo el certificado de posgrado de CMU.
 - "Estudiá en Learn" (ciclo básico común y carrera de Ciencia de Datos): hecho en 1.49.0, ver [escuela.md](escuela.md).
 
 ## Registro
 
+- 19/12/2026: 02 Maestrías con 12 programas nuevos (pp 50–61): MIT MBAn, Stanford MSCS IA, CMU MS ML, NUS MComp AI, NTU MSc AI, Berkeley MIDS, Cambridge MLMI, Tsinghua Advanced Computing, ETH MSc Data Science, Imperial MSc AI, UBA Explotación de Datos y Wharton MBA IA; cada bloque con lección propia (C-5001 a C-6104) y examen final (1.57.0).
 - 19/12/2026: el Temario pasa a ser Grado Learn, el programa de Learn de Universitario (1.56.0).
 - 19/12/2026: programa síntesis de Learn por escalón (`sintesis`, `de`, pp 170–176) (1.54.0).
 - 19/12/2026: 01 Doctorado con 12 programas (pp 38–49): CMU, Stanford, MIT, Berkeley, ETH, Oxford AIMS, Tsinghua, Peking, NYU, Tokio, Kioto y UBA; 5 lecciones nuevas de investigación (C-3804, C-3805, C-3806, C-4003, C-4302) que usan como "Estudialo" los demás (1.53.0).
