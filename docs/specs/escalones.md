@@ -40,6 +40,20 @@ Un programa nuevo entra **completo** como cualquier programa de `data/carreras.j
 - El programa nuevo va **al final** de `programas`; no se reordena la lista (cambiaría el número de los que no tienen `pp`).
 - El submenú y la página del escalón lo muestran solos: no hace falta tocar `index.html` ni `app.js`.
 
+## Materias de carreras largas: desarrollo propio + "Estudialo en Learn"
+
+El responsable de Learn eligió el 19/12/2026 ("Desarrollo + lecciones de Learn") que en una carrera de grado, maestría o posgrado **no se escriba una lección nueva para cada materia que Learn ya enseña**. Decisión [0021](../decisiones/0021-materias-con-estudialo.md). Cada módulo de `modulos` de un programa va de una de estas dos formas:
+
+1. **Con lección propia** (como hasta ahora): `leccion: "C-PPMM"`, completa (2.600 palabras o más). Es lo que se usa para lo que **Learn todavía no cubre** (por ejemplo robótica, ética o cognición).
+2. **Con desarrollo propio + "Estudialo en Learn"**, para lo que Learn ya enseña en otras lecciones:
+   - `titulo` y `temas` (los oficiales de la institución, como siempre).
+   - `desarrollo`: texto en Markdown, escrito por Learn, **de 300 palabras o más**, con estas tres partes como títulos: `## ¿Qué es?`, `## Qué aprendés` (explica cada tema oficial; `validar.py` controla que los nombre todos) y `## Por qué importa para la IA`. Se puede sumar más (ejemplos, cómo se cursa). Didáctico, en voseo, nunca solo el título.
+   - `estudialo`: lista de ids de lecciones **ya publicadas** de Learn que desarrollan la materia completa (L-, P-, E-, N- o C- de otro programa), en el orden en que conviene estudiarlas. Al menos una.
+   - `area` (opcional): agrupa materias en la página del programa (por ejemplo "Matemática", "Programación", "Aprendizaje automático"). Las materias de una misma área van seguidas.
+   - **Sin** `leccion`.
+
+La página del programa muestra cada materia con su desarrollo (desplegable), sus temas y la lista "Estudialo en Learn". Una materia cuenta como estudiada cuando estudiaste todas sus lecciones de `estudialo`; Certificación y Progreso usan esas mismas lecciones. El examen final del programa ([certificacion.md](certificacion.md)) sigue siendo obligatorio.
+
 ## Pendiente
 
 - 01 Doctorado: sin programas (hay un thread aparte que los suma).
@@ -49,5 +63,6 @@ Un programa nuevo entra **completo** como cualquier programa de `data/carreras.j
 
 ## Registro
 
+- 19/12/2026: materias con `desarrollo` + `estudialo` + `area` (1.47.0), por elección del responsable.
 - 19/12/2026: campo `pp` (número de programa fijo, por rangos de escalón) y campo `admision` con su fila en la etiqueta (1.46.1).
 - 19/12/2026: hecha la estructura (1.46.0): menú por grupos, 7 escalones con carpeta, submenú y ficha con etiqueta común.

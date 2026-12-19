@@ -156,6 +156,8 @@
     setMenu(document.querySelector("#menu a.active")?.dataset.r || menuPendiente);
   }
   let menuPendiente = "";
+  // las lecciones de una materia: su lección propia (C-PPMM) o las de "Estudialo en Learn" que ya existen
+  const leccionesMateria = (m) => (m.leccion ? [m.leccion] : (m.estudialo || []).slice());
   const escalonDe = (C, p) => ((C && C.escalones) || []).find((e) => e.id === (p && p.escalon)) || { id: "cursos", n: "07", titulo: "Cursos" };
   const enlaceEscalon = (e) => `<a href="#/${esc(e.id)}">${esc(e.n)}. ${esc(e.titulo)}</a>`;
 
@@ -1035,7 +1037,7 @@
     const e = (C.escalones || []).find((x) => x.id === id);
     if (!e) { app.innerHTML = '<h1>No encontrado</h1><p><a href="#/">Volver al inicio</a></p>'; return; }
     const des = desgloseAvance(d);
-    const pubG = new Set(leccionesPublicadas(indice).filter(esPrograma).map((l) => l.id));
+    const pubG = new Set(leccionesPublicadas(indice).map((l) => l.id));
     const progs = (C.programas || []).filter((p) => p.escalon === id);
     const i = (C.escalones || []).indexOf(e);
     const ant = C.escalones[i - 1], sig = C.escalones[i + 1];
@@ -1048,7 +1050,7 @@
       ${progs.length ? `<h2>${progs.length === 1 ? "El programa" : `Los ${progs.length} programas`} de este escalón</h2>
         <p>Cada ficha tiene la misma etiqueta para comparar. Tocá <b>Estudialo en Learn</b> para ver sus módulos oficiales y la lección de Learn que desarrolla cada uno.</p>
         <div class="esc-fichas">${progs.map((p) => {
-          const n = (p.modulos || []).length, k = (p.modulos || []).filter((m) => m.leccion && pubG.has(m.leccion)).length, fp = des.porId.get(p.id);
+          const n = (p.modulos || []).length, k = (p.modulos || []).filter((m) => leccionesMateria(m).length && leccionesMateria(m).every((x) => pubG.has(x))).length, fp = des.porId.get(p.id);
           return `<article class="card esc-ficha">
             <span class="p-inst">${esc(p.institucion)}</span>
             <h3>${esc(p.nombre)}</h3>
@@ -1077,6 +1079,9 @@
     const tit = new Map(leccionesPublicadas(indice).map((l) => [l.id, l.titulo]));
     const est = leer(LS_ESTUDIADAS);
     const ms = p.modulos || [];
+    const conDes = ms.filter((m) => !m.leccion && (m.estudialo || []).length);
+    const listasDes = conDes.filter((m) => m.estudialo.every((x) => tit.has(x)));
+    const hechasDes = listasDes.filter((m) => m.estudialo.every((x) => est[x])).length;
     const listos = ms.filter((m) => m.leccion && pub.has(m.leccion));
     const hechos = listos.filter((m) => est[m.leccion]).length;
     const primero = listos.find((m) => !est[m.leccion]) || listos[0];
@@ -1096,14 +1101,27 @@
       </div>
       <div class="grid cols-4" style="margin-top:14px">
         <div class="card stat"><div class="num">${ms.length}</div><div class="label">módulos</div></div>
-        <div class="card stat"><div class="num">${listos.length}/${ms.length}</div><div class="label">lecciones listas</div></div>
-        <div class="card stat"><div class="num">${hechos}/${listos.length}</div><div class="label">estudiadas por vos</div></div>
+        <div class="card stat"><div class="num">${listos.length + listasDes.length}/${ms.length}</div><div class="label">${conDes.length ? "materias listas" : "lecciones listas"}</div></div>
+        <div class="card stat"><div class="num">${hechos + hechasDes}/${listos.length + listasDes.length}</div><div class="label">estudiadas por vos</div></div>
       </div>
       ${bloqueAvance(desgloseAvance(d).porId.get(p.id), enlaceContinuar(d, av, p.id))}
       <h2>Los módulos</h2>
       <p>Los temas de cada módulo son los que publica ${esc(p.institucion)}. La lección los desarrolla uno por uno, con ejemplos resueltos, código, errores comunes y un ejercicio.</p>
       <ol class="prog-mods">
         ${ms.map((m, i) => {
+          if (!m.leccion && (m.estudialo || []).length) {
+            // materia con desarrollo propio + "Estudialo en Learn" (las lecciones completas que ya están en Learn)
+            const hecha = m.estudialo.every((x) => est[x]);
+            const previa = ms[i - 1];
+            return `${m.area && (!previa || previa.area !== m.area) ? `<li class="pm-area"><h3>${esc(m.area)}</h3></li>` : ""}<li class="card prog-mod${hecha ? " hecha" : ""}">
+            <div class="pm-cab"><span class="pm-n">Materia ${i + 1}</span>${hecha ? ` <span class="chip ok">${Ico("check")} estudiada</span>` : ""}</div>
+            <h3>${esc(m.titulo)}</h3>
+            <details class="pm-des"><summary>Leer el desarrollo de la materia</summary>${md(m.desarrollo || "")}</details>
+            ${(m.temas || []).length ? `<b class="small">Temas oficiales</b><ul class="pm-temas">${m.temas.map((t) => `<li>${mdInline(t)}</li>`).join("")}</ul>` : ""}
+            <b class="small">Estudialo en Learn</b>
+            <ul class="pm-estudialo no-voz">${m.estudialo.map((x) => `<li>${tit.has(x) ? `<a href="#/leccion/${esc(x)}">${esc(x)} · ${esc(tit.get(x))}</a>${est[x] ? ` <span class="chip ok">${Ico("check")}</span>` : ""}` : esc(x)}</li>`).join("")}</ul>
+          </li>`;
+          }
           const ok = m.leccion && pub.has(m.leccion);
           return `<li class="card prog-mod${ok && est[m.leccion] ? " hecha" : ""}">
             <div class="pm-cab"><span class="pm-n">Módulo ${i + 1}</span>${ok && est[m.leccion] ? ` <span class="chip ok">${Ico("check")} estudiado</span>` : ""}</div>
@@ -1873,7 +1891,7 @@
     (carreras.programas || []).forEach((p) => {
       const ms = p.modulos || [];
       out.push({ id: p.id, grupo: "Programas", titulo: `${p.institucion} · ${p.nombre}`, pendientes: ms.filter((m) => !m.leccion).length,
-        modulos: ms.map((m, i) => ({ id: "M" + String(i + 1).padStart(2, "0"), titulo: m.titulo, lecciones: m.leccion ? [m.leccion] : [] })) });
+        modulos: ms.map((m, i) => ({ id: "M" + String(i + 1).padStart(2, "0"), titulo: m.titulo, lecciones: m.leccion ? [m.leccion] : (m.estudialo || []).slice() })) });
     });
     out.forEach((c) => { c.lecciones = c.modulos.flatMap((m) => m.lecciones); c.completo = c.lecciones.length > 0 && c.lecciones.every((id) => pub.has(id)) && !c.pendientes; });
     return out;

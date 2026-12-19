@@ -10,6 +10,11 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.47.0] - 2026-12-19
+
+### Agregado
+- **Materias con desarrollo propio y "Estudialo en Learn".** En las carreras de grado, maestrías y posgrados, cada materia que Learn ya enseña muestra su explicación propia (qué es, qué aprendés con cada tema oficial y por qué importa para la IA) y la lista de lecciones completas de Learn para estudiarla. Las materias se pueden agrupar por área. Una materia cuenta como estudiada cuando hiciste todas sus lecciones, y eso suma a tu Progreso y a la Certificación del programa. Lo que Learn no cubre sigue teniendo su lección nueva completa.
+
 ## [1.46.1] - 2026-12-19
 
 ### Agregado

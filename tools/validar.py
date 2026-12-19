@@ -341,7 +341,7 @@ def validar_carreras():
 
 # Regla fija de Jorge (15/12/2026): "Nunca más me pongas solo el título". Todo curso, módulo,
 # tema o subtema que se agregue va desarrollado completo y didáctico. Estos mínimos lo controlan.
-MIN_PALABRAS = {"temario": 2600, "programa": 2600, "practica": 1800, "carrera": 1200, "novedad": 500}
+MIN_PALABRAS = {"temario": 2600, "programa": 2600, "practica": 1800, "carrera": 1200, "novedad": 500, "materia": 300}
 
 
 def _norm(x):
@@ -379,6 +379,31 @@ def validar_programas(publicadas, lecciones):
             donde = f"carreras.json {p.get('id')} módulo {mi} ({cid})"
             if not m.get("titulo"):
                 errores.append(f"{donde}: falta el título")
+            if not m.get("leccion") and (m.get("desarrollo") or m.get("estudialo")):
+                # materia con desarrollo propio + "Estudialo en Learn" (decisión 0021, docs/specs/escalones.md)
+                des = str(m.get("desarrollo") or "")
+                if len(des.split()) < MIN_PALABRAS["materia"]:
+                    errores.append(f"{donde}: el 'desarrollo' tiene {len(des.split())} palabras; tiene que tener al menos {MIN_PALABRAS['materia']} (nunca solo el título)")
+                for t in ("¿Qué es", "Qué aprendés", "Por qué importa"):
+                    if _norm(t).strip("¿") not in _norm(des):
+                        errores.append(f"{donde}: al 'desarrollo' le falta la parte '{t}'")
+                if not m.get("temas"):
+                    errores.append(f"{donde}: faltan sus temas oficiales")
+                else:
+                    faltan = [t for t in m["temas"] if _norm(t)[:30] not in _norm(des)]
+                    if faltan:
+                        errores.append(f"{donde}: el 'desarrollo' no explica estos temas oficiales: {faltan[:3]}")
+                ests = m.get("estudialo") or []
+                if not ests:
+                    errores.append(f"{donde}: falta 'estudialo' (las lecciones de Learn que desarrollan la materia)")
+                for e in ests:
+                    if e not in publicadas:
+                        errores.append(f"{donde}: 'estudialo' nombra {e}, que no está publicada")
+                    if re.fullmatch(r"C-\d{4,5}", str(e)) and str(e).startswith(f"C-{pi:02d}"):
+                        errores.append(f"{donde}: 'estudialo' no puede usar lecciones de este mismo programa")
+                if cid in pend:
+                    errores.append(f"{donde}: ya está desarrollado; sacalo de tools/pendientes_programas.txt")
+                continue
             if not m.get("leccion"):
                 if cid not in pend:
                     errores.append(f"{donde}: '{m.get('titulo')}' está solo con el título. Escribí su lección {cid} completa (regla: nunca solo el título)")

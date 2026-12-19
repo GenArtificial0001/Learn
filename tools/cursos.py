@@ -39,9 +39,10 @@ def cursos():
     for p in car["programas"]:
         mods = []
         for i, m in enumerate(p.get("modulos", []), 1):
-            mods.append({"id": f"M{i:02d}", "titulo": m["titulo"], "lecciones": [m["leccion"]] if m.get("leccion") else []})
+            # materia con lección propia, o con desarrollo + "Estudialo en Learn" (lecciones que ya existen)
+            mods.append({"id": f"M{i:02d}", "titulo": m["titulo"], "lecciones": [m["leccion"]] if m.get("leccion") else list(m.get("estudialo") or [])})
         out.append({"id": p["id"], "titulo": f"{p['institucion']} · {p['nombre']}", "modulos": mods,
-                    "pendientes": sum(1 for m in p.get("modulos", []) if not m.get("leccion"))})
+                    "pendientes": sum(1 for m in p.get("modulos", []) if not m.get("leccion") and not m.get("estudialo"))})
     for c in out:
         todas = [l for m in c["modulos"] for l in m["lecciones"]]
         c["lecciones"] = todas

@@ -171,12 +171,14 @@
     const factor = sumaPrecios > 0 ? neto / sumaPrecios : 0;
     const filasP = progs.map((p) => {
       const ms = p.modulos || [];
-      const hechas = ms.filter((m) => m.leccion && est[m.leccion]).length, tot = ms.length;
+      // una materia con "estudialo" (sin lección propia) cuenta hecha cuando estudiaste todas sus lecciones
+      const lm = (m) => (m.leccion ? [m.leccion] : m.estudialo || []);
+      const hechas = ms.filter((m) => lm(m).length && lm(m).every((x) => est[x])).length, tot = ms.length;
       const pct = tot ? (100 * hechas) / tot : 0, pr = pctRedondo(pct);
       const ars = precioPesos(p.costo, cot);
       const tipo = ars === null ? "sin_precio" : p.costo.estimado ? "estimado" : ars === 0 ? "gratis" : "publicado";
       const valor = ars === null ? 0 : ars * factor;
-      return { id: p.id, titulo: `${p.institucion} · ${p.nombre}`, hechas, total: tot, pendientes: ms.filter((m) => !m.leccion).length, pct, pr, tipo, valor, ahorro: Math.round((valor * pr) / 100) };
+      return { id: p.id, titulo: `${p.institucion} · ${p.nombre}`, hechas, total: tot, pendientes: ms.filter((m) => !lm(m).length).length, pct, pr, tipo, valor, ahorro: Math.round((valor * pr) / 100) };
     });
     const sumar = (xs, k) => xs.reduce((s, x) => s + x[k], 0);
     const conEstimado = filasP.filter((f) => f.tipo === "estimado");
