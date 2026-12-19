@@ -74,7 +74,7 @@ La página del programa muestra cada materia con su desarrollo (desplegable), su
 - 01 Doctorado: 12 programas (pp 38 a 49), hecho en 1.53.0. Se pueden sumar más con los mismos números libres del rango (no queda ninguno: 38–49 está completo; si hace falta, acordar otro rango).
 - 04 Universitario: solo materias sueltas (Stanford, CMU, Berkeley); faltan carreras de grado y pregrado.
 - 02 Maestrías: 15 programas (3 de antes y 12 nuevos, pp 50–61), hecho en 1.57.0. Quedan libres 62–69. Falta la síntesis Maestría Learn (pp 171).
-- 03 Posgrados: solo el certificado de posgrado de CMU.
+- 03 Posgrados: CMU más 6 posgrados en 1.58.0 (pp 71 a 76: Harvard Extension, Columbia, UW, ETH, NUS-ISS y FIUBA CEIA). Faltan Stanford (pp 70, 23 materias, 4 con lección propia C-7015, C-7016, C-7017 y C-7021), ITBA (pp 77, con C-7709), el examen final de UW y el Posgrado Learn (pp 172). Trabajo preparado fuera del repo por el thread de Posgrados.
 - "Estudiá en Learn" (ciclo básico común y carrera de Ciencia de Datos): hecho en 1.49.0, ver [escuela.md](escuela.md).
 
 ## Registro

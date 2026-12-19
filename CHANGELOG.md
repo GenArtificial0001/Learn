@@ -10,6 +10,14 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.58.0] - 2026-12-19
+
+### Agregado
+- **03. Posgrados (Especializaciones y Diplomaturas): 6 posgrados de los mejores del mundo en IA y Ciencia de Datos**, sin país principal: Harvard Extension School (Artificial Intelligence Graduate Certificate), Columbia (Certification of Professional Achievement in Data Sciences), University of Washington (Graduate Certificate in Modern AI Methods), ETH Zürich (CAS in AI, Data and Machine Learning), NUS-ISS de Singapur (Graduate Certificate in Intelligent Reasoning Systems) y la UBA, Facultad de Ingeniería (Carrera de Especialización en Inteligencia Artificial, CEIA, con sus 13 optativas). Se suman al certificado de posgrado de CMU que ya estaba.
+- Cada ficha tiene duración, modalidad, qué otorga, admisión, país y precio, de las páginas oficiales y con fuente. Las 33 materias tienen su desarrollo propio (qué es, cada tema oficial explicado y por qué importa para la IA) y "Estudialo en Learn" con las lecciones que ya la enseñan completa. Cada posgrado tiene su examen final de 15 preguntas, salvo el de University of Washington, que se suma en la próxima subida.
+- ETH y NUS publican sus aranceles en francos suizos y dólares de Singapur: los montos están en la nota de la ficha y no suman al contador. La CEIA suma con el arancel para residentes en pesos.
+- En camino: Stanford (Graduate Certificate in AI, 23 materias), el ITBA (Especialización en Ciencia de Datos) y el Posgrado Learn, el programa propio que recopila todos los posgrados del escalón.
+
 ## [1.57.0] - 2026-12-19
 
 ### Agregado
