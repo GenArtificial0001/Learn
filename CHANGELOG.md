@@ -10,6 +10,11 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.52.1] - 2026-12-19
+
+### Arreglado
+- Asistente: cuando preguntás por "esta carrera", "este programa" o "esta lección", la tarjeta "En Learn" muestra primero la página que estás viendo y la respuesta copia tal cual la duración, el precio y lo que otorga, sin redondear ni sumar datos que no están en Learn (como validez oficial).
+
 ## [1.52.0] - 2026-12-19
 
 ### Agregado
