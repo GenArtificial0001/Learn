@@ -39,6 +39,7 @@ Si un dato aparece en dos lugares y no coinciden, vale el de esta tabla y se cor
 - **No se borra contenido publicado.** Si algo está mal, se corrige en el mismo archivo y se anota en el CHANGELOG.
 - **No se repite**: ni lecciones (mirar `data/lecciones/indice.json`) ni noticias (URLs y hechos), ni términos o variantes del diccionario.
 - **Español rioplatense** (voseo) en todo el contenido, con los términos técnicos también en inglés.
+- **Todo tema oficial tiene que estar cubierto en Learn** (regla del responsable, 19/12/2026): si un tema de cualquier programa (grado, posgrado, maestría, doctorado o curso) no lo cubre completo ninguna lección de Learn, se escribe una lección nueva en el programa completo de Learn y se suma a la materia. La lista de lo que falta está en [docs/temas-sin-cubrir.md](docs/temas-sin-cubrir.md) (la arma `tools/cobertura_temas.py`). Cada materia muestra debajo de cada tema la lección que lo desarrolla (`temas_lecciones`).
 - **Validar antes de subir**: `python3 tools/validar.py` tiene que terminar en "OK: datos válidos".
 
 ## 4. Restricciones

@@ -69,6 +69,15 @@ El responsable de Learn eligió el 19/12/2026 ("Desarrollo + lecciones de Learn"
 
 La página del programa muestra cada materia con su desarrollo (desplegable), sus temas y la lista "Estudialo en Learn". Una materia cuenta como estudiada cuando estudiaste todas sus lecciones de `estudialo`; Certificación y Progreso usan esas mismas lecciones. El examen final del programa ([certificacion.md](certificacion.md)) sigue siendo obligatorio.
 
+## Cada tema con su lección (1.62.0)
+
+Pedido del responsable (19/12/2026): en una materia con desarrollo + "Estudialo en Learn" tiene que verse el desarrollo y, debajo de cada tema oficial, la lección que lo desarrolla completo. Por eso:
+
+- El desarrollo de la materia se muestra **abierto**.
+- Cada materia lleva `temas_lecciones`, una lista paralela a `temas` con los ids de `estudialo` que desarrollan ese tema. La arma `python3 tools/cobertura_temas.py`, leyendo el texto de las lecciones (busca las siglas, los nombres y las palabras técnicas de cada tema y elige las menos lecciones que las nombran). **Corrélo cada vez que cambien `temas` o `estudialo`**; `validar.py` avisa si no coincide.
+- La página muestra debajo de cada tema "Estudiar este tema completo: …" con el enlace a esa lección. Si ninguna lección lo desarrolla, lo dice, y el tema va a [docs/temas-sin-cubrir.md](../temas-sin-cubrir.md).
+- **Regla del responsable:** todo tema que ninguna lección cubra completo se escribe como lección nueva del programa completo de Learn y se suma al `estudialo` de la materia.
+
 ## Pendiente
 
 - 01 Doctorado: 12 programas (pp 38 a 49), hecho en 1.53.0. Se pueden sumar más con los mismos números libres del rango (no queda ninguno: 38–49 está completo; si hace falta, acordar otro rango).

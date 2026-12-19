@@ -156,6 +156,18 @@
     setMenu(document.querySelector("#menu a.active")?.dataset.r || menuPendiente);
   }
   let menuPendiente = "";
+  // Temas de una materia con desarrollo + "Estudialo en Learn": debajo de cada tema, la lección (o las lecciones)
+  // que lo desarrollan completo, según temas_lecciones (lo arma tools/cobertura_temas.py leyendo las lecciones).
+  const temasConLecciones = (m, tit, est, rotulo) => {
+    if (!(m.temas || []).length) return "";
+    const tl = m.temas_lecciones || [];
+    return `<b class="small">${rotulo}</b><ul class="pm-temas pm-temas-lec">${m.temas.map((t, i) => {
+      const ls = (tl[i] || []).filter((x) => tit.has(x));
+      return `<li><span>${mdInline(t)}</span>${ls.length
+        ? `<span class="pm-tema-lec no-voz">${ls.map((x) => `<a href="#/leccion/${esc(x)}">${Ico("libro")} Estudiar este tema completo: ${esc(tit.get(x))}</a>${est[x] ? ` <span class="chip ok">${Ico("check")}</span>` : ""}`).join("")}</span>`
+        : `<span class="small muted pm-tema-lec no-voz">Lo explica el desarrollo de arriba; la lección completa de este tema se está escribiendo en Grado Learn.</span>`}</li>`;
+    }).join("")}</ul>`;
+  };
   // las lecciones de una materia: su lección propia (C-PPMM) o las de "Estudialo en Learn" que ya existen
   const leccionesMateria = (m) => (m.leccion ? [m.leccion] : (m.estudialo || []).slice());
   const escalonDe = (C, p) => ((C && C.escalones) || []).find((e) => e.id === (p && p.escalon)) || { id: "cursos", n: "07", titulo: "Cursos" };
@@ -1059,9 +1071,9 @@
           return `${m.area && (!previa || previa.area !== m.area) ? `<li class="pm-area"><h3>${esc(m.area)}</h3></li>` : ""}<li class="card prog-mod${hecha ? " hecha" : ""}">
             <div class="pm-cab"><span class="pm-n">Materia ${i + 1}</span>${hecha ? ` <span class="chip ok">${Ico("check")} estudiada</span>` : ""}</div>
             <h3>${esc(m.titulo)}</h3>
-            <details class="pm-des"><summary>Leer el desarrollo de la materia</summary>${md(m.desarrollo || "")}</details>
-            ${(m.temas || []).length ? `<b class="small">Temas</b><ul class="pm-temas">${m.temas.map((t) => `<li>${mdInline(t)}</li>`).join("")}</ul>` : ""}
-            <b class="small">Estudialo en Learn</b>
+            <details class="pm-des" open><summary>Desarrollo de la materia</summary>${md(m.desarrollo || "")}</details>
+            ${temasConLecciones(m, tit, est, "Temas, cada uno con su lección completa")}
+            <b class="small">Todas las lecciones de la materia</b>
             <ul class="pm-estudialo no-voz">${(m.estudialo || []).map((x) => `<li>${tit.has(x) ? `<a href="#/leccion/${esc(x)}">${esc(x)} · ${esc(tit.get(x))}</a>${est[x] ? ` <span class="chip ok">${Ico("check")}</span>` : ""}` : esc(x)}</li>`).join("")}</ul>
           </li>`;
         }).join("")}
@@ -1183,10 +1195,10 @@
             return `${m.area && (!previa || previa.area !== m.area) ? `<li class="pm-area"><h3>${esc(m.area)}</h3></li>` : ""}<li class="card prog-mod${hecha ? " hecha" : ""}">
             <div class="pm-cab"><span class="pm-n">Materia ${i + 1}</span>${hecha ? ` <span class="chip ok">${Ico("check")} estudiada</span>` : ""}</div>
             <h3>${esc(m.titulo)}</h3>
-            <details class="pm-des"><summary>Leer el desarrollo de la materia</summary>${md(m.desarrollo || "")}</details>
+            <details class="pm-des" open><summary>Desarrollo de la materia</summary>${md(m.desarrollo || "")}</details>
             ${(m.de || []).length ? `<p class="small muted pm-de">Sale de: ${m.de.map((x) => { const q = (C.programas || []).find((y) => y.id === x); return q ? `<a href="#/programa/${esc(q.id)}">${esc(String(q.institucion).split(",")[0])}</a>` : ""; }).filter(Boolean).join(" · ")}</p>` : ""}
-            ${(m.temas || []).length ? `<b class="small">Temas oficiales</b><ul class="pm-temas">${m.temas.map((t) => `<li>${mdInline(t)}</li>`).join("")}</ul>` : ""}
-            <b class="small">Estudialo en Learn</b>
+            ${temasConLecciones(m, tit, est, "Temas oficiales, cada uno con su lección completa")}
+            <b class="small">Todas las lecciones de la materia</b>
             <ul class="pm-estudialo no-voz">${m.estudialo.map((x) => `<li>${tit.has(x) ? `<a href="#/leccion/${esc(x)}">${esc(x)} · ${esc(tit.get(x))}</a>${est[x] ? ` <span class="chip ok">${Ico("check")}</span>` : ""}` : esc(x)}</li>`).join("")}</ul>
           </li>`;
           }

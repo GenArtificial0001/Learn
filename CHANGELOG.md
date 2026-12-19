@@ -10,6 +10,15 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.62.0] - 2026-12-19
+
+### Cambiado
+- **Materias de los programas: el desarrollo se ve abierto y cada tema dice qué lección lo desarrolla completo.** Debajo de cada tema oficial aparece "Estudiar este tema completo" con el enlace a la lección de Learn que lo explica (por ejemplo, en Visión por computadora II de la CEIA, "Arquitecturas: ResNet, R-CNN, YOLO y U-Net" lleva a su lección). Vale para todas las materias de todos los escalones y de Estudiá en Learn. Pedido del responsable.
+
+### Agregado
+- `tools/cobertura_temas.py`: lee las lecciones de cada materia y arma `temas_lecciones` (qué lección desarrolla cada tema). Los temas que ninguna lección desarrolla quedan en [docs/temas-sin-cubrir.md](docs/temas-sin-cubrir.md): 223 de 955, a revisar a mano porque la revisión es automática e incluye requisitos administrativos y nombres en inglés.
+- Regla nueva del responsable en AGENTS.md: todo tema oficial que ninguna lección cubra completo se escribe como lección nueva del programa completo de Learn.
+
 ## [1.61.0] - 2026-12-19
 
 ### Agregado
