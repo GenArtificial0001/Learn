@@ -10,6 +10,11 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.47.1] - 2026-12-19
+
+### Arreglado
+- **Código en el celular:** la letra de los bloques de código se veía muy grande en el teléfono, porque iOS agranda solo el texto de los bloques anchos. Ahora el código mantiene su tamaño y las líneas largas se leen deslizando de costado. En la PC se ve igual que antes.
+
 ## [1.47.0] - 2026-12-19
 
 ### Agregado
