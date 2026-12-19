@@ -35,8 +35,9 @@ Se clasifica por **lo que el programa es** (lo que da y quién lo emite), no por
 Un programa nuevo entra **completo** como cualquier programa de `data/carreras.json` ([modulos-programas.md](modulos-programas.md), kit en [tools/modulos/LEEME.md](../../tools/modulos/LEEME.md)): cada módulo o materia con su lección `C-PPMM` desarrollada, fuentes oficiales, precio con fuente (o `sin_precio` con nota) y el banco de su examen final. Nunca solo el título. Además:
 
 - `escalon`: el id del escalón (por ejemplo `"doctorado"`).
-- La etiqueta de la ficha sale de estos campos, en este orden: `duracion`, `modalidad`, `otorga` (opcional: qué título o certificado da, tal como lo dice la institución), `pais`, `costo` (precio) y `nivel`. Si un dato no está publicado, no se pone.
-- El programa nuevo va **al final** de `programas` (el número PP de sus lecciones sale de su posición; no se reordena).
+- La etiqueta de la ficha sale de estos campos, en este orden: `duracion`, `modalidad`, `otorga` (opcional: qué título o certificado da, tal como lo dice la institución), `admision` (opcional: requisitos de admisión en un texto corto, tomado de la página oficial), `pais`, `costo` (precio) y `nivel`. Si un dato no está publicado, no se pone.
+- **Número de programa (`pp`).** El PP de los ids `C-PPMM` es el campo `pp` del programa si lo tiene; si no, su posición en `programas` (los 37 de hoy no lo tienen y usan su posición). Todo programa nuevo lleva `pp`, del rango de su escalón, para que dos tareas en paralelo no choquen: Doctorado 38–49, Maestrías 50–69, Posgrados 70–89, Universitario 90–119, y del 120 en adelante Terciario, Certificaciones y Cursos. Con PP de 3 cifras el id queda `C-PPPMM` (por ejemplo `C-10501`). El orden en el índice es `1000 + PP×100 + MM`. `validar.py` controla que no se repita, `armar_entrada.py` e `integrar.py` lo usan.
+- El programa nuevo va **al final** de `programas`; no se reordena la lista (cambiaría el número de los que no tienen `pp`).
 - El submenú y la página del escalón lo muestran solos: no hace falta tocar `index.html` ni `app.js`.
 
 ## Pendiente
@@ -48,4 +49,5 @@ Un programa nuevo entra **completo** como cualquier programa de `data/carreras.j
 
 ## Registro
 
+- 19/12/2026: campo `pp` (número de programa fijo, por rangos de escalón) y campo `admision` con su fila en la etiqueta (1.46.1).
 - 19/12/2026: hecha la estructura (1.46.0): menú por grupos, 7 escalones con carpeta, submenú y ficha con etiqueta común.

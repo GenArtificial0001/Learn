@@ -1053,7 +1053,7 @@
             <span class="p-inst">${esc(p.institucion)}</span>
             <h3>${esc(p.nombre)}</h3>
             <dl class="esc-etiqueta">
-              ${fila("Duración", p.duracion)}${fila("Modalidad", p.modalidad)}${fila("Qué da", p.otorga)}${fila("País", p.pais)}${fila("Precio", precioFicha(p.costo, C.cotizacion))}${fila("Nivel", p.nivel)}
+              ${fila("Duración", p.duracion)}${fila("Modalidad", p.modalidad)}${fila("Qué da", p.otorga)}${fila("Admisión", p.admision)}${fila("País", p.pais)}${fila("Precio", precioFicha(p.costo, C.cotizacion))}${fila("Nivel", p.nivel)}
             </dl>
             <p class="small">${n} módulos · ${k === n ? "todas las lecciones listas" : `${k} de ${n} lecciones listas`}${fp && fp.hechas ? ` · Tu avance: ${pctTexto(fp.pr)}` : ""}</p>
             <div class="btn-row no-voz"><a class="btn" href="#/programa/${esc(p.id)}">Estudialo en Learn</a>${p.url ? `<a class="btn secondary" href="${esc(safeUrl(p.url))}" target="_blank" rel="noopener noreferrer">${Ico("externo")} Página oficial</a>` : ""}</div>

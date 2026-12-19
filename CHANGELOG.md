@@ -10,6 +10,12 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.46.1] - 2026-12-19
+
+### Agregado
+- **Fila "Admisión" en la etiqueta de cada ficha** de Elegí dónde estudiar, con los requisitos de ingreso que publica cada institución (se va llenando a medida que se revisan las páginas oficiales).
+- Cada programa nuevo puede llevar un **número fijo** (`pp`), para que las lecciones de programas que se suman al mismo tiempo en distintos escalones no choquen.
+
 ## [1.46.0] - 2026-12-19
 
 ### Cambiado

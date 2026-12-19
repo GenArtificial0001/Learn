@@ -23,8 +23,10 @@ for t in dic['terminos']:
 nuevos=0; cands=0; quitados=[]
 for i in ids:
     les=json.load(open(O+i+'.json')); meta=json.load(open(O+i+'.meta.json'))
-    pi,mi=int(i[2:4]),int(i[4:6])
-    mod=car['programas'][pi-1]['modulos'][mi-1]
+    pi,mi=int(i[2:-2]),int(i[-2:])  # C-PPMM o C-PPPMM
+    # el programa con ese número: el campo "pp" si lo tiene, si no su posición
+    prog=next(p for pos,p in enumerate(car['programas'],1) if p.get('pp',pos)==pi)
+    mod=prog['modulos'][mi-1]
     if not mod.get('temas'): mod['temas']=meta['temas_oficiales']
     mod['leccion']=i
     json.dump(les,open(R+f'data/lecciones/{i}.json','w'),ensure_ascii=False,indent=2)

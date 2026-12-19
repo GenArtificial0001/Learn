@@ -13,7 +13,8 @@ T = os.environ.get("LEARN_TRABAJO", "/tmp/learnwork/c")
 os.makedirs(os.path.join(T, "out"), exist_ok=True)
 car = json.load(open(os.path.join(R, "data", "carreras.json")))
 todos = []
-for pi, p in enumerate(car["programas"], 1):
+for pos, p in enumerate(car["programas"], 1):
+    pi = p.get("pp", pos)  # número de programa: el campo "pp" si lo tiene, si no su posición
     nombres = [m["titulo"] for m in p.get("modulos", [])]
     for mi, m in enumerate(p.get("modulos", []), 1):
         todos.append({

@@ -360,7 +360,20 @@ def validar_programas(publicadas, lecciones):
         pend = {x.split("#")[0].strip() for x in open(ruta, encoding="utf-8") if x.split("#")[0].strip()}
     texto = dict(lecciones)
     usadas = set()
-    for pi, p in enumerate(c.get("programas", []), 1):
+    # número de programa (PP de C-PPMM): el campo "pp" si lo tiene, si no su posición (docs/specs/escalones.md)
+    numeros = {}
+    for pos, p in enumerate(c.get("programas", []), 1):
+        pp = p.get("pp", pos)
+        if not isinstance(pp, int) or isinstance(pp, bool) or not 1 <= pp <= 999:
+            errores.append(f"carreras.json {p.get('id')}: 'pp' tiene que ser un número entero de 1 a 999")
+            continue
+        if pp in numeros:
+            errores.append(f"carreras.json {p.get('id')}: número de programa {pp} repetido con {numeros[pp]} (poné otro 'pp')")
+        numeros[pp] = p.get("id")
+        if len(p.get("modulos", [])) > 99:
+            errores.append(f"carreras.json {p.get('id')}: más de 99 módulos no entran en C-PPMM")
+    for pos, p in enumerate(c.get("programas", []), 1):
+        pi = p.get("pp", pos) if isinstance(p.get("pp", pos), int) else pos
         for mi, m in enumerate(p.get("modulos", []), 1):
             cid = f"C-{pi:02d}{mi:02d}"
             donde = f"carreras.json {p.get('id')} módulo {mi} ({cid})"
@@ -415,7 +428,7 @@ def main():
             if i not in ids_practica:
                 errores.append(f"indice: {i} es práctica pero no está en practica.json")
         elif l.get("tipo") == "programa":
-            if not re.fullmatch(r"C-\d{4}", i):
+            if not re.fullmatch(r"C-\d{4,5}", i):
                 errores.append(f"indice: {i} es de programa pero su id no es C-PPMM")
         elif l.get("tipo") == "carrera":
             if i not in ids_carrera:
