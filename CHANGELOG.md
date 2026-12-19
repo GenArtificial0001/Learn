@@ -10,6 +10,11 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.52.0] - 2026-12-19
+
+### Agregado
+- **04. Universitario: 2 carreras de grado más, de Europa.** University of Edinburgh, Artificial Intelligence BSc (Hons) (Reino Unido, 4 años; 12 materias y bloques, de Informatics 1 al proyecto de honores) y Johannes Kepler University Linz, Bachelor's Program in Artificial Intelligence (Austria, 6 semestres en inglés; 18 materias de los ocho bloques del plan). Cada materia tiene su desarrollo propio con todos sus temas oficiales y "Estudialo en Learn", y cada carrera su examen final de 12 preguntas. Las dos publican sus aranceles en libras y euros: los montos están en la nota de la ficha y no suman al contador.
+
 ## [1.51.0] - 2026-12-19
 
 ### Cambiado
