@@ -92,6 +92,7 @@ Pedido del responsable (19/12/2026): en una materia con desarrollo + "Estudialo 
 
 ## Registro
 
+- 20/12/2026: 06 Certificaciones suma AWS AIF-C01 (pp 140), AWS MLA-C02 (141), Microsoft AI-901 (142) y Google Cloud Generative AI Leader (143) (1.64.0).
 - 19/12/2026: Grado Learn pasa a llamarse Programa completo Learn y sube al principio del menú (1.63.0).
 
 - 19/12/2026: 02 Maestrías con 12 programas nuevos (pp 50–61): MIT MBAn, Stanford MSCS IA, CMU MS ML, NUS MComp AI, NTU MSc AI, Berkeley MIDS, Cambridge MLMI, Tsinghua Advanced Computing, ETH MSc Data Science, Imperial MSc AI, UBA Explotación de Datos y Wharton MBA IA; cada bloque con lección propia (C-5001 a C-6104) y examen final (1.57.0).

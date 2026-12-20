@@ -10,6 +10,11 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.64.0] - 2026-12-20
+
+### Agregado
+- **06. Certificaciones suma 4 exámenes oficiales de la industria** (pp 140 a 143), con datos solo de las páginas y guías oficiales: AWS Certified AI Practitioner (AIF-C01), AWS Certified Machine Learning Engineer – Associate (MLA-C02, la versión nueva con modelos fundacionales, RAG y agentes), Microsoft Azure AI Fundamentals (examen AI-901) y Google Cloud Generative AI Leader. Cada dominio del examen es una materia con su peso, sus temas oficiales explicados uno por uno, cómo lo pregunta el examen y "Estudialo en Learn" con las lecciones que lo desarrollan. Ficha con duración, cantidad de preguntas, nota de aprobación, precio con fuente, idiomas, vigencia y requisitos. Examen final de 12 a 14 preguntas cada una; las cuatro quedan certificables.
+
 ## [1.63.2] - 2026-12-19
 
 ### Agregado
