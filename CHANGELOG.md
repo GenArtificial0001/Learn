@@ -10,6 +10,12 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.65.0] - 2026-12-20
+
+### Agregado
+- **07. Cursos suma robótica con IA: Robotics Course de Hugging Face** (pp 123, gratis, con la biblioteca LeRobot), completo, con una lección por módulo (C-12301 a C-12305): bienvenida, aprendizaje de robots y LeRobotDataset; robótica clásica (tipos de movimiento, cinemática, control y sus límites); aprendizaje por refuerzo para robots reales; aprendizaje por imitación (autoencoders variacionales, difusión, flow matching, ACT y Diffusion Policy) y modelos fundacionales para robótica (visión-lenguaje-acción). Hugging Face publicó por ahora las unidades 0, 1 y 2; las unidades 5, 6 y 7 figuran como "Coming Soon", así que esos módulos siguen el tutorial Robot Learning (arXiv 2510.12403) en el que se basa el curso, y la ficha lo aclara. Cada lección trae código en Python que corre, con su salida. Falta su examen final.
+- 22 términos nuevos en el diccionario y 25 videos candidatos.
+
 ## [1.64.0] - 2026-12-20
 
 ### Agregado

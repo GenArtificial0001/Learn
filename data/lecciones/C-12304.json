@@ -1,0 +1,439 @@
+{
+  "id": "C-12304",
+  "titulo": "Unidad 6 (Coming Soon): aprendizaje por imitación, según el capítulo 4 del tutorial",
+  "subtitulo": "Clonación de comportamiento, VAE, difusión y flow matching, y cómo ACT y Diffusion Policy aprenden manipulación fina a partir de demostraciones",
+  "modulo": "Hugging Face · Robotics Course · Módulo 4",
+  "programa": "hugging-face-robotics-course",
+  "minutos": 37,
+  "nivel": "intermedio",
+  "objetivos": [
+    "Plantear la clonación de comportamiento como regresión y explicar el error acumulado y el promedio de modos",
+    "Explicar VAE, difusión y flow matching y por qué un modelo generativo resuelve demos multimodales",
+    "Describir ACT: fragmentos de acciones, CVAE con variable de estilo y ensamble temporal",
+    "Describir Diffusion Policy: horizonte que se desplaza, condicionamiento visual y costo de inferencia",
+    "Grabar, entrenar y evaluar ACT o Diffusion Policy con LeRobot y desplegar con inferencia asíncrona"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla el **módulo 4** del *Robotics Course* de **Hugging Face**: la **Unidad 6, Imitation Learning**. Igual que la Unidad 5, al 19 de diciembre de 2026 figura en el temario oficial como *Coming Soon*. Los temas salen del **capítulo 4, Robot (Imitation) Learning**, del tutorial *Robot Learning: A Tutorial* en el que el curso dice basarse, en su orden:\n\n1. Una introducción (concisa) a los modelos generativos\n2. Autoencoders variacionales\n3. Modelos de difusión\n4. Flow matching\n5. Action Chunking with Transformers (ACT)\n6. Ejemplo de código: entrenar y usar ACT en la práctica\n7. Diffusion Policy\n8. Ejemplo de código: entrenar y usar Diffusion Policy en la práctica\n9. Inferencia optimizada\n10. Ejemplo de código: usar la inferencia asíncrona\n\nTambién cubrimos lo que la Unidad 2 del curso anuncia para esta unidad: el **desplazamiento de distribución** (cuando el robot llega a situaciones que no estaban en los datos), métodos que van **más allá de la clonación de comportamiento** y la práctica con LeRobot. Un aviso honesto sobre las fuentes: el texto del capítulo 4 que pudimos leer llega hasta la sección de autoencoders variacionales; los detalles de ACT y de Diffusion Policy los tomamos de sus papers originales y de la documentación de LeRobot, y lo indicamos en cada caso. Base útil en Learn: [Modelos generativos profundos: VAE, GAN y difusión](#/leccion/L-040) y [Transformers y atención](#/leccion/L-037)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Por qué imitar: la clonación de comportamiento y sus dos problemas",
+      "md": "El tutorial arranca el capítulo con la motivación: la exploración del RL en el mundo real es **cara y potencialmente insegura**, y diseñar recompensas densas es frágil. La **clonación de comportamiento** (*behavioral cloning*, BC) evita las dos cosas: trata el control como **imitar demostraciones de un experto**.\n\n**Los datos** son trayectorias de pares observación-acción **sin recompensa**. Las observaciones combinan imágenes y propiocepción; las acciones suelen ser posiciones objetivo de las articulaciones. Los ejemplos del tutorial salen de datos teleoperados con un SO-100 (`lerobot/svla_so101_pickplace`).\n\n**El objetivo** es una regresión supervisada:\n\n$$\\min_f \\ \\mathbb{E}_{(o_t, a_t) \\sim p}\\ \\mathcal{L}(a_t, f(o_t))$$\n\nVentajas que enumera el tutorial: el entrenamiento es **offline** y por lo tanto más seguro, **no hace falta diseñar recompensas**, las condiciones de éxito y de reinicio quedan **implícitas en los datos**, y el desempeño suele **escalar con más demostraciones**. Un detalle técnico: las muestras de una demostración no son independientes (son una secuencia); mezclarlas ayuda en parte.\n\n**Las limitaciones** son dos y explican todo el capítulo:\n\n1. **Errores que se acumulan por desplazamiento de covariables.** La política se entrena con los estados que visitó el experto. Al ejecutarla, cualquier error chico la lleva a estados un poco distintos, donde predice peor, se desvía más, y así. El análisis clásico de Ross y Bagnell muestra que el error puede crecer con el **cuadrado** del horizonte en lugar de linealmente. Remedios como **DAgger** (pedirle al experto que etiquete los estados que visita la política) quedan fuera del alcance del tutorial porque exigen juntar datos nuevos.\n2. **Promediar demostraciones multimodales.** Si la mitad de las demos esquiva un obstáculo por la izquierda y la otra mitad por la derecha, una regresión con error cuadrático aprende **el promedio**: ir derecho al obstáculo. Además, BC no puede superar la calidad del demostrador.\n\nLa salida del segundo problema es dejar de predecir **un punto** y pasar a modelar **una distribución** de acciones: ahí entran los modelos generativos (Florence y colegas, 2022, motivan este paso con la clonación de comportamiento implícita)."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: el promedio que choca y el error que se acumula",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nrng = np.random.default_rng(0)\n\n# 1) Multimodalidad: hay un obstáculo en x = 0. La mitad de las demos lo esquiva por la\n#    izquierda (desvío -0.3 m) y la otra mitad por la derecha (+0.3 m), desde el mismo estado.\nn = 200\nx0 = rng.normal(0, 0.01, n)                         # posición lateral inicial (casi la misma)\ndesvio = np.where(rng.random(n) < 0.5, -0.3, 0.3) + rng.normal(0, 0.02, n)\n\nX = np.stack([np.ones(n), x0], 1)\nw = np.linalg.lstsq(X, desvio, rcond=None)[0]       # clonación con pérdida MSE (regresión)\nprint(\"MSE: desvío predicho para x0=0 ->\", round(float(w[0]), 3), \"m  (choca: el obstáculo mide ±0.15 m)\")\n\n# Mezcla de 2 gaussianas ajustada por EM: un modelo generativo de p(acción | estado)\nmu, sd, pi = np.array([-0.1, 0.1]), np.array([0.2, 0.2]), np.array([0.5, 0.5])\nfor _ in range(50):\n    dens = pi * np.exp(-0.5*((desvio[:, None]-mu)/sd)**2) / sd\n    resp = dens / dens.sum(1, keepdims=True)                     # paso E\n    nk = resp.sum(0)\n    pi, mu = nk/n, (resp*desvio[:, None]).sum(0)/nk               # paso M\n    sd = np.sqrt((resp*(desvio[:, None]-mu)**2).sum(0)/nk)\nprint(\"Mezcla: medias\", np.round(mu, 3), \"| desvíos\", np.round(sd, 3), \"| pesos\", np.round(pi, 2))\nmuestras = np.where(rng.random(1000) < pi[0], rng.normal(mu[0], sd[0], 1000), rng.normal(mu[1], sd[1], 1000))\nprint(\"Muestras de la mezcla que chocan (|desvío| < 0.15):\", int((np.abs(muestras) < 0.15).sum()), \"de 1000\")\n\n# 2) Desplazamiento de covariables: el experto sigue y = 0; la política aprendida tiene un sesgo chico.\ndef rollout(k_correccion, T=200, sesgo=0.002, ruido=0.002, seed=1):\n    r = np.random.default_rng(seed)\n    y, err = 0.0, []\n    for _ in range(T):\n        a = -k_correccion*y + sesgo + r.normal(0, ruido)   # acción de la política clonada\n        y += a\n        err.append(abs(y))\n    return np.array(err)\n\n# Demos \"limpias\": el experto nunca se salió del camino, así que la política no aprendió a corregir (k=0).\n# Demos con perturbaciones: el experto se desvió y volvió, y la política aprendió a corregir (k=0.2).\nfor nombre, k in [(\"demos limpias (sin corrección)\", 0.0), (\"demos con correcciones\", 0.2)]:\n    e = rollout(k)\n    print(f\"{nombre:32}: error a t=10: {e[9]:.3f} | t=50: {e[49]:.3f} | t=200: {e[199]:.3f}\")",
+      "salida": "MSE: desvío predicho para x0=0 -> 0.015 m  (choca: el obstáculo mide ±0.15 m)\nMezcla: medias [-0.301  0.302] | desvíos [0.022 0.018] | pesos [0.48 0.52]\nMuestras de la mezcla que chocan (|desvío| < 0.15): 0 de 1000\ndemos limpias (sin corrección)  : error a t=10: 0.024 | t=50: 0.096 | t=200: 0.371\ndemos con correcciones          : error a t=10: 0.011 | t=50: 0.011 | t=200: 0.008",
+      "pie": "Primera parte: 200 demos que esquivan un obstáculo por la izquierda o por la derecha; la regresión MSE predice casi 0 (choca) y una mezcla de 2 gaussianas ajustada con EM recupera los dos modos. Segunda parte: una política con un sesgo chico por paso, entrenada con demos sin correcciones o con correcciones. Corrido con python3 y numpy; salida real."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Una introducción (concisa) a los modelos generativos",
+      "md": "Un **modelo generativo** aprende una distribución paramétrica $p_\\theta$ parecida a la distribución de los datos: asigna probabilidad alta a lo que se parece a lo observado. Para BC, lo que se modela es la distribución conjunta de observaciones y acciones, o la condicional $p(a \\mid o)$, de la que después se **muestrea** una acción.\n\nEl tutorial introduce una **variable latente** $z$:\n\n$$p(o, a) = \\int p(o, a \\mid z)\\, p(z)\\, dz$$\n\nUna buena manera de leer $z$ es como una **representación de alto nivel de la tarea** o del \"estilo\" de la demostración. El ejemplo del tutorial: la misma apertura de pinza es muy probable si la tarea es agarrar y poco probable si es empujar; dado $z$, la acción deja de ser ambigua. El problema es que la **evidencia** $p(o, a)$ (la integral sobre todos los $z$) es intratable con redes neuronales, y con ella el posterior $p(z \\mid o, a)$ por Bayes. Las tres familias que siguen son tres maneras de esquivar esa integral."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Autoencoders variacionales",
+      "md": "Un **VAE** (Kingma y Welling, 2013) aprende a la vez un **codificador** $q_\\phi(z \\mid o, a)$ que aproxima el posterior y un **decodificador** $p_\\theta(o, a \\mid z)$. En lugar de maximizar la verosimilitud (intratable), maximiza una **cota inferior de la evidencia** (ELBO), que sale de la desigualdad de Jensen:\n\n$$\\log p_\\theta(\\mathcal{D}) \\ \\geq \\ \\sum_i \\Big( \\mathbb{E}_{z \\sim q}[\\log p_\\theta((o, a)_i \\mid z)] + \\mathbb{E}_{z \\sim q}\\Big[\\log \\frac{p(z)}{q((o, a)_i \\mid z)}\\Big] \\Big)$$\n\nEl primer término es de **reconstrucción** (que el decodificador reproduzca los datos desde $z$) y el segundo es menos una **divergencia KL** entre el codificador y el prior $p(z)$, normalmente $\\mathcal{N}(0, I)$: obliga a que el espacio latente esté ordenado y se pueda muestrear.\n\n**Para robots** se usa la versión **condicional** (CVAE): el decodificador produce acciones dado $o$ y $z$. Es la base de ACT. En el entrenamiento, el codificador mira la secuencia de acciones del experto y resume su \"estilo\" en $z$; en la prueba, el codificador se descarta y se usa el centro del prior."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Modelos de difusión",
+      "md": "Un **modelo de difusión** aprende a **deshacer ruido**. El proceso hacia adelante va ensuciando un dato limpio $x^0$ (una secuencia de acciones) con ruido gaussiano en $K$ pasos; con un cronograma $\\bar\\alpha_k$:\n\n$$x^k = \\sqrt{\\bar\\alpha_k}\\, x^0 + \\sqrt{1 - \\bar\\alpha_k}\\, \\varepsilon, \\qquad \\varepsilon \\sim \\mathcal{N}(0, I)$$\n\nAl final queda ruido puro. Se entrena una red $\\varepsilon_\\theta$ que, viendo $x^k$ y el paso $k$, **predice el ruido** que se agregó; la pérdida es simplemente $\\text{MSE}(\\varepsilon, \\varepsilon_\\theta(x^0 + \\text{ruido}, k))$, que es la forma del paper de Diffusion Policy (Chi y colegas). Para generar se arranca de ruido y se aplica la iteración de eliminación de ruido, que en Diffusion Policy se escribe\n\n$$x^{k-1} = \\alpha\\big(x^k - \\gamma\\, \\varepsilon_\\theta(x^k, k) + \\mathcal{N}(0, \\sigma^2 I)\\big)$$\n\nCada paso resta el ruido predicho (un paso de gradiente sobre la log-densidad, la *score*) y suma un poco de ruido nuevo, como en la dinámica de Langevin.\n\n**Por qué sirve para el problema multimodal.** El modelo no aprende un punto sino el **campo que empuja el ruido hacia las zonas de alta probabilidad**. Si hay dos modos, cada muestra cae en uno u otro según el ruido con el que arrancó, y nunca en el medio. El segundo juguete lo comprueba con el predictor de ruido **óptimo** calculado con la fórmula exacta de una mezcla (en lugar de una red entrenada): 2.000 muestras, 49 % a la izquierda, 0 % en la zona del obstáculo y modos en -0,300 y 0,299."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Flow matching",
+      "md": "**Flow matching** generaliza la idea con un camino más simple: en lugar de un proceso de ruido con cronograma, define un **camino lineal** entre ruido y dato y aprende el **campo de velocidades** que lo recorre. Con $\\tau \\in [0, 1]$:\n\n$$x_\\tau = (1 - \\tau)\\, \\varepsilon + \\tau\\, a, \\qquad \\frac{dx_\\tau}{d\\tau} = a - \\varepsilon$$\n\nLa red $v_\\theta(x_\\tau, \\tau, o)$ se entrena con una regresión: $\\mathcal{L} = \\mathbb{E}\\,\\|v_\\theta(x_\\tau, \\tau, o) - (a - \\varepsilon)\\|^2$. Para generar se integra la ecuación diferencial desde ruido ($\\tau = 0$) hasta la acción ($\\tau = 1$), por ejemplo con pasos de Euler $x \\leftarrow x + \\delta\\, v_\\theta(x, \\tau)$.\n\nDos detalles que conviene saber antes del módulo 5. Primero, **las convenciones cambian entre papers**: π0 y SmolVLA escriben el camino como $A^\\tau = \\tau A + (1 - \\tau)\\varepsilon$ y la velocidad objetivo como $\\varepsilon - A$, con el sentido de integración que corresponde; lo importante es que entrenamiento e integración usen la misma convención. Segundo, **los pasos importan**: el juguete muestra que con **1 paso** de Euler todas las muestras caen en el promedio (como la regresión MSE: el 100 % choca), con 2 pasos el 93 %, con 10 el 4,1 % y con 50 el 0 %. π0 y SmolVLA usan 10 pasos con una red entrenada, que aprende caminos más rectos que la velocidad exacta de este juguete."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: difusión y flow matching sobre acciones bimodales",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nrng = np.random.default_rng(0)\n\n# Distribución de acciones de las demos: dos modos (esquivar por izquierda o derecha).\nMU, S, PI = np.array([-0.3, 0.3]), 0.03, np.array([0.5, 0.5])\n\ndef mezcla_marginal(x, medias, var):\n    \"\"\"Pesos de cada componente dado x (responsabilidades) para una mezcla gaussiana 1D.\"\"\"\n    logp = np.log(PI) - 0.5*(x[:, None]-medias)**2/var - 0.5*np.log(var)\n    logp -= logp.max(1, keepdims=True)\n    w = np.exp(logp)\n    return w / w.sum(1, keepdims=True)\n\n# --- DDPM: proceso hacia adelante x_t = sqrt(abar) x0 + sqrt(1-abar) eps; acá usamos el\n# predictor de ruido ÓPTIMO (calculado con la fórmula exacta de la mezcla) en lugar de una red.\nK = 100\nbeta = np.linspace(1e-4, 0.05, K)\nalpha = 1 - beta\nabar = np.cumprod(alpha)\n\ndef eps_optimo(x, k):\n    medias, var = np.sqrt(abar[k])*MU, abar[k]*S**2 + (1-abar[k])\n    w = mezcla_marginal(x, medias, var)\n    score = (w * (-(x[:, None]-medias)/var)).sum(1)      # gradiente de log p_t(x)\n    return -np.sqrt(1-abar[k]) * score                    # eps = -sqrt(1-abar) * score\n\nx = rng.normal(0, 1, 2000)                                # arrancamos de ruido puro\nfor k in range(K-1, -1, -1):\n    z = rng.normal(0, 1, x.shape) if k > 0 else 0.0\n    x = (x - beta[k]/np.sqrt(1-abar[k]) * eps_optimo(x, k)) / np.sqrt(alpha[k]) + np.sqrt(beta[k])*z\nprint(f\"DDPM ({K} pasos): media {x.mean():+.3f} | fracción izquierda {np.mean(x<0):.2f} | \"\n      f\"chocan (|a|<0.15): {np.mean(np.abs(x)<0.15):.3f} | modos ≈ {np.round([x[x<0].mean(), x[x>0].mean()], 3)}\")\n\n# --- Flow matching: camino lineal x_tau = (1-tau)*eps + tau*a, velocidad objetivo a - eps.\ndef v_optima(x, tau):\n    var = (1-tau)**2 + tau**2*S**2\n    w = mezcla_marginal(x, tau*MU, var)\n    e_a = MU + tau*S**2/var * (x[:, None] - tau*MU)       # E[a | x_tau, componente]\n    e_eps = (1-tau)/var * (x[:, None] - tau*MU)           # E[eps | x_tau, componente]\n    return (w * (e_a - e_eps)).sum(1)\n\nfor pasos in [1, 2, 10, 50]:\n    x = rng.normal(0, 1, 2000)\n    for i in range(pasos):                                # Euler de tau=0 (ruido) a tau=1 (acción)\n        x = x + (1/pasos) * v_optima(x, i/pasos)\n    print(f\"Flow matching ({pasos:>2} pasos de Euler): fracción izquierda {np.mean(x<0):.2f} | \"\n          f\"chocan: {np.mean(np.abs(x)<0.15):.3f} | desvío dentro de cada modo {np.std(np.abs(x)):.3f}\")\n\n# Histograma para el gráfico de la lección (con la última corrida: 50 pasos)\nbins = np.linspace(-0.45, 0.45, 10)\nh, _ = np.histogram(x, bins=bins)\nprint(\"bordes:\", np.round(bins, 2).tolist())\nprint(\"conteo flow matching:\", h.tolist())\ndemos = np.where(rng.random(2000) < 0.5, rng.normal(-0.3, S, 2000), rng.normal(0.3, S, 2000))\nprint(\"conteo demos:        \", np.histogram(demos, bins=bins)[0].tolist())",
+      "salida": "DDPM (100 pasos): media +0.004 | fracción izquierda 0.49 | chocan (|a|<0.15): 0.000 | modos ≈ [-0.3    0.299]\nFlow matching ( 1 pasos de Euler): fracción izquierda 0.07 | chocan: 1.000 | desvío dentro de cada modo 0.000\nFlow matching ( 2 pasos de Euler): fracción izquierda 0.49 | chocan: 0.930 | desvío dentro de cada modo 0.049\nFlow matching (10 pasos de Euler): fracción izquierda 0.47 | chocan: 0.041 | desvío dentro de cada modo 0.049\nFlow matching (50 pasos de Euler): fracción izquierda 0.50 | chocan: 0.000 | desvío dentro de cada modo 0.025\nbordes: [-0.45, -0.35, -0.25, -0.15, -0.05, 0.05, 0.15, 0.25, 0.35, 0.45]\nconteo flow matching: [15, 957, 36, 0, 0, 0, 40, 936, 16]\nconteo demos:         [64, 918, 39, 0, 0, 0, 64, 875, 40]",
+      "pie": "Distribución de acciones con dos modos (±0,3 m, desvío 0,03). Se usa el predictor de ruido y la velocidad ÓPTIMOS, calculados en forma cerrada para una mezcla gaussiana, para aislar el efecto del muestreo sin entrenar una red. Corrido con python3 y numpy; salida real."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Qué acciones genera cada enfoque cuando las demos son bimodales",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "-0,40",
+            "-0,30",
+            "-0,20",
+            "-0,10",
+            "0,00",
+            "0,10",
+            "0,20",
+            "0,30",
+            "0,40"
+          ],
+          "datasets": [
+            {
+              "label": "Demostraciones",
+              "data": [
+                64,
+                918,
+                39,
+                0,
+                0,
+                0,
+                64,
+                875,
+                40
+              ]
+            },
+            {
+              "label": "Flow matching, 50 pasos",
+              "data": [
+                15,
+                957,
+                36,
+                0,
+                0,
+                0,
+                40,
+                936,
+                16
+              ]
+            },
+            {
+              "label": "Regresión MSE (siempre el promedio)",
+              "data": [
+                0,
+                0,
+                0,
+                0,
+                2000,
+                0,
+                0,
+                0,
+                0
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Desvío lateral (m), centro de cada intervalo de 0,1"
+              }
+            },
+            "y": {
+              "title": {
+                "display": true,
+                "text": "Cantidad de muestras sobre 2.000"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Histogramas calculados con el segundo juguete. La barra de la regresión MSE ubica las 2.000 predicciones en el intervalo central porque el modelo devuelve siempre el promedio (0,015 m en el primer juguete)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Action Chunking with Transformers (ACT)",
+      "md": "**ACT** viene del paper *Learning Fine-Grained Bimanual Manipulation with Low-Cost Hardware* (Zhao, Kumar, Levine y Finn, 2023), el mismo que presentó la plataforma **ALOHA**. La pregunta del paper: ¿puede hardware barato e impreciso hacer tareas delicadas como pasar un precinto o encastrar una batería? Con ACT, el robot aprendió **6 tareas reales con 80 a 90 % de éxito** a partir de unos **10 minutos de demostraciones** por tarea.\n\n**Las dos ideas.**\n\n1. **Fragmentos de acciones** (*action chunking*). En lugar de predecir una acción por paso, la política predice las próximas $k$ acciones de una vez. Eso reduce en un factor $k$ la cantidad de decisiones a lo largo del episodio y, con ellas, las oportunidades de acumular error; además modela mejor las pausas y los movimientos que dependen de varios pasos. En la ablación del paper, el éxito sube de alrededor de 1 % con $k = 1$ a alrededor de 44 % con $k = 100$, y empeora con 200 y 400, que se acercan al control en lazo abierto.\n2. **Generativo con un CVAE.** Un codificador tipo BERT mira la posición actual de las articulaciones y la secuencia de acciones objetivo, y produce la media y la varianza de la variable de estilo $z$. El decodificador (un transformer) genera el fragmento de acciones a partir de las imágenes, las articulaciones y $z$. En la prueba se descarta el codificador y se usa $z = 0$. El paper reporta que sin el objetivo CVAE el éxito con datos humanos cae de 35,3 % a 2 %: las demos humanas son variadas y hay que modelar esa variedad.\n\n**La arquitectura** según el paper y la documentación de LeRobot: una **ResNet-18** por cámara convierte cada imagen en un mapa de características que se aplana en tokens; un **codificador transformer** combina tokens de imagen, articulaciones y $z$; un **decodificador transformer** con atención cruzada produce $k$ acciones. En ALOHA eran 4 cámaras y acciones de 14 dimensiones (7 por brazo) a **50 Hz**. Son unos **80 millones de parámetros**; el paper entrenó en unas 5 horas en una GPU de 11 GB, con 50 demostraciones por tarea.\n\n**Ensamble temporal.** Para suavizar, ACT puede consultar la política **en cada paso** (aunque prediga $k$ acciones) y promediar todas las predicciones que caen sobre el mismo instante, con pesos exponenciales $w_i = \\exp(-m \\cdot i)$, donde $w_0$ corresponde a la predicción más vieja. Un $m$ más chico incorpora más rápido las observaciones nuevas. En el paper, el ensamble mejoró a ACT en 3,3 puntos."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Ejemplo de código: entrenar y usar ACT en la práctica",
+      "md": "La documentación de LeRobot recomienda ACT como **el primer modelo para probar**: entrena rápido, pide poco cómputo y suele funcionar bien con unas **50 demostraciones**. Viene en la instalación base de LeRobot. El flujo completo para un SO-101 es grabar, entrenar y evaluar:\n\n- **Grabar**: `lerobot-record` con el seguidor, el líder, las cámaras y la descripción de la tarea. Por defecto, 60 s por episodio y 60 s de reinicio. La guía sugiere **al menos 50 episodios, 10 por ubicación** del objeto, con las cámaras fijas.\n- **Entrenar**: `lerobot-train --policy.type=act`, que adapta la configuración a los motores, acciones y cámaras de tu dataset. Por defecto son 100.000 pasos; la guía aclara que suele ser más de lo necesario porque la imitación converge en **5 a 10 épocas** sobre los datos, y que entrenar lleva varias horas en una GPU. Empezá con lote de 8 y subí según la memoria.\n- **Evaluar**: `lerobot-rollout` con la política en el robot; para ACT, la tarea en texto no hace falta.\n\nUna cuenta para dimensionar los pasos: 50 episodios de 20 s a 30 fps son 30.000 cuadros. Con lote de 8, una época son 3.750 pasos, y 10 épocas, 37.500 pasos: bastante menos que los 100.000 por defecto."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Grabar, entrenar y evaluar ACT en un SO-101",
+      "lenguaje": "bash",
+      "codigo": "# 1. Grabar 50 demostraciones teleoperadas\nlerobot-record \\\n    --robot.type=so101_follower --robot.port=/dev/ttyACM0 --robot.id=mi_seguidor \\\n    --robot.cameras=\"{ wrist: {type: opencv, index_or_path: 0, width: 640, height: 480, fps: 30}, top: {type: opencv, index_or_path: 1, width: 640, height: 480, fps: 30}}\" \\\n    --teleop.type=so101_leader --teleop.port=/dev/ttyACM1 --teleop.id=mi_lider \\\n    --dataset.repo_id=${HF_USER}/cubo_en_caja \\\n    --dataset.num_episodes=50 \\\n    --dataset.single_task=\"Agarrá el cubo y dejalo en la caja\"\n\n# 2. Entrenar ACT (la doc sugiere lote 8 para empezar)\nlerobot-train \\\n  --dataset.repo_id=${HF_USER}/cubo_en_caja_YYYYMMDD_HHMMSS \\\n  --policy.type=act \\\n  --batch_size=8 --steps=40000 \\\n  --output_dir=outputs/train/act_cubo \\\n  --job_name=act_cubo \\\n  --policy.device=cuda \\\n  --policy.repo_id=${HF_USER}/act_cubo\n\n# 3. Probar la política en el robot durante 60 s\nlerobot-rollout \\\n  --strategy.type=base \\\n  --policy.path=${HF_USER}/act_cubo \\\n  --robot.type=so101_follower --robot.port=/dev/ttyACM0 --robot.id=mi_seguidor \\\n  --robot.cameras=\"{ wrist: {type: opencv, index_or_path: 0, width: 640, height: 480, fps: 30}, top: {type: opencv, index_or_path: 1, width: 640, height: 480, fps: 30}}\" \\\n  --duration=60",
+      "pie": "Adaptado de las páginas Imitation Learning for Robots y ACT de la documentación de LeRobot (puertos, nombres y cantidad de pasos son ejemplos; el repo_id grabado lleva una marca de fecha). Requiere 'lerobot[core_scripts,training]', el robot y una GPU (cuda o mps). No se ejecutó acá."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Diffusion Policy",
+      "md": "**Diffusion Policy** (Chi, Xu, Feng, Cousineau, Du, Burchfiel, Tedrake y Song; RSS 2023, versión extendida en 2024) representa la política visuomotora como un **proceso de difusión condicional**: genera una secuencia de acciones eliminando ruido, condicionado en las observaciones. En **12 tareas de 4 benchmarks** superó a los métodos previos con una **mejora media de 46,9 %**, y los autores lo atribuyen a que maneja distribuciones multimodales, escala a acciones de alta dimensión y entrena de forma estable.\n\n**Las piezas que lo hacen funcionar en robots reales:**\n\n- **Control con horizonte que se desplaza** (*receding horizon*). Mira $T_o$ observaciones, predice $T_p$ acciones y **ejecuta solo $T_a$** antes de volver a planificar. Los valores por defecto del paper en simulación son $T_o = 2$, $T_p = 16$ y $T_a = 8$; un horizonte de acción de 8 fue el mejor en la mayoría de las tareas, porque uno más largo reacciona tarde.\n- **Condicionamiento visual**: la imagen se codifica una vez y condiciona cada paso de eliminación de ruido (no se genera la imagen, solo las acciones), lo que abarata la inferencia.\n- **Dos redes**: una **U-Net temporal 1D** con FiLM (recomendada para empezar) y un **transformer** de difusión para series de tiempo, mejor para cambios bruscos de acción pero más sensible a hiperparámetros.\n- **Codificador visual**: ResNet-18 entrenada de punta a punta, con *spatial softmax* en lugar de promedio global y GroupNorm en lugar de BatchNorm.\n- **Control por posición**: el paper encontró que predecir posiciones funciona consistentemente mejor que predecir velocidades, con menos multimodalidad y menos error acumulado.\n\n**Costo de inferencia.** En simulación usan 100 pasos de eliminación de ruido; en el robot real, DDIM reduce la cantidad de pasos y el paper reporta unos **0,1 s por inferencia** en una RTX 3080, con comandos a 10 Hz interpolados a 125 Hz. Ese es el precio de la difusión frente a ACT, que infiere en unos 0,01 s según su paper."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Ejemplo de código: entrenar y usar Diffusion Policy en la práctica",
+      "md": "En LeRobot, Diffusion Policy necesita el extra `diffusion` (que agrega la biblioteca `diffusers`) y se elige con `--policy.type=diffusion`. El dataset clásico para probarla es **PushT**, una tarea simulada de empujar una pieza en forma de T hasta un objetivo; el extra `pusht` instala su entorno. Con un dataset propio grabado con el SO-101, el comando es el mismo que con ACT cambiando el tipo de política.\n\n**Qué ajustar primero.** El horizonte de observación (cuántos cuadros mira), el de acción (cuántas acciones ejecuta antes de replanificar) y la cantidad de pasos de eliminación de ruido en la inferencia. Si la política es lenta en el robot, bajá los pasos de inferencia antes que tocar la arquitectura. Si tiembla, revisá la normalización de acciones (el paper las lleva a $[-1, 1]$ por dimensión)."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Diffusion Policy con LeRobot: en PushT o con tu dataset",
+      "lenguaje": "bash",
+      "codigo": "pip install 'lerobot[training,diffusion,pusht]'\n\n# Entrenar en el dataset de PushT del Hub\nlerobot-train \\\n  --dataset.repo_id=lerobot/pusht \\\n  --policy.type=diffusion \\\n  --output_dir=outputs/train/diffusion_pusht \\\n  --job_name=diffusion_pusht \\\n  --policy.device=cuda\n\n# Con tu dataset del SO-101, igual que ACT pero con otra política\nlerobot-train \\\n  --dataset.repo_id=${HF_USER}/cubo_en_caja_YYYYMMDD_HHMMSS \\\n  --policy.type=diffusion \\\n  --output_dir=outputs/train/diffusion_cubo \\\n  --policy.device=cuda \\\n  --policy.repo_id=${HF_USER}/diffusion_cubo",
+      "pie": "El extra 'diffusion' y los entornos 'pusht' están en la página de instalación de LeRobot; el resto de las opciones sigue la sintaxis de lerobot-train de la documentación. Revisá 'lerobot-train --help' en tu versión, porque las opciones cambian entre versiones. No se ejecutó acá."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Inferencia optimizada",
+      "md": "Una política que predice fragmentos tiene un problema práctico: si el robot **espera** a que el modelo termine para seguir, se queda quieto un rato al final de cada fragmento, y con modelos grandes esa pausa se nota. El curso ya lo anticipaba en la Unidad 1: separar **pensar** de **hacer**.\n\n**Inferencia sincrónica**: el robot ejecuta el fragmento, se detiene, manda la observación, espera la respuesta y sigue. Simple, pero con pausas.\n\n**Inferencia asíncrona**: el robot tiene una **cola de acciones**. Cuando la cola baja de cierto nivel, manda una observación nueva al servidor de la política **mientras sigue ejecutando** las acciones que le quedan. Cuando llega el fragmento nuevo, se combina con lo que queda en la cola. El paper de SmolVLA, que presentó esta pila de inferencia, define un umbral $g$: se pide un fragmento nuevo cuando lo que queda en la cola, como fracción del tamaño del fragmento $n$, baja de $g$. Para no quedarse sin acciones, lo que queda tiene que cubrir la demora del servidor: $g \\geq (\\text{latencia} / \\Delta t) / n$, con $\\Delta t$ el período de control. En las pruebas reales del paper, la versión asíncrona completó la tarea de agarrar y ubicar en **9,7 s frente a 13,75 s** de la sincrónica, con un éxito medio algo menor (73,3 % frente a 78,3 %).\n\n**El precio** es que el fragmento nuevo se calculó con una observación un poco vieja: hay que decidir cómo empalmarlo. La documentación actual de LeRobot lo plantea como un compromiso entre **frescura** (usar cuanto antes el plan nuevo) y **continuidad** (no dar saltos): el modo por defecto descarta los pasos del fragmento nuevo que ya pasaron y reemplaza solo el futuro, y se puede mezclar suavemente el plan viejo y el nuevo durante unos pasos."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Ejemplo de código: usar la inferencia asíncrona",
+      "md": "En la documentación actual de LeRobot, la inferencia asíncrona se llama **inferencia remota** y separa dos procesos:\n\n- **Servidor de la política**: carga un checkpoint (en una GPU, que puede estar en otra máquina) y atiende a un cliente.\n- **Cliente del robot**: maneja cámaras, motores y grabación, guarda las acciones en un buffer y no carga pesos.\n\nLos parámetros que más importan: `refill_seconds` (cuántos segundos de reproducción deben quedar para pedir el fragmento siguiente; 0,5 s por defecto), el modo de empalme `chunk_merge` (`aligned` por defecto) y, si se quiere suavizar, `blend_steps` y `blend_weight`. La regla que da la doc: el reabastecimiento decide **cuándo pedir**, no cada cuánto, y el reabastecimiento efectivo nunca es menor que la demora reciente del servidor más un período de control."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Servidor de la política y cliente del robot por separado",
+      "lenguaje": "bash",
+      "codigo": "# En la máquina con GPU\nuv run --no-sync lerobot-policy-server --config_path=server.yaml\n\n# En la computadora conectada al robot\nuv run --no-sync lerobot-rollout \\\n  --inference.type=remote \\\n  --inference.endpoint=tcp/127.0.0.1:7447 \\\n  --inference.deployment=manipulation \\\n  --inference.mode=chunk \\\n  --inference.chunk_merge=aligned \\\n  --inference.semantics=so101-degrees-gripper-percent-v1 \\\n  --robot.type=so101_follower --robot.port=/dev/ttyACM0 --robot.use_degrees=true \\\n  --robot.cameras='{front: {type: opencv, index_or_path: 0, width: 640, height: 480, fps: 30}}' \\\n  --fps=30 \\\n  --task=\"pick up the cube\" \\\n  --interactive=true\n# Una vez admitido el cliente, se escribe /start para arrancar y /stop para terminar.",
+      "pie": "Comandos de la página Remote Inference de la rama main de la documentación de LeRobot (el endpoint y el archivo server.yaml son de ejemplo). La implementación cambió desde el tutorial, que usaba otro módulo y otros nombres de umbral; no se ejecutó acá."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: horizonte, fragmentos y umbral de la cola",
+      "md": "Tres cuentas que deciden si una política de fragmentos anda fluida en un robot real.",
+      "pasos": [
+        "ACT en ALOHA: control a 50 Hz y fragmentos de $k = 100$ acciones. Cada fragmento cubre $100 / 50 = 2$ s de movimiento. Un episodio de 10 s, sin ensamble temporal, pide solo 5 decisiones en lugar de 500.",
+        "Diffusion Policy con $T_a = 8$ y comandos a 10 Hz: replanifica cada $8 / 10 = 0{,}8$ s. Si la inferencia tarda 0,1 s y es sincrónica, el robot pasa $0{,}1 / (0{,}8 + 0{,}1) \\approx 11$ % del tiempo esperando.",
+        "Inferencia asíncrona con fragmentos de $n = 50$ a 30 Hz ($\\Delta t = 1/30$ s) y una demora del servidor de 0,3 s: la demora equivale a $0{,}3 \\cdot 30 = 9$ acciones. El umbral mínimo es $g = 9 / 50 = 0{,}18$: hay que pedir el fragmento nuevo cuando quedan al menos 9 acciones.",
+        "Si elegís $g = 0{,}7$ (el ejemplo del paper de SmolVLA), pedís cuando quedan 35 acciones, es decir, después de usar 15 (el 30 % de la cola): mucho margen y planes frescos, a cambio de más consultas al servidor.",
+        "Pasos de entrenamiento de ACT: 50 episodios × 20 s × 30 fps = 30.000 cuadros. Con lote de 8, una época son 3.750 pasos; las 5 a 10 épocas que sugiere la doc son entre 18.750 y 37.500 pasos."
+      ]
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Clonación con MSE, ACT y Diffusion Policy",
+      "columnas": [
+        "Aspecto",
+        "BC con MSE",
+        "ACT",
+        "Diffusion Policy"
+      ],
+      "filas": [
+        [
+          "Qué predice",
+          "Una acción (punto)",
+          "Fragmento de k acciones con un CVAE",
+          "Fragmento de acciones por eliminación de ruido"
+        ],
+        [
+          "Demos multimodales",
+          "Las promedia",
+          "Las modela con la variable de estilo z",
+          "Las modela de forma natural"
+        ],
+        [
+          "Inferencia",
+          "Una pasada",
+          "Una pasada (unos 0,01 s en el paper)",
+          "Varios pasos de eliminación de ruido (unos 0,1 s con DDIM en el paper)"
+        ],
+        [
+          "Tamaño de referencia",
+          "Depende de la red",
+          "Unos 80 M de parámetros",
+          "ResNet-18 más U-Net o transformer"
+        ],
+        [
+          "Cuándo elegirlo",
+          "Tareas unimodales y simples",
+          "Primer modelo a probar en LeRobot; manipulación fina",
+          "Cuando hay varias formas válidas de hacer la tarea"
+        ]
+      ],
+      "pie": "Datos de los papers de ACT (arXiv 2304.13705) y Diffusion Policy (arXiv 2303.04137) y de la página ACT de LeRobot."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes, costos y un caso real",
+      "md": "**Errores comunes:**\n\n- **Pocas demos o mal repartidas.** La doc de SmolVLA cuenta que su dataset de referencia tiene 50 episodios en 5 posiciones del cubo (10 por posición) y que una versión de 25 episodios anduvo mal. La cantidad y la cobertura de las demos importan más que el modelo.\n- **Demos sin correcciones.** Si el operador nunca se equivoca y corrige, la política no aprende a volver al camino. El primer juguete lo muestra: con demos limpias el error llega a 0,371 a los 200 pasos; con demos que incluyen correcciones queda en 0,008. Grabá algunas demos donde arrancás desviado y corregís.\n- **Cambiar la cámara de lugar** entre grabar y ejecutar. La política aprendió desde ese punto de vista.\n- **Entrenar demasiado.** Con un dataset chico, 100.000 pasos sobreajustan; mirá el éxito en el robot, no solo la pérdida.\n- **Fragmentos demasiado largos.** En la ablación de ACT, $k = 200$ y 400 empeoran: el robot pasa demasiado tiempo en lazo abierto.\n\n**Costos.** Grabar 50 demos de 20 s más los reinicios lleva un par de horas de una persona. Entrenar ACT, varias horas en una GPU (la doc ofrece una notebook de Colab y trabajos pagos en la nube de Hugging Face, cobrados por segundo). El hardware de ALOHA original costaba menos de USD 20.000 según el paper de ACT; un par SO-101 líder y seguidor, mucho menos.\n\n**Caso real.** En el paper de SmolVLA, sobre tareas reales con el SO-100, **ACT logró 48,3 %** de éxito medio en un conjunto multitarea, contra 78,3 % de SmolVLA y 61,7 % de π0. ACT se entrena desde cero por tarea; los otros dos parten de modelos preentrenados. Ese contraste es el tema del módulo 5."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: de la regresión al muestreo",
+      "md": "Partí de los dos juguetes y armá una comparación propia.",
+      "pasos": [
+        "En el primer juguete, cambiá la proporción de demos a 80 % izquierda y 20 % derecha. Anotá qué predice la regresión MSE y qué pesos recupera la mezcla.",
+        "En el segundo juguete, cambiá `PI` a [0.8, 0.2] y corré flow matching con 50 pasos: ¿qué fracción va a la izquierda?",
+        "Agregá un tercer modo en 0,0 (pasar por arriba del obstáculo, por ejemplo) con peso 0,2 y medias [-0.3, 0.0, 0.3]. ¿Qué pasa con la métrica 'chocan'? ¿Sigue teniendo sentido?",
+        "Contá cuántos pasos de Euler necesitás para que menos del 1 % de las muestras caigan a más de 0,1 de cualquier modo.",
+        "Escribí qué te dice este experimento sobre cuándo usar ACT o Diffusion Policy."
+      ],
+      "listo": "Está bien si la regresión con 80/20 predice cerca de -0,18 (el promedio ponderado: 0,8 × -0,3 + 0,2 × 0,3), la mezcla recupera pesos cerca de 0,8 y 0,2, flow matching manda alrededor del 80 % a la izquierda, y notás que con un modo en 0 la métrica de choque ya no describe una falla.",
+      "solucion": "La regresión MSE devuelve la media condicional: $0{,}8 \\cdot (-0{,}3) + 0{,}2 \\cdot 0{,}3 = -0{,}18$, en valor absoluto 0,18: queda a solo 3 cm del borde del obstáculo (±0,15), así que pasa raspando, y además no se parece a ninguna demo (todas van a -0,3 o a +0,3): una política peligrosa. Los modelos generativos respetan las proporciones de las demos. Con tres modos, el del medio es una acción válida y la métrica debe redefinirse (distancia al modo más cercano). La conclusión: si las demos tienen varias formas válidas de hacer la tarea, conviene un modelo generativo (CVAE en ACT, difusión o flow matching); si son unimodales y la velocidad importa, ACT es más barato de entrenar y de ejecutar."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Imitar es **aprendizaje supervisado sobre demostraciones**, pero dos cosas lo complican: el **error que se acumula** cuando el robot sale de lo visto y las **demostraciones multimodales** que una regresión promedia. Las respuestas del capítulo son **predecir fragmentos de acciones** (menos decisiones, movimientos coherentes) y **modelar distribuciones** con CVAE (ACT), difusión (Diffusion Policy) o flow matching. Y para que todo eso ande a tiempo real, **separar el pensar del hacer** con inferencia asíncrona."
+    }
+  ],
+  "resumen": [
+    "La **clonación de comportamiento** aprende de demos sin recompensa, pero sufre **error acumulado** por desplazamiento de covariables y **promedia** demos multimodales.",
+    "Los **modelos generativos** (VAE, difusión, flow matching) aprenden una distribución de acciones en lugar de un punto.",
+    "**ACT** predice **fragmentos** de acciones con un transformer y un CVAE; en su paper, 6 tareas con 80 a 90 % de éxito con unos 10 minutos de demos.",
+    "**Diffusion Policy** genera acciones eliminando ruido y mejoró en promedio 46,9 % sobre métodos previos en 12 tareas, a cambio de una inferencia más lenta.",
+    "La **inferencia asíncrona** separa el servidor de la política del cliente del robot y pide fragmentos nuevos antes de vaciar la cola."
+  ],
+  "glosario": [
+    {
+      "es": "Desplazamiento de covariables",
+      "en": "covariate shift",
+      "def": "Diferencia entre los estados vistos en el entrenamiento y los que visita la política al ejecutarse, que hace crecer el error."
+    },
+    {
+      "es": "Fragmentación de acciones",
+      "en": "action chunking",
+      "def": "Predecir de una vez una secuencia de varias acciones futuras en lugar de una sola."
+    },
+    {
+      "es": "ACT",
+      "en": "Action Chunking with Transformers",
+      "def": "Política de imitación con transformer y CVAE que predice fragmentos de acciones."
+    },
+    {
+      "es": "Ensamble temporal",
+      "en": "temporal ensembling",
+      "def": "Promedio ponderado de las predicciones superpuestas de varios fragmentos para un mismo instante."
+    },
+    {
+      "es": "Diffusion Policy",
+      "en": "Diffusion Policy",
+      "def": "Política que genera secuencias de acciones con un proceso de difusión condicionado en las observaciones."
+    },
+    {
+      "es": "Flow matching",
+      "en": "flow matching",
+      "def": "Entrenar un campo de velocidades que transporta ruido hasta los datos por un camino definido."
+    },
+    {
+      "es": "Inferencia asíncrona",
+      "en": "asynchronous inference",
+      "def": "Calcular el próximo fragmento de acciones mientras el robot sigue ejecutando el actual."
+    },
+    {
+      "es": "ELBO",
+      "en": "evidence lower bound",
+      "def": "Cota inferior de la log-verosimilitud que optimiza un VAE: reconstrucción menos KL."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "La mitad de tus demos esquiva un obstáculo por la izquierda y la otra mitad por la derecha. ¿Qué hace una política entrenada con regresión MSE?",
+      "opciones": [
+        "Elige siempre la izquierda",
+        "Predice el promedio y va directo al obstáculo",
+        "Alterna izquierda y derecha en cada episodio",
+        "Se niega a moverse"
+      ],
+      "correcta": 1,
+      "explicacion": "El mínimo del error cuadrático es la media condicional; con dos modos simétricos, la media cae en el medio (0,015 m en el juguete)."
+    },
+    {
+      "pregunta": "En la ablación del paper de ACT, ¿qué pasa al subir el tamaño del fragmento k?",
+      "opciones": [
+        "El éxito sube de alrededor de 1 % con k = 1 a alrededor de 44 % con k = 100 y empeora con 200 y 400",
+        "El éxito baja siempre",
+        "No cambia nada",
+        "Solo mejora si se quita el CVAE"
+      ],
+      "correcta": 0,
+      "explicacion": "Fragmentos más largos reducen las decisiones y el error acumulado, pero demasiado largos se vuelven lazo abierto."
+    },
+    {
+      "pregunta": "En ACT, ¿qué valor toma la variable de estilo z en la prueba?",
+      "opciones": [
+        "Un valor aleatorio del prior en cada paso",
+        "El que da el codificador mirando las acciones futuras",
+        "z = 0, la media del prior, porque el codificador se descarta",
+        "El promedio de todos los z del entrenamiento"
+      ],
+      "correcta": 2,
+      "explicacion": "El codificador del CVAE necesita las acciones del experto, que no existen en la prueba; se usa z = 0."
+    },
+    {
+      "pregunta": "Un robot usa inferencia asíncrona con fragmentos de 50 acciones a 30 Hz y el servidor tarda 0,6 s. ¿Cuál es el umbral mínimo g?",
+      "opciones": [
+        "0,06",
+        "0,6",
+        "0,18",
+        "0,36"
+      ],
+      "correcta": 3,
+      "explicacion": "La demora equivale a 0,6 × 30 = 18 acciones; g mínimo = 18 / 50 = 0,36."
+    },
+    {
+      "pregunta": "¿Por qué Diffusion Policy es más lenta en la inferencia que ACT?",
+      "opciones": [
+        "Porque genera las imágenes además de las acciones",
+        "Porque necesita varios pasos de eliminación de ruido por cada fragmento",
+        "Porque usa una ResNet-50",
+        "Porque no predice fragmentos"
+      ],
+      "correcta": 1,
+      "explicacion": "Cada fragmento requiere iterar la red de eliminación de ruido; el paper reporta unos 0,1 s con DDIM frente a unos 0,01 s de ACT en su paper."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Robotics Course: From Classical to Learning-Based Robotics (anuncio de la Unidad 6)",
+      "url": "https://huggingface.co/learn/robotics-course/unit2/5"
+    },
+    {
+      "nombre": "Capuano et al. (2025), Robot Learning: A Tutorial, capítulo 4",
+      "url": "https://arxiv.org/html/2510.12403v1"
+    },
+    {
+      "nombre": "Zhao et al. (2023), Learning Fine-Grained Bimanual Manipulation with Low-Cost Hardware (ACT)",
+      "url": "https://arxiv.org/abs/2304.13705"
+    },
+    {
+      "nombre": "Chi et al. (2023-2024), Diffusion Policy",
+      "url": "https://arxiv.org/abs/2303.04137"
+    },
+    {
+      "nombre": "LeRobot docs: ACT",
+      "url": "https://huggingface.co/docs/lerobot/act"
+    },
+    {
+      "nombre": "LeRobot docs: Imitation Learning for Robots",
+      "url": "https://huggingface.co/docs/lerobot/il_robots"
+    },
+    {
+      "nombre": "LeRobot docs: Remote Inference (main)",
+      "url": "https://huggingface.co/docs/lerobot/main/en/remote_inference"
+    },
+    {
+      "nombre": "Shukor et al. (2025), SmolVLA (inferencia asíncrona y comparación con ACT)",
+      "url": "https://arxiv.org/abs/2506.01844"
+    }
+  ],
+  "verificado": "2026-12-19",
+  "videos": [
+    {
+      "titulo": "Action Chunking Transformer (ACT) Temporal Aggregation - Robotic Machine Learning",
+      "url": "https://www.youtube.com/watch?v=pfgD1fl2Bec",
+      "idioma": "en",
+      "tema": "Ensamble temporal en ACT",
+      "verificado": "2026-12-19"
+    },
+    {
+      "titulo": "[research] Diffusion Policy: Visuomotor Policy Learning via Action Diffusion",
+      "url": "https://www.youtube.com/watch?v=CtJDROYBmSs",
+      "idioma": "en",
+      "tema": "Diffusion Policy",
+      "verificado": "2026-12-19"
+    },
+    {
+      "titulo": "LeRobot Async Inference: Eliminate Lag & Achieve Real-Time Robotics Control (SmolVLA & All Policies)",
+      "url": "https://www.youtube.com/watch?v=XIrqwNPTilA",
+      "idioma": "en",
+      "tema": "Inferencia asíncrona en LeRobot",
+      "verificado": "2026-12-19"
+    }
+  ]
+}

@@ -1,0 +1,364 @@
+{
+  "id": "C-12305",
+  "titulo": "Unidad 7 (Coming Soon): modelos fundacionales, según el capítulo 5 del tutorial",
+  "subtitulo": "Qué es un VLA, por qué parte de un VLM, y cómo π0 y SmolVLA generan acciones con flow matching; ajuste y despliegue con LeRobot",
+  "modulo": "Hugging Face · Robotics Course · Módulo 5",
+  "programa": "hugging-face-robotics-course",
+  "minutos": 29,
+  "nivel": "intermedio",
+  "objetivos": [
+    "Explicar la diferencia entre políticas especialistas y generalistas y el papel de los datos multi-robot",
+    "Describir la arquitectura de un VLA: VLM preentrenado, experto de acciones y flow matching",
+    "Comparar π0 y SmolVLA en tamaño, datos, resultados y costo de despliegue",
+    "Ajustar π0 o SmolVLA con LeRobot y elegir opciones de memoria y nombres de cámaras",
+    "Dimensionar memoria, latencia y umbral de inferencia asíncrona de un VLA antes de desplegarlo"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla el **módulo 5** del *Robotics Course* de **Hugging Face**: la **Unidad 7, Foundation Models**. Al 19 de diciembre de 2026 figura como *Coming Soon* en el temario oficial, así que los temas salen del **capítulo 5, Generalist Robot Policies**, del tutorial *Robot Learning: A Tutorial* en el que se basa el curso, en su orden:\n\n1. Preliminares: modelos y datos\n2. VLAs (modelos visión-lenguaje-acción)\n3. VLMs para VLAs\n4. π0\n5. Ejemplo de código: usar π0\n6. SmolVLA\n7. Ejemplo de código: usar SmolVLA\n\nCubrimos también lo que la Unidad 2 anuncia para esta unidad: **aprendizaje multitarea** y conocimiento compartido entre plataformas, **políticas condicionadas por lenguaje** que siguen instrucciones, y **leyes de escala** (cómo mejora el desempeño con más datos y modelos más grandes). Los números de π0 y SmolVLA salen de sus papers (arXiv 2410.24164 y 2506.01844) y de la documentación de LeRobot. Para la base de transformers y multimodalidad, en Learn tenés [Transformers y atención](#/leccion/L-037) y [Multimodalidad](#/leccion/L-055)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Preliminares: modelos y datos",
+      "md": "**De una tarea a muchas.** ACT y Diffusion Policy (módulo 4) son políticas **especialistas**: se entrenan desde cero para una tarea y un robot. Si cambiás el objeto, la cámara o el brazo, volvés a grabar y a entrenar. Una **política generalista**, en cambio, se **preentrena** con datos de muchas tareas y muchos robots, y después se **ajusta** (*fine-tuning*) con pocos datos de tu tarea. Es la misma receta que hizo funcionar a los modelos de lenguaje: preentrenamiento masivo más ajuste.\n\n**Los datos son el cuello de botella.** En texto e imágenes existe internet; en robótica no hay un equivalente: cada demostración cuesta tiempo de una persona con un robot. Por eso los proyectos de datos compartidos son centrales. El curso cita **Open X-Embodiment** (2023), una colaboración que juntó datasets de muchos robots distintos (en inglés, distintas *embodiments*, encarnaciones) para mostrar que compartir datos entre robots ayuda. La documentación de π0 menciona como fuentes de su preentrenamiento datos de visión y lenguaje a escala de internet, el dataset Open X-Embodiment y el dataset propio de Physical Intelligence.\n\n**Dos estrategias de datos muy distintas** se ven en los dos modelos del capítulo:\n\n- **π0** (Physical Intelligence): según su paper, unas **10.000 horas** de datos de robots; 903 millones de pasos de tiempo propios (106 M de brazos simples y 797 M de bimanuales), **7 configuraciones de robot y 68 tareas**, y un 9,1 % de datos abiertos (OXE, Bridge v2, DROID). Cada combinación de tarea y robot se pondera por $n^{0{,}43}$ para que las más grandes no dominen.\n- **SmolVLA** (Hugging Face): **481 datasets de la comunidad** subidos al Hub, unos **22.900 episodios y 10,6 millones de cuadros**, grabados mayormente con brazos baratos como el SO-100. Es dos órdenes de magnitud menos datos, y más ruidosos (cámaras distintas, descripciones de tarea escritas por cada usuario).\n\n**Leyes de escala.** La Unidad 2 del curso dice que los métodos basados en aprendizaje **mejoran con más datos y cómputo**, a diferencia de los clásicos, limitados por el esfuerzo de modelar. En el paper de SmolVLA se ve en pequeño: en el benchmark LIBERO, las versiones de 0,24 B, 0,45 B y 2,25 B de parámetros logran 82,75 %, 87,3 % y 88,75 % de éxito medio. Más grande ayuda, con rendimientos decrecientes."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "VLAs (modelos visión-lenguaje-acción)",
+      "md": "Un **VLA** (*vision-language-action model*) es una política que recibe **imágenes**, una **instrucción en lenguaje natural** y el **estado del robot**, y devuelve **acciones**. Es la forma más directa de una política **condicionada por lenguaje**: el mismo modelo hace \"agarrá el cubo rojo\" o \"poné la taza en la caja\" sin reentrenar, porque la tarea viene en el texto.\n\n**Por qué el lenguaje importa en robótica:**\n\n- **Multitarea con una sola red.** El texto le dice a la política qué hacer; los datos de muchas tareas se pueden mezclar en un solo entrenamiento (y el `meta/tasks.jsonl` de LeRobotDataset, que viste en el módulo 1, existe para esto).\n- **Desambiguar.** En el módulo 4 vimos que las demos multimodales confunden a una regresión. Muchas veces la ambigüedad desaparece con una palabra: con \"el rojo\" ya no hay dos modos.\n- **Componer con planificadores.** El paper de π0 evalúa seguir instrucciones de una persona y también de una **política de alto nivel** (otro modelo de lenguaje que parte una tarea larga en pasos).\n\n**La arquitectura típica** tiene dos partes: un **modelo de visión y lenguaje** (VLM) preentrenado que entiende la escena y la instrucción, y un **experto de acciones** (*action expert*) que convierte esa comprensión en una secuencia continua de acciones del robot. El experto suele ser un generador (difusión o flow matching), porque las acciones son continuas y multimodales; π0 y SmolVLA usan **flow matching**, que viste en el módulo 4."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Anatomía de un VLA con experto de acciones",
+      "mermaid": "flowchart LR\n  I[\"Imágenes de 1 a 3 cámaras\"] --> V[\"VLM preentrenado: codificador visual + modelo de lenguaje\"]\n  L[\"Instrucción: agarrá el cubo rojo\"] --> V\n  S[\"Estado del robot\"] --> V\n  V -- \"características de contexto\" --> E[\"Experto de acciones con flow matching\"]\n  N[\"Ruido gaussiano\"] --> E\n  E -- \"10 pasos de Euler\" --> A[\"Fragmento de 50 acciones\"]\n  A --> R[\"Robot\"]",
+      "pie": "Esquema común a π0 y SmolVLA según sus papers: ambos usan un fragmento de 50 acciones y 10 pasos de integración. En SmolVLA el estado entra como un token al VLM; los detalles de cada uno están en sus temas."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "VLMs para VLAs",
+      "md": "**Por qué partir de un VLM.** Un modelo de visión y lenguaje preentrenado con imágenes y textos de internet ya sabe qué es una taza, qué significa \"izquierda\" y cómo se relacionan una frase y una escena. El paper de π0 lo dice así: construir sobre un VLM preentrenado sirve para **heredar conocimiento semántico a escala de internet**. Entrenar eso desde cero con datos de robots sería imposible: no hay suficientes.\n\n**Cómo se adapta un VLM a acciones.** Un VLM produce texto token por token; un robot necesita números continuos a 30 o 50 Hz. Hay dos caminos:\n\n1. **Acciones como tokens**: discretizar cada dimensión de la acción en intervalos y hacer que el modelo las \"escriba\" como si fueran palabras. Es simple, pero pierde precisión y es lento para fragmentos largos.\n2. **Experto de acciones continuo**: agregar una red que lee las representaciones internas del VLM y genera acciones continuas con difusión o flow matching. Es el camino de π0 y SmolVLA.\n\n**Decisiones de ingeniería que aparecen en SmolVLA**, útiles para entender el costo de un VLA:\n\n- **Pocos tokens visuales**: usa la imagen global (sin partirla en mosaicos) y una operación de *pixel shuffle* que limita cada cuadro a **64 tokens visuales**, con imágenes de 512 × 512.\n- **Saltear capas**: no usa todas las capas del modelo de lenguaje. El paper propone usar la mitad ($N = L/2$) como compromiso entre velocidad y precisión, y la implementación usa las **primeras 16 capas**.\n- **Experto liviano**: su tamaño oculto es 0,75 veces el del VLM, y alterna **atención cruzada** (las acciones miran al VLM) con **autoatención causal** entre los tokens de acción.\n\n**Congelar o no congelar.** Al ajustar un VLA podés entrenar todo o **solo el experto de acciones**. En LeRobot, π0 tiene la opción `train_expert_only`: congela el VLM y entrena solo el experto y las proyecciones, lo que baja mucho la memoria. El riesgo de entrenar todo con pocos datos es **olvidar** lo que el VLM sabía."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "π0",
+      "md": "**π0** (*pi-zero*, Black y colegas, Physical Intelligence; publicado en RSS 2025) es un VLA para control general de robots, pensado para tareas **muy diestras** como doblar ropa, limpiar una mesa o armar cajas.\n\n**Arquitectura**, según su paper:\n\n- **VLM**: PaliGemma, de unos **3.000 millones de parámetros**.\n- **Experto de acciones**: unos **300 millones**, inicializado desde cero. Total: alrededor de **3.300 millones**.\n- **Salida**: fragmentos de $H = 50$ acciones, con control de hasta **50 Hz**.\n- **Flow matching**: la pérdida es $L^\\tau(\\theta) = \\mathbb{E}\\,\\|v_\\theta(A^\\tau_t, o_t) - u(A^\\tau_t \\mid A_t)\\|^2$, con $A^\\tau_t = \\tau A_t + (1-\\tau)\\varepsilon$ y $u = \\varepsilon - A_t$. El instante $\\tau$ se sortea de una distribución Beta que pone más peso en los instantes más ruidosos.\n- **Inferencia**: integración de Euler en **10 pasos** desde ruido gaussiano. El prefijo (imágenes, texto, estado) se calcula una sola vez y se guarda en caché; en cada paso solo se recalcula la parte de las acciones. Eso hace barato iterar 10 veces.\n\n**Datos y ajuste.** Se preentrena con la mezcla de unas 10.000 horas descrita en los preliminares y se ajusta para tareas concretas: el paper indica unas **5 horas** de datos para tareas simples y **100 horas o más** para las más complejas. Se evalúa en tareas sin ajuste (*zero-shot*) después del preentrenamiento, siguiendo instrucciones y aprendiendo habilidades nuevas con ajuste.\n\n**En LeRobot**, la implementación se adaptó del repositorio abierto **OpenPI** y tiene licencia **Apache 2.0**. La documentación lista las plataformas de su entrenamiento multi-robot (UR5e, UR5e bimanual, Franka, Trossen bimanual, ARX bimanual, Trossen móvil y Fibocom móvil) y ofrece los checkpoints `lerobot/pi0_base` y `lerobot/pi0_libero` (ajustado en LIBERO)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Ejemplo de código: usar π0",
+      "md": "Ajustar π0 sobre tu dataset es un `lerobot-train` con `--policy.type=pi0` y el checkpoint base como punto de partida. Las opciones que más pesan, según la documentación:\n\n- `--policy.gradient_checkpointing=true`: reduce mucho la memoria a cambio de recalcular activaciones.\n- `--policy.dtype=bfloat16`: entrenamiento en precisión mixta.\n- `--policy.compile_model=true`: entrenamiento más rápido.\n- `--policy.train_expert_only=true`: congela el VLM y entrena solo el experto, para GPUs más chicas.\n- `--policy.freeze_vision_encoder`: congela o no el codificador visual.\n\n**Acciones relativas.** Por defecto π0 predice acciones **absolutas**. La doc ofrece entrenar con acciones **relativas** (diferencias respecto del estado actual), que en algunos montajes estabilizan el entrenamiento. Para eso hay que recalcular las estadísticas del dataset con un fragmento del mismo tamaño que la política (50 por defecto) y dejar la pinza en absoluto.\n\nPara dimensionar el hardware, mirá el segundo juguete: solo los pesos de π0 en bfloat16 ocupan unos 6,6 GB, y un ajuste completo con Adam en fp32 pide del orden de 53 GB sin contar activaciones. De ahí las opciones de memoria."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Ajustar π0 con LeRobot",
+      "lenguaje": "bash",
+      "codigo": "pip install -e \".[pi]\"\n\nlerobot-train \\\n    --dataset.repo_id=${HF_USER}/cubo_en_caja \\\n    --policy.type=pi0 \\\n    --output_dir=./outputs/pi0_cubo \\\n    --job_name=pi0_cubo \\\n    --policy.pretrained_path=lerobot/pi0_base \\\n    --policy.repo_id=${HF_USER}/pi0_cubo \\\n    --policy.compile_model=true \\\n    --policy.gradient_checkpointing=true \\\n    --policy.dtype=bfloat16 \\\n    --policy.freeze_vision_encoder=false \\\n    --policy.train_expert_only=false \\\n    --steps=3000 \\\n    --policy.device=cuda \\\n    --batch_size=32\n\n# Opcional: acciones relativas (recalcular estadísticas con el mismo tamaño de fragmento)\nlerobot-edit-dataset \\\n    --repo_id ${HF_USER}/cubo_en_caja \\\n    --operation.type recompute_stats \\\n    --operation.relative_action true \\\n    --operation.chunk_size 50 \\\n    --operation.relative_exclude_joints \"['gripper']\" \\\n    --push_to_hub true",
+      "pie": "Comandos de la página π₀ (Pi0) de la documentación de LeRobot, con el nombre del dataset cambiado. Requiere GPU con mucha memoria (ajustá batch_size, o usá train_expert_only=true). No se ejecutó acá."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "SmolVLA",
+      "md": "**SmolVLA** (Shukor y colegas, Hugging Face, 2025) responde a un problema de π0 y sus pares: son modelos de **miles de millones de parámetros**, caros de entrenar y de desplegar, entrenados con datos académicos e industriales y no con los de la comunidad que usa robots baratos. SmolVLA está diseñado para **entrenarse en una sola GPU** y **correr en GPUs de consumo e incluso en CPU**.\n\n**Arquitectura**, según su paper:\n\n- **VLM**: **SmolVLM-2**, que combina un codificador visual SigLIP con un decodificador de lenguaje SmolLM2, recortado a sus primeras 16 capas y con 64 tokens visuales por cuadro.\n- **Estado**: el estado del robot se proyecta a **un solo token** que entra al VLM.\n- **Experto de acciones**: un transformer de flow matching de unos **100 M de parámetros** que alterna atención cruzada y autoatención causal; predice fragmentos de **$n = 50$ acciones** (las ablaciones muestran que entre 10 y 50 funciona bien). La pérdida es la misma de π0, con $\\tau$ sorteado de una Beta y **10 pasos** de integración en la inferencia.\n- **Total**: unos **450 M de parámetros** (`smolvla_base`), con variantes de 0,24 B y 2,25 B en el paper.\n- **Preentrenamiento**: 481 datasets de la comunidad, 200.000 pasos con lote global de 256.\n\n**Resultados** del paper: en **LIBERO**, 87,3 % de éxito medio frente a 86,0 % de π0 (3,3 B); en **Meta-World**, 57,3 % frente a 47,9 % de π0; en tareas reales con el **SO-100** (agarrar y ubicar, apilar, clasificar), **78,3 %** de éxito medio frente a **61,7 %** de π0 y **48,3 %** de ACT. El resumen del paper lo pone así: rendimiento comparable al de VLAs unas **10 veces más grandes**.\n\n**La inferencia asíncrona** que viste en el módulo 4 nació en este paper: separar la percepción y la predicción de la ejecución permite controlar a mayor frecuencia sin que el robot se quede esperando."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: un 'VLA' mínimo con experto de acciones entrenado por flow matching",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nrng = np.random.default_rng(0)\n\n# Un \"VLA\" de juguete: observa dónde están dos cubos y recibe una instrucción en texto.\n# La acción es la posición x a la que va la pinza. El experto de acciones se entrena con\n# flow matching condicionado en (observación, instrucción) y genera con 10 pasos de Euler.\nVOCAB = [\"agarrá\", \"el\", \"cubo\", \"rojo\", \"azul\", \"cualquier\"]\ndef embed(texto):                                    # \"codificador de lenguaje\": bolsa de palabras\n    v = np.zeros(len(VOCAB))\n    for p in texto.lower().split():\n        if p in VOCAB:\n            v[VOCAB.index(p)] = 1.0\n    return v\n\nINSTR = [\"agarrá el cubo rojo\", \"agarrá el cubo azul\", \"agarrá cualquier cubo\"]\n\ndef demo(n):\n    rojo, azul = rng.uniform(-0.5, 0.5, n), rng.uniform(-0.5, 0.5, n)\n    k = rng.integers(0, 3, n)\n    elige_rojo = np.where(k == 0, True, np.where(k == 1, False, rng.random(n) < 0.5))\n    a = np.where(elige_rojo, rojo, azul) + rng.normal(0, 0.01, n)\n    c = np.stack([embed(INSTR[i]) for i in k])\n    return np.stack([rojo, azul], 1), c, a\n\n# Rasgos de Fourier aleatorios sobre [x_tau, tau, observación, instrucción]: un modelo lineal\n# en estos rasgos aproxima una red chica, y se entrena con mínimos cuadrados (sin descenso de gradiente).\nD = 4 + len(VOCAB)\nWf = rng.normal(0, 3.0, (D, 1500))\nbf = rng.uniform(0, 2*np.pi, 1500)\ndef rasgos(x, tau, obs, c):\n    z = np.column_stack([x, tau, obs, c])\n    return np.cos(z @ Wf + bf)\n\nobs, c, a = demo(40000)\neps = rng.normal(0, 1, len(a))\ntau = rng.beta(1.5, 1.0, len(a))                     # como π0 y SmolVLA, tau se muestrea de una Beta\nx_tau = (1 - tau)*eps + tau*a                        # camino lineal ruido -> acción\nu = a - eps                                          # velocidad objetivo\nF = rasgos(x_tau, tau, obs, c)\ntheta = np.linalg.solve(F.T @ F + 1e-3*np.eye(F.shape[1]), F.T @ u)   # minimiza ||F theta - u||^2\nprint(\"pérdida de flow matching en entrenamiento:\", round(float(np.mean((F @ theta - u)**2)), 4),\n      \"| varianza de u:\", round(float(np.var(u)), 4))\n\ndef generar(obs1, texto, n=500, pasos=10):\n    x = rng.normal(0, 1, n)\n    o = np.tile(obs1, (n, 1)); cc = np.tile(embed(texto), (n, 1))\n    for i in range(pasos):\n        x = x + (1/pasos) * rasgos(x, np.full(n, i/pasos), o, cc) @ theta\n    return x\n\nescena = np.array([-0.3, 0.25])                      # cubo rojo en -0.30, cubo azul en +0.25\nfor texto in INSTR:\n    x = generar(escena, texto)\n    cerca_rojo = np.mean(np.abs(x - escena[0]) < 0.08)\n    cerca_azul = np.mean(np.abs(x - escena[1]) < 0.08)\n    print(f\"'{texto}': va al rojo {cerca_rojo:.2f} | va al azul {cerca_azul:.2f} | \"\n          f\"a ninguno {1 - cerca_rojo - cerca_azul:.2f}\")\nfor pasos in [10, 30]:\n    x = generar(escena, INSTR[2], n=2000, pasos=pasos)\n    print(f\"'cualquier' con {pasos} pasos: entre los dos cubos (|x - 0| < 0.1): {np.mean(np.abs(x + 0.025) < 0.1):.2f}\")",
+      "salida": "pérdida de flow matching en entrenamiento: 0.1209 | varianza de u: 1.0805\n'agarrá el cubo rojo': va al rojo 1.00 | va al azul 0.00 | a ninguno 0.00\n'agarrá el cubo azul': va al rojo 0.00 | va al azul 1.00 | a ninguno 0.00\n'agarrá cualquier cubo': va al rojo 0.41 | va al azul 0.33 | a ninguno 0.26\n'cualquier' con 10 pasos: entre los dos cubos (|x - 0| < 0.1): 0.11\n'cualquier' con 30 pasos: entre los dos cubos (|x - 0| < 0.1): 0.09",
+      "pie": "La instrucción se codifica como bolsa de palabras; la observación son las posiciones de dos cubos; la velocidad se aproxima con 1.500 rasgos de Fourier aleatorios y se ajusta por mínimos cuadrados (el equivalente lineal de entrenar una red con la pérdida de flow matching). Muestra que el texto resuelve la ambigüedad y que un experto con poca capacidad falla en el caso bimodal aunque integres con más pasos. Corrido con python3 y numpy; salida real."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Ejemplo de código: usar SmolVLA",
+      "md": "SmolVLA es un **modelo base**: la documentación de LeRobot aclara que hay que **ajustarlo con datos de tu tarea** para que funcione bien. Las recomendaciones de la doc:\n\n- **Unos 50 episodios** de tu tarea, con suficientes demostraciones de cada variación. El dataset de referencia `svla_so100_pickplace` tiene 50 episodios en 5 posiciones del cubo (10 por posición); una versión de **25 episodios anduvo mal**.\n- **20.000 pasos** de ajuste llevan unas **4 horas en una A100**. Sin GPU, hay una notebook de Colab.\n- **`--rename_map`**: `smolvla_base` espera cámaras llamadas `camera1`, `camera2` y `camera3`. Si tu dataset usa `top` y `wrist`, hay que mapearlas; sin eso, el entrenamiento falla con un error de características. El mismo mapa se pasa al evaluar.\n- **Evaluar**: `lerobot-rollout` con el modelo ajustado, el mismo `--task` que al grabar y, en hardware lento, la opción de inferencia `rtc` para movimientos más suaves."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Ajustar SmolVLA y probarlo en el SO-101",
+      "lenguaje": "bash",
+      "codigo": "pip install -e \".[smolvla]\"\n\nlerobot-train \\\n  --policy.path=lerobot/smolvla_base \\\n  --dataset.repo_id=lerobot/svla_so100_pickplace \\\n  --policy.repo_id=${HF_USER}/mi_smolvla \\\n  --rename_map='{\"observation.images.top\": \"observation.images.camera1\", \"observation.images.wrist\": \"observation.images.camera2\"}' \\\n  --batch_size=64 \\\n  --steps=20000 \\\n  --output_dir=outputs/train/mi_smolvla \\\n  --job_name=mi_smolvla \\\n  --policy.device=cuda \\\n  --trackio.enable=true\n\nlerobot-rollout \\\n  --policy.path=${HF_USER}/mi_smolvla \\\n  --robot.type=so101_follower --robot.port=/dev/ttyACM0 --robot.id=mi_seguidor \\\n  --robot.cameras=\"{ wrist: {type: opencv, index_or_path: 0, width: 640, height: 480, fps: 30}, top: {type: opencv, index_or_path: 1, width: 640, height: 480, fps: 30}}\" \\\n  --rename_map='{\"observation.images.top\": \"observation.images.camera1\", \"observation.images.wrist\": \"observation.images.camera2\"}' \\\n  --task=\"Pick up the cube and place it in the box\" \\\n  --duration=60",
+      "pie": "Entrenamiento tal como aparece en la página SmolVLA de la documentación de LeRobot; la evaluación arma las opciones que esa página enumera (puerto, cámaras, rename_map, task, duration). Requiere GPU; la doc indica unas 4 horas en una A100 para 20.000 pasos. No se ejecutó acá."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: memoria, fragmentos y umbral asíncrono para ACT, SmolVLA y π0",
+      "lenguaje": "python",
+      "codigo": "# Cuentas de despliegue: memoria de los pesos y ritmo de los fragmentos de acciones.\nmodelos = {\"ACT\": 80e6, \"SmolVLA\": 450e6, \"π0\": 3.3e9}   # parámetros según la doc de LeRobot y los papers\nprint(\"Memoria aproximada (solo pesos y, para entrenar, Adam en fp32):\")\nfor nombre, p in modelos.items():\n    inferencia = p * 2 / 1e9                 # bfloat16: 2 bytes por parámetro\n    entrenar = p * 16 / 1e9                  # pesos fp32 (4) + gradiente (4) + 2 momentos de Adam (8)\n    print(f\"  {nombre:8}: {p/1e6:>6.0f} M parámetros | inferencia bf16 ≈ {inferencia:5.2f} GB | \"\n          f\"ajuste completo ≈ {entrenar:5.1f} GB (sin contar activaciones)\")\n\n# Fragmentos de acciones: n acciones ejecutadas a f Hz duran n/f segundos\nfor n, f in [(50, 50), (50, 30), (10, 30)]:\n    print(f\"fragmento de {n} acciones a {f} Hz -> {n/f:.2f} s de movimiento por cada consulta al modelo\")\n\n# Inferencia asíncrona (SmolVLA): pedir un fragmento nuevo cuando la cola baja de g*n acciones.\n# Para no quedarse sin acciones, la cola restante tiene que cubrir la latencia del servidor:\n# g >= (latencia / periodo de control) / n\nfor latencia in [0.1, 0.3, 0.6]:\n    n, f = 50, 30\n    g_min = (latencia * f) / n\n    print(f\"latencia {latencia:.1f} s, n={n}, {f} Hz -> g mínimo {g_min:.2f} \"\n          f\"(pedir cuando queden {g_min*n:.0f} acciones o más)\")",
+      "salida": "Memoria aproximada (solo pesos y, para entrenar, Adam en fp32):\n  ACT     :     80 M parámetros | inferencia bf16 ≈  0.16 GB | ajuste completo ≈   1.3 GB (sin contar activaciones)\n  SmolVLA :    450 M parámetros | inferencia bf16 ≈  0.90 GB | ajuste completo ≈   7.2 GB (sin contar activaciones)\n  π0      :   3300 M parámetros | inferencia bf16 ≈  6.60 GB | ajuste completo ≈  52.8 GB (sin contar activaciones)\nfragmento de 50 acciones a 50 Hz -> 1.00 s de movimiento por cada consulta al modelo\nfragmento de 50 acciones a 30 Hz -> 1.67 s de movimiento por cada consulta al modelo\nfragmento de 10 acciones a 30 Hz -> 0.33 s de movimiento por cada consulta al modelo\nlatencia 0.1 s, n=50, 30 Hz -> g mínimo 0.06 (pedir cuando queden 3 acciones o más)\nlatencia 0.3 s, n=50, 30 Hz -> g mínimo 0.18 (pedir cuando queden 9 acciones o más)\nlatencia 0.6 s, n=50, 30 Hz -> g mínimo 0.36 (pedir cuando queden 18 acciones o más)",
+      "pie": "Cuentas de dimensionamiento. Los 16 bytes por parámetro del ajuste completo suponen pesos, gradientes y dos momentos de Adam en fp32; no incluyen activaciones, que dependen del lote y de la cantidad de tokens. Corrido con python3; salida real."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Parámetros de tres políticas que podés entrenar con LeRobot",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "ACT",
+            "SmolVLA (smolvla_base)",
+            "π0"
+          ],
+          "datasets": [
+            {
+              "label": "Millones de parámetros",
+              "data": [
+                80,
+                450,
+                3300
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "type": "logarithmic",
+              "title": {
+                "display": true,
+                "text": "Millones de parámetros (escala logarítmica)"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Fuentes: página ACT de la doc de LeRobot (unos 80 M), página SmolVLA de la doc (450 M) y paper de π0 (unos 3.300 M: VLM de 3.000 M más experto de 300 M)."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "ACT, SmolVLA y π0 lado a lado",
+      "columnas": [
+        "",
+        "ACT",
+        "SmolVLA",
+        "π0"
+      ],
+      "filas": [
+        [
+          "Tipo",
+          "Especialista por tarea",
+          "VLA generalista compacto",
+          "VLA generalista grande"
+        ],
+        [
+          "Lenguaje",
+          "No usa instrucción",
+          "Sí",
+          "Sí"
+        ],
+        [
+          "Generador de acciones",
+          "Transformer + CVAE",
+          "Experto de flow matching (unos 100 M)",
+          "Experto de flow matching (unos 300 M)"
+        ],
+        [
+          "Preentrenamiento",
+          "Ninguno: desde cero",
+          "481 datasets de la comunidad, 10,6 M de cuadros",
+          "Unas 10.000 horas, 7 configuraciones, 68 tareas"
+        ],
+        [
+          "Éxito medio en SO-100 real (paper de SmolVLA)",
+          "48,3 %",
+          "78,3 %",
+          "61,7 %"
+        ]
+      ],
+      "pie": "Datos de los papers de ACT, SmolVLA y π0 y de la documentación de LeRobot. La fila de éxito es una sola comparación multitarea del paper de SmolVLA, no un ranking general."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: ¿me entra el modelo y anda a tiempo?",
+      "md": "Antes de bajar un VLA, conviene hacer estas cuentas con lápiz. Supuesto: GPU de 24 GB, robot a 30 Hz.",
+      "pasos": [
+        "Pesos de SmolVLA en bfloat16: 450 M × 2 bytes = 0,9 GB. Entra de sobra para inferencia. Ajuste completo con Adam en fp32: 450 M × 16 bytes = 7,2 GB más activaciones: entra en 24 GB con un lote moderado.",
+        "Pesos de π0 en bfloat16: 3.300 M × 2 = 6,6 GB: la inferencia entra. Ajuste completo: 3.300 M × 16 = 52,8 GB: no entra. Opciones: `train_expert_only=true` (solo se entrenan unos 300 M: 300 M × 16 = 4,8 GB de estado de optimización más los 6,6 GB del modelo congelado) y `gradient_checkpointing`.",
+        "Fragmento de 50 acciones a 30 Hz: 50 / 30 = 1,67 s de movimiento por consulta. A 50 Hz (el máximo de π0) serían 1,0 s.",
+        "Inferencia: 10 pasos de Euler. Si cada paso del experto tarda 15 ms y el prefijo 60 ms (valores supuestos para el ejemplo), la consulta tarda 60 + 10 × 15 = 210 ms.",
+        "Umbral asíncrono: 0,21 s × 30 Hz = 6,3 acciones, así que $g \\geq 6{,}3 / 50 \\approx 0{,}13$. Con $g = 0{,}2$ (pedir cuando quedan 10 acciones) hay margen; con inferencia sincrónica el robot se frenaría 0,21 s cada 1,67 s, un 11 % del tiempo."
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes, costos y un caso real",
+      "md": "**Errores comunes:**\n\n- **Esperar que el modelo base funcione sin ajuste.** La doc de SmolVLA es explícita: hay que ajustarlo con datos propios.\n- **Nombres de cámaras que no coinciden.** Sin `--rename_map`, SmolVLA falla con un error de características.\n- **Instrucciones distintas al grabar y al ejecutar.** El modelo aprendió con el texto de `single_task`; usá la misma frase en `--task`.\n- **Pocas demos o sin variación.** 25 episodios no alcanzaron en el dataset de referencia; cubrí cada variación con varias demos.\n- **Ajustar todo con muy pocos datos.** Corrés el riesgo de que el VLM olvide su conocimiento general. Empezá congelando el codificador visual o entrenando solo el experto.\n- **Ignorar la latencia.** Un modelo que tarda más que el fragmento que produce deja al robot quieto. Medí antes de culpar a la política.\n\n**Costos.** El curso y LeRobot son gratis y los modelos `smolvla_base` y `pi0_base` se descargan del Hub (π0 con licencia Apache 2.0 según la doc). El gasto real está en el hardware del robot, en las horas de demostraciones y en la GPU: unas 4 horas de A100 para ajustar SmolVLA según la doc, o trabajos en la nube de Hugging Face cobrados por segundo.\n\n**Caso real.** El experimento del paper de SmolVLA con el SO-100 es el mejor resumen del curso entero: un brazo de cientos de euros, datos grabados por la comunidad y un modelo de 450 M de parámetros lograron 78,3 % de éxito medio en agarrar y ubicar, apilar y clasificar (75 %, 90 % y 70 %), por encima de un modelo de miles de millones entrenado con datos industriales y de un especialista entrenado desde cero."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: hacé que el lenguaje importe",
+      "md": "Extendé el primer juguete de esta lección.",
+      "pasos": [
+        "Agregá un tercer cubo, verde, con su palabra en el vocabulario y su posición en la observación.",
+        "Agregá la instrucción 'agarrá el cubo que no es rojo', que elige al azar entre azul y verde. ¿La bolsa de palabras la distingue de 'agarrá el cubo rojo'?",
+        "Duplicá los rasgos de Fourier a 3.000 y compará el porcentaje 'a ninguno' en el caso bimodal.",
+        "Medí cuántas demos (40.000, 10.000, 2.000) necesitás para que 'rojo' y 'azul' sigan dando más de 95 % de aciertos.",
+        "Explicá en tres frases qué parte de un VLA real cumple cada pieza del juguete."
+      ],
+      "listo": "Está bien si notás que la bolsa de palabras ve 'rojo' en las dos instrucciones y no entiende la negación (por eso los VLA usan un modelo de lenguaje y no una bolsa de palabras), si más rasgos bajan el porcentaje 'a ninguno' del caso bimodal, y si con muchas menos demos empeoran primero los casos ambiguos.",
+      "solucion": "La bolsa de palabras solo marca presencia: 'agarrá el cubo que no es rojo' activa 'rojo' igual que 'agarrá el cubo rojo' (y 'no' ni siquiera está en el vocabulario), así que el modelo los confunde. Un VLM entiende el orden y la negación. Más rasgos dan más capacidad al experto de acciones y mejoran el caso bimodal; más pasos de Euler no arreglan un campo de velocidades mal aprendido (el juguete lo muestra: 11 % y 9 % entre los cubos con 10 y 30 pasos). Correspondencia: bolsa de palabras = codificador de lenguaje del VLM; posiciones de los cubos = codificador visual; rasgos + mínimos cuadrados = experto de acciones; integración de Euler = muestreo de flow matching."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Un **VLA** junta un **VLM preentrenado** (que ya entiende imágenes y lenguaje) con un **experto de acciones** que genera fragmentos continuos por **flow matching**. El preentrenamiento con muchos robots y tareas, más un ajuste con unas decenas de demos propias, reemplaza el entrenar desde cero de ACT. π0 apuesta por escala (3.300 M de parámetros, 10.000 horas de datos); **SmolVLA** muestra que con 450 M, datos de la comunidad y buena ingeniería de inferencia se puede competir. La instrucción en texto no es un adorno: **es lo que vuelve multitarea a la política y desambigua las demostraciones**."
+    }
+  ],
+  "resumen": [
+    "Una **política generalista** se preentrena con muchas tareas y robots y se ajusta con pocos datos propios.",
+    "Un **VLA** recibe imágenes, una instrucción y el estado, y devuelve acciones; se arma con un **VLM preentrenado** y un **experto de acciones**.",
+    "**π0** usa PaliGemma (3.000 M) más un experto de 300 M, flow matching, fragmentos de 50 acciones hasta 50 Hz y unas 10.000 horas de datos.",
+    "**SmolVLA** tiene unos 450 M de parámetros, se preentrena con 481 datasets de la comunidad y en el SO-100 real logró 78,3 % de éxito medio en su paper.",
+    "Ajustar bien requiere unos 50 episodios bien repartidos, el mismo texto de tarea y cuidar memoria y latencia."
+  ],
+  "glosario": [
+    {
+      "es": "Modelo visión-lenguaje-acción",
+      "en": "vision-language-action model (VLA)",
+      "def": "Política que recibe imágenes, una instrucción en texto y el estado del robot, y devuelve acciones."
+    },
+    {
+      "es": "Experto de acciones",
+      "en": "action expert",
+      "def": "Parte de un VLA que convierte las representaciones del VLM en acciones continuas, por ejemplo con flow matching."
+    },
+    {
+      "es": "Política generalista",
+      "en": "generalist robot policy",
+      "def": "Política preentrenada con muchas tareas y robots, que se ajusta con pocos datos para una tarea nueva."
+    },
+    {
+      "es": "Política condicionada por lenguaje",
+      "en": "language-conditioned policy",
+      "def": "Política cuyo comportamiento depende de una instrucción en lenguaje natural."
+    },
+    {
+      "es": "Encarnación",
+      "en": "embodiment",
+      "def": "El cuerpo concreto del robot (cinemática, sensores, actuadores) para el que se generan acciones."
+    },
+    {
+      "es": "π0",
+      "en": "pi-zero",
+      "def": "VLA de Physical Intelligence basado en PaliGemma con un experto de acciones de flow matching."
+    },
+    {
+      "es": "SmolVLA",
+      "en": "SmolVLA",
+      "def": "VLA compacto de Hugging Face, de unos 450 M de parámetros, entrenado con datasets de la comunidad."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "¿Por qué π0 y SmolVLA parten de un VLM preentrenado en lugar de entrenar todo con datos de robots?",
+      "opciones": [
+        "Porque los VLM ya generan acciones de motores",
+        "Porque así heredan conocimiento semántico de internet que los datos de robots no alcanzan a dar",
+        "Porque los VLM no necesitan ajuste",
+        "Porque los datos de robots son demasiado grandes"
+      ],
+      "correcta": 1,
+      "explicacion": "Los datos de robots son escasos; el VLM aporta comprensión de escenas e instrucciones aprendida a escala de internet."
+    },
+    {
+      "pregunta": "Tu dataset usa cámaras 'top' y 'wrist' y querés ajustar `smolvla_base`. ¿Qué necesitás?",
+      "opciones": [
+        "Renombrar los archivos MP4 a mano",
+        "Nada: SmolVLA detecta las cámaras solo",
+        "Pasar --rename_map para mapearlas a camera1 y camera2, al entrenar y al evaluar",
+        "Usar --policy.type=act"
+      ],
+      "correcta": 2,
+      "explicacion": "smolvla_base espera camera1, camera2 y camera3; sin el mapa, el entrenamiento falla con un error de características."
+    },
+    {
+      "pregunta": "Según su paper, ¿cuántos pasos de integración usa π0 en la inferencia y qué se guarda en caché?",
+      "opciones": [
+        "10 pasos de Euler; el prefijo de imágenes, texto y estado se calcula una vez",
+        "100 pasos de DDPM; nada",
+        "1 paso; todo el modelo",
+        "50 pasos; solo las imágenes"
+      ],
+      "correcta": 0,
+      "explicacion": "π0 integra en 10 pasos (δ = 0,1) y reutiliza las claves y valores del prefijo; solo recalcula la parte de las acciones."
+    },
+    {
+      "pregunta": "Tenés una GPU de 24 GB. ¿Cuál es la forma razonable de ajustar π0?",
+      "opciones": [
+        "Ajuste completo en fp32 con Adam",
+        "No se puede ajustar en ninguna GPU",
+        "Pasarlo a ACT",
+        "Congelar el VLM con train_expert_only, usar bfloat16 y gradient checkpointing"
+      ],
+      "correcta": 3,
+      "explicacion": "El ajuste completo pide del orden de 53 GB solo en pesos y estado de Adam; congelar el VLM y bajar la precisión lo hace entrar."
+    },
+    {
+      "pregunta": "En el paper de SmolVLA, ¿qué pasó con el tamaño del modelo en LIBERO?",
+      "opciones": [
+        "El modelo de 0,24 B superó a todos",
+        "El éxito medio subió de 82,75 % (0,24 B) a 87,3 % (0,45 B) y 88,75 % (2,25 B)",
+        "No hubo diferencias",
+        "El modelo de 2,25 B empeoró"
+      ],
+      "correcta": 1,
+      "explicacion": "Más parámetros ayudan, con rendimientos decrecientes: una muestra chica de las leyes de escala que anuncia el curso."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Robotics Course: From Classical to Learning-Based Robotics (anuncio de la Unidad 7)",
+      "url": "https://huggingface.co/learn/robotics-course/unit2/5"
+    },
+    {
+      "nombre": "Capuano et al. (2025), Robot Learning: A Tutorial, capítulo 5",
+      "url": "https://arxiv.org/html/2510.12403v1"
+    },
+    {
+      "nombre": "Black et al. (2024), π0: A Vision-Language-Action Flow Model for General Robot Control",
+      "url": "https://arxiv.org/abs/2410.24164"
+    },
+    {
+      "nombre": "Shukor et al. (2025), SmolVLA",
+      "url": "https://arxiv.org/abs/2506.01844"
+    },
+    {
+      "nombre": "LeRobot docs: SmolVLA",
+      "url": "https://huggingface.co/docs/lerobot/smolvla"
+    },
+    {
+      "nombre": "LeRobot docs: π₀ (Pi0)",
+      "url": "https://huggingface.co/docs/lerobot/pi0"
+    },
+    {
+      "nombre": "Robotics Course: LeRobot, An Open-Source Library (RT-1 y Open X-Embodiment)",
+      "url": "https://huggingface.co/learn/robotics-course/unit1/2"
+    }
+  ],
+  "verificado": "2026-12-19",
+  "videos": [
+    {
+      "titulo": "SmolVLA explained: a 450M robot model that rivals much bigger VLAs",
+      "url": "https://www.youtube.com/watch?v=_epOiQ_dHyg",
+      "idioma": "en",
+      "tema": "SmolVLA",
+      "verificado": "2026-12-19"
+    },
+    {
+      "titulo": "Pi.0 Deep Dive: Flow Matching in Vision-Language-Action Models",
+      "url": "https://www.youtube.com/watch?v=CnnkU-9MWT4",
+      "idioma": "en",
+      "tema": "Flow matching en π0",
+      "verificado": "2026-12-19"
+    },
+    {
+      "titulo": "Introducing π0: The First Generalist Policy for Physical Intelligence",
+      "url": "https://www.youtube.com/watch?v=YyXCMhnb_lU",
+      "idioma": "en",
+      "tema": "Presentación de π0",
+      "verificado": "2026-12-19"
+    }
+  ]
+}

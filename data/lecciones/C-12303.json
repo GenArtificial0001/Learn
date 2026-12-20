@@ -1,0 +1,363 @@
+{
+  "id": "C-12303",
+  "titulo": "Unidad 5 (Coming Soon): aprendizaje por refuerzo, según el capítulo 3 del tutorial",
+  "subtitulo": "Del MDP y SAC a HIL-SERL: cómo entrenar con prueba y error en un robot real, con recompensas aprendidas y simuladores aleatorizados",
+  "modulo": "Hugging Face · Robotics Course · Módulo 3",
+  "programa": "hugging-face-robotics-course",
+  "minutos": 28,
+  "nivel": "intermedio",
+  "objetivos": [
+    "Formular una tarea de robot como MDP y calcular retornos y actualizaciones de Q a mano",
+    "Explicar por qué los métodos fuera de política como SAC son más eficientes en muestras que PPO",
+    "Describir cómo RLPD, SERL y HIL-SERL usan datos previos, clasificadores de recompensa e intervenciones humanas",
+    "Ejecutar el flujo de HIL-SERL de LeRobot y saber qué hace cada paso",
+    "Evaluar la brecha entre simulación y realidad y usar aleatorización del dominio con criterio"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla el **módulo 3** del *Robotics Course* de **Hugging Face**: la **Unidad 5, Reinforcement Learning**. Una aclaración importante: al 19 de diciembre de 2026 esa unidad figura en el temario oficial como *Coming Soon* y todavía no tiene páginas. El curso dice basarse en el tutorial *Robot Learning: A Tutorial* (Capuano y colegas, arXiv 2510.12403), y su **capítulo 3, Robot (Reinforcement) Learning**, trata el tema que anuncia la unidad. Como la unidad no publica temas, tomamos los de ese capítulo, en su orden:\n\n1. Una introducción (concisa) al aprendizaje por refuerzo\n2. Aprendizaje por refuerzo en el mundo real para robótica\n3. RL eficiente en muestras\n4. RL eficiente en muestras y basado en datos\n5. RL eficiente en muestras, basado en datos y en el mundo real\n6. Ejemplo de código: RL en el mundo real\n7. Límites del RL en la robótica real: simuladores y diseño de recompensas\n\nAdemás cubrimos lo que la Unidad 2 del curso anuncia para esta unidad: **diseñar señales de recompensa**, métodos de RL que **mejoran con el tiempo**, **eficiencia de muestras** (aprender con poca interacción real) y **cómo implementa LeRobot el RL**. Si necesitás la base, en Learn tenés [Procesos de decisión de Markov (MDP)](#/leccion/L-014), [Aprendizaje por refuerzo: recompensa, política, Q-learning](#/leccion/L-027) y [Aprendizaje por refuerzo profundo](#/leccion/L-041)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Una introducción (concisa) al aprendizaje por refuerzo",
+      "md": "**El marco: un MDP.** El tutorial modela la interacción robot-entorno como un **proceso de decisión de Markov** de horizonte finito y tiempo discreto, la tupla $\\mathcal{M} = \\langle \\mathcal{S}, \\mathcal{A}, \\mathcal{D}, r, \\gamma, \\rho, T \\rangle$: estados, acciones, dinámica de transición $\\mathcal{D}(s_t, a_t, s_{t+1}) = \\mathbb{P}(s_{t+1} \\mid s_t, a_t)$, recompensa, factor de descuento, distribución del estado inicial y horizonte. En un brazo, el estado puede ser la posición de las articulaciones más la imagen de la cámara; la acción, el movimiento del efector; la recompensa, 1 si el cubo quedó levantado.\n\n**Trayectoria, retorno y objetivo.** Una trayectoria $\\tau$ es la secuencia de estados y acciones. Su **retorno descontado** es $G(\\tau) = \\sum_{t=0}^{T-1} \\gamma^t r_t$, y la política $\\pi_\\theta$ se entrena para maximizar el retorno esperado:\n\n$$J(\\pi_\\theta) = \\mathbb{E}_{\\tau \\sim \\mathbb{P}_{\\theta;\\mathcal{D}}}[G(\\tau)], \\qquad \\pi^* = \\arg\\max_\\theta J(\\pi_\\theta)$$\n\nEl tutorial remarca que el agente **observa** la dinámica pero no la controla: $J$ solo cambia con la política. Un dato útil: con descuento $\\gamma$, el **horizonte efectivo** es $1/(1-\\gamma)$. Con $\\gamma = 0{,}95$, la política \"mira\" unos 20 pasos adelante.\n\n**Funciones de valor y Bellman.** $V_\\pi(s)$ es el retorno esperado desde $s$ siguiendo $\\pi$; $Q_\\pi(s, a)$, el retorno esperado si primero hacés $a$ y después seguís $\\pi$. Se relacionan así:\n\n$$Q_\\pi(s_t, a_t) = \\mathbb{E}_{s_{t+1}}[r_t + \\gamma V_\\pi(s_{t+1})], \\qquad V_\\pi(s_t) = \\mathbb{E}_{a_t \\sim \\pi}[Q_\\pi(s_t, a_t)]$$\n\n**Q-learning y DQN.** La iteración de valor aplica la actualización de optimalidad de Bellman $Q_{i+1}(s_t, a_t) \\leftarrow \\mathbb{E}[r_t + \\gamma \\max_{a'} Q_i(s_{t+1}, a')]$. **DQN** parametriza $Q_\\theta$ con una red y minimiza el error de diferencia temporal (TD) $\\mathcal{L}(\\theta_i) = \\mathbb{E}[(y_i - Q_{\\theta_i}(s, a))^2]$ con $y_i = r + \\gamma \\max_{a'} Q_{\\theta_{i-1}}(s', a')$. El problema para robots: con **acciones continuas** (ángulos, velocidades) ese máximo sobre las acciones no se puede calcular.\n\n**Gradiente de política determinista y DDPG.** La salida es una política determinista $a_t = \\mu_\\phi(s_t)$ que se mueve en la dirección que hace crecer $Q$: $d_\\phi = \\mathbb{E}_{s_t}[\\nabla_a Q(s_t, a)|_{a = \\mu_\\phi(s_t)} \\cdot \\nabla_\\phi \\mu_\\phi(s_t)]$. Es un esquema **actor-crítico**: el crítico $Q$ evalúa y el actor $\\mu$ elige. **DDPG** lo extiende a observaciones de alta dimensión y acciones continuas, con el objetivo TD $y_i = r_t + \\gamma Q_{\\theta_{i-1}}(s_{t+1}, \\mu_\\phi(s_{t+1}))$.\n\n**SAC: máxima entropía.** *Soft Actor-Critic* suma al objetivo un premio por la **entropía** de la política, $J(\\pi) = \\sum_t \\mathbb{E}[r_t + \\alpha \\mathcal{H}(\\pi(\\cdot \\mid s_t))]$: prefiere políticas que logran la tarea **sin volverse deterministas antes de tiempo**, lo que mejora la exploración y la robustez. Su objetivo TD es $y_i = r_t + \\gamma(Q_{\\theta_{i-1}}(s_{t+1}, a_{t+1}) - \\alpha \\log \\pi_\\phi(a_{t+1} \\mid s_{t+1}))$ con $a_{t+1} \\sim \\pi_\\phi$, y la política se actualiza proyectándola sobre una familia manejable con una divergencia KL hacia $\\exp(Q)$ normalizado. SAC es el algoritmo base de todo lo que sigue."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: retorno, horizonte y una actualización de Q",
+      "md": "Las cuentas centrales del RL, sin computadora. Después compará con la última parte de la salida del primer juguete.",
+      "pasos": [
+        "Retorno de la secuencia de recompensas (0, 0, 0, 1) con $\\gamma = 0{,}95$: $G = 0{,}95^3 \\cdot 1 = 0{,}857375$. Llegar en 4 pasos vale menos que llegar en 1 (que daría 1): el descuento premia ser rápido.",
+        "Horizonte efectivo con $\\gamma = 0{,}95$: $1/(1 - 0{,}95) = 20$ pasos. Con $\\gamma = 0{,}99$ serían 100: más paciencia, pero aprender cuesta más.",
+        "Actualización de Q-learning con tasa $\\alpha = 0{,}5$: estás en $s = 14$, vas a la derecha y llegás a la meta 15 con $r = 1$ (estado terminal). Objetivo $y = 1$. Si $Q(14, \\text{der}) = 0$, queda $0 + 0{,}5(1 - 0) = 0{,}5$.",
+        "Siguiente vez, desde $s = 13$ yendo a la derecha a $s' = 14$ con $r = 0$: $y = 0 + 0{,}95 \\cdot \\max_{a'} Q(14, a') = 0{,}95 \\cdot 0{,}5 = 0{,}475$, y $Q(13, \\text{der})$ pasa de 0 a 0,2375. Así se propaga el valor hacia atrás, un estado por vez.",
+        "Con recompensa escasa, la información viaja de a un estado por actualización desde la meta: si la meta está a 15 pasos, hace falta llegar a ella muchas veces antes de que el estado inicial 'sepa' hacia dónde ir. Eso explica los miles de pasos del juguete.",
+        "Con un replay buffer, cada paso real permite 16 actualizaciones con transiciones viejas: la misma experiencia propaga el valor más rápido. Es lo que hace a los métodos fuera de política (off-policy) como SAC más eficientes en muestras."
+      ]
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: Q-learning con recompensa escasa o densa, con y sin replay buffer",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\n# Un gripper sobre un riel de 20 posiciones; tiene que llegar a la posición 15.\n# Acciones: 0 = izquierda, 1 = quedarse, 2 = derecha. Episodios de hasta 40 pasos.\nN, META, H, gamma = 20, 15, 40, 0.95\n\ndef paso(s, a):\n    s2 = int(np.clip(s + (a - 1), 0, N - 1))\n    return s2, s2 == META\n\ndef recompensa(s2, llego, tipo):\n    if tipo == \"escasa\":\n        return 1.0 if llego else 0.0\n    return (1.0 if llego else 0.0) - 0.05 * abs(s2 - META) / N   # densa: castiga la distancia\n\ndef politica_ok(Q):\n    s = 0\n    for _ in range(H):\n        s, llego = paso(s, int(np.argmax(Q[s])))\n        if llego:\n            return True\n    return False\n\ndef entrenar(tipo, replay, seed, eps=0.2, alpha=0.5, max_pasos=20000):\n    rng = np.random.default_rng(seed)\n    Q = np.zeros((N, 3))\n    buffer, pasos_env = [], 0\n    while pasos_env < max_pasos:\n        s = 0\n        for _ in range(H):\n            a = rng.integers(3) if rng.random() < eps else int(rng.choice(np.flatnonzero(Q[s] == Q[s].max())))\n            s2, llego = paso(s, a)\n            r = recompensa(s2, llego, tipo)\n            pasos_env += 1\n            buffer.append((s, a, r, s2, llego))\n            lote = [buffer[-1]] if not replay else [buffer[i] for i in rng.integers(len(buffer), size=16)]\n            for (si, ai, ri, s2i, fin) in lote:          # actualización de Q-learning (fuera de política)\n                y = ri + (0.0 if fin else gamma * Q[s2i].max())\n                Q[si, ai] += alpha * (y - Q[si, ai])\n            s = s2\n            if llego:\n                break\n        if politica_ok(Q):\n            return pasos_env\n    return max_pasos\n\nfor tipo in [\"escasa\", \"densa\"]:\n    for replay in [False, True]:\n        r = [entrenar(tipo, replay, s) for s in range(20)]\n        print(f\"recompensa {tipo:6} | replay buffer: {str(replay):5} | pasos en el robot hasta resolver: \"\n              f\"mediana {int(np.median(r)):5}, peor {max(r):5}\")\n\n# Cuentas de la teoría\nprint(\"\\nhorizonte efectivo 1/(1-gamma):\", round(1/(1-gamma), 1), \"pasos\")\nG = sum(gamma**t * r for t, r in enumerate([0, 0, 0, 1]))\nprint(\"retorno descontado de (0, 0, 0, 1):\", round(G, 4))",
+      "salida": "recompensa escasa | replay buffer: False | pasos en el robot hasta resolver: mediana 14834, peor 20000\nrecompensa escasa | replay buffer: True  | pasos en el robot hasta resolver: mediana  7289, peor 20000\nrecompensa densa  | replay buffer: False | pasos en el robot hasta resolver: mediana   468, peor   501\nrecompensa densa  | replay buffer: True  | pasos en el robot hasta resolver: mediana   127, peor   175\n\nhorizonte efectivo 1/(1-gamma): 20.0 pasos\nretorno descontado de (0, 0, 0, 1): 0.8574",
+      "pie": "Un gripper en un riel de 20 posiciones debe llegar a la posición 15. Se cuenta cuántos pasos en el 'robot' hacen falta hasta que la política codiciosa llega a la meta (20 semillas; tope de 20.000 pasos). Corrido con python3 y numpy; salida real."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Aprendizaje por refuerzo en el mundo real para robótica",
+      "md": "En simulación, un algoritmo puede gastar millones de pasos. En un brazo real, cada paso es tiempo, desgaste y riesgo. El tutorial ordena la respuesta en **tres escalones** de alcance creciente, donde cada uno ataca un límite del anterior: primero gastar menos pasos (**eficiencia de muestras**), después aprovechar datos ya grabados (**basado en datos**) y por último funcionar con un robot real y una persona supervisando (**mundo real**).\n\nAntes de verlos, conviene tener claros los problemas que el tutorial enumera para el RL sobre hardware:\n\n- **Seguridad y supervisión.** Al principio la exploración produce acciones erráticas: desgaste, autocolisiones, límites de articulaciones violados, daño del hardware. Hacen falta salvaguardas externas (watchdogs, paradas de emergencia) y, con ellas, mucha supervisión humana.\n- **Reinicios manuales.** Entre episodios alguien tiene que volver a poner el cubo en su lugar. Eso frena todo.\n- **Muestras caras.** Aun los algoritmos eficientes necesitan muchas transiciones, y juntarlas en hardware es lento.\n\nLa parte buena es que la tarea real no necesita ser de horas: la documentación de HIL-SERL en LeRobot recomienda tareas de **5 a 10 segundos** de horizonte, imágenes de **128 × 128** (o 64 × 64 para ahorrar memoria de GPU) y recortar la imagen al área de trabajo, porque el RL visual es muy sensible a distracciones del fondo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "RL eficiente en muestras",
+      "md": "**On-policy frente a off-policy.** Los métodos **on-policy** como **PPO** o TRPO aprenden solo de datos generados por la política actual: cada vez que la política cambia, los datos viejos se tiran. Los **off-policy** como **DDPG** y **SAC** guardan cada transición $(s, a, r, s')$ en un **replay buffer** y la reutilizan muchas veces para actualizar el crítico, porque la ecuación de Bellman vale para cualquier transición, venga de la política que venga. El tutorial lo marca como la primera palanca de eficiencia: SAC es más eficiente en muestras que PPO justamente por el buffer.\n\nEl buffer tiene otra ventaja que abre el escalón siguiente: **puede contener datos que no generó el agente**, por ejemplo demostraciones humanas grabadas antes.\n\nEn el juguete se ve el efecto en números: con recompensa densa, el replay buffer baja la mediana de pasos necesarios de 468 a 127; con recompensa escasa, de 14.834 a 7.289. La misma experiencia rinde más."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "RL eficiente en muestras y basado en datos",
+      "md": "**RLPD** (*Reinforcement Learning with Prior Data*, Ball y colegas, 2023) es un método que pasa de datos **offline** a aprendizaje **online** construido sobre SAC. Según el tutorial, tiene tres decisiones de diseño:\n\n- **No preentrena**: arranca directamente el aprendizaje online.\n- **Muestreo simétrico**: en cada actualización, la mitad del lote sale del buffer **offline** (demostraciones o datos previos) y la otra mitad del buffer **online** (lo que el agente juntó). Así los datos previos guían desde el principio sin que el agente quede atado a ellos.\n- **Estabilidad**: usa **LayerNorm** en las redes y un **ensamble** de críticos para formar el objetivo TD, lo que evita que el crítico sobreestime valores de acciones que nunca vio.\n\nLa intuición: las demostraciones le muestran al agente dónde está la recompensa, y el RL le permite superar a quien demostró y corregir donde las demos no alcanzan."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "RL eficiente en muestras, basado en datos y en el mundo real",
+      "md": "Dos trabajos llevan esto a robots reales.\n\n**SERL** (Luo y colegas) es un conjunto de herramientas que incluye entrenar **clasificadores de recompensa** y aprender controladores **hacia adelante y hacia atrás**: el controlador hacia atrás **reinicia** el entorno (devuelve el objeto a su lugar), lo que permite entrenar episodio tras episodio sin que una persona intervenga cada vez. Estado y acción se expresan en el marco del efector al inicio, con poses iniciales aleatorias.\n\n**HIL-SERL** (*Human-in-the-Loop* SERL, Luo y colegas, 2024) suma **correcciones humanas durante el entrenamiento**: cuando la política está por fallar, una persona toma el control (con un joystick o con el brazo líder), corrige y devuelve el control. Esas intervenciones van a los **dos** buffers, offline y online, así que se muestrean más seguido. El tutorial reporta que HIL-SERL llega a **más del 99 % de éxito** en tareas de manipulación diversas con **1 a 2 horas** de entrenamiento. La documentación de LeRobot agrega que una corrida exitosa empieza con muchas intervenciones que van bajando a medida que la política mejora, y que la figura del paper muestra que las intervenciones reducen en alrededor de un cuarto los pasos necesarios para llegar a la recompensa máxima.\n\n**El clasificador de recompensa** resuelve el diseño de recompensas a mano: se entrena un clasificador $c$ con ejemplos de éxito $e^+$ y de fracaso $e^-$, y la recompensa es\n\n$$r(s) = \\log c(e^+ \\mid s)$$\n\nEs decir, cuanto más seguro está el clasificador de que la imagen muestra la tarea cumplida, mayor la recompensa. En LeRobot se activa con un umbral de éxito (0,5 por defecto; 0,7 en el ejemplo de la doc)."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "HIL-SERL: actor, aprendiz y persona en el bucle",
+      "mermaid": "flowchart LR\n  H[\"Persona con joystick o brazo líder\"] -- \"interviene si va a fallar\" --> A[\"Actor: ejecuta la política en el robot\"]\n  A --> R[\"Clasificador de recompensa: r = log c(éxito | imagen)\"]\n  R --> A\n  A -- \"transiciones\" --> ON[\"Buffer online\"]\n  A -- \"intervenciones\" --> OFF[\"Buffer offline con demos\"]\n  OFF --> L[\"Aprendiz: actualiza SAC con lotes mitad y mitad\"]\n  ON --> L\n  L -- \"parámetros nuevos\" --> A",
+      "pie": "Basado en la descripción de HIL-SERL del capítulo 3 del tutorial y en la guía Train a Robot with RL de LeRobot (actor y aprendiz en procesos separados)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Ejemplo de código: RL en el mundo real",
+      "md": "El código del tutorial organiza HIL-SERL en **cuatro scripts** con una arquitectura actor-aprendiz que se comunica por colas:\n\n1. **Clasificador de recompensa** (`01_reward_classifier.py`): carga el dataset de ejemplo `lerobot/example_hil_serl_dataset`, usa `microsoft/resnet-18` como columna vertebral de imagen, entrena 5 épocas con lotes de 16 y publica el modelo en el Hub.\n2. **Actor** (`02_actor.py`): corre la política congelada en el robot, elige una acción por paso, puntúa cada transición con el clasificador (recompensa 1,0 o más termina el episodio como éxito), guarda en `complementary_info` si hubo intervención humana y carga parámetros nuevos sin bloquearse.\n3. **Aprendiz** (`03_learner.py`): Adam con tasa de aprendizaje `3e-4`, 16 transiciones de cada buffer por actualización (lote de 32), arranca cuando el buffer online junta suficientes pasos, y manda parámetros al actor cada 10 pasos. Solo las transiciones con intervención humana van al buffer offline.\n4. **Principal** (`04_hil_serl.py`): configura el brazo seguidor y el líder SO-100, el procesador en modo `leader` y SAC, y lanza los dos procesos.\n\nEn la versión actual de la documentación de LeRobot, el mismo flujo se usa con módulos de línea de comandos y archivos de configuración JSON, que es lo que mostramos abajo. Los pasos son: encontrar los límites del espacio de trabajo del efector, grabar unas pocas demostraciones (15 en el ejemplo de levantar un cubo), elegir el recorte de imagen, entrenar (opcional) el clasificador y lanzar aprendiz y actor en dos terminales."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "HIL-SERL con LeRobot, de las demos al entrenamiento",
+      "lenguaje": "bash",
+      "codigo": "pip install -e \".[hilserl]\"\n\n# 1. Límites del espacio de trabajo del efector (moviendo el brazo por la zona de la tarea)\nlerobot-find-joint-limits --urdf_path=... --target_frame_name=gripper   # + datos de tu robot\n\n# 2. Configuraciones de ejemplo y grabación de demostraciones (\"mode\": \"record\" en env_config.json)\nhf download lerobot/config_examples rl/env_config.json rl/train_config.json --repo-type dataset --local-dir .\npython -m lerobot.rl.gym_manipulator --config_path rl/env_config.json\n\n# 3. Recorte de la imagen al área de trabajo (ROI)\npython -m lerobot.rl.crop_dataset_roi --repo-id usuario/pick_lift_cube\n\n# 4. (Opcional) clasificador de recompensa\nlerobot-train --config_path reward_classifier_train_config.json\n\n# 5. Aprendiz y actor, cada uno en su terminal\npython -m lerobot.rl.learner --config_path rl/train_config.json\npython -m lerobot.rl.actor --config_path rl/train_config.json\n\n# 6. Mirar la tasa de intervenciones mientras entrena\ntrackio show --project <proyecto>",
+      "pie": "Comandos de la guía Train a Robot with RL (HIL-SERL) de la documentación de LeRobot. Requieren GPU NVIDIA, un robot real (el ejemplo usa SO-100/SO-101), el archivo URDF del robot y joystick, teclado o brazo líder. No se ejecutaron acá. Ojo de seguridad: los codificadores que necesitan trust_remote_code ejecutan código de terceros; la guía pide revisarlo antes."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Límites del RL en la robótica real: simuladores y diseño de recompensas",
+      "md": "**Simuladores y la brecha con la realidad.** Entrenar en simulación evita el riesgo físico y multiplica la velocidad, pero construir un buen simulador cuesta mucho. Además, la física simplificada, la **actuación instantánea** y las condiciones estáticas crean una **brecha entre simulación y realidad** (*sim-to-real gap*, o *reality gap*) que hace que una política perfecta en simulación falle en el robot.\n\n**Aleatorización del dominio** (*domain randomization*, Tobin y colegas, 2017). La idea: en cada episodio se sortean parámetros del simulador $\\xi \\sim \\Xi$ (masas, fricciones, demoras, colores, iluminación) para que la política no pueda depender de ningún valor exacto y aprenda algo **robusto** que también funcione en el mundo real, que pasa a ser \"una muestra más\". El tutorial marca sus límites:\n\n- **Qué** aleatorizar depende de la tarea.\n- **Cuánto** es difícil: poca variación no alcanza para transferir y demasiada **sobre-regulariza** y empeora el desempeño (Margolis y colegas, 2022).\n- Hay métodos automáticos: **AutoDR** (Akkaya y colegas, 2019) ensancha los rangos de a pasos fijos y puede desperdiciar datos; **DORAEMON** (Tiboni y colegas, 2024) maximiza la entropía de una distribución Beta; otros (Chebotar y colegas, 2019; Tiboni y colegas, 2023) ajustan la distribución con datos reales.\n- Aun con una buena distribución, simular con fidelidad tareas con mucho contacto o con objetos **deformables**, como doblar ropa, puede ser demasiado caro.\n\nEl segundo juguete lo muestra con un control PD sobre una masa: ajustado en un simulador ideal, llega al robot \"real\" (más pesado, con más fricción y 80 ms de demora) con un **sobrepico de 49,5 %**; ajustado con aleatorización, con **14,1 %**. Pagó un poco en el simulador (costo 0,1553 contra 0,1427) a cambio de mucha robustez.\n\n**Diseño de recompensas.** Las recompensas **densas** (que premian cada paso de progreso) necesitan experiencia humana y prueba y error, y son fáciles de \"hackear\": el agente encuentra cómo cobrar la recompensa sin hacer la tarea. Las **escasas** (1 al final si salió bien) son fáciles de definir pero muy difíciles de aprender, como muestra el primer juguete: miles de pasos frente a cientos. La respuesta del tutorial es el **clasificador de recompensa** de SERL y HIL-SERL, que convierte unas decenas de imágenes de éxito y fracaso en una recompensa usable.\n\nEstos límites son la motivación del módulo siguiente: el **aprendizaje por imitación** evita la exploración en el robot real y el diseño de recompensas, a cambio de necesitar demostraciones."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: aleatorización del dominio para cruzar de la simulación al robot",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\ndt, pasos = 0.01, 300          # 3 segundos a 100 Hz\n\ndef episodio(kp, kd, m, b, retardo, umax=40.0):\n    \"\"\"Lleva una masa de x=0 a x=1 con un control PD. Devuelve el costo (más bajo = mejor) y el sobrepico.\"\"\"\n    x, v, cola, costo, xmax = 0.0, 0.0, [0.0]*retardo, 0.0, 0.0\n    for _ in range(pasos):\n        u = float(np.clip(kp*(1.0 - x) - kd*v, -umax, umax))\n        cola.append(u)\n        u_aplicada = cola.pop(0)               # el actuador real llega tarde\n        a = (u_aplicada - b*v) / m\n        v += a*dt\n        x += v*dt\n        costo += ((1.0 - x)**2 + 0.0001*u**2) * dt\n        xmax = max(xmax, x)\n    return costo, xmax - 1.0\n\nkps = np.arange(10, 401, 10.0)\nkds = np.arange(1, 40.1, 1.0)\nrng = np.random.default_rng(1)\nmundos_aleatorios = [(rng.uniform(0.5, 2.0), rng.uniform(0.1, 1.0), int(rng.integers(0, 9))) for _ in range(12)]\n\ndef mejor(mundos):\n    best = None\n    for kp in kps:\n        for kd in kds:\n            c = np.mean([episodio(kp, kd, *w)[0] for w in mundos])\n            if best is None or c < best[0]:\n                best = (c, kp, kd)\n    return best\n\nc_sim, kp_sim, kd_sim = mejor([(1.0, 0.2, 0)])              # simulador ideal: masa 1, sin retardo\nc_dr, kp_dr, kd_dr = mejor(mundos_aleatorios)                # aleatorización de dominio\nprint(f\"Ganancias elegidas en el simulador ideal: kp={kp_sim:.0f}, kd={kd_sim:.1f}\")\nprint(f\"Ganancias elegidas con aleatorización:   kp={kp_dr:.0f}, kd={kd_dr:.1f}\")\n\nreal = (1.7, 0.8, 8)                                         # el robot \"real\": más pesado, más fricción, 80 ms de retardo\nfor nombre, kp, kd in [(\"simulador ideal\", kp_sim, kd_sim), (\"aleatorizado\", kp_dr, kd_dr)]:\n    c_s = episodio(kp, kd, 1.0, 0.2, 0)\n    c_r = episodio(kp, kd, *real)\n    print(f\"{nombre:16}: costo en sim {c_s[0]:.4f} | costo en el real {c_r[0]:.4f} | sobrepico en el real {100*c_r[1]:.1f} %\")\n\nprint(\"\\nmasa real (kg):       \", [0.5, 1.0, 1.5, 2.0, 2.5])\nfor nombre, kp, kd in [(\"ideal\", kp_sim, kd_sim), (\"aleatorizado\", kp_dr, kd_dr)]:\n    print(f\"sobrepico {nombre:13}:\", [round(100*episodio(kp, kd, m, 0.8, 8)[1], 1) for m in [0.5, 1.0, 1.5, 2.0, 2.5]])",
+      "salida": "Ganancias elegidas en el simulador ideal: kp=100, kd=14.0\nGanancias elegidas con aleatorización:   kp=60, kd=13.0\nsimulador ideal : costo en sim 0.1427 | costo en el real 0.4606 | sobrepico en el real 49.5 %\naleatorizado    : costo en sim 0.1553 | costo en el real 0.2886 | sobrepico en el real 14.1 %\n\nmasa real (kg):        [0.5, 1.0, 1.5, 2.0, 2.5]\nsobrepico ideal        : [57.5, 49.3, 49.0, 50.5, 52.4]\nsobrepico aleatorizado : [36.1, 11.2, 11.6, 17.9, 23.4]",
+      "pie": "Se eligen las ganancias de un control PD por búsqueda en grilla minimizando el costo medio, en un simulador ideal (masa 1 kg, sin demora) o en 12 simuladores sorteados (masa 0,5 a 2 kg, fricción 0,1 a 1, demora de 0 a 80 ms). Después se prueban en un robot 'real' distinto. Tarda unos 30 segundos. Corrido con python3 y numpy; salida real."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Sobrepico en el robot 'real' según la masa, con 80 ms de demora",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "0,5 kg",
+            "1,0 kg",
+            "1,5 kg",
+            "2,0 kg",
+            "2,5 kg"
+          ],
+          "datasets": [
+            {
+              "label": "Ajustado en simulador ideal (%)",
+              "data": [
+                57.5,
+                49.3,
+                49.0,
+                50.5,
+                52.4
+              ]
+            },
+            {
+              "label": "Ajustado con aleatorización (%)",
+              "data": [
+                36.1,
+                11.2,
+                11.6,
+                17.9,
+                23.4
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Masa real del sistema"
+              }
+            },
+            "y": {
+              "title": {
+                "display": true,
+                "text": "Sobrepico sobre la posición objetivo (%)"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Calculado con el segundo juguete de esta lección (fricción 0,8 y 80 ms de demora en todos los casos). Es un modelo de juguete de una masa con control PD, no un brazo."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Del Q-learning a HIL-SERL: qué agrega cada método",
+      "columnas": [
+        "Método",
+        "Qué agrega",
+        "Por qué importa en robots"
+      ],
+      "filas": [
+        [
+          "Q-learning / DQN",
+          "Aprende Q con la ecuación de Bellman; DQN usa una red",
+          "Base teórica; no sirve con acciones continuas por el máximo sobre acciones"
+        ],
+        [
+          "DDPG",
+          "Actor determinista + crítico, para acciones continuas",
+          "Permite controlar articulaciones con valores reales"
+        ],
+        [
+          "SAC",
+          "Premio por entropía y replay buffer",
+          "Explora mejor y reutiliza datos: más eficiente que PPO"
+        ],
+        [
+          "RLPD",
+          "Lotes mitad offline y mitad online, LayerNorm y ensambles",
+          "Aprovecha demostraciones previas sin preentrenar"
+        ],
+        [
+          "SERL",
+          "Clasificador de recompensa y controlador de reinicio",
+          "Menos diseño de recompensa y menos reinicios manuales"
+        ],
+        [
+          "HIL-SERL",
+          "Correcciones humanas durante el entrenamiento",
+          "Más de 99 % de éxito en 1 a 2 horas según el tutorial"
+        ]
+      ],
+      "pie": "Resumen del capítulo 3 de Robot Learning: A Tutorial (arXiv 2510.12403)."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: diseñá la recompensa y medí su efecto",
+      "md": "Usá el primer juguete para comparar formas de recompensa en el riel.",
+      "pasos": [
+        "Agregá un tercer tipo de recompensa, 'potencial': $r = \\gamma\\Phi(s') - \\Phi(s)$ con $\\Phi(s) = -|s - 15|/20$, más 1 al llegar.",
+        "Agregá un tipo 'hackeable': +0,1 cada vez que el gripper se mueve, sin importar hacia dónde, más 1 al llegar.",
+        "Corré las cuatro recompensas con replay buffer y 20 semillas, y anotá la mediana de pasos.",
+        "Para la recompensa hackeable, mirá la política aprendida desde la posición 0: ¿llega a la meta o se queda yendo y viniendo?",
+        "Escribí en tres frases cuál elegirías para un robot real y por qué."
+      ],
+      "listo": "Está bien si la recompensa por potencial resuelve en una cantidad de pasos parecida a la densa, la hackeable muestra el problema (el agente cobra moverse sin ir a la meta, o tarda más) y tu conclusión menciona que la recompensa por potencial no cambia cuál es la política óptima.",
+      "solucion": "La recompensa basada en potencial (Ng y colegas, 1999) suma $\\gamma\\Phi(s') - \\Phi(s)$, una diferencia que se cancela a lo largo de la trayectoria salvo los extremos, por eso no cambia la política óptima y guía igual que una densa. La hackeable paga por moverse: con $\\gamma = 0{,}95$, oscilar indefinidamente rinde hasta $0{,}1/(1-0{,}95) = 2$, más que el 1 de llegar, así que la política óptima puede ser no llegar nunca. En un robot real conviene la escasa con un clasificador de recompensa o una basada en potencial bien pensada, y siempre revisar los videos de lo que hace el agente."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "El RL formaliza el control como **maximizar el retorno** en un MDP, y para robots con acciones continuas la base es un **actor-crítico fuera de política** como SAC. En hardware real el problema no es el algoritmo sino **las muestras, la seguridad y la recompensa**: por eso los métodos que funcionan (RLPD, SERL, HIL-SERL) mezclan **datos previos**, **clasificadores de recompensa** y **personas que corrigen**. Y cuando se entrena en simulación, la **aleatorización del dominio** compra robustez para cruzar la brecha con la realidad, con el riesgo de exagerar."
+    }
+  ],
+  "resumen": [
+    "El tutorial modela el robot como un **MDP** y entrena políticas que maximizan el **retorno descontado**; el horizonte efectivo es $1/(1-\\gamma)$.",
+    "Con acciones continuas, DQN no alcanza: se usan **actor-crítico** como DDPG y **SAC**, que suma un premio por entropía.",
+    "Los métodos **fuera de política** reutilizan transiciones en un replay buffer; **RLPD** mezcla mitad datos previos y mitad datos nuevos en cada lote.",
+    "**HIL-SERL** combina SAC, demostraciones, un **clasificador de recompensa** $r = \\log c(e^+|s)$ e **intervenciones humanas**, y según el tutorial supera el 99 % de éxito en 1 a 2 horas.",
+    "La **brecha sim-to-real** se ataca con **aleatorización del dominio**, que da robustez pero puede sobre-regularizar; el diseño de recompensas sigue siendo el gran límite."
+  ],
+  "glosario": [
+    {
+      "es": "Retorno descontado",
+      "en": "discounted return",
+      "def": "Suma de recompensas futuras ponderadas por potencias del factor de descuento."
+    },
+    {
+      "es": "Replay buffer",
+      "en": "replay buffer",
+      "def": "Memoria de transiciones pasadas que un método fuera de política reutiliza para entrenar."
+    },
+    {
+      "es": "Soft Actor-Critic",
+      "en": "Soft Actor-Critic (SAC)",
+      "def": "Algoritmo actor-crítico fuera de política que maximiza retorno más entropía de la política."
+    },
+    {
+      "es": "Clasificador de recompensa",
+      "en": "reward classifier",
+      "def": "Modelo entrenado con ejemplos de éxito y fracaso cuya confianza se usa como recompensa."
+    },
+    {
+      "es": "Intervención humana",
+      "en": "human intervention",
+      "def": "Corrección de una persona durante el entrenamiento que se guarda como dato valioso."
+    },
+    {
+      "es": "Brecha entre simulación y realidad",
+      "en": "sim-to-real gap",
+      "def": "Diferencia de desempeño de una política entre el simulador y el robot real."
+    },
+    {
+      "es": "Aleatorización del dominio",
+      "en": "domain randomization",
+      "def": "Sortear parámetros del simulador en cada episodio para obtener una política robusta."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "¿Por qué DQN no se usa tal cual para controlar las articulaciones de un brazo?",
+      "opciones": [
+        "Porque no usa redes neuronales",
+        "Porque necesita el máximo de Q sobre todas las acciones, que no se puede calcular con acciones continuas",
+        "Porque solo funciona con recompensas densas",
+        "Porque es un método on-policy"
+      ],
+      "correcta": 1,
+      "explicacion": "El tutorial lo marca: el máximo sobre acciones es intratable en espacios continuos; por eso aparecen DPG, DDPG y SAC."
+    },
+    {
+      "pregunta": "En HIL-SERL, ¿a qué buffer van las transiciones con intervención humana?",
+      "opciones": [
+        "Solo al online",
+        "A ninguno: se descartan",
+        "Al offline y al online, así se muestrean más seguido",
+        "A un tercer buffer exclusivo del clasificador"
+      ],
+      "correcta": 2,
+      "explicacion": "Según el tutorial, las intervenciones entran en los dos buffers, lo que aumenta su peso en el entrenamiento."
+    },
+    {
+      "pregunta": "Un clasificador de recompensa da $c(e^+|s) = 0{,}9$ para una imagen. ¿Qué recompensa asigna la fórmula del tutorial?",
+      "opciones": [
+        "$\\log 0{,}9 \\approx -0{,}105$",
+        "0,9",
+        "1, porque supera el umbral",
+        "$1 - 0{,}9 = 0{,}1$"
+      ],
+      "correcta": 0,
+      "explicacion": "La recompensa es $r(s) = \\log c(e^+|s)$; con 0,9 da aproximadamente -0,105, cerca de 0, que es el máximo posible."
+    },
+    {
+      "pregunta": "¿Qué riesgo de la aleatorización del dominio menciona el tutorial?",
+      "opciones": [
+        "Que la política aprenda más rápido de lo debido",
+        "Que elimine la necesidad de un simulador",
+        "Que solo funcione con objetos deformables",
+        "Que demasiada variación sobre-regularice y empeore el desempeño"
+      ],
+      "correcta": 3,
+      "explicacion": "Poca variación no transfiere y demasiada sobre-regulariza (Margolis y colegas, 2022)."
+    },
+    {
+      "pregunta": "En RLPD, ¿cómo se arma cada lote de entrenamiento?",
+      "opciones": [
+        "Solo con datos offline hasta que converge, después solo online",
+        "Mitad del buffer offline y mitad del buffer online",
+        "Solo con las transiciones del último episodio",
+        "Con datos simulados y reales en partes iguales"
+      ],
+      "correcta": 1,
+      "explicacion": "RLPD muestrea simétricamente de los buffers offline y online en cada actualización, sin preentrenar."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Robotics Course: From Classical to Learning-Based Robotics (anuncio de la Unidad 5)",
+      "url": "https://huggingface.co/learn/robotics-course/unit2/5"
+    },
+    {
+      "nombre": "Capuano et al. (2025), Robot Learning: A Tutorial, capítulo 3",
+      "url": "https://arxiv.org/html/2510.12403v1"
+    },
+    {
+      "nombre": "LeRobot docs: Train a Robot with RL (HIL-SERL)",
+      "url": "https://huggingface.co/docs/lerobot/hilserl"
+    },
+    {
+      "nombre": "Hugging Face Robotics Course (temario)",
+      "url": "https://huggingface.co/learn/robotics-course"
+    },
+    {
+      "nombre": "Robot Learning: A Tutorial (arXiv abs)",
+      "url": "https://arxiv.org/abs/2510.12403"
+    }
+  ],
+  "verificado": "2026-12-19",
+  "videos": [
+    {
+      "titulo": "HIL-SERL: Precise and Dexterous Robotic Manipulation via Human-in-the-Loop Reinforcement Learning",
+      "url": "https://www.youtube.com/watch?v=GoJSW8e2qbI",
+      "idioma": "en",
+      "tema": "HIL-SERL en robots reales",
+      "verificado": "2026-12-19"
+    },
+    {
+      "titulo": "SERL: A Software Suite for Sample-Efficient Robotic Reinforcement Learning",
+      "url": "https://www.youtube.com/watch?v=Um4CjBmHdcw",
+      "idioma": "en",
+      "tema": "SERL y RL eficiente en muestras",
+      "verificado": "2026-12-19"
+    },
+    {
+      "titulo": "Reinforcement Learning for Robotics Part 4: Domain Randomization",
+      "url": "https://www.youtube.com/watch?v=k5y5IcACBkk",
+      "idioma": "en",
+      "tema": "Aleatorización del dominio",
+      "verificado": "2026-12-19"
+    }
+  ]
+}
