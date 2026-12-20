@@ -10,6 +10,13 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.66.0] - 2026-12-20
+
+### Agregado
+- **03. Posgrados suma el Stanford Graduate Certificate in Artificial Intelligence** (Stanford Online, Estados Unidos): las 23 materias que se pueden elegir (CS221 o CS229 como obligatoria y 21 optativas), agrupadas por área: aprendizaje profundo y lenguaje, visión, agentes y refuerzo, robótica, y fundamentos, grafos y datos. Ficha con duración, modalidad, admisión y precio de la página oficial.
+- 19 materias tienen su desarrollo propio con cada tema oficial explicado y "Estudialo en Learn". Las 4 que Learn no cubría tienen **lección nueva completa**: robótica (C-7015 CS223A Introduction to Robotics, C-7016 CS237A Principles of Robot Autonomy I y C-7017 CS237B Principles of Robot Autonomy II) y C-7021 CS224W Machine Learning with Graphs. 15 términos nuevos en el diccionario.
+- El examen final de Stanford y el de University of Washington se suman en la próxima subida.
+
 ## [1.65.0] - 2026-12-20
 
 ### Agregado
