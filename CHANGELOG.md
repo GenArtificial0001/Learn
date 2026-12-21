@@ -10,6 +10,11 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.69.0] - 2026-12-21
+
+### Agregado
+- **Las últimas cuatro lecciones con temas del Stanford Graduate Certificate in AI**: L-167 Publicidad computacional; L-168 Receta práctica de deep learning; L-169 Visión 3D geométrica y L-170 Visión 3D con aprendizaje. Con estas, todos los temas de todos los programas que publica Learn tienen una lección que los desarrolla (los que no son temas de estudio quedan marcados como requisito). Salen todavía sin videos (se agotó el cupo de búsquedas). Quedan 0 temas en [docs/temas-sin-cubrir.md](docs/temas-sin-cubrir.md).
+
 ## [1.68.3] - 2026-12-21
 
 ### Agregado
