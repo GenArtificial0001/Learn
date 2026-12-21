@@ -1,0 +1,433 @@
+{
+  "id": "C-12104",
+  "titulo": "Curso 4: Percepción (Robotics: Perception)",
+  "subtitulo": "Modelar una cámara, leer puntos de fuga y estimar con RANSAC la pose de un robot y la forma de la escena a partir de una o varias imágenes",
+  "modulo": "University of Pennsylvania (en Coursera) · Robotics Specialization (Especialización en Robótica) · Módulo 4",
+  "programa": "upenn-robotics-specialization",
+  "minutos": 40,
+  "nivel": "intermedio",
+  "objetivos": [
+    "Escribir el modelo de cámara estándar (K, R, t y distorsión radial) y proyectar puntos 3D a píxeles a mano y con NumPy",
+    "Usar coordenadas homogéneas, rectas y puntos de fuga para recuperar la orientación de la cámara y su focal a partir de una sola imagen",
+    "Detectar esquinas, seguirlas con Lucas-Kanade y estimar una homografía con DLT normalizado dentro de RANSAC",
+    "Recuperar la pose de la cámara respecto de un plano conocido y calcular cuántas iteraciones de RANSAC hacen falta",
+    "Estimar la matriz esencial con el algoritmo de ocho puntos, elegir la pose correcta entre las cuatro candidatas y triangular",
+    "Explicar la cadena de structure from motion y resolver un ajuste de haces chico con Levenberg-Marquardt"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla el **curso 4 de la Robotics Specialization de la University of Pennsylvania en Coursera**: *Robotics: Perception*. Es el curso que le enseña a un robot a usar una cámara para saber dónde está él y dónde están las cosas, para navegar (odometría visual) y para agarrar objetos (pose 3D). La página oficial lo organiza en cuatro módulos, que seguimos en el mismo orden:\n\n1. Geometría de la formación de imágenes: modelos de cámara estándar en visión por computadora\n2. Transformaciones proyectivas: geometría de la proyección en perspectiva y puntos de fuga\n3. Estimación de pose: extracción y seguimiento de características, homografías, mínimos cuadrados y RANSAC\n4. Geometría de múltiples vistas: restricción epipolar, estructura a partir del movimiento (structure from motion) y ajuste de haces (bundle adjustment)\n\nCada tema va de lo intuitivo a lo formal, con código NumPy que corre. Conviene traer álgebra lineal (autovalores, SVD) y Python. El curso usa MATLAB; acá usamos Python, como en ROS y OpenCV. Calibración y estéreo en detalle están en L-169; la versión con redes neuronales, en L-170; la pose de objetos dentro de ROS, en C-12005. El curso siguiente, *Estimation and Learning* (C-12105), combina estas mediciones con filtros probabilísticos."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "1. Geometría de la formación de imágenes: el modelo de cámara estándar",
+      "md": "**Lo intuitivo.** Hacé un agujero chico en una caja cerrada: en la pared opuesta aparece la escena, invertida. Cada punto manda un rayo que pasa por el agujero y pega en un solo lugar. Es la **cámara estenopeica** (*pinhole*), el modelo estándar de la visión por computadora; una lente enfocada se comporta igual.\n\n**La cuenta.** Con el centro óptico en el origen, el eje Z hacia la escena y el plano de imagen a distancia *f*, el punto (X, Y, Z) cae en $x = fX/Z$, $y = fY/Z$. Ese **dividir por Z** explica por qué lo lejano se ve chico y por qué una foto sola no da distancias: 1 m a 10 m y 10 cm a 1 m dan la misma imagen. Es la **ambigüedad de escala**, que vuelve en todo el curso.\n\n**Intrínsecos.** El sensor mide en píxeles, con origen en una esquina. Por eso se usa\n\n$K = \\begin{bmatrix} f_x & s & c_x \\\\ 0 & f_y & c_y \\\\ 0 & 0 & 1 \\end{bmatrix}$\n\ncon la focal en píxeles ($f_x$ = focal en mm / tamaño del píxel en mm: 4 / 0,005 = 800), el **punto principal** $(c_x, c_y)$ y la oblicuidad *s*, casi siempre 0.\n\n**Coordenadas homogéneas y extrínsecos.** Agregando un 1 a cada punto, la división por Z entra en una multiplicación: $\\lambda (u, v, 1)^\\top = K[R \\mid t](X, Y, Z, 1)^\\top = P\\,(X, Y, Z, 1)^\\top$, con λ la profundidad. Es la ecuación que publica OpenCV (`s·p = A·[R|t]·P_w`). $[R \\mid t]$ son los **extrínsecos**: llevan el punto del mundo a la cámara, $X_c = RX_w + t$. Cuando el robot se mueve cambian R y t; K no. Ojo: t **no** es la posición de la cámara; el centro óptico está en $C = -R^\\top t$.\n\n**Distorsión.** Las lentes curvan las rectas (barril o cojín). El modelo usual multiplica las coordenadas normalizadas por $1 + k_1 r^2 + k_2 r^4 + k_3 r^6$, con $r^2 = x'^2 + y'^2$, más términos tangenciales $p_1, p_2$. Como depende de *r*, casi no se nota en el centro y crece hacia los bordes. OpenCV advierte que en lentes reales la distorsión radial es monótona: si tu calibración da otra cosa, falló. **Calibrar** (fotografiar un tablero desde varias posiciones) da K y estos coeficientes; sin eso nada de lo que sigue sale en metros."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Proyectar puntos con K, R, t y distorsión radial",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\nK = np.array([[800.0, 0, 320], [0, 800.0, 240], [0, 0, 1]])   # f = 800 px, imagen 640 x 480\n\ndef proyectar(X, R, t, k1=0.0):\n    Xc = X @ R.T + t                          # mundo -> cámara (extrínsecos)\n    x, y = Xc[:, 0] / Xc[:, 2], Xc[:, 1] / Xc[:, 2]\n    d = 1 + k1 * (x**2 + y**2)                # distorsión radial\n    return np.column_stack([K[0, 0] * x * d + K[0, 2], K[1, 1] * y * d + K[1, 2]])\n\n# Esquinas de una caja de 0,40 x 0,30 m a 2 m, y un punto que cae cerca del borde\nX = np.array([[0, 0, 0], [0.4, 0, 0], [0.4, 0.3, 0], [0, 0.3, 0], [0.96, 0.71, 0]])\nR, t = np.eye(3), np.array([-0.2, -0.15, 2.0])\nprint(\"sin distorsión:\\n\", np.round(proyectar(X, R, t), 1))\nprint(\"k1 = -0.25:\\n\", np.round(proyectar(X, R, t, k1=-0.25), 1))\n\nP = K @ np.hstack([R, t.reshape(3, 1)])      # matriz de proyección 3 x 4\nxh = P @ np.array([0.4, 0.3, 0, 1])\nprint(\"P @ X =\", xh, \"-> píxel\", xh[:2] / xh[2])",
+      "salida": "sin distorsión:\n [[240. 180.]\n [400. 180.]\n [400. 300.]\n [240. 300.]\n [624. 464.]]\nk1 = -0.25:\n [[240.3 180.2]\n [399.7 180.2]\n [399.7 299.8]\n [240.3 299.8]\n [607.1 451.5]]\nP @ X = [800. 600.   2.] -> píxel [400. 300.]",
+      "pie": "Solo NumPy. La caja de 40 × 30 cm a 2 m ocupa 160 × 120 píxeles (800 × 0,4 / 2). Con k1 = −0,25 la esquina de la caja se mueve 0,3 píxeles y el punto del borde casi 17."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "2. Transformaciones proyectivas: perspectiva y puntos de fuga",
+      "md": "La página del curso dice que esta proyección es la causa del principal desafío de la percepción. El módulo estudia qué se pierde, qué se conserva y cómo recuperar algo con geometría.\n\n**Qué se conserva.** La perspectiva lleva **rectas en rectas** y conserva la incidencia (tres puntos alineados siguen alineados). **No** conserva longitudes, ángulos ni paralelismo: las baldosas del fondo de un pasillo se ven más cortas. Sobre una recta sí se conserva la **razón cruzada** de cuatro puntos, $\\frac{(AC)(BD)}{(BC)(AD)}$, base de la metrología con una sola imagen.\n\n**Rectas en homogéneas.** La recta $au + bv + c = 0$ es el vector $l = (a, b, c)$ y un punto *x* está en ella si $l^\\top x = 0$. La recta por dos puntos es $x_1 \\times x_2$ y el corte de dos rectas es $l_1 \\times l_2$: un producto vectorial en vez de un sistema.\n\n**Puntos de fuga.** Una recta 3D es $A + \\mu d$. Al proyectarla y hacer crecer μ, A deja de pesar y la imagen tiende a $v = KRd$: el **punto de fuga** de la dirección *d*. No depende de A ni de t, así que **todas las paralelas a d se cortan en el mismo punto**: los bordes de todas las estanterías de un pasillo. Si *d* es paralela al plano de imagen, *v* se va al infinito y las rectas se ven paralelas.\n\n**Línea de fuga.** Los puntos de fuga de las direcciones de un plano caen sobre una recta, su **línea de fuga**; la del piso es el horizonte. Si *h* es esa recta, $K^\\top h$ es la normal del plano vista desde la cámara: el robot sabe cómo está inclinada su cámara mirando las líneas pintadas.\n\n**Qué dan.** (1) Orientación: $K^{-1}v$ normalizado es una columna de R; con dos direcciones perpendiculares tenés dos columnas y la tercera sale del producto vectorial. (2) Focal: con píxeles cuadrados y centro *c* conocido, dos puntos de fuga perpendiculares cumplen $(v_1 - c)\\cdot(v_2 - c) + f^2 = 0$. (3) Alturas relativas sobre un mismo piso, usando horizonte y punto de fuga vertical. Lo que no dan son distancias absolutas: un pasillo y su maqueta generan la misma foto. Para eso hace falta algo de tamaño conocido o una segunda vista."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Puntos de fuga, focal y horizonte en un depósito",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\nK = np.array([[800.0, 0, 320], [0, 800.0, 240], [0, 0, 1]])\na, b = np.radians(30), np.radians(-15)                 # guiñada 30°, cabeceo -15°\nRy = np.array([[np.cos(a), 0, np.sin(a)], [0, 1, 0], [-np.sin(a), 0, np.cos(a)]])\nRx = np.array([[1, 0, 0], [0, np.cos(b), -np.sin(b)], [0, np.sin(b), np.cos(b)]])\nR, t = Rx @ Ry, np.array([0.0, 1.2, 6.0])\n\npx = lambda X: K @ (R @ np.array(X, float) + t)        # píxel en homogéneas\ncorte = lambda l1, l2: np.cross(l1, l2) / np.cross(l1, l2)[2]\n\n# Bordes de dos estanterías (paralelos al eje X) y dos líneas del pasillo (eje Z), sobre el piso\nlx1, lx2 = np.cross(px([0, 0, 0]), px([4, 0, 0])), np.cross(px([0, 0, 3]), px([4, 0, 3]))\nlz1, lz2 = np.cross(px([0, 0, 0]), px([0, 0, 4])), np.cross(px([2, 0, 0]), px([2, 0, 4]))\nvx, vz = corte(lx1, lx2), corte(lz1, lz2)\nprint(\"fuga X:\", np.round(vx[:2], 1), \" teórico K R d:\", np.round((K @ R[:, 0] / (K @ R[:, 0])[2])[:2], 1))\nprint(\"fuga Z:\", np.round(vz[:2], 1))\n\nc = np.array([320.0, 240.0])                           # (vx - c)·(vz - c) + f² = 0\nprint(\"focal recuperada:\", round(np.sqrt(-np.dot(vx[:2] - c, vz[:2] - c)), 1), \"px\")\nh = np.cross(vx, vz)                                   # horizonte: línea de fuga del piso\nprint(\"normal del piso (K^T h):\", np.round(K.T @ h / np.linalg.norm(K.T @ h), 3) + 0.0, \" R[:,1]:\", np.round(R[:, 1], 3))",
+      "salida": "fuga X: [-1114.5   454.4]  teórico K R d: [-1114.5   454.4]\nfuga Z: [798.2 454.4]\nfocal recuperada: 800.0 px\nnormal del piso (K^T h): [ 0.     0.966 -0.259]  R[:,1]: [ 0.     0.966 -0.259]",
+      "pie": "Solo NumPy. Los puntos de fuga medidos como cortes de rectas coinciden con K R d, la focal de 800 píxeles se recupera y la línea de fuga del piso da su normal, que es la segunda columna de R."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Estimación de pose contra un plano",
+      "mermaid": "flowchart TD\n  A[\"Imagen nueva\"] --> B[\"Esquinas: Harris o Shi-Tomasi\"]\n  B --> C[\"Seguir con Lucas-Kanade o emparejar descriptores\"]\n  C --> D[\"Pares plano de referencia - imagen\"]\n  D --> E[\"RANSAC: muestra de 4 pares y DLT\"]\n  E --> F{\"¿Suficientes inliers?\"}\n  F -- no --> E\n  F -- sí --> G[\"Reajuste por mínimos cuadrados\"]\n  G --> H[\"K inversa por H: r1, r2 y t\"]\n  H --> I[\"Ortogonalizar R con SVD\"]",
+      "pie": "Resumen del módulo 3: extraer y seguir características, estimar la homografía con un plano de referencia y hacerla robusta."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "3a. Extracción y seguimiento de características",
+      "md": "La mayoría de los píxeles no sirven para ubicarse: en una pared lisa todos se parecen. El curso arranca por encontrar las partes más salientes y seguirlas entre cuadros.\n\n**Qué es un buen punto.** Mové una ventanita de 9 × 9. En una zona plana no cambia hacia ningún lado; sobre un borde cambia solo en perpendicular (el **problema de la apertura**); en una **esquina** cambia hacia cualquier lado. Con los gradientes $I_x, I_y$ se arma la **matriz de estructura** $M = \\sum \\begin{bmatrix} I_x^2 & I_xI_y \\\\ I_xI_y & I_y^2 \\end{bmatrix}$: dos autovalores chicos es zona plana, uno grande es borde, dos grandes es esquina. **Harris y Stephens** usan $\\det M - k(\\operatorname{tr} M)^2$ con *k* ≈ 0,04; **Shi y Tomasi** usan $\\min(\\lambda_1, \\lambda_2)$, que es lo que hace `cv2.goodFeaturesToTrack`.\n\n**Describir.** Para reconocer el punto desde lejos o con otra luz se calcula un **descriptor** (SIFT: histogramas de gradientes; ORB: comparaciones binarias, con distancia de Hamming). Un par se descarta si el segundo candidato está casi tan cerca como el primero (prueba de la razón).\n\n**Seguir: Lucas-Kanade.** Entre cuadros los puntos se mueven poco. Con **brillo constante**, Taylor da $I_x u + I_y v + I_t = 0$: una ecuación, dos incógnitas. Lucas y Kanade suponen que la ventana entera se mueve igual y resuelven por mínimos cuadrados $M[u, v]^\\top = -\\sum [I_xI_t, I_yI_t]^\\top$. Es la misma M de Harris: **se sigue bien donde se detecta bien**. Como Taylor vale para movimientos chicos, se itera y se usa una pirámide de imágenes (`cv2.calcOpticalFlowPyrLK`)."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Matriz de estructura, Harris y Lucas-Kanade",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\ndef imagen(dx=0.0, dy=0.0, n=64):                       # caja clara de bordes suaves, corrida (dx, dy)\n    y, x = np.mgrid[0:n, 0:n] - np.array([dy, dx]).reshape(2, 1, 1)\n    s = lambda z: 1 / (1 + np.exp(-z))\n    return 200 * s(x - 20) * s(44 - x) * s(y - 20) * s(44 - y)\n\nI0, I1 = imagen(), imagen(1.5, -0.8)                    # movimiento real: (1,5; -0,8) px\nIy, Ix = np.gradient(I0)\n\ndef ventana(I, cx, cy, r=4):\n    return I[cy - r:cy + r + 1, cx - r:cx + r + 1].ravel()\n\ndef bilineal(I, x, y):                                  # leer la imagen en coordenadas no enteras\n    x0, y0 = np.floor(x).astype(int), np.floor(y).astype(int)\n    ax, ay = x - x0, y - y0\n    return ((1 - ax) * (1 - ay) * I[y0, x0] + ax * (1 - ay) * I[y0, x0 + 1]\n            + (1 - ax) * ay * I[y0 + 1, x0] + ax * ay * I[y0 + 1, x0 + 1])\n\nfor nombre, (cx, cy) in {\"esquina\": (20, 20), \"borde\": (32, 20), \"plano\": (32, 32)}.items():\n    gx, gy = ventana(Ix, cx, cy), ventana(Iy, cx, cy)\n    M = np.array([[gx @ gx, gx @ gy], [gx @ gy, gy @ gy]])   # matriz de estructura\n    l1, l2 = np.linalg.eigvalsh(M)\n    harris = np.linalg.det(M) - 0.04 * np.trace(M) ** 2\n    linea = f\"{nombre:8s} autovalores ({l1:8.1f}, {l2:8.1f})  Harris {harris:13.0f}\"\n    if l1 > 1e3:                                        # Lucas-Kanade: solo si M es invertible\n        yy, xx = np.mgrid[cy - 4:cy + 5, cx - 4:cx + 5].astype(float)\n        d = np.zeros(2)\n        for vuelta in range(5):                         # mover, medir lo que falta, corregir\n            It = bilineal(I1, xx + d[0], yy + d[1]).ravel() - ventana(I0, cx, cy)\n            d += np.linalg.solve(M, -np.array([gx @ It, gy @ It]))\n            if vuelta == 0:\n                linea += f\"  LK 1 pasada {np.round(d, 2)}\"\n        linea += f\"  LK 5 pasadas {np.round(d, 2)}\"\n    print(linea)",
+      "salida": "esquina  autovalores ( 12512.4,  31537.5)  Harris     316994658  LK 1 pasada [ 1.48 -0.45]  LK 5 pasadas [ 1.5  -0.78]\nborde    autovalores (     0.1,  56282.8)  Harris    -126707317\nplano    autovalores (     0.1,      0.1)  Harris             0",
+      "pie": "Solo NumPy. En el borde un autovalor es casi cero: M no se invierte y Lucas-Kanade no responde (la apertura, en números). Una pasada se queda corta en y; cinco llegan al movimiento real."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "3b. Homografías: la pose respecto de un plano",
+      "md": "Un marcador en una caja, el piso o la cara de un pallet son **planos**. Si el plano es Z = 0, desaparece $r_3$:\n\n$\\lambda (u, v, 1)^\\top = K[r_1\\ r_2\\ t]\\,(X, Y, 1)^\\top = H\\,(X, Y, 1)^\\top$\n\nLa **homografía** H es de 3 × 3 y vale a menos de escala: 8 grados de libertad. OpenCV la describe para un plano y la imagen, un plano visto desde dos cámaras y una cámara que solo gira, con $H = KRK^{-1}$ (las panorámicas).\n\n**DLT.** De $u = (h_1X + h_2Y + h_3)/(h_7X + h_8Y + h_9)$ sale la ecuación lineal $-h_1X - h_2Y - h_3 + u(h_7X + h_8Y + h_9) = 0$, y otra con *v*. Cuatro pares sin tríos alineados determinan H. Con más, se apilan en A y se busca $Ah \\approx 0$, $\\|h\\| = 1$: el **vector singular menor**. Antes, **normalizá** los puntos (centro 0, distancia media √2): Hartley mostró que sin eso la SVD pierde precisión.\n\n**Pose.** Siguiendo el procedimiento de OpenCV: $K^{-1}H$, normalizar la primera columna a norma 1, $r_1, r_2$ son las dos primeras columnas, $r_3 = r_1 \\times r_2$, *t* la tercera; por el ruido $[r_1\\ r_2\\ r_3]$ no es ortogonal, así que con $U\\Sigma V^\\top$ se toma $R = UV^\\top$. El signo se elige para que el plano quede delante. Para objetos no planos el problema es **PnP** (`cv2.solvePnP`), que OpenCV recomienda cuando importa la precisión."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "3c. Mínimos cuadrados y RANSAC",
+      "md": "**Mínimos cuadrados** minimiza la suma de residuos al cuadrado; con ruido gaussiano es la estimación de máxima verosimilitud. Pero el emparejamiento se equivoca (cajas iguales, reflejos) y un par malo tiene cientos de píxeles de error: como el costo es cuadrático, uno de 300 píxeles pesa como 360.000 buenos de medio píxel. En el código, con 30 % de pares malos, mínimos cuadrados queda inservible.\n\n**RANSAC** (Fischler y Bolles) usa los mínimos datos posibles y deja votar: (1) elegí al azar una muestra mínima, 4 pares para una homografía; (2) calculá el modelo; (3) contá cuántos pares de todos tienen error menor que un umbral (los **inliers**); (4) repetí N veces y quedate con el mejor; (5) reajustá por mínimos cuadrados con sus inliers.\n\nSi una fracción *w* es buena, una muestra de *s* sale limpia con probabilidad $w^s$, y ninguna de N con $(1 - w^s)^N$. Para confianza *p*:\n\n$N = \\left\\lceil \\log(1 - p) / \\log(1 - w^s) \\right\\rceil$\n\nN no depende de cuántos datos hay, y **explota con s**: por eso se prefiere la muestra más chica (4 para homografía, 5 para la matriz esencial de Nistér, 3 para P3P). El umbral se pone en 2 o 3 veces el ruido; `findHomography` usa 3 píxeles por defecto."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Iteraciones de RANSAC para 99 % de confianza",
+      "columnas": [
+        "Pares malos",
+        "P3P (s = 3)",
+        "Homografía (s = 4)",
+        "Esencial (s = 5)",
+        "Ocho puntos (s = 8)"
+      ],
+      "filas": [
+        [
+          "10 %",
+          "4",
+          "5",
+          "6",
+          "9"
+        ],
+        [
+          "20 %",
+          "7",
+          "9",
+          "12",
+          "26"
+        ],
+        [
+          "30 %",
+          "11",
+          "17",
+          "26",
+          "78"
+        ],
+        [
+          "40 %",
+          "19",
+          "34",
+          "57",
+          "272"
+        ],
+        [
+          "50 %",
+          "35",
+          "72",
+          "146",
+          "1.177"
+        ],
+        [
+          "60 %",
+          "70",
+          "178",
+          "448",
+          "7.025"
+        ]
+      ],
+      "pie": "Calculado con N = ⌈log(0,01) / log(1 − (1 − e)^s)⌉, con e la fracción de pares malos."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "DLT normalizado, RANSAC y pose desde la homografía",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\nrng = np.random.default_rng(7)\nK = np.array([[800.0, 0, 320], [0, 800.0, 240], [0, 0, 1]])\na = 0.5                                                 # pose real: giro de 0,5 rad en y\nR_real = np.array([[np.cos(a), 0, np.sin(a)], [0, 1, 0], [-np.sin(a), 0, np.cos(a)]])\nt_real = np.array([-0.1, -0.05, 0.9])\n\n# 40 puntos de un cartel plano de 0,30 x 0,20 m (Z = 0), ruido de 0,5 px y 12 pares falsos\nXp = rng.uniform([0, 0], [0.30, 0.20], (40, 2))\nimg = (Xp @ R_real[:, :2].T + t_real) @ K.T\nimg = img[:, :2] / img[:, 2:] + rng.normal(0, 0.5, (40, 2))\nmalos = rng.choice(40, 12, replace=False)\nimg[malos] = rng.uniform([0, 0], [640, 480], (12, 2))\n\ndef normalizar(p):                                      # centro 0, distancia media raíz de 2\n    m, s = p.mean(0), np.sqrt(2) / np.mean(np.linalg.norm(p - p.mean(0), axis=1))\n    T = np.array([[s, 0, -s * m[0]], [0, s, -s * m[1]], [0, 0, 1]])\n    return np.column_stack([p, np.ones(len(p))]) @ T.T, T\n\ndef dlt(a, b):                                          # homografía a -> b\n    (A, Ta), (B, Tb) = normalizar(a), normalizar(b)\n    M = []\n    for (x, y, _), (u, v, _) in zip(A, B):\n        M += [[-x, -y, -1, 0, 0, 0, u * x, u * y, u], [0, 0, 0, -x, -y, -1, v * x, v * y, v]]\n    H = np.linalg.inv(Tb) @ np.linalg.svd(np.array(M))[2][-1].reshape(3, 3) @ Ta\n    return H / H[2, 2]\n\ndef error(H, a, b):\n    p = np.column_stack([a, np.ones(len(a))]) @ H.T\n    return np.linalg.norm(p[:, :2] / p[:, 2:] - b, axis=1)\n\nprint(\"mínimos cuadrados con todo, error mediano:\", round(np.median(error(dlt(Xp, img), Xp, img)), 1), \"px\")\n\nmejor = np.zeros(40, bool)                              # RANSAC: muestras de 4, umbral 3 px\nfor _ in range(200):\n    idx = rng.choice(40, 4, replace=False)\n    ok = error(dlt(Xp[idx], img[idx]), Xp, img) < 3.0\n    if ok.sum() > mejor.sum():\n        mejor = ok\nH = dlt(Xp[mejor], img[mejor])                          # reajuste con los inliers\nprint(\"RANSAC: inliers\", mejor.sum(), \"de 40; falsos aceptados:\", mejor[malos].sum())\n\nM = np.linalg.inv(K) @ H                                # pose: H ~ K [r1 r2 t]\nlam = np.sign(M[2, 2]) / np.linalg.norm(M[:, 0])        # signo: el cartel queda delante\nr1, r2, t = lam * M.T\nU, _, Vt = np.linalg.svd(np.column_stack([r1, r2, np.cross(r1, r2)]))\nR = U @ Vt\nprint(\"t:\", np.round(t, 3), \" real:\", t_real)\nprint(\"error de rotación:\", round(np.degrees(np.arccos((np.trace(R.T @ R_real) - 1) / 2)), 2), \"grados\")",
+      "salida": "mínimos cuadrados con todo, error mediano: 393.6 px\nRANSAC: inliers 28 de 40; falsos aceptados: 0\nt: [-0.1   -0.05   0.899]  real: [-0.1  -0.05  0.9 ]\nerror de rotación: 0.7 grados",
+      "pie": "Solo NumPy. Mínimos cuadrados con todo queda a casi 400 píxeles; RANSAC encuentra los 28 pares buenos sin aceptar ningún falso, y la pose sale con 1 mm de error en t y 0,7° en la rotación."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: proyección, distorsión, focal y RANSAC",
+      "md": "Cuentas que verifican las salidas anteriores, con f = 800 y punto principal (320, 240).",
+      "pasos": [
+        "La esquina (0,4; 0,3; 0) con R = I y t = (−0,2; −0,15; 2) queda en X_c = (0,2; 0,15; 2). Dividiendo por Z: (0,1; 0,075). Píxel: u = 800 × 0,1 + 320 = 400, v = 800 × 0,075 + 240 = 300.",
+        "Borde: (0,96; 0,71; 0) da (0,38; 0,28), r² = 0,1444 + 0,0784 = 0,2228 y factor 1 − 0,25 × 0,2228 = 0,9443. Píxel: 800 × 0,38 × 0,9443 + 320 = 607,1 y 800 × 0,28 × 0,9443 + 240 = 451,5, contra (624, 464) sin distorsión.",
+        "Focal: v_X − c = (−1434,5; 214,4) y v_Z − c = (478,2; 214,4). Producto: −685.978 + 45.967 = −640.011, así que f = √640.011 = 800,0.",
+        "RANSAC con 30 % de malos y s = 4: w⁴ = 0,7⁴ = 0,2401. N = log(0,01) / log(0,7599) = −4,605 / −0,2746 = 16,8, o sea 17 iteraciones. El juguete hizo 200, de sobra."
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "4a. Geometría de múltiples vistas: la restricción epipolar",
+      "md": "Un robot en un lugar nuevo no tiene referencia conocida: tiene dos fotos desde dos posiciones. El último módulo explica qué restricciones cumplen esos puntos y cómo recuperar movimiento y forma.\n\n**Lo intuitivo.** Ves *x₁* en la imagen 1. El punto 3D está en algún lugar del rayo que sale del centro óptico 1 por *x₁*. Visto desde la cámara 2, ese rayo es una recta, la **línea epipolar**: el correspondiente está sobre ella. La búsqueda pasa de 2D a 1D. Los dos centros y el punto forman el **plano epipolar**; la recta entre centros es la **línea base** y donde corta cada imagen está el **epipolo**, por donde pasan todas las líneas epipolares.\n\n**Matriz esencial.** En coordenadas normalizadas $\\hat x = K^{-1}x$, si $X_2 = RX_1 + t$, los vectores $\\hat x_2$, *t* y $R\\hat x_1$ son coplanares:\n\n$\\hat x_2^\\top [t]_\\times R\\, \\hat x_1 = 0, \\qquad E = [t]_\\times R$\n\n*E* tiene 5 grados de libertad (la longitud de *t* se pierde), rango 2 y dos valores singulares iguales. En píxeles vale $x_2^\\top F x_1 = 0$ con la **matriz fundamental** $F = K_2^{-\\top} E K_1^{-1}$, y la línea epipolar de $x_1$ es $Fx_1$.\n\n**Ocho puntos.** Cada par da una ecuación lineal en los 9 números de E (una fila de Kronecker). Con 8 o más, vector singular menor, y después forzar Σ = diag(1, 1, 0). Es el algoritmo de ocho puntos de Longuet-Higgins, normalmente dentro de RANSAC.\n\n**Movimiento y triangulación.** De E salen cuatro (R, t): dos rotaciones ($UWV^\\top$, $UW^\\top V^\\top$) por dos signos de t. Vale la que deja los puntos **delante de las dos cámaras** (quiralidad), como hace `cv2.recoverPose`. Luego cada punto se triangula cortando los rayos con una DLT. En estéreo rectificado, $Z = fb/d$ con *b* la línea base y *d* la disparidad: con b = 10 cm y f = 800, a 2 m d = 40 píxeles y a 8 m, 10; medio píxel de error ya es 5 % de la distancia."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Dos vistas: ocho puntos, cuatro candidatas y triangulación",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\nrng = np.random.default_rng(3)\nK = np.array([[800.0, 0, 320], [0, 800.0, 240], [0, 0, 1]])\na = np.radians(5)                                       # la cámara 2 gira 5° y se corre 0,5 m\nR_real = np.array([[np.cos(a), 0, np.sin(a)], [0, 1, 0], [-np.sin(a), 0, np.cos(a)]])\nt_real = np.array([-0.5, 0.0, 0.05])\nX = rng.uniform([-2, -1.5, 2], [2, 1.5, 5], (30, 3))       # 30 puntos a 2-5 m\n\ndef ver(R, t):                                          # coordenadas normalizadas con 0,3 px de ruido\n    x = (X @ R.T + t) @ K.T\n    p = x[:, :2] / x[:, 2:] + rng.normal(0, 0.3, (30, 2))\n    return np.column_stack([p, np.ones(30)]) @ np.linalg.inv(K).T\n\nn1, n2 = ver(np.eye(3), np.zeros(3)), ver(R_real, t_real)\n\n# Ocho puntos (acá con 30): cada par da una fila de x2ᵀ E x1 = 0\nE = np.linalg.svd(np.array([np.kron(q, p) for p, q in zip(n1, n2)]))[2][-1].reshape(3, 3)\nU, _, Vt = np.linalg.svd(E)\nE = U @ np.diag([1, 1, 0]) @ Vt                         # forzar valores singulares (1, 1, 0)\nprint(f\"|x2ᵀ E x1| medio: {np.mean(np.abs(np.sum(n2 * (n1 @ E.T), 1))):.1e}\")\n\ndef triangular(P2, p, q):                               # DLT de triangulación (cámara 1 = [I | 0])\n    P1 = np.hstack([np.eye(3), np.zeros((3, 1))])\n    M = [p[0] * P1[2] - P1[0], p[1] * P1[2] - P1[1], q[0] * P2[2] - P2[0], q[1] * P2[2] - P2[1]]\n    Xh = np.linalg.svd(np.array(M))[2][-1]\n    return Xh[:3] / Xh[3]\n\nW = np.array([[0, -1, 0], [1, 0, 0], [0, 0, 1]])\nU, _, Vt = np.linalg.svd(E)\nfor R in (U @ W @ Vt, U @ W.T @ Vt):                    # cuatro candidatas\n    R = R * np.sign(np.linalg.det(R))\n    for t in (U[:, 2], -U[:, 2]):\n        Xs = np.array([triangular(np.column_stack([R, t]), p, q) for p, q in zip(n1, n2)])\n        delante = np.sum((Xs[:, 2] > 0) & ((Xs @ R.T + t)[:, 2] > 0))\n        giro = np.degrees(np.arccos(np.clip((np.trace(R) - 1) / 2, -1, 1)))\n        print(f\"giro {giro:5.1f}°, t = {np.round(t, 2)}, delante: {delante}\")\n        if delante == 30:\n            X_ok = Xs\n\nprint(\"t real (unitario):\", np.round(t_real / np.linalg.norm(t_real), 2))\nprint(\"punto 0 real:\", np.round(X[0], 2), \" reconstruido x |t|:\", np.round(X_ok[0] * np.linalg.norm(t_real), 2))",
+      "salida": "|x2ᵀ E x1| medio: 8.1e-04\ngiro   4.9°, t = [ 0.99 -0.   -0.11], delante: 0\ngiro   4.9°, t = [-0.99  0.    0.11], delante: 30\ngiro 180.0°, t = [ 0.99 -0.   -0.11], delante: 0\ngiro 180.0°, t = [-0.99  0.    0.11], delante: 0\nt real (unitario): [-1.   0.   0.1]\npunto 0 real: [-1.66 -0.79  4.4 ]  reconstruido x |t|: [-1.67 -0.8   4.44]",
+      "pie": "Solo NumPy. Treinta puntos a 2–5 m, 0,5 m de línea base, 5° de giro y 0,3 píxeles de ruido. Solo una candidata deja los 30 puntos delante; la escala se pone a mano porque las imágenes no la dan. Con puntos a 4–8 m y la misma línea base, la dirección de t sale con varios grados de error."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "4b. Estructura a partir del movimiento y ajuste de haces",
+      "md": "Con muchas vistas el problema es estimar **a la vez** la trayectoria y el mapa: **structure from motion** (SfM). Hecho en línea para saber cuánto se movió el robot es **odometría visual**; si además reconoce lugares ya visitados para corregir la deriva, es SLAM visual.\n\n**SfM incremental**, como lo describe COLMAP: (1) extraer características, emparejarlas y **verificarlas geométricamente** con RANSAC; (2) inicializar con un buen par (E, R, t, triangulación), que fija el marco y una escala arbitraria; (3) **registrar** cada imagen nueva con PnP dentro de RANSAC contra los puntos ya triangulados; (4) triangular puntos nuevos; (5) ajuste de haces, y volver a 3.\n\n**Ajuste de haces.** Los errores se acumulan y la trayectoria se curva. El ajuste refina todo junto minimizando el **error de reproyección**:\n\n$\\min_{\\{R_j, t_j\\}, \\{X_i\\}} \\sum_{i,j} \\rho\\left(\\| x_{ij} - \\pi(K, R_j, t_j, X_i) \\|^2\\right)$\n\ncon π la proyección del tema 1 y ρ una función robusta (Huber, Cauchy). Es no lineal: se linealiza con el Jacobiano *J* y se da el paso $\\Delta = -(J^\\top J + \\mu\\,\\mathrm{diag}(J^\\top J))^{-1}J^\\top r$ de **Levenberg-Marquardt** (Gauss-Newton si μ es chico, gradiente si es grande). *J* es casi todo ceros, porque cada observación depende de una cámara y un punto, y los programas reales lo explotan. Necesita buen arranque: por eso va al final de la cadena.\n\n**Calibre.** Mover, girar o escalar toda la escena no cambia ninguna imagen: 7 grados de libertad libres. Se fija la primera cámara y una distancia, o los maneja el amortiguamiento. En un robot, la escala real sale de ruedas, IMU, estéreo o algo de tamaño conocido."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete de ajuste de haces con Levenberg-Marquardt",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\nrng = np.random.default_rng(11)\nK = np.array([[800.0, 0, 320], [0, 800.0, 240], [0, 0, 1]])\n\ndef rot(w):                                             # vector de rotación -> matriz (Rodrigues)\n    th = np.linalg.norm(w) + 1e-15\n    k = w / th\n    S = np.array([[0, -k[2], k[1]], [k[2], 0, -k[0]], [-k[1], k[0], 0]])\n    return np.eye(3) + np.sin(th) * S + (1 - np.cos(th)) * S @ S\n\ndef todas(p):                                           # p = [cámara 2, cámara 3, puntos]; la 1 fija\n    X = p[12:].reshape(-1, 3)\n    salida = []\n    for c in (np.zeros(6), p[:6], p[6:12]):\n        x = (X @ rot(c[:3]).T + c[3:]) @ K.T\n        salida.append((x[:, :2] / x[:, 2:]).ravel())\n    return np.concatenate(salida)\n\nX_real = rng.uniform([-1.5, -1, 4], [1.5, 1, 7], (15, 3))\ncams = np.array([0, 0.08, 0, -0.5, 0, 0, 0, 0.16, 0, -1.0, 0.05, 0.1])\nobs = todas(np.concatenate([cams, X_real.ravel()])) + rng.normal(0, 0.5, 90)\np = np.concatenate([cams + rng.normal(0, 0.03, 12), (X_real + rng.normal(0, 0.15, (15, 3))).ravel()])\nrms = lambda p: np.sqrt(np.mean((todas(p) - obs) ** 2))\nprint(f\"arranque: RMS de reproyección = {rms(p):.3f} px\")\n\nlam = 1e-3                                              # Levenberg-Marquardt, Jacobiano numérico\nfor it in range(4):\n    r = todas(p) - obs\n    J = np.column_stack([(todas(p + e) - todas(p - e)) / 2e-6 for e in np.eye(len(p)) * 1e-6])\n    A = J.T @ J\n    while rms(p + (paso := np.linalg.solve(A + lam * np.diag(np.diag(A)), -J.T @ r))) >= rms(p):\n        lam *= 10                                       # el paso empeoró: más amortiguamiento\n    p, lam = p + paso, lam / 10\n    print(f\"iteración {it + 1}: RMS = {rms(p):.3f} px\")\n\nprint(f\"ceros en el Jacobiano: {np.mean(np.abs(J) < 1e-12):.0%}\")\nprint(\"t de la cámara 3:\", np.round(p[9:12], 3), \" real:\", cams[9:])",
+      "salida": "arranque: RMS de reproyección = 25.134 px\niteración 1: RMS = 0.677 px\niteración 2: RMS = 0.333 px\niteración 3: RMS = 0.333 px\niteración 4: RMS = 0.333 px\nceros en el Jacobiano: 89%\nt de la cámara 3: [-1.025  0.054  0.09 ]  real: [-1.    0.05  0.1 ]",
+      "pie": "Solo NumPy, Jacobiano numérico. De 25 píxeles baja a 0,33 en dos iteraciones, por debajo del ruido de 0,5 porque 57 incógnitas absorben parte del ruido de 90 mediciones. El 89 % de ceros es la estructura dispersa."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "El mismo camino con OpenCV",
+      "lenguaje": "python",
+      "codigo": "import cv2\nimport numpy as np\n\nK = np.array([[800.0, 0, 320], [0, 800.0, 240], [0, 0, 1]])        # de tu calibración\na = cv2.imread(\"cuadro_000.png\", cv2.IMREAD_GRAYSCALE)\nb = cv2.imread(\"cuadro_001.png\", cv2.IMREAD_GRAYSCALE)\n\np1 = cv2.goodFeaturesToTrack(a, maxCorners=500, qualityLevel=0.01, minDistance=7)\np2, ok, _ = cv2.calcOpticalFlowPyrLK(a, b, p1, None, winSize=(15, 15), maxLevel=3)\np1, p2 = p1[ok.ravel() == 1].reshape(-1, 2), p2[ok.ravel() == 1].reshape(-1, 2)\n\nH, m = cv2.findHomography(p1, p2, cv2.RANSAC, 3.0)                  # si la escena es plana\nE, m = cv2.findEssentialMat(p1, p2, K, method=cv2.RANSAC, prob=0.999, threshold=1.0)\nn, R, t, m = cv2.recoverPose(E, p1, p2, K, mask=m)\nX = cv2.triangulatePoints(K @ np.eye(3, 4), K @ np.hstack([R, t]), p1.T, p2.T)\nprint(n, \"puntos delante; dirección de t:\", t.ravel())",
+      "pie": "Requiere `pip install opencv-python numpy` y dos cuadros de una cámara calibrada; no se ejecutó acá. El umbral de 3 píxeles y la confianza 0,999 son los valores por defecto que publica OpenCV para findHomography y findEssentialMat."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: restricción epipolar y profundidad",
+      "md": "Dos cámaras sin rotación (R = I) y la segunda 1 m al costado: X₂ = X₁ + t con t = (1, 0, 0), en coordenadas normalizadas.",
+      "pasos": [
+        "E = [t]× tiene filas (0, 0, 0), (0, 0, −1) y (0, 1, 0).",
+        "El punto (1; 0,5; 5) se ve en x₁ = (0,2; 0,1; 1) y, desde (2; 0,5; 5), en x₂ = (0,4; 0,1; 1).",
+        "E x₁ = (0, −1, 0,1): la línea epipolar es −y + 0,1 = 0, o sea y = 0,1, horizontal como en un estéreo rectificado.",
+        "x₂ᵀ E x₁ = 0,4 × 0 + 0,1 × (−1) + 1 × 0,1 = 0: se cumple la restricción.",
+        "Disparidad d = 0,4 − 0,2 = 0,2 y Z = b / d = 1 / 0,2 = 5 m, la profundidad real. Con f = 800 son 160 píxeles."
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Un caso real: reconstruir Roma con fotos de turistas",
+      "md": "El proyecto **Building Rome in a Day** (GRAIL, University of Washington) bajó fotos de Flickr de ciudades enteras, las emparejó y calculó estructura 3D y poses de cámara. Según su página, para Roma usó **150.000 imágenes y 496 núcleos**: 13 horas de emparejamiento y 8 de reconstrucción. El emparejamiento (tema 3) costó más que la reconstrucción. Y el componente conectado más grande de Roma tiene 2.106 imágenes: muchas fotos no comparten puntos con otras y SfM las deja afuera, igual que COLMAP, que puede producir varios modelos separados."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Building Rome in a Day: horas por etapa",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "Roma (150.000 imágenes)",
+            "Venecia (250.000)",
+            "Dubrovnik (57.845)"
+          ],
+          "datasets": [
+            {
+              "label": "Emparejamiento (horas)",
+              "data": [
+                13,
+                27,
+                5
+              ]
+            },
+            {
+              "label": "Reconstrucción (horas)",
+              "data": [
+                8,
+                38,
+                17.5
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "title": {
+                "display": true,
+                "text": "Horas"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Datos de la tabla de la página del proyecto (Roma y Venecia con 496 núcleos, Dubrovnik con 352). Para Venecia la página dice 27 horas de reconstrucción en el texto y 38 en la tabla; acá va la tabla."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes, costos y límites",
+      "md": "- **Tomar t como posición.** La cámara está en $-R^\\top t$.\n- **Convenciones.** OpenCV usa Y hacia abajo; el marco de un robot en ROS, Z hacia arriba. Un signo cambiado da poses que casi funcionan.\n- **Píxeles donde va normalizado.** E vive en $K^{-1}x$; F en píxeles.\n- **No normalizar la DLT.** Con datos sintéticos sin ruido no se nota; con datos reales sí.\n- **Escenas degeneradas.** Todo en un plano: E queda mal definida, conviene la homografía. Solo rotación: no hay línea base ni triangulación.\n- **Umbral en otras unidades.** 3 píxeles en coordenadas normalizadas es enorme.\n- **Escala con una cámara.** La odometría monocular da la trayectoria a menos de un factor que además deriva.\n- **Costo.** Emparejar todos contra todos crece con el cuadrado de las imágenes (1.000 imágenes, casi 500.000 pares); COLMAP ofrece emparejamiento secuencial, por vocabulario o espacial. En un robot se siguen esquinas con Lucas-Kanade y el ajuste se hace sobre una ventana de cuadros.\n- **Límites.** Todo supone escena rígida y brillo constante: autoelevadores, personas o reflejos lo violan, y RANSAC aguanta solo una parte."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Medir el movimiento de una cámara frente a un cartel",
+      "md": "Un robot mira un cartel plano de 40 × 30 cm a 1,5 m, avanza 20 cm y gira 8°. Juntá los cuatro temas con los juguetes de la lección.",
+      "pasos": [
+        "Con K de f = 800 y centro (320, 240), generá 60 puntos sobre el cartel (Z = 0), la vista 1 con R = I y t = (−0,2; −0,15; 1,5) y la vista 2 con 8° de giro en y y la cámara 20 cm más cerca. Sumá 0,5 píxeles de ruido y reemplazá 15 pares por puntos al azar.",
+        "Calculá a mano cuántas iteraciones de RANSAC necesitás con 99 % de confianza y muestras de 4.",
+        "Estimá con RANSAC y DLT normalizado las homografías cartel → vista 1 y cartel → vista 2, y recuperá cada pose.",
+        "Calculá el movimiento relativo R₁₂ = R₂R₁ᵀ y t₁₂ = t₂ − R₁₂t₁; medí el ángulo y la norma.",
+        "Sin el cartel, estimá E por ocho puntos con los inliers vista 1 ↔ vista 2 y compará.",
+        "Explicá de dónde sale la escala en el paso 4 y por qué el paso 5 no la tiene."
+      ],
+      "listo": "Salió si: el paso 2 da 13 iteraciones; RANSAC acepta los 45 buenos y ningún malo; R₁₂ da 8° con menos de 1° de error y t₁₂ unos 0,2 m; el paso 5 da un giro parecido pero t unitario (y puede salir inestable: todos los puntos están en un plano, el caso degenerado); y el paso 6 nombra el tamaño conocido del cartel.",
+      "solucion": "**Paso 2.** w = 0,75, w⁴ = 0,3164, N = ⌈−4,605 / log(0,6836)⌉ = ⌈−4,605 / −0,3804⌉ = ⌈12,1⌉ = 13.\n\n**Pasos 3 y 4.** Reusá `normalizar`, `dlt` y `error` del juguete de RANSAC, y la pose:\n\n```python\ndef pose(H, K):\n    M = np.linalg.inv(K) @ H\n    r1, r2, t = np.sign(M[2, 2]) / np.linalg.norm(M[:, 0]) * M.T\n    U, _, Vt = np.linalg.svd(np.column_stack([r1, r2, np.cross(r1, r2)]))\n    return U @ Vt, t\n\nR1, t1 = pose(H1, K); R2, t2 = pose(H2, K)\nR12 = R2 @ R1.T; t12 = t2 - R12 @ t1\n```\n\n**Paso 5.** El bloque del juguete de dos vistas, tal cual.\n\n**Paso 6.** La homografía se estimó contra puntos del cartel en metros: su tamaño fija la escala. E solo relaciona rayos; escalar t y la escena junta no cambia ninguna imagen."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Una cámara es una **división por Z**: se queda con direcciones y pierde distancias. Los **puntos de fuga** devuelven orientaciones, una **referencia plana** devuelve la pose completa con una homografía, y **dos o más vistas** devuelven movimiento y forma con la restricción epipolar, a menos de una escala. Encima van siempre **RANSAC**, para que los datos malos no arrastren, y **mínimos cuadrados**, lineales para arrancar y no lineales en el ajuste de haces."
+    }
+  ],
+  "resumen": [
+    "El modelo de cámara estándar es λ(u, v, 1) = K[R | t](X, Y, Z, 1): los extrínsecos llevan el punto al marco de la cámara, la división por Z lo proyecta y K lo pasa a píxeles; la distorsión radial crece hacia los bordes.",
+    "La perspectiva conserva rectas e incidencia pero no distancias, ángulos ni paralelismo: las paralelas se juntan en un **punto de fuga** v = KRd, que da orientación de la cámara y, con dos direcciones perpendiculares, la focal.",
+    "Para estimar la pose se detectan esquinas (matriz de estructura, Harris, Shi-Tomasi), se siguen con **Lucas-Kanade** o se emparejan con descriptores, y contra un plano conocido se estima una **homografía** H ∝ K[r₁ r₂ t] con DLT normalizado.",
+    "Mínimos cuadrados es óptimo con ruido gaussiano pero se rompe con pares equivocados; **RANSAC** usa muestras mínimas y vota, con N = log(1 − p)/log(1 − wˢ) iteraciones, que crecen muy rápido con el tamaño de la muestra.",
+    "Entre dos vistas vale la **restricción epipolar** x₂ᵀEx₁ = 0 con E = [t]×R; de E salen cuatro poses y la quiralidad elige una, y triangulando se obtiene la escena a menos de una escala.",
+    "**Structure from motion** encadena correspondencias verificadas, PnP, triangulación y **ajuste de haces**, que minimiza el error de reproyección de todas las cámaras y puntos con Levenberg-Marquardt sobre un Jacobiano muy disperso."
+  ],
+  "glosario": [
+    {
+      "es": "Homografía",
+      "en": "homography",
+      "def": "Matriz de 3 × 3, definida a menos de escala, que lleva puntos de un plano a otro; relaciona un plano de la escena con su imagen."
+    },
+    {
+      "es": "RANSAC",
+      "en": "Random Sample Consensus",
+      "def": "Método robusto que estima un modelo con muestras mínimas al azar y se queda con el que más datos aceptan como inliers."
+    },
+    {
+      "es": "Transformación lineal directa (DLT)",
+      "en": "direct linear transform",
+      "def": "Forma de estimar una homografía, una matriz de proyección o un punto triangulado apilando ecuaciones lineales homogéneas y tomando el vector singular menor."
+    },
+    {
+      "es": "Línea de fuga",
+      "en": "vanishing line",
+      "def": "Recta de la imagen donde caen los puntos de fuga de todas las direcciones de un plano; la del piso es el horizonte."
+    },
+    {
+      "es": "Distorsión radial",
+      "en": "radial distortion",
+      "def": "Deformación de la lente que corre los puntos hacia el centro o hacia afuera según su distancia al centro, con coeficientes k1, k2, k3."
+    },
+    {
+      "es": "Método de Lucas-Kanade",
+      "en": "Lucas-Kanade method",
+      "def": "Seguimiento de puntos entre cuadros que supone brillo constante y movimiento igual en una ventana, y lo resuelve por mínimos cuadrados."
+    },
+    {
+      "es": "Estructura a partir del movimiento",
+      "en": "structure from motion",
+      "def": "Estimar a la vez las poses de muchas cámaras y los puntos 3D de la escena a partir de sus imágenes."
+    },
+    {
+      "es": "Odometría visual",
+      "en": "visual odometry",
+      "def": "Estimar cuánto se movió un robot cuadro a cuadro usando las imágenes de su cámara."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Una cámara con f = 800 píxeles y punto principal (320, 240) ve un punto en (0,5; 0; 4) en su propio marco. ¿En qué píxel cae, sin distorsión?",
+      "opciones": [
+        "(420, 240)",
+        "(400, 240)",
+        "(320, 340)",
+        "(720, 240)"
+      ],
+      "correcta": 0,
+      "explicacion": "u = 800 × 0,5 / 4 + 320 = 100 + 320 = 420 y v = 800 × 0 / 4 + 240 = 240. La división por Z es la clave."
+    },
+    {
+      "pregunta": "En una foto de un pasillo, los bordes de dos estanterías que en la realidad son paralelos se cortan en un punto de la imagen. ¿De qué depende la ubicación de ese punto de fuga?",
+      "opciones": [
+        "De la distancia de las estanterías a la cámara",
+        "Solo de la dirección de las rectas, de la rotación de la cámara y de K",
+        "Del largo de las estanterías",
+        "De la traslación t de la cámara"
+      ],
+      "correcta": 1,
+      "explicacion": "El punto de fuga es v ∝ KRd: depende de la dirección d, de la rotación R y de los intrínsecos, pero no de dónde están las rectas ni de t. Por eso todas las paralelas se juntan en el mismo punto."
+    },
+    {
+      "pregunta": "Tenés 40 % de pares equivocados y querés 99 % de confianza. ¿Por qué conviene estimar la matriz esencial con el algoritmo de cinco puntos en lugar del de ocho dentro de RANSAC?",
+      "opciones": [
+        "Porque cinco puntos es más preciso con ruido gaussiano",
+        "Porque necesita unas 57 iteraciones contra unas 272: la probabilidad de una muestra limpia cae con el tamaño de la muestra",
+        "Porque el de ocho puntos no funciona con RANSAC",
+        "Porque el de cinco puntos recupera la escala"
+      ],
+      "correcta": 1,
+      "explicacion": "N = log(0,01)/log(1 − 0,6ˢ): con s = 5 da 57 y con s = 8 da 272. La muestra más chica posible reduce mucho las iteraciones."
+    },
+    {
+      "pregunta": "Estimaste E entre dos imágenes y obtuviste cuatro pares (R, t) candidatos. ¿Cómo se elige el correcto?",
+      "opciones": [
+        "El de menor error de reproyección en un solo punto",
+        "El que deja los puntos triangulados delante de las dos cámaras",
+        "El de rotación más chica",
+        "Siempre el primero que devuelve la SVD"
+      ],
+      "correcta": 1,
+      "explicacion": "Es la condición de quiralidad: solo una de las cuatro soluciones pone la escena delante de ambas cámaras. Las otras dan puntos detrás de alguna."
+    },
+    {
+      "pregunta": "Un robot con una sola cámara hace odometría visual y su trayectoria sale con la forma correcta pero el doble de grande que la real. ¿Qué está pasando?",
+      "opciones": [
+        "Un error en la matriz K",
+        "La ambigüedad de escala: con una sola cámara la traslación sale a menos de un factor, que hay que fijar con otro dato métrico",
+        "RANSAC aceptó pares malos",
+        "El ajuste de haces no convergió"
+      ],
+      "correcta": 1,
+      "explicacion": "Multiplicar toda la escena y las traslaciones por el mismo número no cambia ninguna imagen. Hace falta una IMU, las ruedas, un estéreo o un objeto de tamaño conocido."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Coursera: Robotics: Perception (University of Pennsylvania), módulos del curso",
+      "url": "https://www.coursera.org/learn/robotics-perception"
+    },
+    {
+      "nombre": "Coursera: Robotics Specialization (University of Pennsylvania)",
+      "url": "https://www.coursera.org/specializations/robotics"
+    },
+    {
+      "nombre": "OpenCV: Camera Calibration and 3D Reconstruction (calib3d)",
+      "url": "https://docs.opencv.org/4.x/d9/d0c/group__calib3d.html"
+    },
+    {
+      "nombre": "OpenCV: Basic concepts of the homography explained with code",
+      "url": "https://docs.opencv.org/4.x/d9/dab/tutorial_homography.html"
+    },
+    {
+      "nombre": "OpenCV: Optical Flow (Lucas-Kanade)",
+      "url": "https://docs.opencv.org/4.x/d4/dee/tutorial_optical_flow.html"
+    },
+    {
+      "nombre": "COLMAP: Tutorial (structure from motion incremental)",
+      "url": "https://colmap.github.io/tutorial.html"
+    },
+    {
+      "nombre": "Building Rome in a Day (GRAIL, University of Washington)",
+      "url": "https://grail.cs.washington.edu/rome/"
+    }
+  ],
+  "verificado": "2026-12-21",
+  "videos": [
+    {
+      "titulo": "MP6127 Lección 09.1: Geometría Epipolar - YouTube",
+      "url": "https://www.youtube.com/watch?v=QxhOrQ8TmL4",
+      "idioma": "es",
+      "tema": "Restricción epipolar entre dos vistas",
+      "verificado": "2026-12-21"
+    },
+    {
+      "titulo": "Matching Images / Robust Homography with RANSAC (with Harris Corner Keypoints and BRIEF Descriptors) - YouTube",
+      "url": "https://www.youtube.com/watch?v=l7pna8xYC4I",
+      "idioma": "en",
+      "tema": "Esquinas de Harris, descriptores, homografía y RANSAC",
+      "verificado": "2026-12-21"
+    },
+    {
+      "titulo": "Structure from Motion (Essential Matrix, Epipolar Constraint, Triangulation, etc.) - YouTube",
+      "url": "https://www.youtube.com/watch?v=76YBMNVtK7k",
+      "idioma": "en",
+      "tema": "Matriz esencial, triangulación y structure from motion",
+      "verificado": "2026-12-21"
+    }
+  ]
+}

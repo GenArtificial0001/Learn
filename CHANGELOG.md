@@ -10,6 +10,15 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.70.0] - 2026-12-21
+
+### Agregado
+- **07. Cursos suma dos especializaciones de robótica de Coursera**, cada una con sus 6 cursos desarrollados como lecciones propias:
+  - Robotics Specialization de la University of Pennsylvania (pp 121): robótica aérea, planificación computacional de movimiento, movilidad, percepción, estimación y aprendizaje, y el proyecto final (C-12101 a C-12106).
+  - Modern Robotics: Mechanics, Planning, and Control de Northwestern (pp 122): fundamentos del movimiento, cinemática, dinámica, planificación y control, manipulación y robots móviles con ruedas, y el proyecto final de manipulación móvil (C-12201 a C-12206).
+  - Ninguna de las dos páginas muestra un precio propio, así que quedan sin precio con una nota de qué se revisó.
+- 70 términos nuevos en el diccionario y 67 videos candidatos.
+
 ## [1.69.1] - 2026-12-21
 
 ### Agregado

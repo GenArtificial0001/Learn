@@ -1,0 +1,465 @@
+{
+  "id": "C-12105",
+  "titulo": "Curso 5: Estimación y aprendizaje (Robotics: Estimation and Learning)",
+  "subtitulo": "Modelar sensores con gaussianas, seguir objetos con Kalman, construir mapas de ocupación y localizar un robot con partículas",
+  "modulo": "University of Pennsylvania (en Coursera) · Robotics Specialization (Especialización en Robótica) · Módulo 5",
+  "programa": "upenn-robotics-specialization",
+  "minutos": 41,
+  "nivel": "intermedio",
+  "objetivos": [
+    "Aprender por máxima verosimilitud una gaussiana univariada y multivariada, y una mezcla de gaussianas con el algoritmo EM",
+    "Escribir el modelo de un sistema dinámico lineal y aplicar el filtro de Kalman, interpretando la ganancia y la covarianza",
+    "Explicar por qué una función no lineal rompe la gaussiana y elegir entre EKF, UKF y filtro de partículas",
+    "Construir una grilla de ocupación con log-odds a partir de mediciones de distancia y dimensionar un mapa 3D con octrees",
+    "Localizar un robot en un mapa con odometría y un sensor de distancia usando localización de Monte Carlo",
+    "Leer y ajustar con criterio los parámetros de un localizador real como AMCL de Nav2"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla el **curso 5 de la Robotics Specialization de la University of Pennsylvania en Coursera**: *Robotics: Estimation and Learning*. Según su página oficial, el curso responde cómo puede un robot conocer su estado y el entorno a partir de mediciones ruidosas que llegan en el tiempo, con modelos probabilísticos generativos y filtrado bayesiano. El syllabus tiene cuatro módulos, que seguimos en orden:\n\n1. Aprendizaje de modelos gaussianos: gaussiana unidimensional, gaussiana multivariada y mezclas de gaussianas\n2. Estimación bayesiana, seguimiento de objetivos: sistemas dinámicos, filtro de Kalman lineal y filtrado no lineal\n3. Mapeo: mapeo con grillas de ocupación (Occupancy Grid Mapping) a partir de mediciones de distancia, y mapeo 3D\n4. Estimación bayesiana, localización: ubicar al robot en un mapa con mediciones de distancia y odometría, y localización 3D\n\nLa página no publica clases más finas que esos títulos, así que cada tema se desarrolla con el contenido estándar de la disciplina (la referencia clásica es *Probabilistic Robotics*, de Thrun, Burgard y Fox). Las tareas del curso son en MATLAB; acá, Python con NumPy y salida real.\n\n**La idea que atraviesa todo.** Un robot no conoce su estado: tiene una **creencia**, una distribución de probabilidad. Moverse la ensancha y medir la angosta. Las semanas 3 y 4 son simétricas: mapear suponiendo la pose conocida y localizar suponiendo el mapa conocido; hacer las dos cosas a la vez es SLAM.\n\n**Antes:** álgebra lineal básica y la regla de Bayes (repasala en L-133). El filtro de partículas aparece también en L-013, y en C-12003 usaste gmapping y AMCL de ROS como cajas negras: acá los ves por dentro."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 1a. La gaussiana unidimensional y cómo se aprende de datos",
+      "md": "**Lo intuitivo.** Anotá el tono (canal *hue* de HSV) de 500 píxeles de una pelota roja. No dan todos igual: se amontonan alrededor de un valor y se hacen raros al alejarte. Esa campana es la **gaussiana**, y la describen dos números: el centro (**media** $\\mu$) y el ancho (**desvío** $\\sigma$, o la **varianza** $\\sigma^2$).\n\n**Lo formal.**\n\n$$p(x \\mid \\mu, \\sigma^2) = \\frac{1}{\\sqrt{2\\pi\\sigma^2}} \\exp\\left(-\\frac{(x-\\mu)^2}{2\\sigma^2}\\right)$$\n\nEl exponente mide la distancia al centro en unidades de desvío: el 68 % de la masa queda a menos de un $\\sigma$, el 95 % a menos de dos.\n\n**Aprender** es elegir $\\mu$ y $\\sigma^2$ a partir de muestras $x_1, \\dots, x_N$. El criterio es la **máxima verosimilitud** (MLE): los parámetros que hacen más probables los datos vistos. Con muestras independientes conviene maximizar el logaritmo de la verosimilitud, que vuelve suma al producto; derivando e igualando a cero:\n\n$$\\hat\\mu = \\frac{1}{N}\\sum_i x_i \\qquad \\hat\\sigma^2 = \\frac{1}{N}\\sum_i (x_i-\\hat\\mu)^2$$\n\nLa varianza de MLE divide por $N$ y subestima un poco; la muestral divide por $N-1$. Con cientos de píxeles da igual; con cinco, no.\n\n**En el robot:** clasificar un píxel es evaluar $p(x)$ y compararlo con un umbral. Es el detector de color más simple."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 1b. La gaussiana multivariada: medias, covarianzas y elipses",
+      "md": "El tono solo no alcanza: el rojo de la pelota y el marrón de una mesa se separan mejor sumando saturación. Cada píxel pasa a ser un vector $\\mathbf{x} = (h, s, v)$ y la gaussiana tiene $D$ dimensiones:\n\n$$p(\\mathbf{x}) = \\frac{1}{(2\\pi)^{D/2}|\\Sigma|^{1/2}} \\exp\\left(-\\tfrac{1}{2}(\\mathbf{x}-\\boldsymbol\\mu)^T\\Sigma^{-1}(\\mathbf{x}-\\boldsymbol\\mu)\\right)$$\n\n$\\boldsymbol\\mu$ es el vector de medias. $\\Sigma$, la **matriz de covarianza**, simétrica y definida positiva: en la diagonal, la varianza de cada canal; fuera, cuánto varían juntos.\n\n**Geometría.** Las curvas de igual densidad son **elipses**: los autovectores de $\\Sigma$ dan sus ejes y la raíz de los autovalores, sus semiejes. Covarianza diagonal con valores iguales, círculo; correlación fuerte, elipse alargada y torcida.\n\n**Distancia de Mahalanobis.** El exponente $d^2 = (\\mathbf{x}-\\boldsymbol\\mu)^T\\Sigma^{-1}(\\mathbf{x}-\\boldsymbol\\mu)$ mide distancia respetando la forma de la nube. Sirve para descartar mediciones absurdas (*gating*): si $d^2$ supera el percentil 99 de una chi-cuadrado con $D$ grados de libertad (9,21 para $D = 2$), la tirás.\n\n**MLE:** $\\hat{\\boldsymbol\\mu}$ es el promedio de los vectores y $\\hat\\Sigma = \\frac{1}{N}\\sum_i (\\mathbf{x}_i-\\hat{\\boldsymbol\\mu})(\\mathbf{x}_i-\\hat{\\boldsymbol\\mu})^T$. Ojo: $\\Sigma$ tiene $D(D+1)/2$ números libres; con 3 canales son 6, con 100 características son 5.050. Por eso a veces se fuerza una covarianza diagonal: peor modelo, más estable."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 1c. Mezclas de gaussianas y el algoritmo EM",
+      "md": "**El problema.** La pelota tiene una parte al sol y otra en sombra: los tonos forman dos montañas. Una sola gaussiana pone la media en el valle y infla el desvío.\n\n**El modelo.** Una **mezcla de gaussianas** (GMM) suma $K$ gaussianas con pesos $\\pi_k \\ge 0$ que suman 1:\n\n$$p(\\mathbf{x}) = \\sum_{k=1}^{K} \\pi_k\\, \\mathcal{N}(\\mathbf{x} \\mid \\boldsymbol\\mu_k, \\Sigma_k)$$\n\nSi supieras de qué componente salió cada píxel, aprenderías cada gaussiana por separado. Esa etiqueta es una **variable oculta**, y el algoritmo **EM** (*Expectation-Maximization*) la maneja alternando dos pasos:\n\n- **Paso E:** con los parámetros actuales, la **responsabilidad** de cada componente sobre cada dato: $r_{ik} = \\pi_k\\mathcal{N}(\\mathbf{x}_i\\mid\\boldsymbol\\mu_k,\\Sigma_k) / \\sum_j \\pi_j\\mathcal{N}(\\mathbf{x}_i\\mid\\boldsymbol\\mu_j,\\Sigma_j)$.\n- **Paso M:** un MLE ponderado por esas responsabilidades. Con $N_k = \\sum_i r_{ik}$: $\\pi_k = N_k/N$, $\\boldsymbol\\mu_k = \\frac{1}{N_k}\\sum_i r_{ik}\\mathbf{x}_i$, y $\\Sigma_k$ igual, con los desvíos al cuadrado ponderados.\n\nCada vuelta sube o mantiene la log-verosimilitud, así que EM converge, pero a un **óptimo local**: depende del arranque (scikit-learn inicializa con k-means). Dos trampas: una componente con un solo punto hace colapsar su varianza a cero (se suma un valor chico a la diagonal), y elegir $K$ es tarea tuya, con datos de validación o con el criterio BIC.\n\nEl código compara una gaussiana con una mezcla para 300 píxeles en sombra (tono cerca de 8) y 200 al sol (cerca de 20)."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Una gaussiana contra una mezcla aprendida con EM (NumPy)",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\nrng = np.random.default_rng(0)\n# Tono (hue) de píxeles de una pelota: sombra y sol\nx = np.concatenate([rng.normal(8, 2.0, 300), rng.normal(20, 3.0, 200)])\n\n# 1) Una sola gaussiana por máxima verosimilitud\nmu, var = x.mean(), x.var()\nprint(f\"Una gaussiana: mu={mu:.2f}  sigma={np.sqrt(var):.2f}\")\n\n# 2) Mezcla de 2 gaussianas con EM\ndef normal(x, m, v):\n    return np.exp(-(x - m) ** 2 / (2 * v)) / np.sqrt(2 * np.pi * v)\n\npi = np.array([0.5, 0.5]); m = np.array([5.0, 25.0]); v = np.array([10.0, 10.0])\nlog_l_ant = -np.inf\nfor it in range(200):\n    # Paso E: responsabilidades\n    p = pi * normal(x[:, None], m, v)          # (500, 2)\n    log_l = np.log(p.sum(axis=1)).sum()\n    r = p / p.sum(axis=1, keepdims=True)\n    # Paso M: MLE ponderado\n    nk = r.sum(axis=0)\n    pi = nk / len(x)\n    m = (r * x[:, None]).sum(axis=0) / nk\n    v = (r * (x[:, None] - m) ** 2).sum(axis=0) / nk\n    if log_l - log_l_ant < 1e-6:\n        break\n    log_l_ant = log_l\nprint(f\"EM convergió en {it} iteraciones, log-verosimilitud={log_l:.1f}\")\nfor k in range(2):\n    print(f\"  componente {k}: peso={pi[k]:.2f}  mu={m[k]:.2f}  sigma={np.sqrt(v[k]):.2f}\")\n\n# 3) Clasificar píxeles nuevos con un umbral\nfor h in (9.0, 14.0, 40.0):\n    d = (pi * normal(h, m, v)).sum()\n    print(f\"hue={h:5.1f} -> densidad={d:.4f} -> {'pelota' if d > 0.005 else 'fondo'}\")",
+      "salida": "Una gaussiana: mu=12.74  sigma=6.39\nEM convergió en 9 iteraciones, log-verosimilitud=-1452.2\n  componente 0: peso=0.60  mu=7.92  sigma=2.00\n  componente 1: peso=0.40  mu=20.07  sigma=2.80\nhue=  9.0 -> densidad=0.1038 -> pelota\nhue= 14.0 -> densidad=0.0066 -> pelota\nhue= 40.0 -> densidad=0.0000 -> fondo",
+      "pie": "Corre con NumPy, datos sintéticos. EM recupera pesos 0,60 y 0,40 (300/500 y 200/500); la gaussiana única centra en 12,7, un tono que casi ningún píxel tiene."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 2a. Sistemas dinámicos: cómo se mueve una distribución",
+      "md": "Ahora lo que medís se mueve: un auto adelante, una pelota que rueda, otro dron. El curso lo llama **seguimiento de objetivos** (*target tracking*).\n\n**Estado:** lo mínimo que, con las entradas, predice el futuro. Para algo que avanza en una recta, $\\mathbf{x} = (p, v)$. Con paso $\\Delta t$:\n\n$$\\mathbf{x}_{t} = A\\,\\mathbf{x}_{t-1} + B\\,\\mathbf{u}_t + \\mathbf{w}_t, \\qquad A = \\begin{pmatrix}1 & \\Delta t\\\\ 0 & 1\\end{pmatrix}, \\quad \\mathbf{w}_t \\sim \\mathcal{N}(0, Q)$$\n\n$B\\mathbf{u}$ es lo comandado y $\\mathbf{w}$ el **ruido de proceso**, todo lo que el modelo no captura. El sensor ve una parte: $\\mathbf{z}_t = H\\mathbf{x}_t + \\mathbf{v}_t$, con $H = (1\\ \\ 0)$ si una cámara mide solo posición y $\\mathbf{v}_t \\sim \\mathcal{N}(0, R)$.\n\n**La propiedad clave:** una transformación lineal de una gaussiana sigue siendo gaussiana. Si $\\mathbf{x} \\sim \\mathcal{N}(\\boldsymbol\\mu, P)$, entonces $A\\mathbf{x} + \\mathbf{w} \\sim \\mathcal{N}(A\\boldsymbol\\mu,\\ APA^T + Q)$. El término $APA^T$ pasa incertidumbre de la velocidad a la posición e inclina la elipse. Predecir sin medir siempre ensancha la creencia."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 2b. El filtro de Kalman lineal: predecir y corregir",
+      "md": "Rudolf Kalman lo publicó en 1960; hoy está en receptores GPS, celulares, drones y autos. Con modelos lineales y ruido gaussiano es el estimador de mínimo error cuadrático medio. Mantiene una creencia $\\mathcal{N}(\\hat{\\mathbf{x}}, P)$ y la actualiza en dos pasos.\n\n**Predicción:** $\\hat{\\mathbf{x}}^- = A\\hat{\\mathbf{x}} + B\\mathbf{u}$, $\\ P^- = A P A^T + Q$.\n\n**Corrección** con la medición $\\mathbf{z}$:\n\n$$\\mathbf{y} = \\mathbf{z} - H\\hat{\\mathbf{x}}^-, \\quad S = H P^- H^T + R, \\quad K = P^- H^T S^{-1}$$\n$$\\hat{\\mathbf{x}} = \\hat{\\mathbf{x}}^- + K\\mathbf{y}, \\qquad P = (I - K H) P^-$$\n\n$\\mathbf{y}$ es la **innovación** (la sorpresa) y $K$ la **ganancia de Kalman**. En una dimensión con $H = 1$, $K = P^-/(P^- + R)$, entre 0 y 1: predicción incierta y sensor bueno dan $K \\to 1$ (salta a la medición); sensor malo da $K \\to 0$. La estimación es un promedio ponderado por la inversa de las varianzas, y la varianza nueva, $(1-K)P^-$, es menor que las dos.\n\n**De dónde sale:** Bayes dice que la creencia nueva es el prior (la predicción) por la verosimilitud de la medición; el producto de dos gaussianas es gaussiano, y completando cuadrados salen estas fórmulas (es el prior conjugado de L-133 en cada paso).\n\n**Qué elegís vos.** $A$ y $H$ salen de la física. $R$ se mide con el sensor quieto. $Q$ es la perilla difícil: chica, filtro suave y lento ante maniobras; grande, rápido y ruidoso. Se ajusta mirando que las innovaciones parezcan ruido blanco de covarianza $S$.\n\nEl código sigue un objeto que arranca en 0 m a 2 m/s, con una cámara de 0,5 m de desvío a 10 Hz, y el filtro arranca sin saber la velocidad."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "El ciclo del filtro de Kalman",
+      "mermaid": "flowchart LR\n  I[\"Creencia inicial: media x y covarianza P\"] --> P1[\"Predicción: x = A x + B u ; P = A P At + Q\"]\n  P1 --> M{\"¿Llegó una medición z?\"}\n  M -- no --> P1\n  M -- sí --> G[\"Ganancia: K = P Ht (H P Ht + R)^-1\"]\n  G --> C[\"Corrección: x = x + K (z - H x) ; P = (I - K H) P\"]\n  C --> O[\"Estimación publicada al controlador\"]\n  O --> P1",
+      "pie": "La predicción ensancha la incertidumbre y la corrección la angosta; sin mediciones, P crece, como debe."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Filtro de Kalman de velocidad constante (NumPy)",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\nrng = np.random.default_rng(1)\ndt = 0.1                                   # 10 mediciones por segundo\nA = np.array([[1, dt], [0, 1]])            # estado: [posición, velocidad]\nH = np.array([[1.0, 0.0]])                 # la cámara solo mide posición\nQ = np.diag([1e-4, 1e-2])                  # ruido de proceso\nR = np.array([[0.25]])                     # sigma de medición = 0.5 m\n\nx_real = np.array([0.0, 2.0])             # real: 0 m a 2 m/s\nx = np.array([0.0, 0.0])                   # no sabemos la velocidad\nP = np.diag([1.0, 4.0])\n\nprint(\" t    z      pos_est  vel_est  sigma_pos  K_pos\")\nfor k in range(1, 21):\n    x_real = A @ x_real + rng.multivariate_normal([0, 0], Q)\n    z = H @ x_real + rng.normal(0, 0.5, 1)\n    # Predicción\n    x = A @ x\n    P = A @ P @ A.T + Q\n    # Actualización\n    S = H @ P @ H.T + R                    # covarianza de la innovación\n    K = P @ H.T @ np.linalg.inv(S)         # ganancia de Kalman\n    x = x + K @ (z - H @ x)\n    P = (np.eye(2) - K @ H) @ P\n    if k in (1, 2, 3, 5, 10, 15, 20):\n        print(f\"{k*dt:4.1f} {z[0]:6.2f}   {x[0]:6.2f}   {x[1]:6.2f}    {np.sqrt(P[0,0]):.3f}    {K[0,0]:.3f}\")\nprint(f\"real al final: pos={x_real[0]:.2f}  vel={x_real[1]:.2f}\")",
+      "salida": " t    z      pos_est  vel_est  sigma_pos  K_pos\n 0.1   0.37     0.30     0.12    0.449    0.806\n 0.2   0.64     0.48     0.42    0.356    0.506\n 0.3   0.80     0.65     0.77    0.337    0.453\n 0.5   0.75     0.89     0.92    0.332    0.441\n 1.0   1.96     1.90     1.65    0.285    0.324\n 1.5   2.62     2.62     1.55    0.247    0.244\n 2.0   3.43     3.52     1.66    0.226    0.205\nreal al final: pos=3.59  vel=1.89",
+      "pie": "Corre con NumPy. La velocidad, que nunca se mide, se estima en menos de un segundo; el desvío de posición baja a 0,226 m, menos que el 0,5 m del sensor, y K baja a medida que el filtro confía en su modelo."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Incertidumbre de la posición paso a paso",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "0.1",
+            "0.2",
+            "0.3",
+            "0.4",
+            "0.5",
+            "0.6",
+            "0.7",
+            "0.8",
+            "0.9",
+            "1.0",
+            "1.1",
+            "1.2",
+            "1.3",
+            "1.4",
+            "1.5",
+            "1.6",
+            "1.7",
+            "1.8",
+            "1.9",
+            "2.0"
+          ],
+          "datasets": [
+            {
+              "label": "Desvío estimado de la posición (m)",
+              "data": [
+                0.449,
+                0.356,
+                0.337,
+                0.335,
+                0.332,
+                0.325,
+                0.315,
+                0.305,
+                0.295,
+                0.285,
+                0.276,
+                0.267,
+                0.26,
+                0.253,
+                0.247,
+                0.242,
+                0.237,
+                0.233,
+                0.229,
+                0.226
+              ]
+            },
+            {
+              "label": "Desvío del sensor solo (m)",
+              "data": [
+                0.5,
+                0.5,
+                0.5,
+                0.5,
+                0.5,
+                0.5,
+                0.5,
+                0.5,
+                0.5,
+                0.5,
+                0.5,
+                0.5,
+                0.5,
+                0.5,
+                0.5,
+                0.5,
+                0.5,
+                0.5,
+                0.5,
+                0.5
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Tiempo (s)"
+              }
+            },
+            "y": {
+              "title": {
+                "display": true,
+                "text": "Desvío (m)"
+              },
+              "min": 0
+            }
+          }
+        }
+      },
+      "pie": "Calculado con el filtro del código anterior (raíz de P[0,0] tras cada corrección). La covarianza de Kalman no depende de las mediciones, solo de los modelos."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 2c. Filtrado no lineal: EKF, UKF y partículas",
+      "md": "Un láser mide **distancia y ángulo**, y pasar a $(x, y)$ usa senos y cosenos; un auto gira. Una función no lineal aplicada a una gaussiana ya no da una gaussiana. Tres soluciones:\n\n**EKF (Kalman extendido).** Linealiza el movimiento $g$ y la medición $h$ con sus **Jacobianos** alrededor de la estimación: $\\hat{\\mathbf{x}}^- = g(\\hat{\\mathbf{x}}, \\mathbf{u})$, $P^- = GPG^T + Q$ con $G = \\partial g/\\partial \\mathbf{x}$, y en la corrección usa $h(\\hat{\\mathbf{x}}^-)$ y $H = \\partial h/\\partial \\mathbf{x}$. Barato y bueno si la función es casi recta donde está la incertidumbre; si no, se vuelve **sobreconfiado** y diverge.\n\n**UKF (Kalman unscented).** Elige $2n+1$ **puntos sigma** (la media y dos por eje de la elipse), los pasa por la función exacta y recalcula media y covarianza con pesos. Sin Jacobianos y con un costo parecido.\n\n**Filtro de partículas.** Representa la creencia con muestras: cualquier forma, a cambio de cómputo. Lo usamos en el tema 4.\n\nEl juguete: un objetivo a 1 m y 90 grados, con 30 grados de incertidumbre en el ángulo. La nube real es un arco."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete: una gaussiana que pasa por una función no lineal",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\nrng = np.random.default_rng(3)\n# Sensor de distancia r y ángulo th; queremos (x, y) = (r cos th, r sin th)\nmu = np.array([1.0, np.pi / 2])            # r = 1 m, th = 90 grados\nS = np.diag([0.02 ** 2, np.radians(30) ** 2])  # sigma del ángulo: 30 grados\n\nf = lambda v: np.array([v[0] * np.cos(v[1]), v[0] * np.sin(v[1])])\n\n# 1) Verdad aproximada por Monte Carlo\nm = rng.multivariate_normal(mu, S, 200_000)\nxy = np.stack([m[:, 0] * np.cos(m[:, 1]), m[:, 0] * np.sin(m[:, 1])], axis=1)\nprint(\"Monte Carlo   media:\", np.round(xy.mean(axis=0), 3), \" sigma:\", np.round(xy.std(axis=0), 3))\n\n# 2) Linealización (EKF): media = f(mu), covarianza = J S J^T\nr, th = mu\nJ = np.array([[np.cos(th), -r * np.sin(th)], [np.sin(th), r * np.cos(th)]])\nC = J @ S @ J.T\nprint(\"Linealizado   media:\", np.round(f(mu), 3), \" sigma:\", np.round(np.sqrt(np.diag(C)), 3))\n\n# 3) Transformada unscented (UKF): 2n+1 puntos sigma\nn, kappa = 2, 1.0\nLc = np.linalg.cholesky((n + kappa) * S)\npts = [mu] + [mu + Lc[:, i] for i in range(n)] + [mu - Lc[:, i] for i in range(n)]\nwts = np.array([kappa / (n + kappa)] + [1 / (2 * (n + kappa))] * (2 * n))\nY = np.array([f(p) for p in pts])\nmu_u = wts @ Y\nC_u = (wts[:, None] * (Y - mu_u)).T @ (Y - mu_u)\nprint(\"Unscented     media:\", np.round(mu_u, 3), \" sigma:\", np.round(np.sqrt(np.diag(C_u)), 3))",
+      "salida": "Monte Carlo   media: [-0.002  0.872]  sigma: [0.46 0.17]\nLinealizado   media: [0. 1.]  sigma: [0.524 0.02 ]\nUnscented     media: [0.    0.872]  sigma: [0.455 0.182]",
+      "pie": "Corre con NumPy. Linealizar (EKF) da y = 1,0 m con 2 cm de desvío; la verdad es 0,872 m con 17 cm: sobreconfianza. Con 5 puntos sigma, el UKF acierta."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Qué filtro usar",
+      "columnas": [
+        "Filtro",
+        "Representa la creencia como",
+        "Supuestos",
+        "Costo típico",
+        "Cuándo elegirlo"
+      ],
+      "filas": [
+        [
+          "Kalman lineal",
+          "Una gaussiana (media y covarianza)",
+          "Modelos lineales, ruido gaussiano",
+          "Muy bajo: unas multiplicaciones de matrices de n x n",
+          "Seguimiento con velocidad constante, fusión de sensores lineales"
+        ],
+        [
+          "Kalman extendido (EKF)",
+          "Una gaussiana",
+          "Modelos derivables y casi lineales en la zona de incertidumbre",
+          "Bajo, más el cálculo de Jacobianos",
+          "Odometría con IMU, orientación, localización cuando ya sabés más o menos dónde estás"
+        ],
+        [
+          "Kalman unscented (UKF)",
+          "Una gaussiana, estimada con 2n+1 puntos sigma",
+          "No linealidad moderada, distribución de un solo pico",
+          "Parecido al EKF, sin derivadas",
+          "Cuando el EKF se vuelve sobreconfiado o los Jacobianos son difíciles"
+        ],
+        [
+          "Filtro de partículas",
+          "Un conjunto de muestras con pesos",
+          "Casi ninguno; alcanza con poder simular el movimiento y evaluar la medición",
+          "Alto: crece con la cantidad de partículas, y esa cantidad crece rápido con la dimensión",
+          "Localización global, varias hipótesis, robot secuestrado, mediciones con formas raras"
+        ]
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 3a. Mapeo con grillas de ocupación a partir de mediciones de distancia",
+      "md": "**El problema.** El robot conoce su pose y tiene un láser que barre un abanico de rayos. Quiere un mapa de lo ocupado.\n\n**La representación.** Partí el piso en celdas (por ejemplo de 5 cm) y guardá en cada una $p(m_i = 1 \\mid z_{1:t}, x_{1:t})$, la probabilidad de que esté ocupada. Al principio, 0,5. Se supone que las celdas son **independientes**: no es cierto, pero convierte $2^{10000}$ mapas posibles en 10.000 problemas binarios.\n\n**Qué dice un rayo** que vuelve a 3 m: la celda a 3 m probablemente está ocupada y las del medio, libres; lo de atrás queda sin información. Esa regla es el **modelo inverso del sensor** (de la medición a la celda). Las celdas que atraviesa se recorren con el algoritmo de **Bresenham**, que avanza con sumas de enteros.\n\n**Log-odds.** Con $l = \\ln\\frac{p}{1-p}$ (y de vuelta $p = 1 - \\frac{1}{1+e^{l}}$), Bayes para una celda se vuelve una suma:\n\n$$l_{t,i} = l_{t-1,i} + \\ln\\frac{p(m_i \\mid z_t, x_t)}{1-p(m_i \\mid z_t, x_t)} - l_0$$\n\ncon $l_0 = 0$ si arrancás en 0,5. En la práctica: sumás $l_{occ}$ donde rebotó el rayo y $l_{free}$ (negativo) donde pasó. Con 0,7 y 0,4: $l_{occ} = 0{,}847$, $l_{free} = -0{,}405$.\n\n**Saturar** $l$ en, por ejemplo, $[-4, 4]$: sin límite, una pared vista mil veces tarda mil mediciones en desaparecer si abren una puerta. Los rayos sin retorno (vidrio, superficies negras) no dicen dónde está el obstáculo; acá se descartan."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Grilla de ocupación con log-odds y Bresenham (NumPy)",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\ndef logit(p):\n    return np.log(p / (1 - p))\n\nL_OCC, L_FREE, L_MIN, L_MAX = logit(0.7), logit(0.4), -4.0, 4.0\nN = 12                                   # 12 x 12 celdas de 0,5 m\nL = np.zeros((N, N))                     # log-odds 0 = p 0,5\n\ndef bresenham(x0, y0, x1, y1):\n    celdas, dx, dy = [], abs(x1 - x0), -abs(y1 - y0)\n    sx, sy, err = (1 if x0 < x1 else -1), (1 if y0 < y1 else -1), abs(x1 - x0) - abs(y1 - y0)\n    while True:\n        celdas.append((x0, y0))\n        if (x0, y0) == (x1, y1):\n            return celdas\n        e2 = 2 * err\n        if e2 >= dy:\n            err += dy; x0 += sx\n        if e2 <= dx:\n            err += dx; y0 += sy\n\n# Mundo real: una pared en la columna x = 9\ndef medir(px, py, ang):\n    for r in np.arange(0.0, 6.0, 0.05):\n        x, y = px + r * np.cos(ang), py + r * np.sin(ang)\n        if int(x / 0.5) >= 9 or not (0 <= y < N * 0.5):\n            return r\n    return None                                    # sin retorno\n\npose = (1.25, 3.0)                                 # pose conocida (m)\nfor barrido in range(3):\n    for ang in np.radians(np.arange(-40, 41, 10)):\n        r = medir(*pose, ang)\n        if r is None:\n            continue\n        cx0, cy0 = int(pose[0] / 0.5), int(pose[1] / 0.5)\n        hx, hy = pose[0] + r * np.cos(ang), pose[1] + r * np.sin(ang)\n        cx1, cy1 = min(int(hx / 0.5), N - 1), min(int(hy / 0.5), N - 1)\n        rayo = bresenham(cx0, cy0, cx1, cy1)\n        for (cx, cy) in rayo[:-1]:\n            L[cy, cx] += L_FREE                    # el rayo pasó\n        L[cy1, cx1] += L_OCC                       # rebotó\n    np.clip(L, L_MIN, L_MAX, out=L)\n\nP = 1 - 1 / (1 + np.exp(L))\nprint(f\"l_occ={L_OCC:.3f}  l_free={L_FREE:.3f}\")\nfor fila in P[::-1]:\n    print(\"\".join(\"#\" if p > 0.65 else \".\" if p < 0.35 else \"?\" for p in fila))\nprint(f\"P(celda pared en y=3 m) = {P[6, 9]:.3f}   P(celda libre a mitad de camino) = {P[6, 5]:.3f}\")",
+      "salida": "l_occ=0.847  l_free=-0.405\n?????????#??\n???????..???\n??????.?.#??\n?????....#??\n???......#??\n??.......#??\n???.....????\n????.....#??\n?????....#??\n???????.?#??\n????????.???\n?????????#??\nP(celda pared en y=3 m) = 0.927   P(celda libre a mitad de camino) = 0.081",
+      "pie": "Corre con NumPy. # ocupado, punto libre, ? desconocido. La pared sale con huecos porque 9 rayos no tocan todas las celdas. La celda libre llega a 0,081 porque cada barrido la cruzan dos rayos."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 3b. Mapeo 3D: de la grilla a los vóxeles y los octrees",
+      "md": "Un dron o un brazo necesitan alturas: una mesa es libre a 20 cm y ocupada a 75 cm. La generalización directa es una grilla de **vóxeles** con la misma regla de log-odds y rayos recorridos en 3D.\n\n**El problema es la memoria.** Un depósito de 20 m × 20 m × 5 m con vóxeles de 5 cm: $400 \\times 400 \\times 100 = 16$ millones; a 4 bytes, 64 MB. Con 100 m × 100 m × 10 m, 800 millones y 3,2 GB, casi todo aire.\n\n**Octrees.** Un **octree** divide un cubo en 8, cada uno en 8, hasta la resolución mínima; solo crea nodos donde hubo mediciones y puede fusionar hijos iguales. La referencia es **OctoMap** (Hornung, Wurm, Bennewitz, Stachniss y Burgard, *Autonomous Robots*, 2013): mapeo 3D probabilístico sobre octrees, que modela lo libre y lo ocupado, deja implícito lo desconocido, permite varias resoluciones y se actualiza en el tiempo.\n\nOtras representaciones: nubes de puntos crudas, mapas de elevación de 2,5D (robots con patas) y campos de distancia con signo (TSDF). Las nubes de puntos se ven en L-169 y L-170."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 4a. Localización: el filtro de Bayes con odometría y distancia",
+      "md": "Ahora el robot **tiene el mapa** y no sabe su pose $\\mathbf{x} = (x, y, \\theta)$. Cuenta con **odometría** $\\mathbf{u}_t$ (encoders o IMU: buena a corto plazo, deriva a largo) y **mediciones de distancia** $\\mathbf{z}_t$ que se comparan con el mapa $m$. El **filtro de Bayes**, del que Kalman y partículas son implementaciones:\n\n$$\\overline{bel}(\\mathbf{x}_t) = \\int p(\\mathbf{x}_t \\mid \\mathbf{u}_t, \\mathbf{x}_{t-1})\\, bel(\\mathbf{x}_{t-1})\\, d\\mathbf{x}_{t-1}, \\qquad bel(\\mathbf{x}_t) = \\eta\\, p(\\mathbf{z}_t \\mid \\mathbf{x}_t, m)\\, \\overline{bel}(\\mathbf{x}_t)$$\n\n**Modelo de movimiento por odometría.** El tramo se descompone en rotación $\\delta_{rot1}$, traslación $\\delta_{trans}$ y rotación $\\delta_{rot2}$, cada una con ruido que crece con el movimiento. Cuatro parámetros $\\alpha$ dicen cuánto ruido de rotación genera rotar y trasladarse, y cuánto ruido de traslación genera trasladarse y rotar.\n\n**Modelo de medición**, tres variantes: el **de haz** traza cada rayo en el mapa y mezcla una gaussiana alrededor de la distancia esperada, un término por obstáculos imprevistos, un pico en el rango máximo y ruido uniforme (exacto y caro); el **campo de verosimilitud** mira la distancia de cada punto del barrido al obstáculo más cercano, precalculada (rápido, por defecto en ROS 2); la **correlación de mapas** cuenta coincidencias entre el barrido y las celdas ocupadas.\n\n**Tres problemas.** Seguimiento de posición (sabés más o menos dónde arrancás: alcanza un EKF), localización global (no tenés idea: la creencia tiene muchos picos) y robot secuestrado (lo movieron sin avisar). Para los dos últimos, partículas."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 4b. Localización de Monte Carlo: el filtro de partículas",
+      "md": "**La idea.** $M$ partículas son $M$ robots imaginarios. Cuando el real se mueve, movés cada uno con la odometría más ruido propio. Cuando el real mide, cada imaginario recibe un **peso**: qué tan probable sería esa medición si estuviera ahí. Después **remuestreás** en proporción al peso: las hipótesis malas desaparecen y las buenas se clonan. Es la **localización de Monte Carlo** (MCL):\n\n1. $\\mathbf{x}_t^{[i]} \\sim p(\\mathbf{x}_t \\mid \\mathbf{u}_t, \\mathbf{x}_{t-1}^{[i]})$ (predicción)\n2. $w_t^{[i]} \\propto w_{t-1}^{[i]}\\, p(\\mathbf{z}_t \\mid \\mathbf{x}_t^{[i]}, m)$, normalizado (corrección)\n3. Remuestreo cuando hace falta.\n\n**Cuándo:** con el **tamaño efectivo de muestra** $N_{ef} = 1/\\sum_i (w^{[i]})^2$, que vale $M$ con pesos iguales y 1 si una partícula tiene todo. Regla común: remuestrear si $N_{ef} < M/2$. **Cómo:** con **remuestreo de baja varianza**, un solo número al azar en $[0, 1/M)$ y punteros cada $1/M$ sobre la suma acumulada de pesos; cuesta $O(M)$ y con pesos iguales no pierde ninguna partícula.\n\n**Problemas.** Empobrecimiento (poco ruido de movimiento deja copias idénticas), sensor demasiado preciso (casi todos los pesos dan cero: se infla la varianza del modelo) y robot secuestrado (AMCL inyecta partículas al azar cuando la verosimilitud promedio cae).\n\nEl juguete: pasillo de 20 m, sensor lateral que mide 1,0 m a la pared y 1,8 m frente a cuatro nichos (de 3 a 4, de 6 a 6,5, de 11 a 13 y de 16 a 16,5 m). El robot arranca en 1,0 m, pero las 1.000 partículas empiezan repartidas por todo el pasillo."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Localización global con 1.000 partículas en un pasillo",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\nrng = np.random.default_rng(2)\n# Mapa: distancia a la pared izquierda de un pasillo de 20 m (1,8 m frente a los nichos)\ndef pared(x):\n    x = np.asarray(x)\n    d = np.full(x.shape, 1.0)\n    for a, b in [(3, 4), (6, 6.5), (11, 13), (16, 16.5)]:\n        d = np.where((x >= a) & (x < b), 1.8, d)\n    return d\n\nM = 1000\npart = rng.uniform(0, 20, M)              # localización global: partículas por todo el mapa\nw = np.full(M, 1 / M)\nx_real = 1.0\nSIG_ODO, SIG_Z = 0.10, 0.15\n\ndef remuestreo_bajo_varianza(part, w):\n    M = len(part)                         # un número al azar y M punteros equiespaciados\n    u = (rng.uniform(0, 1 / M) + np.arange(M) / M)\n    idx = np.searchsorted(np.cumsum(w), u)\n    return part[np.minimum(idx, M - 1)]\n\nprint(\"paso  x_real  z_lateral  estimacion  desvio  N_ef\")\nfor paso in range(1, 25):\n    u = 0.5                               # odometría\n    x_real += u + rng.normal(0, 0.05)\n    z = pared(x_real) + rng.normal(0, 0.05)\n    # 1) Predicción: cada partícula con su propio ruido\n    part = part + u + rng.normal(0, SIG_ODO, M)\n    # 2) Corrección: peso = verosimilitud de z en esa pose\n    w = w * np.exp(-0.5 * ((z - pared(part)) / SIG_Z) ** 2)\n    w = np.where((part < 0) | (part > 20), 0.0, w)   # fuera del mapa\n    w = w + 1e-300\n    w /= w.sum()\n    n_ef = 1 / np.sum(w ** 2)\n    est = np.sum(w * part)\n    desv = np.sqrt(np.sum(w * (part - est) ** 2))\n    if paso in (1, 2, 4, 6, 8, 10, 11, 12, 14, 16, 20, 24):\n        print(f\"{paso:4d}  {x_real:6.2f}  {z:8.2f}  {est:10.2f}  {desv:6.2f}  {n_ef:6.0f}\")\n    # 3) Remuestreo solo si hace falta\n    if n_ef < M / 2:\n        part = remuestreo_bajo_varianza(part, w)\n        w = np.full(M, 1 / M)",
+      "salida": "paso  x_real  z_lateral  estimacion  desvio  N_ef\n   1    1.54      1.05       10.54    5.87     772\n   2    2.04      0.94       11.08    5.78     651\n   4    2.99      1.09       12.08    5.46     390\n   6    3.99      1.79        8.65    4.07     503\n   8    5.03      1.07        6.08    3.47    1000\n  10    5.97      1.05        7.26    3.78     839\n  11    6.42      1.77        6.25    0.13     512\n  12    7.00      1.00        6.78    0.15     477\n  14    8.02      0.98        7.78    0.20    1000\n  16    8.98      0.92        8.78    0.24    1000\n  20   11.06      1.72       11.18    0.13     243\n  24   12.90      1.67       12.87    0.11     226",
+      "pie": "Corre con NumPy. Tras el primer nicho (paso 6) quedan varias hipótesis y el desvío sigue en metros; tras el segundo (paso 11) solo una es coherente y el desvío cae a 13 cm: la localización global se resolvió."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 4c. Localización 3D",
+      "md": "Un dron o un robot en una escalera necesitan **6 grados de libertad**: $(x, y, z)$ y rolido, cabeceo y guiñada. La receta es la misma, con tres cambios:\n\n1. **La dimensión castiga a las partículas.** Si cada dimensión pidiera 10 valores (número ilustrativo), con $(x, y, \\theta)$ serían $10^3$ partículas y con 6 dimensiones $10^6$: crece de forma exponencial.\n2. **Se reduce el problema.** Una IMU mide la gravedad y de ahí estima rolido y cabeceo (el Capstone de esta especialización dedica una semana a obtener orientación de una IMU con un EKF). Muchos sistemas filtran solo $(x, y, z, \\text{guiñada})$.\n3. **El modelo de medición usa mapas 3D:** la nube del láser 3D o de la cámara de profundidad se compara con un OctoMap, o se alinea con registro (ICP y variantes) y ese resultado entra como medición a un EKF o UKF.\n\nL-121 muestra la versión de producción en autos (GNSS, IMU, odometría y mapas) y C-12003 la 2D en ROS."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: aprender, filtrar y mapear con lápiz",
+      "md": "Tres cuentas sin computadora, una por idea grande. Compará con las salidas del código.",
+      "pasos": [
+        "**MLE.** Tonos 6, 8, 9, 10 y 12: media 45 / 5 = 9. Desvíos −3, −1, 0, 1, 3; cuadrados 9, 1, 0, 1, 9; suma 20. Varianza de MLE 20 / 5 = 4, desvío 2 (la muestral, 20 / 4 = 5).",
+        "**Kalman 1D.** Creés estar en 10 m con varianza 4; el sensor mide 12 m con varianza 1. K = 4 / (4 + 1) = 0,8.",
+        "Estimación: 10 + 0,8 × 2 = 11,6 m. Varianza: 0,2 × 4 = 0,8, menor que la del sensor y la de la predicción.",
+        "Avanzás 1 m con ruido de varianza 0,5: predicción 12,6 m, varianza 0,8 + 0,5 = 1,3. Moverse sumó incertidumbre.",
+        "**Log-odds.** l_occ = ln(0,7 / 0,3) = 0,847. Tres barridos que ven la celda ocupada: l = 2,54 y p = 1 − 1 / (1 + e^2,54) = 1 − 1 / 13,7 = 0,927, el valor que imprime la grilla.",
+        "Un cuarto barrido pasa sin rebotar (abrieron la puerta): l = 2,54 − 0,405 = 2,136, p = 0,894. Bajó poco: para eso sirve saturar."
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes, costos y límites",
+      "md": "**Errores frecuentes.**\n\n- **Ángulos sin normalizar:** 359° − 1° da 358° cuando la diferencia es −2°. Llevá las diferencias a $(-\\pi, \\pi]$.\n- **Covarianza que pierde simetría** tras miles de pasos: forzá $P = (P + P^T)/2$ o usá la forma de Joseph, $P = (I-KH)P^-(I-KH)^T + KRK^T$.\n- **R y Q inventados:** R chica persigue el ruido; Q chica no sigue maniobras.\n- **Unidades mezcladas** (grados y radianes, milímetros y metros) y **pose del láser ignorada**: la pared sale corrida y el mapa, doble.\n- **Pesos que dan cero** al multiplicar cientos de verosimilitudes: trabajá con logaritmos y restá el máximo antes de exponenciar.\n\n**Costos.** Kalman cuesta del orden de $n^3$ por paso; con $n = 15$ son unos miles de operaciones. Partículas: 2.000 partículas por 360 rayos son 720.000 evaluaciones por actualización, por eso se usan menos rayos y se actualiza solo tras moverse lo suficiente. Una grilla 2D de 100 m × 100 m a 5 cm ocupa 16 MB; el 3D obliga a octrees.\n\n**Límites.** Mapear supone la pose perfecta y localizar supone un mapa correcto y estático; si mueven estanterías o hay pallets en el pasillo, el modelo de medición tiene que tolerar lecturas que no cuadran. Sin mapa y sin pose, el problema es SLAM."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Caso real: la localización de un robot con ROS 2 (Nav2 AMCL)",
+      "md": "Nav2, el sistema de navegación de ROS 2, trae **AMCL**, un filtro de partículas que adapta cuántas partículas usa. Valores por defecto según su guía de configuración:\n\n- `min_particles` 500 y `max_particles` 2000, adaptados con `pf_err` = 0,05 y `pf_z` = 0,99.\n- `robot_model_type` = `nav2_amcl::DifferentialMotionModel`, con `alpha1` a `alpha4` en 0,2: los cuatro ruidos del modelo de odometría (rotación por rotación, rotación por traslación, traslación por traslación y traslación por rotación). `alpha5` es solo para robots omnidireccionales.\n- `laser_model_type` = `likelihood_field`, con `z_hit` = 0,5, `z_rand` = 0,5 y `sigma_hit` = 0,2 m.\n- Actualiza tras moverse `update_min_d` = 0,25 m o girar `update_min_a` = 0,2 rad; `resample_interval` = 1.\n\nLeído con lo aprendido: si el robot patina al girar, subí `alpha1`; si hay gente caminando, no bajes `sigma_hit` a 1 cm o las partículas buenas quedan con peso cero; si el procesador no da abasto, subí `update_min_d`."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Proyecto guiado: seguir un carro de depósito y ubicarlo en el pasillo",
+      "md": "Un carro autónomo recorre un pasillo de un centro de distribución del conurbano, con encoders, un sensor lateral y una cámara en el techo. Vas a juntar las cuatro semanas.",
+      "pasos": [
+        "**Semana 1.** Generá 1.000 lecturas del sensor lateral frente a una pared a 1,0 m (normal, desvío 0,05 m) y 30 lecturas basura uniformes entre 0 y 5 m. Estimá media y desvío con MLE y después ajustá una mezcla de 2 componentes con EM.",
+        "**Semana 2.** Con la cámara del techo (desvío 0,3 m, 5 Hz) armá un Kalman de velocidad constante. Simulá 20 s con el carro a 1,2 m/s que frena a 0,6 m/s en el segundo 10, y compará el error de posición después del frenado con Q de velocidad 1e-4 y 1e-1.",
+        "**Semana 3.** Con la pose verdadera, armá una grilla 1D de 40 celdas de 0,5 m: lectura mayor a 1,5 m suma l_occ (nicho) y lectura cerca de 1,0 m suma l_free (pared).",
+        "**Semana 4.** Usá ese mapa (probabilidad mayor a 0,5 es nicho) en el filtro de partículas de la lección, sin conocer la posición inicial, y anotá en qué paso el desvío baja de 0,3 m."
+      ],
+      "listo": "Está bien si la mezcla da al componente del sensor un peso cercano a 1000/1030 = 0,97 con media cerca de 1,0 y desvío cerca de 0,05; si con Q = 1e-4 el error tras el frenado es claramente mayor que con 1e-1; si la grilla marca como nicho las celdas correctas; y si las partículas convergen al pasar el segundo nicho con error final menor a 0,3 m.",
+      "solucion": "**Semana 1.** Con `np.random.default_rng(0)`, normales primero y uniformes después, MLE da media 1,031 m y desvío 0,276 m, más de cinco veces el real. EM, arrancando con medias 0,8 y 3,0, separa un componente angosto (peso 0,968, media 0,998, desvío 0,048: el sensor, y su desvío es la R correcta) y uno ancho (peso 0,032, media 2,05, desvío 1,12: la basura, como el término uniforme del modelo de haz).\n\n**Semana 2.** Es el código de la lección con `R = [[0.09]]` y `dt = 0.2`. Con Q chica la estimación sigue adelantada varios segundos tras el frenado; con Q grande lo sigue en menos de un segundo, pero es más ruidosa a velocidad constante.\n\n**Semana 3.** Cada celda recibe una o dos lecturas: un nicho visto una vez queda en 0,7 y dos veces en 0,84; una pared, en 0,4 y 0,31.\n\n**Semana 4.** Reemplazá `pared(x)` por una que devuelva 1,8 en las celdas aprendidas como nicho. La convergencia llega al pasar el segundo nicho; duplicar partículas casi no la adelanta, porque la información la ponen los nichos."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Un robot no sabe, **cree**: su creencia es una distribución. Todo el curso es el **filtro de Bayes**: moverse la ensancha y medir la angosta, con cada fuente pesada por su incertidumbre. Lineal y gaussiano, **Kalman**; si no, EKF, UKF o **partículas**. Lo quieto también se estima: una **gaussiana o una mezcla** modela un sensor y una **grilla de ocupación** en log-odds estima el mapa celda por celda con sumas. Mapear con pose conocida y localizar con mapa conocido son las dos mitades de SLAM."
+    }
+  ],
+  "resumen": [
+    "El estado de un robot se representa como una **creencia**, una distribución de probabilidad: moverse la ensancha y medir la angosta.",
+    "Una **gaussiana** se aprende por máxima verosimilitud con la media y la covarianza de los datos; cuando los datos tienen varios picos se usa una **mezcla de gaussianas** aprendida con **EM**, que alterna responsabilidades (paso E) y reestimación ponderada (paso M).",
+    "El **filtro de Kalman** predice con $\\hat x^- = A\\hat x$, $P^- = APA^T + Q$ y corrige con la **ganancia** $K = P^-H^T(HP^-H^T+R)^{-1}$; es óptimo si todo es lineal y gaussiano.",
+    "Con modelos no lineales, el **EKF** linealiza con Jacobianos, el **UKF** propaga puntos sigma y el **filtro de partículas** usa muestras que pueden representar cualquier forma.",
+    "Una **grilla de ocupación** guarda el log-odds de cada celda y lo actualiza sumando $l_{occ}$ donde rebota el rayo y $l_{free}$ donde pasa; en 3D, los **octrees** (OctoMap) hacen viable la memoria.",
+    "La **localización de Monte Carlo** mueve partículas con la odometría, las pondera con el modelo de medición y las remuestrea; resuelve la localización global que una gaussiana no puede representar."
+  ],
+  "glosario": [
+    {
+      "es": "Creencia",
+      "en": "belief",
+      "def": "Distribución de probabilidad sobre el estado del robot dadas todas las mediciones y acciones hasta ahora."
+    },
+    {
+      "es": "Mezcla de gaussianas",
+      "en": "Gaussian mixture model",
+      "def": "Suma ponderada de varias gaussianas que permite modelar datos con varios picos."
+    },
+    {
+      "es": "Distancia de Mahalanobis",
+      "en": "Mahalanobis distance",
+      "def": "Distancia de un punto a una gaussiana medida en unidades de su covarianza; sirve para descartar mediciones improbables."
+    },
+    {
+      "es": "Ganancia de Kalman",
+      "en": "Kalman gain",
+      "def": "Matriz que decide cuánto corrige la medición a la predicción, según la incertidumbre de cada una."
+    },
+    {
+      "es": "Filtro de Kalman unscented",
+      "en": "unscented Kalman filter",
+      "def": "Variante no lineal del filtro de Kalman que propaga puntos sigma por la función exacta en lugar de linealizarla."
+    },
+    {
+      "es": "Log-odds",
+      "en": "log-odds",
+      "def": "Logaritmo de p / (1 − p); convierte la actualización bayesiana de una celda en una suma."
+    },
+    {
+      "es": "Modelo inverso del sensor",
+      "en": "inverse sensor model",
+      "def": "Probabilidad de que una celda esté ocupada dada una medición y la pose; va de la medición al mapa."
+    },
+    {
+      "es": "Remuestreo de baja varianza",
+      "en": "low variance resampling",
+      "def": "Remuestreo de partículas con un solo número al azar y punteros equiespaciados, de costo lineal."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Un sensor tiene varianza R = 1 y tu predicción tiene varianza P = 9. En un filtro de Kalman unidimensional con H = 1, ¿cuánto vale la ganancia?",
+      "opciones": [
+        "0,1",
+        "0,9",
+        "9",
+        "1,0"
+      ],
+      "correcta": 1,
+      "explicacion": "K = P / (P + R) = 9 / 10 = 0,9: la predicción es mucho más incierta que el sensor, así que la estimación se acerca casi del todo a la medición."
+    },
+    {
+      "pregunta": "Ajustás una sola gaussiana a los tonos de una pelota con una parte al sol y otra en sombra. ¿Qué pasa?",
+      "opciones": [
+        "La media queda en el valle entre los dos grupos y el desvío se infla",
+        "EM separa los dos grupos automáticamente",
+        "La gaussiana elige el grupo más grande e ignora el otro",
+        "No pasa nada: la gaussiana siempre es el mejor modelo"
+      ],
+      "correcta": 0,
+      "explicacion": "Con dos picos, la media de MLE cae entre ellos (12,7 en el ejemplo, un tono que casi ningún píxel tiene) y la varianza crece. Para eso está la mezcla de gaussianas."
+    },
+    {
+      "pregunta": "Un sensor de distancia y ángulo tiene mucha incertidumbre en el ángulo. ¿Qué filtro es más probable que se vuelva sobreconfiado?",
+      "opciones": [
+        "El filtro de partículas",
+        "El filtro de Kalman extendido, porque linealiza",
+        "El UKF, porque usa puntos sigma",
+        "Ninguno: todos dan la misma covarianza"
+      ],
+      "correcta": 1,
+      "explicacion": "El EKF aproxima la función por una recta en la media; en el ejemplo dijo 2 cm de desvío vertical cuando el real era 17 cm."
+    },
+    {
+      "pregunta": "En una grilla de ocupación con l_occ = 0,847, una celda arranca en p = 0,5 y dos barridos la ven ocupada. ¿Qué log-odds tiene?",
+      "opciones": [
+        "0,847",
+        "1,694",
+        "0,7",
+        "0,49"
+      ],
+      "correcta": 1,
+      "explicacion": "En log-odds la actualización es una suma: 0 + 0,847 + 0,847 = 1,694, que corresponde a p ≈ 0,845."
+    },
+    {
+      "pregunta": "¿Por qué un filtro de partículas puede resolver la localización global y un EKF no?",
+      "opciones": [
+        "Porque usa menos memoria",
+        "Porque las partículas pueden representar varias hipótesis a la vez, y una gaussiana tiene un solo pico",
+        "Porque no necesita modelo de movimiento",
+        "Porque no usa el mapa"
+      ],
+      "correcta": 1,
+      "explicacion": "Al principio de la localización global hay muchas poses posibles (en el pasillo, una cerca de cada nicho). Una gaussiana no puede representar eso; un conjunto de partículas, sí."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Coursera: Robotics: Estimation and Learning (University of Pennsylvania), syllabus",
+      "url": "https://www.coursera.org/learn/robotics-learning"
+    },
+    {
+      "nombre": "Coursera: Robotics Specialization (University of Pennsylvania)",
+      "url": "https://www.coursera.org/specializations/robotics"
+    },
+    {
+      "nombre": "scikit-learn: Gaussian mixture models",
+      "url": "https://scikit-learn.org/stable/modules/mixture.html"
+    },
+    {
+      "nombre": "FilterPy: KalmanFilter",
+      "url": "https://filterpy.readthedocs.io/en/latest/kalman/KalmanFilter.html"
+    },
+    {
+      "nombre": "OctoMap: an efficient probabilistic 3D mapping framework based on octrees",
+      "url": "https://octomap.github.io/"
+    },
+    {
+      "nombre": "Nav2: AMCL configuration guide",
+      "url": "https://docs.nav2.org/configuration/packages/configuring-amcl.html"
+    }
+  ],
+  "verificado": "2026-12-21",
+  "videos": [
+    {
+      "titulo": "Filtro de Kalman",
+      "url": "https://www.youtube.com/watch?v=4_n2dc6I7bc",
+      "idioma": "es",
+      "tema": "Filtro de Kalman: predicción y corrección",
+      "verificado": "2026-12-21"
+    },
+    {
+      "titulo": "Filtro de Kalman Extendido",
+      "url": "https://www.youtube.com/watch?v=j8dANCMYL-w",
+      "idioma": "es",
+      "tema": "Filtrado no lineal con el EKF",
+      "verificado": "2026-12-21"
+    },
+    {
+      "titulo": "Advanced Mobile Robotics: Lecture 6-1: Particle Bayes Filters (Monte Carlo Localization)",
+      "url": "https://www.youtube.com/watch?v=kuBTbxX3WwE",
+      "idioma": "en",
+      "tema": "Localización de Monte Carlo con filtro de partículas",
+      "verificado": "2026-12-21"
+    }
+  ]
+}
