@@ -1,0 +1,509 @@
+{
+  "id": "L-144",
+  "titulo": "Hardware para IA: lenguajes de descripción de hardware, FPGA y aceleradores",
+  "subtitulo": "Vas a poder describir en Verilog un circuito que multiplica matrices, entender cómo se convierte en una FPGA y dimensionar un acelerador sistólico para una red neuronal.",
+  "modulo": "Computadoras, programación de bajo nivel y hardware",
+  "minutos": 45,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Explicar por qué la IA se acelera con hardware específico y comparar **CPU, GPU, FPGA y ASIC**",
+    "Leer y escribir **Verilog** y **VHDL** al nivel RTL, distinguiendo lógica **combinacional** y **secuencial** y armando un **banco de pruebas**",
+    "Describir qué hay dentro de una **FPGA** (LUT, flip-flops, DSP, BRAM) y las etapas de **síntesis, ubicación, ruteo, tiempos y bitstream**",
+    "Calcular la **frecuencia máxima** desde el camino crítico y el efecto de **segmentar**",
+    "Diseñar un **arreglo sistólico** de multiplicación de matrices y calcular sus ciclos (3N − 2), su uso y su pico 2·P·f",
+    "Elegir la **aritmética** (int8 con acumulador de 32 bits, punto fijo Qm.n) y reconocer el límite de la **memoria** con el modelo roofline"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en esta lección",
+      "md": "La licenciatura de la Clase de IA de Tsinghua, que Learn publica, incluye entre sus electivas una materia entera dedicada a cómo se construye el hardware que corre la IA, y ninguna lección de Learn la cubría. En L-103 viste compuertas y circuitos, y en L-104 por qué las GPU aceleran las redes neuronales; acá das el paso siguiente: diseñar vos el circuito que multiplica matrices.\n\n- **Introduction to AI Chips: From HDL to FPGA 人工智能芯片入门** (Universidad Tsinghua, Instituto de Ciencias de la Información Interdisciplinarias (IIIS), Ciencia y Tecnología de la Computación, Clase de Inteligencia Artificial (计算机科学与技术专业（人工智能班）), materia Electivas de IA aplicada, robótica y frontera)\n\nEl tema es el nombre de una materia: en el plan de estudios figura como «40470323 人工智能芯片入门：从硬件描述语言到 FPGA 实现», de 3 créditos, entre las electivas profesionales restringidas (限选). Su título completo, «Introducción a los chips de IA: del lenguaje de descripción de hardware a la implementación en FPGA», marca el recorrido que sigue esta lección: (1) cómo se describe hardware digital con **Verilog** o **VHDL**, (2) qué hay adentro de una **FPGA** y cómo una descripción se **sintetiza**, se ubica, se rutea y se carga en el chip, y (3) cómo se arma un **acelerador simple de multiplicación de matrices** (un arreglo sistólico de unidades multiplicar-acumular) para redes neuronales, con su aritmética de enteros y sus límites de memoria."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Por qué la IA pide hardware propio",
+      "md": "Casi todo el cómputo de una red neuronal es **multiplicar matrices**. Una capa densa con entrada x y pesos W calcula y = Wx + b; una convolución (L-035) se reescribe como un producto de matrices; la atención de un transformer son varios productos más. Si contás operaciones, la enorme mayoría de una inferencia son **multiplicaciones seguidas de sumas**: la operación MAC (*multiply-accumulate*), acc ← acc + a·b.\n\nUn procesador común (L-104) hace esas MAC de a pocas por ciclo y gasta casi toda su energía en lo que rodea a la cuenta: leer la instrucción, decodificarla, buscar los operandos en registros y cachés, escribir el resultado. La GPU ya mejora eso con miles de núcleos simples que ejecutan la misma instrucción sobre muchos datos. El paso siguiente es sacar el software del medio: un circuito que **solo** sabe hacer MAC, con miles de multiplicadores cableados y los datos pasando de uno a otro sin volver a memoria.\n\nHay tres maneras de llegar a ese circuito:\n\n- **ASIC** (*application-specific integrated circuit*): un chip fabricado para una tarea. Es lo más rápido y eficiente, pero diseñarlo y fabricarlo cuesta mucho y una vez hecho no se puede cambiar. La TPU de Google es un ASIC.\n- **FPGA** (*field-programmable gate array*): un chip con lógica genérica que se **reconfigura** después de fabricado. Rinde menos que un ASIC con la misma tecnología, pero te deja probar un diseño hoy y cambiarlo mañana. Por eso es la herramienta para aprender, prototipar y también para producción en volúmenes chicos o cuando la red cambia seguido.\n- **GPU**: hardware programable por software, muy eficiente para productos de matrices grandes, con el ecosistema más maduro.\n\nLos tres se describen igual en la etapa de diseño digital: con un **lenguaje de descripción de hardware**. Esa es la puerta de entrada de la materia."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "CPU, GPU, FPGA y ASIC para IA",
+      "columnas": [
+        "Plataforma",
+        "Cómo se programa",
+        "Fuerte en",
+        "Débil en"
+      ],
+      "filas": [
+        [
+          "CPU",
+          "software (Python, C)",
+          "control, lógica irregular, pocas operaciones",
+          "pocas MAC por ciclo; mucha energía por operación"
+        ],
+        [
+          "GPU",
+          "software paralelo (CUDA, kernels)",
+          "productos de matrices grandes en punto flotante",
+          "consumo alto; latencia de lote; poco control fino"
+        ],
+        [
+          "FPGA",
+          "lenguaje de descripción de hardware (Verilog, VHDL) o síntesis de alto nivel",
+          "latencia baja y predecible, aritmética a medida (int8, int4), reconfiguración",
+          "frecuencias de cientos de MHz; diseñar lleva más tiempo"
+        ],
+        [
+          "ASIC (por ejemplo, TPU)",
+          "HDL y luego fabricación",
+          "máximo rendimiento por watt para una tarea fija",
+          "costo inicial enorme; no se puede cambiar después"
+        ]
+      ],
+      "pie": "Comparación cualitativa general; las cifras concretas de casos reales están más abajo en la lección."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Describir hardware no es programar",
+      "md": "Un **lenguaje de descripción de hardware** (HDL, *hardware description language*) parece un lenguaje de programación, pero describe **un circuito**, no una lista de pasos. Los dos más usados son **Verilog** (estandarizado como IEEE 1364, hoy dentro de SystemVerilog) y **VHDL** (IEEE 1076), más verboso y con tipos más estrictos.\n\nTres ideas cambian la cabeza del programador:\n\n1. **Todo pasa a la vez.** Si escribís dos asignaciones, no se ejecutan una detrás de otra: son dos pedazos de circuito que funcionan en paralelo todo el tiempo.\n2. **Lógica combinacional y secuencial.** La lógica **combinacional** es la de L-103: compuertas cuya salida depende solo de las entradas actuales (un sumador, un multiplexor). En Verilog se escribe con `assign`. La lógica **secuencial** tiene memoria: **flip-flops** que guardan un bit y solo cambian en el **flanco del reloj**. Se escribe con `always @(posedge clk)`. Un **registro** es un grupo de flip-flops.\n3. **El nivel RTL.** Se diseña al **nivel de transferencia entre registros** (RTL, *register-transfer level*): describís qué registros hay y qué lógica combinacional calcula el valor que cada uno toma en el próximo flanco. La herramienta de síntesis traduce eso a compuertas y flip-flops.\n\nEn Verilog conviene distinguir dos asignaciones. La **no bloqueante** `<=` se usa en la lógica secuencial: todos los registros leen sus valores viejos y se actualizan juntos en el flanco, como en el circuito real. La **bloqueante** `=` actualiza en el momento y se usa en la lógica combinacional dentro de `always @(*)`. Mezclarlas es la fuente de errores número uno de quien empieza.\n\nAdemás, no todo lo que se escribe en un HDL se puede convertir en circuito. El **subconjunto sintetizable** excluye, por ejemplo, las demoras `#5`, los bloques `initial` (en la mayoría de los chips) o `$display`. Eso se usa en el **banco de pruebas** (*testbench*): un módulo que solo existe en simulación, genera el reloj, le da estímulos al diseño y verifica las salidas. Todo diseño se simula **antes** de sintetizarlo.\n\nEl bloque de código que sigue tiene las piezas de un acelerador mínimo: un sumador combinacional, un **elemento de procesamiento** (PE) que hace una MAC por ciclo y pasa sus datos al vecino, un arreglo de 2×2 PE y un banco de pruebas que multiplica dos matrices."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Verilog (no ejecutado acá): un PE multiplicar-acumular, un arreglo 2×2 y su banco de pruebas",
+      "lenguaje": "texto",
+      "codigo": "// ---- sumador4.v: un circuito combinacional (no hay reloj) ----\nmodule sumador4 (input wire [3:0] x, y, output wire [4:0] s);\n    assign s = x + y;            // describe compuertas: s cambia apenas cambian x o y\nendmodule\n\n// ---- pe.v: elemento de procesamiento (PE) estacionario en la salida ----\nmodule pe #(parameter W = 8, ACC = 32) (\n    input  wire                   clk,\n    input  wire                   rst,    // reinicio síncrono\n    input  wire                   clr,    // borra el acumulador al empezar un bloque nuevo\n    input  wire signed [W-1:0]    a_in,   // llega desde el PE de la izquierda\n    input  wire signed [W-1:0]    b_in,   // llega desde el PE de arriba\n    output reg  signed [W-1:0]    a_out,  // sigue hacia la derecha en el próximo ciclo\n    output reg  signed [W-1:0]    b_out,  // sigue hacia abajo en el próximo ciclo\n    output reg  signed [ACC-1:0]  acc     // acá se forma c[i][j]\n);\n    always @(posedge clk) begin           // todo lo de adentro pasa en el flanco del reloj\n        if (rst) begin\n            a_out <= 0; b_out <= 0; acc <= 0;\n        end else begin\n            a_out <= a_in;                // registros: así el dato avanza un PE por ciclo\n            b_out <= b_in;\n            acc   <= (clr ? 0 : acc) + a_in * b_in;   // un MAC por ciclo (usa un bloque DSP)\n        end\n    end\nendmodule\n\n// ---- sistolico2x2.v: cuatro PE conectados solo con sus vecinos ----\nmodule sistolico2x2 (\n    input  wire clk, rst, clr,\n    input  wire signed [7:0]  a0, a1,     // filas de A, ya desfasadas\n    input  wire signed [7:0]  b0, b1,     // columnas de B, ya desfasadas\n    output wire signed [31:0] c00, c01, c10, c11\n);\n    wire signed [7:0] a01, a11, b10, b11;          // cables entre vecinos\n    wire signed [7:0] fa0, fa1, fb0, fb1;          // salen por el borde y no se usan\n    pe p00 (.clk(clk), .rst(rst), .clr(clr), .a_in(a0),  .b_in(b0),  .a_out(a01), .b_out(b10), .acc(c00));\n    pe p01 (.clk(clk), .rst(rst), .clr(clr), .a_in(a01), .b_in(b1),  .a_out(fa0), .b_out(b11), .acc(c01));\n    pe p10 (.clk(clk), .rst(rst), .clr(clr), .a_in(a1),  .b_in(b10), .a_out(a11), .b_out(fb0), .acc(c10));\n    pe p11 (.clk(clk), .rst(rst), .clr(clr), .a_in(a11), .b_in(b11), .a_out(fa1), .b_out(fb1), .acc(c11));\nendmodule\n\n// ---- tb.v: banco de pruebas (solo para simular; no se sintetiza) ----\nmodule tb;\n    reg clk = 0, rst = 1, clr = 0;\n    reg signed [7:0] a0 = 0, a1 = 0, b0 = 0, b1 = 0;\n    wire signed [31:0] c00, c01, c10, c11;\n    sistolico2x2 dut (.clk(clk), .rst(rst), .clr(clr), .a0(a0), .a1(a1), .b0(b0), .b1(b1),\n                      .c00(c00), .c01(c01), .c10(c10), .c11(c11));\n    always #5 clk = ~clk;                     // reloj de 100 MHz: período de 10 ns\n    initial begin\n        @(posedge clk) rst <= 0;\n        // A = [1 2; 3 4] y B = [5 6; 7 8], con la fila 1 y la columna 1 un ciclo atrasadas\n        a0 <= 1; a1 <= 0; b0 <= 5; b1 <= 0; @(posedge clk);\n        a0 <= 2; a1 <= 3; b0 <= 7; b1 <= 6; @(posedge clk);\n        a0 <= 0; a1 <= 4; b0 <= 0; b1 <= 8; @(posedge clk);\n        a0 <= 0; a1 <= 0; b0 <= 0; b1 <= 0; @(posedge clk);\n        @(posedge clk);\n        $display(\"C = [%0d %0d; %0d %0d]\", c00, c01, c10, c11);   // esperado: [19 22; 43 50]\n        $finish;\n    end\nendmodule",
+      "pie": "Código Verilog-2001, mostrado como texto porque Learn no ejecuta Verilog. No se simuló en esta tarea (no hay simulador instalado). Con Icarus Verilog se compila con `iverilog -g2005 -o sim pe.v` y se corre con `vvp sim`; según el cronograma resuelto a mano más abajo debería imprimir `C = [19 22; 43 50]`. Notá que `a_in * b_in` es de 8×8 bits pero se suma en 32: al ser todo `signed` y el destino de 32 bits, Verilog extiende el signo antes de operar."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "VHDL (no ejecutado acá): el mismo PE",
+      "lenguaje": "texto",
+      "codigo": "-- El mismo PE en VHDL (más verboso, con tipos más estrictos)\nlibrary ieee;\nuse ieee.std_logic_1164.all;\nuse ieee.numeric_std.all;\n\nentity pe is\n  generic (W : integer := 8; ACC_W : integer := 32);\n  port (\n    clk, rst, clr : in  std_logic;\n    a_in, b_in    : in  signed(W-1 downto 0);\n    a_out, b_out  : out signed(W-1 downto 0);\n    acc           : out signed(ACC_W-1 downto 0));\nend entity;\n\narchitecture rtl of pe is\n  signal acc_r : signed(ACC_W-1 downto 0) := (others => '0');\nbegin\n  process (clk)\n  begin\n    if rising_edge(clk) then\n      if rst = '1' then\n        a_out <= (others => '0');\n        b_out <= (others => '0');\n        acc_r <= (others => '0');\n      else\n        a_out <= a_in;\n        b_out <= b_in;\n        if clr = '1' then\n          acc_r <= resize(a_in * b_in, ACC_W);\n        else\n          acc_r <= acc_r + resize(a_in * b_in, ACC_W);   -- un MAC por ciclo\n        end if;\n      end if;\n    end if;\n  end process;\n  acc <= acc_r;\nend architecture;",
+      "pie": "Mismo circuito en VHDL-93, mostrado como texto y no ejecutado acá. Los tipos `signed` de `numeric_std` obligan a hacer explícito el cambio de ancho con `resize`: VHDL no te deja mezclar anchos sin decirlo, lo que evita errores silenciosos que Verilog sí permite. La tesis de Chalmers citada más abajo implementa su multiplicador sistólico en VHDL-93."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Qué hay adentro de una FPGA",
+      "md": "Una **FPGA** es un circuito integrado configurable que se puede reprogramar muchas veces después de fabricado. Por dentro es una grilla de piezas genéricas unidas por una red de interconexión programable:\n\n- **Bloques lógicos** (CLB en Xilinx/AMD, ALM en Intel/Altera). Cada celda típica tiene una **tabla de consulta** (LUT, *lookup table*) de 4 a 6 entradas, un **sumador completo** con su cadena de acarreo y un **flip-flop D**. La LUT es la idea central: una memoria chiquita de 2ᵏ bits. Las k entradas eligen una celda y la salida es el bit guardado. Si cargás la tabla de verdad de cualquier función de k entradas, la LUT **es** esa función.\n- **Interconexión programable**: llaves que conectan las salidas de unos bloques con las entradas de otros. En diseños grandes, el ruteo se lleva buena parte de la demora.\n- **Bloques duros** (*hard blocks*): piezas fijas que harían falta miles de LUT para imitar. Los clave para IA son los **bloques DSP**, con un multiplicador y un acumulador ya armados, y las **memorias de bloque** (BRAM) de unos kilobits cada una. Muchos chips traen además procesadores ARM (las familias Zynq de AMD o Cyclone V SoC de Intel), controladores de memoria y PCIe.\n- **Entradas y salidas** configurables para hablar con el resto de la placa.\n\nLa configuración completa (qué bits hay en cada LUT, qué llaves están cerradas, cómo se ajusta cada DSP) es un archivo binario llamado **bitstream**. La mayoría de las FPGA guardan esa configuración en SRAM interna, así que se pierde al cortar la energía y se recarga en cada arranque desde una memoria flash externa o por JTAG.\n\nUn poco de historia: Xilinx sacó en 1985 la primera FPGA comercialmente viable, la XC2064, con 64 bloques lógicos configurables de dos LUT de tres entradas cada uno. Hoy un chip mediano tiene cientos de miles de LUT y cientos o miles de DSP. Por ejemplo, el Zynq XC7Z020 de la placa PYNQ-Z2 trae **220 bloques DSP**: ese número va a ser el techo de tu acelerador.\n\nEl código siguiente simula en Python lo que hace una LUT: muestra que «programar» la FPGA es literalmente escribir bits en tablas."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Una LUT de 4 entradas en Python: configurar es escribir 16 bits",
+      "lenguaje": "python",
+      "codigo": "# Una LUT de 4 entradas es una memoria de 16 bits: la \"configuración\" es su tabla de verdad.\ndef configurar_lut(funcion):\n    \"\"\"Devuelve los 16 bits que hacen que la LUT calcule funcion(a, b, c, d).\"\"\"\n    bits = 0\n    for i in range(16):\n        a, b, c, d = (i >> 3) & 1, (i >> 2) & 1, (i >> 1) & 1, i & 1\n        bits |= funcion(a, b, c, d) << i\n    return bits\n\ndef leer_lut(bits, a, b, c, d):\n    indice = (a << 3) | (b << 2) | (c << 1) | d   # las entradas eligen una celda\n    return (bits >> indice) & 1\n\n# Sumador completo: dos LUT (suma y acarreo); la cuarta entrada no se usa.\nsuma    = configurar_lut(lambda a, b, cin, _: a ^ b ^ cin)\nacarreo = configurar_lut(lambda a, b, cin, _: (a & b) | (cin & (a ^ b)))\nprint(\"bits de la LUT de suma:    \", format(suma, \"016b\"))\nprint(\"bits de la LUT de acarreo: \", format(acarreo, \"016b\"))\n\n# Sumador de 4 bits encadenando cuatro sumadores completos (8 LUT)\ndef sumar4(x, y):\n    cin, resultado = 0, 0\n    for k in range(4):\n        a, b = (x >> k) & 1, (y >> k) & 1\n        resultado |= leer_lut(suma, a, b, cin, 0) << k\n        cin = leer_lut(acarreo, a, b, cin, 0)\n    return resultado | (cin << 4)\n\nprint(\"6 + 7  =\", sumar4(6, 7))\nprint(\"15 + 1 =\", sumar4(15, 1))\nerrores = sum(sumar4(x, y) != x + y for x in range(16) for y in range(16))\nprint(\"errores en las 256 combinaciones:\", errores)\n\n# Reprogramar = cambiar bits: la misma LUT pasa a ser una AND de 4 entradas\ny4 = configurar_lut(lambda a, b, c, d: a & b & c & d)\nprint(\"AND de 4 entradas:\", format(y4, \"016b\"), \"->\", leer_lut(y4, 1, 1, 1, 1), leer_lut(y4, 1, 0, 1, 1))",
+      "salida": "bits de la LUT de suma:     1100001100111100\nbits de la LUT de acarreo:  1111110011000000\n6 + 7  = 13\n15 + 1 = 16\nerrores en las 256 combinaciones: 0\nAND de 4 entradas: 1000000000000000 -> 1 0",
+      "pie": "Corre con Python 3, solo biblioteca estándar. Los 16 bits de cada LUT son su tabla de verdad: el bit i guarda la salida para la combinación de entradas cuyo número binario es i. Un sumador de 4 bits ocupa 8 LUT en este modelo; las FPGA reales usan cadenas de acarreo dedicadas y lo hacen con menos recursos."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Del Verilog al chip: el flujo de diseño en FPGA",
+      "mermaid": "flowchart TD\n  A[\"Especificación: qué calcula y a qué velocidad\"] --> B[\"Descripción RTL en Verilog o VHDL\"]\n  B --> C[\"Simulación con banco de pruebas\"]\n  C --> D{\"¿Las salidas coinciden con el modelo de referencia?\"}\n  D -- no --> B\n  D -- sí --> E[\"Síntesis: RTL a LUT, flip-flops, DSP y BRAM\"]\n  E --> F[\"Ubicación y ruteo en el chip\"]\n  F --> G{\"¿Cumple el tiempo del reloj?\"}\n  G -- no --> H[\"Segmentar, reducir lógica o bajar la frecuencia\"]\n  H --> B\n  G -- sí --> I[\"Generar el bitstream\"]\n  I --> J[\"Cargar en la FPGA y probar en la placa\"]",
+      "pie": "Es el flujo estándar: entrada del diseño, simulación, síntesis, ubicación y ruteo, verificación de tiempos y configuración. Las herramientas de los fabricantes (Vivado de AMD, Quartus de Intel) hacen todos los pasos; también hay herramientas abiertas."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Síntesis, ubicación, ruteo y la frecuencia máxima",
+      "md": "Cuando la simulación da bien, empieza el camino al chip:\n\n1. **Síntesis lógica.** La herramienta lee el RTL, infiere qué es cada cosa (este `always @(posedge clk)` son flip-flops, este `*` va a un bloque DSP, este arreglo grande va a BRAM), optimiza la lógica y produce una **netlist**: una lista de recursos del chip y cómo se conectan. El informe de síntesis te dice cuántas LUT, flip-flops, DSP y BRAM usaste. Si escribiste un `if` sin `else` en lógica combinacional, acá aparece un **latch** que no querías.\n2. **Ubicación y ruteo** (*place and route*). Se elige en qué bloque físico va cada recurso y qué cables de la interconexión los unen.\n3. **Análisis de tiempos.** Entre dos flip-flops, la señal tiene que llegar antes del próximo flanco. El camino más lento, el **camino crítico**, fija la frecuencia máxima:\n\n$$T_{min} = t_{clk \\to q} + t_{lógica} + t_{ruteo} + t_{setup}, \\qquad F_{max} = \\frac{1}{T_{min}}$$\n\ndonde $t_{clk\\to q}$ es lo que tarda el flip-flop en mostrar su nuevo valor y $t_{setup}$ cuánto antes del flanco tiene que estar estable la entrada. La diferencia entre el período que pediste y $T_{min}$ es el **margen** (*slack*): si es negativo, el diseño no cumple.\n\n**Cuenta resuelta (valores ilustrativos).** Un PE donde el multiplicador y el sumador están en el mismo ciclo: $t_{clk\\to q}$ = 0,5 ns, lógica 4,2 ns, ruteo 2,0 ns y setup 0,4 ns. $T_{min}$ = 7,1 ns, así que $F_{max}$ = 1/7,1 ns ≈ **140,8 MHz**. Si **segmentás** (*pipelining*) poniendo un registro entre el multiplicador y el sumador, el camino crítico queda, por ejemplo, en 0,5 + 2,6 + 1,2 + 0,4 = 4,7 ns: **212,8 MHz**. Ganaste frecuencia a cambio de un ciclo más de latencia y más flip-flops. Esta es la negociación de fondo de todo diseño digital.\n\n4. **Bitstream y prueba en placa.** Se genera el archivo de configuración y se carga. En la placa se compara la salida con un **modelo de referencia** (*golden model*) en software, por ejemplo NumPy.\n\nCon herramientas abiertas, el flujo para FPGA chicas se ve así:"
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "El flujo con herramientas abiertas: simular y sintetizar",
+      "lenguaje": "bash",
+      "codigo": "# 1) Simular el diseño con Icarus Verilog\niverilog -g2005 -o sim pe.v\nvvp sim                     # el banco de pruebas imprime la matriz C\n\n# 2) Ver las ondas (opcional): agregar $dumpfile/$dumpvars al banco y abrir con GTKWave\n# gtkwave ondas.vcd\n\n# 3) Sintetizar para una FPGA iCE40 con Yosys y ver el informe de recursos\nyosys -p \"read_verilog pe.v; synth_ice40 -top sistolico2x2; stat\"\n\n# En una FPGA de AMD el equivalente es Vivado: synth_design, place_design,\n# route_design, report_timing_summary y write_bitstream.",
+      "pie": "Para correrlo hay que instalar Icarus Verilog, GTKWave y Yosys (paquetes `iverilog`, `gtkwave` y `yosys` en Debian o Ubuntu). No se ejecutó en esta tarea. El banco de pruebas no se sintetiza: `synth_ice40 -top sistolico2x2` toma solo el arreglo y los PE."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Aritmética a medida: enteros y punto fijo",
+      "md": "Un multiplicador de punto flotante de 32 bits ocupa mucho más que uno de enteros de 8 bits. Por eso los aceleradores casi nunca usan `float32`: trabajan con **enteros cuantizados** o con **punto fijo**.\n\n- **Cuantización int8.** Un número real x se guarda como q = redondeo(x / s), recortado a [−128, 127], con una **escala** s por tensor (o por canal). El producto escalar real se aproxima como $\\sum_k x_k w_k \\approx s_x s_w \\sum_k q_{x,k} q_{w,k}$: todas las MAC se hacen en enteros y la escala se aplica **una sola vez** al final.\n- **Punto fijo Qm.n.** Un entero de 1 + m + n bits representa x · 2ⁿ: m bits de parte entera y n de parte fraccionaria. En Q5.10 (16 bits) el número 0,922 se guarda como redondeo(0,922 × 1024) = 944, que vuelve como 944 / 1024 = 0,921875. Sumar es sumar enteros; multiplicar da un resultado con 2n bits fraccionarios que hay que correr n lugares.\n\nEl detalle que más se olvida es el **ancho del acumulador**. El producto de dos int8 con signo entra en 16 bits (el peor caso es (−128)·(−128) = 16.384 = 2¹⁴). Pero sumar K productos agrega hasta log₂K bits: con K = 256 el peor caso es 2¹⁴ · 256 = 2²² = 4.194.304, que necesita **24 bits con signo**. Por eso el estándar es **int8 por int8 con acumulador de 32 bits**. Si acumulás en 16 bits, el hardware no avisa: el valor da la vuelta (*overflow*) y te devuelve basura.\n\nLa cuantización como técnica para comprimir modelos aparece en las lecciones de modelos abiertos; acá importa por su costo en hardware: un multiplicador de 8 bits ocupa un bloque DSP (o una fracción), y uno de 4 bits se arma con unas pocas LUT."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Producto escalar en int8 con acumulador de 32 bits, desborde de 16 bits y punto fijo Q5.10",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\ndef cuantizar(x, escala):\n    \"\"\"Pasa reales a enteros de 8 bits con signo: q = redondeo(x / escala), recortado a [-128, 127].\"\"\"\n    return np.clip(np.round(x / escala), -128, 127).astype(np.int64)\n\nrng = np.random.default_rng(42)\nx = rng.normal(0, 1, 256)            # activaciones de una capa (ilustrativas)\nw = rng.normal(0, 0.05, 256)         # pesos de una neurona (ilustrativos)\nex, ew = np.abs(x).max() / 127, np.abs(w).max() / 127\nqx, qw = cuantizar(x, ex), cuantizar(w, ew)\n\nexacto = float(x @ w)\nacc32 = int(qx @ qw)                 # lo que suma un PE con acumulador ancho\naprox = acc32 * ex * ew              # volver a escala real: una sola multiplicación al final\nprint(f\"producto en punto flotante: {exacto:.4f}\")\nprint(f\"producto en int8 (acumulador de 32 bits): {acc32} -> {aprox:.4f}\")\nprint(f\"error relativo: {abs(aprox - exacto) / abs(exacto):.2%}\")\n\n# ¿Cuántos bits necesita el acumulador? Cada producto int8×int8 entra en 16 bits con signo,\n# y sumar K productos agrega hasta log2(K) bits.\npeor = 128 * 128 * 256\nprint(\"peor caso con K = 256:\", peor, \"-> necesita\", peor.bit_length() + 1, \"bits con signo\")\n\n# Un acumulador de 16 bits se desborda (vuelve a dar la vuelta, como el hardware)\ndef acumular(productos, bits):\n    acc, lo, rango = 0, -(1 << (bits - 1)), 1 << bits\n    for p in productos:\n        acc = (acc + int(p) - lo) % rango + lo\n    return acc\nproductos = qx * qw\nprint(\"acumulador de 16 bits:\", acumular(productos, 16), \"| de 32 bits:\", acumular(productos, 32))\npeor_vec = np.full(256, 127 * 127)\nprint(\"si todos los productos valen 127×127: 16 bits ->\", acumular(peor_vec, 16), \"| 32 bits ->\", acumular(peor_vec, 32))\n\n# Formato Q5.10 (16 bits: signo, 5 enteros, 10 fraccionarios): se guarda round(x * 2^10)\nfor real in (0.922, -3.14159, 31.999):\n    q = int(round(real * 1024))\n    print(f\"{real} en Q5.10 -> entero {q} -> vuelve como {q / 1024}\")",
+      "salida": "producto en punto flotante: 0.0988\nproducto en int8 (acumulador de 32 bits): 3762 -> 0.1007\nerror relativo: 1.94%\npeor caso con K = 256: 4194304 -> necesita 24 bits con signo\nacumulador de 16 bits: 3762 | de 32 bits: 3762\nsi todos los productos valen 127×127: 16 bits -> 256 | 32 bits -> 4129024\n0.922 en Q5.10 -> entero 944 -> vuelve como 0.921875\n-3.14159 en Q5.10 -> entero -3217 -> vuelve como -3.1416015625\n31.999 en Q5.10 -> entero 32767 -> vuelve como 31.9990234375",
+      "pie": "Corre con Python 3 y numpy. Los datos son aleatorios (ilustrativos). Con estos valores chicos el acumulador de 16 bits no llega a desbordar, pero en el peor caso (todos los productos 127 × 127) devuelve 256 en lugar de 4.129.024: el error es total y silencioso. El formato Q5.10 es el que usa el tutorial de Zynq citado en las fuentes."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "El arreglo sistólico: multiplicar matrices sin volver a memoria",
+      "md": "Un **arreglo sistólico** es una grilla de elementos de procesamiento con un diseño muy regular y conexiones solo entre vecinos. El nombre viene de la sístole: los datos «laten» de un PE al siguiente en cada ciclo de reloj. Su gracia es que cada dato que entra se **reutiliza** muchas veces mientras atraviesa la grilla, sin volver a leerse de memoria, y que no hace falta lógica de control complicada: cada PE solo hace una MAC por ciclo y le pasa los datos al vecino.\n\nPara C = A·B con matrices N×N, la versión más fácil de seguir es la **estacionaria en la salida** (*output-stationary*): el PE(i, j) se queda con el acumulador de c_ij. Las filas de A entran por la izquierda y avanzan hacia la derecha; las columnas de B entran por arriba y bajan. Para que a_ik y b_kj lleguen **juntos** al PE(i, j), las entradas se **desfasan**: la fila i de A arranca i ciclos tarde y la columna j de B, j ciclos tarde. Así el término k llega al PE(i, j) en el ciclo t = i + j + k.\n\nDe esa fórmula salen las cuentas del diseño. El último término llega al último PE en t = (N−1) + (N−1) + (N−1), así que el producto completo tarda **3N − 2 ciclos** (más los de vaciado). Se hacen N³ MAC útiles con N² PE, entonces el **uso** de los PE es N³ / (N² · (3N − 2)), que tiende a 1/3 para una sola multiplicación cuadrada: el arreglo pasa mucho tiempo llenándose y vaciándose. La solución es **mantenerlo lleno**: si la dimensión interna K es larga (muchas filas de A en lote, o bloques encadenados), el uso es K / (K + 2N − 2) y se acerca al 100 %.\n\nHay otras organizaciones del flujo de datos (*dataflows*):\n\n- **Estacionaria en los pesos** (*weight-stationary*): cada PE guarda fijo un elemento de B (los pesos), se carga una vez y las activaciones pasan; las sumas parciales bajan por la columna. Conviene cuando los pesos de una capa se reutilizan con todas las entradas del lote. Es la del ejemplo resuelto de la clase de Illinois Tech, y Gemmini (la plataforma abierta de Berkeley para explorar aceleradores, escrita en Chisel) la soporta junto con otras.\n- **Estacionaria en la salida**: la de esta lección; cada suma parcial se queda quieta.\n- **Estacionaria en la entrada**: lo que queda fijo es la activación.\n\nSi la matriz es más grande que el arreglo, se parte en **bloques** (*tiling*) del tamaño del arreglo y se suman los resultados parciales, exactamente como la multiplicación por bloques de L-074. En el ejemplo de la clase de Illinois Tech, calcular un bloque de C de 8×2 lleva 3 multiplicaciones del arreglo y la C completa, 6."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Un arreglo sistólico 2×2 estacionario en la salida",
+      "mermaid": "flowchart LR\n  A0[\"Fila 0 de A: a00, a01\"] --> P00[\"PE 0,0: acumula c00\"]\n  A1[\"Fila 1 de A, un ciclo tarde: a10, a11\"] --> P10[\"PE 1,0: acumula c10\"]\n  B0[\"Columna 0 de B: b00, b10\"] --> P00\n  B1[\"Columna 1 de B, un ciclo tarde: b01, b11\"] --> P01[\"PE 0,1: acumula c01\"]\n  P00 -->|\"a pasa a la derecha\"| P01\n  P00 -->|\"b baja\"| P10\n  P10 -->|\"a pasa a la derecha\"| P11[\"PE 1,1: acumula c11\"]\n  P01 -->|\"b baja\"| P11",
+      "pie": "Cada PE hace a·b + acumulado en cada ciclo y pasa a y b a sus vecinos; ningún PE habla con la memoria salvo los del borde. Es el circuito del código Verilog."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: A·B en un arreglo 2×2, ciclo por ciclo",
+      "md": "Con A = [[1, 2], [3, 4]] y B = [[5, 6], [7, 8]]. Regla: el término k llega al PE(i, j) en el ciclo t = i + j + k y suma a_ik · b_kj.",
+      "pasos": [
+        "**Ciclo 0.** Solo llega dato al PE(0,0): a00 · b00 = 1 · 5 = **5**. Los otros PE todavía reciben ceros. Uso: 1 de 4 PE.",
+        "**Ciclo 1.** PE(0,0): a01 · b10 = 2 · 7 = 14, acumula 5 + 14 = **19** (terminó c00). PE(0,1): recibe a00 que viene de la izquierda y b01 que entró atrasado: 1 · 6 = **6**. PE(1,0): recibe a10 atrasado y b00 que baja: 3 · 5 = **15**. Uso: 3 de 4.",
+        "**Ciclo 2.** PE(0,1): a01 · b11 = 2 · 8 = 16, acumula 6 + 16 = **22** (terminó c01). PE(1,0): a11 · b10 = 4 · 7 = 28, acumula 15 + 28 = **43** (terminó c10). PE(1,1): a10 · b01 = 3 · 6 = **18**. Uso: 3 de 4.",
+        "**Ciclo 3.** PE(1,1): a11 · b11 = 4 · 8 = 32, acumula 18 + 32 = **50**. Uso: 1 de 4.",
+        "**Resultado.** C = [[19, 22], [43, 50]], igual que la cuenta directa (1·5 + 2·7 = 19, 1·6 + 2·8 = 22, 3·5 + 4·7 = 43, 3·6 + 4·8 = 50). Tardó 4 ciclos = 3 · 2 − 2.",
+        "**Uso.** Hubo 8 MAC útiles en 4 ciclos × 4 PE = 16 posibilidades: **50 %**. El llenado (ciclo 0) y el vaciado (ciclo 3) desperdician PE; con matrices largas ese costo se reparte."
+      ]
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Simulador ciclo a ciclo de un arreglo sistólico, comparado con numpy",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\ndef sistolico(A, B, verbose=False):\n    \"\"\"Arreglo sistólico N×N estacionario en la salida, simulado ciclo a ciclo.\n    Las filas de A entran por la izquierda y las columnas de B por arriba,\n    desfasadas: la fila i de A arranca i ciclos tarde y la columna j de B, j ciclos tarde.\"\"\"\n    N, K = A.shape\n    _, M = B.shape\n    acc = np.zeros((N, M), dtype=np.int64)   # un acumulador por PE\n    a_reg = np.zeros((N, M), dtype=np.int64) # dato de A que tiene cada PE\n    b_reg = np.zeros((N, M), dtype=np.int64) # dato de B que tiene cada PE\n    ciclos, macs = 0, 0\n    total = K + N + M - 2                     # ciclos hasta que el último PE termina\n    for t in range(total):\n        # 1) cada PE pasa su dato al vecino: A hacia la derecha, B hacia abajo\n        a_reg[:, 1:] = a_reg[:, :-1].copy()\n        b_reg[1:, :] = b_reg[:-1, :].copy()\n        # 2) entran datos nuevos por los bordes, con el desfase\n        for i in range(N):\n            k = t - i\n            a_reg[i, 0] = A[i, k] if 0 <= k < K else 0\n        for j in range(M):\n            k = t - j\n            b_reg[0, j] = B[k, j] if 0 <= k < K else 0\n        # 3) todos los PE hacen su multiplicación y acumulación a la vez\n        activos = 0\n        for i in range(N):\n            for j in range(M):\n                k = t - i - j\n                if 0 <= k < K:\n                    activos += 1\n                acc[i, j] += a_reg[i, j] * b_reg[i, j]\n        macs += activos\n        ciclos += 1\n        if verbose:\n            print(f\"ciclo {t}: PE activos = {activos}, acumuladores = {acc.tolist()}\")\n    return acc, ciclos, macs\n\nA = np.array([[1, 2], [3, 4]])\nB = np.array([[5, 6], [7, 8]])\nC, ciclos, macs = sistolico(A, B, verbose=True)\nprint(\"C =\", C.tolist(), \"| numpy:\", (A @ B).tolist(), \"| ciclos:\", ciclos, \"| MAC útiles:\", macs)\n\nrng = np.random.default_rng(0)\nfor N in (3, 4, 8, 16):\n    X = rng.integers(-128, 128, (N, N)); W = rng.integers(-128, 128, (N, N))\n    C, ciclos, macs = sistolico(X, W)\n    uso = macs / (N * N * ciclos)\n    print(f\"N={N:2d}: correcto={np.array_equal(C, X @ W)}, ciclos={ciclos:2d} (3N-2={3*N-2}), \"\n          f\"MAC={macs:4d}, uso de los PE={uso:.0%}\")",
+      "salida": "ciclo 0: PE activos = 1, acumuladores = [[5, 0], [0, 0]]\nciclo 1: PE activos = 3, acumuladores = [[19, 6], [15, 0]]\nciclo 2: PE activos = 3, acumuladores = [[19, 22], [43, 18]]\nciclo 3: PE activos = 1, acumuladores = [[19, 22], [43, 50]]\nC = [[19, 22], [43, 50]] | numpy: [[19, 22], [43, 50]] | ciclos: 4 | MAC útiles: 8\nN= 3: correcto=True, ciclos= 7 (3N-2=7), MAC=  27, uso de los PE=43%\nN= 4: correcto=True, ciclos=10 (3N-2=10), MAC=  64, uso de los PE=40%\nN= 8: correcto=True, ciclos=22 (3N-2=22), MAC= 512, uso de los PE=36%\nN=16: correcto=True, ciclos=46 (3N-2=46), MAC=4096, uso de los PE=35%",
+      "pie": "Corre con Python 3 y numpy. Es un modelo de referencia del circuito Verilog: los registros a_reg y b_reg imitan los flip-flops que pasan los datos a los vecinos. Reproduce el ejemplo a mano y confirma con matrices aleatorias de enteros de 8 bits que el resultado coincide con `X @ W` y que tarda 3N − 2 ciclos."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Uso de un arreglo 16×16 según el largo K del producto",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "16",
+            "32",
+            "64",
+            "128",
+            "256",
+            "512",
+            "1024"
+          ],
+          "datasets": [
+            {
+              "label": "PE ocupados en promedio (%)",
+              "data": [
+                34.8,
+                51.6,
+                68.1,
+                81.0,
+                89.5,
+                94.5,
+                97.2
+              ]
+            }
+          ]
+        },
+        "options": {
+          "plugins": {
+            "legend": {
+              "position": "bottom"
+            }
+          },
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Dimensión interna K que atraviesa el arreglo"
+              }
+            },
+            "y": {
+              "min": 0,
+              "max": 100,
+              "title": {
+                "display": true,
+                "text": "Uso de los PE (%)"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Calculado con la fórmula K / (K + 2N − 2) para N = 16, que sale del cronograma t = i + j + k. Se comprobó con el simulador de la lección: con K = 64 tarda 94 ciclos y da 68,1 %, igual que la fórmula. Por eso los aceleradores procesan lotes y encadenan bloques: un arreglo que se llena y se vacía en cada producto chico desperdicia más de la mitad de sus multiplicadores."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Del arreglo al acelerador completo",
+      "md": "El arreglo de PE es el corazón, pero solo no hace nada útil. Un acelerador de redes neuronales en FPGA tiene, como mínimo:\n\n- **Memorias locales (buffers)** en BRAM para activaciones, pesos y resultados, con el **desfasador** que alimenta el borde del arreglo con el retardo justo para cada fila y columna (en FPGA de AMD se arma con registros de desplazamiento o FIFO chicas).\n- **Una máquina de estados de control** que carga pesos, recorre los bloques de la matriz, borra los acumuladores al empezar cada bloque y avisa cuando terminó.\n- **Una interfaz con el procesador**: en los chips con ARM integrado se usa el bus **AXI**, con un **DMA** o un FIFO de AXI-Stream que mueve los datos entre la memoria DDR y los buffers. El procesador corre Linux o un programa en C que manda las capas una por una.\n- **La función de activación**: ReLU es una comparación; una sigmoide se resuelve con una **tabla de consulta** en BRAM, que guarda los valores ya calculados para cada entrada en punto fijo.\n\nAhí aparece el límite que más golpea: **la memoria**. Cada MAC hace 2 operaciones; un arreglo de P PE a frecuencia f da un pico de **2 · P · f operaciones por segundo**. Pero el pico solo se alcanza si los datos llegan a tiempo. La **intensidad aritmética** (operaciones por byte traído de memoria) lo decide:\n\n- Multiplicar una matriz de pesos n×n por **un solo** vector hace 2n² operaciones y trae n² bytes de pesos int8: unas 2 operaciones por byte. Cada peso se usa una vez.\n- Con un **lote** de M vectores, los mismos n² pesos sirven para 2n²M operaciones: la intensidad crece M veces. La clase de Illinois Tech lo resume como una relación cómputo/comunicación de 1:1 para un vector, M:1 con lotes de M y k:1 en convoluciones.\n\nEl rendimiento real se estima con el modelo **roofline**: rendimiento = mín(pico, intensidad × ancho de banda). Con valores ilustrativos: un acelerador con pico de 44 GOPS y una memoria de 4 GB/s, procesando un vector por vez (2 op/byte), llega a 2 × 4 = 8 GOPS, menos de un quinto del pico. El paper de la TPU muestra lo mismo a escala industrial: sus autores estiman que si la TPU tuviera la memoria GDDR5 de la GPU de la época, el rendimiento logrado se **triplicaría**."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Un acelerador de multiplicación de matrices en una FPGA con procesador",
+      "mermaid": "flowchart LR\n  CPU[\"Procesador ARM: arma las capas y lanza el trabajo\"] --> AXI[\"Bus AXI y DMA\"]\n  DDR[\"Memoria DDR: pesos y activaciones\"] <--> AXI\n  AXI --> BA[\"Buffer de activaciones en BRAM\"]\n  AXI --> BW[\"Buffer de pesos en BRAM\"]\n  BA --> SK[\"Desfasador de entradas\"]\n  BW --> SK\n  SK --> SA[\"Arreglo sistólico de PE con DSP\"]\n  SA --> ACT[\"Activación: ReLU o sigmoide por tabla\"]\n  ACT --> BO[\"Buffer de salida\"]\n  BO --> AXI\n  CTL[\"Máquina de estados de control\"] -.-> SK\n  CTL -.-> SA",
+      "pie": "Organización típica en placas Zynq como la PYNQ-Z2 o la Zybo: el procesador mueve datos y manda; la lógica programable hace las MAC. Las flechas punteadas son señales de control."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Casos reales: de un proyecto de curso a la TPU",
+      "md": "**La TPU de Google (2017).** El paper *In-Datacenter Performance Analysis of a Tensor Processing Unit* (Jouppi y otros, ISCA 2017) describe el ASIC que Google usa en sus centros de datos para **inferencia** de redes neuronales. Su núcleo es una unidad de multiplicación de matrices de **65.536 MAC de 8 bits** (65.536 = 256 × 256; el tutorial de Zynq citado presenta su arreglo sistólico 4×4 como la misma idea que la TPU, en escala chica) con un pico de **92 TeraOps/s**, y **28 MiB** de memoria en el chip manejada por software. Las cargas que evaluaron representan el **95 %** de la demanda de inferencia de redes neuronales de sus centros de datos, y la TPU fue en promedio de **15 a 30 veces más rápida** que la GPU o la CPU de su época, con un rendimiento por watt de **30 a 80 veces** mayor. Los autores remarcan además que su ejecución determinista cumple mejor los requisitos de latencia del percentil 99 que las optimizaciones de CPU y GPU, que mejoran sobre todo el promedio. Con la fórmula de pico: 92 × 10¹² / (2 × 65.536) ≈ 702 MHz de reloj.\n\n**Una tesis de maestría en FPGA (Chalmers, 2023).** Ibrahim Tayyem diseñó en VHDL-93 un multiplicador sistólico **parametrizable de m × n** (no necesariamente cuadrado) para la placa **PYNQ-Z2** (Zynq XC7Z020), con entradas int8 y salidas int32. La versión 1 multiplica matrices del tamaño del arreglo y el software reenvía los bloques; la versión 2 multiplica matrices más grandes que el arreglo realimentando los bloques dentro del chip. Un arreglo de 22 × 10 ocupa los **220 DSP (100 %)**. En las capas convolucionales de AlexNet a 100 MHz, la versión 2 bajó el tiempo de 355,89 ms a 122,25 ms con un arreglo de 14 × 14, y elegir la forma óptima del arreglo (casi siempre 10 × 22 u 11 × 20, no el cuadrado más grande) ganó otro 11,57 %.\n\n**Un proyecto de curso en Columbia (2025).** Un equipo armó en una placa **DE1-SoC** un arreglo lineal de **9 PE** con multiplicaciones de 8 bits y acumulación de 16, para convoluciones de 3 × 3. Usó 9 bloques DSP, 10.708 ALM (33 %) y alcanzó una frecuencia máxima de **135 MHz**; la salida coincidió con el modelo de referencia en la placa. Su pico teórico, calculado con la fórmula 2 · P · f, es 2 × 9 × 135 MHz ≈ 2,4 GOPS (el informe no reporta rendimiento medido).\n\nLa escala cambia de 9 a 65.536 multiplicadores, pero la idea es la misma: PE simples, conexiones entre vecinos, datos reutilizados y la memoria como cuello de botella."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Capas convolucionales de AlexNet en una FPGA PYNQ-Z2 a 100 MHz",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "Versión 1, arreglo 14×14",
+            "Versión 1, forma óptima",
+            "Versión 2, arreglo 14×14",
+            "Versión 2, forma óptima"
+          ],
+          "datasets": [
+            {
+              "label": "Tiempo de ejecución (ms)",
+              "data": [
+                355.89,
+                256.94,
+                122.25,
+                108.11
+              ]
+            }
+          ]
+        },
+        "options": {
+          "plugins": {
+            "legend": {
+              "position": "bottom"
+            }
+          },
+          "scales": {
+            "y": {
+              "title": {
+                "display": true,
+                "text": "Milisegundos (menos es mejor)"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Datos reales de la tesis de maestría de I. Tayyem, «An HDL-parameterizable m x n systolic-array-based matrix multiplier for DNN applications», Chalmers University of Technology, 2023, con 220 DSP a 100 MHz. La versión 2 realimenta los bloques dentro del chip y evita idas y vueltas por software; la forma óptima del arreglo es rectangular."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Errores comunes",
+      "columnas": [
+        "Error",
+        "Por qué engaña",
+        "Cómo pensarlo"
+      ],
+      "filas": [
+        [
+          "Leer el HDL como un programa que corre línea por línea",
+          "la sintaxis se parece a C",
+          "cada línea es un pedazo de circuito que funciona todo el tiempo y en paralelo"
+        ],
+        [
+          "Usar `=` en lógica con reloj",
+          "en simulación a veces anda",
+          "en `always @(posedge clk)` usá `<=`: todos los registros se actualizan juntos, como en el chip"
+        ],
+        [
+          "Dejar un `if` sin `else` en lógica combinacional",
+          "compila sin errores",
+          "la síntesis infiere un latch; asigná todas las salidas en todos los casos"
+        ],
+        [
+          "Confiar en `#5` o `initial` dentro del diseño",
+          "la simulación da bien",
+          "no son sintetizables: van solo en el banco de pruebas"
+        ],
+        [
+          "Acumular int8 en 16 bits",
+          "con datos de prueba chicos no desborda",
+          "con K productos hacen falta 16 + log₂K bits; usá 32"
+        ],
+        [
+          "Olvidar el desfase de entradas",
+          "cada PE recibe datos en cada ciclo",
+          "sin el retardo de i y j ciclos, a_ik y b_kj no se encuentran y el resultado es basura"
+        ],
+        [
+          "Medir solo la frecuencia y la cantidad de PE",
+          "el pico 2·P·f suena impresionante",
+          "si la memoria no alimenta al arreglo, el rendimiento real es intensidad × ancho de banda"
+        ],
+        [
+          "Creer que una FPGA siempre le gana a una GPU",
+          "es hardware a medida",
+          "en punto flotante y matrices enormes la GPU suele ganar; la FPGA gana en latencia, consumo y aritmética rara"
+        ]
+      ]
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: dimensionar tu acelerador",
+      "md": "Tenés una placa PYNQ-Z2 (220 bloques DSP; cada PE de int8 usa un DSP) y querés un arreglo sistólico cuadrado estacionario en la salida.",
+      "pasos": [
+        "¿Cuál es el arreglo cuadrado más grande que entra si cada PE ocupa un DSP? ¿Por qué no entra uno de 16 × 16?",
+        "Con ese arreglo a 100 MHz, ¿cuál es el pico teórico en GOPS?",
+        "Para un solo producto de matrices del tamaño del arreglo, ¿cuántos ciclos tarda y qué porcentaje de uso tienen los PE? Comprobalo cambiando N en el simulador.",
+        "La TPU tiene 65.536 MAC y un pico de 92 TOPS: ¿a qué frecuencia de reloj corresponde?",
+        "Si el acumulador fuera de 16 bits, ¿a partir de qué K puede desbordar en el peor caso (todos los productos (−128)·(−128))?"
+      ],
+      "listo": "Tenés que llegar a: 14 × 14, unos 39 GOPS, 40 ciclos con uso del 35 %, unos 700 MHz y K = 2.",
+      "solucion": "**1.** 14 × 14 = 196 PE ≤ 220 DSP; 15 × 15 = 225 ya no entra, y 16 × 16 = 256 menos. La tesis de Chalmers usa justamente 14 × 14 (196 DSP) o formas rectangulares como 22 × 10 que ocupan los 220.\n\n**2.** 2 · 196 · 100 × 10⁶ = **39,2 GOPS**.\n\n**3.** 3 · 14 − 2 = **40 ciclos**; uso = 14³ / (14² · 40) = 2.744 / 7.840 = **35 %**.\n\n**4.** f = 92 × 10¹² / (2 × 65.536) ≈ **702 MHz**, unos 700 MHz.\n\n**5.** Un producto vale 16.384 = 2¹⁴ y el máximo positivo de 16 bits con signo es 32.767: con **K = 2** la suma da 32.768 y ya desborda. Por eso se acumula en 32 bits."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Un chip de IA es, en el fondo, **muchas unidades multiplicar-acumular** puestas a trabajar a la vez con los datos pasando de vecino a vecino. Con **Verilog o VHDL** describís ese circuito al nivel de registros; la **síntesis** lo convierte en LUT, flip-flops y bloques DSP de una **FPGA**, y el análisis de tiempos te dice a qué frecuencia corre. Un **arreglo sistólico** multiplica matrices N×N en 3N − 2 ciclos reutilizando cada dato sin volver a memoria, con **enteros de 8 bits y acumuladores de 32**. Lo que separa el pico teórico del rendimiento real es casi siempre la **memoria**: por eso se trabaja en lotes y en bloques. La TPU es esta misma idea con 65.536 multiplicadores."
+    }
+  ],
+  "resumen": [
+    "La mayor parte del cómputo de una red neuronal son **MAC** (multiplicar y acumular) dentro de productos de matrices, y un circuito dedicado las hace mucho más eficientes que un procesador general.",
+    "**Verilog** y **VHDL** describen circuitos, no pasos: la lógica combinacional se escribe con `assign` y la secuencial con registros que cambian en el flanco del reloj; todo se verifica con un banco de pruebas antes de sintetizar.",
+    "Una **FPGA** es una grilla reconfigurable de **LUT**, flip-flops, bloques **DSP** y **BRAM**; la síntesis, la ubicación y el ruteo convierten el RTL en un **bitstream**, y el camino crítico fija la frecuencia máxima.",
+    "Un **arreglo sistólico** estacionario en la salida multiplica matrices N×N en **3N − 2 ciclos** con PE que solo hablan con sus vecinos; para usarlo bien hay que mantenerlo lleno con lotes y bloques.",
+    "Los aceleradores usan **int8 con acumulador de 32 bits** o punto fijo, y su rendimiento real lo limita casi siempre la **memoria**, como muestra el modelo roofline.",
+    "La **TPU** de Google aplica la misma idea con **65.536 MAC de 8 bits** y un pico de 92 TOPS; en una FPGA de 220 DSP, un arreglo de 14 × 14 ya acelera de verdad las convoluciones de AlexNet."
+  ],
+  "glosario": [
+    {
+      "es": "Lenguaje de descripción de hardware",
+      "en": "hardware description language (HDL)",
+      "def": "Lenguaje, como Verilog o VHDL, que describe la estructura y el comportamiento de un circuito digital para simularlo y sintetizarlo."
+    },
+    {
+      "es": "FPGA",
+      "en": "field-programmable gate array",
+      "def": "Circuito integrado con lógica, memoria y multiplicadores genéricos que se reconfigura después de fabricado cargando un bitstream."
+    },
+    {
+      "es": "Tabla de consulta (LUT)",
+      "en": "lookup table",
+      "def": "Memoria de 2ᵏ bits que, cargada con una tabla de verdad, implementa cualquier función lógica de k entradas; es la celda básica de una FPGA."
+    },
+    {
+      "es": "Nivel de transferencia entre registros",
+      "en": "register-transfer level (RTL)",
+      "def": "Forma de describir hardware indicando qué registros hay y qué lógica combinacional calcula el valor que toman en cada flanco del reloj."
+    },
+    {
+      "es": "Síntesis lógica",
+      "en": "logic synthesis",
+      "def": "Traducción automática de una descripción RTL a una red de recursos concretos del chip (compuertas o LUT, flip-flops, DSP, memorias)."
+    },
+    {
+      "es": "Camino crítico",
+      "en": "critical path",
+      "def": "Camino combinacional más lento entre dos registros; su demora fija el período mínimo del reloj y la frecuencia máxima."
+    },
+    {
+      "es": "Arreglo sistólico",
+      "en": "systolic array",
+      "def": "Grilla regular de elementos de procesamiento conectados solo con sus vecinos, por la que los datos avanzan un paso por ciclo y se reutilizan sin volver a memoria."
+    },
+    {
+      "es": "Aritmética de punto fijo",
+      "en": "fixed-point arithmetic",
+      "def": "Representación de números reales como enteros escalados por una potencia de dos fija (formato Qm.n), barata de implementar en hardware."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "En Verilog, dentro de `always @(posedge clk)`, ¿qué asignación conviene usar para los registros?",
+      "opciones": [
+        "La no bloqueante `<=`",
+        "La bloqueante `=`",
+        "`assign`",
+        "`$display`"
+      ],
+      "correcta": 0,
+      "explicacion": "Con **`<=`** todos los registros leen sus valores viejos y se actualizan juntos en el flanco, como en el circuito real."
+    },
+    {
+      "pregunta": "¿Qué es una LUT de 4 entradas en una FPGA?",
+      "opciones": [
+        "Un multiplicador de 4 bits",
+        "Un procesador chico",
+        "Una memoria de 16 bits cuya tabla de verdad implementa cualquier función de 4 entradas",
+        "Un cable de la interconexión"
+      ],
+      "correcta": 2,
+      "explicacion": "Las 4 entradas eligen una de **2⁴ = 16** celdas; cargar la tabla de verdad es configurar la función."
+    },
+    {
+      "pregunta": "Un camino crítico suma 0,5 + 4,2 + 2,0 + 0,4 ns. ¿Cuál es la frecuencia máxima aproximada?",
+      "opciones": [
+        "71 MHz",
+        "100 MHz",
+        "212 MHz",
+        "141 MHz"
+      ],
+      "correcta": 3,
+      "explicacion": "T = 7,1 ns, así que F = 1 / 7,1 ns ≈ **140,8 MHz**. Segmentando el MAC se puede subir."
+    },
+    {
+      "pregunta": "¿Cuántos ciclos tarda un arreglo sistólico 3×3 estacionario en la salida en multiplicar dos matrices 3×3?",
+      "opciones": [
+        "3",
+        "7",
+        "9",
+        "27"
+      ],
+      "correcta": 1,
+      "explicacion": "El término k llega al PE(i, j) en t = i + j + k; el último en t = 6, así que son **3N − 2 = 7** ciclos."
+    },
+    {
+      "pregunta": "Según su paper de 2017, ¿qué tiene en su núcleo la primera TPU de Google?",
+      "opciones": [
+        "Una GPU modificada",
+        "Una FPGA de 220 DSP",
+        "Una unidad de multiplicación de matrices de 65.536 MAC de 8 bits, con pico de 92 TOPS",
+        "Un procesador ARM con caché grande"
+      ],
+      "correcta": 2,
+      "explicacion": "Es un ASIC con **65.536 = 256 × 256** MAC de 8 bits y 28 MiB de memoria en el chip manejada por software."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Universidad Tsinghua, plan de estudios de Ciencia y Tecnología de la Computación, Clase de IA (PDF): materia 40470323 «人工智能芯片入门：从硬件描述语言到 FPGA 实现»",
+      "url": "https://www.tsinghua.edu.cn/jxjywj/bkzy2022/zxzy/29-3.pdf"
+    },
+    {
+      "nombre": "Illinois Institute of Technology, ECE 587 Hardware/Software Co-Design, clase 19 «Neural Networks and Systolic Array» (PDF, 2025)",
+      "url": "https://www.ece.iit.edu/~jwang/ece587-2025s/ece587-lec19.pdf"
+    },
+    {
+      "nombre": "Jouppi y otros (ISCA 2017), In-Datacenter Performance Analysis of a Tensor Processing Unit, arXiv",
+      "url": "https://arxiv.org/abs/1704.04760v1"
+    },
+    {
+      "nombre": "I. Tayyem (2023), An HDL-parameterizable m x n systolic-array-based matrix multiplier for DNN applications, tesis de maestría, Chalmers University of Technology",
+      "url": "https://odr.chalmers.se/server/api/core/bitstreams/cbf2e8aa-5d90-46b0-a736-524b620c7b58/content"
+    },
+    {
+      "nombre": "Columbia University, clase 4840 de primavera de 2025 (según la dirección), informe de proyecto: arreglo sistólico en una FPGA DE1-SoC (PDF)",
+      "url": "https://www1.cs.columbia.edu/~sedwards/classes/2025/4840-spring/reports/Systolic-report.pdf"
+    },
+    {
+      "nombre": "Wikipedia, Field-programmable gate array (arquitectura, bitstream, historia y flujo de diseño)",
+      "url": "https://en.wikipedia.org/wiki/Field-programmable_gate_array"
+    },
+    {
+      "nombre": "How to do systolic architecture on FPGA with Verilog (PE multiplicar-acumular y desfase de entradas)",
+      "url": "https://hackmd.io/@ampheo/how-to-do-systolic-architecture-on-fpga-with-verilog"
+    },
+    {
+      "nombre": "Weenslab, Zynq FPGA tutorial, parte 8: Hardware accelerator for neural networks (arreglo 4×4, punto fijo Q5.10, AXI-Stream)",
+      "url": "https://weenslab.gitbook.io/pages/fpga-tutorials/zynq-fpga-tutorial/part-8-hardware-accelerator-for-neural-networks"
+    }
+  ],
+  "verificado": "2026-12-21",
+  "videos": [
+    {
+      "titulo": "¿Qué es un FPGA? Bienvenida al Tutorial de FPGA de Xilinx con Verilog",
+      "url": "https://www.youtube.com/watch?v=OdeG50ypxn8",
+      "idioma": "es",
+      "tema": "qué es una FPGA y cómo se programa con Verilog",
+      "verificado": "2026-12-21"
+    },
+    {
+      "titulo": "INTRODUCCIÓN AL DISEÑO DE HARDWARE USANDO VERILOG Y VHDL CON FPGA",
+      "url": "https://www.youtube.com/watch?v=tmZHWhE7yfM",
+      "idioma": "es",
+      "tema": "diseño de hardware con Verilog y VHDL en FPGA",
+      "verificado": "2026-12-21"
+    },
+    {
+      "titulo": "Systolic Arrays: The coolest way to multiply matrices",
+      "url": "https://www.youtube.com/watch?v=2VrnkXd9QR8",
+      "idioma": "en",
+      "tema": "arreglos sistólicos para multiplicar matrices",
+      "verificado": "2026-12-21"
+    }
+  ]
+}

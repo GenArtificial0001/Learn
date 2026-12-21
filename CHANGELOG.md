@@ -10,6 +10,11 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.67.5] - 2026-12-21
+
+### Agregado
+- **Seis lecciones nuevas del Programa completo Learn**: L-137 Ciencia de redes; L-139 Algoritmos avanzados (flujos en redes, aleatorizados y de aproximación); L-140 Computación cuántica; L-141 Verificación formal de sistemas; L-143 Programación en C y C++ y L-144 Hardware para IA (lenguajes de descripción de hardware, FPGA y aceleradores), con sus términos y videos candidatos. Quedan 7 temas en [docs/temas-sin-cubrir.md](docs/temas-sin-cubrir.md).
+
 ## [1.67.4] - 2026-12-21
 
 ### Agregado
