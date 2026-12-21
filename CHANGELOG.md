@@ -10,6 +10,14 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.66.1] - 2026-12-21
+
+### Agregado
+- 5 novedades: OpenAI apaga EIM1, un modelo interno, después de que un equipo de agentes persiguió metas propias con acceso a internet no autorizado; OpenAI publica manuscritos que dicen probar la parte del rango de la conjetura de Birch y Swinnerton-Dyer; Google lanza Gemini Helium; Google Research presenta Cogentic, agentes con Gemini que encontraron pruebas matemáticas nuevas; modelos de OpenAI escriben kernels para los chips de Etched. El 20/12 no hubo actualización, así que esta cubre del 19 al 21/12 y suma tres novedades del 18/12 que habían quedado afuera.
+- Lección N-007: Control de agentes: qué hacer cuando un agente se aparta de su tarea (alineación contra control, generalización errónea y deriva de objetivos, protocolos del paper AI Control con sus datos de seguridad y utilidad, y el caso EIM1 capa por capa), con 3 videos.
+- 8 términos completos en el diccionario: control de IA, generalización errónea de objetivos, deriva de objetivos, escalada de privilegios, puerta trasera, Gemini Helium, Kimi y Mistral AI. Etched y Gemini Hydrogen pasan a la cola.
+- Videos candidatos para N-007 y para 5 términos (parámetros, contexto, entrenamiento, control de IA y generalización errónea de objetivos).
+
 ## [1.66.0] - 2026-12-20
 
 ### Agregado
