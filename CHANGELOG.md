@@ -10,6 +10,11 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.68.2] - 2026-12-21
+
+### Agregado
+- **Seis lecciones nuevas del Programa completo Learn** con temas del Stanford Graduate Certificate in AI: L-156 Agentes avanzados (de investigación, verificables y que se mejoran a sí mismos); L-159 Modelos gráficos probabilísticos; L-160 Aprendizaje por refuerzo multitarea y responsable; L-162 Ciencia de la medición de IA; L-163 Lógica computacional y L-164 Minería de datos masivos. L-156 y L-162 salen todavía sin videos. Quedan 12 temas en [docs/temas-sin-cubrir.md](docs/temas-sin-cubrir.md).
+
 ## [1.68.1] - 2026-12-21
 
 ### Cambiado

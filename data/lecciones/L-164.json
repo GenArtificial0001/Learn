@@ -1,0 +1,627 @@
+{
+  "id": "L-164",
+  "titulo": "Minería de datos masivos: LSH, MapReduce y Spark, optimización submodular y aprendizaje a gran escala",
+  "subtitulo": "Vas a poder procesar, resumir y buscar en datos que no entran en una máquina, y entrenar modelos sobre ellos, con algoritmos que tienen garantías.",
+  "modulo": "Aprendizaje automático avanzado",
+  "minutos": 60,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Explicar **MapReduce** (map, shuffle, reduce, combinador), su modelo de costo y por qué **Spark** con RDD perezosos lo supera en algoritmos iterativos",
+    "Encontrar **ítems frecuentes y reglas de asociación** con A-Priori y PCY, y calcular soporte, confianza e interés a mano",
+    "Calcular **PageRank** con teletransporte y estimar su costo de memoria a escala de la web",
+    "Resumir **flujos** con muestreo de reservorio, filtros de Bloom y Flajolet-Martin",
+    "Buscar similitud a escala con **MinHash y LSH por bandas** (Jaccard) y con **hiperplanos aleatorios** (coseno), eligiendo b y r con la curva S",
+    "Maximizar funciones **submodulares** con el algoritmo goloso, probar su garantía 1 − 1/e y entrenar modelos (SGD, SVM, árboles, factorización) **distribuidos**"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en esta lección",
+      "md": "Esta lección está porque el **certificado de posgrado en Inteligencia Artificial de Stanford**, que Learn publica entre sus programas, ofrece como electiva **CS246 Mining Massive Data Sets** (Jure Leskovec), y varios de sus temas no tenían en Learn una lección completa: MinHash y LSH aparecían en C-1214 sin los hiperplanos aleatorios, y MapReduce, flujos, enlaces y aprendizaje a escala figuraban solo como resúmenes en C-5802 y C-5503. Acá los desarrollamos con fórmulas, cuentas a mano y código que corre.\n\n- **Similarity search such as locality-sensitive hashing and random hyperplanes** (Stanford University, School of Engineering (Stanford Online), certificado de posgrado en Inteligencia Artificial, materia CS246 Mining Massive Data Sets). En la página oficial del curso figura escrito «locality-sensitive hashtag», una errata por *hashing*. Ves tejas, Jaccard, MinHash, LSH por bandas, familias sensibles y hiperplanos aleatorios (SimHash) para el coseno.\n- **Algorithms for large-scale mining** (Stanford University, School of Engineering (Stanford Online), certificado de posgrado en Inteligencia Artificial, materia CS246 Mining Massive Data Sets). Ves MapReduce y Spark, ítems frecuentes y reglas de asociación (A-Priori y PCY), algoritmos sobre flujos (reservorio, Bloom, Flajolet-Martin) y análisis de enlaces (PageRank a escala).\n- **Large-scale machine learning** (Stanford University, School of Engineering (Stanford Online), certificado de posgrado en Inteligencia Artificial, materia CS246 Mining Massive Data Sets). Ves gradiente distribuido y SGD, una SVM lineal entrenada con map y reduce, árboles de decisión con MapReduce (PLANET de Google) y factorización de matrices para recomendaciones a escala.\n- **Submodular function optimization** (Stanford University, School of Engineering (Stanford Online), certificado de posgrado en Inteligencia Artificial, materia CS246 Mining Massive Data Sets). Ves rendimientos decrecientes, el algoritmo goloso con su garantía 1 − 1/e y el goloso perezoso.\n\nTodo sigue las diapositivas del curso (edición 2025-26) y el libro libre *Mining of Massive Datasets* de Leskovec, Rajaraman y Ullman."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Cuando los datos no entran en una máquina",
+      "md": "Hasta ahora casi todos los algoritmos que viste suponen que los datos caben en la memoria de tu computadora. CS246 arranca donde eso deja de ser cierto: colecciones de documentos de la web, registros de clics, grafos sociales de miles de millones de nodos, flujos que llegan sin parar. Ahí aparecen tres problemas nuevos.\n\n1. **El disco y la red son lentos.** Leer terabytes desde un solo disco tarda horas; mover datos entre máquinas cuesta más que calcular sobre ellos. La regla de oro es **llevar el cómputo a los datos**, no los datos al cómputo.\n2. **Las máquinas se rompen.** Las diapositivas lo cuentan así: si un servidor dura en promedio unos 1.000 días (3 años), con 1.000 servidores perdés más o menos **uno por día**, y con un millón de máquinas, unas **1.000 por día**. Un algoritmo de clúster que no tolera fallas no termina nunca.\n3. **Las cuentas ingenuas explotan.** Comparar todos los pares de un millón de documentos son unos 5 × 10¹¹ pares; contar todos los pares de un millón de productos en una matriz de enteros de 4 bytes ocupa unos 2 TB. Hay que **evitar mirar todo**: muestrear, resumir, hashear de forma inteligente.\n\nLa primera respuesta es de infraestructura: un **sistema de archivos distribuido** (GFS en Google, HDFS en Hadoop). Los archivos, enormes (de cientos de GB a TB) y casi nunca modificados en el lugar, se cortan en **bloques** (*chunks*) de 16 a 64 MB que se **replican 2 o 3 veces**, preferentemente en distintos racks. Un nodo maestro (el *Name Node* de HDFS) guarda solo los metadatos: qué bloque vive en qué servidor. El cliente le pregunta al maestro dónde está cada bloque y después lee directo de los servidores de datos. Sobre esa base se apoyan MapReduce y Spark."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "MapReduce: map, shuffle y reduce",
+      "md": "**MapReduce** (Google, 2004; su versión libre es Hadoop) te pide escribir solo dos funciones y se ocupa de todo lo demás: repartir el trabajo, mover los datos y reintentar lo que falla.\n\n- **Map**: se aplica a cada elemento de entrada y emite pares **clave-valor**. Para contar palabras, por cada palabra de un documento emite `(palabra, 1)`.\n- **Agrupar por clave** (*shuffle and sort*): el sistema ordena y reparte los pares de modo que **todos los valores de una misma clave lleguen al mismo reducer**. No lo programás vos, pero suele ser el cuello de botella: las salidas de los mappers se escriben a disco, se ordenan y se leen por la red.\n- **Reduce**: recibe una clave con la lista de sus valores y emite el resultado. En el conteo, suma los unos.\n\nUn **combinador** (*combiner*) es un reduce local que corre en la misma máquina del mapper: en vez de mandar mil pares `(\"datos\", 1)` manda uno solo `(\"datos\", 1000)`. Sirve cuando la operación es asociativa y conmutativa, como la suma o el máximo.\n\n**Tolerancia a fallas.** Si se cae un worker de map, se reprograman sus tareas de map, incluso las terminadas, porque su salida estaba en su disco local. Si se cae un worker de reduce, solo se reinician sus tareas en curso, porque lo terminado ya está en el sistema de archivos distribuido.\n\n**Modelo de costo.** CS246 mide el **costo de comunicación** como la entrada y salida total de todos los procesos: tamaño de la entrada + 2 × (lo que pasa de map a reduce, que se escribe y se vuelve a leer) + la salida de los reducers. El **costo de comunicación transcurrido** es el máximo a lo largo de un camino, que es lo que mide el tiempo de pared. Para una reunión natural R ⋈ S (un *join*: el map emite cada tupla con la clave del atributo común y el reduce combina las de R con las de S) el costo total es O(|R| + |S| + |R ⋈ S|).\n\n**Límites.** Programar todo como map y reduce es incómodo, muchos problemas necesitan **encadenar** varias etapas y cada etapa vuelve a escribir a disco. Un algoritmo iterativo, como PageRank o el descenso por gradiente, relee los datos en cada vuelta. De esa molestia nace Spark."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Un trabajo de MapReduce: contar palabras",
+      "mermaid": "flowchart LR\n  A[\"Bloques del archivo en HDFS\"] --> M1[\"Map 1: emite (palabra, 1)\"]\n  A --> M2[\"Map 2: emite (palabra, 1)\"]\n  M1 --> C1[\"Combinador local: suma parcial\"]\n  M2 --> C2[\"Combinador local: suma parcial\"]\n  C1 --> S[\"Shuffle: agrupar por clave\"]\n  C2 --> S\n  S --> R1[\"Reduce: claves a-m\"]\n  S --> R2[\"Reduce: claves n-z\"]\n  R1 --> O[\"Resultado en HDFS\"]\n  R2 --> O",
+      "pie": "El shuffle garantiza que todos los pares con la misma clave lleguen al mismo reducer; el combinador achica lo que viaja por la red."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Spark: datos en memoria y un grafo de tareas",
+      "md": "**Apache Spark** generaliza MapReduce. Su abstracción central es el **RDD** (*Resilient Distributed Dataset*): una colección de registros **particionada** en el clúster, **de solo lectura**, que se guarda en memoria cuando puede y cae a disco cuando no. Un RDD se crea leyendo datos (por ejemplo, de HDFS) o **transformando** otro RDD.\n\nLas operaciones son de dos clases:\n\n- **Transformaciones** (`map`, `filter`, `flatMap`, `join`, `union`, `distinct`, `reduceByKey`): construyen un RDD nuevo y son **perezosas**. No se ejecuta nada: Spark solo anota la receta.\n- **Acciones** (`count`, `collect`, `reduce`, `take`, `save`): devuelven un valor o escriben datos, y **obligan** a ejecutar la receta.\n\nCon la receta completa Spark arma un **grafo acíclico dirigido** de tareas: encadena en una sola pasada las funciones que puede (un `map` seguido de un `filter` no necesita escribir nada en el medio), sabe cómo está particionado cada RDD para **evitar shuffles** innecesarios y, si se pierde una partición, la **recalcula** aplicando de nuevo las transformaciones que la produjeron. Encima de los RDD están los **DataFrames** y **Datasets**, con columnas con nombre, más cómodos y optimizables, y bibliotecas como MLlib, con algoritmos de recomendación (ALS) y de ítems frecuentes (FP-Growth).\n\nLa advertencia de CS246: Spark suele ser más rápido porque trabaja en memoria, pero **necesita mucha memoria**; si escasea o compite con otros servicios, se degrada. Para un algoritmo iterativo, `cache()` es la diferencia entre leer el disco una vez o en cada iteración."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Conteo de palabras e ítems frecuentes en PySpark",
+      "lenguaje": "python",
+      "codigo": "from pyspark.sql import SparkSession\n\nspark = SparkSession.builder.appName(\"conteo-y-pares\").getOrCreate()\nsc = spark.sparkContext\n\nlineas = sc.textFile(\"hdfs:///corpus/*.txt\")          # RDD particionado en el clúster\nconteo = (lineas.flatMap(lambda l: l.lower().split())  # transformación (perezosa)\n                .map(lambda w: (w, 1))                  # transformación: map\n                .reduceByKey(lambda a, b: a + b))       # shuffle + reduce, con combinador local\nconteo.cache()                                          # queda en memoria para reusarlo\nprint(conteo.count())                                   # acción: recién acá se ejecuta todo\nprint(conteo.takeOrdered(10, key=lambda kv: -kv[1]))    # otra acción, reusa lo cacheado\n\n# Ítems frecuentes con FP-Growth de MLlib sobre canastas\nfrom pyspark.ml.fpm import FPGrowth\ncanastas = spark.createDataFrame([(0, [\"m\", \"c\", \"b\"]), (1, [\"m\", \"p\", \"j\"]), (2, [\"m\", \"c\", \"b\", \"n\"]),\n                                  (3, [\"c\", \"j\"]), (4, [\"m\", \"p\", \"b\"]), (5, [\"m\", \"c\", \"b\", \"j\"]),\n                                  (6, [\"c\", \"b\", \"j\"]), (7, [\"b\", \"c\"])], [\"id\", \"items\"])\nfp = FPGrowth(itemsCol=\"items\", minSupport=3/8, minConfidence=0.75).fit(canastas)\nfp.freqItemsets.show()\nfp.associationRules.show()",
+      "pie": "Necesita `pip install pyspark` (y Java) y un archivo en HDFS o una ruta local en lugar de `hdfs:///corpus/*.txt`; no se ejecutó acá. El mismo cálculo, en Python puro y con la salida real, está en el bloque siguiente."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Ítems frecuentes y reglas de asociación",
+      "md": "El problema clásico es el de la **canasta de supermercado**: tenés millones de **canastas** (compras, documentos, sesiones) y cada una es un conjunto de **ítems**. Querés encontrar qué ítems aparecen juntos más de lo esperable.\n\n- El **soporte** de un conjunto de ítems I es la cantidad de canastas que lo contienen (o la fracción). I es **frecuente** si su soporte es al menos un umbral s.\n- Una **regla de asociación** I → j dice «si la canasta tiene I, probablemente tenga j». Su **confianza** es conf(I → j) = soporte(I ∪ {j}) / soporte(I), que es la probabilidad condicional P(j | I).\n- La confianza sola engaña: si j está en casi todas las canastas, cualquier regla hacia j tiene confianza alta. Por eso CS246 define el **interés** como |conf(I → j) − P(j)|; las reglas interesantes suelen superar 0,5, y el valor absoluto captura asociaciones positivas y negativas.\n\n**El problema de memoria.** Lo caro son los pares. Con n ítems hay n(n − 1)/2 pares; con un millón de ítems y contadores de 4 bytes, unos 2 TB. Hay dos formas de guardar los conteos: una **matriz triangular** (4 bytes por par posible, en una tira con un índice calculado) o **ternas** [i, j, cuenta] solo para los pares que aparecen (unos 12 bytes cada una, más la tabla hash). Las ternas convienen si aparece menos de un tercio de los pares posibles.\n\n**A-Priori** se apoya en la **monotonía**: si un conjunto aparece en al menos s canastas, todos sus subconjuntos también. Dicho al revés: si el ítem i no es frecuente, ningún par que lo contenga puede serlo. Entonces:\n\n1. **Pasada 1**: contás cada ítem y te quedás con los frecuentes (L₁). La memoria es proporcional a la cantidad de ítems.\n2. **Pasada 2**: contás solo los pares cuyos dos ítems están en L₁. La memoria es proporcional al cuadrado de los ítems **frecuentes**, que suelen ser muchos menos.\n3. Para tamaño k armás los candidatos C_k con los conjuntos de L_{k−1}, los contás y te quedás con L_k.\n\n**PCY** (Park, Chen y Yu) aprovecha que en la pasada 1 casi toda la memoria está ociosa: además de contar ítems, hashea cada par de cada canasta a una cubeta y suma. Entre pasadas, reemplaza los contadores por un **mapa de bits** (1 si la cubeta llegó a s, 0 si no), que ocupa 1/32 de la memoria. En la pasada 2 cuenta el par {i, j} solo si i y j son frecuentes **y** el par cae en una cubeta frecuente: una cubeta con menos de s descarta de un saque todos sus pares.\n\nEl ejemplo del curso usa 8 canastas con los ítems m (leche), c (gaseosa), b (pan), p (Pepsi), j (jugo) y n, y s = 3. El código siguiente lo corre de punta a punta, junto con un MapReduce de juguete y PageRank."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "MapReduce de juguete, A-Priori y PageRank en Python puro",
+      "lenguaje": "python",
+      "codigo": "from collections import defaultdict\nfrom itertools import combinations\n\n# 1) Un MapReduce de juguete: map -> shuffle (agrupar por clave) -> reduce\ndef mapreduce(entradas, f_map, f_reduce):\n    grupos = defaultdict(list)\n    for e in entradas:\n        for k, v in f_map(e):\n            grupos[k].append(v)            # el \"shuffle\": todo lo de una clave va al mismo reducer\n    return {k: f_reduce(k, vs) for k, vs in sorted(grupos.items())}\n\ntextos = [\"los datos crecen\", \"los modelos crecen con los datos\"]\nconteo = mapreduce(textos, lambda t: [(w, 1) for w in t.split()], lambda k, vs: sum(vs))\nprint(\"conteo de palabras:\", conteo)\n\n# 2) A-Priori sobre las 8 canastas de CS246, soporte mínimo s = 3\ncanastas = [set(\"mcb\"), set(\"mpj\"), set(\"mcbn\"), set(\"cj\"), set(\"mpb\"), set(\"mcbj\"), set(\"cbj\"), set(\"bc\")]\ns = 3\nitems = mapreduce(canastas, lambda c: [(i, 1) for i in c], lambda k, vs: sum(vs))\nL1 = sorted(i for i, n in items.items() if n >= s)\nprint(\"pasada 1, ítems frecuentes:\", L1)\npares = mapreduce(canastas, lambda c: [(p, 1) for p in combinations(sorted(c & set(L1)), 2)],\n                  lambda k, vs: sum(vs))\nL2 = {p: n for p, n in pares.items() if n >= s}\nprint(\"pasada 2, pares frecuentes:\", L2)\ncand3 = {tuple(sorted(set(a) | set(b))) for a in L2 for b in L2 if len(set(a) | set(b)) == 3}\ncand3 = [t for t in cand3 if all(q in L2 for q in combinations(t, 2))]   # monotonía\ntri = {t: sum(set(t) <= c for c in canastas) for t in sorted(cand3)}\nprint(\"pasada 3, ternas:\", tri)\nsop = lambda I: sum(set(I) <= c for c in canastas)\nfor I, j in [(\"b\", \"c\"), (\"m\", \"b\"), (\"bm\", \"c\"), (\"b\", \"m\")]:\n    conf = sop(I + j) / sop(I)\n    interes = abs(conf - sop(j) / len(canastas))\n    print(f\"regla {set(I)} -> {j}: confianza {conf:.2f}, interés {interes:.3f}\")\n\n# 3) PageRank con teletransporte, beta = 0.8, grafo y-a-m con trampa en m\nN, beta = 3, 0.8\nsalidas = {\"y\": [\"y\", \"a\"], \"a\": [\"y\", \"m\"], \"m\": [\"m\"]}\nr = {n: 1 / N for n in salidas}\nfor it in range(60):\n    nuevo = {n: (1 - beta) / N for n in salidas}\n    for i, dest in salidas.items():\n        for j in dest:\n            nuevo[j] += beta * r[i] / len(dest)\n    r = nuevo\nprint(\"PageRank:\", {n: round(v, 4) for n, v in r.items()},\n      \"| 7/33 =\", round(7/33, 4), \" 5/33 =\", round(5/33, 4), \" 21/33 =\", round(21/33, 4))",
+      "salida": "conteo de palabras: {'con': 1, 'crecen': 2, 'datos': 2, 'los': 3, 'modelos': 1}\npasada 1, ítems frecuentes: ['b', 'c', 'j', 'm']\npasada 2, pares frecuentes: {('b', 'c'): 5, ('b', 'm'): 4, ('c', 'j'): 3, ('c', 'm'): 3}\npasada 3, ternas: {('b', 'c', 'm'): 3}\nregla {'b'} -> c: confianza 0.83, interés 0.083\nregla {'m'} -> b: confianza 0.80, interés 0.050\nregla {'m', 'b'} -> c: confianza 0.75, interés 0.000\nregla {'b'} -> m: confianza 0.67, interés 0.042\nPageRank: {'y': 0.2121, 'a': 0.1515, 'm': 0.6364} | 7/33 = 0.2121  5/33 = 0.1515  21/33 = 0.6364",
+      "pie": "Corre con la biblioteca estándar. Las canastas, el umbral s = 3, las reglas y los valores 7/33, 5/33 y 21/33 son los del ejemplo de las diapositivas de CS246; el programa los reproduce."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "A-Priori a mano sobre las 8 canastas del curso",
+      "md": "Canastas: B1 = {m, c, b}, B2 = {m, p, j}, B3 = {m, c, b, n}, B4 = {c, j}, B5 = {m, p, b}, B6 = {m, c, b, j}, B7 = {c, b, j}, B8 = {b, c}. Soporte mínimo s = 3, confianza mínima 0,75.",
+      "pasos": [
+        "**Pasada 1: contar ítems.** m aparece en B1, B2, B3, B5 y B6: **5**. c: B1, B3, B4, B6, B7, B8: **6**. b: B1, B3, B5, B6, B7, B8: **6**. j: B2, B4, B6, B7: **4**. p: B2 y B5: **2**. n: solo B3: **1**. Frecuentes: L₁ = {b, c, j, m}. p y n quedan afuera, y con ellos todos sus pares.",
+        "**Pasada 2: contar solo pares de L₁.** {b, c}: B1, B3, B6, B7, B8 = **5**. {b, m}: B1, B3, B5, B6 = **4**. {c, m}: B1, B3, B6 = **3**. {c, j}: B4, B6, B7 = **3**. {b, j}: B6, B7 = 2 y {j, m}: B2, B6 = 2, no llegan. L₂ = {bc, bm, cm, cj}.",
+        "**Pasada 3: candidatos de tamaño 3.** Solo {b, c, m} tiene sus tres pares en L₂ ({b, c, j} no, porque {b, j} no es frecuente). Aparece en B1, B3 y B6: **3**, así que es frecuente.",
+        "**Reglas.** b → c: 5/6 ≈ 0,83 ✓. m → b: 4/5 = 0,80 ✓. {b, m} → c: 3/4 = 0,75 ✓. b → m: 4/6 ≈ 0,67 ✗. Pasan las tres que da el curso.",
+        "**¿Son interesantes?** c aparece en 6 de 8 canastas: P(c) = 0,75. Para {b, m} → c, el interés es |0,75 − 0,75| = **0**: la regla tiene confianza alta pero no dice nada que no supieras. Esa es la trampa que el interés destapa."
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Análisis de enlaces: PageRank a escala",
+      "md": "En L-137 viste PageRank como una medida de centralidad. CS246 lo mira como problema de **cómputo masivo**: la web tiene miles de millones de páginas.\n\n**Formulación de flujo.** Una página es importante si la apuntan páginas importantes. Si la página i tiene importancia r_i y d_i enlaces de salida, reparte r_i/d_i a cada destino, y $r_j = \\sum_{i \\to j} r_i / d_i$. En forma matricial, con la **matriz estocástica** M (M_ji = 1/d_i si i → j), queda **r = M r**: r es el autovector principal de M, con autovalor 1 (lo conectás con L-076).\n\n**Iteración de potencias.** Arrancás con r⁽⁰⁾ = [1/N, …, 1/N] y repetís r⁽ᵗ⁺¹⁾ = M r⁽ᵗ⁾ hasta que la norma L1 de la diferencia sea menor que ε; según el curso, unas **50 iteraciones** suelen alcanzar. La lectura probabilística es el **navegante aleatorio**: alguien que sigue un enlace al azar en cada paso; r es la probabilidad, en el largo plazo, de estar en cada página.\n\n**Dos problemas.** Un **callejón sin salida** (*dead end*), una página sin enlaces de salida, hace que la importancia se pierda. Una **trampa de araña** (*spider trap*), un grupo que solo se enlaza a sí mismo, absorbe toda la importancia. La solución de Google es el **teletransporte**: con probabilidad β el navegante sigue un enlace y con 1 − β salta a una página al azar (β entre 0,8 y 0,9). Queda $r_j = \\sum_{i \\to j} \\beta\\, r_i/d_i + (1-\\beta)/N$, o sea la **matriz de Google** A = βM + (1 − β)[1/N]. En el ejemplo de tres páginas del curso (y, a, m, con m que se enlaza a sí misma) y β = 0,8, el resultado es y = 7/33, a = 5/33 y m = 21/33: m sigue ganando, pero ya no se queda con todo.\n\n**La cuenta a escala.** Nunca se arma A, que con N = 10⁹ tendría 10¹⁸ entradas. Se guarda M **dispersa**, con unas 10 entradas por nodo, y se suma el término (1 − β)/N a mano; con callejones sin salida, se calcula cuánta masa S quedó y se reparte (1 − S)/N a cada página. Para mil millones de nodos, M ocupa unos 40 GB (entra en disco, no en memoria) y los vectores r_viejo y r_nuevo, con 4 bytes por entrada, unos 8 GB. Si r_nuevo entra en memoria, cada iteración cuesta 2|r| + |M| de lectura y escritura. Si no, se parte en k bloques; hacerlo ingenuamente cuesta k|M| + (k + 1)|r|, y **cortar M en franjas por bloque de destino** lo baja a |M|(1 + ε) + (k + 1)|r|. Cada iteración es, en el fondo, un MapReduce: el map emite (j, β r_i/d_i) por cada enlace y el reduce suma por destino.\n\nPageRank mide popularidad genérica y es vulnerable al **spam de enlaces** (granjas de páginas que se apuntan entre sí); el curso sigue con PageRank temático, *hubs and authorities* y TrustRank, que teletransporta solo a páginas confiables."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Flujos de datos: responder sin guardar todo",
+      "md": "En un **flujo** (*stream*) los elementos llegan de a uno, a menudo muy rápido, y si no los procesás en el momento se pierden: no podés guardar todo. Búsquedas, clics, lecturas de sensores y pedidos a una API son flujos. Los algoritmos de flujo usan memoria chica y dan respuestas **aproximadas** con garantías.\n\n**Muestrear una fracción fija.** Para quedarte con el 30 %, hasheás la **clave** de cada tupla a 10 cubetas y guardás las 3 primeras. El detalle importa: si muestreás **búsquedas** sueltas y preguntás qué fracción de las búsquedas de un usuario son repetidas, la subestimás, porque rompiste los pares; si muestreás **usuarios** (hasheando el id de usuario) y guardás todas sus búsquedas, la respuesta es correcta.\n\n**Muestreo de reservorio** (tamaño fijo s). Guardás los primeros s elementos. Cuando llega el elemento número n > s, lo guardás con probabilidad s/n, reemplazando a uno de la muestra elegido al azar. Por inducción, después de n elementos **cada uno está en la muestra con probabilidad s/n**: el paso inductivo cierra porque (s/n) · (n/(n + 1)) = s/(n + 1).\n\n**Filtro de Bloom.** Querés dejar pasar solo los elementos que pertenecen a un conjunto S enorme (por ejemplo, direcciones de correo ya verificadas) sin guardar S. Usás un arreglo B de n bits y k funciones hash: para cada clave de S ponés en 1 los bits B[h₁(s)], …, B[h_k(s)]. Un elemento a pasa si **todos** sus k bits valen 1. Nunca hay **falsos negativos**, pero puede haber **falsos positivos**. Con m claves, la fracción de unos es 1 − e^{−km/n} y la tasa de falsos positivos es **(1 − e^{−km/n})^k**, mínima en k = (n/m) ln 2. El ejemplo del curso: mil millones de claves en 8.000 millones de bits da 0,1175 con k = 1, 0,0489 con k = 2 y 0,0216 con k = 6.\n\n**Contar distintos: Flajolet-Martin.** Hasheás cada elemento y mirás cuántos **ceros finales** tiene el hash; R es el máximo visto y la estimación es **2^R**. La intuición: que un hash termine en r ceros tiene probabilidad 2^{−r}; para ver uno así, tuviste que ver del orden de 2^r valores distintos. Como un solo 2^R es muy ruidoso (su esperanza es infinita), se usan muchas funciones hash, se agrupan, se toma la **mediana de cada grupo** y se **promedian** las medianas.\n\n**Ventanas que decaen.** Para saber qué es popular «ahora», cada aparición pesa (1 − c)^{T − t}, con c muy chico (10⁻⁶ o 10⁻⁹). Al llegar un elemento multiplicás todas las sumas por (1 − c) y sumás 1 al que llegó. Como el peso total es 1/c, a lo sumo 2/c ítems pueden pesar ½ o más: los demás contadores se descartan."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Búsqueda de similitud: tejas, Jaccard y MinHash",
+      "md": "El problema: entre N documentos (o productos, o fotos), encontrar los pares **casi iguales**, para deduplicar un corpus de entrenamiento, detectar plagio o agrupar noticias. Comparar todos los pares cuesta N²/2: con un millón de documentos, medio billón de comparaciones. La receta de CS246 tiene tres pasos.\n\n**1. Tejas** (*shingling*). Un documento se convierte en el conjunto de sus **k-tejas**: las secuencias de k caracteres (o palabras) consecutivas. Con k = 2, «abcab» da {ab, bc, ca}. En la práctica se usa k = 8, 9 o 10 para que dos textos no compartan tejas por casualidad, y cada teja se hashea a un entero de 4 bytes.\n\n**2. Similitud de Jaccard.** Dos conjuntos se comparan con J(A, B) = |A ∩ B| / |A ∪ B|, que va de 0 (nada en común) a 1 (iguales). La distancia de Jaccard es 1 − J.\n\n**3. MinHash.** Imaginá la matriz de 0 y 1 con una fila por teja y una columna por documento (nunca se arma). Permutás las filas al azar y definís h(C) como la primera fila, en el orden permutado, donde la columna C tiene un 1. La propiedad clave: **P[h(C₁) = h(C₂)] = J(C₁, C₂)**. La razón: mirá solo las filas donde al menos una de las dos columnas tiene un 1 (son |A ∪ B|); la primera de ellas en la permutación es igual de probable que sea cualquiera, y las dos columnas coinciden justo cuando esa fila está en la intersección. Con K = 100 permutaciones (en la práctica, funciones hash universales h(x) = ((a·x + b) mod p) mod N), cada documento queda resumido en una **firma** de 100 números, y la fracción de posiciones iguales estima J. Para 100.000 documentos, las firmas ocupan unos 40 MB.\n\nEsto ya lo usaste sin saberlo: en C-1213 y C-1214 viste que los grandes corpus de preentrenamiento se deduplican con MinHash sobre n-gramas. Pero con firmas todavía hay que comparar todos los pares. El cuarto paso evita eso."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "LSH por bandas y familias sensibles a la localidad",
+      "md": "**Hashing sensible a la localidad** (LSH) invierte la lógica de una tabla hash común: en vez de dispersar, quiere que lo **parecido choque** en la misma cubeta y lo distinto no.\n\n**La técnica de bandas.** Partís la firma de M = b · r números en **b bandas de r filas**. Para cada banda hasheás sus r números a una cubeta. Dos documentos son **par candidato** si coinciden en **al menos una banda**; solo esos pares se comparan de verdad. Si la similitud es s, una banda coincide entera con probabilidad s^r, no coincide con 1 − s^r, ninguna de las b coincide con (1 − s^r)^b, y entonces\n\n$$P(\\text{candidato}) = 1 - (1 - s^r)^b.$$\n\nEsa curva tiene forma de **S**: casi 0 para s chica, casi 1 para s grande, y el salto queda cerca del umbral t ≈ (1/b)^{1/r}. Elegir b y r es elegir dónde está el salto: más bandas bajan los falsos negativos y suben los falsos positivos; más filas por banda hacen lo contrario.\n\n**La teoría general.** Una familia H de funciones hash es **(d₁, d₂, p₁, p₂)-sensible** si para puntos a distancia menor que d₁ choca con probabilidad al menos p₁, y para puntos a distancia mayor que d₂, con probabilidad a lo sumo p₂. MinHash es (1/3, 2/3, 2/3, 1/3)-sensible para la distancia de Jaccard. Dos construcciones amplifican la diferencia:\n\n- **AND** con r funciones (chocan si chocan todas): pasa a (d₁, d₂, p₁^r, p₂^r). Baja las dos probabilidades, más la chica.\n- **OR** con b funciones (chocan si choca alguna): pasa a (d₁, d₂, 1 − (1 − p₁)^b, 1 − (1 − p₂)^b). Sube las dos.\n\nLas bandas son exactamente **AND y después OR**. El curso muestra que, partiendo de (0,2; 0,8; 0,8; 0,2), AND con r = 4 seguido de OR con b = 4 da (0,2; 0,8; 0,8785; 0,0064), y encadenar una cascada OR-AND con una AND-OR, usando 4 × 4 × 4 × 4 = 256 funciones, llega a (0,2; 0,8; 0,9999996; 0,0008715). Cuanto más cerca de 0 y 1 querés las probabilidades, más funciones hash pagás."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "La curva S de las bandas",
+      "tex": "P(\\text{candidato} \\mid s) = 1 - \\left(1 - s^{r}\\right)^{b}, \\qquad t \\approx \\left(\\tfrac{1}{b}\\right)^{1/r}",
+      "pie": "s es la similitud de Jaccard del par, b la cantidad de bandas y r las filas por banda. Con b = 20 y r = 5, t ≈ 0,55."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: 100.000 documentos, 20 bandas de 5 filas",
+      "md": "El ejemplo de las diapositivas de CS246: firmas de 100 MinHash, b = 20, r = 5, y querés encontrar los pares con similitud de al menos 0,8.",
+      "pasos": [
+        "**Un par muy parecido (s = 0,8).** La probabilidad de que coincida una banda entera es 0,8⁵ = 0,8 × 0,8 × 0,8 × 0,8 × 0,8 = **0,32768 ≈ 0,328**.",
+        "**Que no coincida ninguna banda.** (1 − 0,328)²⁰ = 0,672²⁰. Como 0,672² ≈ 0,4516, 0,672⁴ ≈ 0,2039, 0,672⁸ ≈ 0,0416, 0,672¹⁶ ≈ 0,00173 y 0,672²⁰ = 0,672¹⁶ × 0,672⁴ ≈ 0,00173 × 0,2039 ≈ **0,00035**. Se te escapa más o menos **1 de cada 3.000** pares similares: encontrás el 99,965 %.",
+        "**Un par poco parecido (s = 0,3).** Una banda coincide con 0,3⁵ = **0,00243**. Que coincida al menos una: 1 − (1 − 0,00243)²⁰ ≈ 20 × 0,00243 − (un poco) ≈ **0,0474**. Solo el 4,74 % de estos pares pasa a la comparación fina: son los **falsos positivos**, que después se descartan calculando la similitud de verdad.",
+        "**El umbral de la curva.** t ≈ (1/20)^{1/5}. Como 20^{1/5}: 2⁵ = 32 es un poco más que 20, así que la raíz quinta es un poco menos que 2, alrededor de 1,82, y t ≈ 1/1,82 ≈ **0,55**. Por debajo de 0,55 los pares casi nunca son candidatos; por encima, casi siempre.",
+        "**Qué ganaste.** En vez de 100.000²/2 = 5 × 10⁹ comparaciones, solo comparás los pares que cayeron juntos en alguna cubeta: los similares de verdad y unos pocos falsos positivos. La memoria: 100.000 firmas × 100 enteros × 4 bytes = **40 MB**."
+      ]
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Probabilidad de ser par candidato según la similitud",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "0.0",
+            "0.1",
+            "0.2",
+            "0.3",
+            "0.4",
+            "0.5",
+            "0.6",
+            "0.7",
+            "0.8",
+            "0.9",
+            "1.0"
+          ],
+          "datasets": [
+            {
+              "label": "b = 20, r = 5 (100 hashes)",
+              "data": [
+                0.0,
+                0.0002,
+                0.0064,
+                0.0475,
+                0.186,
+                0.4701,
+                0.8019,
+                0.9748,
+                0.9996,
+                1.0,
+                1.0
+              ]
+            },
+            {
+              "label": "b = 10, r = 10 (100 hashes)",
+              "data": [
+                0.0,
+                0.0,
+                0.0,
+                0.0001,
+                0.001,
+                0.0097,
+                0.0588,
+                0.2491,
+                0.6789,
+                0.9863,
+                1.0
+              ]
+            },
+            {
+              "label": "b = 4, r = 4 (16 hashes)",
+              "data": [
+                0.0,
+                0.0004,
+                0.0064,
+                0.032,
+                0.0985,
+                0.2275,
+                0.426,
+                0.6666,
+                0.8785,
+                0.986,
+                1.0
+              ]
+            },
+            {
+              "label": "Una sola MinHash (P = s)",
+              "data": [
+                0.0,
+                0.1,
+                0.2,
+                0.3,
+                0.4,
+                0.5,
+                0.6,
+                0.7,
+                0.8,
+                0.9,
+                1.0
+              ]
+            }
+          ]
+        },
+        "options": {
+          "plugins": {
+            "legend": {
+              "position": "bottom"
+            }
+          },
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Similitud de Jaccard s"
+              }
+            },
+            "y": {
+              "min": 0,
+              "max": 1,
+              "title": {
+                "display": true,
+                "text": "P(par candidato)"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Valores calculados con 1 − (1 − s^r)^b para s de 0 a 1 en pasos de 0,1. Coinciden con las tablas de las diapositivas de CS246 (por ejemplo 0,047 en s = 0,3 y 0,9996 en s = 0,8 para b = 20, r = 5; 0,8785 en s = 0,8 para b = r = 4). Con los mismos 100 hashes, b = 10 y r = 10 corre el salto hacia s ≈ 0,8."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Hiperplanos aleatorios (SimHash) para el coseno",
+      "md": "Jaccard sirve para conjuntos. Pero en IA casi todo es un **vector**: los embeddings de E-013, las filas de una base vectorial de E-014. Ahí la medida es el **coseno**, y la distancia natural es el **ángulo** θ = arccos(A · B / (‖A‖ ‖B‖)), entre 0 y π.\n\nLa familia LSH para el ángulo es de una sencillez sorprendente (Charikar, 2002, conocida como **SimHash**). Elegís un vector al azar v y definís\n\n$$h_v(x) = \\begin{cases} +1 & \\text{si } v \\cdot x \\ge 0 \\\\ -1 & \\text{si } v \\cdot x < 0 \\end{cases}$$\n\nGeométricamente, v define un **hiperplano** que pasa por el origen y h_v dice de qué lado queda x. ¿Cuándo quedan x e y de lados distintos? Mirá el plano que contiene a x y a y: el hiperplano lo corta en una recta al azar, y separa a los dos vectores justo cuando esa recta cae dentro del ángulo θ que forman. Eso pasa con probabilidad θ/π. Entonces\n\n$$P[h(x) = h(y)] = 1 - \\frac{\\theta}{\\pi},$$\n\ny la familia es (d₁, d₂, 1 − d₁/π, 1 − d₂/π)-sensible. Con muchos vectores aleatorios, cada punto queda resumido en un **bosquejo** (*sketch*) de bits +1/−1; la fracción de bits iguales estima 1 − θ/π, y de ahí sale el coseno: cos(π · (1 − fracción)). Después aplicás bandas, igual que con MinHash. Un detalle práctico del curso: alcanza con vectores de componentes **±1**, sin generar normales.\n\nDos ejemplos de cuentas: si dos embeddings forman 60°, un bit coincide con probabilidad 1 − 60/180 = 2/3; si son ortogonales (90°), con 1/2, como una moneda; si son iguales, siempre. Y si de 64 bits difieren 16, estimás θ ≈ 16/64 × 180° = 45°, coseno ≈ 0,71.\n\n**Para la distancia euclídea** se proyecta sobre una recta al azar partida en cubetas de ancho a. Si dos puntos están a distancia d menor que a/2, caen en la misma cubeta con probabilidad al menos 1/2; si d > 2a, a lo sumo 1/3: la familia es (a/2, 2a, 1/2, 1/3)-sensible y se amplifica con AND y OR. Es la base de muchas búsquedas aproximadas de vecinos cercanos, aunque las bases vectoriales actuales suelen usar grafos como HNSW (lo viste en E-014).\n\nEl código siguiente arma tejas, firmas MinHash, bandas y un SimHash, con la salida real."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Tejas, MinHash, LSH por bandas y SimHash",
+      "lenguaje": "python",
+      "codigo": "import random, math, zlib\nimport numpy as np\n\ndef tejas(texto, k=5):\n    t = \" \".join(texto.lower().split())\n    return {t[i:i+k] for i in range(len(t) - k + 1)}\n\ndef jaccard(a, b):\n    return len(a & b) / len(a | b)\n\ndocs = {\n    \"d1\": \"el modelo aprende representaciones a partir de datos masivos\",\n    \"d2\": \"el modelo aprende representaciones a partir de muchos datos masivos\",\n    \"d3\": \"la receta lleva harina, huevos y un poco de leche tibia\",\n}\nS = {n: {zlib.crc32(s.encode()) for s in tejas(t)} for n, t in docs.items()}\n\n# MinHash con 100 funciones h(x) = (a*x + b) mod p\np, M = 4294967311, 100\nrng = random.Random(7)\ncoef = [(rng.randrange(1, p), rng.randrange(0, p)) for _ in range(M)]\nfirma = {n: [min((a * x + b) % p for x in s) for a, b in coef] for n, s in S.items()}\n\nfor x, y in [(\"d1\", \"d2\"), (\"d1\", \"d3\")]:\n    est = sum(u == v for u, v in zip(firma[x], firma[y])) / M\n    print(f\"{x}-{y}: Jaccard real {jaccard(S[x], S[y]):.3f}  estimado con MinHash {est:.2f}\")\n\n# LSH por bandas: b = 20 bandas de r = 5 filas\nb, r = 20, 5\ncubetas = {}\nfor n, f in firma.items():\n    for i in range(b):\n        cubetas.setdefault((i, tuple(f[i*r:(i+1)*r])), set()).add(n)\npares = {tuple(sorted(g)) for g in cubetas.values() if len(g) > 1}\nprint(\"pares candidatos:\", sorted(pares))\n\ndef prob_candidato(s, r, b):\n    return 1 - (1 - s**r)**b\nfor s in (0.3, 0.5, 0.8):\n    print(f\"s = {s}: P(candidato) = {prob_candidato(s, r, b):.4f}\")\n\n# SimHash: hiperplanos aleatorios para el coseno\nnp.random.seed(0)\nd, m = 300, 256\nx = np.random.randn(d)\ny = x + 0.8 * np.random.randn(d)\ncoseno = x @ y / (np.linalg.norm(x) * np.linalg.norm(y))\ntheta = math.acos(coseno)\nV = np.random.choice([-1.0, 1.0], size=(m, d))   # alcanzan vectores de +1/-1\nbx, by = V @ x >= 0, V @ y >= 0\ncoinc = (bx == by).mean()\nprint(f\"ángulo real {math.degrees(theta):.1f}°, 1 - θ/π = {1 - theta/math.pi:.3f}, bits iguales {coinc:.3f}\")\nprint(f\"coseno estimado a partir de los bits: {math.cos(math.pi * (1 - coinc)):.3f} (real {coseno:.3f})\")",
+      "salida": "d1-d2: Jaccard real 0.803  estimado con MinHash 0.74\nd1-d3: Jaccard real 0.000  estimado con MinHash 0.00\npares candidatos: [('d1', 'd2')]\ns = 0.3: P(candidato) = 0.0475\ns = 0.5: P(candidato) = 0.4701\ns = 0.8: P(candidato) = 0.9996\nángulo real 38.3°, 1 - θ/π = 0.787, bits iguales 0.785\ncoseno estimado a partir de los bits: 0.781 (real 0.785)",
+      "pie": "Corre con la biblioteca estándar y numpy. Con 100 funciones MinHash el estimado de Jaccard tiene un error típico de unos ±0,04 (es una proporción sobre 100 intentos), por eso da 0,74 en vez de 0,80. SimHash con 256 hiperplanos estima el coseno con error de centésimas."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Optimización de funciones submodulares",
+      "md": "Ahora un problema distinto: **elegir pocas cosas que cubran mucho**. El ejemplo de CS246 son noticias: de los miles de artículos de un día querés elegir k que, juntos, cubran la mayor cantidad de temas (personas, lugares, eventos). Cada documento d cubre un conjunto X_d de conceptos, y para un conjunto A de documentos la cobertura es F(A) = |⋃_{d ∈ A} X_d|. Querés maximizar F(A) con |A| ≤ k. Es el problema de **cobertura máxima**, NP-difícil (lo viste en L-138): no hay atajo exacto.\n\n**Rendimientos decrecientes.** La propiedad que salva el día: sumar un documento ayuda **menos** cuanto más ya tenés. Si A ⊆ B,\n\n$$F(A \\cup \\{d\\}) - F(A) \\;\\ge\\; F(B \\cup \\{d\\}) - F(B).$$\n\nUna función de conjuntos con esa propiedad es **submodular**; la definición equivalente es F(A) + F(B) ≥ F(A ∪ B) + F(A ∩ B). A la diferencia Δ(d | A) = F(A ∪ {d}) − F(A) se la llama **ganancia marginal**. Es el análogo discreto de la **concavidad**, y una suma con pesos positivos de funciones submodulares sigue siendo submodular. Si además A ⊆ B implica F(A) ≤ F(B) y F(∅) = 0, F es **monótona**. La cobertura es monótona y submodular: un artículo sobre un tema ya cubierto aporta poco.\n\n**El algoritmo goloso.** Arrancás con A₀ = ∅ y, k veces, agregás el elemento de mayor ganancia marginal. Cuesta O(|D| · k) evaluaciones de F. No siempre da el óptimo: en el contraejemplo del curso elige A y después C cuando lo mejor era B y C. Pero tiene una **garantía**: para F monótona y submodular,\n\n$$F(A_{\\text{goloso}}) \\;\\ge\\; \\left(1 - \\tfrac{1}{e}\\right) \\mathrm{OPT} \\approx 0{,}632\\, \\mathrm{OPT}$$\n\n(Nemhauser, Wolsey y Fisher, 1978). **La idea de la prueba**: sea A_i lo que eligió el goloso tras i pasos. Los k elementos del óptimo, agregados a A_i, llevarían F hasta al menos OPT; por submodularidad, su aporte conjunto es a lo sumo la suma de sus ganancias marginales individuales, así que alguno aporta al menos (OPT − F(A_i))/k, y el goloso agarra uno al menos así de bueno. Entonces la brecha OPT − F(A_i) se achica en un factor (1 − 1/k) en cada paso, y tras k pasos queda a lo sumo (1 − 1/k)^k · OPT ≤ OPT/e. Por eso F(A_k) ≥ (1 − 1/e) OPT.\n\n**El goloso perezoso.** Como las ganancias marginales solo pueden **bajar** a medida que crece A, las ganancias calculadas en un paso anterior son **cotas superiores** de las actuales. Guardás una lista ordenada con esas cotas, recalculás solo la de arriba y, si después de actualizarla sigue siendo la mayor, la elegís sin mirar las demás. Leskovec y coautores (KDD 2007) lo usaron para elegir qué blogs leer para enterarse antes de las noticias y para ubicar sensores en una red de agua, con aceleraciones muy grandes frente al goloso común.\n\n**Versión con pesos y probabilidades.** Si cada concepto c tiene un peso w_c y cada documento lo cubre con probabilidad cover_d(c), la cobertura esperada F(A) = Σ_c w_c · (1 − ∏_{d ∈ A}(1 − cover_d(c))) sigue siendo monótona y submodular, y la garantía se mantiene. En IA aparece al elegir un subconjunto **diverso** de ejemplos para anotar, de fragmentos para un contexto de RAG o de oraciones para un resumen: siempre que el valor de agregar algo baje cuando ya tenés cosas parecidas."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Reservorio, filtro de Bloom, Flajolet-Martin y cobertura golosa",
+      "lenguaje": "python",
+      "codigo": "import math, random, hashlib\nfrom itertools import combinations\n\n# 1) Muestreo de reservorio: cada elemento queda con probabilidad s/n\ndef reservorio(flujo, s, rng):\n    muestra = []\n    for n, x in enumerate(flujo, start=1):\n        if n <= s:\n            muestra.append(x)\n        elif rng.random() < s / n:\n            muestra[rng.randrange(s)] = x\n    return muestra\nrng = random.Random(1)\nveces = [0] * 100\nfor _ in range(20000):\n    for x in reservorio(range(100), 10, rng):\n        veces[x] += 1\nprint(\"reservorio: el elemento 0 quedó\", veces[0] / 20000, \" el 99 quedó\", veces[99] / 20000, \" (teoría 0.1)\")\n\n# 2) Filtro de Bloom: tasa de falsos positivos (1 - e^(-km/n))^k, m = 1e9 claves, n = 8e9 bits\nm, n = 1e9, 8e9\nfor k in (1, 2, 6):\n    print(f\"Bloom k = {k}: falsos positivos {(1 - math.exp(-k * m / n)) ** k:.4f}\")\nprint(f\"k óptimo = (n/m) ln 2 = {n / m * math.log(2):.3f}\")\n\n# 3) Flajolet-Martin: 2^R con R = máximo de ceros finales, mediana de grupos y promedio\ndef ceros_finales(v):\n    return (v & -v).bit_length() - 1 if v else 32\ndef fm(flujo, semillas):\n    R = [0] * len(semillas)\n    for x in flujo:\n        for i, sd in enumerate(semillas):\n            h = int.from_bytes(hashlib.blake2b(f\"{sd}:{x}\".encode(), digest_size=4).digest(), \"big\")\n            R[i] = max(R[i], ceros_finales(h))\n    est = [2 ** r for r in R]\n    grupos = [sorted(est[i:i + 16]) for i in range(0, len(est), 16)]   # 4 grupos de 16\n    medianas = [g[(len(g) - 1) // 2] for g in grupos]   # mediana (baja) de cada grupo\n    return sum(medianas) / len(medianas)\nrng2 = random.Random(2)\nflujo = [rng2.randrange(5000) for _ in range(20000)]\nprint(\"distintos reales:\", len(set(flujo)), \" estimación Flajolet-Martin:\", round(fm(flujo, range(64))), \"(con 64 funciones hash)\")\n\n# 4) Optimización submodular: cobertura con el algoritmo goloso\ndocs = {\"A\": {1, 2, 3, 4, 5}, \"B\": {1, 2, 3, 6, 7}, \"C\": {4, 5, 8, 9}, \"D\": {6, 7, 10}, \"E\": {9, 10, 11}, \"F\": {1, 11, 12}}\nF = lambda S: len(set().union(*(docs[d] for d in S))) if S else 0\ndef goloso(k):\n    A, evals = [], 0\n    for _ in range(k):\n        mejor = max((d for d in docs if d not in A), key=lambda d: F(A + [d]) - F(A))\n        evals += len(docs) - len(A)\n        A.append(mejor)\n    return A, evals\ndef goloso_perezoso(k):\n    cota = {d: F([d]) for d in docs}          # ganancias viejas: solo pueden bajar\n    A, evals = [], len(docs)\n    while len(A) < k:\n        d = max(cota, key=cota.get)\n        cota[d] = F(A + [d]) - F(A); evals += 1   # recalculo solo el primero\n        if cota[d] >= max(v for e, v in cota.items() if e != d):\n            A.append(d); del cota[d]\n    return A, evals\nfor k in (2, 3):\n    g, e1 = goloso(k); gp, e2 = goloso_perezoso(k)\n    opt = max(combinations(docs, k), key=lambda S: F(list(S)))\n    print(f\"k = {k}: goloso {g} cubre {F(g)} ({e1} evaluaciones), perezoso {gp} cubre {F(gp)} ({e2} evaluaciones), óptimo {list(opt)} cubre {F(list(opt))}\")\nprint(\"garantía 1 - 1/e =\", round(1 - 1 / math.e, 4))",
+      "salida": "reservorio: el elemento 0 quedó 0.09985  el 99 quedó 0.0999  (teoría 0.1)\nBloom k = 1: falsos positivos 0.1175\nBloom k = 2: falsos positivos 0.0489\nBloom k = 6: falsos positivos 0.0216\nk óptimo = (n/m) ln 2 = 5.545\ndistintos reales: 4914  estimación Flajolet-Martin: 5120 (con 64 funciones hash)\nk = 2: goloso ['A', 'D'] cubre 8 (11 evaluaciones), perezoso ['A', 'D'] cubre 8 (10 evaluaciones), óptimo ['B', 'C'] cubre 9\nk = 3: goloso ['A', 'D', 'C'] cubre 10 (15 evaluaciones), perezoso ['A', 'D', 'F'] cubre 10 (12 evaluaciones), óptimo ['B', 'C', 'E'] cubre 11\ngarantía 1 - 1/e = 0.6321",
+      "pie": "Corre con la biblioteca estándar. Los falsos positivos del filtro de Bloom reproducen los números del curso (0,1175, 0,0489 y 0,0216). Flajolet-Martin sobreestima un 4 % con 64 funciones hash: es un estimador grueso, que sube de a potencias de 2. En la cobertura hay empates en la ganancia marginal, por eso el goloso común y el perezoso eligen distinto en k = 3 con la misma cobertura; las dos versiones quedan por encima de 0,632 × OPT (8/9 y 10/11)."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Los algoritmos de la lección de un vistazo",
+      "columnas": [
+        "Problema",
+        "Idea",
+        "Costo o garantía"
+      ],
+      "filas": [
+        [
+          "Contar en un clúster",
+          "MapReduce: map, shuffle, reduce (+ combinador)",
+          "comunicación = entrada + 2 × intermedio + salida"
+        ],
+        [
+          "Algoritmos iterativos",
+          "Spark: RDD en memoria, perezoso, con DAG",
+          "relee el disco una vez si cacheás"
+        ],
+        [
+          "Pares frecuentes",
+          "A-Priori (monotonía) y PCY (mapa de bits de cubetas)",
+          "2 pasadas; memoria ∝ (frecuentes)²"
+        ],
+        [
+          "Importancia en un grafo",
+          "PageRank con teletransporte, M dispersa",
+          "≈ 50 iteraciones de 2|r| + |M|"
+        ],
+        [
+          "Muestra uniforme de un flujo",
+          "Reservorio",
+          "cada elemento con probabilidad s/n"
+        ],
+        [
+          "¿Ya vi este elemento?",
+          "Filtro de Bloom con k hashes",
+          "sin falsos negativos; FP = (1 − e^{−km/n})^k"
+        ],
+        [
+          "¿Cuántos distintos?",
+          "Flajolet-Martin: 2^R, medianas y promedio",
+          "memoria logarítmica, estimación aproximada"
+        ],
+        [
+          "Pares parecidos (Jaccard)",
+          "Tejas + MinHash + bandas",
+          "P = 1 − (1 − s^r)^b"
+        ],
+        [
+          "Vectores parecidos (coseno)",
+          "Hiperplanos aleatorios (SimHash) + bandas",
+          "P(bit igual) = 1 − θ/π"
+        ],
+        [
+          "Elegir k que cubran mucho",
+          "Goloso (perezoso) sobre F submodular",
+          "≥ (1 − 1/e) · OPT ≈ 0,632 · OPT"
+        ],
+        [
+          "Recomendar",
+          "Factorización R ≈ Q·Pᵀ con SGD o ALS",
+          "cada paso toca una calificación"
+        ]
+      ],
+      "pie": "Resumen propio de los temas de CS246 que desarrolla esta lección."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Aprendizaje automático a gran escala",
+      "md": "¿Cómo se entrena un modelo cuando los datos están repartidos en cientos de máquinas? La observación central es que la mayoría de las funciones de pérdida son **sumas sobre ejemplos**: L(w) = Σᵢ ℓ(w; xᵢ, yᵢ). Entonces el gradiente también es una suma, y **una suma es un MapReduce**: cada máquina calcula el gradiente de su partición (map) y se suman (reduce).\n\n**Descenso por gradiente frente a SGD.** El descenso por gradiente común (L-078) recorre **todos** los datos para dar un paso: mejora el objetivo en cada paso pero cada paso es carísimo. El **SGD** usa un ejemplo (o un minilote) por paso: es ruidoso, pero en la práctica mucho más rápido. A escala hay dos variantes típicas: el **gradiente sincrónico** (cada máquina calcula sobre su partición o su minilote, se suman los gradientes y todos actualizan el mismo w, que es lo que hacen hoy los entrenamientos de redes con paralelismo de datos) y el **promedio de parámetros** (cada máquina corre SGD sobre lo suyo y cada tanto se promedian los w).\n\n**Una SVM lineal sobre MapReduce.** La SVM (L-110) minimiza la **pérdida bisagra** promedio más una regularización: (1/n) Σ max(0, 1 − yᵢ w·xᵢ) + (C/2)‖w‖². Su subgradiente solo recibe aporte de los puntos con margen menor que 1: −yᵢ xᵢ para cada uno. Cada partición suma esos vectores (map), se juntan (reduce) y se da el paso. El código de abajo lo hace con 8 «máquinas» simuladas.\n\n**Árboles de decisión con MapReduce: PLANET.** Google necesitaba entrenar árboles de clasificación y regresión sobre datos de **publicidad** que no entraban en una máquina, y publicó **PLANET** (Panda, Herbach, Basu y Bayardo, VLDB 2009). Un **controlador** mantiene el árbol en un archivo de modelo y dos colas: los nodos con demasiados datos para la memoria van a una cola de MapReduce, y los que ya entran, a una cola en memoria. Para un nodo grande lanza un trabajo **FindBestSplit**: cada mapper lee el modelo, recorre su parte de los datos, decide a qué nodo pertenece cada registro y emite, por cada atributo y cada punto de corte candidato, las estadísticas necesarias; los reducers las agregan y eligen el mejor corte por nodo. Para regresión con varianza, alcanza con tres sumas por lado: la cantidad n, Σy y Σy², porque la varianza es Σy²/n − (Σy/n)². En vez de probar todos los valores de un atributo continuo, usa **histogramas de igual frecuencia** calculados en una pasada previa y prueba un corte por cubeta. Cuando los datos de un nodo entran en memoria, un trabajo **InMemoryBuild** termina todo ese subárbol en una sola máquina. Como varios nodos de un mismo nivel se expanden en un solo trabajo, el árbol crece a lo ancho. Los bosques y el *boosting* se arman encima, y los bosques son fáciles de paralelizar porque cada árbol se entrena por separado sobre su muestra *bootstrap* (L-020).\n\n**Recomendaciones: factorización de matrices.** La matriz R de calificaciones (usuarios × películas) es enorme y casi vacía. El modelo de **factores latentes** la aproxima como R ≈ Q · Pᵀ: cada película i tiene un vector qᵢ y cada usuario x un vector pₓ, con unas decenas de componentes, y la predicción es r̂ₓᵢ = μ + bₓ + bᵢ + qᵢ · pₓ, donde μ es la media global y bₓ, bᵢ los **sesgos** del usuario y de la película. Se minimiza Σ (rₓᵢ − r̂ₓᵢ)² + λ(‖pₓ‖² + ‖qᵢ‖² + …) sobre las calificaciones **observadas**. Con SGD, por cada calificación calculás el error e = rₓᵢ − r̂ₓᵢ y actualizás qᵢ ← qᵢ + η(e · pₓ − λqᵢ) y pₓ ← pₓ + η(e · qᵢ − λpₓ): cada paso toca un usuario y una película, lo que permite repartir el trabajo entre máquinas mientras dos de ellas no actualicen al mismo usuario o película a la vez. La alternativa que trae MLlib es **ALS** (mínimos cuadrados alternados): con P fijo, cada qᵢ es una regresión ridge independiente (y al revés), así que cada mitad del paso se paraleliza perfecto."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Factorización de matrices con SGD y una SVM con gradiente en map y reduce",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\n# 1) Factorización de matrices con SGD (el modelo de factores latentes del Netflix Prize)\nrng = np.random.default_rng(0)\nU, I, k = 200, 100, 3\nP_real, Q_real = rng.normal(size=(U, k)), rng.normal(size=(I, k))\nmu = 3.5\nobs = [(u, i) for u in range(U) for i in range(I) if rng.random() < 0.3]      # 30 % de la matriz\nR = {(u, i): mu + P_real[u] @ Q_real[i] * 0.5 + rng.normal(scale=0.3) for u, i in obs}\nrng.shuffle(obs)\ncorte = int(0.8 * len(obs)); entren, prueba = obs[:corte], obs[corte:]\n\nP, Q = 0.1 * rng.normal(size=(U, k)), 0.1 * rng.normal(size=(I, k))\nbu, bi = np.zeros(U), np.zeros(I)\neta, lam = 0.03, 0.1\nrmse = lambda datos: np.sqrt(np.mean([(R[u, i] - (mu + bu[u] + bi[i] + P[u] @ Q[i])) ** 2 for u, i in datos]))\nprint(f\"solo la media global: RMSE de prueba {np.sqrt(np.mean([(R[x] - mu) ** 2 for x in prueba])):.3f}\")\nfor epoca in range(1, 31):\n    for j in rng.permutation(len(entren)):\n        u, i = entren[j]\n        e = R[u, i] - (mu + bu[u] + bi[i] + P[u] @ Q[i])        # error de una sola calificación\n        bu[u] += eta * (e - lam * bu[u]); bi[i] += eta * (e - lam * bi[i])\n        P[u], Q[i] = P[u] + eta * (e * Q[i] - lam * P[u]), Q[i] + eta * (e * P[u] - lam * Q[i])\n    if epoca in (1, 10, 20, 30):\n        print(f\"época {epoca:2d}: RMSE entrenamiento {rmse(entren):.3f}  prueba {rmse(prueba):.3f}\")\n\n# 2) SVM lineal \"en MapReduce\": cada partición calcula su gradiente (map) y se suman (reduce)\nn, d = 4000, 20\nX = rng.normal(size=(n, d)); w_real = rng.normal(size=d)\ny = np.sign(X @ w_real + 2.0 * rng.normal(size=n))\nparticiones = np.array_split(np.arange(n), 8)          # 8 \"máquinas\"\ndef map_gradiente(idx, w):\n    margen = y[idx] * (X[idx] @ w)\n    activos = margen < 1                                 # solo aportan los puntos con pérdida bisagra > 0\n    return -(y[idx][activos, None] * X[idx][activos]).sum(axis=0), len(idx)\nw, C = np.zeros(d), 0.01\nfor paso in range(1, 201):\n    parciales = [map_gradiente(p, w) for p in particiones]                       # fase map\n    g = sum(gp for gp, _ in parciales) / sum(m for _, m in parciales) + C * w    # fase reduce\n    w -= 0.5 / np.sqrt(paso) * g\n    if paso in (1, 10, 50, 200):\n        perdida = np.mean(np.maximum(0, 1 - y * (X @ w))) + C / 2 * w @ w\n        print(f\"paso {paso:3d}: objetivo {perdida:.3f}  exactitud {np.mean(np.sign(X @ w) == y):.3f}\")",
+      "salida": "solo la media global: RMSE de prueba 0.863\népoca  1: RMSE entrenamiento 0.825  prueba 0.864\népoca 10: RMSE entrenamiento 0.681  prueba 0.755\népoca 20: RMSE entrenamiento 0.374  prueba 0.472\népoca 30: RMSE entrenamiento 0.324  prueba 0.402\npaso   1: objetivo 0.746  exactitud 0.848\npaso  10: objetivo 0.441  exactitud 0.849\npaso  50: objetivo 0.398  exactitud 0.851\npaso 200: objetivo 0.386  exactitud 0.852",
+      "pie": "Corre con numpy. Los datos son sintéticos: 200 usuarios, 100 ítems, 30 % de la matriz observada, calificaciones generadas con 3 factores y ruido de desvío 0,3 (el RMSE ideal ronda 0,3). En la SVM, las 8 particiones calculan su parte del subgradiente por separado y la suma da exactamente el subgradiente completo; el techo de exactitud es bajo porque las etiquetas tienen mucho ruido a propósito."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Caso real: el Netflix Prize",
+      "md": "En 2006 Netflix ofreció un millón de dólares a quien mejorara en un **10 %** el error de su recomendador, Cinematch. Los datos, según las diapositivas de CS246: unos **100 millones de calificaciones** de **480.000 usuarios** sobre **17.770 películas** (2000-2005), y unos 2,8 millones de calificaciones de prueba (las últimas de cada usuario). La métrica era el RMSE. Cinematch daba **0,9514**; el premio exigía **0,8563**. Se anotaron más de 2.700 equipos.\n\nLa escalera de modelos que muestra el curso es una lección en sí misma: predecir con el promedio global da 1,1296; con el promedio de cada película, 1,0533; el filtrado colaborativo básico, 0,94; los **factores latentes**, 0,90; factores latentes con **sesgos**, 0,89; y agregando la **dinámica temporal** (los gustos y los sesgos cambian con el tiempo), 0,876. Cada idea nueva rindió centésimas, y el equipo ganador (en 2009) combinó una gran cantidad de modelos de este tipo. Dos enseñanzas duraderas: los sesgos simples explican mucho, y el SGD sobre matrices dispersas gigantes escala.\n\nEl segundo caso es **PLANET**: Google lo diseñó porque aprender árboles sobre conjuntos de datos masivos era una tarea habitual en la empresa, y lo probó en una tarea real de **publicidad computacional**, mostrando que escala con MapReduce."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "RMSE en el Netflix Prize según el modelo",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "Promedio global",
+            "Promedio de la película",
+            "Filtrado colaborativo básico",
+            "Cinematch (Netflix)",
+            "Factores latentes",
+            "+ sesgos",
+            "+ sesgos y tiempo",
+            "Meta del premio"
+          ],
+          "datasets": [
+            {
+              "label": "RMSE (más bajo es mejor)",
+              "data": [
+                1.1296,
+                1.0533,
+                0.94,
+                0.9514,
+                0.9,
+                0.89,
+                0.876,
+                0.8563
+              ]
+            }
+          ]
+        },
+        "options": {
+          "plugins": {
+            "legend": {
+              "position": "bottom"
+            }
+          },
+          "scales": {
+            "y": {
+              "min": 0.8,
+              "title": {
+                "display": true,
+                "text": "RMSE"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Datos reales tomados de las diapositivas «Recommender Systems II» de CS246 (Stanford, edición 2025-26)."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Errores comunes",
+      "columnas": [
+        "Error",
+        "Por qué engaña",
+        "Cómo pensarlo"
+      ],
+      "filas": [
+        [
+          "Comparar todos los pares «porque es exacto»",
+          "con pocos datos anda",
+          "N²/2 explota: con 10⁶ documentos son 5 × 10¹¹ pares; usá LSH y verificá solo los candidatos"
+        ],
+        [
+          "Creer que LSH da la respuesta final",
+          "devuelve pares",
+          "devuelve **candidatos**: siempre recalculá la similitud real para tirar los falsos positivos"
+        ],
+        [
+          "Elegir b y r al azar",
+          "100 hashes son 100 hashes",
+          "el umbral (1/b)^{1/r} decide qué similitud detectás; ajustalo a la que te importa"
+        ],
+        [
+          "Usar MinHash para embeddings",
+          "«los dos son LSH»",
+          "MinHash es para Jaccard entre conjuntos; para el coseno, hiperplanos aleatorios"
+        ],
+        [
+          "Confiar en la confianza de una regla",
+          "0,75 suena alto",
+          "si j está en el 75 % de las canastas, la regla no dice nada: mirá el interés o el *lift*"
+        ],
+        [
+          "Muestrear eventos sueltos de un flujo",
+          "la muestra es grande",
+          "si la pregunta es por usuario, muestreá usuarios (hasheando su id)"
+        ],
+        [
+          "Esperar que un filtro de Bloom diga «no está» con error",
+          "es probabilístico",
+          "al revés: nunca da falsos negativos, solo falsos positivos"
+        ],
+        [
+          "Usar MapReduce para un algoritmo de 50 iteraciones sin cachear",
+          "cada etapa anda",
+          "cada etapa relee y reescribe el disco; en Spark, `cache()`"
+        ],
+        [
+          "Pensar que el goloso es óptimo en cobertura",
+          "suele andar muy bien",
+          "garantiza 63 % del óptimo en el peor caso, no 100 %"
+        ]
+      ]
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: elegí bandas, estimá un ángulo, dimensioná un filtro y cubrí con el goloso",
+      "md": "Cuatro problemas cortos, uno por tema. Resolvelos en papel y después comprobalos cambiando los números del código.",
+      "pasos": [
+        "**LSH por bandas.** Tenés firmas de 120 MinHash y elegís b = 20 bandas de r = 6 filas. Calculá el umbral aproximado y la probabilidad de que sean candidatos un par con s = 0,9 y otro con s = 0,4.",
+        "**SimHash.** Dos embeddings forman 60°. ¿Con qué probabilidad coincide un bit? Con un bosquejo de 64 bits, ¿cuántos bits distintos esperás? Si en otro par difieren 16 de 64, ¿qué ángulo y qué coseno estimás?",
+        "**Filtro de Bloom.** Querés filtrar un millón de URL ya visitadas con 10 millones de bits. ¿Cuántas funciones hash conviene usar y qué tasa de falsos positivos tenés? ¿Y con una sola función?",
+        "**Cobertura golosa.** Conceptos {1, …, 6}. Documentos: S1 = {1, 2, 3, 4}, S2 = {1, 2, 5}, S3 = {3, 4, 6}. Con k = 2, ¿qué elige el goloso, cuánto cubre, cuál es el óptimo y se cumple la garantía?"
+      ],
+      "listo": "Lo tenés cuando: (1) usaste 1 − (1 − s^r)^b y (1/b)^{1/r}; (2) usaste 1 − θ/π y despejaste θ; (3) usaste k = (n/m) ln 2 y (1 − e^{−km/n})^k; (4) comparaste el cociente goloso/óptimo con 0,632.",
+      "solucion": "**(1)** t ≈ (1/20)^{1/6} ≈ **0,61**. Para s = 0,9: 0,9⁶ ≈ 0,531, (1 − 0,531)²⁰ = 0,469²⁰ ≈ 2,6 × 10⁻⁷, así que P ≈ **0,9999997**. Para s = 0,4: 0,4⁶ = 0,004096 y 1 − (0,995904)²⁰ ≈ **0,079**. **(2)** P = 1 − 60/180 = **2/3**; bits distintos esperados = 64 × 1/3 ≈ **21,3**. Con 16 distintos: θ ≈ 16/64 × 180° = **45°**, coseno ≈ **0,71**. **(3)** n/m = 10, k = 10 · ln 2 ≈ 6,93, o sea **7** funciones: (1 − e^{−0,7})⁷ ≈ 0,503⁷ ≈ **0,0082** (0,8 %). Con una sola: 1 − e^{−0,1} ≈ **0,095** (9,5 %). **(4)** El goloso elige S1 (cubre 4) y después S2 o S3 (cualquiera suma 1): **5** conceptos. El óptimo es {S2, S3}, que cubre los **6**. 5/6 ≈ 0,83 ≥ 0,632: la garantía se cumple, y el ejemplo muestra por qué el goloso puede fallar: el primer paso «más grande» lo encierra."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Con datos masivos, el truco nunca es mirar todo más rápido sino **mirar mucho menos con garantías**. MapReduce y Spark llevan el cómputo a los datos y toleran fallas; A-Priori poda con monotonía; los flujos se resumen con **reservorios, filtros de Bloom y Flajolet-Martin**; **MinHash, las bandas y los hiperplanos aleatorios** hacen que lo parecido choque en la misma cubeta, con la curva S 1 − (1 − s^r)^b; la **submodularidad** convierte un problema NP-difícil en un goloso con un **63 %** garantizado; y como el gradiente es una suma, el aprendizaje a escala es, en el fondo, un **map y un reduce**."
+    }
+  ],
+  "resumen": [
+    "MapReduce reparte el cómputo en map, shuffle y reduce sobre un sistema de archivos distribuido que replica bloques; Spark lo generaliza con RDD en memoria, transformaciones perezosas y un grafo de tareas.",
+    "A-Priori usa la monotonía del soporte para contar solo pares de ítems frecuentes; PCY agrega un mapa de bits de cubetas, y el interés |conf − P(j)| detecta reglas que no dicen nada.",
+    "PageRank resuelve r = Ar con la matriz de Google A = βM + (1 − β)/N; a escala se guarda M dispersa y se itera unas 50 veces, cada vuelta como un MapReduce.",
+    "Los flujos se resumen con memoria chica: el reservorio deja cada elemento con probabilidad s/n, el filtro de Bloom no da falsos negativos y Flajolet-Martin estima distintos con 2^R.",
+    "MinHash cumple P[h(A) = h(B)] = J(A, B); las bandas dan la curva S 1 − (1 − s^r)^b; para el coseno, un hiperplano aleatorio separa dos vectores con probabilidad θ/π.",
+    "El goloso sobre una función monótona y submodular logra al menos (1 − 1/e) ≈ 63 % del óptimo, y el aprendizaje a gran escala aprovecha que el gradiente es una suma: un map y un reduce."
+  ],
+  "glosario": [
+    {
+      "es": "MapReduce",
+      "en": "MapReduce",
+      "def": "Modelo de cómputo distribuido en el que una función map emite pares clave-valor, el sistema los agrupa por clave y una función reduce los combina."
+    },
+    {
+      "es": "Apache Spark",
+      "en": "Apache Spark",
+      "def": "Motor de cómputo distribuido que trabaja con colecciones particionadas en memoria, transformaciones perezosas y un grafo de tareas."
+    },
+    {
+      "es": "Soporte y confianza",
+      "en": "support and confidence",
+      "def": "Cantidad de canastas que contienen un conjunto de ítems, y probabilidad condicional de j dado I en una regla I → j."
+    },
+    {
+      "es": "Filtro de Bloom",
+      "en": "Bloom filter",
+      "def": "Arreglo de bits con k funciones hash que responde si un elemento pertenece a un conjunto, sin falsos negativos y con algunos falsos positivos."
+    },
+    {
+      "es": "Muestreo de reservorio",
+      "en": "reservoir sampling",
+      "def": "Algoritmo que mantiene una muestra uniforme de tamaño fijo s de un flujo, guardando el elemento n con probabilidad s/n."
+    },
+    {
+      "es": "LSH por bandas",
+      "en": "banding technique",
+      "def": "Partir una firma en b bandas de r filas y declarar candidatos a los pares que coinciden en alguna banda; da la curva 1 − (1 − s^r)^b."
+    },
+    {
+      "es": "SimHash",
+      "en": "random hyperplane LSH (SimHash)",
+      "def": "Familia LSH para el coseno: cada bit indica de qué lado de un hiperplano aleatorio queda el vector; coinciden con probabilidad 1 − θ/π."
+    },
+    {
+      "es": "Función submodular",
+      "en": "submodular function",
+      "def": "Función de conjuntos con rendimientos decrecientes: agregar un elemento aporta menos cuanto más grande es el conjunto."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "En MapReduce, ¿qué garantiza el paso de agrupar por clave (shuffle)?",
+      "opciones": [
+        "Que cada mapper procese un solo archivo",
+        "Que todos los valores de una misma clave lleguen al mismo reducer",
+        "Que no haya escrituras a disco",
+        "Que el resultado quede ordenado por valor"
+      ],
+      "correcta": 1,
+      "explicacion": "El shuffle reparte los pares de modo que **todos los valores de una clave** lleguen juntos a un reducer; suele ser el cuello de botella."
+    },
+    {
+      "pregunta": "Con firmas de 100 MinHash en 20 bandas de 5 filas, ¿qué probabilidad tiene de ser par candidato un par con similitud 0,3?",
+      "opciones": [
+        "Alrededor de 0,3",
+        "Alrededor de 0,9996",
+        "Alrededor de 0,00035",
+        "Alrededor de 0,047"
+      ],
+      "correcta": 3,
+      "explicacion": "1 − (1 − 0,3⁵)²⁰ = 1 − (1 − 0,00243)²⁰ ≈ **0,047**: solo un 4,7 % de esos pares pasa a la comparación fina."
+    },
+    {
+      "pregunta": "Dos vectores forman un ángulo de 90°. Con hiperplanos aleatorios, ¿con qué probabilidad coincide un bit de sus bosquejos?",
+      "opciones": [
+        "1/2",
+        "0",
+        "1",
+        "1/3"
+      ],
+      "correcta": 0,
+      "explicacion": "P = 1 − θ/π = 1 − 90/180 = **1/2**: para vectores ortogonales cada bit es como una moneda."
+    },
+    {
+      "pregunta": "Para una función monótona y submodular, ¿qué garantiza el algoritmo goloso que elige k elementos?",
+      "opciones": [
+        "El óptimo exacto",
+        "Al menos la mitad del óptimo en cualquier función",
+        "Al menos (1 − 1/e) ≈ 63 % del óptimo",
+        "Nada: puede dar cero"
+      ],
+      "correcta": 2,
+      "explicacion": "Nemhauser, Wolsey y Fisher (1978): F(goloso) ≥ **(1 − 1/e)·OPT**; la brecha se achica un factor (1 − 1/k) en cada paso."
+    },
+    {
+      "pregunta": "Un filtro de Bloom tiene 8.000 millones de bits y guarda mil millones de claves con k = 1. ¿Qué tasa de falsos positivos tiene y qué pasa con los falsos negativos?",
+      "opciones": [
+        "0 % de falsos positivos y algunos falsos negativos",
+        "Alrededor de 11,75 % de falsos positivos y ningún falso negativo",
+        "50 % de cada uno",
+        "Alrededor de 2 % de falsos positivos y 2 % de falsos negativos"
+      ],
+      "correcta": 1,
+      "explicacion": "1 − e^{−1/8} ≈ **0,1175**, y un filtro de Bloom **nunca** da falsos negativos: si la clave está, sus bits están en 1."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Stanford Online, CS246 Mining Massive Data Sets: temas oficiales del curso",
+      "url": "https://online.stanford.edu/courses/cs246-mining-massive-data-sets"
+    },
+    {
+      "nombre": "Stanford Online, Artificial Intelligence Graduate Certificate (CS246 como electiva)",
+      "url": "https://online.stanford.edu/programs/artificial-intelligence-graduate-certificate"
+    },
+    {
+      "nombre": "Stanford CS246, sitio del curso con todas las diapositivas (edición 2025-26)",
+      "url": "https://web.stanford.edu/class/cs246/"
+    },
+    {
+      "nombre": "CS246, «Locality-Sensitive Hashing II»: familias sensibles, AND/OR e hiperplanos aleatorios (PDF)",
+      "url": "https://web.stanford.edu/class/cs246/slides/04-lsh_theory.pdf"
+    },
+    {
+      "nombre": "CS246, «Optimizing Submodular Functions»: cobertura, goloso y 1 − 1/e (PDF)",
+      "url": "https://web.stanford.edu/class/cs246/slides/18-submodular.pdf"
+    },
+    {
+      "nombre": "CS246, «Mining Data Streams»: reservorio, Bloom y Flajolet-Martin (PDF)",
+      "url": "https://web.stanford.edu/class/cs246/slides/16-streams.pdf"
+    },
+    {
+      "nombre": "CS246, «Recommender Systems II»: Netflix Prize, factores latentes y SGD (PDF)",
+      "url": "https://web.stanford.edu/class/cs246/slides/08-recsys2.pdf"
+    },
+    {
+      "nombre": "Panda, Herbach, Basu y Bayardo (VLDB 2009), PLANET: Massively Parallel Learning of Tree Ensembles with MapReduce, Google Research",
+      "url": "https://research.google/pubs/planet-massively-parallel-learning-of-tree-ensembles-with-mapreduce/"
+    }
+  ],
+  "verificado": "2026-12-21",
+  "videos": [
+    {
+      "titulo": "Learn in 5 Minutes: Locality Sensitive Hashing (MinHash, SimHash, and more!)",
+      "url": "https://www.youtube.com/watch?v=R-iFka68ZwM",
+      "idioma": "en",
+      "tema": "MinHash, SimHash y LSH en cinco minutos",
+      "verificado": "2026-12-21"
+    },
+    {
+      "titulo": "Week 3: Locality Sensitive Hashing - Part 4: Locality Sensitive Hashing",
+      "url": "https://www.youtube.com/watch?v=oYRqxhUg63c",
+      "idioma": "en",
+      "tema": "LSH por bandas",
+      "verificado": "2026-12-21"
+    },
+    {
+      "titulo": "PageRank Algorithm, Mining massive Datasets (CS246), Stanford University",
+      "url": "https://www.youtube.com/watch?v=ke9g8hB0MEo",
+      "idioma": "en",
+      "tema": "PageRank en CS246",
+      "verificado": "2026-12-21"
+    }
+  ]
+}
