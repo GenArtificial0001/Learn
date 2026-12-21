@@ -1,0 +1,475 @@
+{
+  "id": "L-165",
+  "titulo": "Métodos de momento desde las ecuaciones diferenciales: flujo del gradiente, bola pesada y Nesterov",
+  "subtitulo": "Vas a poder leer el descenso por gradiente, el momento de Polyak y el de Nesterov como discretizaciones de ecuaciones diferenciales, y usar eso para elegir pasos estables y entender por qué el momento acelera.",
+  "modulo": "Matemática avanzada",
+  "minutos": 59,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Escribir el **flujo del gradiente** y probar con una función de Lyapunov que la pérdida baja, con sus velocidades en tiempo continuo",
+    "Derivar el techo de la **tasa de aprendizaje** desde la estabilidad de **Euler explícito** y contrastarlo con Euler implícito (punto proximal)",
+    "Obtener el **método de la bola pesada** discretizando $\\ddot x + a\\dot x + \\nabla f = 0$ y traducir α y β a paso y **rozamiento**",
+    "Calcular la **región de estabilidad** y los parámetros óptimos del momento en una cuadrática, y explicar el paso de κ a **√κ** con el amortiguamiento crítico",
+    "Derivar la **EDO de Nesterov** $\\ddot X + \\frac{3}{t}\\dot X + \\nabla f = 0$, su cota $O(1/t^2)$, el papel de la constante 3 y el **reinicio por velocidad**",
+    "Reconocer estas fórmulas en `torch.optim.SGD` con `momentum` y `nesterov`"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en esta lección",
+      "md": "Esta lección está porque el **certificado de posgrado en Inteligencia Artificial de Stanford** (Artificial Intelligence Graduate Certificate), que Learn publica entre sus programas, ofrece como electiva **CS205L Continuous Mathematical Methods with an Emphasis on Machine Learning** (Ron Fedkiw), y uno de los temas que nombra el resumen del curso no tenía en Learn una lección propia. En L-130 viste que el descenso por gradiente es el método de Euler aplicado al flujo del gradiente, pero solo esa primera pieza: faltaban el momento, Nesterov y lo que la ecuación diferencial dice de su velocidad y su estabilidad.\n\n- **Momentum methods from ordinary differential equations** (Stanford University, School of Engineering (Stanford Online), certificado de posgrado en Inteligencia Artificial, materia CS205L Continuous Mathematical Methods with an Emphasis on Machine Learning). Corresponde a la unidad 20 del curso, *Momentum Methods*, que CS205L presenta como «optimización vista como EDO». Ves el descenso por gradiente como discretización del **flujo del gradiente**, la estabilidad de Euler explícito e implícito, el **método de la bola pesada** y el **momento de Nesterov** como discretizaciones de ecuaciones diferenciales de **segundo orden**, y qué dicen esas ecuaciones de la velocidad de convergencia (de κ a √κ iteraciones por dígito, de 1/k a 1/k²) y de qué pasos son estables."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Un algoritmo es una ecuación vista de a saltos",
+      "md": "Las diapositivas de la unidad 20 de CS205L arrancan con una observación sencilla. Cada iteración de un optimizador mueve el vector de parámetros c de un punto a otro: $c_0, c_1, c_2, \\dots$ Si unís esos puntos con segmentos ves un camino en el espacio de parámetros. Ese dibujo es solo una ayuda visual, porque el algoritmo salta; pero si achicás el paso y hacés cada vez más iteraciones, los puntos se acercan a una **curva continua** $c(t)$ con una velocidad $c'(t)$ en cada instante. La pregunta que organiza toda la lección es al revés: **¿de qué ecuación diferencial es aproximación cada algoritmo?**\n\nMirar los optimizadores así sirve por tres razones:\n\n1. **Separa el qué del cómo.** La ecuación diferencial ordinaria (EDO) describe la trayectoria ideal; el algoritmo es una manera concreta, con un paso finito, de seguirla. Muchos algoritmos distintos resultan ser discretizaciones distintas de la misma EDO.\n2. **Explica la velocidad.** Una EDO se analiza con herramientas de física y de cálculo (energía, amortiguamiento, autovalores) que en tiempo continuo son mucho más limpias que en tiempo discreto. De ahí sale por qué el momento convierte κ en √κ.\n3. **Explica la estabilidad.** Si el paso es demasiado grande, la discretización deja de seguir a la EDO y explota. El análisis de estabilidad de métodos numéricos que viste en L-129 te dice exactamente cuál es la tasa de aprendizaje máxima.\n\nEn el vocabulario de CS205L, el **paso de tiempo** Δt de la EDO es lo que en aprendizaje automático se llama **tasa de aprendizaje** (*learning rate*), y el curso llama «época» a cada paso de tiempo. Con gradientes estimados por minilotes (SGD) la palabra época se reserva para una pasada completa por los datos; acá vamos a hablar de **iteraciones**.\n\nA lo largo de la lección usamos una familia de problemas de prueba: la **función cuadrática** $f(x) = \\tfrac12 x^{\\top}Hx$ con H simétrica definida positiva. Sus autovalores van de $\\mu$ (la curvatura más chica) a $L$ (la más grande), y el cociente $\\kappa = L/\\mu$ es el **número de condición**. Una cuadrática mal condicionada es un valle largo y angosto: empinado en una dirección, casi plano en otra. Es el modelo local de cualquier pérdida suave cerca de un mínimo (por Taylor, con H el hessiano), y es donde se ven más claras las diferencias entre métodos."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "El flujo del gradiente y por qué siempre baja",
+      "md": "La EDO más simple asociada a minimizar una función suave f es el **flujo del gradiente** (*gradient flow*):\n\n$$\\frac{dx}{dt} = -\\nabla f(x), \\qquad x(0) = x_0.$$\n\nDice: en cada instante, moverse en la dirección de máximo descenso con velocidad igual al gradiente. CS205L la llama una ecuación **cinemática**: fija la velocidad directamente, sin masa ni fuerzas.\n\n**Siempre baja.** Derivando f a lo largo de la trayectoria con la regla de la cadena:\n\n$$\\frac{d}{dt} f(x(t)) = \\nabla f(x)^{\\top}\\dot x = -\\|\\nabla f(x)\\|^2 \\le 0.$$\n\nLa función nunca sube y solo se queda quieta donde el gradiente es cero. Una cantidad que decrece así se llama **función de Lyapunov**: es la herramienta para probar convergencia sin resolver la ecuación.\n\n**Solución exacta en el caso cuadrático.** Si $f(x) = \\tfrac12\\lambda x^2$, la EDO es $\\dot x = -\\lambda x$ y la solución es $x(t) = x_0 e^{-\\lambda t}$. En varias dimensiones, en la base de autovectores de H cada componente decae con su propio autovalor: la componente de curvatura $\\mu$ decae como $e^{-\\mu t}$ y la de curvatura $L$ como $e^{-L t}$. **La dirección plana manda**: lo empinado se resuelve enseguida y después hay que esperar a lo plano.\n\n**Velocidades en tiempo continuo.** Para f convexa vale\n\n$$f(x(t)) - f^* \\le \\frac{\\|x_0 - x^*\\|^2}{2t}.$$\n\nLa prueba es corta: la energía $\\mathcal{E}(t) = t\\,(f(x) - f^*) + \\tfrac12\\|x - x^*\\|^2$ tiene derivada $f - f^* - t\\|\\nabla f\\|^2 - \\nabla f^{\\top}(x - x^*)$, y por convexidad $f - f^* \\le \\nabla f^{\\top}(x - x^*)$, así que $\\dot{\\mathcal{E}} \\le 0$ y $t(f - f^*) \\le \\mathcal{E}(0) = \\tfrac12\\|x_0 - x^*\\|^2$. Si además f es **μ-fuertemente convexa**, se cumple $\\|\\nabla f\\|^2 \\ge 2\\mu (f - f^*)$ y entonces $\\tfrac{d}{dt}(f - f^*) \\le -2\\mu(f - f^*)$: la brecha cae como $e^{-2\\mu t}$, convergencia exponencial.\n\n**Bien o mal planteado.** CS205L analiza el problema modelo $c' = \\lambda c$. Con $\\lambda < 0$ la solución decae y los errores se amortiguan: el problema está **bien planteado**. Con $\\lambda > 0$ crece exponencialmente y cualquier error se amplifica (**mal planteado**); con $\\lambda = 0$ los errores producen una deriva lenta. Para un sistema, lo que importa son los autovalores de la jacobiana. En el flujo del gradiente la jacobiana es $-\\nabla^2 f$: cerca de un mínimo, con hessiano definido positivo, todos sus autovalores son negativos y el problema está bien planteado. Cerca de un punto de silla hay autovalores positivos y la trayectoria se escapa, que es justamente lo que querés."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "Flujo del gradiente y su discretización de Euler",
+      "tex": "\\dot x = -\\nabla f(x) \\quad\\xrightarrow{\\ \\text{Euler explícito, paso } h\\ }\\quad x_{k+1} = x_k - h\\,\\nabla f(x_k)",
+      "pie": "El descenso por gradiente es Euler explícito sobre el flujo del gradiente: la tasa de aprendizaje es el paso de tiempo h y, después de k iteraciones, el algoritmo «llegó» al tiempo t = k·h (lo viste en L-130)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Euler, estabilidad y el techo de la tasa de aprendizaje",
+      "md": "Que el descenso por gradiente sea Euler explícito tiene una consecuencia inmediata: hereda su **condición de estabilidad**. CS205L la deriva con el problema modelo $c' = \\lambda c$, $\\lambda < 0$. Un paso de Euler da $c_{q+1} = (1 + \\Delta t\\,\\lambda)\\,c_q$, así que la solución discreta decae solo si $|1 + \\Delta t\\,\\lambda| < 1$, es decir\n\n$$\\Delta t < \\frac{2}{-\\lambda}.$$\n\nEl ejemplo de las diapositivas: para $c' = -c$ hace falta $\\Delta t < 2$; con $\\Delta t = 0{,}5$ la solución discreta sigue a la exacta, con $\\Delta t = 3$ crece mientras la exacta decae.\n\nEn el flujo del gradiente de una cuadrática los «λ» son $-\\mu, \\dots, -L$, así que el paso tiene que cumplir $h < 2/L$: **la curvatura más grande pone el techo de la tasa de aprendizaje**. Y con un paso así de chico, la dirección más plana avanza un factor $1 - h\\mu \\ge 1 - 2\\mu/L$ por iteración. El mejor paso fijo es $h = 2/(\\mu + L)$, que equilibra las dos puntas, y da el factor de contracción\n\n$$\\rho_{\\text{GD}} = \\frac{\\kappa - 1}{\\kappa + 1}.$$\n\nPara ganar un factor ε hacen falta unas $\\ln(1/\\varepsilon)/\\ln(1/\\rho) \\approx \\tfrac{\\kappa}{2}\\ln(1/\\varepsilon)$ iteraciones: **lineales en κ**. La lectura con la EDO lo explica sin cuentas: la EDO necesita un tiempo del orden de $1/\\mu$ para resolver la dirección plana, y Euler solo puede avanzar de a $h \\approx 2/L$ por paso, así que hacen falta $\\approx L/\\mu = \\kappa$ pasos. El cuello de botella no es la ecuación, es la **estabilidad de la discretización**.\n\n**Euler implícito.** CS205L muestra la alternativa: evaluar la derivada en el punto de llegada, $c_{q+1} = c_q + \\Delta t\\, f(t_{q+1}, c_{q+1})$. En el problema modelo da $c_{q+1} = c_q/(1 - \\Delta t\\,\\lambda)$, cuyo factor está entre 0 y 1 para **cualquier** paso: es **incondicionalmente estable**, y con $\\Delta t \\to \\infty$ salta al estado estacionario. Aplicado al flujo del gradiente queda $x_{k+1} = x_k - h\\nabla f(x_{k+1})$, el **método del punto proximal**; en la versión estocástica, que el curso llama **SGD implícito** (ISGD), cada paso usa un solo dato y la ecuación implícita es manejable. El precio general es resolver una ecuación no lineal en cada paso, y los pasos enormes pueden **sobreamortiguar**. La **regla del trapecio** promedia Euler explícito e implícito: es de segundo orden e incondicionalmente estable, pero con pasos muy grandes da $c_{q+1} \\approx -c_q$ y oscila.\n\n**Más orden.** Los métodos de Runge-Kutta mejoran la precisión: RK2 (Heun) da un paso de Euler como **predictor**, evalúa la pendiente en el punto predicho y promedia. Guardá esa palabra, predictor, porque en un rato vas a ver que Nesterov es exactamente eso.\n\nEl problema de fondo sigue: con κ grande, cualquier método de primer orden en el tiempo que siga al flujo del gradiente se arrastra. Para ir más rápido hay que **cambiar de ecuación**."
+    },
+    {
+      "tipo": "analogia",
+      "titulo": "La bolita en un valle angosto",
+      "md": "Imaginá una canaleta larga y angosta con una leve pendiente a lo largo. El flujo del gradiente es una gota de miel: se mueve siempre hacia abajo con velocidad proporcional a la pendiente local, así que baja rapidísimo hacia el fondo de la canaleta y después **se arrastra** a lo largo, donde casi no hay pendiente. Si la discretizás con pasos grandes, rebota de pared a pared en zigzag. Ahora soltá una **bolita de acero**: tiene masa, junta velocidad en la dirección en la que la pendiente empuja siempre igual (a lo largo de la canaleta) y los empujones que cambian de signo en cada rebote (de pared a pared) se cancelan. Con algo de rozamiento, para no oscilar para siempre, llega al fondo mucho antes. Esa es la idea entera del momento: **masa para acumular lo persistente, rozamiento para disipar lo que oscila**."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Ponerle masa: de primer a segundo orden",
+      "md": "CS205L motiva el momento con la **segunda ley de Newton**. La cinemática dice $dX/dt = V$ y $dV/dt = A$; la dinámica dice $F = MA$, o sea $d^2X/dt^2 = F/M$. Juntas forman un sistema de primer orden:\n\n$$X' = V, \\qquad V' = \\frac{F(t, X, V)}{M}.$$\n\nEs el truco general que el curso recuerda: **toda EDO de orden superior se reescribe como sistema de primer orden** agregando las derivadas como incógnitas nuevas ($c_1 = c$, $c_2 = c'$, …). Lo nuevo frente al flujo del gradiente es que ahora las fuerzas cambian la **velocidad**, no la posición; la velocidad conserva la historia de las fuerzas pasadas. En optimización eso significa **incorporar las direcciones de búsqueda anteriores** y no solo la actual.\n\nSi la fuerza es solo $-\\nabla f$, una pelota sin rozamiento conserva su energía $\\tfrac12\\|\\dot x\\|^2 + f(x)$ y oscila para siempre alrededor del mínimo sin quedarse quieta. Hace falta **rozamiento**: una fuerza $-a\\dot x$ proporcional a la velocidad. Con masa 1 queda la **EDO de la bola pesada**, la de un oscilador armónico amortiguado:\n\n$$\\ddot x + a\\,\\dot x + \\nabla f(x) = 0, \\qquad a > 0.$$\n\n**La energía se disipa.** Con $E = \\tfrac12\\|\\dot x\\|^2 + f(x)$:\n\n$$\\dot E = \\dot x^{\\top}\\ddot x + \\nabla f(x)^{\\top}\\dot x = \\dot x^{\\top}(\\ddot x + \\nabla f(x)) = -a\\|\\dot x\\|^2 \\le 0.$$\n\nLa energía (cinética más potencial) es la función de Lyapunov: el rozamiento se la come mientras la bola se mueve.\n\n**Los dos extremos.** Con rozamiento enorme, la inercia pierde importancia y la ecuación queda $a\\dot x \\approx -\\nabla f(x)$: el flujo del gradiente con el tiempo frenado por un factor a. Con rozamiento cero, oscilación eterna. La gracia está en el medio, y la próxima sección dice exactamente dónde."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Discretizar la bola pesada: así nace el método de Polyak",
+      "md": "Discretizá la EDO de la bola pesada con paso h usando **diferencias centradas** para la aceleración (las mismas que CS205L obtiene en su sección de diferencias centrales, $A \\approx (X_{q+2} - 2X_{q+1} + X_q)/\\Delta t^2$) y una diferencia hacia atrás para la velocidad:\n\n$$\\frac{x_{k+1} - 2x_k + x_{k-1}}{h^2} + a\\,\\frac{x_k - x_{k-1}}{h} + \\nabla f(x_k) = 0.$$\n\nDespejando $x_{k+1}$:\n\n$$x_{k+1} = x_k - \\underbrace{h^2}_{\\alpha}\\,\\nabla f(x_k) + \\underbrace{(1 - a h)}_{\\beta}\\,(x_k - x_{k-1}).$$\n\nEs el **método de la bola pesada** (*heavy-ball method*) que Boris Polyak propuso en 1964: un paso de gradiente más una fracción β del último desplazamiento. El diccionario entre algoritmo y física es directo: el **paso** es $\\alpha = h^2$ y el **coeficiente de momento** es $\\beta = 1 - ah$. Al revés, de un algoritmo con α y β leés la EDO que sigue: $h = \\sqrt{\\alpha}$ y $a = (1 - \\beta)/\\sqrt{\\alpha}$. Un β cercano a 1 significa **poco rozamiento**.\n\n**La versión «de aprendizaje automático» en CS205L.** El curso llega al mismo lugar desde el sistema $c' = v$, $v' = -\\nabla f(c)$ (sin rozamiento todavía). Toma Euler explícito para la velocidad y Euler implícito para la posición:\n\n$$v_{q+1} = v_q - \\Delta t\\,\\nabla f(c_q), \\qquad c_{q+1} = c_q + \\Delta t\\, v_{q+1}.$$\n\nComo la velocidad se actualiza primero, la posición «implícita» no requiere resolver nada. Combinadas dan $c_{q+1} = c_q + \\Delta t\\, v_q - \\Delta t^2\\nabla f(c_q)$, y si se tratan los coeficientes como libres, $c_{q+1} = c_q + \\alpha v_q - \\beta\\nabla f(c_q)$: «el» método de momento de ML. Este esquema mixto se conoce en física como **Euler semi-implícito** (o simpléctico): sin rozamiento conserva la energía en promedio en lugar de inflarla como Euler explícito.\n\n**El problema de consistencia.** Las diapositivas señalan una sutileza: con α y β independientes, la actualización implícita de la velocidad es $v_{q+1} = (\\alpha/\\Delta t)\\,v_q - \\nabla f(c_q)$, que **no** es consistente con $v' = -\\nabla f$ cuando el paso tiende a cero (el factor $\\alpha/\\Delta t$ no tiende a 1, y la fuerza no queda multiplicada por Δt). Ese factor menor que 1 es, en la práctica, el **rozamiento** escondido. La corrección que propone el curso es elegir $\\alpha = \\Delta t$ y $\\beta = \\hat\\beta\\,\\Delta t^2$, con lo que $v_{q+1} = v_q - \\Delta t\\,\\hat\\beta\\,\\nabla f$: las fuerzas físicas no dependen del paso y acumulan el mismo efecto en el mismo tiempo. La moraleja: **los hiperparámetros del momento son un paso de tiempo y un rozamiento disfrazados**, y conviene saber cuál es cuál."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "De las ecuaciones diferenciales a los optimizadores",
+      "mermaid": "flowchart TD\n  A[\"Minimizar f(x)\"] --> B[\"Flujo del gradiente: x' = −∇f(x)\"]\n  A --> C[\"Bola pesada: x'' + a·x' + ∇f(x) = 0\"]\n  A --> N[\"EDO de Nesterov: x'' + (3/t)·x' + ∇f(x) = 0\"]\n  B -- \"Euler explícito, paso h\" --> G[\"Descenso por gradiente: x ← x − h·∇f(x)\"]\n  B -- \"Euler implícito\" --> P[\"Punto proximal / SGD implícito\"]\n  C -- \"diferencias centradas: α = h², β = 1 − a·h\" --> H[\"Polyak: x ← x − α·∇f(x) + β·(x − x_anterior)\"]\n  N -- \"predictor-corrector, t ≈ k·√s\" --> K[\"Nesterov: gradiente en el punto predicho\"]\n  H --> D{\"¿0 < α·λ < 2·(1 + β) en toda dirección?\"}\n  D -- sí --> R[\"Converge: unas √κ iteraciones por factor e\"]\n  D -- no --> X[\"Diverge\"]",
+      "pie": "Cada optimizador es una manera de seguir con pasos finitos una ecuación continua. La ecuación decide qué tan rápido se puede llegar; la discretización decide qué paso se banca."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Qué dice la EDO de la velocidad: amortiguamiento crítico y la raíz de κ",
+      "md": "Tomá una sola dirección de la cuadrática, con curvatura λ: la EDO de la bola pesada es $\\ddot x + a\\dot x + \\lambda x = 0$. Probando $x = e^{rt}$ sale la ecuación característica $r^2 + a r + \\lambda = 0$, con raíces\n\n$$r = \\frac{-a \\pm \\sqrt{a^2 - 4\\lambda}}{2}.$$\n\nTres regímenes:\n\n- **Subamortiguado** ($a < 2\\sqrt{\\lambda}$): raíces complejas, la bola oscila y la amplitud decae como $e^{-at/2}$.\n- **Sobreamortiguado** ($a > 2\\sqrt{\\lambda}$): dos raíces reales; la lenta es $-(a - \\sqrt{a^2 - 4\\lambda})/2 \\approx -\\lambda/a$ si a es grande, y la bola se arrastra como en el flujo del gradiente.\n- **Amortiguamiento crítico** ($a = 2\\sqrt{\\lambda}$): raíz doble $-\\sqrt{\\lambda}$, solución $(c_1 + c_2 t)\\,e^{-\\sqrt{\\lambda} t}$. Es el regreso más rápido al equilibrio sin oscilar.\n\nCon curvaturas entre μ y L, elegí $a = 2\\sqrt{\\mu}$: la dirección más plana queda críticamente amortiguada y decae como $e^{-\\sqrt{\\mu} t}$; las más empinadas quedan subamortiguadas y su amplitud decae como $e^{-at/2} = e^{-\\sqrt{\\mu} t}$. **Todo decae a ritmo $\\sqrt{\\mu}$**, frente al $\\mu$ del flujo del gradiente.\n\nAhora el argumento de tiempos que explica la aceleración, la parte central de la lección:\n\n| | Flujo del gradiente + Euler | Bola pesada + diferencias centradas |\n|---|---|---|\n| Decaimiento de lo plano | $e^{-\\mu t}$ | $e^{-\\sqrt{\\mu}\\, t}$ |\n| Paso estable | $h \\lesssim 2/L$ | $h^2 = \\alpha \\lesssim 4/L$, o sea $h \\lesssim 2/\\sqrt{L}$ |\n| Tiempo tras k iteraciones | $t \\approx 2k/L$ | $t \\approx 2k/\\sqrt{L}$ |\n| Error tras k iteraciones | $e^{-2k/\\kappa}$ | $e^{-2k/\\sqrt{\\kappa}}$ |\n\nEl momento gana por partida doble: la EDO de segundo orden decae con $\\sqrt{\\mu}$ y, como el paso entra al cuadrado ($\\alpha = h^2$), cada iteración avanza un tiempo $\\propto 1/\\sqrt{L}$. Resultado: **de unas κ iteraciones por factor e a unas √κ**. Con κ = 10.000 es la diferencia entre decenas de miles de iteraciones y unas pocas centenas.\n\n**La versión discreta exacta.** En la dirección con curvatura λ, el método de Polyak es la recurrencia lineal $x_{k+1} = (1 + \\beta - \\alpha\\lambda)\\,x_k - \\beta\\,x_{k-1}$, con polinomio característico\n\n$$z^2 - (1 + \\beta - \\alpha\\lambda)\\,z + \\beta = 0.$$\n\nEl producto de las raíces es β; si son complejas, las dos tienen módulo $\\sqrt{\\beta}$. Pedir que ambas tengan módulo menor que 1 da la **región de estabilidad**:\n\n$$0 \\le \\beta < 1, \\qquad 0 < \\alpha\\lambda < 2(1 + \\beta).$$\n\nCon β = 0 recuperás el techo de Euler, $\\alpha\\lambda < 2$; con β = 0,9 el producto αλ puede llegar casi a 3,8. Gabriel Goh, en su artículo de Distill (2017), lo resume diciendo que el momento permite un paso de casi el doble antes de diverger. Los **parámetros óptimos** salen de pedir raíz doble en las dos puntas, $\\lambda = \\mu$ (con $z = +\\sqrt{\\beta}$) y $\\lambda = L$ (con $z = -\\sqrt{\\beta}$):\n\n$$\\alpha^* = \\left(\\frac{2}{\\sqrt{L} + \\sqrt{\\mu}}\\right)^2, \\qquad \\beta^* = \\left(\\frac{\\sqrt{\\kappa} - 1}{\\sqrt{\\kappa} + 1}\\right)^2, \\qquad \\rho_{\\text{HB}} = \\sqrt{\\beta^*} = \\frac{\\sqrt{\\kappa} - 1}{\\sqrt{\\kappa} + 1}.$$\n\nEs exactamente la fórmula de Goh: la tasa del descenso por gradiente con κ reemplazado por √κ. Y en el lenguaje de Goh también aparece el **coeficiente de amortiguamiento crítico** en cada dirección, $\\beta = (1 - \\sqrt{\\alpha\\lambda})^2$, con tasa $1 - \\sqrt{\\alpha\\lambda}$, «una mejora de raíz cuadrada» sobre el descenso por gradiente."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: κ = 100, de la receta a la EDO",
+      "md": "Una cuadrática con curvaturas μ = 1 y L = 100, empezando en x₀ = x₋₁ = (1, 1). Todo se puede seguir con calculadora; el código de abajo lo comprueba.",
+      "pasos": [
+        "**Descenso por gradiente.** El mejor paso fijo es h = 2/(μ + L) = 2/101 ≈ 0,0198 y el factor por iteración es (κ − 1)/(κ + 1) = 99/101 ≈ 0,9802. Para ganar un factor 10⁶ hacen falta ln(10⁶)/ln(101/99) = 13,816/0,0200 ≈ **691** iteraciones.",
+        "**Parámetros óptimos de la bola pesada.** Con √L = 10 y √μ = 1: α = (2/11)² = 4/121 ≈ 0,0331 y β = (9/11)² = 81/121 ≈ 0,6694. El factor es √β = 9/11 ≈ 0,8182, y ln(10⁶)/ln(11/9) = 13,816/0,2007 ≈ **69** iteraciones (más un pequeño transitorio, como verás en el código).",
+        "**¿Es estable en la dirección empinada?** Para λ = 100: αλ = 400/121 ≈ 3,306, y el límite es 2(1 + β) = 2 · 202/121 ≈ 3,339. Entra, con poco margen: el óptimo vive cerca del borde de la región de estabilidad.",
+        "**Leerlo como EDO.** h = √α = 2/11 ≈ 0,1818 y rozamiento a = (1 − β)/h = (40/121)/(2/11) = 20/11 ≈ 1,818. El amortiguamiento crítico para la dirección plana sería 2√μ = 2: los parámetros óptimos son casi exactamente la bola críticamente amortiguada en lo plano.",
+        "**Raíces.** Para λ = 1: z² − (1 + 81/121 − 4/121)z + 81/121 = z² − (198/121)z + 81/121, con discriminante (198/121)² − 4·81/121 = 0: **raíz doble** z = 99/121 = 9/11. Para λ = 100 el coeficiente es 1 + 81/121 − 400/121 = −198/121 y la raíz doble es −9/11: la dirección empinada oscila de signo, la plana no.",
+        "**Tres iteraciones en la dirección plana (λ = 1).** x₁ = 1 − (4/121)·1 + β·0 = 117/121 ≈ 0,9669. x₂ = 0,9669 − 0,0331·0,9669 + 0,6694·(0,9669 − 1) = 0,9669 − 0,0320 − 0,0221 ≈ **0,9128**. x₃ = 0,9128 − 0,0302 + 0,6694·(0,9128 − 0,9669) ≈ **0,8465**. Las raíces dobles explican por qué al principio el error decae algo más lento que (9/11)ᵏ: con raíz doble la solución es (c₁ + c₂k)·zᵏ, y ese factor k es el transitorio."
+      ]
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Descenso por gradiente, bola pesada y Nesterov en una cuadrática con κ = 100",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\nmu, L = 1.0, 100.0                    # curvaturas mínima y máxima: kappa = 100\nH = np.diag([mu, L])                  # f(x) = 1/2 x^T H x, mínimo en x* = 0\ngrad = lambda x: H @ x\nx0 = np.array([1.0, 1.0])\nkappa = L / mu\n\ndef pasos_hasta(metodo, tol=1e-6, maxit=10000):\n    \"\"\"Cuenta iteraciones hasta que ||x_k|| / ||x_0|| < tol.\"\"\"\n    x_ant, x = x0.copy(), x0.copy()\n    for k in range(1, maxit + 1):\n        x_ant, x = x, metodo(x, x_ant, k)\n        if np.linalg.norm(x) < tol * np.linalg.norm(x0):\n            return k\n    return None\n\n# 1) Descenso por gradiente (Euler explícito sobre el flujo de gradiente)\neta = 2 / (mu + L)\ngd = lambda x, xa, k: x - eta * grad(x)\n\n# 2) Bola pesada de Polyak con los parámetros óptimos para cuadráticas\nalfa = (2 / (np.sqrt(L) + np.sqrt(mu))) ** 2\nbeta = ((np.sqrt(kappa) - 1) / (np.sqrt(kappa) + 1)) ** 2\nhb = lambda x, xa, k: x - alfa * grad(x) + beta * (x - xa)\n\n# 3) Nesterov para fuertemente convexas: paso 1/L, momento constante\ns, bn = 1 / L, (np.sqrt(kappa) - 1) / (np.sqrt(kappa) + 1)\ndef nesterov(x, xa, k):\n    y = x + bn * (x - xa)             # predictor: mirar adelante\n    return y - s * grad(y)            # corrector: gradiente en el punto predicho\n\nfor nombre, m in [(\"gradiente\", gd), (\"bola pesada\", hb), (\"Nesterov\", nesterov)]:\n    print(f\"{nombre:<12} iteraciones hasta 1e-6: {pasos_hasta(m)}\")\n\nprint(f\"tasa teórica GD  (k-1)/(k+1)         = {(kappa-1)/(kappa+1):.4f}\")\nprint(f\"tasa teórica HB  (rk-1)/(rk+1)       = {(np.sqrt(kappa)-1)/(np.sqrt(kappa)+1):.4f}\")\nprint(f\"tasa teórica Nesterov 1 - 1/sqrt(k)  = {1-1/np.sqrt(kappa):.4f}\")\nprint(f\"alfa = {alfa:.4f}, beta = {beta:.4f}\")\n# La misma bola pesada leída como EDO: h = sqrt(alfa), rozamiento a = (1 - beta) / h\nh = np.sqrt(alfa); a = (1 - beta) / h\nprint(f\"h = {h:.4f}, rozamiento a = {a:.4f}, amortiguamiento crítico 2*sqrt(mu) = {2*np.sqrt(mu):.1f}\")",
+      "pie": "Corre con Python 3 y numpy. La bola pesada necesita 93 iteraciones y no 69 por el transitorio de la raíz doble (el factor k delante de zᵏ); igual son más de siete veces menos que el descenso por gradiente. La última línea confirma la lectura física: rozamiento 1,82 frente al crítico 2.",
+      "salida": "gradiente    iteraciones hasta 1e-6: 691\nbola pesada  iteraciones hasta 1e-6: 93\nNesterov     iteraciones hasta 1e-6: 155\ntasa teórica GD  (k-1)/(k+1)         = 0.9802\ntasa teórica HB  (rk-1)/(rk+1)       = 0.8182\ntasa teórica Nesterov 1 - 1/sqrt(k)  = 0.9000\nalfa = 0.0331, beta = 0.6694\nh = 0.1818, rozamiento a = 1.8182, amortiguamiento crítico 2*sqrt(mu) = 2.0"
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Nesterov: mirar adelante antes de pisar",
+      "md": "En 1983 Yurii Nesterov propuso un método que se parece mucho al de Polyak pero evalúa el gradiente en otro lugar. En la forma que usan Su, Boyd y Candès (2015), arrancando con $y_0 = x_0$:\n\n$$x_k = y_{k-1} - s\\,\\nabla f(y_{k-1}), \\qquad y_k = x_k + \\frac{k-1}{k+2}\\,(x_k - x_{k-1}),$$\n\ncon paso $s \\le 1/L$. Primero se extrapola en la dirección del último desplazamiento (el punto $y_k$, que mira adelante) y **recién ahí** se calcula el gradiente. La bola pesada, en cambio, calcula el gradiente donde está y después suma el momento.\n\n**La lectura de CS205L: un predictor-corrector.** Las diapositivas lo presentan como un esquema parecido a RK2. El **predictor** ignora el gradiente actual y avanza con la velocidad: $\\hat c_{q+1} = c_q + \\alpha v_q$. El **corrector** evalúa el gradiente en el punto predicho: $c_{q+1} = c_q + \\alpha v_q - \\Delta t\\,\\nabla f(\\hat c_{q+1})$. Es la misma lógica de Heun: no confiar en la pendiente del punto de partida si ya sabés hacia dónde vas. Intuitivamente, si el momento está por llevarte a subir la pared de enfrente, el gradiente del punto predicho ya lo «ve» y frena antes; por eso Nesterov oscila menos que Polyak con el mismo momento. El curso aclara que la actualización de la velocidad sigue teniendo el mismo problema de consistencia que vimos antes.\n\n**La EDO de Nesterov (Su, Boyd y Candès).** El resultado central del artículo es que, cuando el paso tiende a cero, las iteraciones de Nesterov siguen la EDO de segundo orden\n\n$$\\ddot X + \\frac{3}{t}\\,\\dot X + \\nabla f(X) = 0, \\qquad X(0) = x_0,\\ \\dot X(0) = 0,$$\n\ncon la identificación $t \\approx k\\sqrt{s}$. Es una bola pesada con **rozamiento que se apaga con el tiempo**: $a(t) = 3/t$. Al principio frena mucho; después deja correr.\n\n**De dónde sale (la derivación en cuatro líneas).** Combinando las dos fórmulas: $x_{k+1} - x_k = \\frac{k-1}{k+2}(x_k - x_{k-1}) - s\\nabla f(y_k)$. Dividí por $\\sqrt{s}$ y suponé $x_k \\approx X(k\\sqrt{s})$ con $t = k\\sqrt{s}$. Por Taylor,\n\n- $(x_{k+1} - x_k)/\\sqrt{s} = \\dot X + \\tfrac12\\sqrt{s}\\,\\ddot X + o(\\sqrt{s})$,\n- $(x_k - x_{k-1})/\\sqrt{s} = \\dot X - \\tfrac12\\sqrt{s}\\,\\ddot X + o(\\sqrt{s})$,\n- $\\frac{k-1}{k+2} = 1 - \\frac{3}{k+2} = 1 - \\frac{3\\sqrt{s}}{t} + O(s)$,\n- $\\sqrt{s}\\,\\nabla f(y_k) = \\sqrt{s}\\,\\nabla f(X) + o(\\sqrt{s})$.\n\nReemplazando y quedándote con los términos de orden $\\sqrt{s}$: $\\sqrt{s}\\,\\ddot X + \\frac{3\\sqrt{s}}{t}\\dot X + \\sqrt{s}\\,\\nabla f(X) = o(\\sqrt{s})$. Dividí por $\\sqrt{s}$ y listo. Fijate de dónde sale el 3: según los autores, de $(k + 2) - (k - 1) = 3$. Y fijate por qué el tiempo es $k\\sqrt{s}$ y no $ks$: igual que en la bola pesada, el paso entra al cuadrado."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "Velocidades: flujo del gradiente frente a la EDO de Nesterov",
+      "tex": "f(x(t)) - f^* \\le \\frac{\\|x_0 - x^*\\|^2}{2t} \\quad\\text{(flujo del gradiente)} \\qquad\\qquad f(X(t)) - f^* \\le \\frac{2\\|x_0 - x^*\\|^2}{t^2} \\quad\\text{(EDO de Nesterov)}",
+      "pie": "Ambas para f convexa. Traducidas a iteraciones: el descenso por gradiente con s = 1/L tiene t = k·s y da un error O(1/k); Nesterov tiene t ≈ k·√s y la cota discreta del método es f(x_k) − f* ≤ 2‖x₀ − x*‖²/(s(k + 1)²), o sea O(1/k²). Para un error ε pasás de unas 1/ε iteraciones a unas 1/√ε."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Por qué 1/t², la constante mágica 3 y el reinicio",
+      "md": "**La prueba con energía.** Su, Boyd y Candès usan la función\n\n$$\\mathcal{E}(t) = t^2\\,(f(X) - f^*) + 2\\,\\Big\\|X + \\tfrac{t}{2}\\dot X - x^*\\Big\\|^2,$$\n\ny muestran que no crece a lo largo de las soluciones de la EDO (derivando y usando la ecuación y la convexidad). Como $\\mathcal{E}(0) = 2\\|x_0 - x^*\\|^2$, sale de inmediato $t^2(f(X) - f^*) \\le 2\\|x_0 - x^*\\|^2$. Según el artículo, la constante 2 no se puede mejorar. Es el mismo esquema que usamos para el flujo del gradiente, con un peso $t^2$ en lugar de $t$: **la aceleración es poder pagar un peso más grande en la energía**.\n\n**La constante mágica 3.** Si reemplazás 3 por un r general, $\\ddot X + \\frac{r}{t}\\dot X + \\nabla f(X) = 0$, el momento del algoritmo pasa a ser $(k-1)/(k+r-1)$. El artículo muestra que:\n\n- Con **r ≥ 3** se conserva la velocidad $O(1/t^2)$ (con constante $(r-1)^2/2$ para r > 3).\n- Con **r < 3** (poco rozamiento) se pierde en general: para $f = \\tfrac12 x^2$ la solución es una función de Bessel y la brecha decae como $t^{-r}$, lo que descarta $O(1/t^2)$ si r < 2; para $2 \\le r < 3$ el contraejemplo es $f = |x|$.\n- En sus experimentos, un **r más chico es más rápido al principio y uno más grande es mejor después**.\n\n**Reinicio por velocidad.** Para funciones fuertemente convexas, el momento $(k-1)/(k+2)$ termina siendo casi 1 (casi sin rozamiento) y la trayectoria oscila. La propuesta del artículo es **reiniciar** el contador k (volver a poner el momento en cero) cuando la rapidez $\\|\\dot X\\|$ empieza a bajar; en versión discreta, cuando $\\|x_{k+1} - x_k\\| < \\|x_k - x_{k-1}\\|$, con un mínimo de $k_{\\min}$ iteraciones entre reinicios. Prueban que la EDO reiniciada converge **linealmente**, con una constante que depende solo de L/μ.\n\n**El caso fuertemente convexo sin reinicios.** Si conocés μ, la variante clásica de Nesterov usa paso $s = 1/L$ y momento constante $\\beta = (\\sqrt{\\kappa} - 1)/(\\sqrt{\\kappa} + 1)$, con factor de contracción $1 - 1/\\sqrt{\\kappa}$: otra vez √κ. En el límite de paso chico sigue la EDO $\\ddot X + 2\\sqrt{\\mu}\\,\\dot X + \\nabla f(X) = 0$, **la misma bola pesada críticamente amortiguada** de la sección anterior. Si la EDO es la misma, ¿por qué los algoritmos se comportan distinto lejos de las cuadráticas? Porque la diferencia está en términos de orden $\\sqrt{s}$ que esa EDO tira. Shi, Du, Jordan y Su (2018) los recuperan con EDO de «alta resolución», donde Nesterov tiene un rozamiento extra proporcional al hessiano por la velocidad; ese término es el que el predictor «ve» al evaluar el gradiente adelante, y el que explica por qué Nesterov tiene garantías de aceleración para convexas generales y la bola pesada no. Goh (2017) menciona contraejemplos en los que el método de momento ni siquiera converge."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Las iteraciones de Nesterov siguen a su EDO, la cota 1/t² y la constante 3",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\n# Función del ejemplo de la Figura 1 de Su, Boyd y Candès: f = 0.02 x1^2 + 0.005 x2^2\nD = np.array([0.04, 0.01])                     # diagonal del hessiano\nf = lambda x: 0.5 * np.sum(D * x**2)\ngrad = lambda x: D * x\nx0 = np.array([1.0, 1.0])\n\ndef nesterov(s, pasos, r=3):\n    \"\"\"x_k = y_{k-1} - s grad(y_{k-1});  y_k = x_k + (k-1)/(k+r-1) (x_k - x_{k-1}).\"\"\"\n    x_ant = x = y = x0.copy()\n    xs = [x0.copy()]\n    for k in range(1, pasos + 1):\n        x_ant, x = x, y - s * grad(y)\n        y = x + (k - 1) / (k + r - 1) * (x - x_ant)\n        xs.append(x.copy())\n    return xs\n\ndef edo(T, r=3, dt=1e-3):\n    \"\"\"Integra X'' + (r/t) X' + grad f(X) = 0 con RK4. Cerca de t=0 usa X ~ x0 - t^2/(2(1+r)) grad f(x0).\"\"\"\n    t = 1e-3\n    X = x0 - t**2 / (2 * (1 + r)) * grad(x0)\n    V = -t / (1 + r) * grad(x0)\n    def F(t, X, V):\n        return V, -(r / t) * V - grad(X)\n    while t < T - 1e-12:\n        h = min(dt, T - t)\n        k1 = F(t, X, V)\n        k2 = F(t + h/2, X + h/2*k1[0], V + h/2*k1[1])\n        k3 = F(t + h/2, X + h/2*k2[0], V + h/2*k2[1])\n        k4 = F(t + h, X + h*k3[0], V + h*k3[1])\n        X = X + h/6*(k1[0] + 2*k2[0] + 2*k3[0] + k4[0])\n        V = V + h/6*(k1[1] + 2*k2[1] + 2*k3[1] + k4[1])\n        t += h\n    return X\n\n# 1) Las iteraciones de Nesterov siguen a la EDO con t = k * sqrt(s)\nT = 20.0\nXT = edo(T)\nfor s in [1.0, 0.1, 0.01]:\n    k = round(T / np.sqrt(s))\n    xk = nesterov(s, k)[-1]\n    print(f\"s={s:<5} k={k:<4} x_k={np.round(xk, 4)}  |x_k - X(20)| = {np.linalg.norm(xk - XT):.4f}\")\nprint(\"EDO   X(20) =\", np.round(XT, 4))\n\n# 2) La cota de la EDO: t^2 (f(X(t)) - f*) <= 2 ||x0 - x*||^2 = 4\nfor t in [5, 10, 20, 40, 80]:\n    print(f\"t={t:<3} t^2 * f(X(t)) = {t**2 * f(edo(t, dt=1e-2)):.4f}\")\n\n# 3) La constante mágica 3: con f = x^2/2, la energía E = f + v^2/2 escalada por t^2, según r\ndef energia(t_fin, r, h=1e-2):\n    t, X, V = 1e-3, 1.0, -1e-3 / (1 + r)\n    F = lambda t_, X_, V_: (V_, -(r / t_) * V_ - X_)\n    while t < t_fin - 1e-9:\n        a1 = F(t, X, V); a2 = F(t+h/2, X+h/2*a1[0], V+h/2*a1[1])\n        a3 = F(t+h/2, X+h/2*a2[0], V+h/2*a2[1]); a4 = F(t+h, X+h*a3[0], V+h*a3[1])\n        X += h/6*(a1[0]+2*a2[0]+2*a3[0]+a4[0]); V += h/6*(a1[1]+2*a2[1]+2*a3[1]+a4[1]); t += h\n    return 0.5 * X**2 + 0.5 * V**2\nfor r in [1, 3]:\n    print(f\"r={r}: t^2 * E(t) en t=25, 50, 100, 200 ->\", [round(t**2 * energia(t, r), 3) for t in [25, 50, 100, 200]])",
+      "pie": "Corre con Python 3 y numpy. La función es la de la Figura 1 de Su, Boyd y Candès. (1) Con t = k·√s fijo en 20, al achicar s las iteraciones se acercan a X(20): la distancia baja de 0,073 a 0,021 y a 0,0075. (2) t²·f(X(t)) se mantiene por debajo de 2‖x₀‖² = 4, como dice el teorema. (3) Con f = x²/2, la energía escalada crece como t con r = 1 y cae con r = 3. La EDO se integra con RK4 y, como 3/t es singular en t = 0, se arranca en t = 0,001 con la aproximación X ≈ x₀ − t²/(2(1 + r))·∇f(x₀).",
+      "salida": "s=1.0   k=20   x_k=[-0.036   0.5034]  |x_k - X(20)| = 0.0734\ns=0.1   k=63   x_k=[-0.032   0.5558]  |x_k - X(20)| = 0.0209\ns=0.01  k=200  x_k=[-0.0335  0.5692]  |x_k - X(20)| = 0.0075\nEDO   X(20) = [-0.033   0.5767]\nt=5   t^2 * f(X(t)) = 0.5047\nt=10  t^2 * f(X(t)) = 1.0525\nt=20  t^2 * f(X(t)) = 0.6739\nt=40  t^2 * f(X(t)) = 0.1188\nt=80  t^2 * f(X(t)) = 0.1265\nr=1: t^2 * E(t) en t=25, 50, 100, 200 -> [7.806, 15.779, 31.754, 63.745]\nr=3: t^2 * E(t) en t=25, 50, 100, 200 -> [0.054, 0.026, 0.013, 0.006]"
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Iteraciones para reducir el error un millón de veces, según κ",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "10",
+            "100",
+            "1.000",
+            "10.000"
+          ],
+          "datasets": [
+            {
+              "label": "Descenso por gradiente (paso óptimo)",
+              "data": [
+                69,
+                691,
+                6908,
+                69078
+              ]
+            },
+            {
+              "label": "Nesterov (s = 1/L, momento constante)",
+              "data": [
+                43,
+                155,
+                508,
+                1624
+              ]
+            },
+            {
+              "label": "Bola pesada (α y β óptimos)",
+              "data": [
+                27,
+                93,
+                315,
+                1056
+              ]
+            }
+          ]
+        },
+        "options": {
+          "plugins": {
+            "legend": {
+              "position": "bottom"
+            }
+          },
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Número de condición κ = L/μ"
+              }
+            },
+            "y": {
+              "type": "logarithmic",
+              "title": {
+                "display": true,
+                "text": "Iteraciones hasta ‖x_k‖/‖x₀‖ < 10⁻⁶ (escala logarítmica)"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Calculado con el código de abajo, sobre la cuadrática f = ½(μx₁² + Lx₂²) con μ = 1, empezando en (1, 1). Cada vez que κ se multiplica por 10, el descenso por gradiente necesita 10 veces más iteraciones y los métodos con momento unas √10 ≈ 3,2 veces más: las pendientes son 1 y ½ en escala logarítmica."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Iteraciones según κ, borde de la región de estabilidad y el ejemplo a mano",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\ndef iteraciones(kappa, metodo, tol=1e-6, maxit=200000):\n    mu, L = 1.0, float(kappa)\n    d = np.array([mu, L]); x_ant = x = np.array([1.0, 1.0])\n    rk = np.sqrt(kappa)\n    for k in range(1, maxit + 1):\n        if metodo == \"gd\":\n            nuevo = x - 2 / (mu + L) * d * x\n        elif metodo == \"hb\":\n            a, b = (2 / (np.sqrt(L) + 1)) ** 2, ((rk - 1) / (rk + 1)) ** 2\n            nuevo = x - a * d * x + b * (x - x_ant)\n        else:\n            y = x + (rk - 1) / (rk + 1) * (x - x_ant)\n            nuevo = y - d * y / L\n        x_ant, x = x, nuevo\n        if np.linalg.norm(x) < tol * np.sqrt(2):\n            return k\nfor kappa in [10, 100, 1000, 10000]:\n    print(f\"kappa={kappa:<6} GD={iteraciones(kappa,'gd'):<6} bola pesada={iteraciones(kappa,'hb'):<5} Nesterov={iteraciones(kappa,'nes')}\")\n\n# Región de estabilidad de la bola pesada en una dirección con curvatura lambda:\n# x_{k+1} = (1 + beta - alfa*lambda) x_k - beta x_{k-1}  ->  z^2 - (1+beta-alfa*lambda) z + beta = 0\ndef radio(al, beta):\n    return max(abs(np.roots([1, -(1 + beta - al), beta])))\nfor beta in [0.0, 0.5, 0.9]:\n    borde = 2 * (1 + beta)\n    print(f\"beta={beta}: radio con alfa*lambda = {borde-0.01:.2f} -> {radio(borde-0.01, beta):.4f};\"\n          f\" con {borde+0.01:.2f} -> {radio(borde+0.01, beta):.4f}\")\n\n# Ejemplo resuelto a mano: componente con lambda = 1, alfa = 4/121, beta = 81/121, x_{-1} = x_0 = 1\nal, be = 4/121, 81/121\nxa, x = 1.0, 1.0\nfor k in range(1, 4):\n    xa, x = x, x - al * 1.0 * x + be * (x - xa)\n    print(f\"x_{k} = {x:.4f}\")\nprint(\"raíces para lambda=1:\", np.round(np.roots([1, -(1 + be - al), be]), 4),\n      \" para lambda=100:\", np.round(np.roots([1, -(1 + be - 100*al), be]), 4))",
+      "pie": "Corre con Python 3 y numpy. Las cuatro primeras líneas alimentan el gráfico. Las tres siguientes muestran el borde αλ = 2(1 + β): apenas por debajo el radio espectral es menor que 1 (converge) y apenas por encima es mayor que 1 (diverge). Al final, las tres iteraciones del ejemplo resuelto y las raíces dobles en λ = 1 y λ = 100.",
+      "salida": "kappa=10     GD=69     bola pesada=27    Nesterov=43\nkappa=100    GD=691    bola pesada=93    Nesterov=155\nkappa=1000   GD=6908   bola pesada=315   Nesterov=508\nkappa=10000  GD=69078  bola pesada=1056  Nesterov=1624\nbeta=0.0: radio con alfa*lambda = 1.99 -> 0.9900; con 2.01 -> 1.0100\nbeta=0.5: radio con alfa*lambda = 2.99 -> 0.9796; con 3.01 -> 1.0196\nbeta=0.9: radio con alfa*lambda = 3.79 -> 0.9487; con 3.81 -> 1.0647\nx_1 = 0.9669\nx_2 = 0.9128\nx_3 = 0.8465\nraíces para lambda=1: [0.8182 0.8182]  para lambda=100: [-0.8182+0.j -0.8182-0.j]"
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Cuatro métodos, cuatro ecuaciones",
+      "columnas": [
+        "Método",
+        "EDO que sigue",
+        "Cómo se discretiza",
+        "Paso estable",
+        "Cuadrática fuertemente convexa",
+        "Convexa en general"
+      ],
+      "filas": [
+        [
+          "Descenso por gradiente",
+          "x' = −∇f(x)",
+          "Euler explícito, h = η",
+          "η < 2/L",
+          "≈ (κ/2)·ln(1/ε) iteraciones con η = 2/(μ + L)",
+          "O(1/k)"
+        ],
+        [
+          "Punto proximal (Euler implícito)",
+          "x' = −∇f(x)",
+          "x_{k+1} = x_k − h·∇f(x_{k+1})",
+          "cualquier h > 0 si f es convexa",
+          "mejora con h grande, pero cada paso exige resolver una ecuación",
+          "‖x₀ − x*‖²/(2h·k): O(1/(h·k))"
+        ],
+        [
+          "Bola pesada (Polyak, 1964)",
+          "x'' + a·x' + ∇f(x) = 0",
+          "diferencias centradas: α = h², β = 1 − a·h",
+          "0 < α·λ < 2(1 + β) en cada dirección",
+          "≈ (√κ/2)·ln(1/ε) con α y β óptimos",
+          "sin garantía de aceleración; hay contraejemplos"
+        ],
+        [
+          "Nesterov para convexas (1983)",
+          "x'' + (3/t)·x' + ∇f(x) = 0",
+          "predictor-corrector, β_k = (k − 1)/(k + 2), t ≈ k·√s",
+          "s ≤ 1/L",
+          "mejor con reinicios por velocidad",
+          "O(1/k²): 2‖x₀ − x*‖²/(s(k + 1)²)"
+        ],
+        [
+          "Nesterov fuertemente convexo",
+          "x'' + 2√μ·x' + ∇f(x) = 0 (paso chico)",
+          "β = (√κ − 1)/(√κ + 1), s = 1/L",
+          "s ≤ 1/L",
+          "≈ √κ·ln(1/ε): factor 1 − 1/√κ",
+          "requiere conocer μ"
+        ]
+      ],
+      "pie": "Las cotas de Nesterov y la EDO con 3/t son de Su, Boyd y Candès (2015); los parámetros óptimos de la bola pesada, de Goh (2017); la estabilidad de Euler explícito e implícito, de la unidad 20 de CS205L."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "En la práctica: SGD con momento, Nesterov y Adam",
+      "md": "Cuando entrenás una red con `torch.optim.SGD(params, lr=0.01, momentum=0.9)` estás usando la bola pesada. La documentación de PyTorch describe el algoritmo así (sin decaimiento de pesos ni *dampening*): un búfer $b_t = \\mu\\,b_{t-1} + g_t$, con $b_1 = g_1$, y la actualización $\\theta_t = \\theta_{t-1} - \\gamma\\, b_t$. Si desarrollás, $\\theta_t - \\theta_{t-1} = -\\gamma b_t$ y $b_{t-1} = -(\\theta_{t-1} - \\theta_{t-2})/\\gamma$, así que\n\n$$\\theta_t = \\theta_{t-1} - \\gamma\\, g_t + \\mu\\,(\\theta_{t-1} - \\theta_{t-2}):$$\n\n**es Polyak con α = γ y β = μ**. Con `nesterov=True`, PyTorch usa $g_t + \\mu b_t$ como dirección: el gradiente «corregido» por un paso de momento extra, una forma reorganizada del mirar adelante de Nesterov.\n\nTres detalles que la propia documentación aclara y que conviene conocer:\n\n1. La implementación **difiere sutilmente** de la de Sutskever y coautores (2013) y de otros frameworks: PyTorch pone la tasa de aprendizaje **afuera** del búfer ($v \\leftarrow \\mu v + g$, $p \\leftarrow p - \\text{lr}\\cdot v$), mientras que la formulación de Sutskever la multiplica **adentro** ($v \\leftarrow \\mu v - \\text{lr}\\cdot g$). Con lr fija dan lo mismo; si cambiás lr durante el entrenamiento (un *scheduler*), no.\n2. El búfer arranca con el primer gradiente, no con ceros, así que el *dampening* recién actúa desde el segundo paso.\n3. Con β = μ = 0,9 la lectura física da $a = (1 - \\beta)/\\sqrt{\\alpha}$: poco rozamiento. Y en una dirección de pendiente constante el búfer se estabiliza en $g/(1 - \\mu)$: el paso efectivo es $\\gamma/(1 - \\mu) = 10\\gamma$. Por eso, al agregar momento, muchas veces hay que **bajar** la tasa de aprendizaje.\n\n**Con ruido.** En SGD el gradiente es una estimación ruidosa. El momento promedia los gradientes recientes con pesos que decaen como $\\mu^j$, una media móvil exponencial: suaviza el ruido en las direcciones que se contradicen y acumula en las que se repiten. El análisis de esta lección es determinista; con ruido, la aceleración en el número de iteraciones no está garantizada, aunque el efecto de suavizado sigue.\n\n**Tasas adaptativas y Adam.** La misma unidad de CS205L recorre la otra gran familia de «trucos de EDO»: **pasos de tiempo adaptativos**. Adagrad le da a cada parámetro su propia tasa según sus gradientes pasados; como esas tasas solo bajan, las diapositivas advierten que muchas veces tienden a cero y estancan el algoritmo. Adadelta y RMSprop olvidan los gradientes viejos para evitarlo. **Adam** combina tasas adaptativas al estilo RMSprop con momento (una media móvil de los gradientes); AdaMax usa la norma infinito y **Nadam** usa momento de Nesterov. El curso señala que, pese a su popularidad, hay quienes prefieren SGD con momento porque Adam puede converger más rápido a una solución peor."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "PyTorch es Polyak, el momento sin rozamiento y la estabilidad implícita (Python puro)",
+      "lenguaje": "python",
+      "codigo": "# Python puro: tres lecturas de \"momento\" sobre f(x) = lam/2 x^2, con gradiente lam*x\nlam = 4.0\ng = lambda x: lam * x\n\n# 1) Fórmula de PyTorch (torch.optim.SGD, sin weight decay ni dampening):\n#    b_t = mu*b_{t-1} + g_t (b_1 = g_1);  theta_t = theta_{t-1} - lr*b_t\ndef pytorch_sgd(lr, mu, pasos, nesterov=False, x=1.0):\n    b = None\n    for t in range(1, pasos + 1):\n        gt = g(x)\n        b = gt if b is None else mu * b + gt\n        d = gt + mu * b if nesterov else b\n        x = x - lr * d\n    return x\n\n# 2) Bola pesada de Polyak: x_{k+1} = x_k - alfa g(x_k) + beta (x_k - x_{k-1})\ndef bola_pesada(alfa, beta, pasos, x=1.0):\n    xa = x\n    for _ in range(pasos):\n        xa, x = x, x - alfa * g(x) + beta * (x - xa)\n    return x\n\nprint(\"PyTorch momentum :\", [round(pytorch_sgd(0.1, 0.5, k), 6) for k in range(1, 5)])\nprint(\"bola pesada      :\", [round(bola_pesada(0.1, 0.5, k), 6) for k in range(1, 5)])\nprint(\"PyTorch nesterov :\", [round(pytorch_sgd(0.1, 0.5, k, nesterov=True), 6) for k in range(1, 5)])\n\n# 3) CS205L: \"el\" método de momento sin rozamiento = Euler semi-implícito de c' = v, v' = -grad f\ndt, c, v = 0.1, 1.0, 0.0\nfor q in range(200):\n    v = v - dt * g(c)          # Euler explícito en la velocidad\n    c = c + dt * v             # Euler implícito en la posición (usa v_{q+1})\nprint(f\"sin rozamiento, tras 200 pasos: c = {c:.4f}, energía = {0.5*v*v + 0.5*lam*c*c:.4f} (al inicio 2.0)\")\n\n# 4) Estabilidad: Euler explícito vs implícito sobre el flujo de gradiente c' = -lam c\nfor dt in [0.25, 0.6]:\n    ce = ci = 1.0\n    for _ in range(10):\n        ce = ce - dt * lam * ce          # explícito: factor 1 - dt*lam\n        ci = ci / (1 + dt * lam)         # implícito: factor 1/(1 + dt*lam)\n    print(f\"dt={dt}: explícito -> {ce:.4g}, implícito -> {ci:.4g}   (límite explícito: dt < 2/lam = 0.5)\")",
+      "pie": "Corre con Python 3, sin bibliotecas. (1) y (2) dan exactamente la misma secuencia: el SGD con momento de PyTorch es la bola pesada. (3) Sin rozamiento, el Euler semi-implícito de CS205L no pierde energía: tras 200 pasos sigue oscilando con energía del orden de la inicial (2,22 frente a 2,0, porque la velocidad está medida medio paso corrida), así que no converge. (4) Con dt = 0,25 el factor explícito 1 − dt·λ vale exactamente 0 y llega al mínimo en un paso; con dt = 0,6 pasa el límite 2/λ = 0,5 y explota, mientras Euler implícito sigue estable.",
+      "salida": "PyTorch momentum : [0.6, 0.16, -0.124, -0.2164]\nbola pesada      : [0.6, 0.16, -0.124, -0.2164]\nPyTorch nesterov : [0.4, 0.06, -0.066, -0.0774]\nsin rozamiento, tras 200 pasos: c = -0.7855, energía = 2.2207 (al inicio 2.0)\ndt=0.25: explícito -> 0, implícito -> 0.0009766   (límite explícito: dt < 2/lam = 0.5)\ndt=0.6: explícito -> 28.93, implícito -> 4.844e-06   (límite explícito: dt < 2/lam = 0.5)"
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Momento y Nesterov con PyTorch en un problema mal condicionado",
+      "lenguaje": "python",
+      "codigo": "# Requiere: pip install torch   (no se ejecutó acá)\nimport torch\n\nH = torch.diag(torch.tensor([1.0, 100.0]))        # kappa = 100, como en el ejemplo a mano\ndef perdida(x):\n    return 0.5 * x @ H @ x\n\ndef entrenar(**kw):\n    x = torch.tensor([1.0, 1.0], requires_grad=True)\n    opt = torch.optim.SGD([x], **kw)\n    for paso in range(1, 5001):\n        opt.zero_grad()\n        perdida(x).backward()\n        opt.step()\n        if x.detach().norm() < 1e-6 * 2 ** 0.5:\n            return paso\n    return None\n\nprint(\"SGD sin momento   :\", entrenar(lr=2 / 101))\nprint(\"bola pesada óptima:\", entrenar(lr=(2 / 11) ** 2, momentum=(9 / 11) ** 2))\nprint(\"Nesterov          :\", entrenar(lr=0.01, momentum=0.9, nesterov=True))",
+      "pie": "Requiere instalar PyTorch (pip install torch); no se ejecutó acá, así que no mostramos salida. Con lr = 2/101 sin momento y con lr = (2/11)², momentum = (9/11)² debería reproducir los 691 y 93 pasos del primer código, porque la actualización de PyTorch es algebraicamente la de Polyak. La versión en Python puro de arriba sí corre y comprueba esa equivalencia."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Caso real: los experimentos de reinicio de Su, Boyd y Candès",
+      "md": "El artículo *A Differential Equation for Modeling Nesterov's Accelerated Gradient Method: Theory and Insights* (Weijie Su, Stephen Boyd y Emmanuel Candès; versión en arXiv de 2015) es un buen ejemplo de cómo la EDO sirve para algo más que explicar: **sugiere algoritmos nuevos**.\n\n1. **De la ecuación a la regla.** En la EDO, la rapidez $\\|\\dot X\\|$ empieza a bajar cuando el rozamiento ya no ayuda y la trayectoria va a empezar a oscilar. De ahí sale la regla de reinicio: volver a poner el contador del momento en cero cuando, en el algoritmo, $\\|x_{k+1} - x_k\\| < \\|x_k - x_{k-1}\\|$, dejando al menos $k_{\\min}$ iteraciones entre reinicios.\n2. **La garantía.** Prueban que la EDO con reinicio por velocidad converge linealmente en funciones fuertemente convexas, con constantes que dependen solo de L/μ.\n3. **Los experimentos.** Con paso 1/L y $k_{\\min} = 10$, comparan Nesterov con y sin reinicio en problemas de estadística y aprendizaje: una cuadrática de 500 × 500 con autovalores entre 0,001 y 1, log-sum-exp, completado de matrices de 300 × 300 con verdad de rango 5, lasso (incluida una instancia rala de 5000 × 50000), estimación con penalidad ℓ₁ ordenada, regresión logística con y sin penalidad ℓ₁, y una regresión logística rala de 10⁷ × 20000. El artículo informa que el reinicio por velocidad muestra convergencia lineal estable en sus experimentos; el reinicio por gradiente también funciona bien empíricamente, pero para ese no dan prueba de convergencia lineal.\n4. **La constante r.** En otra figura comparan distintos r en lasso, mínimos cuadrados no negativos y regresión logística: un r chico va más rápido al principio y uno grande gana después, como predice el análisis de la EDO.\n\nLa lección para tus propios modelos: cuando un optimizador con momento oscila y no termina de bajar, **reiniciar el momento** (o subir el rozamiento) es una herramienta con respaldo teórico, no un parche."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Errores comunes",
+      "columnas": [
+        "Error",
+        "Por qué engaña",
+        "Cómo pensarlo"
+      ],
+      "filas": [
+        [
+          "Agregar momento 0,9 sin tocar la tasa de aprendizaje",
+          "«el momento solo acelera»",
+          "en pendiente constante el paso efectivo es lr/(1 − μ) = 10·lr; con la misma lr podés salir de la región 0 < αλ < 2(1 + β) y diverger"
+        ],
+        [
+          "Creer que la bola pesada siempre acelera",
+          "en cuadráticas pasa de κ a √κ",
+          "la garantía es para cuadráticas (o cerca de un mínimo); en convexas generales hay contraejemplos, y quien tiene garantía O(1/k²) es Nesterov"
+        ],
+        [
+          "Pensar que más momento es siempre mejor",
+          "β cerca de 1 da pasos largos",
+          "β es 1 − a·h: momento alto es poco rozamiento, y sin rozamiento la bola oscila para siempre (el código sin rozamiento lo muestra)"
+        ],
+        [
+          "Medir el «tiempo» de un método de momento como k·α",
+          "en el descenso por gradiente t = k·h",
+          "con momento el paso entra al cuadrado: α = h², así que t = k·√α; por eso Nesterov sigue a su EDO con t ≈ k·√s"
+        ],
+        [
+          "Confundir el 3 de Nesterov con un detalle",
+          "parece una constante arbitraria",
+          "con r < 3 se pierde la velocidad O(1/t²); el momento (k − 1)/(k + 2) no es negociable si querés esa garantía"
+        ],
+        [
+          "Copiar hiperparámetros entre PyTorch y otro framework",
+          "«momentum = 0,9» es igual en todos lados",
+          "PyTorch pone lr afuera del búfer y la formulación de Sutskever adentro: con un scheduler de lr se comportan distinto"
+        ]
+      ],
+      "pie": "Las diferencias entre PyTorch y Sutskever están en la documentación de torch.optim.SGD; la región de estabilidad, en el artículo de Goh."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Por qué te sirve para IA",
+      "md": "- **Elegir y ajustar optimizadores con criterio.** Saber que la tasa de aprendizaje es un paso de tiempo acotado por la curvatura más grande, y que el momento es un rozamiento, te deja razonar los hiperparámetros en lugar de probar a ciegas: si sube el momento, bajá la tasa; si oscila, más rozamiento o un reinicio.\n- **Diagnosticar entrenamientos.** Una pérdida que baja en zigzag es una bola subamortiguada; una que baja lento y sin oscilar, una sobreamortiguada o un problema mal condicionado (κ grande). Las herramientas de esta lección te dicen qué tocar.\n- **Leer la literatura de optimización.** Muchos artículos recientes analizan o diseñan optimizadores a partir de EDO y funciones de energía como las de esta lección; con lo de acá podés seguirlos.\n- **Conectar con otras partes del programa.** La misma idea, seguir un campo de velocidades con pasos finitos, está en las ResNet y las ODE neuronales de L-130, en los modelos de difusión de L-040 y en el control de sistemas dinámicos de L-120. La estabilidad numérica de L-129 es la que decide hasta dónde podés estirar el paso en todos esos casos.\n- **Fundamento de Adam y compañía.** Adam y Nadam son momento más pasos adaptativos: entender cada pieza por separado te ayuda a saber cuándo conviene cada uno."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: diseñá el momento para κ = 25",
+      "md": "Trabajá con la cuadrática f(x) = ½(x₁² + 25x₂²), o sea μ = 1 y L = 25, arrancando en x₀ = x₋₁ = (1, 1). Hacelo con lápiz y después comprobalo cambiando los números del primer código.",
+      "pasos": [
+        "Calculá el mejor paso fijo del descenso por gradiente, su factor de contracción y cuántas iteraciones necesita para reducir el error 1.000 veces.",
+        "Calculá α y β óptimos de la bola pesada, su factor de contracción y la estimación de iteraciones para el mismo factor 1.000.",
+        "Traducí α y β a la EDO: paso h y rozamiento a. Comparalo con el amortiguamiento crítico de la dirección plana.",
+        "Con β fijo en el valor óptimo y α también, ¿hasta qué curvatura máxima L seguiría siendo estable el método?",
+        "Para Nesterov en su versión convexa, con s = 1/L, ¿cuántas iteraciones garantiza la cota f(x_k) − f* ≤ 2‖x₀ − x*‖²/(s(k + 1)²) para bajar de 10⁻³? Compará con la cota del descenso por gradiente con s = 1/L, que es L‖x₀ − x*‖²/(2k)."
+      ],
+      "listo": "Tenés cinco números: unas 87 iteraciones para el descenso por gradiente, unas 17 (más transitorio) para la bola pesada, un rozamiento de 5/3 frente a 2, un L máximo de 26 y unas 316 iteraciones de Nesterov contra 25.000 del descenso por gradiente en el peor caso convexo.",
+      "solucion": "**1.** h = 2/(1 + 25) = 1/13; factor (κ − 1)/(κ + 1) = 24/26 = 12/13 ≈ 0,923; iteraciones ln(1000)/ln(13/12) = 6,908/0,0800 ≈ **86,3 → 87**. **2.** √L = 5, √μ = 1: α = (2/6)² = **1/9**, β = (4/6)² = **4/9**; factor √β = 2/3; ln(1000)/ln(1,5) = 6,908/0,405 ≈ **17**. Si lo corrés, el transitorio de la raíz doble lo lleva a 26, igual tres veces menos que 87. **3.** h = √α = 1/3; a = (1 − 4/9)/(1/3) = (5/9)·3 = **5/3 ≈ 1,67**, cerca del crítico 2√μ = 2 (como en el ejemplo con κ = 100). **4.** La condición es α·λ < 2(1 + β) = 2·13/9 = 26/9; con α = 1/9 queda λ < **26**. L = 25 entra justo; si la curvatura máxima fuera 30, la dirección empinada divergiría. **5.** ‖x₀ − x*‖² = 2 y s = 1/25: 2·2·25/(k + 1)² ≤ 10⁻³ ⇒ (k + 1)² ≥ 100.000 ⇒ k + 1 ≥ 316,2 ⇒ **k = 316**. Para el descenso por gradiente: 25·2/(2k) = 25/k ≤ 10⁻³ ⇒ **k = 25.000**. Las cotas convexas son para el peor caso: en esta cuadrática concreta los dos métodos andan mucho mejor, pero la diferencia entre 1/k y 1/k² es la que se ve en funciones sin curvatura mínima."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Cada optimizador sigue, con pasos finitos, una **ecuación diferencial**. El descenso por gradiente es Euler explícito sobre el **flujo del gradiente** $\\dot x = -\\nabla f$, y la estabilidad de Euler le pone techo al paso ($h < 2/L$): por eso necesita unas κ iteraciones por factor e. La **bola pesada** discretiza $\\ddot x + a\\dot x + \\nabla f = 0$, con $\\alpha = h^2$ y $\\beta = 1 - ah$; masa para acumular lo persistente, rozamiento para disipar lo que oscila, y con amortiguamiento crítico baja a unas **√κ** iteraciones. **Nesterov** evalúa el gradiente en el punto predicho, sigue $\\ddot X + \\frac{3}{t}\\dot X + \\nabla f = 0$ con $t \\approx k\\sqrt{s}$ y garantiza $O(1/k^2)$ en lugar de $O(1/k)$. Cuando ajustes `lr` y `momentum`, pensá en un paso de tiempo y un rozamiento."
+    }
+  ],
+  "resumen": [
+    "El descenso por gradiente es Euler explícito sobre el flujo del gradiente, y la estabilidad de Euler exige h < 2/L: por eso necesita unas κ iteraciones por factor e en una cuadrática.",
+    "La bola pesada discretiza con diferencias centradas la EDO de un oscilador amortiguado, ẍ + aẋ + ∇f = 0, con α = h² y β = 1 − ah; el momento es masa y 1 − β es rozamiento.",
+    "En una cuadrática el método de Polyak converge si 0 < αλ < 2(1 + β), y con α y β óptimos (amortiguamiento crítico en la dirección plana) su factor es (√κ − 1)/(√κ + 1): unas √κ iteraciones por factor e.",
+    "Nesterov evalúa el gradiente en un punto predicho, como un predictor-corrector, y sigue la EDO Ẍ + (3/t)Ẋ + ∇f = 0 con t ≈ k√s; eso da O(1/k²) para convexas en lugar del O(1/k) del descenso por gradiente.",
+    "Con r < 3 se pierde esa velocidad, y en problemas fuertemente convexos reiniciar el momento cuando la rapidez baja da convergencia lineal (Su, Boyd y Candès).",
+    "El SGD con momento de PyTorch es algebraicamente el método de Polyak, y Adam combina ese momento con pasos adaptativos."
+  ],
+  "glosario": [
+    {
+      "es": "Flujo del gradiente",
+      "en": "gradient flow",
+      "def": "EDO ẋ = −∇f(x) en la que el punto baja siempre por la dirección de máximo descenso; el descenso por gradiente es su discretización de Euler."
+    },
+    {
+      "es": "Método de la bola pesada",
+      "en": "heavy-ball method",
+      "def": "Optimizador de Polyak x_{k+1} = x_k − α∇f(x_k) + β(x_k − x_{k−1}); discretiza la EDO de una bola con masa y rozamiento."
+    },
+    {
+      "es": "Momento de Nesterov",
+      "en": "Nesterov accelerated gradient",
+      "def": "Método que extrapola con el último desplazamiento y evalúa el gradiente en el punto predicho; para convexas logra error O(1/k²)."
+    },
+    {
+      "es": "Amortiguamiento crítico",
+      "en": "critical damping",
+      "def": "Rozamiento a = 2√λ con el que un oscilador vuelve al equilibrio lo más rápido posible sin oscilar."
+    },
+    {
+      "es": "Región de estabilidad",
+      "en": "stability region",
+      "def": "Conjunto de pasos y parámetros con los que una discretización no explota; para la bola pesada, 0 ≤ β < 1 y 0 < αλ < 2(1 + β)."
+    },
+    {
+      "es": "Euler semi-implícito",
+      "en": "semi-implicit (symplectic) Euler",
+      "def": "Actualizar primero la velocidad con Euler explícito y después la posición con la velocidad nueva; es el método de momento de ML en CS205L."
+    },
+    {
+      "es": "Método del punto proximal",
+      "en": "proximal point method",
+      "def": "Euler implícito sobre el flujo del gradiente, x_{k+1} = x_k − h∇f(x_{k+1}); estable para cualquier paso en funciones convexas."
+    },
+    {
+      "es": "Reinicio por velocidad",
+      "en": "speed restarting",
+      "def": "Volver a poner en cero el momento de Nesterov cuando la distancia entre iteraciones empieza a bajar; da convergencia lineal en funciones fuertemente convexas."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Si el descenso por gradiente es Euler explícito sobre ẋ = −∇f(x) en una cuadrática con curvaturas entre μ y L, ¿qué limita la tasa de aprendizaje?",
+      "opciones": [
+        "La curvatura más chica μ: hay que cumplir h < 2/μ",
+        "La curvatura más grande L: hay que cumplir h < 2/L",
+        "El número de parámetros del modelo",
+        "Nada: Euler explícito es estable con cualquier paso"
+      ],
+      "correcta": 1,
+      "explicacion": "Cada dirección se multiplica por 1 − hλ y hace falta |1 − hλ| < 1 para todas; la más exigente es **λ = L**, que da **h < 2/L**. El que es estable con cualquier paso es Euler implícito."
+    },
+    {
+      "pregunta": "Discretizando ẍ + aẋ + ∇f(x) = 0 con paso h como en la lección, ¿qué son α y β del método de Polyak?",
+      "opciones": [
+        "α = h y β = a",
+        "α = h² y β = 1 − a·h",
+        "α = 1 − a·h y β = h²",
+        "α = a·h y β = h"
+      ],
+      "correcta": 1,
+      "explicacion": "Las diferencias centradas dan x_{k+1} = x_k − **h²**∇f(x_k) + **(1 − ah)**(x_k − x_{k−1}). Un β cercano a 1 es poco rozamiento."
+    },
+    {
+      "pregunta": "Con α y β óptimos en una cuadrática con número de condición κ, ¿cuál es el factor de contracción de la bola pesada?",
+      "opciones": [
+        "(κ − 1)/(κ + 1)",
+        "1 − 1/κ",
+        "1/κ²",
+        "(√κ − 1)/(√κ + 1)"
+      ],
+      "correcta": 3,
+      "explicacion": "Las raíces del polinomio característico tienen módulo √β = **(√κ − 1)/(√κ + 1)**: la tasa del descenso por gradiente con κ reemplazado por √κ."
+    },
+    {
+      "pregunta": "Según Su, Boyd y Candès, ¿qué EDO siguen las iteraciones de Nesterov y con qué tiempo?",
+      "opciones": [
+        "Ẍ + (3/t)Ẋ + ∇f(X) = 0, con t ≈ k·√s",
+        "Ẋ = −∇f(X), con t = k·s",
+        "Ẍ + ∇f(X) = 0, sin rozamiento, con t = k",
+        "Ẍ + 3Ẋ + ∇f(X) = 0, con t = k·s"
+      ],
+      "correcta": 0,
+      "explicacion": "Es una bola pesada con rozamiento **3/t** que se apaga con el tiempo, y el tiempo avanza **k·√s** porque el paso entra al cuadrado."
+    },
+    {
+      "pregunta": "En la EDO Ẍ + (r/t)Ẋ + ∇f(X) = 0, ¿qué pasa si r < 3?",
+      "opciones": [
+        "Converge más rápido que O(1/t²) siempre",
+        "Diverge para cualquier función",
+        "Se pierde en general la velocidad O(1/t²); con f = x²/2 la brecha decae como t^(−r)",
+        "No cambia nada: el 3 es una convención"
+      ],
+      "correcta": 2,
+      "explicacion": "Con **poco rozamiento** la garantía se pierde: para f = ½x² la brecha cae como t^(−r), lo que descarta O(1/t²) si r < 2, y f = |x| es un contraejemplo para 2 ≤ r < 3."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Stanford CS205L Continuous Mathematical Methods with an Emphasis on Machine Learning: página oficial del curso (incluye «momentum methods from ordinary differential equations»)",
+      "url": "https://web.stanford.edu/class/cs205l/"
+    },
+    {
+      "nombre": "Stanford Online, Artificial Intelligence Graduate Certificate (CS205L figura como electiva)",
+      "url": "https://online.stanford.edu/programs/artificial-intelligence-graduate-certificate"
+    },
+    {
+      "nombre": "Stanford CS205L, calendario de clases y diapositivas",
+      "url": "https://web.stanford.edu/class/cs205l/lectures.html"
+    },
+    {
+      "nombre": "Stanford CS205L, unidad 20 «Momentum Methods» (PDF): flujo del gradiente, estabilidad, Euler implícito, momento y Nesterov",
+      "url": "https://web.stanford.edu/class/cs205l/assets/unit_20_momentum_methods.pdf"
+    },
+    {
+      "nombre": "Su, Boyd y Candès, «A Differential Equation for Modeling Nesterov's Accelerated Gradient Method: Theory and Insights» (arXiv:1503.01243)",
+      "url": "https://arxiv.org/abs/1503.01243"
+    },
+    {
+      "nombre": "Gabriel Goh, «Why Momentum Really Works», Distill (2017)",
+      "url": "https://distill.pub/2017/momentum/"
+    },
+    {
+      "nombre": "Documentación de PyTorch: torch.optim.SGD (momento, dampening y Nesterov)",
+      "url": "https://docs.pytorch.org/docs/2.16/generated/torch.optim.SGD.html"
+    }
+  ],
+  "verificado": "2026-12-21",
+  "videos": []
+}

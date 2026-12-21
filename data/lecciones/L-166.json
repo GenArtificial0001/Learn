@@ -1,0 +1,521 @@
+{
+  "id": "L-166",
+  "titulo": "NLP neuronal aplicado: resolución de correferencias, respuesta a preguntas y traducción automática",
+  "subtitulo": "Vas a poder explicar, implementar en juguete y evaluar con sus métricas un sistema de correferencias, un lector de preguntas y respuestas y un traductor neuronal.",
+  "modulo": "Visión y lenguaje avanzados",
+  "minutos": 57,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Definir mención, antecedente, anáfora, entidad y cadena de correferencia, y comparar los modelos por pares, por ranking y por spans.",
+    "Calcular a mano los puntajes del modelo por spans y evaluar una salida con MUC y B³.",
+    "Explicar la QA extractiva con predicción de inicio y fin, el manejo de preguntas sin respuesta de SQuAD 2.0 y las métricas exact match y F1.",
+    "Distinguir QA extractiva, generativa, de libro cerrado y de libro abierto, y saber cuándo conviene cada una.",
+    "Describir la traducción automática neuronal con atención cruzada, teacher forcing y búsqueda en haz.",
+    "Calcular BLEU y chrF, y explicar sus límites y por qué se complementan con métricas aprendidas y evaluación humana."
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en esta lección",
+      "md": "El certificado de posgrado en inteligencia artificial de Stanford incluye como optativa CS224N, y la página oficial de la materia dice que el curso avanza desde el procesamiento de palabras y de sintaxis hasta **la correferencia, la respuesta a preguntas y la traducción automática**. En Learn la traducción aparecía solo de pasada (en C-2308 y C-5603) y las otras dos tareas no tenían una lección propia, así que esta las desarrolla completas, como un bloque de CS224N.\n\n- **Coreference, question answering, and machine translation** (Stanford University, School of Engineering (Stanford Online), Graduate Certificate in Artificial Intelligence, materia CS224N Natural Language Processing with Deep Learning)\n\nDe ese tema oficial, esta lección desarrolla: **resolución de correferencias** (menciones, entidades, modelos por pares, por ranking y por spans, y sus métricas), **respuesta a preguntas** extractiva y generativa (SQuAD, predicción de inicio y fin, exact match y F1) y **traducción automática neuronal** (codificador-decodificador con atención, búsqueda en haz, BLEU y chrF). El programa de CS224N cambia cada año: en el calendario 2026 del sitio del curso estas tres tareas ya no tienen clase propia, así que acá las desarrollamos con los capítulos 11, 13 y 24 del libro de Jurafsky y Martin, el texto del que la materia toma varias de sus lecturas."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tres tareas, un mismo motor",
+      "md": "Las tres tareas parecen distintas, pero comparten la pieza central: un **codificador contextual** que convierte cada token en un vector que depende de toda la oración. Lo construimos en L-039 (embeddings), L-036 (redes recurrentes) y L-037 (transformers y atención). Lo que cambia es la **cabeza** que va arriba y lo que se le pide:\n\n- En **correferencia** la salida es una **partición**: qué fragmentos del texto hablan de la misma cosa. La cabeza puntúa spans y pares de spans.\n- En **respuesta a preguntas extractiva** la salida es **un span** del pasaje: dónde empieza y dónde termina la respuesta. La cabeza son dos vectores que puntúan cada token como inicio o fin.\n- En **respuesta a preguntas generativa** y en **traducción** la salida es **una secuencia nueva**, token por token. La cabeza es un decodificador que mira al codificador con **atención cruzada**.\n\nPensarlo así ayuda a no memorizar arquitecturas sueltas: casi todo sistema de NLP moderno es «codificador contextual + una cabeza que convierte vectores en la estructura que pide la tarea», más una **métrica** que dice qué tan cerca quedó esa estructura de la correcta. Las tres métricas de esta lección (CoNLL F1, exact match y F1, BLEU y chrF) son tan importantes como los modelos, porque deciden qué se considera progreso."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Correferencia: quién es quién en un texto",
+      "md": "Leé: «Victoria Chen, directora financiera de Megabucks, ganó un premio. **Ella** dijo que **la empresa** creció». Vos sabés que *Ella* es Victoria Chen y que *la empresa* es Megabucks. Un sistema que resume, extrae información o responde preguntas necesita saber lo mismo. El capítulo 24 de Jurafsky y Martin define el vocabulario:\n\n- Una **mención** (*mention*, o expresión referencial) es un fragmento del texto que se refiere a algo: un nombre propio (*Victoria Chen*), una frase nominal (*la directora financiera*) o un pronombre (*ella*).\n- La **entidad del discurso** (*referent*) es aquello a lo que se refiere la mención en el modelo mental del texto. La primera mención **evoca** la entidad; las siguientes **acceden** a ella.\n- Una **anáfora** es una mención que remite a algo dicho antes; esa mención anterior es su **antecedente**.\n- Una **cadena de correferencia** (o *cluster*) es el conjunto de menciones de una misma entidad. Una entidad con una sola mención es un **singleton**.\n- **Resolver correferencias** es hacer dos cosas: **detectar las menciones** y **agruparlas en cadenas**. Si además conectás cada entidad con una entrada de una base de conocimiento (por ejemplo, Wikipedia), eso es **entity linking**.\n\n¿Por qué es difícil? Porque no toda frase nominal es una mención que importe (en «llueve» o en inglés «*it* is raining» el pronombre es **pleonástico**: no se refiere a nada), porque el mismo objeto se nombra de maneras muy distintas (*Megabucks*, *la empresa*, *la firma de Chen*) y porque muchas veces decidir el antecedente exige conocimiento del mundo. Por eso los sistemas detectan menciones de forma **generosa**, priorizando la cobertura: extraen frases nominales, posesivos y nombres propios, o directamente **todos los spans** de hasta unos diez tokens, y dejan que el modelo decida después cuáles valen. Filtrar de antemano con reglas rígidas funciona mal; los modelos modernos detectan menciones y correferencias **en conjunto**."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tres maneras de modelar la correferencia",
+      "md": "**1. Modelo por pares de menciones** (*mention-pair*). Un clasificador binario mira dos menciones y estima la probabilidad de que sean correferentes. Para entrenarlo, por cada anáfora se toma como ejemplo positivo su **antecedente más cercano** y como negativos las menciones que están en el medio. Al predecir, se recorre el texto y cada mención se une al antecedente más cercano con probabilidad mayor a 0,5 (*closest-first*) o al de probabilidad más alta (*best-first*); al final, la **clausura transitiva** arma las cadenas (si A va con B y B con C, A va con C). Su debilidad: nunca **compara** candidatos entre sí y no ve entidades enteras, solo pares.\n\n**2. Modelo por ranking de menciones** (*mention-ranking*). Para cada mención *i* se elige **un** antecedente entre todas las anteriores, más una opción especial **ε** (épsilon) que significa «no tiene antecedente»: es la primera mención de su entidad o no es anafórica. El conjunto de opciones es $Y(i) = \\{1, \\dots, i-1, \\varepsilon\\}$ y un **softmax** reparte la probabilidad entre ellas. Ahora los candidatos sí compiten, y la misma decisión resuelve si la mención es nueva.\n\n**3. Modelos basados en entidades** (*entity-based*). En vez de unir una mención con otra, la unen con una **cadena ya formada**, usando rasgos de la cadena entera (su tamaño, qué tipos de menciones tiene). La idea es buena, pero según Jurafsky y Martin no dio grandes mejoras en la práctica, y el ranking de menciones sigue siendo lo más común.\n\nEl modelo neuronal que domina la familia, el de **Lee et al. (2017)**, es un modelo de ranking que trabaja directamente sobre **spans**, sin un detector de menciones aparte. Por eso se lo llama de punta a punta (*end-to-end*)."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "El modelo por spans, de punta a punta",
+      "mermaid": "flowchart TD\n  A[\"Texto tokenizado\"] --> B[\"Codificador contextual: un vector por token\"]\n  B --> C[\"Enumerar spans de hasta 10 tokens\"]\n  C --> D[\"Representar cada span: inicio, fin y atención interna\"]\n  D --> E[\"Puntaje de mención m(i)\"]\n  E --> F[\"Podar: quedarse con los mejores spans\"]\n  F --> G[\"Para cada span, puntuar antecedentes j y la opción ε\"]\n  G --> H{\"¿Algún antecedente con puntaje mayor que 0?\"}\n  H -- sí --> I[\"Unir con el antecedente de mayor puntaje\"]\n  H -- no --> J[\"Elegir ε: mención nueva o no anafórica\"]\n  I --> K[\"Clausura transitiva: cadenas de correferencia\"]\n  J --> K",
+      "pie": "Basado en la descripción del modelo de Lee et al. (2017) en el capítulo 24 de Jurafsky y Martin. Como s(i, ε) = 0, elegir un antecedente real exige que su puntaje total sea positivo."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "Cómo puntúa el modelo por spans",
+      "tex": "g_i = [\\,h_{\\text{inicio}(i)},\\ h_{\\text{fin}(i)},\\ h_{\\text{att}(i)}\\,] \\qquad m(i) = w_m \\cdot \\text{FFN}_m(g_i) \\qquad c(i,j) = w_c \\cdot \\text{FFN}_c([\\,g_i, g_j, g_i \\circ g_j\\,])\\\\[4pt] s(i,j) = m(i) + m(j) + c(i,j), \\quad s(i,\\varepsilon) = 0, \\qquad P(y_i) = \\frac{e^{s(i,y_i)}}{\\sum_{y' \\in Y(i)} e^{s(i,y')}}",
+      "pie": "g_i junta el vector del primer token, el del último y un promedio ponderado por atención de los tokens del span. m(i) dice cuánto parece una mención; c(i, j) cuánto encaja j como antecedente de i (∘ es el producto elemento a elemento). Fórmulas tal como las presenta Jurafsky y Martin, capítulo 24."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Lo que hay que entender de esas fórmulas",
+      "md": "- **Representar un span.** Un span es un fragmento como *la directora financiera de Megabucks*. Su vector $g_i$ concatena tres cosas: el vector contextual del **primer** token, el del **último** y $h_{\\text{att}(i)}$, una suma ponderada de los tokens de adentro. Los pesos salen de un pequeño softmax que aprende a darle más peso a la palabra núcleo (*directora*). Así un span largo se resume en un vector de tamaño fijo.\n- **Dos preguntas separadas.** $m(i)$ responde «¿esto es una mención?»; $c(i,j)$ responde «suponiendo que lo sean, ¿*j* es antecedente de *i*?». El puntaje total suma las dos cosas, así que un par solo gana si ambos spans parecen menciones **y** encajan entre sí.\n- **La opción ε vale cero.** Es el punto de comparación: elegir un antecedente real exige $s(i,j) > 0$. Si todos los candidatos dan negativo, el modelo se abstiene.\n- **La poda es indispensable.** Un documento de $T$ tokens tiene $T(T+1)/2$ spans: 5.050 con 100 tokens y 125.250 con 500. Limitarlos a 10 tokens de largo los baja a 955 y 4.955, y después el puntaje $m(i)$ deja solo los mejores, para que comparar pares no sea cuadrático en un número enorme. Las cuentas están en el primer bloque de código.\n- **La pérdida tolera la ambigüedad.** El entrenamiento no obliga a elegir **un** antecedente correcto: maximiza la probabilidad total de **cualquier** antecedente de la cadena correcta, $L = \\sum_i -\\log \\sum_{\\hat y \\in Y(i) \\cap \\text{ORO}(i)} P(\\hat y)$. Si *i* no está en ninguna cadena del oro, la única respuesta correcta es ε. Por eso se la llama pérdida con **antecedente latente**: el modelo decide cuál de los antecedentes válidos usar."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: elegir antecedentes y medir el resultado",
+      "md": "Usamos el texto de Victoria Chen con puntajes **ilustrativos**, y después evaluamos una salida de juguete con dos métricas. El primer bloque de código reproduce todas las cuentas.",
+      "pasos": [
+        "**Puntajes de mención.** Supongamos m(Victoria Chen) = 2,0, m(Megabucks) = 1,5, m(Ella) = 1,0 y m(la empresa) = 0,5.",
+        "**Candidatos para «Ella».** Las opciones son Victoria Chen, Megabucks y ε. Con c(Ella, Victoria Chen) = 1,0 y c(Ella, Megabucks) = −2,0: s = 1,0 + 2,0 + 1,0 = **4,0** para Victoria Chen, s = 1,0 + 1,5 − 2,0 = **0,5** para Megabucks y s = **0** para ε.",
+        "**Softmax.** e⁴ ≈ 54,60, e^0,5 ≈ 1,65 y e⁰ = 1; la suma es 57,25. Probabilidades: 54,60 / 57,25 ≈ **0,954** para Victoria Chen, 0,029 para Megabucks y 0,017 para ε. Gana Victoria Chen.",
+        "**Candidatos para «la empresa».** Con c = −1,5, 2,5 y −1,0 frente a Victoria Chen, Megabucks y Ella: s = 0,5 + 2,0 − 1,5 = 1,0; s = 0,5 + 1,5 + 2,5 = **4,5**; s = 0,5 + 1,0 − 1,0 = 0,5; y ε = 0. Gana Megabucks con probabilidad ≈ 0,944.",
+        "**Evaluar con MUC.** Otro documento tiene cinco menciones; la referencia es R = {A, B, C}, {D, E} y el sistema devuelve H = {A, B}, {C, D, E}. MUC cuenta **enlaces**. Exhaustividad: la cadena {A, B, C} quedó partida en dos pedazos, así que conserva 3 − 2 = 1 de sus 2 enlaces; {D, E} está entera dentro de {C, D, E}: conserva 2 − 1 = 1 de 1. Exhaustividad = 2/3. Precisión: lo mismo mirado desde H: {A, B} cae en una cadena de R (1 de 1) y {C, D, E} en dos (3 − 2 = 1 de 2). Precisión = 2/3 y **F1 = 0,667**.",
+        "**Evaluar con B³.** B³ mira cada **mención**. Para A: su cadena en H es {A, B} y en R {A, B, C}; comparten 2, así que precisión 2/2 = 1 y exhaustividad 2/3. B da lo mismo. C: comparten solo {C}, precisión 1/3 y exhaustividad 1/3. D: comparten {D, E}, precisión 2/3 y exhaustividad 2/2 = 1. E igual que D. Promediando con peso 1/5: precisión = (1 + 1 + 1/3 + 2/3 + 2/3) / 5 = **0,733**; exhaustividad = (2/3 + 2/3 + 1/3 + 1 + 1) / 5 = 0,733; F1 = 0,733.",
+        "**Qué aprendimos.** Las dos métricas castigan el mismo error (C mal ubicada) de forma distinta: MUC solo cuenta enlaces rotos, B³ reparte el daño entre todas las menciones afectadas. Por eso los artículos reportan varias y su promedio."
+      ]
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Métricas de correferencia",
+      "columnas": [
+        "Métrica",
+        "Qué cuenta",
+        "Cuidado con"
+      ],
+      "filas": [
+        [
+          "MUC",
+          "enlaces: cuántas uniones de la referencia sobreviven en la salida",
+          "favorece cadenas grandes e ignora los singletons"
+        ],
+        [
+          "B³",
+          "por cada mención, cuánto se parecen su cadena en la salida y en la referencia",
+          "pondera todas las menciones por igual"
+        ],
+        [
+          "CEAF",
+          "el mejor emparejamiento uno a uno entre entidades de salida y de referencia (Luo, 2005)",
+          "hay una variante por menciones y otra por entidades (CEAF-e)"
+        ],
+        [
+          "CoNLL F1",
+          "el promedio de MUC, B³ y CEAF-e",
+          "es la cifra que se reporta en OntoNotes; esconde en qué métrica se gana"
+        ],
+        [
+          "BLANC, LEA",
+          "alternativas propuestas para corregir sesgos de las anteriores",
+          "se usan menos; conviene decir siempre cuál se reporta"
+        ]
+      ],
+      "pie": "Definiciones según el capítulo 24 de Jurafsky y Martin, que da las fórmulas de MUC y B³ y describe CoNLL F1 como el promedio de MUC, CEAF-e y B³."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Datos, sentido común y sesgo en correferencia",
+      "md": "**OntoNotes** es el corpus de referencia: alrededor de un millón de palabras anotadas en inglés y otro tanto en chino, más unas 300.000 de noticias en árabe, usado en la tarea compartida CoNLL 2012. Ojo con un detalle de anotación: **no marca los singletons**, que según Jurafsky y Martin son entre el 60 % y el 70 % de las entidades; tampoco los genéricos ni los pronombres pleonásticos. Un sistema entrenado ahí aprende a no proponer cadenas de una sola mención. Para español existe AnCora-CO, con unas 400.000 palabras en español y otras tantas en catalán.\n\n**Los esquemas de Winograd** muestran el límite de las pistas superficiales: «El concejo le negó el permiso a los manifestantes porque **ellos** temían la violencia» frente a «…porque **ellos** promovían la violencia». Cambia una palabra y cambia el antecedente; la gramática no alcanza, hace falta conocimiento del mundo. Levesque propuso en 2011 el *Winograd Schema Challenge*; hoy muchos de esos problemas los resuelven modelos de lenguaje preentrenados y ajustados sobre ellos, y por eso aparecieron conjuntos más difíciles.\n\n**El sesgo de género** es un problema medido. WinoBias (Zhao et al., 2018) arma pares como «La secretaria llamó al médico y le dijo a **él**» (estereotípico) frente a «…le dijo a **ella**» (antiestereotípico). Según el capítulo 24, los sistemas de todas las arquitecturas rinden en promedio **21 puntos de F1 menos** en los casos antiestereotípicos, y solo el 20 % de los pronombres con género de los datos de entrenamiento de OntoNotes son femeninos. Duplicar los datos cambiando el género y usar embeddings corregidos eliminó la brecha en WinoBias sin empeorar en OntoNotes. Si tu sistema resume historias clínicas o legajos, esto deja de ser un detalle académico: un pronombre mal resuelto le atribuye un dato a la persona equivocada."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Respuesta a preguntas: extraer o generar",
+      "md": "La **respuesta a preguntas** (*question answering*, QA) tiene varias variantes, y conviene separarlas:\n\n- **Extractiva** o **comprensión lectora**: te dan una pregunta y un pasaje, y la respuesta es **un fragmento literal** del pasaje. Es la tarea de SQuAD.\n- **Generativa**: el sistema **escribe** la respuesta con sus palabras, token por token. Es lo que hace un modelo de lenguaje cuando le preguntás algo.\n- **De libro cerrado** (*closed-book*): sin documentos; la respuesta sale del conocimiento guardado en los parámetros del modelo.\n- **De libro abierto** o **de dominio abierto**: primero se **recuperan** pasajes de una colección grande y después se lee o se genera sobre ellos. Es la receta *recuperar y leer*, que hoy llamamos **RAG** (lo vimos en E-013).\n\n**SQuAD** (*Stanford Question Answering Dataset*, Rajpurkar et al., 2016) instaló la versión extractiva: según el artículo de BERT, es «una colección de 100.000 pares de pregunta y respuesta escritos por personas» sobre párrafos de Wikipedia, y en cada caso la respuesta es un span del párrafo. **SQuAD 2.0** (2018) agregó preguntas **sin respuesta** en el pasaje: el sistema tiene que saber abstenerse, que es mucho más difícil que encontrar algo parecido. **Natural Questions** usa consultas reales y anónimas al buscador de Google, con una respuesta larga (un párrafo) y una corta (un span).\n\nLas dos métricas clásicas de QA extractiva son:\n\n- **Exact match (EM)**: 1 si la respuesta, después de normalizar (minúsculas, sin puntuación ni artículos), es idéntica a la correcta; 0 si no.\n- **F1 por tokens**: se tratan la predicción y la respuesta correcta como **bolsas de palabras**, se calculan precisión y exhaustividad sobre las palabras en común y se promedia el F1 entre todas las preguntas. Da crédito parcial: «4 de julio» frente a «el 4 de julio de 1776» saca EM = 0 pero F1 = 0,75 (3 palabras en común; precisión 3/3, exhaustividad 3/5).\n\nCuando hay varias respuestas correctas anotadas, se toma la mejor coincidencia con cualquiera de ellas."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "Predecir dónde empieza y dónde termina la respuesta",
+      "tex": "P_{\\text{inicio}}(i) = \\frac{e^{S \\cdot T_i}}{\\sum_k e^{S \\cdot T_k}}, \\qquad P_{\\text{fin}}(j) = \\frac{e^{E \\cdot T_j}}{\\sum_k e^{E \\cdot T_k}}, \\qquad \\text{span} = \\arg\\max_{j \\ge i}\\; S \\cdot T_i + E \\cdot T_j",
+      "pie": "T_i es el vector final de BERT para el token i del pasaje; S y E son los dos únicos vectores nuevos que se agregan al ajustar el modelo. Se entrena maximizando la suma de los log-verosimilitudes del inicio y el fin correctos (Devlin et al., 2018)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "QA extractiva con un transformer, paso por paso",
+      "md": "El artículo de BERT describe la receta que se volvió estándar:\n\n1. **Entrada empaquetada.** Pregunta y pasaje van en una sola secuencia: `[CLS] pregunta [SEP] pasaje [SEP]`, con un embedding de segmento distinto para cada parte. Así la atención propia (L-037) deja que cada token del pasaje «mire» la pregunta.\n2. **Dos vectores nuevos.** Se agregan solo $S$ (inicio) y $E$ (fin), de la misma dimensión que los vectores ocultos. El producto $S \\cdot T_i$ es el puntaje de que la respuesta empiece en el token *i*; un softmax sobre el pasaje lo convierte en probabilidad.\n3. **Entrenamiento.** La pérdida es menos la suma de los log de la probabilidad del inicio correcto y del fin correcto. Para SQuAD 1.1 usaron 3 épocas, tasa de aprendizaje 5e-5 y lotes de 32.\n4. **Decodificación.** Se busca el par $(i, j)$ con $j \\ge i$ que maximiza $S \\cdot T_i + E \\cdot T_j$. En la práctica también se limita el largo del span; si no, un inicio y un fin buenos pero lejanos dan una «respuesta» de media página.\n5. **Preguntas sin respuesta (SQuAD 2.0).** El «no hay respuesta» se modela como un span que empieza y termina en `[CLS]`, con puntaje $s_{\\text{null}} = S \\cdot C + E \\cdot C$. Se responde solo si el mejor span supera $s_{\\text{null}} + \\tau$, y el umbral $\\tau$ se elige en el conjunto de validación para maximizar F1. Es la misma idea que la opción ε de la correferencia: una alternativa explícita de **abstenerse**.\n\nUn detalle práctico: si el pasaje no entra en la ventana del modelo, se lo corta en **ventanas superpuestas**, se predice en cada una y se queda la de mejor puntaje. Y ojo con el desajuste entre tokens y caracteres: el modelo predice posiciones de **subpalabras** (L-053) y hay que mapearlas de vuelta al texto original para devolver la respuesta."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "BERT frente a personas en SQuAD (conjunto de prueba)",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "SQuAD 1.1, EM",
+            "SQuAD 1.1, F1",
+            "SQuAD 2.0, EM",
+            "SQuAD 2.0, F1"
+          ],
+          "datasets": [
+            {
+              "label": "Personas",
+              "data": [
+                82.3,
+                91.2,
+                86.9,
+                89.5
+              ]
+            },
+            {
+              "label": "BERT-Large",
+              "data": [
+                87.4,
+                93.2,
+                80.0,
+                83.1
+              ]
+            }
+          ]
+        },
+        "options": {
+          "plugins": {
+            "legend": {
+              "position": "bottom"
+            }
+          },
+          "scales": {
+            "y": {
+              "min": 70,
+              "max": 100,
+              "title": {
+                "display": true,
+                "text": "Puntaje (%)"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Datos reales de las tablas 2 y 3 del artículo de BERT (Devlin et al., 2018). En SQuAD 1.1 la barra de BERT es un ensamble ajustado antes con TriviaQA; en SQuAD 2.0 es un modelo único. En la versión sin preguntas imposibles, BERT superó el puntaje de las personas; cuando tuvo que saber abstenerse, quedó unos 7 puntos de EM por debajo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "QA generativa: escribir la respuesta",
+      "md": "En la QA **generativa** no hay span: un modelo codificador-decodificador o un modelo de lenguaje solo decodificador recibe la pregunta (y quizás pasajes) y **genera** la respuesta. Tiene ventajas claras: puede juntar información de varios lugares, reformular, responder «sí» o «no» aunque esas palabras no estén en el texto, y explicar. También tiene un costo: **puede inventar**. El capítulo 11 de Jurafsky y Martin cita un estudio de Dahl et al. (2024) en el que las respuestas sobre temas legales alucinaban **entre el 69 % y el 88 % de las veces**, y recuerda que los modelos están mal calibrados y no conocen datos privados ni posteriores a su entrenamiento.\n\nLa respuesta de la industria es **RAG**: recuperar los *k* pasajes más relevantes para la pregunta, armar un prompt con la pregunta y esos pasajes, y pedirle al modelo que responda **según esos documentos**, idealmente citándolos. Visto así, RAG es la QA de dominio abierto de siempre con un lector generativo en lugar del lector extractivo de BERT. La versión extractiva no desapareció: cuando necesitás que la respuesta sea **literal y verificable** (una fecha en un contrato, un número de expediente), elegir un span del documento es más seguro que dejar que un modelo lo reescriba.\n\nEvaluar QA generativa es más difícil. EM castiga respuestas correctas dichas de otra forma («el 4/7/1776»), y F1 por tokens premia respuestas largas que contienen la correcta y además un error. Por eso se combinan EM y F1 con jueces humanos, con modelos como juez (con los cuidados que vimos en L-051) y con métricas de **fidelidad a la fuente**: ¿cada afirmación está respaldada por un pasaje recuperado?"
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Traducción automática neuronal",
+      "md": "La traducción es la tarea que dio origen a los modelos **secuencia a secuencia**. El capítulo 13 de Jurafsky y Martin la plantea así: un **codificador** lee los tokens del idioma de origen $x_1, \\dots, x_n$ y produce representaciones $h$; un **decodificador** genera los tokens del idioma de destino de a uno, $y_{t+1} = \\text{decoder}(h, y_1, \\dots, y_t)$, y se entrena para maximizar $P(y_1, \\dots, y_m \\mid x_1, \\dots, x_n)$.\n\n**De la botella a la atención.** Los primeros modelos con redes recurrentes (L-036) resumían toda la oración de origen en **un solo vector**, el último estado del codificador: una botella por la que tenía que pasar una oración de cincuenta palabras. La **atención** resolvió eso dejando que, en cada paso, el decodificador consulte **todos** los estados del codificador y los pondere según lo que necesita para la próxima palabra. El transformer generalizó la idea: en cada bloque del decodificador hay una capa de **atención cruzada** donde las consultas salen del decodificador y las claves y valores del codificador:\n\n$Q = H^{dec} W_Q,\\quad K = H^{enc} W_K,\\quad V = H^{enc} W_V,\\quad \\text{CrossAttention}(Q,K,V) = \\text{softmax}\\!\\left(\\frac{QK^\\top}{\\sqrt{d_k}}\\right)V$\n\nLa atención propia del decodificador es **causal** (no puede mirar palabras futuras); la del codificador, no.\n\n**Entrenamiento con *teacher forcing*.** Al entrenar, en cada paso se le da al decodificador la palabra **correcta** anterior, no la que él mismo predijo, y la pérdida es la entropía cruzada de la palabra siguiente: $L = -\\log \\hat y_t[w_{t+1}]$. Es rápido y estable, pero crea un desajuste: al traducir de verdad, el modelo se alimenta de sus propias predicciones y nunca practicó recuperarse de un error propio (el llamado sesgo de exposición).\n\n**Tokens y datos.** Se usa un vocabulario de **subpalabras compartido** entre los dos idiomas (BPE, WordPiece o SentencePiece, típicamente de 8.000 a 32.000 piezas), lo que facilita copiar nombres propios. Los datos son **corpus paralelos**: Europarl, el corpus paralelo de las Naciones Unidas (unos 10 millones de oraciones), OpenSubtitles o ParaCrawl (223 millones de pares). Para corpus nuevos hay que **alinear oraciones**, con programación dinámica y similitud de embeddings multilingües, y filtrar pares ruidosos."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Codificador-decodificador con atención cruzada",
+      "mermaid": "flowchart LR\n  A[\"Origen: the cat is on the mat\"] --> B[\"Codificador: atención propia sin máscara\"]\n  B --> C[\"Estados del codificador: claves y valores\"]\n  D[\"Destino hasta ahora: el gato está\"] --> E[\"Decodificador: atención propia causal\"]\n  E --> F[\"Atención cruzada: consultas del decodificador\"]\n  C --> F\n  F --> G[\"Softmax sobre el vocabulario\"]\n  G --> H[\"Próxima palabra: sobre\"]\n  H -.->|\"se agrega a la salida\"| D",
+      "pie": "En cada paso, la atención cruzada decide qué palabras del origen mirar para elegir la próxima palabra del destino. Al entrenar, la entrada del decodificador es la traducción correcta (teacher forcing)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Decodificar: codicioso, en haz y por riesgo mínimo",
+      "md": "Entrenado el modelo, hay que **elegir** una traducción entre un número astronómico de secuencias posibles.\n\n- **Codicioso** (*greedy*): en cada paso, la palabra más probable. Es rápido, pero puede perder la mejor secuencia completa. En el ejemplo del capítulo 13, el primer paso elige «yes» porque tiene probabilidad 0,5, pero la secuencia «ok ok EOS» vale 0,4 × 0,7 × 1,0 = **0,28**, más que cualquier secuencia que empiece con «yes». El tercer bloque de código arma un árbol de juguete con ese camino (las demás probabilidades son ilustrativas) y lo reproduce: el codicioso termina con 0,20.\n- **Búsqueda en haz** (*beam search*): se mantienen las *k* mejores hipótesis parciales; en cada paso se extiende cada una con todo el vocabulario (*k × V* candidatas) y se vuelve a podar a *k*. Las hipótesis que terminan salen del haz, que se achica hasta vaciarse. En traducción se usan haces de **5 a 10**.\n- **Normalizar por largo.** Las hipótesis se puntúan con la suma de log-probabilidades, que siempre baja al agregar palabras, así que sin corrección el haz prefiere traducciones cortas. Se divide por el largo: $\\text{score}(y) = \\frac{1}{t}\\sum_i \\log P(y_i \\mid y_{<i}, x)$.\n- **Riesgo bayesiano mínimo** (MBR): se generan varias candidatas y se elige la que más se parece, según una métrica, a todas las demás: $\\hat y = \\arg\\max_{y} \\sum_{c} \\text{util}(y, c)$. La traducción «de consenso» suele ser mejor que la más probable; el capítulo 13 menciona buenos resultados con 32 a 64 muestras.\n\n**Pocos datos.** Para idiomas con poco texto paralelo hay dos trucos centrales. La **retrotraducción** (*backtranslation*): entrenás un sistema al revés (destino → origen), traducís texto monolingüe del idioma de destino y sumás esos pares sintéticos al entrenamiento; Edunov et al. (2018) estiman que rinden unas 2/3 de lo que rendiría la misma cantidad de texto paralelo real. Y los **modelos multilingües**: un solo modelo para muchos pares, con un token que indica el idioma de destino, que transfiere de idiomas emparentados."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "BLEU",
+      "tex": "p_n = \\frac{\\sum_{g \\in \\text{n-gramas(hip)}} \\min\\big(\\text{cuenta}_{\\text{hip}}(g),\\ \\text{cuenta}_{\\text{ref}}(g)\\big)}{\\sum_{g \\in \\text{n-gramas(hip)}} \\text{cuenta}_{\\text{hip}}(g)}, \\qquad \\text{BP} = \\begin{cases} 1 & c > r \\\\ e^{\\,1 - r/c} & c \\le r \\end{cases}, \\qquad \\text{BLEU} = \\text{BP} \\cdot \\exp\\Big(\\sum_{n=1}^{4} \\tfrac{1}{4} \\log p_n\\Big)",
+      "pie": "p_n es la precisión recortada de n-gramas (cada n-grama de la hipótesis cuenta como acierto a lo sumo tantas veces como aparece en la referencia); c es el largo de la hipótesis y r el de la referencia. BLEU se calcula a nivel de corpus: se suman aciertos y totales de todas las oraciones antes de dividir (Papineni et al., 2002, según lo describe el capítulo 13 de Jurafsky y Martin)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Medir una traducción",
+      "md": "Una traducción se juzga por **adecuación** (¿conserva el significado del original?) y **fluidez** (¿suena natural en el idioma de destino?). La evaluación **humana** es la más confiable: personas entrenadas puntúan esas dos dimensiones, ordenan candidatas o miden cuánto hay que **posteditar**. Como es cara, se usan métricas automáticas que comparan con una o más traducciones de referencia.\n\n**BLEU** cuenta cuántos **n-gramas de palabras** (de 1 a 4) de la hipótesis aparecen en la referencia. Tiene tres piezas que conviene entender una por una:\n\n- **Recorte** (*clipping*): sin él, «la la la la» tendría precisión de unigramas 1 contra una referencia con un solo «la». Con recorte, ese «la» cuenta una vez: 1/4.\n- **Media geométrica** de $p_1$ a $p_4$: premia que coincidan frases, no solo palabras sueltas. Su contracara: si **un** $p_n$ es cero, BLEU da cero. En una sola oración pasa seguido, por eso BLEU se calcula sobre todo el corpus (o con suavizado si se quiere por oración).\n- **Penalización por brevedad** (BP): BLEU solo mide precisión, así que una traducción de tres palabras correctas tendría precisión perfecta. BP la castiga cuando es más corta que la referencia.\n\nBLEU es sensible a cómo se tokeniza, y por eso se recomienda calcularlo con **SacreBLEU**, que fija la tokenización y deja los puntajes comparables entre artículos.\n\n**chrF** (Popović, 2015) trabaja con **n-gramas de caracteres** (ignorando espacios) y combina precisión y exhaustividad: $\\text{chrF}_\\beta = (1+\\beta^2)\\frac{\\text{chrP}\\cdot\\text{chrR}}{\\beta^2\\,\\text{chrP} + \\text{chrR}}$, con β = 2 para pesar más la exhaustividad. Como mira caracteres, da crédito parcial a variantes morfológicas (*traduje*/*tradujo*), algo valioso en idiomas como el español. En el ejemplo del capítulo 13, la referencia «witness for the past» y la hipótesis «witness of the past» dan chrF ≈ 0,86, y el código de abajo llega al mismo valor (0,856).\n\n**Métricas aprendidas.** COMET y BLEURT son modelos entrenados para predecir puntajes humanos; BERTScore empareja cada token con el más parecido de la otra oración usando embeddings contextuales y calcula precisión, exhaustividad y F1 con esas similitudes. Captan sinónimos y paráfrasis que BLEU no ve. Ninguna métrica automática mide coherencia entre oraciones, y todas comparan mal sistemas muy distintos entre sí. Para decir que un sistema es mejor que otro, el capítulo 13 recomienda **pruebas de significancia** con bootstrap pareado: remuestrear el conjunto de prueba muchas veces y ver en qué fracción gana cada uno."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Cuánto descuenta la penalización por brevedad",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "0,5",
+            "0,6",
+            "0,7",
+            "0,8",
+            "0,9",
+            "0,95",
+            "1,0",
+            "1,1",
+            "1,2"
+          ],
+          "datasets": [
+            {
+              "label": "BP según largo de la hipótesis / largo de la referencia",
+              "data": [
+                0.368,
+                0.513,
+                0.651,
+                0.779,
+                0.895,
+                0.949,
+                1.0,
+                1.0,
+                1.0
+              ]
+            }
+          ]
+        },
+        "options": {
+          "plugins": {
+            "legend": {
+              "position": "bottom"
+            }
+          },
+          "scales": {
+            "y": {
+              "min": 0,
+              "max": 1.05,
+              "title": {
+                "display": true,
+                "text": "BP"
+              }
+            },
+            "x": {
+              "title": {
+                "display": true,
+                "text": "c / r"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Calculado con BP = e^(1 − r/c) para c ≤ r y BP = 1 para c > r. Una traducción con el 80 % del largo de la referencia pierde el 22 % de su BLEU aunque cada palabra sea correcta; con la mitad del largo, queda con el 37 %."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Correferencia de juguete: puntajes por spans, MUC y B³",
+      "lenguaje": "python",
+      "codigo": "import math\n\n# 1) Puntajes del modelo por spans (valores ilustrativos de juguete)\nmenciones = [\"Victoria Chen\", \"Megabucks\", \"Ella\", \"la empresa\"]\nm = {0: 2.0, 1: 1.5, 2: 1.0, 3: 0.5}            # puntaje de mención m(i)\nc = {(2, 0): 1.0, (2, 1): -2.0,                  # c(i, j): ¿j es antecedente de i?\n     (3, 0): -1.5, (3, 1): 2.5, (3, 2): -1.0}\n\ndef antecedente(i):\n    s = {\"ε\": 0.0}                                # s(i, ε) = 0: \"no tiene antecedente\"\n    for j in range(i):\n        s[menciones[j]] = m[i] + m[j] + c[(i, j)]\n    z = sum(math.exp(v) for v in s.values())\n    probs = {k: math.exp(v) / z for k, v in s.items()}\n    return max(probs, key=probs.get), probs\n\nfor i in (2, 3):\n    mejor, probs = antecedente(i)\n    print(menciones[i], \"->\", mejor, {k: round(p, 3) for k, p in probs.items()})\n\n# 2) Métricas MUC y B³ (referencia R e hipótesis H como listas de cadenas)\nR = [{\"A\", \"B\", \"C\"}, {\"D\", \"E\"}]\nH = [{\"A\", \"B\"}, {\"C\", \"D\", \"E\"}]\n\ndef muc(clave, respuesta):\n    num = den = 0\n    for S in clave:\n        partes = sum(1 for T in respuesta if S & T) + len(S - set().union(*respuesta))\n        num += len(S) - partes\n        den += len(S) - 1\n    return num / den\n\ndef b3(R, H):\n    menc = set().union(*R)\n    cadena = lambda x, C: next(S for S in C if x in S)\n    P = sum(len(cadena(x, H) & cadena(x, R)) / len(cadena(x, H)) for x in menc) / len(menc)\n    Rc = sum(len(cadena(x, H) & cadena(x, R)) / len(cadena(x, R)) for x in menc) / len(menc)\n    return P, Rc\n\nf1 = lambda p, r: 2 * p * r / (p + r)\nr_muc, p_muc = muc(R, H), muc(H, R)\nprint(f\"MUC  P={p_muc:.3f} R={r_muc:.3f} F1={f1(p_muc, r_muc):.3f}\")\np_b3, r_b3 = b3(R, H)\nprint(f\"B3   P={p_b3:.3f} R={r_b3:.3f} F1={f1(p_b3, r_b3):.3f}\")\n\n# 3) ¿Cuántos spans candidatos hay en un documento de T tokens?\nfor T in (20, 100, 500):\n    todos = T * (T + 1) // 2\n    hasta10 = sum(min(10, T - i) for i in range(T))\n    print(f\"T={T}: todos los spans={todos}, con largo <= 10: {hasta10}\")\n",
+      "salida": "Ella -> Victoria Chen {'ε': 0.017, 'Victoria Chen': 0.954, 'Megabucks': 0.029}\nla empresa -> Megabucks {'ε': 0.01, 'Victoria Chen': 0.028, 'Megabucks': 0.944, 'Ella': 0.017}\nMUC  P=0.667 R=0.667 F1=0.667\nB3   P=0.733 R=0.733 F1=0.733\nT=20: todos los spans=210, con largo <= 10: 155\nT=100: todos los spans=5050, con largo <= 10: 955\nT=500: todos los spans=125250, con largo <= 10: 4955",
+      "pie": "Corre con Python 3, solo biblioteca estándar. Los puntajes m(i) y c(i, j) son inventados para el ejemplo; en un sistema real salen de redes entrenadas sobre OntoNotes. La última parte muestra por qué hace falta limitar el largo de los spans."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "QA extractiva: mejor span, sin respuesta, exact match y F1",
+      "lenguaje": "python",
+      "codigo": "import re\nfrom collections import Counter\nimport numpy as np\n\n# 1) Elegir el mejor span a partir de los logits de inicio y fin (como BERT en SQuAD)\npasaje = \"La Declaración de Independencia se firmó el 4 de julio de 1776 en Filadelfia\".split()\nrng = np.random.default_rng(0)\ninicio = rng.normal(0, 1, len(pasaje)); fin = rng.normal(0, 1, len(pasaje))\ninicio[pasaje.index(\"4\")] += 4.0          # el modelo \"cree\" que la respuesta empieza en \"4\"\nfin[pasaje.index(\"1776\")] += 4.0          # ...y termina en \"1776\"\n\ndef mejor_span(inicio, fin, largo_max=8):\n    mejor, puntaje = None, -np.inf\n    for i in range(len(inicio)):\n        for j in range(i, min(i + largo_max, len(fin))):     # solo j >= i y largo acotado\n            if inicio[i] + fin[j] > puntaje:\n                mejor, puntaje = (i, j), inicio[i] + fin[j]\n    return mejor, puntaje\n\nsoftmax = lambda x: np.exp(x - x.max()) / np.exp(x - x.max()).sum()\n(i, j), s = mejor_span(inicio, fin)\nprint(\"respuesta:\", \" \".join(pasaje[i:j + 1]), f\"| puntaje {s:.2f}\")\nprint(f\"P(inicio) = {softmax(inicio)[i]:.3f}  P(fin) = {softmax(fin)[j]:.3f}\")\n\n# SQuAD 2.0: comparar contra el \"sin respuesta\" (span [CLS]-[CLS]) con un umbral tau\ns_null, tau = 1.5, 0.0\nprint(\"¿responde?\", s > s_null + tau)\n\n# 2) Exact match y F1 por tokens, con una normalización simple\nARTICULOS = {\"el\", \"la\", \"los\", \"las\", \"un\", \"una\"}\ndef normalizar(t):\n    t = re.sub(r\"[^\\w\\s]\", \" \", t.lower())\n    return [w for w in t.split() if w not in ARTICULOS]\n\ndef em(pred, oro):\n    return float(normalizar(pred) == normalizar(oro))\n\ndef f1(pred, oro):\n    p, o = normalizar(pred), normalizar(oro)\n    comunes = sum((Counter(p) & Counter(o)).values())\n    if comunes == 0:\n        return 0.0\n    prec, rec = comunes / len(p), comunes / len(o)\n    return 2 * prec * rec / (prec + rec)\n\nfor pred in [\"el 4 de julio de 1776\", \"4 de julio\", \"en 1776\", \"Filadelfia\"]:\n    print(f\"{pred!r:26} EM={em(pred, 'El 4 de julio de 1776.'):.0f}  F1={f1(pred, 'El 4 de julio de 1776.'):.3f}\")\n",
+      "salida": "respuesta: 4 de julio de 1776 | puntaje 9.04\nP(inicio) = 0.910  P(fin) = 0.784\n¿responde? True\n'el 4 de julio de 1776'    EM=1  F1=1.000\n'4 de julio'               EM=0  F1=0.750\n'en 1776'                  EM=0  F1=0.286\n'Filadelfia'               EM=0  F1=0.000",
+      "pie": "Corre con Python 3 y numpy. Los logits son aleatorios con un empujón en el inicio y el fin correctos, para imitar lo que devolvería un modelo entrenado. La normalización quita artículos en español, como el evaluador de SQuAD los quita en inglés."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "BLEU y chrF desde cero, y búsqueda codiciosa frente a búsqueda en haz",
+      "lenguaje": "python",
+      "codigo": "import math\nfrom collections import Counter\n\ndef ngramas(toks, n):\n    return Counter(tuple(toks[i:i + n]) for i in range(len(toks) - n + 1))\n\ndef bleu(hip, ref, N=4):\n    \"\"\"BLEU de una oración, sin suavizado: precisiones recortadas, media geométrica y penalización por brevedad.\"\"\"\n    h, r = hip.split(), ref.split()\n    precisiones = []\n    for n in range(1, N + 1):\n        cand = ngramas(h, n)\n        recortados = sum(min(k, ngramas(r, n)[g]) for g, k in cand.items())   # clipping\n        precisiones.append(recortados / max(1, sum(cand.values())))\n    bp = 1.0 if len(h) > len(r) else math.exp(1 - len(r) / len(h))\n    if min(precisiones) == 0:\n        return 0.0, precisiones, bp\n    return bp * math.exp(sum(math.log(p) for p in precisiones) / N), precisiones, bp\n\nref = \"el gato está sobre la alfombra\"\nfor hip, N in [(\"el gato está en la alfombra\", 4), (\"el gato está en la alfombra\", 2),\n               (\"el gato está\", 2), (\"la la la la\", 1)]:\n    b, ps, bp = bleu(hip, ref, N)\n    print(f\"BLEU-{N} {hip!r:30} p={[round(p, 3) for p in ps]} BP={bp:.3f} -> {b:.3f}\")\n\ndef chrf(hip, ref, k=2, beta=2):\n    \"\"\"chrF: F-beta sobre n-gramas de caracteres (1..k), ignorando espacios.\"\"\"\n    h, r = hip.replace(\" \", \"\"), ref.replace(\" \", \"\")\n    P, R = [], []\n    for n in range(1, k + 1):\n        ch, cr = ngramas(list(h), n), ngramas(list(r), n)\n        comunes = sum((ch & cr).values())\n        P.append(comunes / sum(ch.values())); R.append(comunes / sum(cr.values()))\n    p, r_ = sum(P) / k, sum(R) / k\n    return (1 + beta**2) * p * r_ / (beta**2 * p + r_)\n\nprint(f\"chrF2 'witness of the past' = {chrf('witness of the past', 'witness for the past'):.3f}\")\nprint(f\"chrF2 'past witness'        = {chrf('past witness', 'witness for the past'):.3f}\")\n\n# Búsqueda codiciosa frente a búsqueda en haz sobre un árbol de juguete\nP = {(): {\"ok\": .4, \"yes\": .5, \"</s>\": .1},\n     (\"ok\",): {\"ok\": .7, \"yes\": .2, \"</s>\": .1},\n     (\"yes\",): {\"ok\": .3, \"yes\": .3, \"</s>\": .4}}\nsig = lambda pref: P.get(pref, {\"</s>\": 1.0})        # en prefijos más largos solo queda terminar\n\ndef codiciosa():\n    pref, prob = (), 1.0\n    while not pref or pref[-1] != \"</s>\":\n        w, p = max(sig(pref).items(), key=lambda kv: kv[1])\n        pref, prob = pref + (w,), prob * p\n    return pref, prob\n\ndef haz(k=2):\n    vivos, terminados = [((), 0.0)], []\n    while vivos:\n        cand = [(pref + (w,), lp + math.log(p)) for pref, lp in vivos for w, p in sig(pref).items()]\n        cand.sort(key=lambda x: -x[1])\n        vivos = []\n        for pref, lp in cand[:k]:\n            (terminados if pref[-1] == \"</s>\" else vivos).append((pref, lp))\n        k -= sum(1 for pref, _ in cand[:k] if pref[-1] == \"</s>\")   # el haz se achica\n    pref, lp = max(terminados, key=lambda x: x[1])\n    return pref, math.exp(lp)\n\nfor nombre, (pref, p) in [(\"codiciosa\", codiciosa()), (\"haz k=2  \", haz(2))]:\n    print(nombre, \" \".join(pref), f\"P = {p:.2f}\")\n",
+      "salida": "BLEU-4 'el gato está en la alfombra'  p=[0.833, 0.6, 0.25, 0.0] BP=1.000 -> 0.000\nBLEU-2 'el gato está en la alfombra'  p=[0.833, 0.6] BP=1.000 -> 0.707\nBLEU-2 'el gato está'                 p=[1.0, 1.0] BP=0.368 -> 0.368\nBLEU-1 'la la la la'                  p=[0.25] BP=0.607 -> 0.152\nchrF2 'witness of the past' = 0.856\nchrF2 'past witness'        = 0.652\ncodiciosa yes </s> P = 0.20\nhaz k=2   ok ok </s> P = 0.28",
+      "pie": "Corre con Python 3, solo biblioteca estándar. Es BLEU por oración y sin suavizado, para ver cada pieza; para reportar resultados usá SacreBLEU a nivel de corpus. El árbol del haz usa el camino «ok ok» del capítulo 13 y probabilidades ilustrativas para el resto."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Lo mismo con modelos preentrenados (Hugging Face)",
+      "lenguaje": "python",
+      "codigo": "from transformers import pipeline\n\n# QA extractiva: el pipeline usa un modelo ajustado en SQuAD y devuelve span, puntaje y posiciones\nqa = pipeline(\"question-answering\")\nr = qa(question=\"When was the Declaration of Independence signed?\",\n       context=\"The Declaration of Independence was signed on July 4, 1776 in Philadelphia.\")\nprint(r[\"answer\"], round(r[\"score\"], 3), r[\"start\"], r[\"end\"])\n\n# Traducción: un modelo codificador-decodificador con búsqueda en haz\ntraductor = pipeline(\"translation_en_to_fr\")\nprint(traductor(\"The cat is on the mat.\", num_beams=5, max_length=40)[0][\"translation_text\"])\n\n# Métricas estándar de traducción, con tokenización fija\nimport sacrebleu\nhip = [\"el gato está en la alfombra\"]\nref = [[\"el gato está sobre la alfombra\"]]\nprint(sacrebleu.corpus_bleu(hip, ref).score, sacrebleu.corpus_chrf(hip, ref).score)\n",
+      "pie": "Necesita `pip install transformers torch sentencepiece sacrebleu` y conexión para descargar los modelos por defecto de cada pipeline; no se ejecutó acá. SacreBLEU devuelve los puntajes en escala de 0 a 100 y suaviza los n-gramas sin coincidencias, así que no va a dar el 0 del BLEU-4 sin suavizado del bloque anterior. Las versiones en Python puro de arriba sí corren y muestran qué hace cada pieza."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Errores y confusiones comunes",
+      "columnas": [
+        "Error",
+        "Por qué engaña",
+        "Cómo pensarlo"
+      ],
+      "filas": [
+        [
+          "Tratar la correferencia como clasificar pares sueltos",
+          "un clasificador de pares da buena exactitud",
+          "las decisiones tienen que ser consistentes: ranking con opción ε y clausura transitiva"
+        ],
+        [
+          "Reportar una sola métrica de correferencia",
+          "un número es más fácil de comparar",
+          "MUC, B³ y CEAF castigan errores distintos; se reporta el promedio CoNLL y conviene mirar las tres"
+        ],
+        [
+          "Elegir inicio y fin por separado",
+          "cada argmax por su lado parece correcto",
+          "puede dar fin antes que inicio o un span enorme: se maximiza la suma con j ≥ i y largo acotado"
+        ],
+        [
+          "Medir QA con EM solo",
+          "es simple y estricto",
+          "castiga respuestas correctas con otra forma; F1 da crédito parcial y ayuda a ver errores de borde"
+        ],
+        [
+          "Creer que un BLEU alto prueba una buena traducción",
+          "correlaciona con juicios humanos a nivel de corpus",
+          "no mide significado ni coherencia; combiná con chrF, COMET y evaluación humana"
+        ],
+        [
+          "Comparar BLEU de artículos distintos",
+          "es la misma métrica",
+          "cambia con la tokenización y el número de referencias: usá SacreBLEU y el mismo conjunto de prueba"
+        ],
+        [
+          "Haz más ancho siempre es mejor",
+          "busca más secuencias",
+          "sin normalizar por largo prefiere traducciones cortas; más allá de 5 a 10 rara vez mejora"
+        ],
+        [
+          "Usar QA generativa donde hace falta una cita literal",
+          "la respuesta suena segura",
+          "puede reescribir o inventar; para datos exactos, extraé el span o exigí cita de la fuente"
+        ]
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Casos reales",
+      "md": "**BERT y SQuAD (2018).** El artículo de BERT de Devlin y otros mostró el patrón que después se repitió en todo NLP: un modelo preentrenado con dos vectores agregados (*S* y *E*) superó a las arquitecturas de QA diseñadas a mano. En SQuAD 1.1, su mejor sistema obtuvo 87,4 de EM y 93,2 de F1 en el conjunto de prueba, por encima del 82,3 y 91,2 de las personas. Pero en SQuAD 2.0, donde hay que reconocer las preguntas imposibles, el modelo único quedó en 80,0 y 83,1 frente al 86,9 y 89,5 humano. Moraleja que sigue vigente con los modelos generativos: **encontrar algo plausible es más fácil que saber cuándo no hay respuesta**.\n\n**Sesgo de género en traducción.** El capítulo 13 cita a Prates et al. (2019): el húngaro usa el mismo pronombre «ő» para él y ella, y los sistemas de traducción producían «ő egy ápoló» como «*she* is a nurse» y «ő egy vezérigazgató» como «*he* is a CEO». El modelo no sabía el género: lo **inventó** según lo frecuente en sus datos. WinoMT (Stanovsky et al., 2019) midió que los sistemas rinden peor en roles de género no estereotípicos. Es el mismo problema que WinoBias en correferencia, visto desde la traducción: cuando el texto no alcanza para decidir, el modelo completa con estadística, y la estadística arrastra estereotipos."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: medí una traducción, una respuesta y una salida de correferencia",
+      "md": "Resolvelo en papel y comprobalo cambiando los datos en los bloques de código. Referencia de traducción: «el gato está sobre la alfombra».",
+      "pasos": [
+        "**BLEU.** Para la hipótesis «el gato está en la alfombra», calculá p₁, p₂, p₃ y p₄ con recorte. ¿Cuánto da BLEU-4 sin suavizado y por qué? ¿Y BLEU-2 (media geométrica de p₁ y p₂)?",
+        "**Brevedad.** Para la hipótesis «el gato está», calculá p₁, p₂, BP y BLEU-2.",
+        "**QA.** La respuesta correcta es «El 4 de julio de 1776.» y el sistema responde «en 1776». Calculá EM y F1 por tokens (sacando artículos y puntuación).",
+        "**Correferencia.** Con la referencia R = {A, B, C}, {D, E}, otro sistema devuelve H = {A, B, C, D, E} (todo junto). Calculá precisión y exhaustividad de MUC. ¿Qué te dice el resultado sobre MUC?"
+      ],
+      "listo": "Lo tenés cuando: (1) contaste n-gramas de la hipótesis y recortaste con la referencia, y viste que un p₄ = 0 anula la media geométrica; (2) usaste BP = e^(1 − r/c) con r = 6 y c = 3; (3) armaste las bolsas de tokens normalizadas y calculaste precisión y exhaustividad; (4) contaste enlaces de la referencia que sobreviven y enlaces de la hipótesis que son correctos.",
+      "solucion": "**(1)** Unigramas: 5 de 6 aparecen («en» no): p₁ = **5/6 ≈ 0,833**. Bigramas: «el gato», «gato está» y «la alfombra» sí; «está en» y «en la» no: p₂ = **3/5 = 0,6**. Trigramas: solo «el gato está»: p₃ = **1/4**. Cuatrigramas: ninguno de los 3: p₄ = **0**, así que BLEU-4 sin suavizado = **0**, porque log 0 = −∞ en la media geométrica. BLEU-2 = √(0,833 × 0,6) = √0,5 ≈ **0,707**, con BP = 1 porque los largos son iguales. **(2)** p₁ = 3/3 = 1 y p₂ = 2/2 = 1, pero c = 3 y r = 6: BP = e^(1 − 2) = e⁻¹ ≈ **0,368**, y BLEU-2 = **0,368**. Precisión perfecta no salva a una traducción incompleta. **(3)** Normalizado, la respuesta correcta es [4, de, julio, de, 1776] y la predicción [en, 1776]. Comparten 1 token: precisión 1/2, exhaustividad 1/5, F1 = 2 × 0,5 × 0,2 / 0,7 ≈ **0,286**, y EM = **0**. **(4)** Exhaustividad: {A, B, C} queda entera en una cadena de H (2 de 2 enlaces) y {D, E} también (1 de 1): **3/3 = 1**. Precisión: la única cadena de H, {A, B, C, D, E}, tiene 4 enlaces y R la parte en 2 pedazos, así que acierta 5 − 2 = 3: **3/4 = 0,75**. F1 ≈ 0,857 por juntar todo en una sola cadena: MUC favorece las cadenas grandes, que es justamente por qué no se lo usa solo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Dónde encaja todo esto hoy",
+      "md": "Con los modelos de lenguaje grandes, estas tres tareas dejaron de ser sistemas separados y pasaron a ser **capacidades** de un mismo modelo: le pedís que traduzca, que responda o que diga a quién se refiere un pronombre, y lo hace. Eso no vuelve inútil lo que viste acá, por tres razones:\n\n- **Las métricas siguen siendo estas.** Cuando un proveedor dice que su modelo traduce mejor, lo mide con chrF, COMET o BLEU; cuando evalúa QA, con EM y F1 o variantes. Si no sabés qué miden, no podés leer un *benchmark* (L-051 lo amplía).\n- **Los modelos chicos y especializados siguen en producción.** Un lector extractivo o un traductor codificador-decodificador ajustado para tu dominio puede ser más barato, más rápido y más fácil de auditar que un modelo general, sobre todo si lo corrés en tu propia infraestructura.\n- **Los problemas de fondo no cambiaron.** Saber abstenerse (ε en correferencia, `[CLS]` en SQuAD 2.0), no inventar cuando el texto no alcanza (el género en la traducción) y evaluar con más de un número son exactamente los desafíos de cualquier asistente basado en LLM.\n\nUn flujo realista para documentos en español: resolvés correferencias para que cada fragmento recuperado diga *Megabucks* y no *la empresa*, recuperás pasajes, extraés o generás la respuesta citando la fuente, y si el usuario lo pide en otro idioma, traducís y medís con chrF sobre un conjunto propio."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Correferencia, respuesta a preguntas y traducción usan el **mismo codificador contextual** con cabezas distintas: puntuar **spans y antecedentes** con una opción ε para «nada», predecir **inicio y fin** con dos vectores (y un `[CLS]` para «no hay respuesta»), o **generar** con un decodificador que mira al origen por **atención cruzada** y elige con **búsqueda en haz**. Cada tarea tiene su métrica, y entenderla es parte del modelo: **MUC, B³ y CEAF** para cadenas, **exact match y F1** para respuestas, **BLEU y chrF** para traducciones. Y en las tres, lo difícil no es encontrar algo plausible, sino saber cuándo el texto no alcanza."
+    }
+  ],
+  "resumen": [
+    "La resolución de correferencias detecta menciones y las agrupa en cadenas; el modelo por spans de Lee et al. (2017) puntúa cada span como mención y cada par como antecedente, con una opción ε de valor cero para las menciones nuevas.",
+    "La correferencia se evalúa con MUC, B³ y CEAF, que castigan los errores de forma distinta, y se reporta su promedio CoNLL F1; los esquemas de Winograd y WinoBias muestran que hace falta conocimiento del mundo y que hay sesgo de género medible.",
+    "En QA extractiva, como en SQuAD, el modelo predice el token de inicio y el de fin con dos vectores S y E y elige el mejor span con j ≥ i; SQuAD 2.0 agrega la opción de no responder.",
+    "La QA generativa escribe la respuesta y puede inventar, por eso se combina con recuperación de documentos (RAG) y se evalúa con exact match, F1 y fidelidad a la fuente.",
+    "La traducción neuronal usa un codificador-decodificador con atención cruzada, se entrena con teacher forcing y se decodifica con búsqueda en haz normalizada por largo.",
+    "BLEU mide precisión recortada de n-gramas con penalización por brevedad y chrF mide n-gramas de caracteres; ninguna reemplaza a la evaluación humana ni a métricas aprendidas como COMET."
+  ],
+  "glosario": [
+    {
+      "es": "Resolución de correferencias",
+      "en": "coreference resolution",
+      "def": "Tarea de detectar las menciones de un texto y agrupar en cadenas las que se refieren a la misma entidad."
+    },
+    {
+      "es": "Mención",
+      "en": "mention",
+      "def": "Fragmento del texto (nombre, frase nominal o pronombre) que se refiere a una entidad del discurso."
+    },
+    {
+      "es": "Ranking de menciones",
+      "en": "mention ranking",
+      "def": "Modelo de correferencia que, para cada mención, elige un único antecedente entre las anteriores o la opción ε de no tener antecedente."
+    },
+    {
+      "es": "Esquema de Winograd",
+      "en": "Winograd schema",
+      "def": "Par de oraciones que difieren en una palabra y cambian el antecedente de un pronombre; exige conocimiento del mundo."
+    },
+    {
+      "es": "Respuesta a preguntas extractiva",
+      "en": "extractive question answering",
+      "def": "Variante de QA en la que la respuesta es un fragmento literal de un pasaje, predicho por su token de inicio y su token de fin."
+    },
+    {
+      "es": "Exact match",
+      "en": "exact match",
+      "def": "Métrica que vale 1 si la respuesta normalizada es idéntica a la correcta y 0 si no."
+    },
+    {
+      "es": "chrF",
+      "en": "character n-gram F-score",
+      "def": "Métrica de traducción que combina precisión y exhaustividad de n-gramas de caracteres con un F-beta."
+    },
+    {
+      "es": "Retrotraducción",
+      "en": "backtranslation",
+      "def": "Técnica que traduce texto monolingüe del idioma de destino con un sistema inverso para crear pares de entrenamiento sintéticos."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "En el modelo por spans de Lee et al., ¿para qué sirve que s(i, ε) = 0?",
+      "opciones": [
+        "Para que todos los spans sean menciones",
+        "Para que el modelo se abstenga de unir una mención si ningún antecedente tiene puntaje positivo",
+        "Para acelerar el softmax",
+        "Para que la pérdida sea convexa"
+      ],
+      "correcta": 1,
+      "explicacion": "ε es la referencia: un antecedente real solo gana si **s(i, j) > 0**; si no, la mención se trata como nueva o no anafórica."
+    },
+    {
+      "pregunta": "Referencia R = {A, B, C}, {D, E}; salida H = {A, B}, {C, D, E}. ¿Cuánto da la exhaustividad de MUC?",
+      "opciones": [
+        "1/3",
+        "1/2",
+        "3/4",
+        "2/3"
+      ],
+      "correcta": 3,
+      "explicacion": "{A, B, C} conserva 1 de sus 2 enlaces y {D, E} conserva 1 de 1: **2/3**."
+    },
+    {
+      "pregunta": "¿Cómo elige BERT la respuesta en SQuAD 1.1?",
+      "opciones": [
+        "Maximiza S·Tᵢ + E·Tⱼ sobre los pares con j ≥ i",
+        "Genera la respuesta palabra por palabra",
+        "Elige la oración del pasaje más parecida a la pregunta",
+        "Clasifica la pregunta en una de 100.000 respuestas posibles"
+      ],
+      "correcta": 0,
+      "explicacion": "Dos vectores, **S** para el inicio y **E** para el fin, puntúan cada token; el span es el par con mayor suma y fin no anterior al inicio."
+    },
+    {
+      "pregunta": "La respuesta correcta es «el 4 de julio de 1776» y el sistema dice «4 de julio». Quitando artículos, ¿cuánto dan EM y F1?",
+      "opciones": [
+        "EM = 1, F1 = 1",
+        "EM = 0, F1 = 0",
+        "EM = 0, F1 = 0,75",
+        "EM = 0, F1 = 0,5"
+      ],
+      "correcta": 2,
+      "explicacion": "Comparten 3 tokens: precisión 3/3 y exhaustividad 3/5, así que **F1 = 0,75**; no es idéntica, así que EM = 0."
+    },
+    {
+      "pregunta": "Una traducción tiene la mitad de largo que la referencia y todas sus palabras son correctas. ¿Qué hace BLEU?",
+      "opciones": [
+        "Le da 1 porque la precisión es perfecta",
+        "La multiplica por una penalización por brevedad e^(1 − 2) ≈ 0,37",
+        "La descarta del corpus",
+        "Le suma un bono por concisión"
+      ],
+      "correcta": 1,
+      "explicacion": "BLEU mide precisión, así que necesita la **penalización por brevedad**: con c/r = 0,5, BP = e^(1 − r/c) = e⁻¹ ≈ 0,37."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Stanford Online, CS224N Natural Language Processing with Deep Learning (página oficial de la materia, con el tema «coreference, question answering, and machine translation»)",
+      "url": "https://online.stanford.edu/courses/cs224n-natural-language-processing-deep-learning"
+    },
+    {
+      "nombre": "Stanford Online, Artificial Intelligence Graduate Certificate (lista de materias, CS224N como optativa)",
+      "url": "https://online.stanford.edu/programs/artificial-intelligence-graduate-certificate"
+    },
+    {
+      "nombre": "Stanford CS224N, sitio del curso (programa y lecturas 2026)",
+      "url": "https://web.stanford.edu/class/cs224n/"
+    },
+    {
+      "nombre": "Jurafsky y Martin, Speech and Language Processing (3.ª ed., borrador), capítulo 24: Coreference Resolution and Entity Linking (PDF)",
+      "url": "https://web.stanford.edu/~jurafsky/slp3/24.pdf"
+    },
+    {
+      "nombre": "Jurafsky y Martin, Speech and Language Processing (3.ª ed., borrador), capítulo 13: Machine Translation (PDF)",
+      "url": "https://web.stanford.edu/~jurafsky/slp3/13.pdf"
+    },
+    {
+      "nombre": "Jurafsky y Martin, Speech and Language Processing (3.ª ed., borrador), capítulo 11: Information Retrieval and RAG (PDF)",
+      "url": "https://web.stanford.edu/~jurafsky/slp3/11.pdf"
+    },
+    {
+      "nombre": "Devlin et al. (2018), BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding (arXiv, con el ajuste para SQuAD 1.1 y 2.0)",
+      "url": "https://arxiv.org/pdf/1810.04805.pdf"
+    }
+  ],
+  "verificado": "2026-12-21",
+  "videos": []
+}

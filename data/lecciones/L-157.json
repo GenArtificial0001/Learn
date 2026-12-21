@@ -1,0 +1,512 @@
+{
+  "id": "L-157",
+  "titulo": "Aplicaciones de las CNN: verificación facial con redes siamesas y transferencia de estilo neuronal",
+  "subtitulo": "Vas a poder construir un verificador de caras que reconoce a alguien con una sola foto y pintar una foto con el estilo de un cuadro, entendiendo cada fórmula.",
+  "modulo": "Visión y lenguaje avanzados",
+  "minutos": 47,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Distinguir **verificación (1:1)**, **reconocimiento (1:K)** y **clasificación**, y explicar por qué las caras piden **aprendizaje de una sola muestra**",
+    "Describir una **red siamesa** con embedding normalizado y calcular a mano la **pérdida de tripletes** con margen α",
+    "Clasificar tripletes en **fáciles, semidifíciles y difíciles** y explicar el **minado en línea** de FaceNet",
+    "Elegir un **umbral** con **VAL y FAR** y reconocer los **sesgos demográficos** que midió el NIST",
+    "Calcular una **matriz de Gram** y las **pérdidas de contenido y estilo** de Gatys, y explicar por qué el estilo ignora las posiciones",
+    "Implementar ambas ideas en NumPy y leer las versiones con **PyTorch**, **VGG-19** y **pérdidas perceptuales**"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en esta lección",
+      "md": "Esta lección existe porque el **Artificial Intelligence Graduate Certificate** de Stanford, que Learn publica, incluye como electiva **CS230 Deep Learning**, y su temario oficial pide las redes convolucionales con sus aplicaciones. Clasificación y detección ya las tenés en L-035, L-043 y L-063; lo que ninguna lección de Learn desarrollaba completo eran las otras dos aplicaciones que nombra la materia: **verificar caras** y **transferir estilo**.\n\n- **Convolutional Neural Networks and their applications (object classification, object detection, face verification, style transfer)** (Stanford University, School of Engineering (Stanford Online), Artificial Intelligence Graduate Certificate, materia CS230 Deep Learning)\n\nDe ese tema, esta lección desarrolla la **verificación y el reconocimiento facial** con **redes siamesas** y **pérdida de tripletes**, y la **transferencia de estilo neuronal** con **matrices de Gram**. Según el sitio del curso, CS230 asigna cada semana dos módulos de la Deep Learning Specialization de DeepLearning.AI, cuyos trabajos prácticos destacados incluyen justamente un sistema de verificación y reconocimiento facial y un generador de arte con transferencia de estilo. Acá los reconstruís desde cero: primero la intuición, después las fórmulas de los papers originales (FaceNet y Gatys), cuentas a mano y código que corre."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Verificar no es clasificar",
+      "md": "Imaginá el molinete de una empresa con 50 empleados. La primera idea es entrenar una CNN como las de L-035 con una salida softmax de 51 clases (los 50 empleados más «desconocido»). Falla por tres lados:\n\n1. **Hay una sola foto por persona.** Recursos humanos tiene la foto del legajo y nada más. Una red con millones de pesos no aprende una clase con un ejemplo.\n2. **La plantilla cambia.** Entra una empleada nueva y habría que agregar una salida y reentrenar todo.\n3. **«Desconocido» no es una clase.** No podés juntar ejemplos de todas las caras que no son empleados.\n\nLa salida es cambiar la pregunta. En lugar de «¿quién es?», la red aprende una **función de similitud** d(img₁, img₂): un número chico si las dos fotos son de la misma persona y grande si no. Con eso se arman dos tareas distintas:\n\n- **Verificación facial** (*face verification*, comparación **1:1**): te dan una foto y una identidad declarada («soy Ana») y respondés sí o no. Es lo que hace el desbloqueo del teléfono o la validación de identidad de una billetera virtual que compara tu selfie con la foto del DNI. Se resuelve con un umbral τ: si d ≤ τ, es la misma persona.\n- **Reconocimiento o identificación facial** (*face recognition*, búsqueda **1:K**): te dan una foto y una base de K personas, y respondés quién es o «nadie». Se calcula d contra cada persona de la base, se toma la más cercana y se acepta solo si esa distancia es ≤ τ.\n\nEl reconocimiento es más difícil que la verificación: con K = 100 personas, un sistema que se equivoca 1 vez cada 100 comparaciones tiene muchas más ocasiones de confundirse. Por eso un sistema de reconocimiento necesita una verificación mucho más precisa que la que bastaría para 1:1.\n\nAprender a partir de un solo ejemplo por clase se llama **aprendizaje de una sola muestra** (*one-shot learning*). La función de similitud lo vuelve posible porque **no se entrena con las personas de la empresa**: se entrena una vez, con millones de caras de otra gente, a medir parecidos entre caras. Agregar a la empleada nueva es guardar su foto, no reentrenar."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Tres maneras de usar una CNN con caras",
+      "columnas": [
+        "Tarea",
+        "Pregunta",
+        "Salida",
+        "Qué pasa si entra alguien nuevo"
+      ],
+      "filas": [
+        [
+          "Clasificación común (L-035)",
+          "¿cuál de estas C clases es?",
+          "softmax de C clases",
+          "hay que agregar una clase y reentrenar"
+        ],
+        [
+          "Verificación (1:1)",
+          "¿esta foto es de Ana?",
+          "sí o no, con d ≤ τ",
+          "nada: se guarda su foto o su embedding"
+        ],
+        [
+          "Reconocimiento (1:K)",
+          "¿quién de los K es, o nadie?",
+          "identidad más cercana si su d ≤ τ",
+          "nada: se agrega su embedding a la galería"
+        ],
+        [
+          "Agrupamiento",
+          "¿qué fotos son de la misma persona?",
+          "grupos de embeddings cercanos",
+          "aparece un grupo nuevo"
+        ]
+      ],
+      "pie": "Las tres últimas usan la misma red de embeddings: cambia solo lo que se hace con las distancias. FaceNet presenta verificación, reconocimiento y agrupamiento como tres usos de un mismo espacio de embeddings."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Redes siamesas: dos gemelos con el mismo cerebro",
+      "md": "Una **red siamesa** (*siamese network*) es una sola CNN que se aplica a dos imágenes con **los mismos pesos**. La red funciona como un **codificador**: le das una foto x y devuelve un vector f(x), el **embedding** de la cara (los embeddings los viste para palabras en L-039 y para búsqueda en E-013). En FaceNet, f(x) tiene **128 dimensiones**. La distancia entre dos fotos es la distancia entre sus vectores:\n\n$$d(x_1, x_2) = \\lVert f(x_1) - f(x_2) \\rVert_2^2$$\n\nEl nombre viene de los gemelos siameses: dos ramas que parecen redes distintas pero comparten todo. Compartir los pesos es lo que garantiza que d(x₁, x₂) = d(x₂, x₁) y que dos fotos iguales den distancia cero. La idea es anterior al aprendizaje profundo moderno: se usó en los años noventa para verificar firmas manuscritas.\n\nLa CNN es la de siempre (convoluciones, pooling, capas densas de L-035); lo que cambia es **la última capa y la pérdida**. En lugar de softmax, la cabeza es una capa lineal de 128 salidas, y FaceNet además **normaliza** el vector para que tenga largo 1 (‖f(x)‖₂ = 1). Así todos los embeddings viven sobre una hiperesfera y la distancia al cuadrado entre dos de ellos queda entre 0 (idénticos) y 4 (opuestos). Esa escala fija es la que permite elegir un margen y un umbral que tengan sentido.\n\n¿Cómo se entrena para que la distancia signifique algo? Hay tres recetas:\n\n- **Pares con etiqueta binaria**: se toman pares «misma persona / distinta persona», se calcula |f(x₁) − f(x₂)| componente a componente y una regresión logística encima predice 1 o 0. Es clasificación binaria con entropía cruzada (L-034).\n- **Pérdida contrastiva** (Hadsell, Chopra y LeCun, 2006): para pares de la misma persona penaliza d; para pares distintos penaliza solo si d es menor que un margen m. Es la prima de la pérdida NT-Xent de SimCLR que viste en L-038.\n- **Pérdida de tripletes**: en lugar de mirar pares sueltos, compara una distancia contra otra. Es la que usa FaceNet y la que enseña CS230, y la desarrollamos ahora."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Una red siamesa para verificar",
+      "mermaid": "flowchart LR\n  A[\"Foto del DNI\"] --> C1[\"CNN con pesos W\"]\n  B[\"Selfie\"] --> C2[\"La misma CNN con los mismos pesos W\"]\n  C1 --> E1[\"Embedding f de la foto del DNI: 128 números, largo 1\"]\n  C2 --> E2[\"Embedding f de la selfie\"]\n  E1 --> DI[\"Distancia d = cuadrado de la norma de la diferencia\"]\n  E2 --> DI\n  DI --> Q{\"¿d menor o igual que el umbral?\"}\n  Q -- sí --> S[\"Misma persona\"]\n  Q -- no --> N[\"Distinta persona\"]",
+      "pie": "Las dos ramas son una sola red: se entrena una vez y después cada foto se codifica por separado. En la práctica se guarda el embedding de la foto del legajo y solo se calcula el de la foto nueva."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "La pérdida de tripletes de FaceNet",
+      "tex": "\\mathcal{L} = \\sum_{i} \\Big[ \\lVert f(x_i^{a}) - f(x_i^{p}) \\rVert_2^2 \\; - \\; \\lVert f(x_i^{a}) - f(x_i^{n}) \\rVert_2^2 \\; + \\; \\alpha \\Big]_+ ,\\qquad [z]_+ = \\max(z, 0),\\quad \\lVert f(x) \\rVert_2 = 1",
+      "pie": "Ecuación 3 de Schroff, Kalenichenko y Philbin (2015). a es el ancla, p una foto positiva (misma persona) y n una negativa (otra persona). FaceNet usa α = 0,2 y embeddings de 128 dimensiones sobre la hiperesfera unidad."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "La pérdida de tripletes, pieza por pieza",
+      "md": "Un **triplete** son tres fotos: un **ancla** a (una foto de Ana), un **positivo** p (otra foto de Ana, con otra luz o de perfil) y un **negativo** n (una foto de Beto). Lo que queremos es una desigualdad:\n\n$$d(a, p) + \\alpha \\le d(a, n)$$\n\nLa foto de Ana tiene que estar más cerca de otra foto de Ana que de cualquier foto de Beto, **y con un colchón α**. Pasando todo a un lado queda d(a,p) − d(a,n) + α ≤ 0, y la pérdida castiga solo cuando eso no se cumple: es una **pérdida bisagra** (la de las máquinas de vectores de soporte) aplicada a distancias.\n\n**¿Para qué el margen α?** Sin él, la red tiene una solución tramposa: mandar todas las caras al mismo punto. Entonces d(a,p) = d(a,n) = 0, la desigualdad sin margen se cumple con igualdad y la pérdida da cero sin haber aprendido nada. Con α > 0, esa solución cuesta exactamente α por triplete. El margen obliga a **separar** de verdad, igual que el margen de una SVM.\n\n**¿Por qué normalizar?** Si los embeddings pudieran crecer libremente, la red cumpliría cualquier margen multiplicando todo por 10. Con ‖f(x)‖ = 1, las distancias al cuadrado están entre 0 y 4 y α = 0,2 es un colchón concreto: un 5 % del rango.\n\n**Tres tipos de triplete.** Según dónde cae el negativo:\n\n- **Fácil**: d(a,n) > d(a,p) + α. La pérdida es 0 y el triplete no aporta gradiente.\n- **Semidifícil** (*semi-hard*): d(a,p) < d(a,n) < d(a,p) + α. El negativo ya está más lejos que el positivo, pero adentro del margen. Pérdida entre 0 y α.\n- **Difícil** (*hard*): d(a,n) < d(a,p). La red confunde a Beto con Ana. Pérdida mayor que α.\n\n**El minado de tripletes.** Si elegís tripletes al azar, casi todos son fáciles (cualquier Beto se parece poco a Ana) y la red deja de aprender pronto. Si elegís siempre el negativo más difícil, el paper de FaceNet advierte que el entrenamiento puede caer en mínimos malos al principio, incluso en el **colapso** f(x) = 0. Su receta: armar los tripletes **en línea**, dentro de cada mini-lote, usando todos los pares ancla-positivo y negativos **semidifíciles**. Para que haya positivos en el lote, cada mini-lote junta unas **40 caras por identidad** más negativos al azar, en lotes de unas **1.800 imágenes**.\n\n**Escala.** FaceNet se entrenó con entre **100 y 200 millones** de recortes de cara de unos **8 millones** de identidades, con SGD y AdaGrad y una tasa de aprendizaje inicial de 0,05. Las caras se alimentan como recortes ajustados, con alineación solo de escala y traslación. Esa cantidad de identidades es la que hace que el embedding generalice a gente que la red nunca vio."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: tres tripletes, una verificación y un reconocimiento",
+      "md": "Para hacer cuentas con lápiz usamos embeddings de 2 dimensiones de largo 1 (en FaceNet son 128) y α = 0,2.",
+      "pasos": [
+        "**El ancla y el positivo.** Ana: a = (0,6; 0,8). Otra foto de Ana: p = (0,8; 0,6). Los dos tienen largo 1 (0,36 + 0,64 = 1). d(a,p) = (0,6 − 0,8)² + (0,8 − 0,6)² = 0,04 + 0,04 = **0,08**.",
+        "**Negativo fácil.** Beto: n₁ = (1; 0). d(a,n₁) = (−0,4)² + 0,8² = 0,16 + 0,64 = **0,80**. Pérdida = max(0,08 − 0,80 + 0,2; 0) = max(−0,52; 0) = **0**. Triplete fácil: no enseña nada.",
+        "**Negativo semidifícil.** Caro: n₂ = (0,28; 0,96) (largo: 0,0784 + 0,9216 = 1). d(a,n₂) = 0,32² + (−0,16)² = 0,1024 + 0,0256 = **0,128**. Es mayor que 0,08 pero menor que 0,08 + 0,2 = 0,28. Pérdida = 0,08 − 0,128 + 0,2 = **0,152**.",
+        "**Negativo difícil.** Dani: n₃ = (0,7071; 0,7071). d(a,n₃) = 0,1071² + 0,0929² ≈ 0,0115 + 0,0086 = **0,0201**, menor que d(a,p): la red cree que Dani se parece más a Ana que la otra foto de Ana. Pérdida = 0,08 − 0,0201 + 0,2 ≈ **0,260**, mayor que α.",
+        "**Verificación.** En validación elegiste τ = 0,5. Llega una foto q = (0,8; 0,6) de alguien que dice ser Ana, cuyo embedding guardado es (0,6; 0,8): d = **0,08** ≤ 0,5, se acepta.",
+        "**Reconocimiento.** Galería: Ana (0,6; 0,8), Beto (0; 1), Caro (1; 0). Para q = (0,8; 0,6): d = 0,08, 0,80 y 0,40. La mínima es Ana con 0,08 ≤ τ: **es Ana**. Para q′ = (−0,6; −0,8): d = 4,0; 3,6 y 3,2. La mínima, 3,2, supera τ: **desconocido**. Así el umbral resuelve el problema de la clase «nadie»."
+      ]
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Entrenar una red siamesa de juguete con pérdida de tripletes (NumPy)",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\nrng = np.random.default_rng(0)\nD_ID, D_RUIDO = 4, 12               # 4 rasgos de identidad, 12 de luz/pose/fondo\n\ndef fotos(centros, n):\n    \"\"\"n fotos por persona: rasgos propios + mucho ruido de toma.\"\"\"\n    X, y = [], []\n    for k, c in enumerate(centros):\n        ident = c + 0.3 * rng.normal(size=(n, D_ID))\n        ruido = 2.0 * rng.normal(size=(n, D_RUIDO))\n        X.append(np.hstack([ident, ruido])); y += [k] * n\n    return np.vstack(X), np.array(y)\n\ndef f(W, X):                        # embedding normalizado: ||f(x)|| = 1\n    Z = X @ W.T\n    return Z / np.linalg.norm(Z, axis=1, keepdims=True)\n\ndef verificacion(W, X, y):\n    E = f(W, X)\n    D = ((E[:, None, :] - E[None, :, :]) ** 2).sum(-1)\n    i, j = np.triu_indices(len(y), 1)\n    misma, d = y[i] == y[j], D[i, j]\n    mejor = max(((d <= t) == misma).mean() for t in np.linspace(0, 4, 401))\n    return d[misma].mean(), d[~misma].mean(), mejor\n\nentren, prueba = rng.normal(size=(10, D_ID)) * 1.5, rng.normal(size=(5, D_ID)) * 1.5\nXe, ye = fotos(entren, 20)          # 10 personas para entrenar\nXp, yp = fotos(prueba, 6)           # 5 personas NUEVAS, nunca vistas\nW = rng.normal(size=(8, D_ID + D_RUIDO)) * 0.3\nalfa, lr = 0.2, 0.2\n\nprint(\"antes:  d_misma=%.2f d_distinta=%.2f exactitud=%.3f\" % verificacion(W, Xp, yp))\nfor epoca in range(1, 601):\n    a = rng.integers(len(ye), size=64)\n    p = np.array([rng.choice(np.flatnonzero((ye == ye[k]) & (np.arange(len(ye)) != k))) for k in a])\n    n = np.array([rng.choice(np.flatnonzero(ye != ye[k])) for k in a])\n    Z = {r: Xe[idx] @ W.T for r, idx in ((\"a\", a), (\"p\", p), (\"n\", n))}\n    U = {r: z / np.linalg.norm(z, axis=1, keepdims=True) for r, z in Z.items()}\n    perd = ((U[\"a\"] - U[\"p\"]) ** 2).sum(1) - ((U[\"a\"] - U[\"n\"]) ** 2).sum(1) + alfa\n    act = (perd > 0)[:, None]                       # solo los tripletes que violan el margen\n    gU = {\"a\": 2 * (U[\"n\"] - U[\"p\"]) * act, \"p\": -2 * (U[\"a\"] - U[\"p\"]) * act, \"n\": 2 * (U[\"a\"] - U[\"n\"]) * act}\n    gW = np.zeros_like(W)\n    for r, idx in ((\"a\", a), (\"p\", p), (\"n\", n)):\n        u, nz = U[r], np.linalg.norm(Z[r], axis=1, keepdims=True)\n        gZ = (gU[r] - (gU[r] * u).sum(1, keepdims=True) * u) / nz   # derivada de normalizar\n        gW += gZ.T @ Xe[idx]\n    W -= lr * gW / len(a)\n    if epoca in (1, 100, 200, 400, 600):\n        print(\"época %3d: pérdida media=%.3f, tripletes activos=%2d de 64\" % (epoca, np.maximum(perd, 0).mean(), act.sum()))\nprint(\"después: d_misma=%.2f d_distinta=%.2f exactitud=%.3f\" % verificacion(W, Xp, yp))\nprint(\"peso medio en rasgos=%.2f, en ruido=%.2f\" % (np.abs(W[:, :D_ID]).mean(), np.abs(W[:, D_ID:]).mean()))\n\n# Reconocimiento con UNA foto por persona nueva (one-shot)\nE = f(W, Xp)\ngaleria = np.array([np.flatnonzero(yp == k)[0] for k in range(5)])\nresto = np.setdiff1d(np.arange(len(yp)), galeria)\nd = ((E[resto][:, None, :] - E[galeria][None, :, :]) ** 2).sum(-1)\nprint(\"reconocimiento one-shot: %d de %d bien\" % ((d.argmin(1) == yp[resto]).sum(), len(resto)))\n",
+      "salida": "antes:  d_misma=1.72 d_distinta=2.07 exactitud=0.830\népoca   1: pérdida media=0.664, tripletes activos=38 de 64\népoca 100: pérdida media=0.073, tripletes activos=13 de 64\népoca 200: pérdida media=0.040, tripletes activos= 7 de 64\népoca 400: pérdida media=0.000, tripletes activos= 0 de 64\népoca 600: pérdida media=0.005, tripletes activos= 5 de 64\ndespués: d_misma=0.06 d_distinta=2.20 exactitud=0.986\npeso medio en rasgos=0.55, en ruido=0.03\nreconocimiento one-shot: 25 de 25 bien",
+      "pie": "Corre con Python 3 y NumPy. El «codificador» es una capa lineal W de 16 entradas a 8 salidas con normalización (la CNN de verdad reemplaza a W). Cada foto sintética tiene 4 rasgos que identifican a la persona y 12 de ruido fuerte (luz, pose, fondo). La pérdida de tripletes, con su gradiente escrito a mano (incluida la derivada de la normalización), aprende a ignorar el ruido: el peso medio sobre esas 12 entradas cae a 0,03. Lo importante es la prueba: se mide con **5 personas que no estaban en el entrenamiento**, y el reconocimiento con una sola foto de cada una acierta 25 de 25. La «exactitud» de antes (0,830) engaña: de 435 pares, 360 son de personas distintas, así que decir siempre «distinta» ya da 0,828."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Tasa de aceptación correcta y de falsa aceptación según el umbral",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "0,1",
+            "0,2",
+            "0,4",
+            "0,6",
+            "0,8",
+            "1,0",
+            "1,2",
+            "1,4",
+            "1,6",
+            "1,8",
+            "2,0"
+          ],
+          "datasets": [
+            {
+              "label": "VAL después de entrenar (%)",
+              "data": [
+                85.3,
+                97.3,
+                100.0,
+                100.0,
+                100.0,
+                100.0,
+                100.0,
+                100.0,
+                100.0,
+                100.0,
+                100.0
+              ]
+            },
+            {
+              "label": "FAR después de entrenar (%)",
+              "data": [
+                0.0,
+                1.7,
+                8.9,
+                10.3,
+                12.2,
+                18.1,
+                20.3,
+                25.3,
+                31.1,
+                36.7,
+                42.8
+              ]
+            },
+            {
+              "label": "VAL antes de entrenar (%)",
+              "data": [
+                0.0,
+                1.3,
+                4.0,
+                8.0,
+                14.7,
+                18.7,
+                25.3,
+                37.3,
+                44.0,
+                56.0,
+                66.7
+              ]
+            },
+            {
+              "label": "FAR antes de entrenar (%)",
+              "data": [
+                0.0,
+                0.0,
+                2.5,
+                3.6,
+                6.9,
+                11.9,
+                16.7,
+                23.1,
+                30.6,
+                39.7,
+                46.1
+              ]
+            }
+          ]
+        },
+        "options": {
+          "plugins": {
+            "legend": {
+              "position": "bottom"
+            }
+          },
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Umbral τ sobre la distancia al cuadrado"
+              }
+            },
+            "y": {
+              "title": {
+                "display": true,
+                "text": "Porcentaje de pares aceptados"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Calculado con el código de arriba sobre los 75 pares de misma persona y los 360 de personas distintas de las 5 personas de prueba: VAL es el porcentaje de pares de la misma persona con d ≤ τ y FAR el de pares distintos con d ≤ τ, para W al azar y para W entrenada. Datos sintéticos, ilustrativos."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Elegir el umbral: aceptar a los tuyos sin dejar pasar a otros",
+      "md": "Entrenada la red, falta un número: el umbral τ. Para elegirlo se separan pares de validación y, como en L-025, se miran dos tasas. FaceNet las define así, para un umbral d:\n\n- **VAL(d)** (*validation rate*): fracción de pares de la **misma** persona aceptados (d ≤ τ). Es la sensibilidad o recall de L-025.\n- **FAR(d)** (*false accept rate*): fracción de pares de personas **distintas** aceptados por error. Es la tasa de falsos positivos.\n\nEl gráfico muestra el dilema: subir τ acepta más a los tuyos pero deja pasar más impostores. Antes de entrenar, las dos curvas suben casi juntas, porque la distancia no distingue nada. Después de entrenar, con τ = 0,2 aceptás el 97,3 % de los pares verdaderos con 1,7 % de falsas aceptaciones. Recorrer todos los umbrales y graficar VAL contra FAR es la curva ROC de L-025.\n\nDónde poner τ depende del **costo de cada error**. En el desbloqueo de un teléfono, una falsa aceptación es grave (alguien entra a tu cuenta) y un rechazo es molesto (probás de nuevo). En un buscador de fotos familiares, al revés. Los sistemas de producción suelen fijar una FAR objetivo (por ejemplo, 1 en 1.000 o 1 en 100.000, según el riesgo) y reportar la VAL que se logra a esa FAR.\n\nEn el paper de FaceNet, sobre el banco de pruebas **LFW** (*Labeled Faces in the Wild*), el umbral se elige con nueve particiones y se prueba en la décima; el óptimo fue **1,242** en casi todas. Con ese protocolo, FaceNet logró **98,87 % ± 0,15** de exactitud con un recorte central fijo y **99,63 % ± 0,09** con alineación de cara, y **95,12 %** en YouTube Faces DB, lo que según los autores redujo un 30 % el error del mejor resultado publicado en ambos conjuntos. Dos de sus arquitecturas muestran que el tamaño no lo es todo: **NN1**, estilo Zeiler y Fergus, tiene unos **140 millones** de parámetros, y **NN2**, estilo Inception, unos **7,5 millones**, con alrededor de **1.600 millones de FLOPS** por imagen cada una.\n\nUna consecuencia práctica de usar embeddings: la base de una empresa no guarda fotos sino vectores de 128 números (FaceNet los cuantiza a **128 bytes** por cara sin perder exactitud). Buscar entre millones de caras es una búsqueda de vecinos más cercanos, la misma de k-vecinos (L-021) y de las bases vectoriales de E-013."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "La versión de producción: CNN preentrenada y tripletes semidifíciles en PyTorch",
+      "lenguaje": "python",
+      "codigo": "import torch, torch.nn as nn, torch.nn.functional as F\nfrom torchvision.models import resnet18, ResNet18_Weights\n\nclass Embebedor(nn.Module):\n    \"\"\"La CNN gemela: la MISMA red (mismos pesos) procesa todas las fotos.\"\"\"\n    def __init__(self, dim=128):\n        super().__init__()\n        base = resnet18(weights=ResNet18_Weights.DEFAULT)   # arrancar de ImageNet (L-038)\n        base.fc = nn.Linear(base.fc.in_features, dim)       # cabeza nueva: embedding de 128\n        self.red = base\n    def forward(self, x):\n        return F.normalize(self.red(x), dim=1)              # ||f(x)|| = 1, como FaceNet\n\ndef perdida_tripletes_semidificil(emb, etiquetas, alfa=0.2):\n    \"\"\"Arma los tripletes DENTRO del lote (minado en línea).\"\"\"\n    D = torch.cdist(emb, emb) ** 2                          # distancias al cuadrado\n    misma = etiquetas[:, None] == etiquetas[None, :]\n    yo = torch.eye(len(etiquetas), dtype=torch.bool, device=emb.device)\n    perdidas = []\n    for a in range(len(etiquetas)):\n        negativos = D[a][~misma[a]]\n        for p in torch.where(misma[a] & ~yo[a])[0]:          # todos los pares ancla-positivo\n            d_ap = D[a, p]\n            semi = negativos[negativos > d_ap]               # más lejos que el positivo\n            d_an = semi.min() if len(semi) else negativos.max()\n            perdidas.append(F.relu(d_ap - d_an + alfa))\n    return torch.stack(perdidas).mean()\n\nmodelo = Embebedor().train()\nopt = torch.optim.Adam(modelo.parameters(), lr=1e-4)\nfor imagenes, etiquetas in cargador:        # lotes de P personas x K fotos, por ejemplo 32 x 4\n    loss = perdida_tripletes_semidificil(modelo(imagenes), etiquetas)\n    opt.zero_grad(); loss.backward(); opt.step()\n\n# Verificar dos fotos nuevas con un umbral elegido en validación\nmodelo.eval()\nwith torch.no_grad():\n    e1, e2 = modelo(foto_dni), modelo(selfie)\n    print(\"misma persona\" if ((e1 - e2) ** 2).sum() <= 1.1 else \"distinta persona\")\n",
+      "pie": "Necesita `pip install torch torchvision`, un `cargador` que arme lotes con varias fotos por persona y las variables `foto_dni` y `selfie` (tensores de 1 × 3 × 224 × 224 ya normalizados). No se ejecutó acá: el modelo de juguete en NumPy de más arriba es el que corre. El doble bucle es didáctico; en producción se vectoriza. Ojo: `nn.TripletMarginLoss(margin=0.2)` de PyTorch usa la distancia sin elevar al cuadrado, así que su margen no equivale al α de FaceNet. El umbral 1,1 es ilustrativo: se elige en validación."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Transferencia de estilo neuronal: pintar tu foto como un cuadro",
+      "md": "Cambiamos de aplicación. La **transferencia de estilo neuronal** (*neural style transfer*) toma dos imágenes, una **foto de contenido** C (el Obelisco) y una **imagen de estilo** S (un cuadro de Van Gogh), y genera una imagen G que muestra **lo que hay** en C **pintado como** S. La presentaron Gatys, Ecker y Bethge en 2015 en *A Neural Algorithm of Artistic Style*.\n\nLo sorprendente es que **no se entrena ninguna red**. Se usa una CNN ya entrenada para clasificar ImageNet, se la **congela**, y lo que se optimiza con descenso por gradiente son **los píxeles de G**. Es retropropagación (L-034) con un giro: el gradiente se calcula respecto de la entrada, no de los pesos.\n\n¿Por qué sirve una red de clasificación? Porque, como viste en L-035, sus capas forman una jerarquía: las primeras responden a bordes y colores, las del medio a texturas y patrones, las profundas a partes de objetos y objetos enteros. Gatys propone separar dos cosas que la red mezcla:\n\n- **El contenido** está en **qué** detecta una capa profunda **y dónde**: los mapas de características de esa capa. Si G produce en conv4_2 activaciones parecidas a las de C, tiene los mismos objetos en el mismo lugar, aunque los píxeles sean distintos.\n- **El estilo** está en **qué rasgos aparecen juntos**, sin importar dónde. Si en el cuadro el detector de «pincelada curva» se activa siempre junto con el de «amarillo», eso es estilo, esté en el cielo o en el campo. Esa información la captura la **matriz de Gram**.\n\nEl trabajo práctico de la especialización de DeepLearning.AI que asigna CS230 pide exactamente esto: combinar el contenido de una imagen con el estilo de otra."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "La matriz de Gram: el estilo sin posiciones",
+      "md": "Tomá una capa l con N_l canales (filtros) y mapas de alto × ancho. Aplanás cada mapa en una fila de M_l = alto × ancho números y obtenés una matriz F^l de N_l × M_l: la fila i dice cuánto se activó el filtro i en cada posición. La **matriz de Gram** es\n\n$$G^l_{ij} = \\sum_{k=1}^{M_l} F^l_{ik} F^l_{jk}, \\qquad G^l = F^l (F^l)^\\top$$\n\nCada entrada es el producto interno entre dos mapas: es grande si los filtros i y j se activan fuerte **en las mismas posiciones**. La diagonal G_ii mide cuánto se activa el filtro i en total. Tres propiedades que conviene ver con calma:\n\n- **Es N_l × N_l**, no depende del tamaño de la imagen. Para conv1_1 de VGG-19, con 64 filtros, es de 64 × 64; para conv5_1, de 512 × 512.\n- **Es simétrica** (G_ij = G_ji) y semidefinida positiva.\n- **Ignora el orden de las posiciones**: si mezclás las columnas de F (las posiciones), la suma sobre k no cambia. Por eso describe textura y no composición: dice «qué va con qué», no «qué va dónde».\n\nLas **pérdidas** de Gatys, para la imagen generada x con respuestas F^l y matrices G^l, la foto con respuestas P^l y el cuadro con matrices A^l, son:\n\n$$\\mathcal{L}_{contenido} = \\tfrac{1}{2} \\sum_{ij} \\big(F^l_{ij} - P^l_{ij}\\big)^2 \\quad (\\text{en conv4\\_2})$$\n\n$$E_l = \\frac{1}{4 N_l^2 M_l^2} \\sum_{ij} \\big(G^l_{ij} - A^l_{ij}\\big)^2, \\qquad \\mathcal{L}_{estilo} = \\sum_l w_l E_l$$\n\n$$\\mathcal{L}_{total} = \\alpha\\, \\mathcal{L}_{contenido} + \\beta\\, \\mathcal{L}_{estilo}$$\n\nEl factor 1/(4N²M²) compensa que G suma M productos y que hay N² entradas, para que capas de distinto tamaño pesen parecido. El gradiente de E_l respecto de F^l es (1/(N_l² M_l²)) (G^l − A^l) F^l, que es lo que usa el código de juguete.\n\n**Los detalles del paper.** Red **VGG-19**, usando sus 16 capas convolucionales y 5 de pooling, sin las capas densas. Reemplazan el **max-pooling por pooling promedio**, que según los autores mejora el flujo del gradiente y da resultados algo más lindos. Contenido en **conv4_2**; estilo en **conv1_1, conv2_1, conv3_1, conv4_1 y conv5_1**, cada una con w_l = 1/5. La imagen arranca de **ruido blanco** y se optimiza por descenso por gradiente. La proporción α/β fue **10⁻³** o **10⁻⁴** en sus figuras: cuanto más chica, más manda el estilo. Usar capas de estilo más altas hace que las estructuras locales coincidan a escalas más grandes, con un resultado visual más suave y continuo."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: una matriz de Gram y su pérdida de estilo",
+      "md": "Una capa de juguete con N = 2 canales (un detector de «bordes» y uno de «azul») y M = 3 posiciones.",
+      "pasos": [
+        "**Los mapas aplanados.** F = [[1, 0, 2], [0, 1, 1]]: el filtro de bordes se activa 1, 0 y 2 en las tres posiciones; el de azul, 0, 1 y 1.",
+        "**La diagonal.** G₁₁ = 1·1 + 0·0 + 2·2 = **5** (cuánto hay de bordes). G₂₂ = 0 + 1 + 1 = **2** (cuánto hay de azul).",
+        "**Fuera de la diagonal.** G₁₂ = 1·0 + 0·1 + 2·1 = **2** = G₂₁: bordes y azul coinciden en la tercera posición. Queda G = [[5, 2], [2, 2]].",
+        "**Mezclá las posiciones.** Con las columnas en orden (3.ª, 1.ª, 2.ª), F′ = [[2, 1, 0], [1, 0, 1]]: G′₁₁ = 4 + 1 + 0 = 5, G′₁₂ = 2 + 0 + 0 = 2, G′₂₂ = 1 + 0 + 1 = 2. **La misma G**: el estilo no sabe dónde están las cosas.",
+        "**La pérdida contra el cuadro.** Si el cuadro tiene A = [[4, 1], [1, 3]], la diferencia es [[1, 1], [1, −1]] y la suma de cuadrados da 1 + 1 + 1 + 1 = 4. El factor es 1/(4 · 2² · 3²) = 1/144. E_l = 4/144 ≈ **0,0278**.",
+        "**Qué haría el gradiente.** G₂₂ = 2 es menor que A₂₂ = 3: el cuadro tiene más azul, así que el descenso empuja hacia arriba las activaciones del canal de azul. G₁₂ = 2 es mayor que A₁₂ = 1: en el cuadro bordes y azul coinciden menos, así que las separa."
+      ]
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "El bucle de la transferencia de estilo",
+      "mermaid": "flowchart TD\n  C[\"Foto de contenido\"] --> V1[\"VGG-19 congelada\"]\n  S[\"Cuadro de estilo\"] --> V2[\"VGG-19 congelada\"]\n  G[\"Imagen generada: arranca de ruido\"] --> V3[\"VGG-19 congelada\"]\n  V1 --> P[\"Mapas de conv4_2 de la foto\"]\n  V2 --> A[\"Matrices de Gram de conv1_1 a conv5_1 del cuadro\"]\n  V3 --> FG[\"Mapas y matrices de Gram de la imagen generada\"]\n  P --> L[\"Pérdida total: alfa por contenido más beta por estilo\"]\n  A --> L\n  FG --> L\n  L --> GR[\"Gradiente respecto de los píxeles\"]\n  GR --> G",
+      "pie": "Los pesos de la red no cambian nunca: se actualiza solo la imagen generada. Las representaciones de la foto y del cuadro se calculan una sola vez al principio."
+    },
+    {
+      "tipo": "analogia",
+      "titulo": "La receta y el emplatado",
+      "md": "Pensá en dos platos. El **contenido** es el emplatado: qué hay y en qué lugar del plato (la milanesa a la izquierda, el puré a la derecha). El **estilo** es la receta de sabores: qué ingredientes aparecen juntos (ajo con perejil, limón con todo frito), sin importar en qué parte del plato. La matriz de Gram es una tabla de «cuántas veces aparecen juntos el ingrediente i y el j»: si revolvés el plato, la tabla no cambia. La transferencia de estilo cocina un plato con el emplatado de la foto y la tabla de sabores del cuadro."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Matriz de Gram y transferencia de estilo de juguete (NumPy)",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\ndef gram(F):                     # F: N canales x M posiciones\n    return F @ F.T\n\ndef perdida_estilo(F, A):\n    N, M = F.shape\n    return ((gram(F) - A) ** 2).sum() / (4 * N**2 * M**2)\n\n# 1) El ejemplo a mano: 2 canales (\"bordes\", \"azul\") en 3 posiciones\nF = np.array([[1., 0., 2.],\n              [0., 1., 1.]])\nprint(\"G =\", gram(F).tolist())\nprint(\"G con las posiciones mezcladas =\", gram(F[:, [2, 0, 1]]).tolist())\nA = np.array([[4., 1.], [1., 3.]])\nprint(\"E_l contra A = %.4f\" % perdida_estilo(F, A))\n\n# 2) Transferencia de estilo de juguete: optimizamos los rasgos F directamente\nrng = np.random.default_rng(1)\nN, M = 3, 16\nP = rng.normal(size=(N, M))                     # rasgos de la foto (contenido)\nS = rng.normal(size=(N, M)) * np.array([[2.0], [0.5], [1.0]])\nS[1] += 0.8 * S[0]                              # el cuadro: canales 0 y 1 se activan juntos\nA = gram(S)                                     # estilo = correlaciones del cuadro\n\nfor alfa, beta in ((1.0, 10.0), (1.0, 1e3), (1.0, 1e4)):\n    paso = 0.01 * min(1.0, 1e3 / beta)          # con beta grande, pasos más chicos\n    X = rng.normal(size=(N, M))                 # arranca de ruido\n    for it in range(4001):\n        Lc = 0.5 * ((X - P) ** 2).sum()\n        Ls = perdida_estilo(X, A)\n        g = alfa * (X - P) + beta * (gram(X) - A) @ X / (N**2 * M**2)\n        X -= paso * g\n        if it in (0, 4000):\n            print(\"alfa/beta=%g it=%4d  L_contenido=%7.2f  L_estilo=%.5f\" % (alfa / beta, it, Lc, Ls))\n    corr = lambda Y: np.corrcoef(Y[0], Y[1])[0, 1]\n    print(\"   correlación canal0-canal1: foto=%.2f cuadro=%.2f resultado=%.2f\" % (corr(P), corr(S), corr(X)))\n",
+      "salida": "G = [[5.0, 2.0], [2.0, 2.0]]\nG con las posiciones mezcladas = [[5.0, 2.0], [2.0, 2.0]]\nE_l contra A = 0.0278\nalfa/beta=0.1 it=   0  L_contenido=  46.19  L_estilo=0.15889\nalfa/beta=0.1 it=4000  L_contenido=   0.28  L_estilo=0.28716\n   correlación canal0-canal1: foto=-0.34 cuadro=0.95 resultado=-0.03\nalfa/beta=0.001 it=   0  L_contenido=  42.17  L_estilo=0.18788\nalfa/beta=0.001 it=4000  L_contenido=  15.83  L_estilo=0.00094\n   correlación canal0-canal1: foto=-0.34 cuadro=0.95 resultado=0.88\nalfa/beta=0.0001 it=   0  L_contenido=  35.03  L_estilo=0.22696\nalfa/beta=0.0001 it=4000  L_contenido=  21.67  L_estilo=0.00003\n   correlación canal0-canal1: foto=-0.34 cuadro=0.95 resultado=0.93",
+      "pie": "Corre con Python 3 y NumPy. La primera parte repite el ejemplo a mano. La segunda salta la red: optimiza directamente unos «mapas de características» X de 3 canales × 16 posiciones con la pérdida de Gatys y el gradiente escrito arriba. En el cuadro los canales 0 y 1 se activan juntos (correlación 0,95); en la foto, no (−0,34). Con α/β = 0,1 manda el contenido y X queda casi igual a la foto. Con 10⁻³ y 10⁻⁴, X adopta la correlación del cuadro (0,88 y 0,93) a costa de alejarse más de la foto: es el mismo control de perilla que en las figuras del paper. Con β grande hay que achicar el paso, porque si no el descenso diverge."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Transferencia de estilo real con VGG-19 en PyTorch",
+      "lenguaje": "python",
+      "codigo": "import torch, torch.nn as nn, torch.nn.functional as F\nfrom torchvision.models import vgg19, VGG19_Weights\nfrom torchvision.io import read_image\nfrom torchvision.utils import save_image\n\ndev = \"cuda\" if torch.cuda.is_available() else \"cpu\"\nvgg = vgg19(weights=VGG19_Weights.DEFAULT).features.eval().to(dev)\nfor i, capa in enumerate(vgg):\n    if isinstance(capa, nn.MaxPool2d):\n        vgg[i] = nn.AvgPool2d(2, 2)              # Gatys: promedio en lugar de máximo\n    elif isinstance(capa, nn.ReLU):\n        vgg[i] = nn.ReLU(inplace=False)\nfor p in vgg.parameters():\n    p.requires_grad_(False)                      # la red queda CONGELADA\n\n# Salidas de la ReLU de conv1_1, conv2_1, conv3_1, conv4_1, conv5_1 y conv4_2\nESTILO, CONTENIDO = [1, 6, 11, 20, 29], 22\n\ndef rasgos(x):\n    out = {}\n    for i, capa in enumerate(vgg):\n        x = capa(x)\n        if i in ESTILO or i == CONTENIDO:\n            out[i] = x\n        if i == max(ESTILO):\n            break\n    return out\n\ndef gram(f):                                     # f: 1 x N x alto x ancho\n    _, n, h, w = f.shape\n    M = f.view(n, h * w)\n    return M @ M.T\n\nMEDIA = torch.tensor([0.485, 0.456, 0.406], device=dev).view(1, 3, 1, 1)\nDESV = torch.tensor([0.229, 0.224, 0.225], device=dev).view(1, 3, 1, 1)\ndef cargar(ruta, lado=400):\n    img = read_image(ruta)[:3].float().div(255).unsqueeze(0).to(dev)\n    img = F.interpolate(img, size=(lado, lado), mode=\"bilinear\", align_corners=False)\n    return (img - MEDIA) / DESV\n\nfoto, cuadro = cargar(\"foto.jpg\"), cargar(\"cuadro.jpg\")\nP = rasgos(foto)[CONTENIDO]\nA = {i: gram(f) for i, f in rasgos(cuadro).items() if i in ESTILO}\n\nx = (0.1 * torch.randn_like(foto)).requires_grad_(True)   # arranca de ruido blanco\nalfa, beta = 1.0, 1e3                                      # alfa/beta = 1e-3\nopt = torch.optim.LBFGS([x], max_iter=300)\n\ndef cierre():\n    opt.zero_grad()\n    R = rasgos(x)\n    l_cont = 0.5 * ((R[CONTENIDO] - P) ** 2).sum()\n    l_est = 0.0\n    for i in ESTILO:\n        _, n, h, w = R[i].shape\n        l_est = l_est + 0.2 * ((gram(R[i]) - A[i]) ** 2).sum() / (4 * n**2 * (h * w) ** 2)\n    loss = alfa * l_cont + beta * l_est\n    loss.backward()                                        # gradiente respecto de los PÍXELES\n    return loss\n\nopt.step(cierre)\nsave_image((x.detach() * DESV + MEDIA).clamp(0, 1), \"resultado.png\")\n",
+      "pie": "Necesita `pip install torch torchvision`, dos imágenes `foto.jpg` y `cuadro.jpg`, y conviene una GPU. No se ejecutó acá; el modelo de juguete en NumPy de arriba es el que corre. Sigue las elecciones del paper (VGG-19, pooling promedio, conv4_2 para contenido, cinco capas de estilo con peso 1/5, arranque desde ruido). El paper no dice qué optimizador usó: L-BFGS es una elección común en las implementaciones. La escala de α/β depende de cómo normalices las pérdidas, así que en la práctica se ajusta a ojo; arrancar desde la foto en lugar de ruido converge más rápido."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Más rápido: redes que estilizan de una pasada",
+      "md": "El método de Gatys es lento: cada imagen requiere cientos de pasos de optimización, cada uno con una pasada hacia adelante y otra hacia atrás por VGG-19. Johnson, Alahi y Fei-Fei (2016) propusieron entrenar una **red generadora** que reciba la foto y devuelva la imagen estilizada en **una sola pasada**. La entrenan con las mismas pérdidas de contenido y estilo calculadas con una red preentrenada, que llamaron **pérdidas perceptuales** (*perceptual losses*). Según el paper, el resultado es cualitativamente parecido y **tres órdenes de magnitud más rápido**, lo que permite estilizar en tiempo real. La contra: cada red generadora aprende **un** estilo. Trabajos posteriores, como AdaIN de Huang y Belongie (2017), aceptan cualquier estilo igualando medias y varianzas de los canales, que son estadísticas del mismo tipo que la diagonal de la matriz de Gram.\n\nLa idea de las pérdidas perceptuales trascendió el arte: el mismo paper la usa para **superresolución**, y comparar imágenes por sus activaciones en una red preentrenada en lugar de píxel a píxel es hoy una herramienta estándar para medir parecidos visuales. Para estilizar imágenes, en cambio, hoy se suelen usar modelos de difusión (P-039), que generan a partir de texto. La transferencia de estilo neuronal sigue siendo la mejor forma de entender qué guarda cada capa de una CNN."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Errores y confusiones comunes",
+      "columnas": [
+        "Error",
+        "Por qué engaña",
+        "Cómo pensarlo"
+      ],
+      "filas": [
+        [
+          "Clasificar caras con softmax",
+          "funciona en el laboratorio con muchas fotos por persona",
+          "con una foto por persona y gente que entra y sale, hace falta una función de similitud y un umbral"
+        ],
+        [
+          "Evaluar con las mismas personas del entrenamiento",
+          "da números altísimos",
+          "la prueba que importa es con identidades nuevas, como en el código de juguete"
+        ],
+        [
+          "Medir con exactitud sobre todos los pares",
+          "la mayoría de los pares son de personas distintas",
+          "decir siempre «distinta» ya da 0,828 en el ejemplo; reportá VAL a una FAR fija"
+        ],
+        [
+          "Tripletes al azar",
+          "la pérdida baja rápido",
+          "casi todos son fáciles y no enseñan; usá minado semidifícil en el lote"
+        ],
+        [
+          "Siempre el negativo más difícil",
+          "parece lo más exigente",
+          "al principio puede colapsar a f(x) = 0; FaceNet usa semidifíciles"
+        ],
+        [
+          "Olvidar normalizar el embedding",
+          "la pérdida baja igual",
+          "sin ‖f(x)‖ = 1 la red cumple el margen agrandando todo y el umbral pierde sentido"
+        ],
+        [
+          "Un solo umbral para toda población",
+          "el promedio se ve bien",
+          "NIST midió falsas aceptaciones que varían 10 a más de 100 veces entre grupos demográficos"
+        ],
+        [
+          "Entrenar la red en la transferencia de estilo",
+          "«todo se entrena»",
+          "la VGG queda congelada; se optimizan los píxeles de la imagen generada"
+        ],
+        [
+          "Comparar matrices de Gram de capas distintas sin normalizar",
+          "son solo números",
+          "el factor 1/(4N²M²) equilibra capas con distinta cantidad de canales y posiciones"
+        ]
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Un caso real: FaceNet y los sesgos que midió el NIST",
+      "md": "**FaceNet** (Schroff, Kalenichenko y Philbin, Google, 2015) es el caso fundacional de esta lección: una CNN entrenada solo con pérdida de tripletes, sin capa de clasificación, cuyo embedding de 128 dimensiones sirve a la vez para verificar, reconocer y agrupar. Sus números ya los viste: 99,63 % en LFW con alineación y 95,12 % en YouTube Faces DB, entrenando con unos 8 millones de identidades.\n\nLa otra cara la midió el **NIST** de Estados Unidos en el informe **NISTIR 8280**, *Face Recognition Vendor Test (FRVT) Part 3: Demographic Effects* (Grother, Ngan y Hanaoka, diciembre de 2019). Evaluaron **189 algoritmos**, mayormente comerciales, de **99 desarrolladores**, con **18,27 millones de imágenes de 8,49 millones de personas** de cuatro bases del gobierno (fotos policiales, de solicitudes, de visas y de cruces de frontera). Algunos resultados:\n\n- En verificación, las **tasas de falsos positivos** varían entre grupos demográficos «a menudo por factores de 10 a más de 100».\n- Los falsos positivos fueron **entre 2 y 5 veces más altos en mujeres** que en varones, según algoritmo, país y edad, y más altos en personas mayores y en chicos.\n- En fotos de solicitudes, los más altos fueron para personas de África Occidental y Oriental y de Asia Oriental, y los más bajos para Europa del Este; algunos algoritmos desarrollados en China invirtieron el patrón, con pocos falsos positivos en caras de Asia Oriental.\n- Los **falsos negativos** dependen más de cada algoritmo y suelen variar por factores **menores a 3**.\n- Algunos algoritmos de identificación muy precisos no mostraron diferencias detectables en falsos positivos.\n\nLa lección técnica conecta con todo lo anterior: un umbral τ fijo produce **una FAR distinta para cada grupo** si el embedding separa mejor a unos que a otros, y eso depende en buena parte de con qué caras se entrenó. Los autores recomiendan reportar falsos positivos y falsos negativos **por grupo y al umbral de operación**. Si construís un sistema así, medí por grupo, poné a una persona a revisar las decisiones de alto impacto y tratá los embeddings como lo que son: datos biométricos de personas, con todo lo que viste sobre privacidad en L-062."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Dónde se usa hoy y por qué te sirve para IA",
+      "md": "- **Validación de identidad**: bancos y billeteras virtuales comparan tu selfie con la foto del DNI (verificación 1:1), en general con una prueba de vida para que no alcance con mostrar una foto.\n- **Desbloqueo y control de acceso**: el teléfono o el molinete guardan tu embedding, no tu foto.\n- **Organizar fotos**: agrupar por persona es agrupar embeddings cercanos.\n- **Más allá de las caras**: el mismo patrón (red siamesa, embedding, umbral) sirve para verificar firmas, detectar productos duplicados en un catálogo, reidentificar piezas en una línea de producción o encontrar imágenes casi iguales. Es aprendizaje métrico, el mismo principio de los embeddings de texto con los que hacés búsqueda semántica y RAG (E-013).\n- **Pérdidas perceptuales**: la idea de comparar imágenes por las activaciones de una red preentrenada, que nació con la transferencia de estilo, se usa en superresolución y para evaluar generadores de imágenes.\n- **Entender una CNN**: la transferencia de estilo es un experimento de interpretabilidad. Mostrar qué reconstruye cada capa te enseña qué guarda.\n\nLa idea que atraviesa las dos aplicaciones es la misma: una CNN entrenada para una tarea aprende **representaciones** que sirven para otras. En la verificación, el espacio de embeddings es el producto. En la transferencia de estilo, las activaciones de una red de clasificación se vuelven una forma de medir contenido y textura."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: un triplete, un umbral y una matriz de Gram",
+      "md": "Trabajá con embeddings de 2 dimensiones y largo 1. Ancla a = (1; 0), positivo p = (0,8; 0,6), negativo n = (0,6; 0,8).",
+      "pasos": [
+        "Calculá d(a,p) y d(a,n), y la pérdida de tripletes con α = 0,2. ¿Qué tipo de triplete es?",
+        "Repetí con α = 0,5. ¿Cambia el tipo? ¿Qué te dice eso sobre el papel del margen?",
+        "Con un umbral τ = 0,6, ¿la verificación acepta el par (a, p)? ¿Y el par (a, n)? Si bajaras τ a 0,3, ¿qué error aparecería?",
+        "Una capa tiene F = [[1, 1], [2, 0]] (2 canales, 2 posiciones). Calculá su matriz de Gram.",
+        "Con A = [[2, 1], [1, 4]], calculá E_l. Después intercambiá las dos columnas de F y comprobá si cambia algo."
+      ],
+      "listo": "Terminaste cuando tenés las dos distancias, las dos pérdidas con el tipo de triplete, las decisiones con los dos umbrales, la matriz de Gram, E_l y la comprobación de que mezclar posiciones no cambia nada. Podés verificar todo cambiando los números en los dos códigos de NumPy.",
+      "solucion": "**1.** d(a,p) = (1 − 0,8)² + (0 − 0,6)² = 0,04 + 0,36 = **0,40**. d(a,n) = 0,4² + 0,8² = 0,16 + 0,64 = **0,80**. Pérdida = max(0,40 − 0,80 + 0,2; 0) = max(−0,2; 0) = **0**: triplete **fácil**. **2.** Con α = 0,5: 0,40 − 0,80 + 0,5 = **0,1** > 0. Ahora d(a,n) > d(a,p) pero 0,80 < 0,40 + 0,5 = 0,90: **semidifícil**. Un margen más grande exige más separación y convierte en útiles tripletes que antes no enseñaban nada. **3.** Con τ = 0,6: (a,p) tiene 0,40 ≤ 0,6, **se acepta** (bien); (a,n) tiene 0,80 > 0,6, **se rechaza** (bien). Con τ = 0,3, (a,p) queda afuera: un **falso rechazo**, la misma persona no entra. Bajar τ baja la FAR pero también la VAL. **4.** G₁₁ = 1 + 1 = 2; G₁₂ = 1·2 + 1·0 = 2; G₂₂ = 4 + 0 = 4. G = **[[2, 2], [2, 4]]**. **5.** G − A = [[0, 1], [1, 0]], suma de cuadrados = 2. Factor = 1/(4 · 2² · 2²) = 1/64. E_l = 2/64 = **0,03125**. Con las columnas intercambiadas, F′ = [[1, 1], [0, 2]]: G′₁₁ = 2, G′₁₂ = 0 + 2 = 2, G′₂₂ = 4. **No cambia nada**: la matriz de Gram no sabe dónde están los rasgos."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Para **verificar caras** no se clasifica: una **red siamesa** convierte cada foto en un **embedding** normalizado y se decide con un **umbral** sobre la distancia. La **pérdida de tripletes** exige que una foto esté más cerca de otra de la misma persona que de cualquier otra persona, **con un margen α**, y el **minado semidifícil** elige los tripletes que enseñan. Así una sola foto alcanza para reconocer a alguien nuevo, y el umbral se elige mirando **VAL contra FAR**, por grupo. Para **transferir estilo** no se entrena nada: con una CNN congelada se optimizan los píxeles para que las activaciones profundas copien el **contenido** de la foto y las **matrices de Gram**, que miden qué rasgos aparecen juntos sin importar dónde, copien el **estilo** del cuadro."
+    }
+  ],
+  "resumen": [
+    "Con una foto por persona y gente que entra y sale, las caras no se clasifican: se aprende una función de similitud y se decide con un umbral (verificación 1:1, reconocimiento 1:K).",
+    "Una **red siamesa** aplica la misma CNN a cada foto y produce un embedding normalizado de 128 dimensiones (FaceNet); la distancia al cuadrado entre embeddings dice si son la misma persona.",
+    "La **pérdida de tripletes** pide d(a,p) + α ≤ d(a,n); el margen evita el colapso y el **minado semidifícil** en cada lote elige los tripletes que enseñan. FaceNet logró 99,63 % en LFW.",
+    "El umbral se elige con **VAL contra FAR** y debe revisarse por grupo: el NIST midió falsos positivos que varían de 10 a más de 100 veces entre grupos demográficos.",
+    "La **transferencia de estilo neuronal** de Gatys optimiza los píxeles con una VGG-19 congelada: contenido en conv4_2 y estilo con **matrices de Gram** de cinco capas, con α/β de 10⁻³ o 10⁻⁴.",
+    "La **matriz de Gram** mide qué filtros se activan juntos e ignora dónde; Johnson y colegas la usaron como pérdida perceptual para estilizar en una sola pasada, tres órdenes de magnitud más rápido."
+  ],
+  "glosario": [
+    {
+      "es": "Red siamesa",
+      "en": "siamese network",
+      "def": "Una misma red, con los mismos pesos, aplicada a dos o más entradas para comparar sus embeddings."
+    },
+    {
+      "es": "Pérdida de tripletes",
+      "en": "triplet loss",
+      "def": "Pérdida que exige que el ancla esté más cerca del positivo que del negativo por al menos un margen α."
+    },
+    {
+      "es": "Verificación facial",
+      "en": "face verification",
+      "def": "Decidir si una foto corresponde a una identidad declarada (1:1), comparando una distancia con un umbral."
+    },
+    {
+      "es": "Reconocimiento facial",
+      "en": "face recognition",
+      "def": "Identificar a quién de una galería corresponde una foto, o decir que a nadie (1:K)."
+    },
+    {
+      "es": "Aprendizaje de una sola muestra",
+      "en": "one-shot learning",
+      "def": "Reconocer una clase nueva a partir de un único ejemplo, gracias a una función de similitud aprendida antes."
+    },
+    {
+      "es": "Negativo semidifícil",
+      "en": "semi-hard negative",
+      "def": "Negativo más lejos del ancla que el positivo pero todavía dentro del margen; FaceNet entrena con ellos."
+    },
+    {
+      "es": "Matriz de Gram",
+      "en": "Gram matrix",
+      "def": "Matriz de productos internos entre los mapas de una capa; mide qué filtros se activan juntos, sin posiciones."
+    },
+    {
+      "es": "Transferencia de estilo neuronal",
+      "en": "neural style transfer",
+      "def": "Generar una imagen con el contenido de una foto y el estilo de otra, optimizando píxeles con una CNN congelada."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "¿Por qué no conviene resolver el control de acceso de una empresa con una CNN que clasifica con softmax a cada empleado?",
+      "opciones": [
+        "Porque las CNN no procesan caras",
+        "Porque hay una foto por persona y cada alta obligaría a reentrenar",
+        "Porque softmax no se puede entrenar con retropropagación",
+        "Porque las caras necesitan redes recurrentes"
+      ],
+      "correcta": 1,
+      "explicacion": "Con **una foto por persona** no se aprende una clase, y cada empleado nuevo exigiría agregar una salida y reentrenar. Una función de similitud con umbral resuelve las dos cosas."
+    },
+    {
+      "pregunta": "Con α = 0,2, d(a,p) = 0,30 y d(a,n) = 0,42, ¿cuánto vale la pérdida y qué tipo de triplete es?",
+      "opciones": [
+        "0, fácil",
+        "0,32, difícil",
+        "0,08, semidifícil",
+        "0,12, fácil"
+      ],
+      "correcta": 2,
+      "explicacion": "0,30 − 0,42 + 0,2 = **0,08** > 0. El negativo está más lejos que el positivo pero dentro del margen (0,42 < 0,50): **semidifícil**."
+    },
+    {
+      "pregunta": "¿Para qué sirve el margen α en la pérdida de tripletes?",
+      "opciones": [
+        "Para normalizar los embeddings",
+        "Para acelerar la GPU",
+        "Para elegir el umbral de verificación",
+        "Para impedir la solución trivial de mandar todas las caras al mismo punto"
+      ],
+      "correcta": 3,
+      "explicacion": "Sin margen, f(x) constante da d(a,p) = d(a,n) = 0 y pérdida cero. Con α > 0, esa solución cuesta α por triplete y la red tiene que **separar** de verdad."
+    },
+    {
+      "pregunta": "¿Por qué la matriz de Gram captura el estilo y no el contenido?",
+      "opciones": [
+        "Porque suma sobre las posiciones y solo guarda qué filtros se activan juntos",
+        "Porque usa solo la última capa de la red",
+        "Porque se calcula sobre los píxeles crudos",
+        "Porque depende del tamaño de la imagen"
+      ],
+      "correcta": 0,
+      "explicacion": "G_ij = Σ_k F_ik F_jk **suma sobre las posiciones k**: si las mezclás, no cambia. Guarda las co-activaciones de filtros, que describen textura, no dónde está cada cosa."
+    },
+    {
+      "pregunta": "En la transferencia de estilo de Gatys, ¿qué se actualiza con el descenso por gradiente?",
+      "opciones": [
+        "Los pesos de VGG-19",
+        "Los píxeles de la imagen generada",
+        "Las matrices de Gram del cuadro",
+        "El umbral de decisión"
+      ],
+      "correcta": 1,
+      "explicacion": "La VGG-19 queda **congelada** y las representaciones de la foto y del cuadro son fijas; el gradiente se calcula respecto de los **píxeles** de la imagen que arranca de ruido."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Stanford Online: Artificial Intelligence Graduate Certificate (programa oficial)",
+      "url": "https://online.stanford.edu/programs/artificial-intelligence-graduate-certificate"
+    },
+    {
+      "nombre": "Stanford Online: CS230 Deep Learning (página oficial de la materia, con su temario)",
+      "url": "https://online.stanford.edu/courses/cs230-deep-learning"
+    },
+    {
+      "nombre": "Sitio del curso CS230 Deep Learning de Stanford (formato y módulos asignados)",
+      "url": "https://cs230.stanford.edu/"
+    },
+    {
+      "nombre": "DeepLearning.AI: Deep Learning Specialization (trabajos de reconocimiento facial y generación de arte)",
+      "url": "https://www.deeplearning.ai/deep-learning-specialization/"
+    },
+    {
+      "nombre": "Schroff, Kalenichenko y Philbin (2015). FaceNet: A Unified Embedding for Face Recognition and Clustering (arXiv)",
+      "url": "https://arxiv.org/abs/1503.03832"
+    },
+    {
+      "nombre": "Gatys, Ecker y Bethge (2015). A Neural Algorithm of Artistic Style (arXiv)",
+      "url": "https://arxiv.org/abs/1508.06576"
+    },
+    {
+      "nombre": "Johnson, Alahi y Fei-Fei (2016). Perceptual Losses for Real-Time Style Transfer and Super-Resolution (arXiv)",
+      "url": "https://arxiv.org/abs/1603.08155"
+    },
+    {
+      "nombre": "NIST (2019). NISTIR 8280, Face Recognition Vendor Test Part 3: Demographic Effects (PDF)",
+      "url": "https://nvlpubs.nist.gov/nistpubs/ir/2019/NIST.IR.8280.pdf"
+    }
+  ],
+  "verificado": "2026-12-21",
+  "videos": []
+}

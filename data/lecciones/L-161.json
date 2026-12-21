@@ -1,0 +1,560 @@
+{
+  "id": "L-161",
+  "titulo": "Búsqueda en árbol de Monte Carlo (MCTS) y de AlphaGo a AlphaZero",
+  "subtitulo": "Vas a poder programar MCTS con UCT y explicar cómo AlphaGo, AlphaGo Zero y AlphaZero lo combinan con redes de política y valor y autojuego.",
+  "modulo": "Aprendizaje por refuerzo avanzado",
+  "minutos": 52,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Explicar la **búsqueda basada en simulación** y por qué el árbol de expectimax crece como (|S||A|)^H",
+    "Ejecutar a mano y en código las cuatro fases de **MCTS**: selección con **UCT**, expansión, simulación y retropropagación",
+    "Relacionar UCT con el **bandido de varios brazos** y UCB1, y discutir la crítica de metanivel que plantea CS234",
+    "Describir cómo **AlphaGo** combina redes de política y de valor con rollouts, y qué cambian **AlphaGo Zero** y **AlphaZero**",
+    "Calcular puntajes **PUCT**, la política de la raíz con **temperatura** y la **pérdida** de la red de dos cabezas",
+    "Entender el **autojuego** como iteración de políticas guiada por búsqueda, y cómo **MuZero** aprende el modelo"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en esta lección",
+      "md": "El certificado de posgrado en inteligencia artificial de Stanford (Stanford Online) tiene como optativa **CS234 Reinforcement Learning**, y en su edición de invierno de 2026 (Emma Brunskill) dedica dos clases, la 13 y la 14, a un tema que el Programa completo Learn solo nombraba de pasada en L-006, C-1707 y C-1111: cómo **buscar** con simulaciones en vez de calcular una política para todos los estados, y cómo esa búsqueda, sumada a redes neuronales y partidas contra uno mismo, le ganó al Go. Esta lección lo desarrolla entero.\n\n- **Monte Carlo Tree Search and Conquering Go** (Stanford University, School of Engineering (Stanford Online), Artificial Intelligence Graduate Certificate, materia CS234 Reinforcement Learning)\n\nDel tema desarrollamos lo que cubren esas clases y los papers que citan: la **búsqueda basada en simulación**, el algoritmo **MCTS** con sus cuatro fases (selección con **UCT**, expansión, simulación y retropropagación), y la línea **AlphaGo → AlphaGo Zero → AlphaZero**, que combina MCTS con **redes de política y de valor** entrenadas por **autojuego** (*self-play*). Al final asomamos a **MuZero**, que aprende hasta las reglas, y a por qué esta idea reaparece hoy en agentes de lenguaje. Necesitás tener frescos minimax (L-006), Q-learning y exploración ε-greedy (L-027) y gradiente de política (L-041)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Buscar en vez de aprender una tabla entera",
+      "md": "En L-027 y L-041 el agente aprendía una política o una función de valor para **todo** el espacio de estados: una tabla Q o una red que responde para cualquier situación. CS234 arranca la clase 13 con un cambio de enfoque: si tenés un **modelo** del entorno (las reglas del juego, un simulador), podés gastar cómputo **local**, solo para el estado en el que estás ahora, y elegir la mejor acción para ese estado sin preocuparte por los demás.\n\nLa versión más simple es la **búsqueda de Monte Carlo simple**. Desde el estado actual $s_t$, para cada acción $a$ simulás $K$ episodios con el modelo, siguiendo una **política de simulación** $\\pi$ fija, y estimás\n\n$$Q(s_t, a) = \\frac{1}{K} \\sum_{k=1}^{K} G_t^{(k)}$$\n\nes decir, el promedio de los retornos simulados. Por la ley de los grandes números, ese promedio converge a $q_\\pi(s_t, a)$, el valor de hacer $a$ y después seguir $\\pi$. Elegís la acción de mayor estimación. CS234 lo describe como **un paso de mejora de política**: no encontrás la política óptima, pero lo que elegís es al menos tan bueno como seguir $\\pi$ desde acá (es la misma idea de la iteración de políticas, aplicada a un solo estado).\n\nLa alternativa exacta es construir el **árbol de expectimax**: desde $s_t$ abrís todas las acciones, y de cada acción todos los estados siguientes con su probabilidad, hasta un horizonte $H$; en los nodos de acción te quedás con el máximo y en los de azar con el promedio ponderado. Es la **búsqueda hacia adelante**: solo mira el sub-MDP que empieza ahora. El problema, según la clase, es el tamaño: el árbol crece como $(|S||A|)^H$. Con apenas 10 acciones, 10 resultados posibles por acción y 10 pasos de horizonte ya son $100^{10} = 10^{20}$ nodos. Minimax con poda alfa-beta (L-006) sufre lo mismo en juegos con muchas jugadas por turno: necesita cortar a poca profundidad y una **función de evaluación** escrita a mano para las hojas. En Go nadie había logrado escribir una buena; por eso CS234 lo presenta como el juego clásico donde la búsqueda tradicional en árboles de juego **había fracasado**.\n\nLa **búsqueda en árbol de Monte Carlo** (MCTS, *Monte Carlo Tree Search*) combina lo mejor de las dos ideas: arma un árbol como expectimax, pero **muestreando** acciones y estados en vez de abrirlos todos, y estima los valores con promedios de simulaciones como la búsqueda de Monte Carlo simple. Lo crucial es que el árbol crece de forma **asimétrica**: se profundiza en las ramas que parecen prometedoras y casi no gasta cómputo en las malas."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "UCT: cada nodo del árbol es un bandido",
+      "tex": "a^{*} = \\arg\\max_{a} \\left[ \\frac{W(s,a)}{N(s,a)} + c \\sqrt{\\frac{\\ln N(s)}{N(s,a)}} \\right]",
+      "pie": "W(s, a) es la suma de resultados de las simulaciones que pasaron por la acción a desde el nodo s, N(s, a) cuántas veces se eligió y N(s) las visitas del nodo. El primer término explota (promedio alto); el segundo explora (pocas visitas). En CS234 aparece como el promedio de los retornos más c · raíz de O(log N(i)) / N(i, a)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "UCB1 y UCT: explorar con optimismo",
+      "md": "¿Cómo decide MCTS por qué rama bajar? Cada nodo enfrenta el problema del **bandido de varios brazos**: tenés varias máquinas tragamonedas (las acciones), cada una con una recompensa media desconocida, y querés jugar mucho la mejor sin dejar de probar las otras por si te equivocaste. En L-027 lo resolvíamos con ε-greedy: elegir al azar con probabilidad ε. Es tosco, porque explora igual una acción que ya probaste mil veces que una que probaste dos.\n\nEl algoritmo **UCB1** (*upper confidence bound*) usa una regla más fina: **optimismo ante la incertidumbre**. A cada brazo le asigna su promedio observado más un bono que es grande cuando lo probaste poco y se achica a medida que lo probás: $\\bar{X}_a + c\\sqrt{\\ln N / N_a}$. El bono es, en esencia, el ancho de un intervalo de confianza: si probaste $N_a$ veces, tu promedio puede estar errado en el orden de $1/\\sqrt{N_a}$. El $\\ln N$ del numerador hace que, aun una acción que parece mala, termine probándose de nuevo cada tanto, pero cada vez más de tarde en tarde. La constante $c$ regula cuánto explorar; una elección clásica para recompensas entre 0 y 1 es $c = \\sqrt{2}$, y en la práctica se ajusta probando.\n\n**UCT** (*Upper Confidence bounds applied to Trees*, Kocsis y Szepesvári, 2006) aplica UCB1 en **cada nodo** del árbol: CS234 lo resume como «tratar cada nodo donde se elige una acción como un bandido». Ese mismo año Rémi Coulom bautizó «Monte Carlo tree search», y el programa MoGo usó UCT; en 2008 MoGo llegó a nivel de maestro (dan) en el tablero chico de 9 × 9. Con UCT, el algoritmo tiene una propiedad muy buena: con suficientes simulaciones, las estimaciones de la raíz convergen al valor correcto.\n\nLa clase de CS234 deja planteada una sutileza que vale la pena entender. En un bandido de verdad, cada jugada mala te cuesta plata: minimizar el **arrepentimiento** (*regret*) acumulado tiene sentido. Pero dentro de la búsqueda, las simulaciones son gratis en recompensa; lo único que importa es elegir bien **la jugada final** en la raíz. Entonces, ¿por qué minimizar el arrepentimiento dentro de los *rollouts*? La pregunta lleva al **razonamiento de metanivel**: decidir qué cómputo vale la pena hacer (Hay, Russell, Tolpin y Shimony, 2012). UCT no es óptimo para eso, pero funciona muy bien en la práctica y es simple."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Una iteración de MCTS",
+      "mermaid": "flowchart TD\n  R[\"Raíz: el estado actual\"] --> S[\"1. Selección: bajar eligiendo con UCT\"]\n  S --> D{\"¿El nodo tiene jugadas sin probar?\"}\n  D -- no --> S\n  D -- sí --> E[\"2. Expansión: agregar un hijo nuevo\"]\n  E --> M[\"3. Simulación: jugar hasta el final con una política rápida\"]\n  M --> P[\"4. Retropropagación: sumar el resultado en todo el camino\"]\n  P --> F{\"¿Queda tiempo o presupuesto?\"}\n  F -- sí --> R\n  F -- no --> J[\"Jugar la acción de la raíz con más visitas\"]",
+      "pie": "Cada vuelta agrega un nodo al árbol y actualiza las estadísticas del camino. La búsqueda se puede cortar en cualquier momento y siempre hay una respuesta: es un algoritmo «en cualquier momento» (anytime)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Las cuatro fases, una por una",
+      "md": "Cada nodo del árbol guarda dos números: $N$, cuántas simulaciones pasaron por él, y $W$, la suma de sus resultados (por ejemplo 1 por victoria, 0,5 por empate y 0 por derrota). Una **iteración** tiene cuatro fases:\n\n1. **Selección.** Empezás en la raíz y, mientras el nodo esté **completamente expandido** (todas sus jugadas ya tienen hijo), bajás al hijo con mayor puntaje UCT. Así llegás a la frontera del árbol por el camino más prometedor, con algo de exploración.\n2. **Expansión.** Si el nodo al que llegaste tiene jugadas sin probar y la partida no terminó, agregás **un** hijo nuevo (o varios, según la variante).\n3. **Simulación** (*playout* o *rollout*). Desde el hijo nuevo jugás una partida hasta el final con una **política de simulación** barata: al azar, o con reglas simples. No se guarda nada de lo que pasa en esta parte; solo importa el resultado.\n4. **Retropropagación** (*backup*). Subís desde el hijo nuevo hasta la raíz sumando 1 a $N$ y el resultado a $W$ en cada nodo del camino.\n\nTres detalles que separan una implementación que anda de una que no:\n\n- **El punto de vista.** En un juego de dos jugadores, el resultado se suma desde la perspectiva de **quien hizo la jugada** que lleva a ese nodo. Así, al elegir entre hijos, cada jugador maximiza lo suyo y el árbol imita un árbol minimax (CS234 lo remarca para AlphaZero). En la variante **negamax** guardás un solo número y le cambiás el signo en cada nivel.\n- **Qué jugar al final.** No elegís el hijo con mejor promedio, sino normalmente el **más visitado** (el «hijo robusto»): un promedio alto con tres visitas es ruido, mientras que muchas visitas significan que UCT lo eligió una y otra vez.\n- **Reusar el árbol.** Después de jugar y de que el rival responda, el subárbol que cuelga de esa posición ya tiene estadísticas: lo convertís en la nueva raíz en vez de empezar de cero.\n\nLa clase de CS234 enumera las **ventajas** de MCTS: es una búsqueda **selectiva y del mejor primero**, evalúa los estados de forma **dinámica** (en el momento, no con una tabla precalculada), usa **muestreo** para esquivar la maldición de la dimensionalidad, funciona con modelos de **caja negra** (solo necesitás poder simular, no las probabilidades), y es eficiente, **en cualquier momento** y **paralelizable**. En el control de comprensión de la clase, la respuesta correcta sobre cuándo conviene MCTS es: horizonte **largo**, espacio de estados **grande** y espacio de acciones **chico**. Con muchísimas acciones por nodo, la fase de selección se diluye, porque hay que probar cada hija al menos una vez antes de poder compararlas."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: una iteración de UCT",
+      "md": "La raíz lleva 20 simulaciones y tiene tres hijos. A: 7 victorias en 10 visitas; B: 5 en 7; C: 1 en 3. Usamos c = √2 ≈ 1,414 y ln 20 ≈ 2,996.",
+      "pasos": [
+        "**Promedios.** A = 7/10 = 0,700; B = 5/7 ≈ 0,714; C = 1/3 ≈ 0,333. Si solo explotáramos, iríamos a B.",
+        "**Bono de A.** √(2,996 / 10) = √0,2996 ≈ 0,547; por 1,414 da 0,774. Puntaje: 0,700 + 0,774 = **1,474**.",
+        "**Bono de B.** √(2,996 / 7) = √0,428 ≈ 0,654; por 1,414 da 0,925. Puntaje: 0,714 + 0,925 = **1,639**.",
+        "**Bono de C.** √(2,996 / 3) = √0,9986 ≈ 0,999; por 1,414 da 1,413. Puntaje: 0,333 + 1,413 = **1,747**. Gana C: tiene el peor promedio, pero con solo 3 visitas su promedio es muy incierto y UCT le da otra oportunidad.",
+        "**Expansión y simulación.** Bajamos a C; supongamos que C tiene una jugada sin probar: agregamos ese nodo nieto, jugamos al azar hasta el final y gana el jugador que movió en C.",
+        "**Retropropagación.** C pasa a 2 victorias en 4 visitas, la raíz a 21 visitas y el nieto nuevo queda con 1 visita y 0 victorias (desde el punto de vista del rival, que movió ahí, fue una derrota).",
+        "**La próxima vuelta.** Con ln 21 ≈ 3,045: A = 0,700 + 1,414 · √0,3045 ≈ **1,480**; B = 0,714 + 1,414 · √0,435 ≈ **1,647**; C = 0,500 + 1,414 · √0,761 ≈ **1,734**. C sigue arriba, pero por menos: si vuelve a perder, su promedio baja y su bono se achica, y la búsqueda se va a A o B.",
+        "**Qué jugaríamos si cortáramos acá.** El hijo más visitado, A (10 visitas), no el de mejor promedio. Con el tiempo, el hijo realmente mejor acumula la mayoría de las visitas."
+      ]
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "MCTS con UCT en ta-te-ti, comparado con minimax",
+      "lenguaje": "python",
+      "codigo": "import math, random\n\n# Ta-te-ti: tablero de 9 casillas, 'X' empieza. Devuelve 'X', 'O', 'E' (empate) o None.\nLINEAS = [(0,1,2),(3,4,5),(6,7,8),(0,3,6),(1,4,7),(2,5,8),(0,4,8),(2,4,6)]\ndef ganador(t):\n    for a, b, c in LINEAS:\n        if t[a] != \".\" and t[a] == t[b] == t[c]:\n            return t[a]\n    return \"E\" if \".\" not in t else None\n\ndef jugadas(t):\n    return [i for i, x in enumerate(t) if x == \".\"]\n\ndef turno(t):\n    return \"X\" if t.count(\"X\") == t.count(\"O\") else \"O\"\n\nclass Nodo:\n    def __init__(self, t, padre=None, jugada=None):\n        self.t, self.padre, self.jugada = t, padre, jugada\n        self.hijos, self.sin_probar = [], jugadas(t)\n        self.N, self.W = 0, 0.0      # visitas y suma de resultados (para quien movió hasta acá)\n\ndef uct(hijo, N_padre, c=math.sqrt(2)):\n    return hijo.W / hijo.N + c * math.sqrt(math.log(N_padre) / hijo.N)\n\ndef mcts(t, iteraciones, rng):\n    raiz = Nodo(t)\n    for _ in range(iteraciones):\n        nodo = raiz\n        # 1) Selección: bajar mientras el nodo esté completamente expandido\n        while not nodo.sin_probar and nodo.hijos:\n            nodo = max(nodo.hijos, key=lambda h: uct(h, nodo.N))\n        # 2) Expansión: agregar un hijo nuevo\n        if nodo.sin_probar and ganador(nodo.t) is None:\n            j = nodo.sin_probar.pop(rng.randrange(len(nodo.sin_probar)))\n            t2 = nodo.t[:j] + turno(nodo.t) + nodo.t[j+1:]\n            hijo = Nodo(t2, nodo, j)\n            nodo.hijos.append(hijo)\n            nodo = hijo\n        # 3) Simulación: jugar al azar hasta el final\n        s = nodo.t\n        while ganador(s) is None:\n            j = rng.choice(jugadas(s))\n            s = s[:j] + turno(s) + s[j+1:]\n        g = ganador(s)\n        # 4) Retropropagación: cada nodo suma desde el punto de vista de quien movió\n        while nodo is not None:\n            nodo.N += 1\n            if nodo.padre is not None:\n                quien_movio = turno(nodo.padre.t)\n                nodo.W += 1.0 if g == quien_movio else (0.5 if g == \"E\" else 0.0)\n            nodo = nodo.padre\n    return raiz\n\ndef minimax(t):\n    g = ganador(t)\n    if g is not None:\n        return {\"X\": 1, \"O\": -1, \"E\": 0}[g]\n    vals = [minimax(t[:j] + turno(t) + t[j+1:]) for j in jugadas(t)]\n    return max(vals) if turno(t) == \"X\" else min(vals)\n\n# Posición: X tiene 0 y 4, O tiene 8 y 1. Juega X. (casillas 0..8, de izquierda a derecha y de arriba abajo)\npos = \"XO..X...O\"\nprint(\"tablero:\", pos[0:3], pos[3:6], pos[6:9])\nrng = random.Random(0)\nfor it in (50, 500, 5000):\n    raiz = mcts(pos, it, rng)\n    hijos = sorted(raiz.hijos, key=lambda h: -h.N)\n    resumen = \", \".join(f\"{h.jugada}:{h.N}\" for h in hijos)\n    mejor = hijos[0]\n    print(f\"{it:5d} iteraciones -> visitas {resumen} | elige {mejor.jugada} (tasa {mejor.W/mejor.N:.2f})\")\nvalores = {j: minimax(pos[:j] + \"X\" + pos[j+1:]) for j in jugadas(pos)}\nprint(\"minimax (1 = gana X):\", valores)",
+      "salida": "tablero: XO. .X. ..O\n   50 iteraciones -> visitas 6:15, 3:11, 5:10, 2:9, 7:5 | elige 6 (tasa 0.90)\n  500 iteraciones -> visitas 6:190, 3:145, 5:81, 7:44, 2:40 | elige 6 (tasa 0.89)\n 5000 iteraciones -> visitas 6:2447, 3:2264, 5:155, 2:69, 7:65 | elige 6 (tasa 0.97)\nminimax (1 = gana X): {2: 0, 3: 1, 5: 0, 6: 1, 7: 0}",
+      "pie": "Corre con Python 3, solo biblioteca estándar. Las casillas van de 0 a 8, de izquierda a derecha y de arriba abajo; la posición es X en 0 y 4, O en 1 y 8, y juega X. La simulación es al azar y no hay ninguna función de evaluación: solo las reglas."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Qué muestra la salida, y dónde falla MCTS",
+      "md": "Minimax (L-006), que recorre el árbol entero, dice que X gana jugando en la casilla 3 o en la 6: las dos arman una **doble amenaza** que O no puede tapar. MCTS no sabe nada de dobles amenazas ni tiene función de evaluación; solo juega partidas al azar. Con 50 iteraciones ya prefiere la 6, pero todavía reparte visitas entre las cinco jugadas. Con 500, las dos jugadas ganadoras se llevan dos tercios de las visitas. Con 5.000, casi todo (4.711 de 5.000) se concentra en la 3 y la 6, y la tasa de victorias de la 6 sube a 0,97. Esa es la dinámica típica: al principio explora parejo, y a medida que los promedios se separan, el bono de exploración ya no alcanza para sostener las malas.\n\nNotá también que la tasa estimada de la 6 no llega exactamente a 1 aunque la posición está ganada: parte de las simulaciones que pasan por ella todavía bajan a ramas poco exploradas donde X juega mal al azar. Con más iteraciones el árbol se profundiza y la estimación se acerca al valor minimax.\n\n**Las debilidades** son el reverso de su selectividad:\n\n- **Estados trampa.** Una jugada puede parecer buena en promedio y perder ante **una** respuesta precisa del rival. Si la simulación al azar casi nunca encuentra esa respuesta, MCTS sobrestima la jugada. Minimax, que mira todas las respuestas, no cae en eso.\n- **Simulaciones al azar poco informativas.** En Go, una partida jugada al azar dice poco sobre quién va ganando realmente; MCTS puro con *rollouts* al azar llegaba a nivel amateur, no profesional.\n- **Muchas acciones por nodo.** Hay que probar cada jugada al menos una vez antes de que UCT pueda compararlas; con cientos de jugadas legales, el árbol queda muy ancho y poco profundo.\n\nLa solución de DeepMind para las dos últimas fue **aprender** qué jugadas probar primero y cuánto vale una posición sin jugarla hasta el final. Eso son, exactamente, una **red de política** y una **red de valor**."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "AlphaGo (2016): dos redes, rollouts y búsqueda",
+      "md": "AlphaGo combinó MCTS con redes neuronales convolucionales en un sistema de varias piezas:\n\n1. **Red de política supervisada.** Una red convolucional que recibe el tablero y devuelve una probabilidad para cada jugada, entrenada para **imitar a expertos humanos** con una base de unos **30 millones de jugadas** de partidas registradas. Es clasificación supervisada: la etiqueta es la jugada que hizo el experto.\n2. **Red de política por refuerzo.** La misma red, mejorada jugando **contra otras instancias de sí misma** con gradiente de política (L-041): las jugadas de las partidas ganadas se vuelven más probables.\n3. **Red de valor.** Otra red que recibe un tablero y predice **quién va a ganar**, entrenada con posiciones de esas partidas de autojuego. Reemplaza a la función de evaluación que nadie había sabido escribir para el Go.\n4. **Política de rollout rápida.** Una política mucho más simple y veloz, para jugar simulaciones hasta el final.\n\nEn la búsqueda, la red de política da un **prior** $P(s,a)$ para cada jugada: el árbol prueba primero las que un experto consideraría, en lugar de abrir todas por igual. Y cada hoja se evalúa **mezclando** dos opiniones: la de la red de valor, $v_\\theta(s_L)$, y el resultado $z_L$ de un *rollout* rápido desde esa hoja, con un peso $\\lambda$ entre las dos: $V(s_L) = (1-\\lambda)\\, v_\\theta(s_L) + \\lambda\\, z_L$.\n\nLos resultados: en **octubre de 2015** AlphaGo fue el primer programa en ganarle a un profesional de Go sin hándicap en el tablero completo de 19 × 19 (al campeón europeo Fan Hui, 5 a 0), en una versión distribuida con 1.202 CPU y 176 GPU. En **marzo de 2016** le ganó a Lee Sedol **4 a 1**, y en mayo de 2017 la versión Master le ganó 3 a 0 a Ke Jie en la Future of Go Summit."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "AlphaGo Zero (2017): sin datos humanos y una sola red",
+      "md": "Un año y medio después, DeepMind publicó en *Nature* una versión que tiraba casi todo lo anterior a la basura. Según el anuncio de octubre de 2017, AlphaGo Zero tiene cuatro diferencias:\n\n- **Cero datos humanos.** Arranca jugando **al azar** y aprende solo por autojuego. De ahí el «Zero».\n- **Entrada mínima.** Recibe solo las piedras blancas y negras; las versiones anteriores sumaban algunas características diseñadas a mano.\n- **Una sola red con dos cabezas.** La política y el valor salen de la **misma** red: un tronco compartido y dos salidas, $(\\mathbf{p}, v) = f_\\theta(s)$, donde $\\mathbf{p}$ es un vector de probabilidades sobre jugadas y $v$ un número entre −1 y 1.\n- **Sin rollouts.** Las hojas se evalúan **solo** con $v$; nunca juega simulaciones al azar hasta el final. Las «simulaciones» de MCTS pasan a ser descensos por el árbol que terminan en una evaluación de la red.\n\nEl ciclo de entrenamiento es el corazón de la idea, y es el que CS234 recorre en las clases 13 y 14:\n\n1. **Buscar.** En cada jugada de una partida contra sí misma, correr MCTS desde la posición actual guiado por la red: el prior $\\mathbf{p}$ orienta la selección, y $v$ evalúa cada hoja nueva.\n2. **Jugar.** Calcular la política de la raíz a partir de las **visitas**, $\\pi(a \\mid s) \\propto N(s,a)^{1/\\tau}$, sortear una jugada con esa distribución, jugarla y repetir hasta el final de la partida.\n3. **Etiquetar.** Cada posición $s_t$ de la partida queda guardada con dos objetivos: la distribución de visitas $\\pi_t$ y el resultado final $z_t \\in \\{-1, +1\\}$ desde el punto de vista de quien jugaba.\n4. **Entrenar.** Ajustar la red para que $\\mathbf{p}$ se parezca a $\\pi$ y $v$ a $z$, y volver al paso 1 con la red nueva.\n\nLa observación clave: **MCTS funciona como un operador de mejora de política**. La distribución de visitas que sale de la búsqueda es mejor que el prior crudo de la red, porque miró varias jugadas hacia adelante. Entrenar la red para imitar a la búsqueda la mejora; una red mejor hace búsquedas mejores; y así sucesivamente. Es iteración de políticas (la de L-027) donde la evaluación la hace la búsqueda y la mejora la hace el descenso por gradiente.\n\nCS234 destaca dos ventajas del autojuego: el único cuello de botella es el **cómputo**, no los datos humanos, y el rival siempre está **parejo**, así que las recompensas son relativamente densas (se gana más o menos la mitad de las veces), lo que funciona como un **currículum** automático. Según DeepMind, después de **tres días** de autojuego AlphaGo Zero le ganó **100 a 0** a la versión que había vencido a Lee Sedol, y después de 40 días superó a AlphaGo Master, usando 4 TPU en lugar de las 48 de AlphaGo Lee."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "La pérdida de la red de dos cabezas",
+      "tex": "l = (z - v)^2 - \\boldsymbol{\\pi}^{\\top} \\log \\mathbf{p} + c \\lVert \\theta \\rVert^2",
+      "pie": "Ecuación 1 del paper de AlphaZero (que usa la misma que AlphaGo Zero). El primer término es el error cuadrático del valor contra el resultado de la partida; el segundo, la entropía cruzada entre la política de la red y las visitas de MCTS; el tercero, regularización L2 de los pesos con una constante c."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "PUCT: la selección guiada por el prior de la red",
+      "tex": "a^{k} = \\arg\\max_a \\left[ Q(s,a) + P(s,a)\\, \\frac{\\sqrt{\\sum_b N(s,b)}}{1 + N(s,a)} \\left( c_1 + \\log \\frac{\\sum_b N(s,b) + c_2 + 1}{c_2} \\right) \\right]",
+      "pie": "Forma que publica el paper de MuZero (Apéndice B), con c₁ = 1,25 y c₂ = 19.652. Mientras las visitas del nodo son muchas menos que c₂, el logaritmo es casi 0 y queda la forma que se usa en AlphaGo Zero y AlphaZero: Q + c · P · √(N del padre) / (1 + N(s, a))."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "PUCT, ruido de Dirichlet y temperatura",
+      "md": "CS234 aclara que la selección de AlphaZero está «inspirada en UCT, pero con muchos cambios». El paper de AlphaZero la describe en palabras: cada simulación elige una jugada con **pocas visitas, alta probabilidad según la red y alto valor**. La fórmula es **PUCT** (*predictor + UCT*). Comparala término por término con UCT:\n\n- $Q(s,a)$ es el **valor medio** de la jugada, como el promedio $W/N$ de UCT. Ya no sale de *rollouts* sino de las evaluaciones $v$ de la red en las hojas que colgaban de esa jugada, retropropagadas con el signo alternado.\n- El bono de exploración está **multiplicado por el prior** $P(s,a)$ de la red. Una jugada que la red considera absurda (prior 0,001) casi no se explora; una que considera natural se prueba enseguida, aunque todavía no tenga visitas. Esto resuelve el problema de las muchas acciones: el ancho efectivo del árbol lo decide la red.\n- El bono decae como $1/(1+N)$ en lugar de $1/\\sqrt{N}$, y crece con $\\sqrt{N_{\\text{padre}}}$ en lugar de $\\sqrt{\\ln N_{\\text{padre}}}$: es más agresivo para dejar de explorar una jugada que ya se visitó mucho.\n- El término $\\log((N + c_2 + 1)/c_2)$ de MuZero solo importa en búsquedas enormes: con $N = 800$ simulaciones vale $\\log(20.453/19.652) \\approx 0{,}04$, frente a $c_1 = 1{,}25$.\n\nDos detalles más son imprescindibles para que el autojuego no se estanque:\n\n**Ruido de Dirichlet en la raíz.** Si la red le da probabilidad casi nula a una jugada buena, la búsqueda nunca la prueba, la partida no la muestra y la red nunca aprende que era buena. Para evitarlo, en la raíz se mezcla el prior con ruido: $P'(s,a) = (1-\\varepsilon) P(s,a) + \\varepsilon\\, \\eta_a$, con $\\eta \\sim \\mathrm{Dir}(\\alpha)$. AlphaZero usa $\\alpha$ = 0,3 en ajedrez, 0,15 en shogi y 0,03 en Go, escalado **en proporción inversa a la cantidad aproximada de jugadas legales**: con muchas jugadas, un $\\alpha$ chico concentra el ruido en unas pocas, en vez de repartirlo en polvo sobre todas.\n\n**Temperatura.** La política de la raíz es $\\pi(a) \\propto N(s,a)^{1/\\tau}$. Con $\\tau = 1$ jugás proporcional a las visitas, lo que agrega variedad a las partidas de entrenamiento (AlphaZero elige así durante el autojuego). Con $\\tau \\to 0$ jugás siempre la más visitada, que es lo que hace en partidas de evaluación. Usar visitas y no valores es deliberado: las visitas son una estimación mucho más estable de qué jugada prefiere la búsqueda.\n\nEl código de abajo pone los tres mecanismos en marcha con números chicos."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "El ciclo de AlphaGo Zero y AlphaZero",
+      "mermaid": "flowchart LR\n  R[\"Red f(s) = (p, v)\"] --> M[\"MCTS con PUCT en cada jugada\"]\n  M --> P[\"Política de visitas π\"]\n  P --> J[\"Jugar y seguir hasta el final de la partida\"]\n  J --> Z[\"Resultado z de la partida\"]\n  P --> D[\"Datos (s, π, z)\"]\n  Z --> D\n  D --> E[\"Entrenar: p hacia π, v hacia z\"]\n  E --> R",
+      "pie": "La búsqueda mejora a la red y la red mejora a la búsqueda. AlphaGo Zero solo generaba partidas con el mejor jugador hasta el momento; AlphaZero actualiza una única red de forma continua."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "PUCT, temperatura, ruido de Dirichlet y la pérdida de AlphaZero",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\ndef puct(Q, P, N, c1=1.25, c2=19652):\n    \"\"\"Puntaje de selección de MuZero (Apéndice B). Con pocas visitas, el log es casi 0.\"\"\"\n    total = N.sum()\n    padre = total + 1            # contamos la visita que expandió la raíz: si no, todo empata en 0\n    return Q + P * np.sqrt(padre) / (1 + N) * (c1 + np.log((total + c2 + 1) / c2))\n\n# Raíz con 3 jugadas: la red cree que la B es la mejor (prior 0,6)\nP = np.array([0.3, 0.6, 0.1])\nQ = np.zeros(3)                       # valor medio observado de cada jugada\nN = np.zeros(3)                       # visitas\nverdadero = np.array([0.5, -0.2, 0.1])   # valor \"real\" de cada jugada (ilustrativo)\nrng = np.random.default_rng(1)\nfor sim in range(1, 201):\n    a = int(np.argmax(puct(Q, P, N)))\n    v = verdadero[a] + rng.normal(0, 0.3)      # lo que devolvería evaluar la hoja\n    Q[a] = (N[a] * Q[a] + v) / (N[a] + 1)      # media incremental (ec. 4 de MuZero)\n    N[a] += 1\n    if sim in (1, 2, 3, 10, 50, 200):\n        print(f\"sim {sim:3d}: visitas {N.astype(int)}  Q {np.round(Q, 2)}\")\n\n# Política de la raíz a partir de las visitas, con temperatura\nfor tau in (1.0, 0.5, 0.1):\n    pi = N ** (1 / tau)\n    print(f\"tau={tau}: pi = {np.round(pi / pi.sum(), 3)}\")\n\n# Ruido de Dirichlet en la raíz (alfa = 0,3 como en ajedrez en AlphaZero; epsilon 0,25 ilustrativo)\nruido = rng.dirichlet([0.3] * 3)\nprint(\"prior con ruido:\", np.round(0.75 * P + 0.25 * ruido, 3))\n\n# Pérdida de AlphaZero: (z - v)^2 - pi^T log p + c ||theta||^2\nz, v = 1.0, 0.6                        # ganó la partida; la red había dicho 0,6\npi_obj = np.array([0.7, 0.2, 0.1])     # distribución de visitas del MCTS\np_red = np.array([0.3, 0.6, 0.1])      # lo que predijo la red\ntheta = np.array([0.5, -1.0, 2.0])     # pesos de juguete\nc = 1e-4\nperdida = (z - v) ** 2 - pi_obj @ np.log(p_red) + c * theta @ theta\nprint(f\"valor {(z - v) ** 2:.3f} + política {-(pi_obj @ np.log(p_red)):.3f} + L2 {c * theta @ theta:.5f} = {perdida:.3f}\")",
+      "salida": "sim   1: visitas [0 1 0]  Q [ 0.  -0.1  0. ]\nsim   2: visitas [1 1 0]  Q [ 0.75 -0.1   0.  ]\nsim   3: visitas [2 1 0]  Q [ 0.67 -0.1   0.  ]\nsim  10: visitas [7 3 0]  Q [ 0.52 -0.02  0.  ]\nsim  50: visitas [40  7  3]  Q [ 0.49 -0.18  0.06]\nsim 200: visitas [179  16   5]  Q [ 0.47 -0.13  0.15]\ntau=1.0: pi = [0.895 0.08  0.025]\ntau=0.5: pi = [0.991 0.008 0.001]\ntau=0.1: pi = [1. 0. 0.]\nprior con ruido: [0.362 0.482 0.156]\nvalor 0.160 + política 1.175 + L2 0.00053 = 1.336",
+      "pie": "Corre con Python 3 y numpy. Los valores «verdaderos» de cada jugada son ilustrativos. La red se equivoca: le da 0,6 a la jugada B, que en realidad es la peor; la búsqueda la prueba primero, ve que rinde poco y en pocas simulaciones pasa a la A. Con 200 simulaciones, la A se lleva casi el 90 % de las visitas: esa distribución es el objetivo π con el que se va a corregir el prior de la red."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "AlphaZero (2017): un solo algoritmo para tres juegos",
+      "md": "En diciembre de 2017, el paper de **AlphaZero** generalizó AlphaGo Zero: el mismo algoritmo, partiendo de **juego al azar** y sin otro conocimiento que las reglas, llegó en 24 horas a nivel sobrehumano en **ajedrez**, **shogi** (ajedrez japonés) y **Go**, y le ganó a un programa campeón del mundo en cada caso. El paper enumera lo que cambió respecto de AlphaGo Zero:\n\n- **Resultado esperado en lugar de probabilidad de ganar.** En Go no hay empates; en ajedrez sí. AlphaZero estima y optimiza el **resultado esperado**, contando empates.\n- **Sin simetrías.** AlphaGo Zero aumentaba los datos rotando y reflejando el tablero, y lo transformaba durante la búsqueda; AlphaZero no lo hace, porque el ajedrez y el shogi no son simétricos.\n- **Una sola red que se actualiza siempre.** AlphaGo Zero solo generaba partidas con el **mejor jugador** y lo reemplazaba cuando uno nuevo le ganaba por un margen del 55 %. AlphaZero mantiene una única red y la actualiza de forma continua.\n- **Los mismos hiperparámetros para los tres juegos**, salvo el ruido de exploración, escalado según la cantidad típica de jugadas legales. AlphaGo Zero los había ajustado con optimización bayesiana.\n\nEl entrenamiento duró **700.000 pasos** con minilotes de 4.096 posiciones; las partidas de autojuego las generaron **5.000 TPU de primera generación** y la red se entrenó en **64 TPU de segunda generación**. Cada búsqueda de entrenamiento usó **800 simulaciones**. Según la tabla del paper, el entrenamiento llevó unas 9 horas en ajedrez, 12 en shogi y 34 en Go.\n\nEl dato más llamativo es la **selectividad**: en ajedrez AlphaZero buscaba unas **80 mil posiciones por segundo**, contra **70 millones** de Stockfish, el campeón de los programas clásicos. Casi mil veces menos posiciones, compensadas por una red que sabe cuáles mirar y cuánto vale cada una. Es exactamente la promesa de «búsqueda selectiva del mejor primero» que CS234 atribuye a MCTS, llevada al extremo. La clase cierra con el mismo esquema aplicado fuera de los juegos: **AlphaTensor** (algoritmos más rápidos para multiplicar matrices) y **AlphaDev** (algoritmos de ordenamiento más rápidos), donde el «juego» es construir un algoritmo y la búsqueda ocurre en un espacio enorme de programas."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "AlphaZero contra los campeones: resultados de 100 partidas",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "vs Stockfish (ajedrez)",
+            "vs Elmo (shogi)",
+            "vs AlphaGo Zero 3 días (Go)"
+          ],
+          "datasets": [
+            {
+              "label": "Victorias de AlphaZero",
+              "data": [
+                28,
+                90,
+                60
+              ]
+            },
+            {
+              "label": "Empates",
+              "data": [
+                72,
+                2,
+                0
+              ]
+            },
+            {
+              "label": "Derrotas de AlphaZero",
+              "data": [
+                0,
+                8,
+                40
+              ]
+            }
+          ]
+        },
+        "options": {
+          "plugins": {
+            "legend": {
+              "position": "bottom"
+            }
+          },
+          "scales": {
+            "x": {
+              "stacked": true
+            },
+            "y": {
+              "stacked": true,
+              "max": 100,
+              "title": {
+                "display": true,
+                "text": "Partidas"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Datos reales del paper de AlphaZero (Silver y otros, arXiv:1712.01815, 2017): matches de 100 partidas con un minuto por jugada, sumando las jugadas con blancas y con negras. Contra Stockfish: 25 victorias y 25 empates con blancas, 3 victorias y 47 empates con negras, ninguna derrota. Contra Elmo: 43-2-5 y 47-0-3. Contra AlphaGo Zero entrenado 3 días: 31-19 y 29-21, sin empates."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "De AlphaGo a MuZero, pieza por pieza",
+      "columnas": [
+        "Sistema (año)",
+        "Datos humanos",
+        "Redes",
+        "Evaluación de hojas",
+        "Reglas del juego"
+      ],
+      "filas": [
+        [
+          "AlphaGo (2016)",
+          "sí: unos 30 millones de jugadas de expertos para la política inicial",
+          "política y valor separadas, más una política de rollout",
+          "mezcla de red de valor y rollout rápido",
+          "conocidas: simulador exacto"
+        ],
+        [
+          "AlphaGo Zero (2017)",
+          "no: arranca al azar",
+          "una sola red con dos cabezas (p, v)",
+          "solo la cabeza de valor, sin rollouts",
+          "conocidas, usa simetrías del tablero"
+        ],
+        [
+          "AlphaZero (2017)",
+          "no",
+          "una red de dos cabezas, actualizada de forma continua",
+          "solo valor; optimiza el resultado esperado (con empates)",
+          "conocidas; ajedrez, shogi y Go sin simetrías"
+        ],
+        [
+          "MuZero (2019)",
+          "no",
+          "representación h, dinámica g y predicción f",
+          "valor predicho, también en estados terminales",
+          "aprendidas: planifica dentro de un modelo propio"
+        ]
+      ],
+      "pie": "Armada con el anuncio de AlphaGo Zero de DeepMind, la comparación de AlphaZero con AlphaGo Zero en su paper y el Apéndice A del paper de MuZero."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "MuZero: buscar sin conocer las reglas",
+      "md": "AlphaZero necesita un **simulador perfecto**: para bajar por el árbol tiene que aplicar las reglas y saber qué posición sale de cada jugada. En Atari, en robótica o en un sistema de recomendación no hay reglas escritas. **MuZero** (Schrittwieser y otros, 2019) aprende tres funciones y planifica adentro de ellas:\n\n- **Representación** $s^0 = h_\\theta(o_1, \\dots, o_t)$: convierte las observaciones pasadas en un **estado oculto** raíz.\n- **Dinámica** $r^k, s^k = g_\\theta(s^{k-1}, a^k)$: predice la recompensa inmediata y el siguiente estado oculto, como un simulador aprendido.\n- **Predicción** $\\mathbf{p}^k, v^k = f_\\theta(s^k)$: la misma red de dos cabezas de AlphaZero.\n\nEl estado oculto **no tiene por qué parecerse** a una posición real: el paper aclara que no se le asigna la semántica del estado del entorno; solo tiene que servir para predecir bien recompensas, valores y políticas. La búsqueda es MCTS con PUCT, igual que antes, pero los nodos son estados ocultos y las transiciones salen de $g_\\theta$. Como en Atari hay recompensas intermedias de cualquier tamaño, MuZero retropropaga retornos con descuento, $G^k = \\sum_\\tau \\gamma^\\tau r_{k+1+\\tau} + \\gamma^{l-k} v^l$, y normaliza los valores Q del árbol con el mínimo y el máximo observados para que el término de exploración siga teniendo sentido.\n\nSegún el paper, en Go MuZero superó levemente a AlphaZero con una red más chica (16 bloques residuales contra 20), y en los 57 juegos de Atari llegó a una mediana de **2.041 %** del puntaje humano normalizado. Si L-160 te mostró agentes que aprenden muchas tareas, MuZero muestra la otra cara: aprender un **modelo del mundo** útil para planificar.\n\nLa misma familia de ideas reaparece con los modelos de lenguaje: en C-1111 viste *Reasoning via Planning* (RAP), que planifica con MCTS sobre pasos de razonamiento, y en general la **búsqueda en tiempo de prueba** usa un modelo como prior y un evaluador como función de valor, igual que AlphaZero. Lo que cambia es que ahí no hay un resultado tan limpio como ganar o perder la partida."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "AlphaZero de juguete: Nim con una tabla en vez de una red",
+      "lenguaje": "python",
+      "codigo": "import math, random\n\n# AlphaZero de juguete en Nim: hay n palitos, cada uno saca 1, 2 o 3; el que saca el último gana.\n# La \"red\" es una tabla: p[n] (probabilidades de sacar 1, 2 o 3) y v[n] (valor para quien juega).\nMAX = 20\nrng = random.Random(7)\np = {n: [1/3, 1/3, 1/3] for n in range(1, MAX + 1)}\nv = {n: 0.0 for n in range(1, MAX + 1)}\n\ndef legales(n):\n    return [a for a in (1, 2, 3) if a <= n]\n\ndef evaluar(n):\n    # n = 0: el rival sacó el último palito, así que quien juega perdió\n    return -1.0 if n == 0 else v[n]\n\ndef mcts(n0, sims=16, c=1.5, ruido=True):\n    N, W = {}, {}                                   # estadísticas por (estado, jugada)\n    def prior(n, raiz):\n        pr = [p[n][a - 1] for a in legales(n)]\n        s = sum(pr); pr = [x / s for x in pr]\n        if raiz and ruido:\n            g = [rng.gammavariate(0.5, 1) for _ in pr]   # Dirichlet(0,5) armado con gammas\n            pr = [0.75 * x + 0.25 * y / sum(g) for x, y in zip(pr, g)]\n        return pr\n    P_raiz = prior(n0, True)\n    for _ in range(sims):\n        n, camino = n0, []\n        while True:                                  # selección con PUCT\n            acc = legales(n)\n            pr = P_raiz if n == n0 else prior(n, False)\n            tot = sum(N.get((n, a), 0) for a in acc)\n            def puntaje(i, a):\n                q = W.get((n, a), 0) / N[(n, a)] if (n, a) in N else 0.0\n                return q + c * pr[i] * math.sqrt(tot + 1) / (1 + N.get((n, a), 0))\n            i, a = max(enumerate(acc), key=lambda x: puntaje(*x))\n            camino.append((n, a))\n            nuevo = (n, a) not in N\n            n -= a\n            if nuevo or n == 0:\n                break                                # expansión: hoja nueva o fin\n        valor = -evaluar(n)                          # valor para quien hizo la última jugada (sin rollout)\n        for (s, a) in reversed(camino):              # retropropagación negamax\n            N[(s, a)] = N.get((s, a), 0) + 1\n            W[(s, a)] = W.get((s, a), 0) + valor\n            valor = -valor\n    return [N.get((n0, a), 0) for a in (1, 2, 3)]\n\ndef partida(inicio):\n    n, historia = inicio, []\n    while n > 0:\n        visitas = mcts(n)\n        total = sum(visitas)\n        pi = [x / total for x in visitas]\n        historia.append((n, pi))\n        n -= rng.choices((1, 2, 3), weights=pi)[0]   # temperatura 1: proporcional a visitas\n    # el último en mover ganó: z = +1 para él, -1 para el otro, alternando hacia atrás\n    datos, z = [], 1.0\n    for n, pi in reversed(historia):\n        datos.append((n, pi, z)); z = -z\n    return datos\n\ndef aciertos():\n    gan = [n for n in range(1, MAX + 1) if n % 4 != 0]          # posiciones ganadoras: sacar n % 4\n    pol = sum(max((1, 2, 3), key=lambda a: p[n][a - 1] if a <= n else -1) == n % 4 for n in gan)\n    bus = 0\n    for n in gan:                                                # la misma red, con búsqueda encima\n        vis = mcts(n, ruido=False)\n        bus += 1 + vis.index(max(vis)) == n % 4\n    val = sum((v[n] > 0) == (n % 4 != 0) for n in range(1, MAX + 1))\n    return 100 * pol / len(gan), 100 * bus / len(gan), 100 * val / MAX\n\nlr = 0.1\ncurva = []\nfor it in range(0, 121):\n    if it % 10 == 0:\n        a_pol, a_bus, a_val = aciertos()\n        curva.append((it, round(a_pol), round(a_bus), round(a_val)))\n    for n, pi, z in partida(rng.randint(5, MAX)):\n        p[n] = [(1 - lr) * x + lr * y for x, y in zip(p[n], pi)]\n        v[n] = (1 - lr) * v[n] + lr * z\nprint(\"partidas | % jugada óptima: red sola, red + MCTS | % signo del valor correcto\")\nfor fila in curva:\n    print(*fila)\nprint(\"v aprendido:\", {n: round(v[n], 2) for n in range(1, 13)})\nprint(\"red en n=7:\", [round(x, 2) for x in p[7]], \"-> sacar\", 1 + p[7].index(max(p[7])))",
+      "salida": "partidas | % jugada óptima: red sola, red + MCTS | % signo del valor correcto\n0 33 53 25\n10 40 47 60\n20 67 93 80\n30 80 100 85\n40 100 100 85\n50 100 100 90\n60 100 100 90\n70 100 100 95\n80 100 100 100\n90 100 100 100\n100 100 100 100\n110 100 100 100\n120 100 100 100\nv aprendido: {1: 0.99, 2: 0.91, 3: 0.98, 4: -1.0, 5: 0.88, 6: 0.93, 7: 0.66, 8: -0.99, 9: 0.9, 10: 0.69, 11: 0.66, 12: -0.87}\nred en n=7: [0.02, 0.02, 0.96] -> sacar 3",
+      "pie": "Corre con Python 3, solo biblioteca estándar. Hay n palitos, cada uno saca 1, 2 o 3 y gana quien saca el último; la jugada óptima es dejarle al rival un múltiplo de 4 (sacar n mod 4). La «red» es una tabla con p[n] y v[n] que arranca uniforme y en 0. Tiene las piezas de AlphaZero: PUCT con prior, ruido de Dirichlet en la raíz, hojas evaluadas con v (sin rollouts), retropropagación negamax, jugadas proporcionales a las visitas y entrenamiento de p hacia π y de v hacia z. Una versión real reemplaza la tabla por una red en PyTorch o JAX (pip install torch) con la pérdida de arriba; no la ejecutamos acá."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "La búsqueda va adelante de la red, y la red la alcanza",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "0",
+            "10",
+            "20",
+            "30",
+            "40",
+            "50",
+            "60",
+            "70",
+            "80",
+            "90",
+            "100",
+            "110",
+            "120"
+          ],
+          "datasets": [
+            {
+              "label": "Red sola: % de posiciones ganadoras con la jugada óptima",
+              "data": [
+                33,
+                40,
+                67,
+                80,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100
+              ]
+            },
+            {
+              "label": "Red + MCTS (16 simulaciones)",
+              "data": [
+                53,
+                47,
+                93,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100,
+                100
+              ]
+            },
+            {
+              "label": "% de posiciones con el signo del valor correcto",
+              "data": [
+                25,
+                60,
+                80,
+                85,
+                85,
+                90,
+                90,
+                95,
+                100,
+                100,
+                100,
+                100,
+                100
+              ]
+            }
+          ]
+        },
+        "options": {
+          "plugins": {
+            "legend": {
+              "position": "bottom"
+            }
+          },
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Partidas de autojuego"
+              }
+            },
+            "y": {
+              "min": 0,
+              "max": 100,
+              "title": {
+                "display": true,
+                "text": "%"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Calculado con el código de arriba (semilla 7): cada 10 partidas se mide, en las 15 posiciones ganadoras de 1 a 20 palitos, si la jugada más probable de la tabla es la óptima (red sola) y si la jugada más visitada por MCTS sin ruido lo es (red + MCTS); y en las 20 posiciones, si el signo de v coincide con el valor real (ganadora o perdedora)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Lo que enseña el juguete",
+      "md": "El gráfico muestra en chiquito la dinámica de AlphaGo Zero. Al principio la tabla es uniforme: la «red» acierta la jugada óptima solo en un tercio de las posiciones (por casualidad, cuando sacar 1 es lo correcto), pero **la misma red con 16 simulaciones encima** ya acierta en más de la mitad, porque la búsqueda ve los finales de partida: con 1, 2 o 3 palitos se gana sacando todo, y eso se propaga hacia atrás por el árbol. A las 20 partidas, la búsqueda acierta en el 93 % de las posiciones y la red sola en el 67 %: la búsqueda va **adelante**, y la red aprende de ella. A las 40 partidas la red sola ya acierta todas, y a las 80 también el signo del valor de todas las posiciones.\n\nTres observaciones que valen también para el sistema real:\n\n- **El valor se aprende de atrás para adelante.** Las posiciones con pocos palitos aprenden su valor primero; las lejanas, como 10 u 11, quedan con valores más tibios (0,69 y 0,66 en la salida) porque se visitan menos y sus partidas tienen más ruido. En Go pasa lo mismo con las aperturas.\n- **Las posiciones perdedoras no tienen jugada óptima.** Con 4, 8 o 12 palitos, cualquier jugada pierde contra un rival perfecto. Por eso medimos la política solo en las posiciones ganadoras; en las otras, la red aprende un valor cercano a −1, que es lo que importa para que el padre en el árbol evite llevar ahí.\n- **Es iteración de políticas con búsqueda.** Evaluación: la tabla v. Mejora: MCTS produce π, mejor que p. Proyección: entrenar p hacia π. Repetir. Por eso la curva de la búsqueda va siempre por encima o igual que la de la red."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Errores y confusiones comunes",
+      "columnas": [
+        "Error",
+        "Por qué engaña",
+        "Cómo pensarlo"
+      ],
+      "filas": [
+        [
+          "Elegir la jugada final por mejor promedio",
+          "parece lo más lógico",
+          "un promedio con pocas visitas es ruido; se elige la más visitada"
+        ],
+        [
+          "Sumar el resultado siempre desde el mismo jugador",
+          "funciona en juegos de un jugador",
+          "en dos jugadores, cada nodo suma desde quien movió (o negamax con cambio de signo)"
+        ],
+        [
+          "Creer que AlphaGo Zero sigue haciendo rollouts",
+          "MCTS lleva «Monte Carlo» en el nombre",
+          "las hojas se evalúan con la cabeza de valor; las simulaciones son descensos por el árbol"
+        ],
+        [
+          "Entrenar la política con la jugada jugada",
+          "es lo que hace la imitación",
+          "el objetivo es la distribución de visitas π, que tiene más información"
+        ],
+        [
+          "Olvidar el ruido en la raíz",
+          "sin ruido igual aprende al principio",
+          "una jugada con prior casi nulo nunca se prueba y la red nunca corrige su error"
+        ],
+        [
+          "Usar MCTS con muchísimas acciones y sin prior",
+          "UCT converge en teoría",
+          "hay que probar cada jugada al menos una vez; sin una red de política, el árbol queda ancho y chato"
+        ],
+        [
+          "Confundir el UCT de MCTS con PUCT",
+          "los dos suman un bono de exploración",
+          "PUCT multiplica el bono por el prior de la red y decae como 1/(1 + N)"
+        ]
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Un caso real: la jugada 78 de Lee Sedol",
+      "md": "En marzo de 2016, AlphaGo le ganó a Lee Sedol las tres primeras partidas del match a cinco. En la **cuarta**, Lee jugó en el movimiento 78 una jugada que muchos profesionales llamaron «la jugada divina». Según explicó después Aja Huang, de DeepMind, la **red de valor no identificó la jugada 78 como probable**, así que AlphaGo no pudo ajustar su plan a tiempo; Lee ganó esa partida por abandono en el movimiento 180, y DeepMind dijo luego que el problema fue corregido. AlphaGo ganó la quinta y el match terminó 4 a 1.\n\nEl episodio ilustra los **estados trampa** que vimos antes: si los priors de la red le dan muy poca probabilidad a una respuesta, PUCT casi no la explora y la búsqueda sobrestima su propia posición, hasta que la respuesta aparece en el tablero. Es el mismo motivo por el que AlphaZero agrega ruido de Dirichlet: forzar a la búsqueda, durante el entrenamiento, a mirar jugadas que la red considera improbables, para que esos huecos se llenen antes de una partida de verdad.\n\nEl otro caso real es la tabla de resultados de AlphaZero: contra Stockfish, en 100 partidas, **ninguna derrota** (28 victorias y 72 empates) buscando mil veces menos posiciones por segundo. La lección para cualquier sistema de IA que planifique, desde un robot hasta un agente de código, es la misma: **un buen modelo de qué mirar vale más que mirar todo**."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: una decisión de PUCT, la política de la raíz y la pérdida",
+      "md": "La raíz lleva 10 visitas repartidas entre tres jugadas. A: prior 0,5, 6 visitas, Q = 0,2. B: prior 0,3, 3 visitas, Q = 0,4. C: prior 0,2, 1 visita, Q = −0,1. Usá PUCT simplificado con c = 1,25: Q + c · P · √(ΣN) / (1 + N).",
+      "pasos": [
+        "Calculá el puntaje PUCT de cada jugada. ¿Cuál se elige en la próxima simulación? ¿Cuánto cambiaría el término logarítmico de MuZero con c₂ = 19.652?",
+        "Con las visitas actuales (6, 3, 1), calculá la política de la raíz π con temperatura τ = 1 y con τ = 0,5.",
+        "La partida terminó en derrota para quien jugaba en esa posición (z = −1). La red había predicho v = −0,5 y p = (0,5; 0,3; 0,2). Con π = (0,6; 0,3; 0,1), calculá la pérdida sin el término L2."
+      ],
+      "listo": "Tenés los tres puntajes PUCT y la jugada elegida, la política π con las dos temperaturas y la pérdida separada en su parte de valor y su parte de política.",
+      "solucion": "**PUCT:** √10 ≈ 3,162. A = 0,2 + 1,25 · 0,5 · 3,162 / 7 ≈ 0,2 + 0,282 = **0,482**. B = 0,4 + 1,25 · 0,3 · 3,162 / 4 ≈ 0,4 + 0,296 = **0,696**. C = −0,1 + 1,25 · 0,2 · 3,162 / 2 ≈ −0,1 + 0,395 = **0,295**. Se elige **B**: buen valor y pocas visitas. El logaritmo vale log(19.663 / 19.652) ≈ 0,0006: no cambia nada. **Política:** con τ = 1, π = (6, 3, 1) / 10 = **(0,6; 0,3; 0,1)**. Con τ = 0,5 se elevan al cuadrado: (36, 9, 1) / 46 ≈ **(0,783; 0,196; 0,022)**: más concentrada en la más visitada. **Pérdida:** valor (−1 − (−0,5))² = 0,25. Política: −(0,6 · ln 0,5 + 0,3 · ln 0,3 + 0,1 · ln 0,2) = 0,416 + 0,361 + 0,161 ≈ **0,938**. Total ≈ **1,188**. Podés comprobarlo cambiando los números del segundo código."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Cuando tenés un modelo del entorno, no hace falta saber qué hacer en todos los estados: alcanza con **buscar bien desde el estado actual**. MCTS lo hace con simulaciones y un árbol asimétrico, eligiendo en cada nodo con **UCT**, que trata cada decisión como un bandido y explora con optimismo. AlphaGo le sumó una **red de política** que dice qué jugadas probar y una **red de valor** que dice cuánto vale una posición; **AlphaGo Zero** y **AlphaZero** tiraron los datos humanos y los rollouts, y cerraron el círculo con **autojuego**: la búsqueda mejora la política, la red imita a la búsqueda, y una red mejor hace búsquedas mejores. **PUCT**, el ruido de Dirichlet y la temperatura son los detalles que hacen que ese círculo no se estanque, y **MuZero** muestra que hasta las reglas se pueden aprender."
+    }
+  ],
+  "resumen": [
+    "MCTS busca desde el estado actual con simulaciones: selección con UCT, expansión, simulación y retropropagación, y juega la acción más visitada de la raíz.",
+    "UCT trata cada nodo como un bandido de varios brazos: promedio observado más un bono de exploración que se achica con las visitas.",
+    "AlphaGo (2016) guió MCTS con una red de política entrenada con jugadas de expertos y mejorada por autojuego, y evaluó hojas mezclando una red de valor con rollouts; le ganó 4 a 1 a Lee Sedol.",
+    "AlphaGo Zero y AlphaZero (2017) arrancan al azar, usan una sola red (p, v), evalúan hojas sin rollouts y entrenan p hacia las visitas de MCTS y v hacia el resultado, con la pérdida (z − v)² − πᵀ log p + c‖θ‖².",
+    "PUCT multiplica la exploración por el prior de la red; el ruido de Dirichlet en la raíz y la temperatura sobre las visitas evitan que el autojuego se estanque.",
+    "MuZero (2019) planifica con MCTS dentro de un modelo aprendido de representación, dinámica y predicción, sin conocer las reglas."
+  ],
+  "glosario": [
+    {
+      "es": "Búsqueda en árbol de Monte Carlo",
+      "en": "Monte Carlo tree search (MCTS)",
+      "def": "Búsqueda que arma un árbol asimétrico desde el estado actual con simulaciones y elige la acción más visitada."
+    },
+    {
+      "es": "UCT",
+      "en": "upper confidence bounds applied to trees",
+      "def": "Regla de selección de MCTS que aplica UCB1 en cada nodo: promedio más un bono de exploración."
+    },
+    {
+      "es": "PUCT",
+      "en": "predictor + upper confidence bounds applied to trees",
+      "def": "Variante de UCT de AlphaGo Zero y AlphaZero que multiplica el bono de exploración por el prior de la red de política."
+    },
+    {
+      "es": "Red de política",
+      "en": "policy network",
+      "def": "Red que recibe un estado y devuelve una probabilidad para cada acción; en MCTS da el prior de qué jugadas probar."
+    },
+    {
+      "es": "Red de valor",
+      "en": "value network",
+      "def": "Red que estima el resultado esperado desde un estado; reemplaza a la función de evaluación escrita a mano."
+    },
+    {
+      "es": "Autojuego",
+      "en": "self-play",
+      "def": "Entrenamiento en el que el agente juega contra sí mismo o contra versiones anteriores y aprende de esas partidas."
+    },
+    {
+      "es": "Ruido de Dirichlet",
+      "en": "Dirichlet noise",
+      "def": "Ruido que se mezcla con el prior en la raíz de la búsqueda para forzar la exploración de jugadas que la red considera improbables."
+    },
+    {
+      "es": "Temperatura",
+      "en": "temperature",
+      "def": "Exponente 1/τ que controla cuán concentrada es la política de la raíz π ∝ N^(1/τ) sobre las visitas."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "En MCTS con UCT, ¿qué hijo de la raíz se juega normalmente al terminar la búsqueda?",
+      "opciones": [
+        "El de mayor puntaje UCT",
+        "El de mejor promedio, aunque tenga pocas visitas",
+        "El más visitado",
+        "Uno al azar"
+      ],
+      "correcta": 2,
+      "explicacion": "Se juega el **más visitado**: muchas visitas indican que la búsqueda lo eligió una y otra vez; un promedio con pocas visitas es ruido."
+    },
+    {
+      "pregunta": "Según el control de comprensión de CS234, ¿en qué problema conviene más MCTS?",
+      "opciones": [
+        "Horizonte largo, muchos estados y pocas acciones",
+        "Horizonte corto y pocos estados",
+        "Horizonte largo, muchas acciones y pocos estados",
+        "Cualquier problema sin modelo ni simulador"
+      ],
+      "correcta": 0,
+      "explicacion": "MCTS brilla con **horizonte largo, espacio de estados grande y pocas acciones**: con muchas acciones hay que probar cada una antes de compararlas."
+    },
+    {
+      "pregunta": "¿Qué cambió AlphaGo Zero respecto de AlphaGo?",
+      "opciones": [
+        "Agregó más datos humanos",
+        "Usó rollouts más largos",
+        "Separó la política y el valor en dos redes",
+        "Eliminó los datos humanos y los rollouts, y usó una sola red de dos cabezas"
+      ],
+      "correcta": 3,
+      "explicacion": "AlphaGo Zero arranca **al azar**, usa una red con salidas (p, v) y evalúa las hojas **solo con v**, sin rollouts."
+    },
+    {
+      "pregunta": "En la pérdida l = (z − v)² − πᵀ log p + c‖θ‖², ¿qué es π?",
+      "opciones": [
+        "El prior que dio la red",
+        "La distribución de visitas de MCTS en la raíz",
+        "La jugada que eligió un experto humano",
+        "La probabilidad de ganar"
+      ],
+      "correcta": 1,
+      "explicacion": "π es la **distribución de visitas** de la búsqueda: la red aprende a imitar a MCTS, que es una versión mejorada de su propia política."
+    },
+    {
+      "pregunta": "¿Por qué AlphaZero usa α = 0,03 para el ruido de Dirichlet en Go y 0,3 en ajedrez?",
+      "opciones": [
+        "Porque el Go es más fácil",
+        "Porque escala α en proporción inversa a la cantidad de jugadas legales",
+        "Porque en Go no hace falta explorar",
+        "Porque el ajedrez tiene empates"
+      ],
+      "correcta": 1,
+      "explicacion": "El paper escala α **en proporción inversa a la cantidad aproximada de jugadas legales**: con muchas jugadas, el ruido se concentra en unas pocas."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Stanford CS234 Reinforcement Learning (invierno 2026), materiales: «Monte Carlo Tree Search and Conquering Go», clases 13 y 14",
+      "url": "https://web.stanford.edu/class/cs234/modules.html"
+    },
+    {
+      "nombre": "CS234, Lecture 13: Monte Carlo Tree Search (Emma Brunskill, slides)",
+      "url": "https://web.stanford.edu/class/cs234/slides/lecture13pre.pdf"
+    },
+    {
+      "nombre": "CS234, Lecture 14: Monte Carlo Tree Search (Emma Brunskill, slides)",
+      "url": "https://web.stanford.edu/class/cs234/slides/lecture14pre.pdf"
+    },
+    {
+      "nombre": "Silver y otros (2017), Mastering Chess and Shogi by Self-Play with a General Reinforcement Learning Algorithm (AlphaZero), arXiv:1712.01815",
+      "url": "https://arxiv.org/abs/1712.01815"
+    },
+    {
+      "nombre": "Schrittwieser y otros (2019), Mastering Atari, Go, Chess and Shogi by Planning with a Learned Model (MuZero), arXiv:1911.08265",
+      "url": "https://arxiv.org/pdf/1911.08265"
+    },
+    {
+      "nombre": "Google DeepMind (2017), AlphaGo Zero: Starting from scratch",
+      "url": "https://deepmind.google/discover/blog/alphago-zero-starting-from-scratch/"
+    },
+    {
+      "nombre": "Wikipedia: Monte Carlo tree search (historia, fases y UCT)",
+      "url": "https://en.wikipedia.org/wiki/Monte_Carlo_tree_search"
+    },
+    {
+      "nombre": "Wikipedia: AlphaGo (partidas contra Fan Hui, Lee Sedol y Ke Jie)",
+      "url": "https://en.wikipedia.org/wiki/AlphaGo"
+    }
+  ],
+  "verificado": "2026-12-21",
+  "videos": []
+}

@@ -10,6 +10,11 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.68.3] - 2026-12-21
+
+### Agregado
+- **Cinco lecciones nuevas del Programa completo Learn** con temas del Stanford Graduate Certificate in AI: L-157 Aplicaciones de las CNN (verificación facial y transferencia de estilo); L-158 Aprender de preferencias humanas; L-161 Búsqueda en árbol de Monte Carlo y de AlphaGo a AlphaZero; L-165 Métodos de momento desde las ecuaciones diferenciales y L-166 NLP neuronal aplicado. Salen todavía sin videos (se agotó el cupo de búsquedas). Quedan 7 temas en [docs/temas-sin-cubrir.md](docs/temas-sin-cubrir.md).
+
 ## [1.68.2] - 2026-12-21
 
 ### Agregado
