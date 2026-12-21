@@ -10,6 +10,18 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.72.0] - 2026-12-21
+
+### Agregado
+- **El programa de Learn de cada escalón**: seis programas propios que recopilan lo que enseñan todos los programas de su escalón, ordenado de lo básico a lo avanzado, cada materia con su desarrollo, sus temas, de qué programas sale y "Estudialo en Learn" con la lección de cada tema:
+  - Doctorado Learn en Inteligencia Artificial (17 materias, de los 12 doctorados).
+  - Maestría Learn en Inteligencia Artificial (18 materias, de las 15 maestrías).
+  - Posgrado Learn en Inteligencia Artificial (18 materias, de los 9 posgrados).
+  - Programa terciario Learn en Sistemas, Inteligencia Artificial y Ciencia de Datos (14 materias, del único terciario).
+  - Programa Learn de Certificaciones en Inteligencia Artificial (18 materias, de las 7 certificaciones).
+  - Curso Learn de Inteligencia Artificial: de cero a AI Engineer (18 materias, de los 31 cursos).
+  - Cada uno va primero y destacado en su escalón. Otorgan "Certificación de finalización de Learn. No es un título oficial." En Universitario el programa de Learn sigue siendo el Programa completo Learn.
+
 ## [1.71.2] - 2026-12-21
 
 ### Agregado

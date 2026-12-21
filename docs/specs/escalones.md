@@ -86,11 +86,13 @@ Pedido del responsable (19/12/2026): en una materia con desarrollo + "Estudialo 
 
 - 01 Doctorado: 12 programas (pp 38 a 49), hecho en 1.53.0. Se pueden sumar más con los mismos números libres del rango (no queda ninguno: 38–49 está completo; si hace falta, acordar otro rango).
 - 04 Universitario: solo materias sueltas (Stanford, CMU, Berkeley); faltan carreras de grado y pregrado.
-- 02 Maestrías: 15 programas (3 de antes y 12 nuevos, pp 50–61), hecho en 1.57.0. Quedan libres 62–69. Falta la síntesis Maestría Learn (pp 171).
-- 03 Posgrados: CMU más 6 posgrados en 1.58.0 (pp 71 a 76: Harvard Extension, Columbia, UW, ETH, NUS-ISS y FIUBA CEIA). Stanford (pp 70) entró en 1.66.0 con sus lecciones C-7015, C-7016, C-7017 y C-7021. Faltan ITBA (pp 77, con C-7709), los exámenes finales de UW y Stanford y el Posgrado Learn (pp 172). Trabajo preparado fuera del repo por el thread de Posgrados.
+- 02 Maestrías: 15 programas (3 de antes y 12 nuevos, pp 50–61), hecho en 1.57.0. Quedan libres 62–69. Síntesis Maestría Learn (pp 171) hecha en 1.72.0.
+- 03 Posgrados: CMU más 6 posgrados en 1.58.0 (pp 71 a 76: Harvard Extension, Columbia, UW, ETH, NUS-ISS y FIUBA CEIA). Stanford (pp 70) entró en 1.66.0 con sus lecciones C-7015, C-7016, C-7017 y C-7021. ITBA (pp 77, Especialización en Ciencia de Datos) entró en 1.71.0; los exámenes de UW y Stanford en 1.70.1 y el Posgrado Learn (pp 172) en 1.72.0.
 - "Estudiá en Learn" (ciclo básico común y carrera de Ciencia de Datos): hecho en 1.49.0, ver [escuela.md](escuela.md).
 
 ## Registro
+
+- 21/12/2026: los 6 programas síntesis de Learn (pp 170, 171, 172, 174, 175 y 176) (1.72.0). ITBA Especialización en Ciencia de Datos en Posgrados (pp 77) (1.71.0). UPenn Robotics (pp 121) y Northwestern Modern Robotics (pp 122) en Cursos (1.70.0).
 
 - 20/12/2026: 06 Certificaciones suma AWS AIF-C01 (pp 140), AWS MLA-C02 (141), Microsoft AI-901 (142) y Google Cloud Generative AI Leader (143) (1.64.0).
 - 19/12/2026: Grado Learn pasa a llamarse Programa completo Learn y sube al principio del menú (1.63.0).
