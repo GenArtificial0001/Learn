@@ -10,6 +10,11 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.68.1] - 2026-12-21
+
+### Cambiado
+- **Revisión a mano de los temas del Stanford Graduate Certificate in AI** (sumado el 20/12): de 49 temas que la revisión automática marcaba, 3 son descripción de la cursada, 17 ya los desarrolla una lección de Learn (se sumaron a cada materia con su enlace) y 29 faltan de verdad. Quedan en [docs/temas-sin-cubrir.md](docs/temas-sin-cubrir.md) para escribirlos como lecciones nuevas del Programa completo Learn.
+
 ## [1.68.0] - 2026-12-21
 
 ### Agregado
