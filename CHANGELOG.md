@@ -10,6 +10,12 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.71.0] - 2026-12-21
+
+### Agregado
+- **03. Posgrados suma la Especialización en Ciencia de Datos del ITBA** (pp 77): 11 materias con su desarrollo propio, sus temas oficiales (del folleto y la página del ITBA) y "Estudialo en Learn" con la lección que desarrolla cada tema. El ITBA no publica el arancel, así que queda sin precio con la nota de qué se revisó.
+- 21 temas de sus materias no los cubre ninguna lección de Learn todavía (Java, ANOVA y encuestas, almacenes de datos, big data, visualización, generación de reglas, herramientas ETL, datos espaciales y metodología de la investigación). Quedan en [docs/temas-sin-cubrir.md](docs/temas-sin-cubrir.md) para escribirlos como lecciones nuevas del Programa completo Learn.
+
 ## [1.70.1] - 2026-12-21
 
 ### Agregado
