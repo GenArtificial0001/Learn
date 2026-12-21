@@ -10,6 +10,11 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.67.3] - 2026-12-21
+
+### Agregado
+- **Seis lecciones nuevas del Programa completo Learn**: L-111 Calibración de probabilidades; L-112 Modelos de variables latentes (algoritmo EM e inferencia variacional); L-116 IA cooperativa; L-121 Conducción autónoma; L-123 Machine learning para salud y L-124 IA aplicada al agro, con sus términos y videos candidatos. Quedan 19 temas en [docs/temas-sin-cubrir.md](docs/temas-sin-cubrir.md).
+
 ## [1.67.2] - 2026-12-21
 
 ### Agregado

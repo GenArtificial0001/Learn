@@ -1,0 +1,610 @@
+{
+  "id": "L-111",
+  "titulo": "Calibración de probabilidades: Platt, regresión isotónica y diagramas de confiabilidad",
+  "subtitulo": "Vas a poder medir si las probabilidades de un clasificador se cumplen y corregirlas con Platt, regresión isotónica o temperatura sin reentrenar el modelo.",
+  "modulo": "Aprendizaje automático avanzado",
+  "minutos": 51,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Explicar por qué un clasificador puede **ordenar bien** (buen AUC) y dar **probabilidades mal calibradas**",
+    "Armar e interpretar un **diagrama de confiabilidad** y calcular el **ECE**, el **MCE** y el **puntaje de Brier**, conociendo sus trampas",
+    "Demostrar por qué **Brier** y **log loss** son reglas de puntuación propias y qué mide cada parte de la descomposición de Murphy",
+    "Reconocer cómo se descalibran Naive Bayes, bosques, boosting, SVM y redes profundas, y por qué",
+    "Ajustar **Platt scaling**, **regresión isotónica (PAV)** y **temperature scaling** sobre un conjunto de validación, a mano y en código",
+    "Elegir el método según el tipo de modelo y la cantidad de datos de calibración"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en esta lección",
+      "md": "Un clasificador puede **ordenar** muy bien los casos (poner arriba a los que más probablemente son positivos) y, aun así, decir probabilidades que no se cumplen: «90 %» en casos que salen positivos la mitad de las veces. Esta lección está en el Programa completo Learn porque la **calibración de modelos** es un tema oficial de un posgrado que Learn publica y que ninguna lección cubría entera:\n\n- **Calibración de modelos** (Universidad de Buenos Aires, Facultad de Ingeniería (Laboratorio de Sistemas Embebidos), Carrera de Especialización en Inteligencia Artificial (CEIA), materia Aprendizaje de máquina I)\n\nEn el temario de esa materia es el último punto, después de separación de datos, ajuste de hiperparámetros, métricas y evaluación de modelos. Acá desarrollamos todo lo que ese punto pide: por qué un modelo puede ordenar bien y dar probabilidades mal calibradas, cómo medirlo con el **diagrama de confiabilidad**, el **ECE** y el **puntaje de Brier**, y cómo corregirlo con **Platt scaling**, **regresión isotónica** y **temperature scaling**, siempre ajustados sobre un **conjunto de validación** separado."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Ordenar bien no es lo mismo que decir bien la probabilidad",
+      "md": "Pensá en el pronóstico del tiempo. Si un servicio dice «70 % de lluvia» cien días y llueve en unos setenta, podés usar ese número para decidir si llevás paraguas. Si llueve solo en cuarenta, el servicio quizás sigue sirviendo para **comparar** días (los de «70 %» son más lluviosos que los de «20 %»), pero el número en sí te engaña.\n\nCon los clasificadores pasa lo mismo. En L-025 vimos el **AUC**: la probabilidad de que un positivo al azar reciba más puntaje que un negativo al azar. El AUC mira solo el **orden**. Si al puntaje le aplicás cualquier función creciente (lo elevás al cubo, lo pasás por otra sigmoide, lo multiplicás por 3 antes de la sigmoide), el orden no cambia y el AUC tampoco. Pero las probabilidades sí cambian, y mucho.\n\nEl primer bloque de código de esta lección lo muestra con un mundo simulado: la probabilidad real de que un caso sea positivo es σ(x), y un modelo «sobreconfiado» devuelve σ(3x). Los dos ordenan igual, así que tienen el mismo AUC, **0,807**. Pero el modelo, cuando dice menos de 10 %, se equivoca hacia abajo: en ese grupo los positivos son el 17,2 %. Y cuando dice más de 90 % (en promedio 97,7 %), los positivos son el 81,2 %. Exagera en las dos puntas.\n\n¿Por qué importa, si igual elegimos la clase con más probabilidad? Porque muchas decisiones usan el **número**, no solo el orden:\n\n- **Umbrales con costos**: en L-117 vimos la regla de mandar un caso a revisión humana cuando (1 − p)·c_error > c_revisión. Si p está inflada, el sistema manda a revisión menos casos de los que debería.\n- **Valor esperado**: un banco que estima la pérdida esperada de un crédito como p(impago) × monto necesita que p sea una frecuencia real, no un puntaje.\n- **Combinar modelos**: si promediás o multiplicás probabilidades de varios modelos (por ejemplo, con la regla de Bayes de L-010), un modelo sobreconfiado domina a los demás.\n- **Mostrar confianza a personas**: un «95 % seguro» de un modelo mal calibrado enseña a confiar en algo falso.\n- **Detectar casos raros**: decidir «no sé» cuando la confianza es baja solo tiene sentido si la confianza dice algo.\n\nPor eso la calibración es una propiedad **distinta** de la exactitud y del AUC, y se mide y se corrige aparte."
+    },
+    {
+      "tipo": "analogia",
+      "titulo": "El termómetro que ordena bien pero marca mal",
+      "md": "Un termómetro de cocina que siempre marca el doble de la temperatura real **ordena** perfecto: si una olla está más caliente que otra, marca más. Para decir cuál hierve primero te sirve. Para seguir una receta que pide «180 grados», no: necesitás **calibrarlo** contra referencias conocidas (agua hirviendo, hielo) y armar una tabla que traduzca lo que marca a lo que es. Calibrar un clasificador es exactamente eso: no tocar el instrumento, sino aprender una **traducción creciente** de lo que dice a lo que pasa, usando casos de referencia (el conjunto de validación)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Qué quiere decir «estar calibrado», formalmente",
+      "md": "Para un problema binario, el modelo da p̂(x) ∈ [0, 1] como estimación de P(Y = 1 | x). Decimos que está **perfectamente calibrado** si, para cada valor p,\n\n$$P(Y = 1 \\mid \\hat p(x) = p) = p.$$\n\nEs decir: entre todos los casos a los que el modelo les dice p, la fracción de positivos es p. Ojo con lo que **no** dice esta definición: no dice que el modelo sea bueno. Un modelo que a todos les dice la tasa base (por ejemplo, 0,3 si el 30 % de los casos es positivo) está perfectamente calibrado y no distingue nada. Calibración y **discriminación** (poder separar positivos de negativos, lo que mide el AUC) son dos ejes distintos; queremos las dos.\n\nEn **multiclase**, con K clases y un vector de probabilidades p̂(x) = (p̂₁, …, p̂_K), hay varias versiones:\n\n- **Calibración de la confianza** (*confidence calibration*, la que usa Guo y colegas en 2017): miramos solo la clase elegida ŷ = argmax p̂ y su probabilidad, la **confianza** ĉ = max p̂. Pedimos P(Ŷ = Y | ĉ = c) = c: cuando la red dice «estoy 80 % segura», acierta el 80 %.\n- **Calibración por clase**: para cada clase k, P(Y = k | p̂_k = p) = p. Es lo que hace scikit-learn cuando calibra cada clase «una contra el resto» y después normaliza.\n- **Calibración completa**: P(Y = k | p̂(x) = q) = q_k para todo el vector q. Es la más fuerte y la más difícil de medir.\n\nCuando la frecuencia real queda **por debajo** de lo que dice el modelo, hablamos de **sobreconfianza** (*overconfidence*): los puntos del diagrama de confiabilidad quedan bajo la diagonal en la parte alta. Cuando queda por encima, de **subconfianza**: el modelo es demasiado tímido y no se anima a dar probabilidades cerca de 0 o de 1."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "Error de calibración esperado (ECE) y máximo (MCE)",
+      "tex": "\\mathrm{ECE} = \\sum_{m=1}^{M} \\frac{|B_m|}{n}\\,\\bigl|\\,\\mathrm{acc}(B_m) - \\mathrm{conf}(B_m)\\bigr|, \\qquad \\mathrm{MCE} = \\max_{m}\\,\\bigl|\\,\\mathrm{acc}(B_m) - \\mathrm{conf}(B_m)\\bigr|",
+      "pie": "Se reparten las n predicciones en M intervalos (bins) según su confianza. B_m es el conjunto de casos del bin m; acc(B_m) es la fracción de aciertos (en binario, la fracción de positivos) y conf(B_m) la confianza media del bin. El ECE es el promedio de las brechas ponderado por cuántos casos tiene cada bin; el MCE es la peor brecha. Guo y colegas (2017) usan M = 15 bins de igual ancho."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Medir: diagrama de confiabilidad, ECE, Brier y log loss",
+      "md": "**El diagrama de confiabilidad** (*reliability diagram*, también «curva de calibración») es la herramienta visual. Se arma así: ordenás las predicciones en bins (por ejemplo, diez de ancho 0,1), y para cada bin marcás un punto con la **probabilidad media predicha** en el eje x y la **fracción real de positivos** en el eje y. Un modelo calibrado deja los puntos sobre la **diagonal**. Si en la parte alta los puntos quedan abajo de la diagonal, el modelo es sobreconfiado; si en la parte baja quedan arriba, también (dice «casi seguro que no» y no es tan así). La sobreconfianza deja una curva **más plana** que la diagonal, con forma de **S invertida**; la subconfianza, una curva más empinada en el medio, con forma de **S** (en los papers la llaman forma sigmoide). Conviene acompañarlo con un histograma de cuántos casos cae en cada bin: un punto calculado con 12 casos vale mucho menos que uno con 2.000. La documentación de scikit-learn lo dibuja con `CalibrationDisplay` y Niculescu-Mizil y Caruana (2005) usan diez bins.\n\n**El ECE** resume ese diagrama en un número: el promedio ponderado de las distancias verticales a la diagonal. Tiene tres trampas que conviene conocer:\n\n1. **Depende de los bins.** Con pocos bins, errores de signo opuesto dentro de un mismo bin se cancelan; con muchos, cada bin tiene pocos datos y el ruido infla la cuenta. En el ejercicio del final vas a ver un caso con ECE = 0 usando 2 bins y ECE = 0,25 usando 4. Una alternativa son los bins de **igual cantidad** de casos (cuantiles: `strategy=\"quantile\"` en `calibration_curve`) en vez de igual ancho.\n2. **Tiene sesgo positivo con muestras finitas.** Aun el modelo perfecto da ECE > 0 por puro azar: en el primer código, la probabilidad **verdadera** σ(x) da ECE = 0,021 con 6.000 casos.\n3. **No mide discriminación.** El modelo que siempre dice la tasa base tiene ECE ≈ 0. Por eso nunca se mira solo.\n\n**El puntaje de Brier** (*Brier score*) es el error cuadrático medio entre probabilidad y resultado:\n\n$$\\mathrm{BS} = \\frac{1}{n}\\sum_{i=1}^{n} (\\hat p_i - y_i)^2 .$$\n\nVa de 0 (perfecto) a 1, y el que siempre dice 0,5 saca 0,25. La **log loss** (la entropía cruzada que usamos para entrenar en L-017 y L-034) es −(1/n) Σ [yᵢ log p̂ᵢ + (1 − yᵢ) log(1 − p̂ᵢ)] y castiga muchísimo equivocarse con confianza: decir 0,001 a un caso positivo cuesta −log 0,001 ≈ 6,9.\n\nLas dos son **reglas de puntuación estrictamente propias** (*strictly proper scoring rules*): el puntaje esperado es mínimo **solo** si el modelo dice la probabilidad verdadera. Para Brier se ve con una cuenta: si la verdad es P(Y = 1) = p y el modelo dice q, el puntaje esperado es p(1 − q)² + (1 − p)q². Derivando respecto de q: −2p(1 − q) + 2(1 − p)q = 2(q − p), que se anula en **q = p**, y la segunda derivada es 2 > 0. No conviene «exagerar» ni «achicar»: la mejor estrategia es decir lo que creés. Por eso se usan para comparar modelos probabilísticos.\n\nPero cuidado con leer el Brier como medida de calibración pura. Murphy (1973) lo descompuso en tres partes: BS = **confiabilidad** − **resolución** + **incertidumbre**. La confiabilidad es el error de calibración (cuánto se alejan los bins de la diagonal), la resolución premia separar los casos en grupos con tasas distintas a la media (discriminación) y la incertidumbre es p̄(1 − p̄), que depende solo de los datos. La documentación de scikit-learn lo advierte con todas las letras: un Brier más bajo **no** significa necesariamente un modelo mejor calibrado, porque mezcla calibración, discriminación y la aleatoriedad de los datos. La receta práctica: **diagrama + ECE** para calibración, **AUC** para orden, **Brier o log loss** para la calidad probabilística total."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Medir la calibración: ECE, Brier, log loss y AUC en un mundo simulado",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\ndef ece(p, y, bins=10):\n    \"\"\"Error de calibración esperado con bins de igual ancho en [0, 1].\"\"\"\n    idx = np.minimum((p * bins).astype(int), bins - 1)\n    total = 0.0\n    for m in range(bins):\n        en = idx == m\n        if en.any():\n            total += en.mean() * abs(y[en].mean() - p[en].mean())\n    return total\n\ndef brier(p, y):\n    return np.mean((p - y) ** 2)\n\ndef log_loss(p, y, eps=1e-12):\n    p = np.clip(p, eps, 1 - eps)\n    return -np.mean(y * np.log(p) + (1 - y) * np.log(1 - p))\n\ndef auc(p, y):\n    \"\"\"Probabilidad de que un positivo al azar tenga más puntaje que un negativo al azar.\"\"\"\n    pos, neg = p[y == 1], p[y == 0]\n    mayor = (pos[:, None] > neg[None, :]).sum()\n    empate = (pos[:, None] == neg[None, :]).sum()\n    return (mayor + 0.5 * empate) / (len(pos) * len(neg))\n\n# Mundo simulado: la probabilidad real de la clase 1 es sigmoide(x)\nrng = np.random.default_rng(0)\nn = 6000\nx = rng.normal(0, 1.5, n)\np_real = 1 / (1 + np.exp(-x))\ny = (rng.random(n) < p_real).astype(float)\n\n# Un modelo \"sobreconfiado\": ordena igual que la verdad, pero exagera (logit × 3)\np_modelo = 1 / (1 + np.exp(-3 * x))\n\nfor nombre, p in ((\"verdad\", p_real), (\"modelo\", p_modelo)):\n    print(f\"{nombre:7s} AUC={auc(p, y):.3f}  ECE={ece(p, y):.3f}  \"\n          f\"Brier={brier(p, y):.3f}  logloss={log_loss(p, y):.3f}\")\n\n# Diagrama de confiabilidad del modelo, en texto\nidx = np.minimum((p_modelo * 10).astype(int), 9)\nprint(\"bin        n   conf.media  frec.real\")\nfor m in range(10):\n    en = idx == m\n    print(f\"[{m/10:.1f},{(m+1)/10:.1f})  {en.sum():5d}   {p_modelo[en].mean():.3f}      {y[en].mean():.3f}\")\n",
+      "salida": "verdad  AUC=0.807  ECE=0.021  Brier=0.179  logloss=0.533\nmodelo  AUC=0.807  ECE=0.159  Brier=0.209  logloss=0.760\nbin        n   conf.media  frec.real\n[0.0,0.1)   1902   0.023      0.172\n[0.1,0.2)    402   0.145      0.371\n[0.2,0.3)    306   0.249      0.412\n[0.3,0.4)    236   0.352      0.462\n[0.4,0.5)    214   0.452      0.519\n[0.5,0.6)    178   0.553      0.556\n[0.6,0.7)    227   0.651      0.555\n[0.7,0.8)    268   0.754      0.526\n[0.8,0.9)    399   0.854      0.604\n[0.9,1.0)   1868   0.977      0.812",
+      "pie": "Corre con Python 3 y numpy. Los dos «modelos» tienen exactamente el mismo AUC, porque σ(3x) es una función creciente de σ(x): ordenan igual. Pero el sobreconfiado tiene un ECE siete veces mayor y peor Brier y log loss. En la tabla se ve la S: en el bin [0,0; 0,1) dice 2,3 % y pasa 17,2 %; en [0,9; 1,0) dice 97,7 % y pasa 81,2 %."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: medir y corregir diez predicciones",
+      "md": "Un modelo binario dio estas diez probabilidades sobre el conjunto de validación (entre paréntesis, la clase real): 0,95 (1) · 0,90 (1) · 0,85 (0) · 0,80 (1) · 0,75 (0) · 0,30 (1) · 0,25 (0) · 0,20 (0) · 0,10 (0) · 0,05 (0).",
+      "pasos": [
+        "**Dos bins.** Usamos [0; 0,5) y [0,5; 1]. En el bin alto quedan 0,95; 0,90; 0,85; 0,80 y 0,75, y en el bajo los otros cinco.",
+        "**Bin alto.** Confianza media: (0,95 + 0,90 + 0,85 + 0,80 + 0,75) / 5 = 4,25 / 5 = **0,85**. Positivos reales: 3 de 5 = **0,60**. Brecha: |0,60 − 0,85| = 0,25. El modelo es sobreconfiado arriba.",
+        "**Bin bajo.** Confianza media: (0,30 + 0,25 + 0,20 + 0,10 + 0,05) / 5 = 0,90 / 5 = **0,18**. Positivos: 1 de 5 = **0,20**. Brecha: 0,02.",
+        "**ECE.** Cada bin tiene la mitad de los casos: ECE = 0,5 × 0,25 + 0,5 × 0,02 = **0,135**. (Con cuatro bins da 0,205: el número depende de los bins, como dijimos.)",
+        "**Brier.** Sumamos (p − y)²: 0,05² + 0,10² + 0,85² + 0,20² + 0,75² + 0,70² + 0,25² + 0,20² + 0,10² + 0,05² = 0,0025 + 0,01 + 0,7225 + 0,04 + 0,5625 + 0,49 + 0,0625 + 0,04 + 0,01 + 0,0025 = 1,9425. Dividido 10: **0,19425**. Los dos términos más grandes son los errores con confianza: 0,85 a un negativo (0,7225) y 0,75 a otro (0,5625).",
+        "**Regresión isotónica con PAV.** Ordenamos por probabilidad de menor a mayor y miramos las clases: 0, 0, 0, 0, 1, 0, 1, 0, 1, 1. Empezamos con cada caso en su propio bloque y avanzamos. Los cuatro ceros están en orden. Llega el 1 (de 0,30): bien. Llega el 0 (de 0,75): el bloque anterior vale 1 > 0, se **viola** el orden; los fundimos en un bloque {0,30; 0,75} que vale (1 + 0)/2 = 0,5. Llega el 1 (de 0,80): bien. Llega el 0 (de 0,85): 1 > 0, fundimos {0,80; 0,85} = 0,5; el bloque anterior también vale 0,5, que no es mayor, así que no hace falta fundir más. Llegan los dos 1: bien.",
+        "**La escalera.** El calibrador isotónico queda: 0 para puntajes de 0,05 a 0,25; **0,5** de 0,30 a 0,85; **1** de 0,90 en adelante. Es creciente, y sobre estos diez casos tiene Brier 4 × 0,25 / 10 = 0,10 en vez de 0,194. Pero mirá lo peligroso: devuelve **0 y 1 exactos** con apenas dos casos detrás. Un caso nuevo con puntaje 0,92 que resulte negativo tendría log loss infinita. Con pocos datos, la isotónica **sobreajusta**.",
+        "**Temperatura (multiclase).** Una red da logits z = (4, 2, 0). Con T = 1, softmax: e⁴ = 54,60; e² = 7,39; e⁰ = 1; suma 62,99 → (**0,867**; 0,117; 0,016). Con T = 2 dividimos los logits: (2, 1, 0) → e² = 7,39; e = 2,72; 1; suma 11,11 → (**0,665**; 0,245; 0,090). La clase elegida sigue siendo la primera, pero la confianza bajó de 87 % a 67 %. Si en validación la red acierta el 67 % de las veces que dice 87 %, T = 2 la corrige sin tocar ni una predicción."
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Por qué los modelos se descalibran",
+      "md": "La descalibración no es mala suerte: tiene causas que dependen de cómo aprende cada modelo. Niculescu-Mizil y Caruana (ICML 2005) compararon **diez** algoritmos en **ocho** problemas binarios y encontraron patrones muy claros:\n\n- **Regresión logística, redes neuronales (las de entonces, chicas) y árboles con bagging** salieron bien calibrados de fábrica. La logística tiene una razón de fondo: entrena con log loss y su función de enlace es la canónica para esa pérdida, así que en el óptimo el promedio de las probabilidades predichas iguala la tasa de positivos (scikit-learn la llama *balance property*).\n- **Naive Bayes** empuja las probabilidades hacia **0 y 1**. Supone que los atributos son independientes dado la clase (L-018); si hay atributos redundantes, cuenta la misma evidencia varias veces y multiplica certezas. Su diagrama tiene forma de S invertida: sobreconfiado.\n- **Boosting y SVM** hacen lo contrario: alejan la masa de probabilidad de 0 y 1, con una curva **sigmoide**. Son métodos de **margen máximo**: se concentran en los casos difíciles cerca de la frontera y no les importa cuán lejos quedan los fáciles.\n- **Bosques aleatorios** (L-020) quedan mezclados: bien en algunos problemas y mal en otros. scikit-learn cita la explicación de los autores: los métodos que **promedian** predicciones de varios modelos base tienen dificultad para predecir cerca de 0 y de 1, porque la varianza de los modelos base sesga hacia el centro las predicciones que deberían ser extremas. Para que un bosque diga 0, **todos** los árboles tienen que decir 0; alcanza con que unos pocos duden para que diga 0,1.\n\nY lo más interesante del paper: **después de calibrar**, los mejores modelos fueron justamente boosted trees, random forests y SVM. Ordenaban muy bien y solo les faltaba la traducción.\n\nCon las **redes profundas** la historia cambió. Guo, Pleiss, Sun y Weinberger (ICML 2017) mostraron que una LeNet de 1998 tenía su confianza media muy parecida a su exactitud, mientras que una ResNet de 110 capas tenía la confianza **bastante más alta** que la exactitud: las redes modernas son más exactas pero **sobreconfiadas**. Los factores que encontraron:\n\n- **Capacidad**: el ECE crece mucho al aumentar la profundidad y el ancho.\n- **Batch normalization**: mejora un poco la exactitud y empeora la calibración.\n- **Menos weight decay**: empeora la calibración; con más regularización la calibración sigue mejorando incluso más allá del punto de mejor exactitud.\n- **Sobreajuste de la log loss**: la red puede sobreajustar la entropía cruzada (NLL) **sin** sobreajustar el error 0/1. En CIFAR-100, el error de prueba bajó de 29 % a 27 % justo en la zona donde la NLL de prueba ya subía. La red sigue achicando la pérdida de entrenamiento agrandando los logits, y eso infla la confianza.\n\nA eso se suma un clásico: el **corrimiento de la distribución**. Un modelo calibrado con datos de 2025 puede quedar descalibrado si en 2026 cambia la tasa base (por ejemplo, la proporción de fraudes). La calibración es una propiedad **del modelo sobre una población**, no del modelo solo."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Cómo se descalibra cada familia y qué suele andar",
+      "columnas": [
+        "Modelo",
+        "Cómo se ve en el diagrama",
+        "Por qué",
+        "Qué probar primero"
+      ],
+      "filas": [
+        [
+          "Regresión logística (L-017)",
+          "cerca de la diagonal",
+          "entrena con log loss y enlace canónico",
+          "medir; muchas veces no hace falta tocar nada"
+        ],
+        [
+          "Naive Bayes (L-018)",
+          "S invertida: sobreconfiado, se pega a 0 y 1",
+          "supone independencia y cuenta dos veces la evidencia redundante",
+          "isotónica si hay datos; Platt si hay pocos"
+        ],
+        [
+          "Bosque aleatorio (L-020)",
+          "pocas predicciones cerca de 0 y 1; a veces sigmoide",
+          "promediar árboles con varianza tira los extremos al centro",
+          "Platt o isotónica"
+        ],
+        [
+          "Boosting y SVM",
+          "sigmoide: subconfiado, masa lejos de 0 y 1",
+          "margen máximo: se concentran en los casos cerca de la frontera",
+          "Platt (la forma es justo una sigmoide)"
+        ],
+        [
+          "Red profunda moderna (L-034, L-035)",
+          "bajo la diagonal: sobreconfiada",
+          "capacidad, batch norm, poco weight decay, sobreajuste de la NLL",
+          "temperature scaling"
+        ]
+      ],
+      "pie": "Patrones de Niculescu-Mizil y Caruana (2005), de la documentación de scikit-learn y de Guo y colegas (2017). Son tendencias, no leyes: siempre se mide el diagrama del modelo propio sobre datos propios."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Corregir 1: Platt scaling",
+      "md": "Todas las técnicas de esta lección son de **posprocesamiento**: el modelo ya entrenado queda **congelado** y se aprende una función creciente g que traduce su salida s (un puntaje, un margen o un logit) en una probabilidad g(s). La función se ajusta sobre un **conjunto de calibración independiente** del de entrenamiento. Esto no es un detalle: scikit-learn advierte que usar las salidas sobre los datos de entrenamiento da un calibrador sesgado que empuja las probabilidades hacia 0 y 1 más de lo debido, porque el modelo ya «se sabe» esos casos.\n\nEl **escalado de Platt** (John Platt, 1999, pensado para SVM) propone que g sea una sigmoide:\n\n$$P(y = 1 \\mid s) = \\frac{1}{1 + \\exp(A\\,s + B)} .$$\n\nSolo hay **dos parámetros**, A y B, y se ajustan por **máxima verosimilitud**: es una regresión logística de una sola variable cuya entrada es el puntaje del modelo. Con A < 0, la función es creciente en s. (En la convención de Guo y colegas se escribe σ(a·z + b) con a > 0, que es lo mismo con el signo cambiado.)\n\nUn detalle fino de Platt, que repiten Niculescu-Mizil y Caruana: para no sobreajustar, en lugar de objetivos 0 y 1 usa objetivos **suavizados**: y₊ = (N₊ + 1)/(N₊ + 2) para los positivos e y₋ = 1/(N₋ + 2) para los negativos, donde N₊ y N₋ cuentan los positivos y negativos del conjunto de calibración. Con 100 positivos, el objetivo es 101/102 ≈ 0,990 en vez de 1. Es una corrección a la Laplace: nunca promete certeza absoluta.\n\n**Cuándo anda bien**: cuando la distorsión tiene forma de sigmoide (SVM, boosting) y cuando hay **pocos datos** de calibración, porque dos parámetros se estiman bien con poco. **Cuándo falla**: si la distorsión no es sigmoide (por ejemplo, una curva con forma rara, o asimétrica), dos parámetros no alcanzan para corregirla; scikit-learn además avisa que supone un error de calibración simétrico y puede fallar en problemas muy desbalanceados. Como g es estrictamente creciente, **no cambia el orden** de los casos: el AUC queda igual."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Corregir 2: regresión isotónica y el algoritmo PAV",
+      "md": "La **regresión isotónica** (Zadrozny y Elkan la usaron para convertir puntajes de clasificadores en probabilidades, KDD 2002) no supone ninguna forma: busca la función **no decreciente** g que mejor ajusta los datos en el sentido de mínimos cuadrados,\n\n$$\\min_{g\\ \\text{no decreciente}} \\ \\sum_{i=1}^{n} \\bigl(y_i - g(s_i)\\bigr)^2 .$$\n\nLa solución es una **escalera**: una función constante por tramos. Se calcula con el algoritmo **PAV** (*pool adjacent violators*, «fundir vecinos que violan el orden»): se ordenan los casos por puntaje, cada caso arranca como un bloque con su valor yᵢ, y cada vez que un bloque vale más que el siguiente (se viola la monotonía) se funden en uno solo cuyo valor es el **promedio ponderado**; se repite hacia atrás hasta que todo quede en orden. Lo hiciste a mano en el ejemplo resuelto. El costo es O(n) después de ordenar, o sea O(n log n) en total.\n\nGuo y colegas la describen como una generalización del **histogram binning** (partir los puntajes en bins fijos y devolver la tasa de positivos de cada bin): la isotónica elige a la vez dónde cortar y cuánto vale cada tramo. Una variante bayesiana, **BBQ** (*Bayesian Binning into Quantiles*), promedia muchos esquemas de bins pesados por su probabilidad posterior.\n\n**Ventajas**: corrige cualquier distorsión monótona, incluidas las que Platt no puede. **Desventajas**:\n\n- **Sobreajusta con pocos datos.** Escalones construidos con dos o tres casos dan 0 o 1 exactos, como viste. scikit-learn lo resume así: la isotónica rinde igual o mejor que la sigmoide cuando hay **más de unos 1.000** casos de calibración. Niculescu-Mizil y Caruana vieron lo mismo: con conjuntos chicos (entre unos 200 y 1.000 casos) Platt ganaba con los nueve métodos, y con 1.000 o más la isotónica empataba o ganaba siempre.\n- **Introduce empates.** Todos los puntajes de un mismo escalón reciben la misma probabilidad, así que el AUC puede **cambiar** (normalmente baja un poco). Si necesitás conservar el ranking exacto, Platt es estrictamente creciente y no lo toca.\n- **No extrapola**: fuera del rango visto en calibración devuelve el valor del escalón extremo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Corregir 3: temperature scaling para redes multiclase",
+      "md": "Una red de clasificación termina en un vector de **logits** z ∈ ℝᴷ que pasa por softmax (lo vimos en N-006 y L-037). El **escalado de temperatura** divide todos los logits por un único número T > 0 antes de la softmax:\n\n$$\\hat q = \\max_k\\ \\mathrm{softmax}\\!\\left(\\frac{z}{T}\\right)_k = \\max_k \\frac{e^{z_k/T}}{\\sum_{j} e^{z_j/T}} .$$\n\nCon **T > 1** la distribución se «ablanda» (las probabilidades se acercan entre sí, baja la confianza); con **T < 1** se «afila»; con T → ∞ tiende a 1/K para todas las clases y con T → 0 a un «todo o nada». T se elige minimizando la **log loss (NLL) sobre el conjunto de validación**, con los pesos de la red congelados. Es un problema de **un solo parámetro**, así que no puede sobreajustar casi nada.\n\nPropiedad clave: dividir por T > 0 es una transformación creciente de cada logit y la misma para todas las clases, así que **el argmax no cambia** y la **exactitud queda idéntica**. Solo cambia cuánta confianza se reporta. En binario, con un solo logit z, temperatura es σ(z/T): Platt con b = 0.\n\nGuo y colegas la presentan como la variante de **un parámetro** de una familia más grande:\n\n- **Vector scaling**: z' = W z + b con W **diagonal** (un factor y un corrimiento por clase): 2K parámetros.\n- **Matrix scaling**: z' = W z + b con W una matriz completa de K × K: K² + K parámetros. Muy flexible, pero con 100 clases son 10.100 parámetros y sobreajusta.\n\nLa conclusión del paper fue sorprendente por lo simple: en los conjuntos de imágenes y texto que probaron, **temperature scaling fue a menudo el método más efectivo**, frente a histogram binning, isotónica, BBQ, vector y matrix scaling, y se implementa en pocas líneas. La interpretación: el problema de las redes modernas es casi todo una **escala** global de los logits (el sobreajuste de la NLL los agranda), y eso se arregla con un solo número.\n\nEn scikit-learn, `CalibratedClassifierCV` ofrece `method=\"temperature\"` para multiclase: según su documentación, aprende T minimizando la log loss en un conjunto de calibración aparte, no altera la exactitud y tiene un solo parámetro libre, frente a los K calibradores separados del esquema «uno contra el resto» que usan `sigmoid` e `isotonic` en multiclase."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "El flujo de trabajo para calibrar un clasificador",
+      "mermaid": "flowchart TD\n  A[\"Datos etiquetados\"] --> B[\"Separar: entrenamiento, calibración (validación) y prueba\"]\n  B --> C[\"Entrenar el modelo con entrenamiento\"]\n  C --> D[\"Predecir sobre calibración: diagrama de confiabilidad, ECE, Brier\"]\n  D --> E{\"¿Está bien calibrado?\"}\n  E -- sí --> K[\"Usar las probabilidades tal cual\"]\n  E -- no --> F{\"¿Red multiclase con logits?\"}\n  F -- sí --> G[\"Temperature scaling: un parámetro T\"]\n  F -- no --> H{\"¿Más de unos 1000 casos de calibración?\"}\n  H -- sí --> I[\"Regresión isotónica (PAV)\"]\n  H -- no --> J[\"Platt scaling: dos parámetros\"]\n  G --> L[\"Medir en prueba: ECE, Brier, log loss, AUC y exactitud\"]\n  I --> L\n  J --> L\n  K --> L",
+      "pie": "El conjunto de prueba se usa una sola vez, al final, para medir el modelo ya calibrado. Si el calibrador se ajusta con los datos de entrenamiento, queda sesgado hacia 0 y 1. Los umbrales (1.000 casos, red multiclase) son reglas prácticas de las fuentes, no leyes."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Platt, isotónica (PAV) y temperatura desde cero, con numpy",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\nsig = lambda z: 1 / (1 + np.exp(-z))\n\ndef ece(p, y, bins=10):\n    idx = np.minimum((p * bins).astype(int), bins - 1)\n    return sum((idx == m).mean() * abs(y[idx == m].mean() - p[idx == m].mean())\n               for m in range(bins) if (idx == m).any())\n\ndef brier(p, y): return np.mean((p - y) ** 2)\ndef nll(p, y):\n    p = np.clip(p, 1e-12, 1 - 1e-12)\n    return -np.mean(y * np.log(p) + (1 - y) * np.log(1 - p))\n\ndef platt(z, y, iters=50):\n    \"\"\"Ajusta p = sig(a·z + b) por máxima verosimilitud (Newton), con los objetivos suavizados de Platt.\"\"\"\n    npos, nneg = y.sum(), len(y) - y.sum()\n    t = np.where(y == 1, (npos + 1) / (npos + 2), 1 / (nneg + 2))\n    a, b = 0.0, 0.0                    # arrancar de p = 0,5 hace que Newton converja\n    X = np.column_stack([z, np.ones_like(z)])\n    for _ in range(iters):\n        p = sig(a * z + b)\n        g = X.T @ (p - t)\n        H = X.T @ (X * (p * (1 - p))[:, None]) + 1e-9 * np.eye(2)\n        a, b = np.array([a, b]) - np.linalg.solve(H, g)\n    return a, b\n\ndef pav(s, y):\n    \"\"\"Regresión isotónica por PAV: devuelve los cortes y los valores de una escalera no decreciente.\"\"\"\n    orden = np.argsort(s)\n    s, y = s[orden], y[orden]\n    bloques = []                       # cada bloque: [suma de y, cantidad, s mínimo]\n    for si, yi in zip(s, y):\n        bloques.append([yi, 1, si])\n        while len(bloques) > 1 and bloques[-2][0] / bloques[-2][1] > bloques[-1][0] / bloques[-1][1]:\n            sy, c, _ = bloques.pop()\n            bloques[-1][0] += sy; bloques[-1][1] += c\n    cortes = np.array([b[2] for b in bloques])\n    valores = np.array([b[0] / b[1] for b in bloques])\n    return cortes, valores\n\ndef aplicar_iso(s, cortes, valores):\n    i = np.searchsorted(cortes, s, side=\"right\") - 1\n    return valores[np.clip(i, 0, len(valores) - 1)]\n\ndef temperatura(z, y):\n    \"\"\"Busca T > 0 que minimiza la log loss de sig(z / T) (búsqueda en grilla fina).\"\"\"\n    Ts = np.linspace(0.2, 10, 4901)\n    perdidas = [nll(sig(z / T), y) for T in Ts]\n    return Ts[int(np.argmin(perdidas))]\n\nrng = np.random.default_rng(0)\ndef datos(n):\n    x = rng.normal(0, 1.5, n)\n    return x, (rng.random(n) < sig(x)).astype(float)\n\nx_cal, y_cal = datos(2000)          # conjunto de validación para calibrar\nx_te, y_te = datos(20000)           # conjunto de prueba, intocable\nz_cal, z_te = 3 * x_cal, 3 * x_te   # logits del modelo sobreconfiado\n\na, b = platt(z_cal, y_cal)\ncortes, valores = pav(sig(z_cal), y_cal)\nT = temperatura(z_cal, y_cal)\nprint(f\"Platt: a={a:.3f} b={b:.3f}   Temperatura: T={T:.2f}   Isotónica: {len(valores)} escalones\")\n\nsalidas = {\n    \"sin calibrar\": sig(z_te),\n    \"Platt\": sig(a * z_te + b),\n    \"isotónica\": aplicar_iso(sig(z_te), cortes, valores),\n    \"temperatura\": sig(z_te / T),\n}\nprint(f\"{'método':13s} ECE    Brier  logloss  exactitud\")\nfor k, p in salidas.items():\n    print(f\"{k:13s} {ece(p, y_te):.3f}  {brier(p, y_te):.3f}  {nll(p, y_te):.3f}    {((p > 0.5) == y_te).mean():.3f}\")\n\n# Datos del diagrama de confiabilidad (para el gráfico de la lección)\nidx = lambda p: np.minimum((p * 10).astype(int), 9)\nfor k, p in salidas.items():\n    fila = [round(float(y_te[idx(p) == m].mean()), 3) if (idx(p) == m).any() else None for m in range(10)]\n    print(k, fila)\n",
+      "salida": "Platt: a=0.332 b=0.053   Temperatura: T=3.00   Isotónica: 77 escalones\nmétodo        ECE    Brier  logloss  exactitud\nsin calibrar  0.148  0.202  0.734    0.736\nPlatt         0.013  0.176  0.526    0.735\nisotónica     0.015  0.177  0.541    0.737\ntemperatura   0.006  0.176  0.526    0.736\nsin calibrar [0.178, 0.343, 0.406, 0.443, 0.47, 0.512, 0.564, 0.588, 0.641, 0.823]\nPlatt [0.052, 0.146, 0.232, 0.333, 0.433, 0.537, 0.632, 0.734, 0.856, 0.938]\nisotónica [0.044, 0.144, 0.23, 0.345, 0.454, 0.53, 0.605, 0.699, 0.819, 0.924]\ntemperatura [0.055, 0.155, 0.242, 0.34, 0.446, 0.554, 0.647, 0.743, 0.863, 0.938]",
+      "pie": "Corre con Python 3 y numpy. Se calibra con 2.000 casos y se mide con otros 20.000. Platt encuentra a ≈ 0,332 ≈ 1/3 y la temperatura T = 3,00: deshacen el «× 3» del modelo. La isotónica, sin suponer forma, llega a ECE 0,015 con 77 escalones. Las cuatro versiones tienen casi la misma exactitud (la diferencia mínima de Platt viene de su corrimiento b y la de la isotónica de sus empates en el umbral 0,5). Las últimas líneas son la fracción real de positivos en cada bin, que dibuja el gráfico de abajo."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Diagrama de confiabilidad antes y después de calibrar",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "0,05",
+            "0,15",
+            "0,25",
+            "0,35",
+            "0,45",
+            "0,55",
+            "0,65",
+            "0,75",
+            "0,85",
+            "0,95"
+          ],
+          "datasets": [
+            {
+              "label": "Calibración perfecta (diagonal)",
+              "data": [
+                0.05,
+                0.15,
+                0.25,
+                0.35,
+                0.45,
+                0.55,
+                0.65,
+                0.75,
+                0.85,
+                0.95
+              ],
+              "borderDash": [
+                6,
+                4
+              ]
+            },
+            {
+              "label": "Sin calibrar (sobreconfiado)",
+              "data": [
+                0.178,
+                0.343,
+                0.406,
+                0.443,
+                0.47,
+                0.512,
+                0.564,
+                0.588,
+                0.641,
+                0.823
+              ]
+            },
+            {
+              "label": "Platt",
+              "data": [
+                0.052,
+                0.146,
+                0.232,
+                0.333,
+                0.433,
+                0.537,
+                0.632,
+                0.734,
+                0.856,
+                0.938
+              ]
+            },
+            {
+              "label": "Isotónica",
+              "data": [
+                0.044,
+                0.144,
+                0.23,
+                0.345,
+                0.454,
+                0.53,
+                0.605,
+                0.699,
+                0.819,
+                0.924
+              ]
+            },
+            {
+              "label": "Temperatura",
+              "data": [
+                0.055,
+                0.155,
+                0.242,
+                0.34,
+                0.446,
+                0.554,
+                0.647,
+                0.743,
+                0.863,
+                0.938
+              ]
+            }
+          ]
+        },
+        "options": {
+          "plugins": {
+            "legend": {
+              "position": "bottom"
+            }
+          },
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Centro del bin de probabilidad predicha"
+              }
+            },
+            "y": {
+              "min": 0,
+              "max": 1,
+              "title": {
+                "display": true,
+                "text": "Fracción real de positivos"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Calculado con el código de arriba sobre 20.000 casos de prueba simulados (semilla 0), con diez bins de ancho 0,1. En el eje x va el centro de cada bin como aproximación de la confianza media. El modelo sin calibrar forma la S invertida típica de la sobreconfianza, más plana que la diagonal: abajo de la diagonal a la derecha y arriba a la izquierda. Las tres correcciones quedan pegadas a la diagonal."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "¿Platt o isotónica? Depende de la forma del error y de cuántos datos tengas",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n# Pegá acá, antes de seguir, las funciones sig, ece, brier, nll, platt, pav y aplicar_iso del bloque anterior\n\n# 1) El ejemplo resuelto a mano y el ejercicio\np1 = np.array([.95, .9, .85, .8, .75, .3, .25, .2, .1, .05]); y1 = np.array([1, 1, 0, 1, 0, 1, 0, 0, 0, 0.])\np2 = np.array([.1, .2, .3, .4, .6, .7, .8, .9]);              y2 = np.array([0, 1, 0, 0, 1, 0, 1, 1.])\nfor nombre, p, y in ((\"ejemplo\", p1, y1), (\"ejercicio\", p2, y2)):\n    c, v = pav(p, y)\n    escalera = \", \".join(f\"desde {float(ci):.2f} -> {float(vi):.3f}\" for ci, vi in zip(c, v))\n    print(f\"{nombre}: ECE(2 bins)={ece(p, y, bins=2):.3f}  ECE(4 bins)={ece(p, y, bins=4):.3f}  Brier={brier(p, y):.5f}\")\n    print(f\"  escalera PAV: {escalera}\")\nz = np.array([4.0, 2.0, 0.0])\nfor T in (1, 2):\n    e = np.exp(z / T); print(f\"softmax con T={T}:\", np.round(e / e.sum(), 3))\n\n# 2) ¿Platt o isotónica? Depende de la forma del error y de cuántos datos tengas\nrng = np.random.default_rng(1)\ndef datos(n, caso):\n    x = rng.normal(0, 1.5, n)\n    y = (rng.random(n) < sig(x)).astype(float)\n    s = sig(3 * x) if caso == \"A\" else sig(x ** 3 / 3)   # A: exagera con forma sigmoide; B: distorsión que no es sigmoide\n    return np.clip(s, 1e-9, 1 - 1e-9), y\nlogit = lambda s: np.log(s / (1 - s))\nprint(\"caso  n_cal  Brier Platt  Brier isotónica  ECE Platt  ECE isotónica  (prueba: 20000; 30 repeticiones)\")\nfor caso in \"AB\":\n    s_te, y_te = datos(20000, caso)\n    for n in (50, 200, 1000, 5000):\n        r = np.zeros(4)\n        for _ in range(30):\n            s_c, y_c = datos(n, caso)\n            a, b = platt(logit(s_c), y_c)\n            c, v = pav(s_c, y_c)\n            pp, pi = sig(a * logit(s_te) + b), aplicar_iso(s_te, c, v)\n            r += [brier(pp, y_te), brier(pi, y_te), ece(pp, y_te), ece(pi, y_te)]\n        r /= 30\n        print(f\"  {caso}   {n:5d}  {r[0]:.4f}       {r[1]:.4f}           {r[2]:.3f}      {r[3]:.3f}\")\n",
+      "salida": "ejemplo: ECE(2 bins)=0.135  ECE(4 bins)=0.205  Brier=0.19425\n  escalera PAV: desde 0.05 -> 0.000, desde 0.10 -> 0.000, desde 0.20 -> 0.000, desde 0.25 -> 0.000, desde 0.30 -> 0.500, desde 0.80 -> 0.500, desde 0.90 -> 1.000, desde 0.95 -> 1.000\nejercicio: ECE(2 bins)=0.000  ECE(4 bins)=0.250  Brier=0.20000\n  escalera PAV: desde 0.10 -> 0.000, desde 0.20 -> 0.333, desde 0.60 -> 0.500, desde 0.80 -> 1.000, desde 0.90 -> 1.000\nsoftmax con T=1: [0.867 0.117 0.016]\nsoftmax con T=2: [0.665 0.245 0.09 ]\ncaso  n_cal  Brier Platt  Brier isotónica  ECE Platt  ECE isotónica  (prueba: 20000; 30 repeticiones)\n  A      50  0.1822       0.1935           0.062      0.085\n  A     200  0.1784       0.1825           0.038      0.055\n  A    1000  0.1765       0.1781           0.016      0.027\n  A    5000  0.1762       0.1768           0.010      0.015\n  B      50  0.1993       0.1921           0.094      0.088\n  B     200  0.1917       0.1825           0.075      0.055\n  B    1000  0.1898       0.1784           0.073      0.029\n  B    5000  0.1903       0.1768           0.088      0.014",
+      "pie": "Corre con Python 3 y numpy, pegado en el mismo archivo debajo de las funciones del bloque anterior (sin las líneas que crean los datos de ese bloque). Las primeras líneas verifican el ejemplo resuelto a mano y el ejercicio. Después, dos escenarios: en A la distorsión es exactamente una sigmoide (el modelo multiplica el logit por 3) y Platt gana con cualquier tamaño, aunque con 5.000 casos la isotónica casi lo alcanza. En B la distorsión no es sigmoide (el logit del modelo es x³/3) y Platt queda trabado en un ECE de 0,07 a 0,09 sin importar cuántos datos le des, mientras que la isotónica baja de 0,088 a 0,014 a medida que crece el conjunto de calibración. Con 50 casos los dos andan mal."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "ECE en prueba según el tamaño del conjunto de calibración",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "50",
+            "200",
+            "1000",
+            "5000"
+          ],
+          "datasets": [
+            {
+              "label": "Platt, distorsión sigmoide (A)",
+              "data": [
+                0.062,
+                0.038,
+                0.016,
+                0.01
+              ]
+            },
+            {
+              "label": "Isotónica, distorsión sigmoide (A)",
+              "data": [
+                0.085,
+                0.055,
+                0.027,
+                0.015
+              ]
+            },
+            {
+              "label": "Platt, distorsión no sigmoide (B)",
+              "data": [
+                0.094,
+                0.075,
+                0.073,
+                0.088
+              ]
+            },
+            {
+              "label": "Isotónica, distorsión no sigmoide (B)",
+              "data": [
+                0.088,
+                0.055,
+                0.029,
+                0.014
+              ]
+            }
+          ]
+        },
+        "options": {
+          "plugins": {
+            "legend": {
+              "position": "bottom"
+            }
+          },
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Casos en el conjunto de calibración"
+              }
+            },
+            "y": {
+              "min": 0,
+              "title": {
+                "display": true,
+                "text": "ECE en prueba (10 bins)"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Calculado con el código de arriba: promedio de 30 repeticiones por punto, con 20.000 casos de prueba simulados. Muestra las dos reglas prácticas de las fuentes: con pocos datos conviene el método de pocos parámetros (Platt), y cuando la distorsión no tiene la forma que Platt supone, la isotónica gana a medida que hay más datos."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Lo mismo con scikit-learn: CalibratedClassifierCV y calibration_curve",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nfrom sklearn.datasets import make_classification\nfrom sklearn.model_selection import train_test_split\nfrom sklearn.ensemble import RandomForestClassifier\nfrom sklearn.naive_bayes import GaussianNB\nfrom sklearn.calibration import CalibratedClassifierCV, calibration_curve\nfrom sklearn.frozen import FrozenEstimator\nfrom sklearn.metrics import brier_score_loss, log_loss, roc_auc_score\n\nX, y = make_classification(n_samples=30000, n_features=20, n_informative=5,\n                           n_redundant=10, random_state=0)\n# Tres conjuntos: entrenar, calibrar (validación) y probar. El de prueba no se toca hasta el final.\nX_tr, X_tmp, y_tr, y_tmp = train_test_split(X, y, test_size=0.4, random_state=0)\nX_cal, X_te, y_cal, y_te = train_test_split(X_tmp, y_tmp, test_size=0.5, random_state=0)\n\nfor nombre, modelo in ((\"bosque\", RandomForestClassifier(n_estimators=300, random_state=0)),\n                       (\"naive bayes\", GaussianNB())):\n    modelo.fit(X_tr, y_tr)\n    for metodo in (None, \"sigmoid\", \"isotonic\"):\n        if metodo is None:\n            m = modelo\n        else:   # el modelo queda congelado: solo se ajusta el calibrador, con X_cal\n            m = CalibratedClassifierCV(FrozenEstimator(modelo), method=metodo).fit(X_cal, y_cal)\n        p = m.predict_proba(X_te)[:, 1]\n        frac, conf = calibration_curve(y_te, p, n_bins=10, strategy=\"quantile\")\n        print(f\"{nombre:11s} {str(metodo):8s} AUC={roc_auc_score(y_te, p):.3f} \"\n              f\"Brier={brier_score_loss(y_te, p):.4f} logloss={log_loss(y_te, p):.4f} \"\n              f\"brecha máx.={np.abs(frac - conf).max():.3f}\")\n",
+      "pie": "Necesita scikit-learn (pip install scikit-learn; `FrozenEstimator` está en las versiones recientes). No se ejecutó acá, así que no hay salida. Lo que deberías ver: el AUC del bosque casi no cambia con `sigmoid` y puede moverse un poco con `isotonic` por los empates; la brecha máxima del diagrama de Naive Bayes baja mucho al calibrar. Si en vez de congelar un modelo ya entrenado querés que scikit-learn haga todo con validación cruzada, usá `CalibratedClassifierCV(modelo, method=\"sigmoid\", cv=5)`: entrena un par modelo-calibrador por partición y promedia sus probabilidades. El modelo de juguete en numpy de arriba muestra las mismas ideas y sí corre."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Temperature scaling para una red en PyTorch",
+      "lenguaje": "python",
+      "codigo": "import torch\nimport torch.nn.functional as F\n\ndef ajustar_temperatura(logits_val, y_val, iters=200):\n    \"\"\"logits_val: tensor (n, k) de la red YA entrenada sobre validación; y_val: etiquetas (n,).\n    Devuelve T > 0 que minimiza la entropía cruzada de softmax(logits / T).\"\"\"\n    log_T = torch.zeros(1, requires_grad=True)        # optimizar log T garantiza T > 0\n    opt = torch.optim.LBFGS([log_T], lr=0.1, max_iter=iters)\n    def cierre():\n        opt.zero_grad()\n        perdida = F.cross_entropy(logits_val / log_T.exp(), y_val)\n        perdida.backward()\n        return perdida\n    opt.step(cierre)\n    return log_T.exp().item()\n\n# Uso: con el modelo en modo evaluación y sin gradientes, juntá los logits de validación\n# model.eval()\n# with torch.no_grad():\n#     logits_val = torch.cat([model(xb) for xb, _ in val_loader])\n#     y_val = torch.cat([yb for _, yb in val_loader])\n# T = ajustar_temperatura(logits_val, y_val)\n# probas = F.softmax(model(x_nuevo) / T, dim=-1)   # la clase elegida no cambia\n",
+      "pie": "Necesita PyTorch (pip install torch) y una red ya entrenada; no se ejecutó acá. Se optimiza log T en vez de T para que la temperatura siempre sea positiva. Los logits de validación se calculan una sola vez y se guardan: ajustar T tarda segundos aunque la red sea enorme. La versión de juguete con numpy (función `temperatura` de más arriba) hace lo mismo con una búsqueda en grilla y sí corre."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Caso real: las redes modernas son exactas pero sobreconfiadas",
+      "md": "El paper de Guo, Pleiss, Sun y Weinberger, «On Calibration of Modern Neural Networks» (ICML 2017), es el caso de referencia del tema. Midieron el ECE con 15 bins en redes de visión y de texto, antes y después de cada método de calibración, siempre ajustando el calibrador sobre un conjunto de validación aparte. Algunos números de su Tabla 1 (ECE sin calibrar → con temperature scaling):\n\n- CIFAR-100, ResNet de 110 capas: **16,53 % → 1,26 %**.\n- CIFAR-10, ResNet de 110 capas: **4,6 % → 0,83 %**.\n- ImageNet, ResNet de 152 capas: **5,48 % → 1,86 %**.\n- Birds, ResNet de 50 capas: **9,19 % → 1,85 %**.\n\nUn ECE de 16,53 % quiere decir que, en promedio, la confianza que la red declara se aleja más de 16 puntos de su tasa de aciertos real. Con un solo número T, sin reentrenar y **sin cambiar ni una predicción**, la brecha bajó a poco más de 1 punto.\n\nEl caso clásico anterior es el de Niculescu-Mizil y Caruana (2005), que ya comentamos: antes de calibrar, los mejores modelos en probabilidad eran bosques, árboles con bagging y redes; después de calibrar pasaron a ser **boosted trees, random forests y SVM**. Moraleja práctica: no descartes un modelo que ordena muy bien porque sus probabilidades son malas; calibralo y volvé a comparar.\n\nY esto llega a los modelos de lenguaje: cuando evaluamos sistemas con IA, la calibración es una de las siete métricas que HELM mide a la vez (L-051), y cuando usamos logprobs de un LLM como confianza para decidir qué revisa una persona (N-006, L-117), conviene medir el diagrama de confiabilidad con ejemplos propios antes de creerle al número."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Errores comunes al calibrar",
+      "columnas": [
+        "Error",
+        "Por qué engaña",
+        "Cómo hacerlo bien"
+      ],
+      "filas": [
+        [
+          "Ajustar el calibrador con los datos de entrenamiento",
+          "las salidas sobre datos vistos son demasiado buenas",
+          "usar un conjunto de calibración aparte, o validación cruzada como CalibratedClassifierCV"
+        ],
+        [
+          "Calibrar y medir con el mismo conjunto",
+          "el ECE da optimista, sobre todo con la isotónica",
+          "calibrar en validación y medir una sola vez en prueba"
+        ],
+        [
+          "Mirar solo el ECE",
+          "el que siempre dice la tasa base tiene ECE casi 0",
+          "mirar también AUC y Brier o log loss, y el diagrama con su histograma"
+        ],
+        [
+          "Creer que un Brier más bajo es mejor calibración",
+          "Brier mezcla calibración, resolución e incertidumbre",
+          "usar el diagrama y el ECE para calibración; Brier para la calidad total"
+        ],
+        [
+          "Usar isotónica con 200 casos",
+          "la escalera queda con 0 y 1 exactos",
+          "Platt o temperatura con pocos datos; isotónica con más de unos 1.000"
+        ],
+        [
+          "Esperar que calibrar mejore la exactitud",
+          "parece un «arreglo» del modelo",
+          "Platt y temperatura no cambian el orden ni el argmax; mejoran la confianza, no los aciertos"
+        ],
+        [
+          "Calibrar una vez y olvidarse",
+          "la tasa base cambia con el tiempo",
+          "volver a medir el diagrama en producción y recalibrar si se corre"
+        ],
+        [
+          "Fiarse del ECE con pocos casos por bin",
+          "el ruido infla la brecha",
+          "menos bins, bins por cuantiles o intervalos de confianza por bootstrap"
+        ]
+      ],
+      "pie": "Recomendaciones basadas en la documentación de scikit-learn, Niculescu-Mizil y Caruana (2005) y Guo y colegas (2017)."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: medir, desconfiar del ECE y calibrar a mano",
+      "md": "Un clasificador dio estas ocho probabilidades en validación (clase real entre paréntesis): 0,1 (0) · 0,2 (1) · 0,3 (0) · 0,4 (0) · 0,6 (1) · 0,7 (0) · 0,8 (1) · 0,9 (1).",
+      "pasos": [
+        "Calculá el ECE con dos bins, [0; 0,5) y [0,5; 1]. ¿El modelo parece calibrado?",
+        "Calculá el ECE con cuatro bins de ancho 0,25. ¿Qué cambió y por qué?",
+        "Calculá el puntaje de Brier.",
+        "Aplicá PAV a mano y escribí la escalera de la regresión isotónica.",
+        "Un modelo binario da el logit z = 2. ¿Qué probabilidad reporta sin calibrar y cuál con temperatura T = 2?"
+      ],
+      "listo": "Tenés los cinco números y podés explicar por qué el ECE de dos bins engaña.",
+      "solucion": "**ECE con 2 bins.** Bin bajo: confianza media (0,1 + 0,2 + 0,3 + 0,4)/4 = 0,25; positivos 1 de 4 = 0,25; brecha 0. Bin alto: confianza media 0,75; positivos 3 de 4 = 0,75; brecha 0. **ECE = 0**: parece perfecto.\n\n**ECE con 4 bins.** [0; 0,25): 0,1 y 0,2, confianza 0,15, positivos 0,5, brecha 0,35. [0,25; 0,5): 0,3 y 0,4, confianza 0,35, positivos 0, brecha 0,35. [0,5; 0,75): 0,6 y 0,7, confianza 0,65, positivos 0,5, brecha 0,15. [0,75; 1]: 0,8 y 0,9, confianza 0,85, positivos 1, brecha 0,15. Cada bin pesa 1/4: **ECE = (0,35 + 0,35 + 0,15 + 0,15)/4 = 0,25**. Con dos bins, errores de signo opuesto se cancelaban dentro de cada bin. (Con tan pocos casos, además, cualquier ECE es muy ruidoso.)\n\n**Brier.** 0,1² + 0,8² + 0,3² + 0,4² + 0,4² + 0,7² + 0,2² + 0,1² = 0,01 + 0,64 + 0,09 + 0,16 + 0,16 + 0,49 + 0,04 + 0,01 = 1,6; dividido 8: **0,20**.\n\n**PAV.** Clases en orden de puntaje: 0, 1, 0, 0, 1, 0, 1, 1. El 0 de 0,3 viola contra el 1 de 0,2: se funden en 0,5. El 0 de 0,4 viola contra ese 0,5: se funden {0,2; 0,3; 0,4} en 1/3. El 1 de 0,6 está bien. El 0 de 0,7 viola: {0,6; 0,7} = 0,5, que no es menor que 1/3, así que queda. Los dos 1 finales están bien. Escalera: **0** desde 0,1; **1/3** de 0,2 a 0,4; **0,5** de 0,6 a 0,7; **1** desde 0,8.\n\n**Temperatura.** Sin calibrar: σ(2) = 1/(1 + e⁻²) = 1/1,1353 ≈ **0,881**. Con T = 2: σ(1) = 1/(1 + e⁻¹) ≈ **0,731**. El caso sigue clasificado como positivo, con menos confianza. Podés comprobar los cuatro primeros resultados con el tercer bloque de código, que imprime el ECE con 2 y 4 bins, el Brier y la escalera PAV del ejercicio."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Un clasificador tiene dos virtudes distintas: **ordenar** (lo mide el AUC) y **decir probabilidades que se cumplen** (la calibración). Se mide con el **diagrama de confiabilidad** y el **ECE**, mirando al lado el **Brier** o la **log loss**, que son reglas propias pero mezclan calibración con discriminación. Se corrige sin reentrenar, aprendiendo una función creciente sobre un **conjunto de validación aparte**: **Platt** (una sigmoide, dos parámetros) con pocos datos o distorsión sigmoide; **regresión isotónica** (una escalera hecha con PAV) con más de unos mil casos y distorsiones raras; **temperature scaling** (un solo T) para redes multiclase, sin tocar ni una predicción."
+    }
+  ],
+  "resumen": [
+    "Calibración y discriminación son propiedades distintas: un modelo puede tener buen AUC y probabilidades que no se cumplen; cualquier transformación creciente cambia la calibración sin cambiar el AUC.",
+    "Un modelo está calibrado si, entre los casos a los que les dice p, la fracción de positivos es p; se mira con el diagrama de confiabilidad y se resume con el ECE, que depende de los bins y tiene sesgo con pocos datos.",
+    "Brier y log loss son reglas estrictamente propias: se minimizan diciendo la probabilidad verdadera, pero mezclan calibración, resolución e incertidumbre (Murphy, 1973).",
+    "Naive Bayes se pega a 0 y 1, boosting y SVM se alejan de los extremos, y las redes profundas modernas son sobreconfiadas por su capacidad, batch norm, poco weight decay y sobreajuste de la NLL.",
+    "Platt ajusta una sigmoide de dos parámetros, la regresión isotónica una escalera creciente con PAV y temperature scaling un único T que no cambia el argmax; todos se ajustan sobre un conjunto de validación aparte.",
+    "Con pocos datos conviene Platt o temperatura; la isotónica rinde igual o mejor con más de unos 1.000 casos; en Guo y colegas (2017), la temperatura bajó el ECE de una ResNet-110 en CIFAR-100 de 16,53 % a 1,26 %."
+  ],
+  "glosario": [
+    {
+      "es": "Calibración",
+      "en": "calibration",
+      "def": "Propiedad de un modelo cuyas probabilidades coinciden con las frecuencias reales: entre los casos con «70 %», ocurre el 70 %."
+    },
+    {
+      "es": "Diagrama de confiabilidad",
+      "en": "reliability diagram",
+      "def": "Gráfico de la fracción real de positivos contra la probabilidad media predicha por bins; un modelo calibrado queda sobre la diagonal."
+    },
+    {
+      "es": "Error de calibración esperado (ECE)",
+      "en": "expected calibration error",
+      "def": "Promedio, ponderado por cantidad de casos, de la distancia entre confianza media y acierto real en cada bin."
+    },
+    {
+      "es": "Puntaje de Brier",
+      "en": "Brier score",
+      "def": "Error cuadrático medio entre la probabilidad predicha y el resultado 0 o 1."
+    },
+    {
+      "es": "Regla de puntuación propia",
+      "en": "proper scoring rule",
+      "def": "Puntaje cuyo valor esperado es óptimo cuando el modelo reporta la probabilidad verdadera; Brier y log loss lo son."
+    },
+    {
+      "es": "Escalado de Platt",
+      "en": "Platt scaling",
+      "def": "Calibración que ajusta una sigmoide de dos parámetros sobre el puntaje del modelo por máxima verosimilitud."
+    },
+    {
+      "es": "Regresión isotónica",
+      "en": "isotonic regression",
+      "def": "Ajuste de la mejor función no decreciente, una escalera, que se calcula con el algoritmo PAV."
+    },
+    {
+      "es": "Escalado de temperatura",
+      "en": "temperature scaling",
+      "def": "Calibración que divide los logits por un único T > 0 antes de la softmax; no cambia la clase elegida."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Un modelo devuelve σ(3x) y otro σ(x), con la misma x. ¿Qué tienen en común?",
+      "opciones": [
+        "El mismo ECE",
+        "El mismo AUC",
+        "El mismo puntaje de Brier",
+        "La misma log loss"
+      ],
+      "correcta": 1,
+      "explicacion": "σ(3x) es una función creciente de σ(x): los dos **ordenan igual**, así que tienen el mismo AUC (0,807 en la simulación), pero distinto ECE, Brier y log loss."
+    },
+    {
+      "pregunta": "En el diagrama de confiabilidad de un modelo, el bin con confianza media 0,9 tiene 65 % de positivos reales. ¿Qué le pasa al modelo en esa zona?",
+      "opciones": [
+        "Está bien calibrado",
+        "Es subconfiado",
+        "Es sobreconfiado",
+        "Tiene bajo AUC"
+      ],
+      "correcta": 2,
+      "explicacion": "Dice 90 % y pasa 65 %: el punto queda **bajo la diagonal**, el modelo promete más de lo que cumple."
+    },
+    {
+      "pregunta": "Tenés 300 casos para calibrar un SVM. ¿Qué método conviene probar primero?",
+      "opciones": [
+        "Regresión isotónica",
+        "Matrix scaling",
+        "Reentrenar con más épocas",
+        "Platt scaling"
+      ],
+      "correcta": 3,
+      "explicacion": "Con pocos datos, dos parámetros se estiman bien, y la distorsión de los SVM suele tener forma de sigmoide. La isotónica rinde igual o mejor recién con más de unos **1.000** casos."
+    },
+    {
+      "pregunta": "¿Qué le hace el temperature scaling a la exactitud de una red multiclase?",
+      "opciones": [
+        "Nada: dividir todos los logits por T > 0 no cambia el argmax",
+        "La mejora siempre",
+        "La empeora un poco",
+        "Depende del número de clases"
+      ],
+      "correcta": 0,
+      "explicacion": "Dividir por el mismo T > 0 conserva el orden de los logits: **la clase elegida es la misma**; solo cambia la confianza reportada."
+    },
+    {
+      "pregunta": "¿Por qué no hay que ajustar el calibrador con los datos de entrenamiento del modelo?",
+      "opciones": [
+        "Porque scikit-learn no lo permite",
+        "Porque el modelo ya conoce esos casos y el calibrador queda sesgado hacia 0 y 1",
+        "Porque baja el AUC",
+        "Porque la isotónica no funciona con datos ordenados"
+      ],
+      "correcta": 1,
+      "explicacion": "Sobre datos ya vistos, las salidas son demasiado buenas; el calibrador aprende una traducción **demasiado confiada**. Hace falta un conjunto de calibración independiente."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "FIUBA, Laboratorio de Sistemas Embebidos: cursos de la Carrera de Especialización en Inteligencia Artificial (CEIA), con el temario de Aprendizaje de máquina I",
+      "url": "https://lse-posgrados.fi.uba.ar/posgrados/especializaciones/ceia/cursos-ceia"
+    },
+    {
+      "nombre": "FIUBA, Carrera de Especialización en Inteligencia Artificial (CEIA): página oficial del posgrado",
+      "url": "https://lse-posgrados.fi.uba.ar/posgrados/especializaciones/ceia"
+    },
+    {
+      "nombre": "Guo, Pleiss, Sun y Weinberger (ICML 2017), On Calibration of Modern Neural Networks (versión HTML de arXiv 1706.04599)",
+      "url": "https://ar5iv.labs.arxiv.org/html/1706.04599"
+    },
+    {
+      "nombre": "Guo y colegas (ICML 2017), On Calibration of Modern Neural Networks, en Proceedings of Machine Learning Research",
+      "url": "https://proceedings.mlr.press/v70/guo17a.html"
+    },
+    {
+      "nombre": "scikit-learn, guía de usuario «Probability calibration»: curvas de calibración, CalibratedClassifierCV, sigmoid, isotonic y temperature",
+      "url": "https://scikit-learn.org/stable/modules/calibration"
+    },
+    {
+      "nombre": "Niculescu-Mizil y Caruana (ICML 2005), Predicting Good Probabilities with Supervised Learning (PDF)",
+      "url": "https://www.cs.cornell.edu/~alexn/papers/calibration.icml05.crc.rev3.pdf"
+    },
+    {
+      "nombre": "Platt (1999), Probabilistic Outputs for Support Vector Machines and Comparisons to Regularized Likelihood Methods (PDF)",
+      "url": "https://home.cs.colorado.edu/~mozer/Teaching/syllabi/6622/papers/Platt1999.pdf"
+    }
+  ],
+  "verificado": "2026-12-21",
+  "videos": [
+    {
+      "titulo": "Classifier Calibration Tutorial, ECML-PKDD -- Part 1: Calibration: What and Why",
+      "url": "https://www.youtube.com/watch?v=4kwEMHZJx5A",
+      "idioma": "en",
+      "tema": "qué es la calibración y por qué importa",
+      "verificado": "2026-12-21"
+    },
+    {
+      "titulo": "Platt Scaling vs Isotonic Regression: Calibrate Probabilities with scikit-learn in Python",
+      "url": "https://www.youtube.com/watch?v=g0GuEKDo25A",
+      "idioma": "en",
+      "tema": "Platt frente a regresión isotónica en scikit-learn",
+      "verificado": "2026-12-21"
+    },
+    {
+      "titulo": "Model Calibration - Brier Score Explained",
+      "url": "https://www.youtube.com/watch?v=BiaebXlgfNQ",
+      "idioma": "en",
+      "tema": "puntaje de Brier",
+      "verificado": "2026-12-21"
+    }
+  ]
+}
