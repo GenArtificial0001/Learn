@@ -10,6 +10,11 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.73.2] - 2026-12-21
+
+### Arreglado
+- **Voz en iPhone con el modo silencio activado**: con la 1.73.1 ya suena, pero solo con el silencio apagado, porque iOS trata la voz del navegador como un aviso. Ahora, mientras escuchás, la página pide la sesión de audio de reproducción (Safari 17 o más nuevo) y toca un audio mudo en bucle desde el mismo toque, para que la voz siga el volumen multimedia. Se apaga al pausar, detener o terminar.
+
 ## [1.73.1] - 2026-12-21
 
 ### Arreglado

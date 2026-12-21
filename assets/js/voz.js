@@ -324,7 +324,7 @@
       if (mio !== token || !sonando) return;
       if (e.error === "interrupted" || e.error === "canceled") return;
       if (v) { vozMala = v.voiceURI; if (!esIOS) cfg.voz = ""; hablar(); return; } // la voz elegida no anda: se repite la frase con la del sistema
-      if (++fallos >= 2) { token++; sonando = false; pantallaPrendida(false); pintarEstado(); estadoTexto("La voz del navegador falló (" + (e.error || "sin código") + "). Tocá ▶ para reintentar."); return; }
+      if (++fallos >= 2) { token++; sonando = false; pantallaPrendida(false); modoReproduccion(false); pintarEstado(); estadoTexto("La voz del navegador falló (" + (e.error || "sin código") + "). Tocá ▶ para reintentar."); return; }
       i++; hablar();
     };
     hablar.actual = u; // guardar una referencia evita que algunos navegadores corten la lectura
@@ -341,13 +341,31 @@
       if (arranco || mio !== token || !sonando || sintesis.speaking) return;
       token++; sonando = false;
       try { sintesis.cancel(); } catch (e) { /* nada */ }
+      modoReproduccion(false);
       pintarEstado();
       estadoTexto("Tocá ▶ para escuchar");
     }, 2500);
   }
   // Chrome de computadora a veces ignora un speak() justo después de cancel(), por eso espera un poco.
   // En iPhone (Safari y Chrome usan el mismo motor) la voz tiene que arrancar dentro del toque, sin esperas.
-  function arrancar() { if (esIOS) hablar(); else setTimeout(hablar, 60); }
+  function arrancar() { if (esIOS) { modoReproduccion(true); hablar(); } else setTimeout(hablar, 60); }
+
+  // En iPhone la voz del navegador obedece al modo silencio como si fuera un aviso. Para que siga el volumen
+  // multimedia se pide la sesión de audio de reproducción (Safari 17 o más nuevo) y, de respaldo, se toca en el
+  // mismo toque un audio mudo en bucle, que pasa la página a modo reproducción mientras se escucha.
+  const SILENCIO = "data:audio/wav;base64,UklGRkQDAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YSADAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgA==";
+  let sesionAudio = null;
+  function modoReproduccion(si) {
+    if (!esIOS) return;
+    try { if (navigator.audioSession) navigator.audioSession.type = si ? "playback" : "auto"; } catch (e) { /* nada */ }
+    try {
+      if (si) {
+        if (!sesionAudio) { sesionAudio = new Audio(SILENCIO); sesionAudio.loop = true; sesionAudio.preload = "auto"; sesionAudio.setAttribute("playsinline", ""); }
+        const p = sesionAudio.play();
+        if (p && p.catch) p.catch(() => { /* sin permiso: queda la voz sola */ });
+      } else if (sesionAudio) sesionAudio.pause();
+    } catch (e) { /* nada */ }
+  }
 
   // En iPhone, la primera lectura tiene que arrancar dentro del toque del usuario: una frase muda "destraba" la voz.
   // La frase no puede ser solo un espacio (iOS la descarta sin destrabar nada) y recién cuenta como hecho cuando arrancó.
@@ -391,6 +409,7 @@
     if (!sonando) return;
     sonando = false; token++;
     sintesis.cancel();
+    modoReproduccion(false);
     pantallaPrendida(false);
     pintarEstado();
   }
@@ -438,6 +457,7 @@
     token++;
     sonando = false;
     if (hayHabla && (!esIOS || sintesis.speaking || sintesis.pending)) sintesis.cancel();
+    modoReproduccion(false);
     if (aud) { aud.pause(); aud.removeAttribute("src"); try { aud.load(); } catch (e) { /* nada */ } }
     cola = []; ci = 0; elems = []; segIdx = -1;
     limpiarMedia();
@@ -458,6 +478,7 @@
       return;
     }
     pantallaPrendida(false);
+    modoReproduccion(false);
     if (info.tipo === "leccion" && cfg.seguir && !sig) estadoTexto("Terminaste todas las lecciones publicadas. ¡Muy bien!");
   }
 
