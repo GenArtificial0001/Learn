@@ -10,6 +10,11 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.70.1] - 2026-12-21
+
+### Agregado
+- **Exámenes finales que faltaban**, 15 preguntas integradoras cada uno: Robotics Specialization de UPenn, Modern Robotics de Northwestern, Robotics Course de Hugging Face, Stanford Graduate Certificate in AI y Modern AI Methods de la University of Washington. Con estos, todos los programas completos de Learn tienen su examen final.
+
 ## [1.70.0] - 2026-12-21
 
 ### Agregado
