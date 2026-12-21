@@ -10,6 +10,11 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.73.1] - 2026-12-21
+
+### Arreglado
+- **Voz en iPhone, segundo intento**: con la 1.72.3 todavía no sonaba en Chrome de iPhone. La web elegía sola una voz en español y prefería las "mejoradas" o "premium", que en iPhone pueden figurar en la lista sin estar descargadas, y con ellas no suena nada. Ahora en iPhone no se fija ninguna voz salvo que la elijas a mano en ⚙ (la primera opción es "La del sistema"): se pide el idioma español y el sistema usa la voz que tiene instalada. Si una voz elegida falla, la frase se repite con la del sistema. Si la voz falla dos veces seguidas, la lectura se detiene y el reproductor muestra el código del error, en vez de pasar en silencio por todo el texto.
+
 ## [1.73.0] - 2026-12-21
 
 ### Cambiado

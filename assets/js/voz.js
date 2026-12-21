@@ -95,7 +95,9 @@
     const puntaje = (v) => {
       const l = v.lang.replace("_", "-").toLowerCase();
       let p = { "es-ar": 50, "es-419": 45, "es-us": 40, "es-mx": 35, "es-es": 30 }[l] || 20;
-      if (/natural|online|neural|google|premium|enhanced|mejorada/i.test(v.name)) p += 15;
+      // en iPhone las voces "mejorada" o "premium" pueden figurar sin estar descargadas, y con ellas no suena nada
+      if (esIOS) { if (/premium|enhanced|mejorada|siri/i.test(v.name + " " + v.voiceURI)) p -= 25; else if (v.localService !== false) p += 5; }
+      else if (/natural|online|neural|google|premium|enhanced|mejorada/i.test(v.name)) p += 15;
       return p;
     };
     voces.sort((a, b) => puntaje(b) - puntaje(a) || a.name.localeCompare(b.name));
@@ -103,7 +105,14 @@
     voces = voces.filter((v) => { const k = v.name.trim().toLowerCase() + "|" + v.lang.replace("_", "-").toLowerCase(); if (vistas.has(k)) return false; vistas.add(k); return true; });
     pintarVoces();
   }
-  function vozElegida() { return voces.find((v) => v.voiceURI === cfg.voz) || voces.find((v) => v.name === cfg.vozNombre) || voces[0] || null; }
+  // En iPhone, salvo que elijas una voz a mano, no se fija ninguna: se pide el idioma y el sistema usa su voz instalada.
+  let vozMala = "";
+  function vozElegida() {
+    const elegida = voces.find((v) => v.voiceURI === cfg.voz) || voces.find((v) => v.name === cfg.vozNombre) || null;
+    if (esIOS) return elegida && cfg.fuente === "dispositivo" && elegida.voiceURI !== vozMala ? elegida : null;
+    return elegida || voces[0] || null;
+  }
+  function idiomaSistema() { const v = voces.find((x) => !/premium|enhanced|mejorada|siri/i.test(x.name + " " + x.voiceURI)) || voces[0]; return v ? v.lang.replace("_", "-") : "es-ES"; }
 
   // ---------- estado de la lectura ----------
   // modo "voz": voz del navegador, frase por frase. modo "audio": audio grabado en un <audio>.
@@ -307,11 +316,17 @@
     pintarEstado();
     const u = new SpeechSynthesisUtterance(t.texto);
     const v = vozElegida();
-    if (v) { u.voice = v; u.lang = v.lang; } else u.lang = "es-AR";
+    if (v) { u.voice = v; u.lang = v.lang; } else u.lang = esIOS ? idiomaSistema() : "es-AR";
     u.rate = cfg.vel;
-    u.onstart = () => { arranco = true; desbloquear.hecho = true; };
+    u.onstart = () => { arranco = true; desbloquear.hecho = true; fallos = 0; };
     u.onend = () => { if (mio !== token || !sonando) return; i++; hablar(); };
-    u.onerror = (e) => { if (mio !== token || !sonando) return; if (e.error === "interrupted" || e.error === "canceled") return; i++; hablar(); };
+    u.onerror = (e) => {
+      if (mio !== token || !sonando) return;
+      if (e.error === "interrupted" || e.error === "canceled") return;
+      if (v) { vozMala = v.voiceURI; if (!esIOS) cfg.voz = ""; hablar(); return; } // la voz elegida no anda: se repite la frase con la del sistema
+      if (++fallos >= 2) { token++; sonando = false; pantallaPrendida(false); pintarEstado(); estadoTexto("La voz del navegador falló (" + (e.error || "sin código") + "). Tocá ▶ para reintentar."); return; }
+      i++; hablar();
+    };
     hablar.actual = u; // guardar una referencia evita que algunos navegadores corten la lectura
     if (esIOS) try { sintesis.resume(); } catch (e) { /* nada */ } // en iPhone la voz puede quedar en pausa y tragarse lo que se le pide
     sintesis.speak(u);
@@ -319,7 +334,7 @@
   }
   // Si la voz no arranca (en iPhone pasa cuando el pedido no salió de un toque), se avisa para tocar ▶:
   // ese toque llama a speak() directo y destraba la voz.
-  let arranco = false;
+  let arranco = false, fallos = 0;
   function vigilar(mio) {
     if (arranco) return;
     setTimeout(() => {
@@ -508,7 +523,7 @@
     barra.querySelector(".rp-voz").onchange = (e) => {
       if (e.target.value === GRABADA) cfg.fuente = "grabada";
       else {
-        cfg.fuente = "dispositivo";
+        cfg.fuente = "dispositivo"; vozMala = "";
         cfg.voz = e.target.value;
         const v = voces.find((x) => x.voiceURI === cfg.voz);
         cfg.vozNombre = v ? v.name : "";
@@ -532,12 +547,14 @@
     let html = "";
     if (audioIdx) html += `<option value="${GRABADA}">${escH(vz.nombre || "Grabada")}${vz.pais ? " (" + escH(vz.pais) + ")" : ""} · grabada</option>`;
     if (voces.length) html += `<optgroup label="Voces de este dispositivo">${voces.map((x) => `<option value="${escH(x.voiceURI)}">${escH(x.name)} (${escH(x.lang)})</option>`).join("")}</optgroup>`;
+    if (esIOS && hayHabla) html = '<option value="">La del sistema</option>' + html;
     if (!html) html = '<option value="">La del sistema</option>';
     sel.innerHTML = html;
     const v = vozElegida();
     const sinGrabar = !enAudio && lista.length > 0; // lo que suena no tiene audio grabado: se lee con la voz del dispositivo
     if (audioIdx && (enAudio || (cfg.fuente !== "dispositivo" && !sinGrabar) || !v)) sel.value = GRABADA;
     else if (v) sel.value = v.voiceURI;
+    else if (esIOS) sel.value = "";
     barra.querySelector(".rp-voz-l").hidden = !audioIdx && !hayHabla;
     const g = barra.querySelector(".rp-grabada");
     g.textContent = enAudio ? "Sigue sonando con la pantalla bloqueada" : sinGrabar && audioIdx && cfg.fuente !== "dispositivo" ? "Esto todavía no tiene audio grabado: se lee con la voz del dispositivo" : "";
