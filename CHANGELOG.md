@@ -10,6 +10,12 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.67.1] - 2026-12-21
+
+### Agregado
+- **Seis lecciones nuevas del Programa completo Learn**: L-110 Máquinas de vectores de soporte, métodos de kernel y boosting; L-114 Arquitecturas de agentes autónomos y robótica cognitiva; L-115 Sistemas de razonamiento híbridos; L-122 IA para biología computacional; L-138 Complejidad computacional (P, NP, NP-completitud y reducciones) y L-149 Computación gráfica. Suman los módulos M30 a M33 y cubren 15 temas más; quedan 37 en [docs/temas-sin-cubrir.md](docs/temas-sin-cubrir.md).
+- 30 términos nuevos en el diccionario y 34 videos candidatos.
+
 ## [1.67.0] - 2026-12-21
 
 ### Agregado

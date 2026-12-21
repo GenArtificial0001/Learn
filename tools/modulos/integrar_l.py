@@ -66,6 +66,7 @@ for i in sys.argv[1:]:
         mod['base'] = 'Lo piden ' + (', '.join(escs[:-1]) + ' y ' + escs[-1] if len(escs) > 1 else escs[0])
     if not any(l['id'] == i for l in mod['lecciones']):
         mod['lecciones'].append({'id': i, 'titulo': les['titulo'], 'fuentes': []})
+        if mod['id'][1:].isdigit() and int(mod['id'][1:]) > 25: mod['lecciones'].sort(key=lambda l: l['id'])
     guardar(R + f'data/lecciones/{i}.json', les)
     if not any(e['id'] == i for e in lista):
         orden = max(e['orden'] for e in lista if e['orden'] < 1000) + 1  # único: los C- usan 1000+, las N- 4000+
