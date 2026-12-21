@@ -10,6 +10,11 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.67.4] - 2026-12-21
+
+### Agregado
+- **Seis lecciones nuevas del Programa completo Learn**: L-128 Análisis real; L-129 Análisis numérico; L-130 SVD, cálculo matricial y ecuaciones diferenciales para aprendizaje automático; L-132 Investigación operativa avanzada; L-133 Inferencia bayesiana y L-134 Métodos estadísticos no paramétricos, con sus términos y videos candidatos. Quedan 13 temas en [docs/temas-sin-cubrir.md](docs/temas-sin-cubrir.md).
+
 ## [1.67.3] - 2026-12-21
 
 ### Agregado
