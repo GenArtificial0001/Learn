@@ -10,6 +10,11 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.67.2] - 2026-12-21
+
+### Agregado
+- **Seis lecciones nuevas del Programa completo Learn**: L-119 Neurociencia computacional; L-120 Sistemas dinámicos y control (del PID al control óptimo y los robots subactuados); L-135 Series de tiempo; L-136 Inferencia causal para evaluar políticas; L-142 La computadora por dentro y L-145 Sistemas embebidos e Internet de las cosas, con sus términos y videos candidatos. Quedan 25 temas en [docs/temas-sin-cubrir.md](docs/temas-sin-cubrir.md).
+
 ## [1.67.1] - 2026-12-21
 
 ### Agregado

@@ -1,0 +1,656 @@
+{
+  "id": "L-145",
+  "titulo": "Sistemas embebidos e Internet de las cosas",
+  "subtitulo": "Vas a poder programar un microcontrolador que lee sensores por interrupciones y cumple sus plazos, conectarlo por MQTT o BLE y meterle un modelo de IA cuantizado.",
+  "modulo": "Computadoras, programación de bajo nivel y hardware",
+  "minutos": 55,
+  "nivel": "intermedio",
+  "objetivos": [
+    "Explicar qué es un **sistema embebido** y qué trae un **microcontrolador** (flash, RAM, GPIO, ADC, temporizadores, PWM, buses serie)",
+    "Manejar periféricos en C con **registros mapeados en memoria** y operaciones de bits, y convertir lecturas del **ADC** a magnitudes físicas",
+    "Escribir **rutinas de servicio de interrupción** cortas y seguras (`volatile`, secciones críticas, antirrebote) y elegir entre sondeo, superloop y **RTOS**",
+    "Verificar **a mano** si un conjunto de tareas cumple sus plazos con **tasa monótona**, la cota de **Liu y Layland** y el **análisis de tiempo de respuesta**",
+    "Diseñar la comunicación de un nodo IoT con **MQTT** (tópicos, comodines, QoS, retenidos, testamento) y **BLE** (GAP, GATT, notificaciones)",
+    "Llevar un modelo a un microcontrolador con **cuantización int8** y **TensorFlow Lite Micro**, y leer mediciones reales de memoria y latencia"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en esta lección",
+      "md": "Esta lección existe porque el **DPhil in Autonomous Intelligent Machines and Systems (AIMS)** de la Universidad de Oxford, un doctorado que Learn publica, incluye en su primer año dos cursos de formación que ninguna lección de Learn cubría: programar sistemas embebidos y armar sistemas de Internet de las cosas. La página de módulos de AIMS los lista entre los cursos que se dictan en bloques de una o dos semanas, con clases a la mañana y trabajo práctico a la tarde, y la portada del programa aclara que el área de **sistemas ciberfísicos** incluye programación de sistemas embebidos con las manos en el hardware, además de redes de sensores y actuadores.\n\n- **Embedded Systems Programming** (University of Oxford, Department of Engineering Science y Department of Computer Science, DPhil in Autonomous Intelligent Machines and Systems (AIMS), EPSRC Centre for Doctoral Training (Centro de Formación Doctoral en Máquinas y Sistemas Inteligentes Autónomos), materia Año 1: cursos de formación (núcleo)). Como la página oficial solo da el nombre del módulo, acá desarrollamos lo que ese curso tiene que dejarte: programar un **microcontrolador** en C, manejar **interrupciones**, razonar en **tiempo real** (plazos, prioridades, planificación) y conectar **sensores y actuadores**.\n- **Internet of Things** (University of Oxford, Department of Engineering Science y Department of Computer Science, DPhil in Autonomous Intelligent Machines and Systems (AIMS), EPSRC Centre for Doctoral Training (Centro de Formación Doctoral en Máquinas y Sistemas Inteligentes Autónomos), materia Año 1: cursos de formación (núcleo)). También figura solo por su nombre; acá desarrollamos la arquitectura de un sistema IoT, los protocolos **MQTT** y **BLE** (Bluetooth de baja energía) y cómo **llevar un modelo de IA a un dispositivo** chico (TinyML), que es el puente con el módulo vecino de AIMS, *Deep Learning in Distributed & Constrained Systems*.\n\nUsamos lo que viste en L-104 (memoria, E/S y microprocesadores), L-105 (interrupciones y planificación), L-107 (muestreo de señales), L-108 (TCP/IP) y L-109 (TLS)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Una computadora que no parece una computadora",
+      "md": "Un **sistema embebido** es una computadora metida adentro de otro aparato para cumplir **una función fija**: el control de un lavarropas, el marcapasos, el ABS de un auto, el termostato, el sensor de humedad de un campo, el lector de tarjetas del colectivo. Nadie le instala programas nuevos todos los días; corre un único programa, el **firmware**, desde que se enciende hasta que se apaga, a veces durante años y con una pila.\n\nEl corazón suele ser un **microcontrolador** (MCU): un solo chip que trae el procesador, la memoria **flash** (donde vive el programa y, si hay, el modelo de IA), una **RAM** chica (variables y pila) y un montón de **periféricos**: pines de entrada y salida de propósito general (**GPIO**), conversores analógico-digitales (**ADC**), temporizadores, generadores de **PWM** y puertos serie (UART, I2C, SPI). En L-104 viste el esquema de von Neumann de una computadora con memoria, CPU y E/S separados en placas; el microcontrolador mete todo eso en un milímetro cuadrado y lo paga con escasez.\n\n¿Qué tan escaso? El paper de **TensorFlow Lite Micro** (David y otros, 2020) dice que los procesadores embebidos tienen entre **100 y 1.000 veces** menos capacidad de cómputo, memoria y consumo que sus pares de celulares, y que los modelos tienen que funcionar en «unos pocos kilobytes de memoria». Una de sus placas de prueba, la Sparkfun Edge, tiene un Arm Cortex-M4 a **96 MHz**, **1 MB** de flash y **0,38 MB** de RAM. Una notebook común tiene miles de veces más RAM.\n\nTres restricciones definen el oficio:\n\n- **Memoria**: no hay memoria virtual ni disco (L-106). Si algo no entra en la RAM, no corre. Muchas bibliotecas embebidas evitan la memoria dinámica (`malloc`) porque con el tiempo fragmenta la poca RAM que hay.\n- **Energía**: un nodo a pila pasa casi todo el tiempo **dormido** y se despierta unos milisegundos para medir y transmitir. El consumo depende de cuánto tiempo está despierto y, sobre todo, de cuánto usa la radio.\n- **Tiempo**: muchas funciones tienen **plazos**. Si el control del motor responde tarde, el brazo robótico se pasa de largo. No alcanza con que el resultado sea correcto: tiene que llegar a tiempo."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Un nodo IoT de punta a punta",
+      "mermaid": "flowchart LR\n  S[\"Sensor: acelerómetro o temperatura\"] -->|\"señal analógica o bus I2C\"| M[\"Microcontrolador: ADC, interrupciones, firmware\"]\n  M --> I[\"Modelo TinyML en la flash\"]\n  I --> M\n  M -->|\"PWM\"| A[\"Actuador: motor, válvula, LED\"]\n  M -->|\"BLE\"| C[\"Celular o pasarela\"]\n  M -->|\"Wi-Fi + MQTT\"| K[\"Broker MQTT\"]\n  C --> K\n  K --> N[\"Nube: tablero, base de datos, otros modelos\"]",
+      "pie": "El microcontrolador lee sensores, decide (a veces con un modelo de IA local), mueve actuadores y manda solo lo necesario a la red."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Por dentro del microcontrolador: todo es un registro",
+      "md": "La idea que destraba la programación embebida es que **los periféricos se manejan escribiendo y leyendo direcciones de memoria**. Cada periférico tiene **registros mapeados en memoria**: escribir un 1 en el bit 5 de cierta dirección prende el pin 5; leer otra dirección devuelve el último valor convertido por el ADC. Por eso el C sigue siendo el idioma del rubro: deja manipular bits y direcciones sin intermediarios, y el compilador genera código predecible.\n\nLas operaciones de bits que vas a escribir todo el tiempo (el álgebra de Boole de L-103, en la práctica):\n\n- **Prender** el bit n: `reg |= (1u << n);`\n- **Apagar** el bit n: `reg &= ~(1u << n);`\n- **Invertir** el bit n: `reg ^= (1u << n);`\n- **Leer** el bit n: `(reg >> n) & 1u`\n\nLos periféricos que más vas a usar:\n\n- **GPIO**: un pin configurado como salida prende un LED o un relé; como entrada lee un botón o un interruptor de fin de carrera.\n- **ADC**: convierte una tensión en un número. Con **N bits** y una tensión de referencia $V_{ref}$, el paso mínimo es $V_{ref}/2^N$ y la tensión medida es $V = \\text{lectura} \\cdot V_{ref}/2^N$. Como viste en L-107, hay que muestrear al menos al doble de la frecuencia más alta de la señal.\n- **Temporizadores**: cuentan pulsos del reloj y disparan una interrupción cada cierto tiempo; son el metrónomo del firmware.\n- **PWM** (modulación por ancho de pulso): una onda cuadrada de frecuencia fija en la que se varía qué fracción del período está en alto, el **ciclo de trabajo**. Un motor o un LED «ven» el promedio: con 25 % de ciclo de trabajo a 3,3 V, la tensión media es 0,825 V. Así se regula la velocidad de un motor o el brillo de un LED sin un conversor digital-analógico.\n- **Buses serie**: **UART** (dos cables, punto a punto, la clásica consola), **I2C** (dos cables compartidos por muchos sensores, cada uno con su dirección) y **SPI** (más cables, más rápido, para pantallas y memorias).\n\nUn detalle de C que muerde a todos: las variables que cambia una interrupción o el hardware se declaran **`volatile`**. Eso le prohíbe al compilador suponer que el valor no cambió y guardarlo en un registro de la CPU; sin `volatile`, un bucle que espera una bandera puede quedar colgado para siempre aunque la interrupción ya la haya cambiado."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "Del número del ADC a la magnitud física, y el promedio de una PWM",
+      "tex": "V = \\text{lectura} \\cdot \\frac{V_{ref}}{2^{N}}, \\qquad V_{media} = D \\cdot V_{alto}, \\quad D = \\frac{t_{alto}}{T_{PWM}}",
+      "pie": "N es la resolución del ADC en bits y D el ciclo de trabajo de la PWM. Con un ADC de 12 bits y 3,3 V de referencia, cada paso vale 3,3/4096 ≈ 0,806 mV."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Sensores y actuadores en el mundo real",
+      "md": "Un **sensor** transforma una magnitud física (temperatura, aceleración, luz, presión, distancia) en una señal eléctrica; un **actuador** hace lo inverso: transforma una señal en movimiento, calor, luz o sonido. Entre los dos está el firmware.\n\nLos sensores llegan de dos formas. Los **analógicos** entregan una tensión proporcional a la magnitud y pasan por el ADC: por ejemplo, un sensor de temperatura típico que da 0,5 V a 0 °C y suma 10 mV por grado (valores ilustrativos de un sensor común). Los **digitales** traen su propio conversor y hablan por I2C o SPI: le pedís al acelerómetro el registro de la aceleración en X y te contesta un entero con signo que, multiplicado por la sensibilidad de la hoja de datos, da m/s².\n\nTres problemas aparecen siempre:\n\n- **Ruido**: dos lecturas seguidas nunca dan igual. Se atenúa con un **promedio móvil** de las últimas k lecturas o con un filtro exponencial $y_t = \\alpha x_t + (1-\\alpha) y_{t-1}$, que cuesta una multiplicación y no guarda historial.\n- **Rebote**: un botón mecánico no pasa limpio de abierto a cerrado; durante unos milisegundos rebota y genera varios flancos. Si cada flanco dispara una interrupción, un solo toque cuenta como cinco. La solución, el **antirrebote** (*debounce*), es ignorar los cambios que llegan antes de un tiempo mínimo desde el último aceptado.\n- **Calibración**: la hoja de datos da valores típicos; cada unidad tiene su desvío. Se mide contra una referencia conocida y se guarda la corrección (desplazamiento y ganancia) en la flash.\n\nDel lado de los actuadores, un microcontrolador no puede alimentar un motor directamente: sus pines entregan unos pocos miliamperes. Entre el pin y el motor va una etapa de potencia (un transistor, un puente H para invertir el giro) y la PWM decide cuánta energía le llega. Los servomotores de modelismo se controlan con el ancho del pulso, y los motores paso a paso con secuencias de pulsos que avanzan un ángulo fijo por pulso."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Firmware en C: botón por interrupción, antirrebote y PWM (no ejecutado)",
+      "lenguaje": "texto",
+      "codigo": "/* Lenguaje: C. Funciones hal_* = HAL genérica de ejemplo. */\n#include <stdint.h>\n#include <stdbool.h>\n\n#define PIN_BOTON      4\n#define PIN_LED_PWM    9\n#define ANTIRREBOTE_MS 30\n\nstatic volatile uint32_t ms_desde_arranque = 0;  /* la cambia una ISR: volatile */\nstatic volatile bool     boton_pulsado     = false;\nstatic volatile uint32_t ultimo_flanco_ms  = 0;\n\n/* ISR del temporizador: se dispara cada 1 ms. Corta, sin esperas ni printf. */\nvoid TIMER_IRQHandler(void) {\n    hal_timer_limpiar_bandera();\n    ms_desde_arranque++;\n}\n\n/* ISR del pin del botón (flanco descendente). Solo anota el evento. */\nvoid GPIO_IRQHandler(void) {\n    hal_gpio_limpiar_bandera(PIN_BOTON);\n    uint32_t ahora = ms_desde_arranque;\n    if (ahora - ultimo_flanco_ms >= ANTIRREBOTE_MS) {   /* ignora los rebotes */\n        boton_pulsado = true;\n        ultimo_flanco_ms = ahora;\n    }\n}\n\nint main(void) {\n    hal_reloj_configurar();\n    hal_timer_iniciar_cada_ms(1);\n    hal_gpio_entrada_con_pullup(PIN_BOTON);\n    hal_gpio_interrupcion_flanco_bajada(PIN_BOTON);\n    hal_pwm_iniciar(PIN_LED_PWM, 1000 /* Hz */);\n\n    uint8_t brillo = 0;                       /* ciclo de trabajo en % */\n    for (;;) {                                /* superloop */\n        if (boton_pulsado) {\n            hal_desactivar_interrupciones();  /* sección crítica: leer y limpiar juntos */\n            boton_pulsado = false;\n            hal_activar_interrupciones();\n            brillo = (brillo >= 100) ? 0 : brillo + 25;\n            hal_pwm_ciclo_de_trabajo(PIN_LED_PWM, brillo);\n        }\n        hal_dormir_hasta_interrupcion();      /* bajo consumo: despierta la próxima ISR */\n    }\n}\n",
+      "pie": "Código C de ejemplo escrito sobre una capa de abstracción de hardware (HAL) genérica: las funciones hal_* son nombres de ejemplo, no de un fabricante. En un chip real se reemplazan por las del SDK del fabricante (o por accesos a sus registros). No se compiló ni se ejecutó acá."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Interrupciones: que el hardware te avise",
+      "md": "Hay dos maneras de enterarte de que pasó algo. Con **sondeo** (*polling*), el programa pregunta una y otra vez: «¿se apretó el botón?, ¿llegó un byte?». Es simple, pero gasta energía preguntando y, si el bucle está ocupado en otra cosa, el evento puede esperar mucho o perderse. Con **interrupciones**, el periférico levanta una señal y el procesador **suspende lo que estaba haciendo**, guarda su contexto (registros y dirección de retorno, como el cambio de contexto de L-105), salta a una función llamada **rutina de servicio de interrupción** (ISR) y, al terminarla, vuelve exactamente adonde estaba.\n\nLo que hay que saber de una ISR:\n\n- **Tiene que ser corta.** Mientras corre, otras interrupciones de igual o menor prioridad esperan. La receta es: anotar el evento (una bandera, un dato en un buffer circular), limpiar la bandera del periférico y salir. El trabajo pesado se hace en el bucle principal o en una tarea.\n- **Nada que bloquee.** Ni esperas activas, ni `printf`, ni pedir memoria dinámica.\n- **Prioridades y anidamiento.** Los controladores de interrupciones (en los Cortex-M se llama NVIC) permiten asignar prioridades: una interrupción más urgente puede interrumpir a una ISR menos urgente.\n- **Latencia de interrupción.** Es el tiempo entre el evento y la primera instrucción útil de la ISR. Suma el hardware, el guardado del contexto y cualquier tramo en el que las interrupciones estén desactivadas. Por eso las **secciones críticas** (desactivar interrupciones para leer y modificar algo compartido sin que te interrumpan a la mitad) tienen que durar lo mínimo.\n- **Condiciones de carrera.** Si el bucle principal lee una variable de 32 bits en dos pasos y la ISR la cambia entre los dos, leés un valor que nunca existió. Es el mismo problema de sincronización entre hilos de L-105, en miniatura.\n\nCon interrupciones se arma la arquitectura más común de un firmware chico, el **superloop**: un `for(;;)` que revisa banderas, hace el trabajo y se duerme hasta la próxima interrupción. Cuando las tareas se multiplican y tienen plazos distintos, se pasa a un **sistema operativo de tiempo real** (RTOS), como FreeRTOS o Zephyr, que ofrece tareas con prioridad, colas y semáforos con garantías de tiempo. Un componente más cierra el cuadro: el **perro guardián** (*watchdog*), un temporizador que reinicia el chip si el firmware no lo «alimenta» a tiempo; si el programa se cuelga, el equipo se recupera solo."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Tres formas de organizar un firmware",
+      "columnas": [
+        "Estructura",
+        "Cómo funciona",
+        "Cuándo conviene",
+        "Riesgo típico"
+      ],
+      "filas": [
+        [
+          "Sondeo en un bucle",
+          "pregunta por cada evento en cada vuelta",
+          "un solo sensor, sin plazos estrictos",
+          "gasta energía y pierde eventos rápidos"
+        ],
+        [
+          "Superloop con interrupciones",
+          "las ISR anotan eventos; el bucle los procesa y duerme",
+          "la mayoría de los nodos IoT chicos",
+          "una tarea larga en el bucle demora a todas las demás"
+        ],
+        [
+          "RTOS con tareas",
+          "el planificador reparte la CPU por prioridad y expulsa",
+          "varias tareas con plazos distintos (control, radio, modelo)",
+          "inversión de prioridades y pilas mal dimensionadas"
+        ]
+      ],
+      "pie": "Elaboración propia a partir de lo explicado en esta lección; las tres coexisten: un RTOS también usa ISR cortas."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tiempo real: correcto y a tiempo",
+      "md": "En un sistema de **tiempo real** la respuesta es correcta solo si llega antes de su **plazo** (*deadline*). Se distinguen tres grados:\n\n- **Duro** (*hard*): perder un plazo es una falla grave. El airbag, el control de un freno, el lazo de control de un dron.\n- **Firme**: un resultado tardío no sirve, pero perder alguno de vez en cuando se tolera. Un cuadro de video que llega tarde se descarta.\n- **Blando** (*soft*): llegar tarde degrada la calidad pero sigue sirviendo. La actualización de un tablero.\n\nTiempo real **no** significa rápido: significa **predecible**. Lo que importa es el **peor caso de tiempo de ejecución** (WCET, *worst-case execution time*), no el promedio, y la variación de la latencia (el **jitter**). Por eso las cachés, la memoria dinámica y el recolector de basura, que hacen rápido el caso promedio, complican el peor caso.\n\nEl modelo clásico es un conjunto de **tareas periódicas**: la tarea i se activa cada $T_i$ milisegundos, necesita $C_i$ ms de CPU en el peor caso y tiene que terminar antes de la próxima activación (plazo = período). Su **utilización** es $C_i/T_i$, y la del sistema, $U = \\sum_i C_i/T_i$. Si $U > 1$, no hay manera: pedís más CPU de la que existe.\n\nLa política más usada en los RTOS es la de **prioridades fijas con expulsión**, y la regla para asignarlas es la **tasa monótona** (*rate monotonic*): cuanto más corto el período, más prioridad. Liu y Layland (1973) probaron que, con esa regla, si $U \\le n(2^{1/n}-1)$, todas las tareas cumplen sus plazos. La cota vale 1 para una tarea, 0,828 para dos y tiende a $\\ln 2 \\approx 0{,}693$ cuando n crece. Es una condición **suficiente** pero no necesaria: si U la supera, todavía puede andar, y para saberlo se hace el **análisis de tiempo de respuesta**. El peor tiempo de respuesta $R_i$ de la tarea i es su propio cómputo más todas las veces que la interrumpen las tareas más prioritarias mientras tanto, y se calcula iterando hasta que el valor no cambia; si $R_i \\le T_i$, la tarea cumple.\n\nLa alternativa dinámica, **primero el plazo más cercano** (EDF, *earliest deadline first*), cumple todos los plazos siempre que $U \\le 1$, pero cuesta más implementarla y se comporta peor cuando hay sobrecarga.\n\nUn último peligro: la **inversión de prioridades**. Si una tarea de baja prioridad tiene tomado un recurso que necesita la de alta, y una de prioridad media expulsa a la baja, la alta queda esperando a la media sin que nadie lo haya querido. Los RTOS lo resuelven con **herencia de prioridad**: la tarea que tiene el recurso hereda temporalmente la prioridad de la que lo espera."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "Cota de Liu y Layland y tiempo de respuesta",
+      "tex": "U = \\sum_{i=1}^{n} \\frac{C_i}{T_i} \\le n\\left(2^{1/n}-1\\right) \\;\\Rightarrow\\; \\text{cumple}, \\qquad R_i^{(k+1)} = C_i + \\sum_{j \\in hp(i)} \\left\\lceil \\frac{R_i^{(k)}}{T_j} \\right\\rceil C_j",
+      "pie": "hp(i) son las tareas de mayor prioridad que i. Se arranca con R igual a la suma de los cómputos de i y las más prioritarias, y se itera hasta que R no cambia (cumple si R ≤ Tᵢ) o supera el plazo."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: ¿llega a tiempo el nodo?",
+      "md": "Un nodo de monitoreo de vibraciones tiene tres tareas: leer el acelerómetro (C = 1 ms, T = 4 ms), correr un modelo chico de inferencia (C = 2 ms, T = 6 ms) y publicar por MQTT (C = 3 ms, T = 12 ms). Usamos tasa monótona.",
+      "pasos": [
+        "**Prioridades.** Por tasa monótona: leer IMU (T = 4) es la más prioritaria, después inferencia (T = 6) y al final publicar (T = 12).",
+        "**Utilización.** U = 1/4 + 2/6 + 3/12 = 0,250 + 0,333 + 0,250 = **0,833**.",
+        "**Cota de Liu y Layland.** Para n = 3: 3 · (2^(1/3) − 1) = 3 · (1,2599 − 1) = **0,780**. Como 0,833 > 0,780, la cota **no alcanza para afirmar** que cumple. Hay que hacer el análisis de tiempo de respuesta.",
+        "**Leer IMU.** Nadie la interrumpe: R = C = **1 ms** ≤ 4. Cumple.",
+        "**Inferencia.** Arranco con R = 2 + 1 = 3. Itero: R = 2 + ⌈3/4⌉ · 1 = 2 + 1 = 3. No cambió: **R = 3 ms** ≤ 6. Cumple.",
+        "**Publicar.** Arranco con R = 3 + 1 + 2 = 6. Itero: R = 3 + ⌈6/4⌉·1 + ⌈6/6⌉·2 = 3 + 2 + 2 = 7. Con 7: 3 + ⌈7/4⌉·1 + ⌈7/6⌉·2 = 3 + 2 + 4 = 9. Con 9: 3 + ⌈9/4⌉·1 + ⌈9/6⌉·2 = 3 + 3 + 4 = 10. Con 10: 3 + ⌈10/4⌉·1 + ⌈10/6⌉·2 = 3 + 3 + 4 = 10. No cambió: **R = 10 ms** ≤ 12. Cumple.",
+        "**Conclusión.** Las tres tareas cumplen aunque U supere la cota: la cota es suficiente, no necesaria. Margen de la tarea más ajustada: 2 ms. Si el modelo creciera, ese margen es lo primero que se come."
+      ]
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Simular la tasa monótona y calcular tiempos de respuesta",
+      "lenguaje": "python",
+      "codigo": "from math import gcd, ceil\nfrom functools import reduce\n\ndef simular(tareas, horizonte):\n    \"\"\"Planificador expulsivo de prioridad fija por tasa monótona (período más corto = más prioridad).\"\"\"\n    orden = sorted(tareas, key=lambda x: x[2])\n    restante = {nombre: 0 for nombre, _, _ in orden}\n    linea, fallas = [], []\n    for t in range(horizonte):\n        for nombre, c, T in orden:\n            if t % T == 0:\n                if restante[nombre] > 0:\n                    fallas.append((nombre, t))   # llegó otra activación sin terminar la anterior\n                restante[nombre] = c\n        listo = next((nm for nm, _, _ in orden if restante[nm] > 0), None)\n        if listo:\n            restante[listo] -= 1\n        linea.append(listo[0] if listo else \".\")\n    return \"\".join(linea), fallas\n\ndef tiempo_de_respuesta(tareas):\n    \"\"\"Análisis de tiempo de respuesta: R = C + suma de ceil(R/Tj)*Cj de las más prioritarias.\"\"\"\n    orden = sorted(tareas, key=lambda x: x[2])\n    res = []\n    for i, (nombre, c, T) in enumerate(orden):\n        R = c + sum(cj for _, cj, _ in orden[:i])\n        while True:\n            nuevo = c + sum(ceil(R / Tj) * cj for _, cj, Tj in orden[:i])\n            if nuevo == R or nuevo > T:\n                break\n            R = nuevo\n        res.append((nombre, nuevo, T))\n    return res\n\ndef informe(tareas):\n    U = sum(c / t for _, c, t in tareas)\n    n = len(tareas)\n    print(f\"U = {U:.3f}  cota de Liu y Layland (n={n}) = {n * (2 ** (1 / n) - 1):.3f}\")\n    hiper = reduce(lambda a, b: a * b // gcd(a, b), [t for _, _, t in tareas])\n    linea, fallas = simular(tareas, hiper)\n    print(\"línea de tiempo:\", linea)\n    for nombre, R, T in tiempo_de_respuesta(tareas):\n        print(f\"  {nombre:14s} R = {R:2d} ms  plazo = {T:2d} ms  {'ok' if R <= T else 'PIERDE EL PLAZO'}\")\n    print(\"  plazos perdidos en la simulación:\", fallas if fallas else \"ninguno\")\n\n# Nodo IoT: (nombre, C = cómputo en ms, T = período = plazo en ms)\nprint(\"Caso 1: l = leer IMU, i = inferencia, p = publicar MQTT\")\ninforme([(\"leer IMU\", 1, 4), (\"inferencia\", 2, 6), (\"publicar MQTT\", 3, 12)])\nprint(\"\\nCaso 2: dos tareas con U < 1 que igual fallan\")\ninforme([(\"adc\", 2, 5), (\"modelo\", 4, 7)])\n",
+      "salida": "Caso 1: l = leer IMU, i = inferencia, p = publicar MQTT\nU = 0.833  cota de Liu y Layland (n=3) = 0.780\nlínea de tiempo: liiplpiilp..\n  leer IMU       R =  1 ms  plazo =  4 ms  ok\n  inferencia     R =  3 ms  plazo =  6 ms  ok\n  publicar MQTT  R = 10 ms  plazo = 12 ms  ok\n  plazos perdidos en la simulación: ninguno\n\nCaso 2: dos tareas con U < 1 que igual fallan\nU = 0.971  cota de Liu y Layland (n=2) = 0.828\nlínea de tiempo: aammmaammmaam.maammmaammmaammmaamm.\n  adc            R =  2 ms  plazo =  5 ms  ok\n  modelo         R =  8 ms  plazo =  7 ms  PIERDE EL PLAZO\n  plazos perdidos en la simulación: [('modelo', 7)]",
+      "pie": "Python estándar, ejecutado. El caso 1 es el ejemplo resuelto: la simulación termina la publicación en t = 10, igual que la cuenta a mano. El caso 2 muestra que con U = 0,971 < 1 la tasa monótona igual pierde un plazo (EDF lo cumpliría)."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Cota de utilización de Liu y Layland según la cantidad de tareas",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6",
+            "7",
+            "8",
+            "9",
+            "10"
+          ],
+          "datasets": [
+            {
+              "label": "Cota n(2^(1/n) − 1)",
+              "data": [
+                1.0,
+                0.828,
+                0.78,
+                0.757,
+                0.743,
+                0.735,
+                0.729,
+                0.724,
+                0.721,
+                0.718
+              ]
+            },
+            {
+              "label": "Límite de EDF (U = 1)",
+              "data": [
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1
+              ]
+            },
+            {
+              "label": "ln 2 (límite cuando n crece)",
+              "data": [
+                0.693,
+                0.693,
+                0.693,
+                0.693,
+                0.693,
+                0.693,
+                0.693,
+                0.693,
+                0.693,
+                0.693
+              ]
+            }
+          ]
+        },
+        "options": {
+          "plugins": {
+            "legend": {
+              "position": "bottom"
+            }
+          },
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Cantidad de tareas periódicas (n)"
+              }
+            },
+            "y": {
+              "min": 0.6,
+              "max": 1.05,
+              "title": {
+                "display": true,
+                "text": "Utilización máxima garantizada"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Calculado con la fórmula n(2^(1/n) − 1) para n de 1 a 10, redondeado a tres decimales. Por debajo de la curva, la tasa monótona garantiza los plazos; por encima, hay que hacer el análisis de tiempo de respuesta."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Internet de las cosas: del sensor a la nube",
+      "md": "La **Internet de las cosas** (IoT, *Internet of Things*) es conectar objetos físicos con sensores y actuadores a una red para que midan, se coordinen y sean controlados a distancia. Un sistema IoT típico tiene cuatro capas:\n\n1. **Dispositivos**: los nodos embebidos con sus sensores y actuadores.\n2. **Conectividad**: la radio que usa cada nodo. **Wi-Fi** da mucho ancho de banda pero consume bastante; **BLE** consume poco y llega a pocos metros, ideal para hablar con un celular; las redes de largo alcance y baja potencia (como LoRaWAN) llegan lejos con muy pocos bytes por día; la **red celular** cubre donde no hay nada más, a mayor costo. Elegir radio es elegir entre alcance, energía y volumen de datos.\n3. **Pasarela** (*gateway*): traduce entre las radios de corto alcance y la red IP. Puede ser un celular, una Raspberry Pi o un equipo industrial.\n4. **Nube o servidor**: recibe, guarda, muestra y analiza; ahí suelen vivir los modelos grandes.\n\nLa decisión de diseño más importante es **dónde se procesa**. Mandar todo crudo a la nube es simple pero gasta radio (energía), ancho de banda y privacidad, y deja al equipo ciego si se corta la conexión. Procesar en el dispositivo (**computación en el borde**, *edge computing*) manda solo lo que importa: «el motor 7 vibra raro» en lugar de 3.200 lecturas por segundo. Ahí entra TinyML, al final de la lección.\n\nLos nodos hablan con la red con protocolos pensados para ellos. HTTP (L-108) funciona, pero cada pedido arrastra encabezados largos y el modelo pedido-respuesta obliga al nodo a preguntar. Para IoT se impusieron dos ideas: **publicar y suscribirse** a través de un intermediario (MQTT) y **exponer datos como atributos** que otro lee o le avisan cuando cambian (BLE)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "MQTT: publicar y suscribirse por un intermediario",
+      "md": "**MQTT** es, en palabras de su especificación, un protocolo de mensajería «Client Server publish/subscribe» liviano, abierto, simple y fácil de implementar. La versión 5.0 se publicó como **OASIS Standard el 7 de marzo de 2019**. Corre sobre conexiones ordenadas, sin pérdida y bidireccionales, normalmente **TCP** (L-108), y en producción sobre **TLS** (L-109).\n\n**El modelo.** Los clientes no se hablan entre sí. Un sensor **publica** un mensaje en un **tópico** (`campo/lote3/temperatura`) a un servidor llamado **broker**; los clientes que se **suscribieron** a ese tópico lo reciben. El sensor no sabe quién lo escucha ni cuántos son: el broker desacopla a productores y consumidores en el espacio (no se conocen) y en el tiempo (con sesiones persistentes, el broker guarda mensajes para un cliente desconectado).\n\n**Tópicos y comodines.** Los tópicos son jerárquicos, separados por `/`. Al suscribirse se pueden usar dos comodines: el de **un nivel** `+` (`campo/+/temperatura` recibe la temperatura de todos los lotes) y el de **varios niveles** `#`, que va al final (`campo/lote3/#` recibe todo lo del lote 3). Se publica siempre en un tópico concreto, sin comodines.\n\n**Calidad de servicio (QoS).** Cada mensaje elige uno de tres niveles:\n\n- **QoS 0, «a lo sumo una vez»**: se manda y se olvida. Puede perderse. Ideal para lecturas que se repiten cada segundo.\n- **QoS 1, «al menos una vez»**: el emisor guarda el mensaje y lo reenvía hasta recibir un **PUBACK**. Garantiza la llegada, pero puede **duplicar** (si se pierde el PUBACK, reenvía algo que ya había llegado). El receptor tiene que tolerar duplicados.\n- **QoS 2, «exactamente una vez»**: un saludo de cuatro pasos, **PUBLISH → PUBREC → PUBREL → PUBCOMP**, con el que el receptor recuerda el identificador del paquete y no lo entrega dos veces. Es el más caro: el doble de idas y vueltas.\n\n**Mensajes retenidos.** Si se publica con la bandera **RETAIN**, el broker guarda el último mensaje del tópico y se lo da enseguida a quien se suscriba después. Así un tablero nuevo ve el estado actual de la válvula sin esperar al próximo cambio.\n\n**Testamento** (*Will message*). Al conectarse, el cliente puede dejar un mensaje que el broker publicará si la conexión se cierra de forma anormal: «sensor7/estado = desconectado». Es la manera de enterarse de que un nodo murió.\n\n**Mantener viva la conexión** (*Keep Alive*). El cliente declara un intervalo en segundos; si el servidor no recibe nada en **una vez y media** ese tiempo, cierra la conexión (y publica el testamento). Con 0 se desactiva.\n\n**Por qué es liviano.** El **encabezado fijo** ocupa como mínimo **2 bytes**: uno con el tipo de paquete y las banderas, y al menos uno con el **largo restante**, codificado como entero de bytes variables: 7 bits de dato por byte y el bit alto avisando que sigue otro. Con 1 byte se codifica de 0 a 127; con 2, hasta 16.383; con 3, hasta 2.097.151; con 4, hasta 268.435.455. Un mensaje con una lectura de temperatura entra en unas pocas decenas de bytes."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Entrega «exactamente una vez» (QoS 2) entre el sensor y el broker",
+      "mermaid": "sequenceDiagram\n  participant S as Sensor (cliente)\n  participant B as Broker\n  participant D as Tablero (suscriptor)\n  D->>B: SUBSCRIBE campo/+/temperatura\n  S->>B: PUBLISH id=17, QoS 2, campo/lote3/temperatura = 21.4\n  B->>S: PUBREC id=17 (lo guardé)\n  S->>B: PUBREL id=17 (podés liberarlo)\n  B->>S: PUBCOMP id=17 (listo, olvidá el id)\n  B->>D: PUBLISH campo/lote3/temperatura = 21.4",
+      "pie": "Los nombres de los paquetes son los de la especificación MQTT 5.0. Con QoS 1 el intercambio termina en un solo PUBACK; con QoS 0 no hay respuesta."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Comodines de tópicos, largo variable y QoS sobre un enlace con pérdidas",
+      "lenguaje": "python",
+      "codigo": "import random\n\ndef coincide(filtro, topico):\n    \"\"\"¿El tópico concreto encaja con el filtro de suscripción? '+' = un nivel, '#' = todo lo que sigue.\"\"\"\n    f, t = filtro.split(\"/\"), topico.split(\"/\")\n    for i, parte in enumerate(f):\n        if parte == \"#\":\n            return True\n        if i >= len(t) or (parte != \"+\" and parte != t[i]):\n            return False\n    return len(f) == len(t)\n\nfor filtro in [\"campo/+/temperatura\", \"campo/lote3/#\", \"campo/#\", \"campo/lote3/humedad\"]:\n    hits = [t for t in [\"campo/lote3/temperatura\", \"campo/lote7/temperatura\",\n                        \"campo/lote3/humedad\", \"campo/lote3/riego/valvula2\"] if coincide(filtro, t)]\n    print(f\"{filtro:22s} -> {hits}\")\n\ndef entero_de_bytes_variables(x):\n    \"\"\"Codificación 'Variable Byte Integer' de MQTT: 7 bits por byte, el bit alto avisa que sigue otro.\"\"\"\n    salida = []\n    while True:\n        byte, x = x % 128, x // 128\n        if x > 0:\n            byte |= 0x80\n        salida.append(byte)\n        if x == 0:\n            return bytes(salida)\n\nfor largo in [0, 127, 128, 321, 16383, 16384, 268435455]:\n    print(f\"largo restante {largo:>9d} -> {entero_de_bytes_variables(largo).hex(' ')}\")\n\ndef enviar(n_mensajes, qos, p_perdida, semilla=1):\n    \"\"\"Simula un enlace que pierde cada paquete con probabilidad p_perdida (en los dos sentidos).\"\"\"\n    rng = random.Random(semilla)\n    entregas = {i: 0 for i in range(n_mensajes)}\n    paquetes = 0\n    for i in range(n_mensajes):\n        if qos == 0:                       # a lo sumo una vez: se manda y se olvida\n            paquetes += 1\n            if rng.random() > p_perdida:\n                entregas[i] += 1\n            continue\n        confirmado = False\n        while not confirmado:              # QoS 1: reintenta PUBLISH hasta recibir PUBACK\n            paquetes += 1\n            llego = rng.random() > p_perdida\n            if llego and (qos == 1 or entregas[i] == 0):\n                entregas[i] += 1           # QoS 2 recuerda el id del paquete y no entrega dos veces\n            if llego:\n                paquetes += 1              # PUBACK (o PUBREC)\n                confirmado = rng.random() > p_perdida\n        if qos == 2:\n            paquetes += 2                  # PUBREL y PUBCOMP (supuestos sin pérdida para simplificar)\n    perdidos = sum(1 for v in entregas.values() if v == 0)\n    duplicados = sum(v - 1 for v in entregas.values() if v > 1)\n    return perdidos, duplicados, paquetes\n\nprint(\"\\n1000 lecturas por un enlace que pierde el 10 % de los paquetes\")\nfor qos in (0, 1, 2):\n    perd, dup, paq = enviar(1000, qos, 0.10)\n    print(f\"QoS {qos}: perdidas={perd:4d}  duplicadas={dup:4d}  paquetes en el aire={paq}\")\n",
+      "salida": "campo/+/temperatura    -> ['campo/lote3/temperatura', 'campo/lote7/temperatura']\ncampo/lote3/#          -> ['campo/lote3/temperatura', 'campo/lote3/humedad', 'campo/lote3/riego/valvula2']\ncampo/#                -> ['campo/lote3/temperatura', 'campo/lote7/temperatura', 'campo/lote3/humedad', 'campo/lote3/riego/valvula2']\ncampo/lote3/humedad    -> ['campo/lote3/humedad']\nlargo restante         0 -> 00\nlargo restante       127 -> 7f\nlargo restante       128 -> 80 01\nlargo restante       321 -> c1 02\nlargo restante     16383 -> ff 7f\nlargo restante     16384 -> 80 80 01\nlargo restante 268435455 -> ff ff ff 7f\n\n1000 lecturas por un enlace que pierde el 10 % de los paquetes\nQoS 0: perdidas=  95  duplicadas=   0  paquetes en el aire=1000\nQoS 1: perdidas=   0  duplicadas=  99  paquetes en el aire=2327\nQoS 2: perdidas=   0  duplicadas=   0  paquetes en el aire=4327",
+      "pie": "Python estándar, ejecutado. La simulación es un modelo de juguete (pérdida al azar del 10 % en cada paquete, semilla fija) para ver el compromiso: QoS 0 pierde, QoS 1 duplica y QoS 2 ni pierde ni duplica, pero pone en el aire unas cuatro veces más paquetes que QoS 0. Para usar MQTT de verdad desde Python existe la biblioteca paho-mqtt (pip install paho-mqtt); no se usó acá."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "BLE: Bluetooth de baja energía",
+      "md": "**BLE** (*Bluetooth Low Energy*) está pensado para dispositivos que mandan poco y tienen que durar meses con una pila: pulseras, sensores de un depósito, llaveros localizadores, glucómetros. No es una versión «lenta» del Bluetooth clásico de los auriculares: es otra forma de trabajar, en la que la radio está apagada casi todo el tiempo.\n\nDos modos de comunicarse:\n\n- **Anuncios** (*advertising*): el periférico emite cada tanto un paquete chico que cualquiera puede escuchar, sin conectarse. Sirve para avisar «acá estoy» y para balizas que difunden un identificador o una lectura.\n- **Conexión**: un **central** (el celular, la pasarela) se conecta a un **periférico** (el sensor) y acuerdan cada cuánto se despiertan los dos para intercambiar datos. Esos roles los define el perfil de acceso genérico (**GAP**).\n\nUna vez conectados, los datos se organizan con el perfil de atributos genérico (**GATT**). El periférico actúa como **servidor GATT** y expone **servicios** (por ejemplo, «medición ambiental»), cada uno con **características** identificadas por un UUID: «temperatura», «humedad». El cliente puede **leer** una característica, **escribirla** (para mandar una orden, como prender un actuador) o pedir **notificaciones**: el periférico avisa solo cuando el valor cambia, sin que el central tenga que preguntar. Es la versión inalámbrica de la diferencia entre sondeo e interrupción que viste antes.\n\n**BLE y MQTT se complementan.** Un sensor BLE no tiene IP ni habla con la nube: le habla a un celular o a una pasarela, y esa pasarela publica por MQTT. Una de las placas del caso real de esta lección, la Arduino Nano 33 BLE, trae justamente un microcontrolador Cortex-M4 con radio BLE y una unidad de medición inercial: todo lo necesario para medir un gesto, clasificarlo con un modelo y mandar solo el resultado."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Formas de sacar datos de un nodo",
+      "columnas": [
+        "Opción",
+        "Modelo de comunicación",
+        "Fuerte en",
+        "Débil en"
+      ],
+      "filas": [
+        [
+          "HTTP sobre TCP",
+          "pedido y respuesta",
+          "lo entiende cualquier servidor y API",
+          "encabezados largos; el nodo tiene que preguntar"
+        ],
+        [
+          "MQTT sobre TCP",
+          "publicar y suscribirse vía broker",
+          "muchos a muchos, encabezado mínimo, QoS, retenidos y testamento",
+          "necesita un broker y una conexión TCP abierta"
+        ],
+        [
+          "BLE (GATT)",
+          "atributos que se leen, escriben o notifican",
+          "consumo muy bajo, habla directo con el celular",
+          "corto alcance; necesita una pasarela para llegar a Internet"
+        ],
+        [
+          "Anuncios BLE",
+          "difusión sin conexión",
+          "balizas y lecturas sueltas a muchos receptores",
+          "pocos bytes y sin confirmación de entrega"
+        ]
+      ],
+      "pie": "Comparación cualitativa elaborada para esta lección con lo explicado en los bloques anteriores; no incluye cifras de alcance ni consumo porque dependen del chip y de la configuración."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Llevar un modelo de IA a un microcontrolador (TinyML)",
+      "md": "**TinyML** es correr modelos de aprendizaje automático en microcontroladores de milivatios: clasificar un gesto, detectar una palabra clave («OK Google»), reconocer si hay una persona en una imagen chica o detectar una vibración anómala en un motor, **sin mandar los datos crudos a ningún lado**. Gana en energía (la radio es lo que más gasta), latencia (no hay ida y vuelta a la nube), privacidad (el audio nunca sale del aparato) y robustez (funciona sin conexión).\n\nEl camino tiene cinco etapas:\n\n1. **Entrenar** en una computadora normal un modelo **chico desde el diseño**: pocas capas, pocos filtros, entradas reducidas (una ventana de un segundo de acelerómetro, un espectrograma de audio, una imagen de 96 × 96 en grises). Las redes de L-034 y L-035, a escala de kilobytes.\n2. **Convertir** el modelo a un formato compacto. TensorFlow Lite usa archivos **FlatBuffer**, que se leen en el lugar sin copiarlos ni interpretarlos a otra estructura.\n3. **Cuantizar** a enteros de 8 bits (**int8**): cada peso pasa de 4 bytes a 1, y las cuentas pasan a ser enteras, que los microcontroladores hacen mucho más rápido que las de coma flotante (algunos ni siquiera tienen unidad de coma flotante). En L-048 viste la cuantización a 4 bits de LLM; acá la idea es la misma con otro objetivo: que el modelo **entre** y corra en un chip barato.\n4. **Embeber** el modelo como un arreglo de bytes en el código C y grabarlo en la flash junto con el firmware.\n5. **Ejecutar** con un intérprete para microcontroladores, como **TensorFlow Lite Micro** (TFLM), que llama a **núcleos** (*kernels*) optimizados para cada arquitectura.\n\n**Cómo se cuantiza.** Cada tensor guarda una **escala** s (y a veces un **punto cero** z) tal que el valor real es $x \\approx s\\,(q - z)$, con q entero entre −128 y 127. En la versión **simétrica** se toma z = 0 y $s = \\max|x| / 127$. Las multiplicaciones se hacen entre enteros de 8 bits acumulando en **32 bits** (para no desbordar) y al final se reescala. Para elegir las escalas de las activaciones hace falta un **conjunto representativo**: unos cientos de ejemplos reales que se pasan por el modelo para medir sus rangos.\n\n**Cómo resuelve TFLM la memoria.** Según su paper, la aplicación le entrega al intérprete un bloque contiguo de tamaño fijo, la **arena**, y el intérprete reparte de ahí toda la memoria que necesita **durante la inicialización**; mientras corre la inferencia no pide nada más, así que un equipo que funciona meses no fragmenta su RAM. Los tensores intermedios se ubican con un algoritmo de empaquetado (*first-fit decreasing*) para que la arena sea lo más chica posible, y varios modelos pueden compartir la misma arena. El intérprete en sí ocupa **menos de 2 KB** sin contar las operaciones, y uno registra solo las operaciones que el modelo usa, para no gastar flash en las demás."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "Cuantización simétrica a int8",
+      "tex": "q = \\operatorname{clip}\\!\\left(\\operatorname{round}\\!\\left(\\frac{x}{s}\\right), -127, 127\\right), \\qquad s = \\frac{\\max |x|}{127}, \\qquad x \\approx s\\,q",
+      "pie": "El error de reconstrucción de cada valor es como mucho s/2. Una capa y = Wx se calcula como (s_W · s_x) · (q_W · q_x), con el producto entre enteros acumulado en 32 bits."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Entrenar una red chica y cuantizarla a int8 con numpy",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\nrng = np.random.default_rng(0)\n# Datos sintéticos: 3 gestos, cada uno una ventana de 32 lecturas de un acelerómetro (ilustrativo)\ndef ventana(clase, n):\n    t = np.linspace(0, 1, 32)\n    base = [np.sin(2 * np.pi * 2 * t), np.sign(np.sin(2 * np.pi * 3 * t)), t * 2 - 1][clase]\n    return base + 2.0 * rng.normal(size=(n, 32))\nX = np.vstack([ventana(c, 400) for c in range(3)]).astype(np.float32)\ny = np.repeat(np.arange(3), 400)\nidx = rng.permutation(len(y)); X, y = X[idx], y[idx]\nXtr, ytr, Xte, yte = X[:900], y[:900], X[900:], y[900:]\n\n# Red chica 32 -> 16 -> 3 entrenada con descenso por gradiente (L-034)\nW1 = rng.normal(0, 0.3, (32, 16)).astype(np.float32); b1 = np.zeros(16, np.float32)\nW2 = rng.normal(0, 0.3, (16, 3)).astype(np.float32);  b2 = np.zeros(3, np.float32)\nfor _ in range(300):\n    h = np.maximum(0, Xtr @ W1 + b1); z = h @ W2 + b2\n    p = np.exp(z - z.max(1, keepdims=True)); p /= p.sum(1, keepdims=True)\n    g = p.copy(); g[np.arange(len(ytr)), ytr] -= 1; g /= len(ytr)\n    gh = (g @ W2.T) * (h > 0)\n    W2 -= 0.5 * h.T @ g; b2 -= 0.5 * g.sum(0); W1 -= 0.5 * Xtr.T @ gh; b1 -= 0.5 * gh.sum(0)\n\ndef predecir_float(X):\n    return (np.maximum(0, X @ W1 + b1) @ W2 + b2).argmax(1)\n\ndef cuantizar(w):\n    \"\"\"Simétrica por tensor: w ≈ escala * q, con q entero de -127 a 127.\"\"\"\n    escala = np.abs(w).max() / 127\n    return np.clip(np.round(w / escala), -127, 127).astype(np.int8), escala\n\nqW1, s1 = cuantizar(W1); qW2, s2 = cuantizar(W2)\ndef predecir_int8(X):\n    qx, sx = cuantizar(X)                                   # la entrada también va a int8\n    acc = qx.astype(np.int32) @ qW1.astype(np.int32)        # acumulador de 32 bits, como en un MCU\n    h = np.maximum(0, acc * (sx * s1) + b1)\n    qh, sh = cuantizar(h)\n    acc2 = qh.astype(np.int32) @ qW2.astype(np.int32)\n    return (acc2 * (sh * s2) + b2).argmax(1)\n\npesos = W1.size + W2.size\nprint(\"parámetros de pesos:\", pesos, \"| sesgos:\", b1.size + b2.size)\nprint(\"memoria de pesos float32:\", pesos * 4, \"bytes | int8:\", pesos, \"bytes\")\nprint(\"exactitud float32: %.3f\" % (predecir_float(Xte) == yte).mean())\nprint(\"exactitud int8:    %.3f\" % (predecir_int8(Xte) == yte).mean())\nprint(\"coinciden las predicciones en %.1f %% de los casos\" % (100 * (predecir_float(Xte) == predecir_int8(Xte)).mean()))\nprint(\"error máximo al reconstruir W1: %.5f (escala %.5f)\" % (np.abs(qW1 * s1 - W1).max(), s1))\n",
+      "salida": "parámetros de pesos: 560 | sesgos: 19\nmemoria de pesos float32: 2240 bytes | int8: 560 bytes\nexactitud float32: 0.853\nexactitud int8:    0.853\ncoinciden las predicciones en 100.0 % de los casos\nerror máximo al reconstruir W1: 0.00380 (escala 0.00763)",
+      "pie": "Python con numpy, ejecutado. Los datos son sintéticos e ilustrativos (tres formas de onda con mucho ruido, como si fueran gestos). La memoria de los pesos baja a la cuarta parte y, en este caso, la exactitud no cambia; con modelos más profundos suele haber una pérdida chica que se mide siempre en un conjunto de prueba."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Convertir un modelo de Keras a TFLite int8 (no ejecutado)",
+      "lenguaje": "python",
+      "codigo": "# Requiere: pip install tensorflow  (no se ejecutó acá)\nimport tensorflow as tf\n\n# `modelo` es un tf.keras.Model ya entrenado; `X_calib` son ~200 ventanas reales del sensor\nconversor = tf.lite.TFLiteConverter.from_keras_model(modelo)\nconversor.optimizations = [tf.lite.Optimize.DEFAULT]\n\ndef datos_representativos():\n    for x in X_calib[:200]:                     # sirven para medir rangos y elegir escalas\n        yield [x[None].astype(\"float32\")]\n\nconversor.representative_dataset = datos_representativos\nconversor.target_spec.supported_ops = [tf.lite.OpsSet.TFLITE_BUILTINS_INT8]\nconversor.inference_input_type = tf.int8       # entrada y salida también en int8\nconversor.inference_output_type = tf.int8\nopen(\"modelo.tflite\", \"wb\").write(conversor.convert())\n\n# Después, en la terminal, se convierte a un arreglo de C para grabarlo en la flash:\n#   xxd -i modelo.tflite > modelo_data.cc\n",
+      "pie": "Necesita TensorFlow (pip install tensorflow) y un modelo ya entrenado; no se ejecutó acá. El modelo de juguete en numpy de arriba muestra la misma cuantización y sí corre."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Inferencia en el microcontrolador con TensorFlow Lite Micro (C++, no ejecutado)",
+      "lenguaje": "texto",
+      "codigo": "// Lenguaje: C++ (TensorFlow Lite Micro). No compilado ni ejecutado acá.\n#include \"tensorflow/lite/micro/micro_interpreter.h\"\n#include \"tensorflow/lite/micro/micro_mutable_op_resolver.h\"\n#include \"modelo_data.h\"                 // arreglo generado con xxd\n\nconstexpr int kTamArena = 20 * 1024;     // se ajusta midiendo; sin malloc\nalignas(16) static uint8_t arena[kTamArena];\n\nstatic tflite::MicroInterpreter* interprete;\n\nvoid iniciar_modelo() {\n  const tflite::Model* modelo = tflite::GetModel(g_modelo_tflite);\n  static tflite::MicroMutableOpResolver<4> ops;   // solo las operaciones que usa el modelo\n  ops.AddConv2D(); ops.AddFullyConnected(); ops.AddReshape(); ops.AddSoftmax();\n  static tflite::MicroInterpreter i(modelo, ops, arena, kTamArena);\n  interprete = &i;\n  interprete->AllocateTensors();          // reparte toda la memoria una sola vez\n}\n\nint clasificar(const float* ventana, int n) {\n  TfLiteTensor* in = interprete->input(0);\n  for (int k = 0; k < n; k++)             // cuantizar la entrada: q = x / escala + cero\n    in->data.int8[k] = (int8_t)(ventana[k] / in->params.scale + in->params.zero_point);\n  interprete->Invoke();\n  TfLiteTensor* out = interprete->output(0);\n  int mejor = 0;\n  for (int c = 1; c < out->dims->data[1]; c++)\n    if (out->data.int8[c] > out->data.int8[mejor]) mejor = c;\n  return mejor;                           // el firmware publica solo esto por MQTT o BLE\n}\n",
+      "pie": "Esquema en C++ con la API de TensorFlow Lite Micro (GetModel, MicroMutableOpResolver, MicroInterpreter, AllocateTensors, Invoke). Los nombres de archivo y del arreglo del modelo son de ejemplo. No se compiló ni se ejecutó acá; se integra con el firmware y el SDK de cada placa."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Memoria que usa TensorFlow Lite Micro en un Cortex-M4",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "Modelo convolucional de referencia",
+            "Google Hotword",
+            "Visual Wake Words"
+          ],
+          "datasets": [
+            {
+              "label": "Memoria persistente (kB)",
+              "data": [
+                1.29,
+                12.12,
+                26.5
+              ]
+            },
+            {
+              "label": "Memoria no persistente (kB)",
+              "data": [
+                7.75,
+                0.68,
+                55.3
+              ]
+            }
+          ]
+        },
+        "options": {
+          "plugins": {
+            "legend": {
+              "position": "bottom"
+            }
+          },
+          "scales": {
+            "x": {
+              "stacked": true
+            },
+            "y": {
+              "stacked": true,
+              "title": {
+                "display": true,
+                "text": "kB de RAM"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Datos reales de la tabla 3 del paper de TensorFlow Lite Micro (David y otros, arXiv 2010.08678), medidos en la Sparkfun Edge con núcleos de referencia. Totales: 9,04 kB, 12,80 kB y 81,79 kB. La memoria persistente vive todo el programa; la no persistente (tensores intermedios) se reutiliza entre capas."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Caso real: cuánto cuesta correr un modelo en un microcontrolador",
+      "md": "**TensorFlow Lite Micro (Google y Harvard, 2020).** El paper mide el marco en dos plataformas: la **Sparkfun Edge** (Arm Cortex-M4 a 96 MHz, 1 MB de flash, 0,38 MB de RAM) y un DSP **Tensilica HiFi Mini** (10 MHz, 1 MB de flash, 1 MB de RAM). Todos los modelos son int8. Para **Visual Wake Words** (detectar si hay una persona en la imagen) en el Cortex-M4, la versión con núcleos de referencia tarda **18.990,8 miles de ciclos** y la que usa núcleos optimizados, **4.857,7 miles**; a 96 MHz eso da unos **198 ms** y **51 ms** por imagen (cuenta nuestra: ciclos ÷ frecuencia). El modelo de palabra clave de Google tarda 45,1 y 36,4 miles de ciclos, menos de medio milisegundo. El dato clave: el **sobrecosto del intérprete** es menor al 0,1 % en Visual Wake Words y de 3 a 4 % en el modelo de palabra clave, porque casi todo el tiempo se va en las cuentas de las capas. Conclusión de diseño: el intérprete no es el cuello de botella; los núcleos optimizados para el chip, sí.\n\n**Benchmark de plataformas TinyML (Universidad de Trento, 2021).** Osman y otros comparan **TFLM** en una **Arduino Nano 33 BLE** con **X-CUBE-AI** (la herramienta de ST) en una **STM32 NUCLEO-F401RE**, las dos con Cortex-M4. Entrenaron dos redes convolucionales con Keras y las cuantizaron de float32 a int8: reconocimiento de gestos (26 letras, medidas con la unidad inercial a 100 Hz) y detección de palabras clave (10 palabras). Para gestos, el modelo bajó de **346 KB a 275 KB** con TFLM y a **192 KB** con X-CUBE-AI, con **85 %** de exactitud. La inferencia de gestos tardó **30 ms** con TFLM y **9 ms** con X-CUBE-AI; la de palabras clave, **193 ms** y **211 ms**. El mismo tipo de chip, con herramientas distintas, puede dar el triple de velocidad en una tarea y perder en otra: **hay que medir en el hardware real**."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Tiempo de inferencia medido en dos placas Cortex-M4",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "Reconocimiento de gestos",
+            "Detección de palabras clave"
+          ],
+          "datasets": [
+            {
+              "label": "TFLM en Arduino Nano 33 BLE (ms)",
+              "data": [
+                30,
+                193
+              ]
+            },
+            {
+              "label": "X-CUBE-AI en STM32 NUCLEO-F401RE (ms)",
+              "data": [
+                9,
+                211
+              ]
+            }
+          ]
+        },
+        "options": {
+          "plugins": {
+            "legend": {
+              "position": "bottom"
+            }
+          },
+          "scales": {
+            "y": {
+              "title": {
+                "display": true,
+                "text": "Milisegundos por inferencia"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Datos reales de la tabla 3 de Osman y otros, «TinyML Platforms Benchmarking» (arXiv 2112.01319), Universidad de Trento. Incluyen el preprocesamiento de la señal; los modelos están cuantizados a int8."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Errores y confusiones comunes",
+      "columnas": [
+        "Error",
+        "Por qué engaña",
+        "Cómo pensarlo"
+      ],
+      "filas": [
+        [
+          "Olvidarse de volatile en variables que cambia una ISR",
+          "en modo depuración anda",
+          "con optimización, el compilador lee una copia vieja y el bucle no se entera nunca"
+        ],
+        [
+          "Hacer trabajo pesado dentro de la ISR",
+          "parece más directo",
+          "bloquea otras interrupciones y rompe plazos: anotá el evento y salí"
+        ],
+        [
+          "Confundir tiempo real con rápido",
+          "«corre en microsegundos»",
+          "importa el peor caso y que sea predecible, no el promedio"
+        ],
+        [
+          "Creer que U < 1 garantiza los plazos con prioridades fijas",
+          "hay CPU de sobra",
+          "con tasa monótona la garantía es U ≤ n(2^(1/n) − 1); por encima, análisis de tiempo de respuesta"
+        ],
+        [
+          "Usar QoS 2 para todo",
+          "«exactamente una vez» suena mejor",
+          "cuesta el doble de idas y vueltas; para lecturas periódicas alcanza QoS 0 y para órdenes, QoS 1 con receptores que toleren duplicados"
+        ],
+        [
+          "Leer un botón sin antirrebote",
+          "al probar despacio funciona",
+          "un toque genera varios flancos: filtrá por tiempo"
+        ],
+        [
+          "Medir la exactitud solo en float32",
+          "el modelo es el mismo",
+          "la versión int8 es la que corre: evaluala también, con el conjunto de prueba"
+        ],
+        [
+          "Dejar el broker MQTT sin TLS ni contraseña",
+          "está en la red de la planta",
+          "cualquiera puede leer los sensores o publicar órdenes a los actuadores (L-109)"
+        ]
+      ],
+      "pie": "Elaboración propia a partir de los temas de esta lección."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Dónde se usa hoy y por qué te sirve para IA",
+      "md": "- **Mantenimiento predictivo.** Un acelerómetro pegado a un motor corre un modelo que detecta vibraciones anómalas y publica por MQTT solo cuando algo cambia. La fábrica no transmite miles de lecturas por segundo; recibe alertas.\n- **Agro.** Nodos a pila en el campo miden humedad del suelo y temperatura, duermen casi todo el día y despiertan un relé de riego. El broker centraliza y un modelo en la nube decide los turnos.\n- **Wearables y salud.** Pulseras con BLE que clasifican actividad o detectan caídas en el propio dispositivo y avisan al celular por notificaciones GATT.\n- **Asistentes de voz.** La palabra de activación se detecta en un chip chico que escucha todo el tiempo con muy poco consumo; recién cuando la oye, despierta al procesador grande y a la nube. Es exactamente el modelo de palabra clave del paper de TFLM.\n- **Robótica y agentes físicos.** Un robot (L-063, L-114) tiene decenas de microcontroladores: control de motores con plazos duros, lectura de sensores por interrupción y un procesador principal que corre los modelos grandes. Entender tiempo real es entender por qué el control no puede esperar a la red.\n- **Seguridad.** Cada nodo es una puerta: firmware firmado, actualizaciones remotas verificadas, MQTT sobre TLS con credenciales por dispositivo. AIMS dedica un módulo aparte a la seguridad en redes inalámbricas y móviles.\n\nPara quien trabaja en IA, lo embebido cambia la pregunta de «¿qué tan bueno es el modelo?» a «¿qué tan bueno puede ser un modelo que entra en 256 KB, responde en 50 ms y no se come la pila?». Esa restricción obliga a diseñar modelos chicos, cuantizar, medir en el hardware y decidir con criterio qué se procesa en el borde y qué en la nube."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: diseñá un nodo de temperatura con alarma",
+      "md": "Tenés un microcontrolador con un ADC de 12 bits y 3,3 V de referencia, un sensor analógico que da 0,5 V a 0 °C y suma 10 mV por °C, y tres tareas con tasa monótona: leer el sensor (C = 1 ms, T = 5 ms), correr un modelo chico (C = 2 ms, T = 8 ms) y publicar (C = 3 ms, T = 10 ms).",
+      "pasos": [
+        "Si el ADC devuelve 1241, ¿qué tensión y qué temperatura son?",
+        "¿Cumplen las tres tareas? Usá primero la cota de Liu y Layland. Si la tarea de publicar pasa a tardar 4 ms, ¿sigue cumpliendo? Calculá su tiempo de respuesta.",
+        "Escribí el filtro de suscripción para recibir la humedad de todos los lotes y elegí un QoS para las lecturas periódicas y otro para la orden de cerrar una válvula.",
+        "¿Cómo se codifica en MQTT un largo restante de 200 bytes?",
+        "Un modelo tiene 50.000 pesos. ¿Cuánto ocupan en float32 y en int8? ¿Entran los pesos int8 en una flash de 256 KB que ya tiene 150 KB de firmware?"
+      ],
+      "listo": "Tenés la temperatura, el veredicto de planificación con los tiempos de respuesta, un filtro de tópicos con dos niveles de QoS justificados, los bytes del largo restante y la cuenta de memoria.",
+      "solucion": "**1.** V = 1241 · 3,3 / 4096 ≈ **1,000 V**. T = (1,000 − 0,5) / 0,010 ≈ **50 °C** (49,98 con todos los decimales).\n\n**2.** U = 1/5 + 2/8 + 3/10 = 0,20 + 0,25 + 0,30 = **0,75**, menor que la cota 0,780: cumplen sin más cuentas. Con C = 4: U = 0,85 > 0,780, así que hay que calcular. Leer: R = 1. Modelo: R = 2 + ⌈3/5⌉ · 1 = **3** ≤ 8. Publicar: arranco con 4 + 1 + 2 = 7; R = 4 + ⌈7/5⌉ · 1 + ⌈7/8⌉ · 2 = 4 + 2 + 2 = 8; con 8: 4 + ⌈8/5⌉ · 1 + ⌈8/8⌉ · 2 = 4 + 2 + 2 = 8. **R = 8 ms ≤ 10**: sigue cumpliendo, con 2 ms de margen (el simulador de la lección da lo mismo).\n\n**3.** `campo/+/humedad`. Para lecturas periódicas, **QoS 0**: si se pierde una, llega otra en segundos. Para la orden de la válvula, **QoS 1** con una orden idempotente («cerrar», no «cambiar de estado»), así un duplicado no hace daño; QoS 2 también sirve si el actuador no tolera duplicados y la red lo permite. Conviene publicar el estado de la válvula como **retenido**.\n\n**4.** 200 = 1 · 128 + 72. Primer byte: 72 con el bit alto en 1 = 72 + 128 = 200 = **0xC8**; segundo byte: **0x01**. Resultado: `c8 01` (dos bytes).\n\n**5.** float32: 50.000 × 4 = **200.000 bytes** (≈ 195 KiB). int8: **50.000 bytes** (≈ 49 KiB). Con 150 KB de firmware, en float32 no entraría (150 + 195 > 256), en int8 sí (≈ 199 KB), dejando margen para el intérprete y las operaciones. La RAM de la arena es otra cuenta aparte."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Un sistema embebido es una computadora con **una sola función**, poca memoria, poca energía y **plazos**. Se programa en C manejando **registros**, se entera del mundo por **interrupciones** cortas y organiza su trabajo con un superloop o un **RTOS** con **tasa monótona**, verificando con la cota de **Liu y Layland** o el **tiempo de respuesta** que todo llega a tiempo. En IoT, **MQTT** reparte mensajes por tópicos a través de un broker con tres niveles de QoS, y **BLE** expone datos como características que se leen o notifican. Y para llevar IA al borde: modelo chico, **cuantización int8**, arena de memoria fija y **medir en el hardware real**."
+    }
+  ],
+  "resumen": [
+    "Un **sistema embebido** corre un único firmware en un microcontrolador con poca memoria, poca energía y plazos; sus periféricos se manejan leyendo y escribiendo **registros**.",
+    "Las **interrupciones** avisan de cada evento: la ISR anota y sale, el bucle principal o una tarea del **RTOS** hace el trabajo, y `volatile` y las secciones críticas evitan carreras.",
+    "En **tiempo real** importa el peor caso: con **tasa monótona**, U ≤ n(2^(1/n) − 1) garantiza los plazos, y si no, el **análisis de tiempo de respuesta** lo decide (en el ejemplo, U = 0,833 y la tarea más lenta responde en 10 ms de 12).",
+    "**MQTT** (OASIS Standard desde marzo de 2019) reparte mensajes por tópicos a través de un broker con QoS 0, 1 y 2, mensajes retenidos y testamento; **BLE** expone características GATT que se leen, escriben o notifican, y una pasarela las lleva a la red.",
+    "Con **TinyML** el modelo se entrena chico, se cuantiza a **int8** (pesos cuatro veces más chicos) y corre con **TensorFlow Lite Micro**, que usa una arena fija sin memoria dinámica y un intérprete de menos de 2 KB.",
+    "Las mediciones reales muestran que en un Cortex-M4 el intérprete casi no pesa (menos de 0,1 % en Visual Wake Words) y que la herramienta y los núcleos optimizados cambian mucho la latencia: hay que medir en el hardware."
+  ],
+  "glosario": [
+    {
+      "es": "Sistema embebido",
+      "en": "embedded system",
+      "def": "Computadora dentro de otro aparato que cumple una función fija con recursos limitados y, a menudo, plazos de tiempo."
+    },
+    {
+      "es": "Microcontrolador",
+      "en": "microcontroller (MCU)",
+      "def": "Chip que integra procesador, memoria flash, RAM y periféricos como GPIO, ADC, temporizadores y PWM."
+    },
+    {
+      "es": "Rutina de servicio de interrupción",
+      "en": "interrupt service routine (ISR)",
+      "def": "Función que el procesador ejecuta al llegar una interrupción, suspendiendo lo que hacía; debe ser corta y no bloquear."
+    },
+    {
+      "es": "Sistema operativo de tiempo real",
+      "en": "real-time operating system (RTOS)",
+      "def": "Sistema operativo chico que planifica tareas por prioridad con tiempos predecibles para cumplir plazos."
+    },
+    {
+      "es": "Planificación de tasa monótona",
+      "en": "rate-monotonic scheduling",
+      "def": "Asignación de prioridades fijas en la que la tarea de período más corto tiene más prioridad."
+    },
+    {
+      "es": "Modulación por ancho de pulso",
+      "en": "pulse-width modulation (PWM)",
+      "def": "Onda cuadrada de frecuencia fija cuyo ciclo de trabajo regula la potencia media que recibe un motor o un LED."
+    },
+    {
+      "es": "MQTT",
+      "en": "MQTT",
+      "def": "Protocolo liviano de publicación y suscripción por tópicos a través de un broker, con tres niveles de calidad de servicio."
+    },
+    {
+      "es": "TinyML",
+      "en": "tiny machine learning",
+      "def": "Ejecución de modelos de aprendizaje automático en microcontroladores de muy bajo consumo, con modelos chicos y cuantizados."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "¿Por qué se declara `volatile` una variable que modifica una rutina de interrupción?",
+      "opciones": [
+        "Para que ocupe menos memoria",
+        "Para que el compilador no suponga que su valor no cambió y la lea siempre de memoria",
+        "Para que la ISR corra más rápido",
+        "Para que la variable sea constante"
+      ],
+      "correcta": 1,
+      "explicacion": "Sin `volatile`, el compilador puede guardar una copia en un registro y el bucle principal **no ve** el cambio hecho por la ISR."
+    },
+    {
+      "pregunta": "Tres tareas con tasa monótona tienen U = 0,833. ¿Qué podés concluir?",
+      "opciones": [
+        "Que seguro pierden plazos porque U supera la cota de 0,780",
+        "Que seguro cumplen porque U < 1",
+        "Que la cota de Liu y Layland no alcanza y hay que hacer el análisis de tiempo de respuesta",
+        "Que hay que pasar a QoS 2"
+      ],
+      "correcta": 2,
+      "explicacion": "La cota es **suficiente, no necesaria**: por encima de ella el sistema puede cumplir o no, y lo decide el tiempo de respuesta (en el ejemplo de la lección, cumple)."
+    },
+    {
+      "pregunta": "En MQTT, ¿qué garantiza QoS 1 («al menos una vez»)?",
+      "opciones": [
+        "Que el mensaje llega, aunque puede llegar duplicado",
+        "Que el mensaje llega exactamente una vez",
+        "Nada: se manda y se olvida",
+        "Que el mensaje queda retenido en el broker"
+      ],
+      "correcta": 0,
+      "explicacion": "El emisor reenvía hasta recibir **PUBACK**; si se pierde el PUBACK, reenvía algo que ya había llegado. Por eso el receptor tiene que tolerar duplicados."
+    },
+    {
+      "pregunta": "¿Con qué filtro de suscripción recibís la temperatura de todos los lotes, pero nada más?",
+      "opciones": [
+        "campo/#",
+        "campo/+/temperatura",
+        "campo/temperatura/#",
+        "#/temperatura"
+      ],
+      "correcta": 1,
+      "explicacion": "El comodín **+** reemplaza exactamente un nivel; `campo/#` traería también humedad, riego y todo lo demás."
+    },
+    {
+      "pregunta": "Según el paper de TensorFlow Lite Micro, ¿cómo maneja la memoria el intérprete?",
+      "opciones": [
+        "Pide memoria con malloc en cada inferencia",
+        "Usa memoria virtual y swap",
+        "Guarda los tensores en la nube",
+        "Reparte una arena de tamaño fijo durante la inicialización y no pide más al inferir"
+      ],
+      "correcta": 3,
+      "explicacion": "La aplicación le da una **arena** contigua; todo se asigna al inicializar, lo que evita la fragmentación en equipos que corren meses."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "University of Oxford, AIMS CDT, «CDT Taught Modules»: lista de módulos del primer año, entre ellos Embedded Systems Programming e Internet of Things",
+      "url": "https://aims.robots.ox.ac.uk/study/modules"
+    },
+    {
+      "nombre": "University of Oxford, AIMS CDT: portada del programa (áreas de formación; sistemas ciberfísicos con programación embebida práctica)",
+      "url": "https://aims.robots.ox.ac.uk/"
+    },
+    {
+      "nombre": "University of Oxford, AIMS CDT, «Study»: formato de los cursos del primer año",
+      "url": "https://aims.robots.ox.ac.uk/study"
+    },
+    {
+      "nombre": "OASIS, MQTT Version 5.0, OASIS Standard (7 de marzo de 2019)",
+      "url": "https://docs.oasis-open.org/mqtt/mqtt/v5.0/mqtt-v5.0.html"
+    },
+    {
+      "nombre": "David y otros, TensorFlow Lite Micro: Embedded Machine Learning on TinyML Systems (arXiv 2010.08678)",
+      "url": "https://arxiv.org/abs/2010.08678v3"
+    },
+    {
+      "nombre": "David y otros, TensorFlow Lite Micro, PDF con las tablas de plataformas, latencia y memoria",
+      "url": "https://arxiv.org/pdf/2010.08678"
+    },
+    {
+      "nombre": "Osman y otros, TinyML Platforms Benchmarking, Universidad de Trento (arXiv 2112.01319)",
+      "url": "https://arxiv.org/pdf/2112.01319"
+    }
+  ],
+  "verificado": "2026-12-21",
+  "videos": [
+    {
+      "titulo": "MQTT & ESP32.: (2). Introducción al protocolo",
+      "url": "https://www.youtube.com/watch?v=t7jiAj2Cuyo",
+      "idioma": "es",
+      "tema": "introducción al protocolo MQTT",
+      "verificado": "2026-12-21"
+    },
+    {
+      "titulo": "(🫶Fácil) Aprende a Enviar y Recibir mensajes por MQTT con ESP32 y ESP8266",
+      "url": "https://www.youtube.com/watch?v=C9wBPoL6p_w",
+      "idioma": "es",
+      "tema": "publicar y suscribirse por MQTT con un ESP32",
+      "verificado": "2026-12-21"
+    },
+    {
+      "titulo": "Building with TensorFlow Lite for microcontrollers",
+      "url": "https://www.youtube.com/watch?v=jqVCR2MUJEs",
+      "idioma": "en",
+      "tema": "TensorFlow Lite para microcontroladores",
+      "verificado": "2026-12-21"
+    }
+  ]
+}
