@@ -10,6 +10,11 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.72.2] - 2026-12-21
+
+### Agregado
+- **Electiva I y II de la UTN con lecciones propias**: la Ordenanza 2188 no fija sus contenidos, así que Learn propone, con temas elegidos por su responsable, L-180 Electiva I: inteligencia artificial aplicada a negocios y empresas y L-181 Electiva II: implementación de proyectos de innovación en las empresas. El módulo lo dice como "Electivas propuestas por Learn". Quedan 0 temas en [docs/temas-sin-cubrir.md](docs/temas-sin-cubrir.md).
+
 ## [1.72.1] - 2026-12-21
 
 ### Agregado
