@@ -309,16 +309,42 @@
     const v = vozElegida();
     if (v) { u.voice = v; u.lang = v.lang; } else u.lang = "es-AR";
     u.rate = cfg.vel;
+    u.onstart = () => { arranco = true; desbloquear.hecho = true; };
     u.onend = () => { if (mio !== token || !sonando) return; i++; hablar(); };
     u.onerror = (e) => { if (mio !== token || !sonando) return; if (e.error === "interrupted" || e.error === "canceled") return; i++; hablar(); };
     hablar.actual = u; // guardar una referencia evita que algunos navegadores corten la lectura
+    if (esIOS) try { sintesis.resume(); } catch (e) { /* nada */ } // en iPhone la voz puede quedar en pausa y tragarse lo que se le pide
     sintesis.speak(u);
+    vigilar(mio);
   }
+  // Si la voz no arranca (en iPhone pasa cuando el pedido no salió de un toque), se avisa para tocar ▶:
+  // ese toque llama a speak() directo y destraba la voz.
+  let arranco = false;
+  function vigilar(mio) {
+    if (arranco) return;
+    setTimeout(() => {
+      if (arranco || mio !== token || !sonando || sintesis.speaking) return;
+      token++; sonando = false;
+      try { sintesis.cancel(); } catch (e) { /* nada */ }
+      pintarEstado();
+      estadoTexto("Tocá ▶ para escuchar");
+    }, 2500);
+  }
+  // Chrome de computadora a veces ignora un speak() justo después de cancel(), por eso espera un poco.
+  // En iPhone (Safari y Chrome usan el mismo motor) la voz tiene que arrancar dentro del toque, sin esperas.
+  function arrancar() { if (esIOS) hablar(); else setTimeout(hablar, 60); }
 
   // En iPhone, la primera lectura tiene que arrancar dentro del toque del usuario: una frase muda "destraba" la voz.
+  // La frase no puede ser solo un espacio (iOS la descarta sin destrabar nada) y recién cuenta como hecho cuando arrancó.
   function desbloquear() {
     if (!hayHabla || !esIOS || desbloquear.hecho) return;
-    try { const u = new SpeechSynthesisUtterance(" "); u.volume = 0; sintesis.speak(u); desbloquear.hecho = true; } catch (e) { /* nada */ }
+    try {
+      sintesis.resume();
+      const u = new SpeechSynthesisUtterance(".");
+      u.volume = 0; u.lang = "es-AR";
+      u.onstart = u.onend = () => { desbloquear.hecho = true; };
+      sintesis.speak(u);
+    } catch (e) { /* nada */ }
   }
 
   // Punto de entrada. opciones: { titulo, tipo: "leccion" | "noticias" | "termino", clave, raiz, orden: [{id, titulo}], cola: [{clave, titulo, raiz}] }
@@ -330,7 +356,6 @@
     if (!opciones.sinAudio && quiereGrabada && hayAudio && items.length && items.every((it) => tieneAudio(it.clave))) { reproducirAudio(items, opciones); return; }
     if (!hayHabla) { avisoSinVoz(); return; }
     detener(false);
-    desbloquear();
     modo = "voz";
     lista = [];
     segmentos.forEach((s, si) => trozos(s.texto).forEach((t) => lista.push({ texto: t, el: s.el, seg: si })));
@@ -343,7 +368,7 @@
     mostrarBarra(true);
     if (opciones.pausado) { sonando = false; resaltar(lista[i].el); pintarEstado(); return; }
     pantallaPrendida(true);
-    setTimeout(hablar, 60); // Chrome a veces ignora un speak() justo después de cancel()
+    arrancar();
   }
 
   function pausar() {
@@ -366,7 +391,7 @@
     if (sonando || !lista.length) return;
     if (i >= lista.length) i = 0;
     sonando = true; pantallaPrendida(true);
-    setTimeout(hablar, 60);
+    arrancar();
   }
   function saltar(dir) {
     if (modo === "audio") {
@@ -392,12 +417,12 @@
     if (destino < 0) destino = lista.length;
     token++; sintesis.cancel();
     i = destino;
-    if (sonando) setTimeout(hablar, 60); else { resaltar(lista[i] && lista[i].el); pintarEstado(); }
+    if (sonando) arrancar(); else { resaltar(lista[i] && lista[i].el); pintarEstado(); }
   }
   function detener(ocultar = true) {
     token++;
     sonando = false;
-    if (hayHabla) sintesis.cancel();
+    if (hayHabla && (!esIOS || sintesis.speaking || sintesis.pending)) sintesis.cancel();
     if (aud) { aud.pause(); aud.removeAttribute("src"); try { aud.load(); } catch (e) { /* nada */ } }
     cola = []; ci = 0; elems = []; segIdx = -1;
     limpiarMedia();
@@ -478,7 +503,7 @@
     vel.onchange = () => {
       cfg.vel = Number(vel.value); guardarCfg();
       if (modo === "audio") { if (aud) { aud.defaultPlaybackRate = cfg.vel; aud.playbackRate = cfg.vel; } return; }
-      if (sonando) { token++; sintesis.cancel(); setTimeout(hablar, 60); }
+      if (sonando) { token++; sintesis.cancel(); arrancar(); }
     };
     barra.querySelector(".rp-voz").onchange = (e) => {
       if (e.target.value === GRABADA) cfg.fuente = "grabada";
@@ -537,7 +562,7 @@
       return;
     }
     pintarVoces();
-    if (modo === "voz" && sonando) { token++; sintesis.cancel(); setTimeout(hablar, 60); }
+    if (modo === "voz" && sonando) { token++; sintesis.cancel(); arrancar(); }
   }
 
   // ---------- pantalla completa al escuchar ----------

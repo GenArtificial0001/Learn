@@ -10,6 +10,11 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.72.3] - 2026-12-21
+
+### Arreglado
+- **La voz de las lecciones no sonaba en iPhone (Safari y Chrome usan el mismo motor)**: la frase muda que destraba la voz era un espacio y iOS la descartaba; además se pedía justo después de un cancel() y la lectura real arrancaba con un setTimeout, fuera del toque, así que iOS la silenciaba. Ahora en iPhone la lectura arranca directo dentro del toque, la voz se reanuda antes de hablar, solo se cancela si había algo sonando, el destrabe usa un texto real y cuenta como hecho recién cuando arrancó. Si igual no arranca en 2,5 segundos, el reproductor pide "Tocá ▶ para escuchar" y ese toque la destraba.
+
 ## [1.72.2] - 2026-12-21
 
 ### Agregado
