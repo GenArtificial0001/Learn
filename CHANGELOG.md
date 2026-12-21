@@ -10,6 +10,11 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.71.1] - 2026-12-21
+
+### Agregado
+- **Nueve lecciones nuevas del Programa completo Learn** con los temas de la Especialización en Ciencia de Datos del ITBA que ninguna lección cubría: L-171 Datos espaciales; L-172 Metodología de la investigación; L-173 Almacenes de datos (diseño físico, particiones y OLAP); L-174 Big Data (las 4 V, MPP, HiveQL y Pig Latin); L-175 Visualización de la información; L-176 ANOVA y análisis de datos de encuestas; L-177 Generación de reglas; L-178 Herramientas ETL (SSIS y Talend) y L-179 Java para implementar algoritmos. Quedan 0 temas en [docs/temas-sin-cubrir.md](docs/temas-sin-cubrir.md).
+
 ## [1.71.0] - 2026-12-21
 
 ### Agregado
