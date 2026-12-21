@@ -860,6 +860,13 @@ def validar_examenes():
                 if t in vistas:
                     errores.append(f"{donde}: la pregunta {i} está repetida")
                 vistas.add(t)
+            # sesgo de largo: si la correcta suele ser la opción más larga, se adivina sin saber
+            sesgo = [q for q in ps if isinstance(q.get("opciones"), list) and len(q["opciones"]) == 4 and q.get("correcta") in (0, 1, 2, 3)]
+            if sesgo:
+                larga = sum(1 for q in sesgo if max(range(4), key=lambda k: len(str(q["opciones"][k]))) == q["correcta"])
+                razon = sum(len(str(q["opciones"][q["correcta"]])) / max(1, sum(len(str(o)) for k, o in enumerate(q["opciones"]) if k != q["correcta"]) / 3) for q in sesgo) / len(sesgo)
+                if larga > 0.3 * len(sesgo) or not 0.85 <= razon <= 1.15:
+                    errores.append(f"{donde}: la correcta es la opción más larga en {larga} de {len(sesgo)} preguntas (razón de largos {razon:.2f}); emparejá el largo de las opciones para que no se adivine (máximo 30% y razón entre 0,85 y 1,15)")
     for cid, c in cs.items():
         if c["completo"] and not os.path.exists(os.path.join(carpeta, cid + ".json")):
             avisos.append(f"el curso {cid} está completo y todavía no tiene examen final en data/examenes/")

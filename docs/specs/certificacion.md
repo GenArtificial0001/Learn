@@ -21,12 +21,12 @@
 - **Sin límite de tiempo ni de intentos.** Se responden todas y se entrega; recién ahí se corrige. Las opciones cambian de orden en cada intento. Si un examen ya estaba aprobado, un intento peor no lo desaprueba.
 - **PDF:** con el examen final aprobado, la persona escribe su nombre y se genera el PDF con jsPDF 4.2.1 (se carga desde jsdelivr solo en ese momento, con verificación de integridad). Tiene nombre, curso, fecha, nota del final, código `LRN-AAAAMMDD-XXXXXXXX`, espacio para la firma, la leyenda y el enlace a Verificar. El nombre no se puede cambiar después en ese navegador.
 - **Dónde se guarda:** solo en el navegador: `learn.examenes` (`{"<curso>:<módulo>": {aciertos, total, fecha, aprobado, nota}, "<curso>:final": {...}}`) y `learn.certificados` (`{"<curso>": {codigo, nombre, fecha, nota}}`).
-- **Validación:** `tools/validar.py` → `validar_examenes()` revisa cada banco (curso existente, al menos 10 preguntas, 4 opciones distintas, `correcta` de 0 a 3, explicación, al menos 2 lecciones del curso por pregunta, sin repetidas) y avisa si un curso completo no tiene banco.
+- **Validación:** `tools/validar.py` → `validar_examenes()` revisa cada banco (curso existente, al menos 10 preguntas, 4 opciones distintas, `correcta` de 0 a 3, explicación, al menos 2 lecciones del curso por pregunta, sin repetidas, y que la correcta no se delate por el largo: es la opción más larga en no más del 30% de las preguntas y su largo promedio queda entre 0,85 y 1,15 veces el de las incorrectas) y avisa si un curso completo no tiene banco.
 - **Código:** `assets/js/app.js` → bloque "Certificación" (`cursosCertificables`, `estadoCurso`, `armarExamenModulo`, `armarExamenFinal`, `rendirExamen`, `descargarCertificacion`, `vistaCertificacion`, `vistaVerificar`).
 
 ## Cómo escribir el banco de un curso nuevo
 
-Cuando un programa termina sus módulos, `python3 tools/validar.py` avisa que falta su examen final. Se escriben 15 preguntas integradoras en `data/examenes/<curso>.json` con el formato de los existentes: cada una combina al menos 2 lecciones de módulos distintos, 4 opciones, la correcta repartida entre las 4 posiciones (cada índice al menos 3 veces) y una explicación que cite las lecciones.
+Cuando un programa termina sus módulos, `python3 tools/validar.py` avisa que falta su examen final. Se escriben 15 preguntas integradoras en `data/examenes/<curso>.json` con el formato de los existentes: cada una combina al menos 2 lecciones de módulos distintos, 4 opciones de largo parejo (las incorrectas, con el mismo tipo de detalle que la correcta y con errores típicos, no absurdos), la correcta repartida entre las 4 posiciones (cada índice al menos 3 veces) y una explicación que cite las lecciones.
 
 ## Límite conocido
 
@@ -50,3 +50,4 @@ Con la web estática las respuestas están en el repositorio público y el avanc
 - 18/12/2026: entra la Carrera de Data Scientist de Coderhouse (curso 41, completo) con su banco de 15 preguntas en `data/examenes/coderhouse-carrera-data-scientist.json` (1.44.0).
 - 18/12/2026: entra ORT Argentina, Analista de Sistemas + IA & Data Science (curso 42, completo) con su banco de 15 preguntas en `data/examenes/ort-analista-sistemas-ia-data-science.json` (1.45.0).
 - 19/12/2026: entran los 12 doctorados del escalón 01 Doctorado (pp 38–49), cada uno con su banco de 15 preguntas en `data/examenes/<id>.json` (1.53.0).
+- 21/12/2026: se reescriben las opciones de 98 de los 100 bancos para que la correcta no sea la más larga (antes lo era en casi todas las preguntas); preguntas, correctas y lecciones sin cambios. `validar_examenes()` da error si vuelve el sesgo (1.73.0).

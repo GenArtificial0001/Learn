@@ -10,6 +10,12 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.73.0] - 2026-12-21
+
+### Cambiado
+- **Exámenes finales que ya no se adivinan por el largo**: en 98 de los 100 bancos la opción correcta era la más larga y detallada en casi todas las preguntas. Se reescribieron las opciones de esas unas 1.450 preguntas: la correcta dice lo mismo, a veces más corta, y las incorrectas tienen el mismo tipo de detalle con errores típicos. No cambió ninguna pregunta, ninguna respuesta correcta ni sus lecciones. Ahora la correcta es la más larga en 0 a 4 preguntas de cada 15 y el largo promedio de la correcta es parejo con el de las demás.
+- **El validador lo controla**: `tools/validar.py` da error si en un banco la correcta es la más larga en más del 30% de las preguntas o si su largo promedio no queda entre 0,85 y 1,15 veces el de las incorrectas. Regla sumada en [docs/specs/certificacion.md](docs/specs/certificacion.md).
+
 ## [1.72.3] - 2026-12-21
 
 ### Arreglado
