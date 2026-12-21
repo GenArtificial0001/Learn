@@ -1,0 +1,620 @@
+{
+  "id": "L-150",
+  "titulo": "Fotografía computacional: HDR, panorámicas y edición en el dominio del gradiente",
+  "subtitulo": "Vas a poder seguir una foto desde el sensor hasta el JPEG, armar un HDR y una panorámica, y pegar imágenes sin que se note la costura.",
+  "modulo": "Computación gráfica y visual",
+  "minutos": 58,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Describir el **pipeline de la cámara**: exposición, sensor, mosaico de Bayer, balance de blancos, demosaico, color y curva de tono",
+    "Recuperar la **curva de respuesta** y fusionar exposiciones en un mapa de radiancia con el método de **Debevec y Malik**",
+    "Aplicar y comparar **operadores de mapeo de tonos** globales y locales (Reinhard, filtro bilateral, dominio del gradiente)",
+    "Estimar una **homografía** con DLT y **RANSAC** y explicar cuándo alcanza para armar una **panorámica**",
+    "Plantear y resolver la **ecuación de Poisson** para clonar sin costuras, a mano en 1D y con código en 2D",
+    "Explicar qué miden los **campos de luz** y la **fotografía codificada**, y qué cuestan"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en esta lección",
+      "md": "El Bachelor of Science in Artificial Intelligence de Carnegie Mellon, uno de los programas que Learn publica, ofrece entre sus electivas del grupo de percepción y lenguaje la materia 15-463 Computational Photography. Ninguna lección de Learn cubría la fotografía computacional: cómo una cámara convierte fotones en una imagen y cómo el cómputo le gana a los límites del sensor y de la óptica. Esta lección desarrolla esa parte.\n\n- **15-463 Computational Photography** (Carnegie Mellon University, School of Computer Science, Bachelor of Science in Artificial Intelligence (BSAI), materia Grupo de electivas: Perception and Language)\n\nLa página oficial de 15-463 la describe como la convergencia de gráficos, visión por computadora, óptica e imagen, y su cronograma incluye fotografía digital, exposición e imagen de alto rango dinámico, filtrado que respeta bordes, procesamiento en el dominio del gradiente, campos de luz y fotografía codificada, entre otros temas. De todo eso, esta lección desarrolla cinco bloques: **el pipeline de la cámara**, **HDR y mapeo de tonos**, **alineación con homografías y armado de panorámicas** (que el dictado de 2016 trabajaba en el proyecto de mosaicos de fotos con costura automática), **edición en el dominio del gradiente** (*Poisson blending*) y una introducción a las **cámaras no convencionales**: campos de luz, fotografía codificada y ráfagas."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Una foto no es lo que vio el sensor",
+      "md": "Cuando sacás una foto con el celular no recibís la medición cruda del sensor. Recibís el resultado de un programa que corrigió colores, eliminó ruido, combinó varias tomas, comprimió el rango de luces y sombras y guardó un JPEG. A ese conjunto de técnicas se lo llama **fotografía computacional**: tratar la cámara como un instrumento de medición y usar el cómputo para obtener imágenes que la óptica y el sensor solos no pueden dar.\n\nYa tenés las bases. En L-056 viste que una imagen es una planilla de números, el histograma y los filtros por convolución; en L-057, bordes y gradientes; en L-149, la cámara de agujero, las coordenadas homogéneas y la proyección en perspectiva desde el lado de quien dibuja. Acá damos vuelta el problema: en vez de sintetizar una imagen a partir de una escena, queremos **reconstruir la escena** a partir de mediciones imperfectas. Vas a necesitar también mínimos cuadrados (L-017, L-074) y la descomposición en valores singulares (L-130).\n\nLa idea que recorre toda la lección es que **muchas mediciones imperfectas valen más que una perfecta**. Varias exposiciones dan rango dinámico; varias fotos desde el mismo punto dan una panorámica; varias vistas a través de la apertura dan un campo de luz que se puede reenfocar después."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "El pipeline de la cámara: de fotones a JPEG",
+      "md": "Primero, la exposición. Tres controles deciden cuánta luz llega al sensor y cómo se la amplifica, según las diapositivas de cámara del curso de Yung-Yu Chuang (NTU):\n\n- **Apertura**: el número f es la distancia focal dividida por el diámetro de la abertura. Un lente de 50 mm a f/2 tiene una abertura de 25 mm. Cada *stop* duplica o divide por dos la luz, por eso los números f avanzan de a √2 (f/2, f/2,8, f/4...). Cerrar el diafragma aumenta la profundidad de campo.\n- **Velocidad de obturación**: el tiempo de exposición avanza en potencias de dos (1/125, 1/250, 1/500 s). Más tiempo da más luz y más desenfoque por movimiento.\n- **ISO**: la ganancia. ISO 200 necesita la mitad de luz que ISO 100, a cambio de más ruido relativo.\n\nDespués, el sensor. Cada fotodiodo convierte fotones en electrones y un conversor los vuelve un número, típicamente de 10 a 14 bits. Ese número es aproximadamente **lineal** con la luz, tiene un **nivel de negro** (un valor mayor que cero cuando no llega luz) y un techo de **saturación**. El ruido tiene dos fuentes principales: el **ruido de disparo** (*shot noise*), que crece como la raíz de la exposición, y el **ruido de lectura** de la electrónica. Como la señal crece linealmente y el ruido de disparo como su raíz, la relación señal-ruido mejora con más luz.\n\nUn fotodiodo no distingue colores. Por eso casi todas las cámaras ponen encima un **mosaico de Bayer**: un patrón de filtros de 2 × 2 con un rojo, dos verdes y un azul. Cada píxel mide un solo color, así que dos tercios de la información de color hay que **estimarla**. Esa estimación es el **demosaico** (*demosaicing*).\n\nSteve Marschner (Cornell CS6640) ordena el procesamiento así: lectura del sensor, armado de HDR si corresponde, **balance de blancos**, demosaico, **reducción de ruido**, **matriz de color** y **mapeo de tonos**. En la práctica se suman la resta del nivel de negro al principio y el enfoque y la compresión JPEG al final; el orden exacto cambia entre fabricantes y casi siempre es secreto.\n\n- El **balance de blancos** divide cada canal por el color estimado de la luz, para que lo neutro se vea neutro aunque la escena esté iluminada por una lámpara cálida. Es la versión de máquina de la **constancia de color** del sistema visual humano.\n- En el demosaico, el método más simple promedia los vecinos que sí midieron cada color (bilineal). Falla en los bordes, donde aparecen **franjas de color** falsas. Marschner recomienda interpolar primero el verde, que tiene el doble de muestras y mejor relación señal-ruido, y después interpolar las diferencias R − G y B − G, que varían más suave que los colores mismos.\n- La **matriz de color** de 3 × 3 pasa del espacio de color del sensor a uno estándar como sRGB.\n- La **curva de tono** comprime la escala lineal en una no lineal parecida a la percepción; la gamma de sRGB es la más conocida. Sin ella, una imagen lineal se ve oscura y lavada."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "El pipeline típico de una cámara digital",
+      "mermaid": "flowchart LR\n  A[\"Luz de la escena\"] --> B[\"Óptica: apertura y foco\"]\n  B --> C[\"Sensor con mosaico de Bayer\"]\n  C --> D[\"Raw lineal de 10 a 14 bits\"]\n  D --> E[\"Restar nivel de negro\"]\n  E --> F[\"Balance de blancos\"]\n  F --> G[\"Demosaico\"]\n  G --> H[\"Reducción de ruido\"]\n  H --> I[\"Matriz de color a sRGB\"]\n  I --> J[\"Curva de tono y gamma\"]\n  J --> K[\"Enfoque y compresión JPEG\"]",
+      "pie": "El orden central (balance de blancos, demosaico, ruido, color, tono) sigue la clase «Camera photofinishing pipeline» de Steve Marschner, Cornell CS6640; el primer y el último paso son los habituales de la industria. Si guardás en raw, te quedás con la imagen antes de la resta del nivel de negro y hacés el resto en tu computadora."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Un pipeline de cámara en miniatura con numpy",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\n# Escena \"verdadera\" de 4x4 píxeles en RGB lineal (valores entre 0 y 1)\nrng = np.random.default_rng(0)\nescena = np.zeros((4, 4, 3))\nescena[:, :2] = [0.60, 0.40, 0.20]      # mitad izquierda: naranja apagado\nescena[:, 2:] = [0.20, 0.30, 0.50]      # mitad derecha: azul\n\n# 1) El sensor con mosaico de Bayer RGGB: cada píxel mide UN solo color\nmascara = np.zeros((4, 4, 3), bool)\nmascara[0::2, 0::2, 0] = True            # R\nmascara[0::2, 1::2, 1] = True            # G\nmascara[1::2, 0::2, 1] = True            # G\nmascara[1::2, 1::2, 2] = True            # B\nluz = np.array([1.0, 0.8, 0.5])          # luz cálida: el azul llega más débil\nnegro, blanco = 64, 1023                 # nivel de negro y saturación de un sensor de 10 bits\ncrudo = (escena * luz * mascara).sum(axis=2)\ncrudo = np.clip(np.round(negro + crudo * (blanco - negro)), 0, blanco)\nprint(\"raw (10 bits):\\n\", crudo.astype(int))\n\n# 2) Restar el nivel de negro y normalizar\nlineal = (crudo - negro) / (blanco - negro)\n\n# 3) Balance de blancos: dividir cada canal por la luz estimada (aquí, la conocida)\nwb = lineal[..., None] * mascara / luz\n# 4) Demosaico bilineal: promediar los vecinos que sí midieron cada color\ndef demosaico(m, mask):\n    out = np.zeros_like(m)\n    for c in range(3):\n        v = np.pad(m[..., c], 1); k = np.pad(mask[..., c].astype(float), 1)\n        suma = sum(v[1+dy:5+dy, 1+dx:5+dx] for dy in (-1, 0, 1) for dx in (-1, 0, 1))\n        cnt = sum(k[1+dy:5+dy, 1+dx:5+dx] for dy in (-1, 0, 1) for dx in (-1, 0, 1))\n        out[..., c] = np.where(mask[..., c], m[..., c], suma / cnt)\n    return out\nrgb = demosaico(wb, mascara)\nprint(\"RGB recuperado en (0,0):\", rgb[0, 0].round(3), \" real:\", escena[0, 0])\nprint(\"RGB recuperado en (1,1):\", rgb[1, 1].round(3), \" real:\", escena[1, 1], \"<- franja de color en el borde\")\n\n# 5) Curva de tono: gamma sRGB simplificada y cuantización a 8 bits\nsrgb = np.where(rgb <= 0.0031308, 12.92 * rgb, 1.055 * np.clip(rgb, 0, 1) ** (1 / 2.4) - 0.055)\nprint(\"píxel (0,0) en 8 bits:\", np.round(srgb[0, 0] * 255).astype(int))",
+      "pie": "Corre con Python 3 y numpy. La escena, la luz y el sensor son inventados para que se vean los pasos. Fijate en el píxel (1,1): está en la mitad naranja, pero el demosaico bilineal le mezcla el rojo del píxel azul vecino y aparece una franja de color en el borde, el defecto clásico que los demosaicos buenos evitan.",
+      "salida": "raw (10 bits):\n [[639 371 256 294]\n [371 160 294 304]\n [639 371 256 294]\n [371 160 294 304]]\nRGB recuperado en (0,0): [0.6 0.4 0.2]  real: [0.6 0.4 0.2]\nRGB recuperado en (1,1): [0.4   0.375 0.2  ]  real: [0.6 0.4 0.2] <- franja de color en el borde\npíxel (0,0) en 8 bits: [203 170 124]"
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Rango dinámico: por qué una sola foto no alcanza",
+      "md": "El **rango dinámico** de una escena es la razón entre la luz más intensa y la más débil que contiene. Se mide en **stops**: cada stop es un factor 2, así que una razón R equivale a log₂ R stops. El mundo real tiene mucho rango: en el paper de Debevec y Malik (SIGGRAPH 1997), el mapa de radiancia del interior de una iglesia con ventanales cubre más de cinco órdenes de magnitud, y el valor más brillante es casi 250.000 veces el más oscuro. Eso es log₂ 250.000 ≈ **17,9 stops**.\n\nUn sensor captura un rango limitado en una toma: por debajo, el ruido tapa la señal; por arriba, el píxel satura. Y una pantalla común de 8 bits muestra todavía menos. Por eso una foto contra la ventana te deja elegir entre ver el paisaje (y el interior negro) o ver el interior (y la ventana blanca quemada).\n\nLa solución de la **imagen de alto rango dinámico** (HDR, *high dynamic range*) tiene dos etapas:\n\n1. **Capturar** el rango completo: sacar varias fotos con distinta exposición (*bracketing*), por ejemplo de a uno o dos stops, y combinarlas en un **mapa de radiancia**: una imagen en punto flotante cuyos valores son proporcionales a la luz real.\n2. **Mostrar** ese mapa en un dispositivo limitado: el **mapeo de tonos** (*tone mapping*), que comprime el rango sin perder el detalle local.\n\nLas diapositivas de HDR de Princeton COS 526 (material de Efros, Debevec y otros) recomiendan variar la exposición con el **tiempo de obturación**, porque es lo más directo y repetible; variar la apertura cambia la profundidad de campo. La relación clave es que la **exposición es radiancia por tiempo**: X = E · Δt, así que log X = log E + log Δt. Si la cámara fuera lineal y sin ruido, bastaría dividir cada píxel por su tiempo. Pero las cámaras aplican una curva de respuesta **no lineal y desconocida**, y ahí entra el método de Debevec y Malik."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "Recuperar la curva de respuesta (Debevec y Malik, 1997)",
+      "tex": "\\mathcal{O}=\\sum_{i=1}^{N}\\sum_{j=1}^{P}\\Big[w(Z_{ij})\\big(g(Z_{ij})-\\ln E_i-\\ln \\Delta t_j\\big)\\Big]^2+\\lambda\\sum_{z=Z_{min}+1}^{Z_{max}-1}\\big[w(z)\\,g''(z)\\big]^2",
+      "pie": "Z_ij es el valor del píxel i en la foto j, Δt_j el tiempo de exposición, E_i la radiancia desconocida y g = ln f⁻¹ la inversa logarítmica de la respuesta de la cámara. El primer término pide que g(Z) = ln E + ln Δt; el segundo, que g sea suave, con g''(z) = g(z−1) − 2g(z) + g(z+1)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Cómo funciona el método de Debevec y Malik",
+      "md": "El modelo parte de que el valor del píxel es una función de la exposición: Z_ij = f(E_i Δt_j). La función f es desconocida pero **monótona**, así que tiene inversa. Tomando logaritmos de f⁻¹(Z_ij) = E_i Δt_j y llamando g = ln f⁻¹ queda una ecuación **lineal en las incógnitas**:\n\n$g(Z_{ij}) = \\ln E_i + \\ln \\Delta t_j$\n\nLas incógnitas son los 256 valores de g (uno por nivel de gris, para 8 bits) y las N radiancias ln E_i. Cada píxel en cada foto da una ecuación. El paper agrega tres detalles que vale la pena entender:\n\n- **Función de peso en forma de sombrero.** w(z) = z − Z_min para la mitad baja y Z_max − z para la mitad alta. Los valores cerca de 0 son puro ruido y los cerca de 255 están saturados, así que pesan poco; los del medio son los confiables.\n- **Fijar la escala.** La ecuación no cambia si sumás una constante a g y a todos los ln E, así que hay que fijar un valor: el paper pone g(Z_mid) = 0, con Z_mid = (Z_min + Z_max)/2. Por eso el mapa de radiancia sale en unidades **relativas**, salvo que se calibre aparte.\n- **Cuántos píxeles usar.** No hace falta resolver con todos los píxeles de la imagen: alcanza con que el sistema esté sobredeterminado, N(P − 1) > Z_max − Z_min. Con P = 11 fotos y 255 niveles, el paper dice que unas 50 posiciones de píxel son más que suficientes.\n\nCon g resuelta por mínimos cuadrados, cada píxel se fusiona con un **promedio ponderado** de lo que dice cada exposición:\n\n$\\ln E_i = \\dfrac{\\sum_j w(Z_{ij})\\,\\big(g(Z_{ij}) - \\ln \\Delta t_j\\big)}{\\sum_j w(Z_{ij})}$\n\nLos píxeles saturados tienen peso cero y no contaminan; promediar varias exposiciones además **reduce el ruido**. En el primer experimento del paper, con una cámara Kodak DCS460, se usaron once fotos en escala de grises a f/8, con tiempos de 1/30 s a 30 s de a un stop, y la curva se recuperó con 45 posiciones de píxel.\n\nUn problema práctico: si sacás las fotos a mano, entre una y otra la cámara se mueve. Las lecturas del curso de NTU incluyen el trabajo de Greg Ward (2003) sobre registro rápido y robusto de exposiciones tomadas a mano, justamente para alinear antes de fusionar. Y si algo se mueve en la escena aparecen **fantasmas**, que hay que detectar y descartar."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: fusionar un píxel de tres exposiciones",
+      "md": "Una cámara lineal (g(Z) = ln Z, salvo una constante) de 8 bits saca tres fotos con tiempos relativos 1, 4 y 16. La radiancia verdadera del píxel es 40 unidades, y hay un poco de ruido.",
+      "pasos": [
+        "**Lo que mide cada foto.** Con t = 1 el sensor marca Z = 42 (40 más ruido). Con t = 4 marca 158 (debería ser 160). Con t = 16 debería marcar 640, pero satura en **255**.",
+        "**Los pesos del sombrero.** w(42) = 42 − 0 = **42**; w(158) = 255 − 158 = **97** (está en la mitad alta); w(255) = 255 − 255 = **0**. La foto saturada no vota.",
+        "**Lo que estima cada foto.** ln E = g(Z) − ln t. Primera: ln 42 − ln 1 = **3,7377**. Segunda: ln 158 − ln 4 = 5,0626 − 1,3863 = **3,6763**. La tercera no importa porque pesa cero.",
+        "**El promedio ponderado.** ln E = (42 × 3,7377 + 97 × 3,6763) / (42 + 97) = (156,98 + 356,60) / 139 = **3,6948**.",
+        "**Volver de logaritmos.** E = e^3,6948 ≈ **40,2**, contra 40 de verdad. La primera foto sola decía 42 (5 % de error) y la segunda sola 39,5; la fusión pesa más a la que está mejor expuesta.",
+        "**Qué habría pasado sin pesos.** Si promediabas también la foto saturada, su estimación sería ln 255 − ln 16 = 2,77, es decir E ≈ 16: un error enorme. El peso cero en la saturación es lo que hace funcionar el método."
+      ]
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Debevec y Malik desde cero, y el operador de Reinhard",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\n# Cámara simulada: respuesta no lineal desconocida f(X) = 255 * (X / (X + 0.3)) recortada\ndef camara(E, t, rng):\n    X = E * t\n    Z = 255 * X / (X + 0.3) + rng.normal(0, 1.0, np.shape(X))\n    return np.clip(np.round(Z), 0, 255).astype(int)\n\nrng = np.random.default_rng(1)\nE = np.exp(rng.uniform(np.log(0.01), np.log(100), 80))   # 80 píxeles, 4 órdenes de magnitud\ntiempos = np.array([1/64, 1/16, 1/4, 1, 4])             # 5 tomas, de a 2 stops\nZ = np.stack([camara(E, t, rng) for t in tiempos], axis=1)  # N x P\n\n# Debevec y Malik (1997): resolver g(z) y ln E_i por mínimos cuadrados\nn, lam = 256, 50\nw = lambda z: np.where(z <= 127.5, z, 255 - z) + 1e-3   # función \"sombrero\"\nN, P = Z.shape\nA = np.zeros((N * P + n - 1, n + N)); b = np.zeros(A.shape[0]); k = 0\nfor i in range(N):\n    for j in range(P):\n        wij = w(Z[i, j])\n        A[k, Z[i, j]] = wij; A[k, n + i] = -wij; b[k] = wij * np.log(tiempos[j]); k += 1\nA[k, 128] = 1; k += 1                                   # fija la escala: g(128) = 0\nfor z in range(1, n - 1):                               # suavidad: lambda * w(z) * g''(z)\n    A[k, z - 1:z + 2] = lam * w(z) * np.array([1, -2, 1]); k += 1\nx = np.linalg.lstsq(A, b, rcond=None)[0]\ng = x[:n]\nprint(\"N(P-1) =\", N * (P - 1), \"> Zmax-Zmin = 255:\", N * (P - 1) > 255)\n\n# Fusionar: ln E = sum w(Z)(g(Z) - ln t) / sum w(Z)\nlnE = (w(Z) * (g[Z] - np.log(tiempos))).sum(1) / w(Z).sum(1)\n# g queda definida salvo una constante: comparamos razones entre píxeles\nerror = (lnE - lnE.mean()) - (np.log(E) - np.log(E).mean())\nprint(\"error típico en ln E:\", round(float(np.std(error)), 3))\nprint(\"rango dinámico real: %.0f:1, recuperado: %.0f:1 (%.1f stops)\" % (E.max() / E.min(), np.exp(lnE.max() - lnE.min()),\n      (lnE.max() - lnE.min()) / np.log(2)))\n\n# Mapeo de tonos global de Reinhard et al. (2002)\nL = np.exp(lnE - lnE.mean())                            # radiancia relativa\nLw_media = np.exp(np.mean(np.log(1e-6 + L)))\nfor a in (0.09, 0.18, 0.36):\n    Ls = a / Lw_media * L\n    Ld = Ls / (1 + Ls)\n    print(f\"a = {a}: salida en 8 bits del más oscuro, el mediano y el más brillante:\",\n          np.round(255 * np.array([Ld.min(), np.median(Ld), Ld.max()])).astype(int))",
+      "pie": "Corre con Python 3 y numpy. La cámara simulada tiene una respuesta no lineal que el método no conoce y aun así recupera las radiancias con un error típico de 0,03 en logaritmo (unos 3 %). El rango recuperado queda algo por debajo del real porque los píxeles más extremos caen donde la curva tiene pocas muestras y poco peso. Las tres líneas finales muestran cómo el valor clave a aclara u oscurece el resultado.",
+      "salida": "N(P-1) = 320 > Zmax-Zmin = 255: True\nerror típico en ln E: 0.032\nrango dinámico real: 7845:1, recuperado: 6377:1 (12.6 stops)\na = 0.09: salida en 8 bits del más oscuro, el mediano y el más brillante: [  0  21 211]\na = 0.18: salida en 8 bits del más oscuro, el mediano y el más brillante: [  0  39 231]\na = 0.36: salida en 8 bits del más oscuro, el mediano y el más brillante: [  1  68 242]"
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Mapeo de tonos: meter 18 stops en una pantalla",
+      "md": "Tenés un mapa de radiancia en punto flotante con un rango enorme y una pantalla que muestra 256 niveles. Escalar linealmente no sirve: o el brillo máximo queda en blanco y todo lo demás se hunde en negro, o recortás las luces. El **mapeo de tonos** busca una función que comprima el rango **global** sin destruir el **contraste local**, que es lo que el ojo usa para ver detalle.\n\n**Operadores globales.** Aplican la misma curva a todos los píxeles según su luminancia. El más usado es el de Reinhard, Stark, Shirley y Ferwerda (SIGGRAPH 2002), inspirado en el **sistema de zonas** de Ansel Adams, que divide el rango de una copia en once zonas, cada una el doble de la anterior, y ubica el gris medio en la zona V (18 % de reflectancia). Tiene tres pasos:\n\n1. Calcular la **luminancia media logarítmica** de la escena: $\\bar L_w = \\exp\\big(\\frac{1}{N}\\sum_{x,y}\\log(\\delta + L_w(x,y))\\big)$, donde δ es una constante chica que evita el logaritmo de cero en píxeles negros.\n2. Escalar para que esa media caiga en el **valor clave** a: $L = \\frac{a}{\\bar L_w} L_w$. El valor por defecto es a = 0,18; para escenas oscuras o claras el paper usa valores entre 0,045 y 0,72.\n3. Comprimir: $L_d = \\frac{L}{1+L}$. Los valores chicos casi no cambian (para L ≪ 1, L_d ≈ L) y los grandes se aplastan hacia 1 (para L ≫ 1, L_d ≈ 1 − 1/L). El resultado nunca se sale del rango mostrable.\n\nUna variante agrega L_white, la menor luminancia que se permite quemar a blanco: $L_d = \\frac{L\\,(1 + L/L_{white}^2)}{1+L}$. Con L_white infinito vuelve a la fórmula anterior; con un L_white chico, las luces se queman antes pero los medios tonos ganan contraste.\n\n**Operadores locales.** Una curva global aplasta el contraste en todas partes por igual. Los locales comprimen las variaciones **grandes** (iluminación) y respetan las **chicas** (textura). Dos ideas clásicas, ambas en las lecturas del curso de NTU:\n\n- **Filtro bilateral** (Durand y Dorsey, 2002): separa el logaritmo de la luminancia en una **capa base** (un suavizado que no cruza bordes fuertes, porque pondera a los vecinos por distancia espacial y por parecido de intensidad) y una **capa de detalle** (lo que queda). Se comprime solo la base y se suma el detalle intacto. El filtrado que respeta bordes tiene su propia clase en 15-463.\n- **Dominio del gradiente** (Fattal, Lischinski y Werman, 2002): calcula los gradientes del logaritmo de la luminancia, **atenúa los grandes** y reconstruye la imagen integrando el campo modificado, con la misma ecuación de Poisson que vas a ver más abajo. Las diapositivas de Princeton muestran un ejemplo que pasa de un rango de 2500:1 a 7,5:1.\n\nEl riesgo de los locales son los **halos**: bordes brillantes alrededor de objetos oscuros cuando el filtro mezcla regiones. Una tercera familia, la **fusión de exposiciones** (*exposure fusion*), saltea el mapa de radiancia y mezcla directamente las fotos eligiendo en cada zona la mejor expuesta; la usa el HDR+ de Google, como vas a ver en el caso real."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Cuatro curvas de tono sobre la misma radiancia",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "0,01",
+            "0,03",
+            "0,1",
+            "0,3",
+            "1",
+            "3",
+            "10",
+            "30",
+            "100"
+          ],
+          "datasets": [
+            {
+              "label": "Lineal recortado (min(L, 1))",
+              "data": [
+                0.01,
+                0.03,
+                0.1,
+                0.3,
+                1,
+                1,
+                1,
+                1,
+                1
+              ]
+            },
+            {
+              "label": "Logarítmico (log(1+L)/log(101))",
+              "data": [
+                0.002,
+                0.006,
+                0.021,
+                0.057,
+                0.15,
+                0.3,
+                0.52,
+                0.744,
+                1.0
+              ]
+            },
+            {
+              "label": "Reinhard L/(1+L)",
+              "data": [
+                0.01,
+                0.029,
+                0.091,
+                0.231,
+                0.5,
+                0.75,
+                0.909,
+                0.968,
+                0.99
+              ]
+            },
+            {
+              "label": "Reinhard con L_white = 4",
+              "data": [
+                0.01,
+                0.029,
+                0.091,
+                0.235,
+                0.531,
+                0.891,
+                1,
+                1,
+                1
+              ]
+            }
+          ]
+        },
+        "options": {
+          "plugins": {
+            "legend": {
+              "position": "bottom"
+            }
+          },
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Luminancia escalada L (escala logarítmica de muestras)"
+              }
+            },
+            "y": {
+              "title": {
+                "display": true,
+                "text": "Valor mostrado (0 a 1)"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Calculado con las fórmulas de la lección (Reinhard et al., 2002, ecuaciones 3 y 4; la variante con L_white se recorta en 1). El lineal quema todo lo que supera 1; el logarítmico comprime tanto que los oscuros se pierden; L/(1+L) deja los oscuros casi intactos y aplasta solo las luces; con L_white = 4 las luces llegan a blanco antes y los medios ganan contraste."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Alinear fotos: de la traslación a la homografía",
+      "md": "Para combinar fotos (exposiciones movidas, una panorámica, una ráfaga) primero hay que **alinearlas**: encontrar la transformación que lleva los píxeles de una a la otra. El tutorial de Richard Szeliski, *Image Alignment and Stitching* (2006), ordena los modelos de movimiento 2D de menos a más libertad: traslación, rígido, similaridad, afín y **proyectivo**. Este último, la **homografía**, es una matriz H de 3 × 3 que actúa sobre coordenadas homogéneas (las de L-149):\n\n$\\begin{pmatrix} u' \\\\ v' \\\\ w' \\end{pmatrix} = H \\begin{pmatrix} x \\\\ y \\\\ 1 \\end{pmatrix}, \\qquad x' = \\frac{h_{00}x + h_{01}y + h_{02}}{h_{20}x + h_{21}y + 1}, \\quad y' = \\frac{h_{10}x + h_{11}y + h_{12}}{h_{20}x + h_{21}y + 1}$\n\nLa división por la tercera coordenada es lo que produce la perspectiva: un rectángulo puede volverse un trapecio. H tiene 9 números pero se define **salvo escala** (multiplicarla por una constante no cambia la transformación), así que tiene **8 grados de libertad**. Preserva las líneas rectas, pero no las longitudes, los ángulos ni el paralelismo.\n\n¿Cuándo una homografía describe **exactamente** la relación entre dos fotos? Szeliski da dos casos:\n\n- La escena es **plana**: una hoja, una fachada, una pizarra. Así funcionan los escáneres de documentos del celular.\n- La cámara **solo rota** alrededor de su centro óptico, sin trasladarse. Entonces H = K₁ R K₀⁻¹, donde K son las matrices de calibración (con la distancia focal) y R la rotación entre tomas. Esta es la base de las **panorámicas**: girás sobre vos mismo sin caminar.\n\nSi la escena tiene profundidad y la cámara se traslada, aparece **paralaje**: los objetos cercanos se desplazan más que los lejanos y ninguna homografía alinea todo. Por eso, para panorámicas buenas, conviene girar alrededor del centro óptico del lente (no de la muñeca) y que lo cercano esté lejos."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "La jerarquía de transformaciones 2D",
+      "columnas": [
+        "Modelo",
+        "Grados de libertad",
+        "Qué preserva",
+        "Pares de puntos mínimos",
+        "Ejemplo"
+      ],
+      "filas": [
+        [
+          "Traslación",
+          "2",
+          "orientación",
+          "1",
+          "ráfaga de un celular quieto que tiembla un poco"
+        ],
+        [
+          "Rígido (euclídeo)",
+          "3",
+          "longitudes",
+          "2",
+          "escaneo de una pieza que giró sobre la mesa"
+        ],
+        [
+          "Similaridad",
+          "4",
+          "ángulos",
+          "2",
+          "misma foto a otra escala y rotada"
+        ],
+        [
+          "Afín",
+          "6",
+          "paralelismo",
+          "3",
+          "escena lejana vista con un teleobjetivo"
+        ],
+        [
+          "Proyectivo (homografía)",
+          "8",
+          "líneas rectas",
+          "4",
+          "una hoja fotografiada en ángulo; panorámica girando la cámara"
+        ]
+      ],
+      "pie": "Grados de libertad y propiedades según la tabla 2.1 de Szeliski (2006). Cada par de puntos aporta dos ecuaciones, de ahí los mínimos: 8 grados de libertad necesitan 4 pares."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Estimar la homografía: DLT, rasgos y RANSAC",
+      "md": "**DLT (*direct linear transform*).** Si conocés pares de puntos correspondientes (x, y) ↔ (u, v), multiplicás las dos ecuaciones de la homografía por el denominador y quedan **lineales en los h**:\n\n$-x\\,h_{00} - y\\,h_{01} - h_{02} + u x\\,h_{20} + u y\\,h_{21} + u\\,h_{22} = 0$, y lo mismo con v y la segunda fila.\n\nCada par da dos filas de una matriz A, y buscamos h (los 9 números de H en fila) con A h ≈ 0 y ‖h‖ = 1. La solución es el **vector singular derecho del menor valor singular** de A (la SVD de L-130). Con 4 pares la solución es exacta; con más, es un ajuste por mínimos cuadrados algebraico. Szeliski advierte que este ajuste lineal no es óptimo estadísticamente y lo usa como punto de partida para refinar el error geométrico en píxeles. En la práctica también conviene normalizar las coordenadas (centrarlas y escalarlas) antes de armar A, porque mezclar números del orden de 1 con productos del orden de 10⁵ empeora la estabilidad numérica.\n\n**Rasgos y correspondencias.** En una panorámica nadie marca los puntos a mano. Se detectan **puntos de interés** con un descriptor robusto, como SIFT (Lowe, 2004), y se emparejan buscando, para cada descriptor de una foto, el más parecido en la otra. Muchas de esas parejas son **falsas**: texturas repetidas, cielo, ventanas iguales.\n\n**RANSAC.** Un ajuste por mínimos cuadrados con parejas falsas se arruina, porque un solo punto lejano tira de la solución. RANSAC (*random sample consensus*) repite: elegir al azar el mínimo de pares (4 para una homografía), calcular H, contar cuántos pares quedan a menos de unos píxeles de lo que predice (los **inliers**). Se queda con la H de más inliers y la reajusta con todos ellos. ¿Cuántas repeticiones hacen falta? Si p es la fracción de pares buenos, k el tamaño de la muestra y P la probabilidad de éxito deseada, Szeliski da:\n\n$S = \\dfrac{\\log(1-P)}{\\log(1-p^k)}$\n\nSu ejemplo: con k = 3 y p = 0,5, hacen falta unas 35 iteraciones para 99 % de éxito.\n\n**Del par a la panorámica.** Brown y Lowe (ICCV 2003, *Recognising Panoramas*) armaron el sistema automático que se volvió estándar: SIFT en todas las fotos; para cada rasgo, sus k = 4 vecinos más cercanos en un árbol k-d; para cada foto, las m = 6 con más coincidencias como candidatas; RANSAC con homografías; y una **verificación probabilística**: aceptan que dos fotos se superponen si el número de inliers n_i supera 5,9 + 0,22 n_f, donde n_f es la cantidad de coincidencias en la zona común. Las componentes conexas del grafo de fotos verificadas son las panorámicas, así que el sistema descubre solo qué fotos van juntas y descarta las sueltas. Después hace un **ajuste de haces** (*bundle adjustment*) que optimiza rotaciones y distancias focales de todas las cámaras a la vez con Levenberg-Marquardt.\n\n**Proyectar y mezclar.** Con muchas fotos, un plano de referencia deforma muchísimo los bordes, así que se proyecta todo sobre un **cilindro** o una **esfera**. Szeliski da el mapeo cilíndrico: x' = s · atan(x/f), y' = s · y / √(x² + f²). Para deformar una imagen se usa **mapeo inverso**: para cada píxel del resultado se calcula de qué punto de la foto viene y se interpola (bilineal), así no quedan huecos. Finalmente se **mezcla** en las zonas superpuestas: un promedio ponderado que crece hacia el centro de cada foto (*feathering*), o la mezcla multibanda de Brown y Lowe, que mezcla suave las frecuencias bajas y toma las altas de una sola foto para no duplicar bordes. Diferencias de exposición entre fotos también se pueden borrar con edición en el dominio del gradiente."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Armar una panorámica automática",
+      "mermaid": "flowchart TD\n  A[\"Fotos girando la cámara\"] --> B[\"Detectar rasgos SIFT\"]\n  B --> C[\"Emparejar con vecinos más cercanos\"]\n  C --> D[\"RANSAC: 4 pares al azar, calcular H, contar inliers\"]\n  D --> E{\"¿Inliers mayor que 5,9 + 0,22 por coincidencias?\"}\n  E -- sí --> F[\"Las fotos se superponen: unirlas en el grafo\"]\n  E -- no --> G[\"Descartar el par\"]\n  F --> H[\"Ajuste de haces: rotaciones y focales\"]\n  H --> I[\"Proyectar sobre un cilindro o una esfera\"]\n  I --> J[\"Mezcla multibanda o en el dominio del gradiente\"]\n  J --> K[\"Panorámica\"]",
+      "pie": "Pipeline de Brown y Lowe (2003), con la proyección cilíndrica de Szeliski (2006)."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "DLT con SVD y RANSAC contra 40 % de pares falsos",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\ndef dlt(p, q):\n    \"\"\"Homografía H (3x3) tal que q ~ H p, a partir de 4 o más pares de puntos.\"\"\"\n    filas = []\n    for (x, y), (u, v) in zip(p, q):\n        filas.append([-x, -y, -1, 0, 0, 0, u * x, u * y, u])\n        filas.append([0, 0, 0, -x, -y, -1, v * x, v * y, v])\n    _, _, Vt = np.linalg.svd(np.array(filas))\n    H = Vt[-1].reshape(3, 3)          # el vector singular de menor valor: A h ≈ 0 con ||h|| = 1\n    return H / H[2, 2]\n\ndef aplicar(H, p):\n    ph = np.c_[p, np.ones(len(p))] @ H.T\n    return ph[:, :2] / ph[:, 2:]\n\n# 1) Cuatro esquinas de una hoja A4 vista en perspectiva\nhoja = np.array([[0, 0], [210, 0], [210, 297], [0, 297]], float)      # mm\nfoto = np.array([[102, 58], [398, 91], [371, 512], [80, 470]], float)  # píxeles\nH = dlt(hoja, foto)\nnp.set_printoptions(suppress=True, precision=6)\nprint(\"H =\\n\", H)\nprint(\"centro de la hoja (105, 148.5) cae en el píxel\", aplicar(H, np.array([[105, 148.5]]))[0].round(1))\n\n# 2) Panorámica: 60 correspondencias con 40 % de pares falsos y RANSAC\nrng = np.random.default_rng(3)\nH_real = np.array([[0.98, -0.05, 120], [0.04, 1.01, -8], [2e-5, -1e-5, 1]])\np = rng.uniform(0, 640, (60, 2))\nq = aplicar(H_real, p) + rng.normal(0, 0.5, (60, 2))\nfalsos = rng.random(60) < 0.4\nq[falsos] = rng.uniform(0, 640, (falsos.sum(), 2))\n\ndef ransac(p, q, iteraciones, umbral=3.0):\n    mejor = np.zeros(len(p), bool)\n    for _ in range(iteraciones):\n        idx = rng.choice(len(p), 4, replace=False)\n        Hc = dlt(p[idx], q[idx])\n        inl = np.linalg.norm(aplicar(Hc, p) - q, axis=1) < umbral\n        if inl.sum() > mejor.sum():\n            mejor = inl\n    return dlt(p[mejor], q[mejor]), mejor     # reajuste final con todos los inliers\n\nS = int(np.ceil(np.log(1 - 0.99) / np.log(1 - 0.6 ** 4)))\nprint(\"pares falsos:\", falsos.sum(), \"de 60; iteraciones para 99 % con k = 4 y p = 0,6:\", S)\nH_dlt = dlt(p, q)\nH_r, inl = ransac(p, q, S)\nprueba = np.array([[320.0, 240.0]])\nprint(\"punto (320, 240) real:\", aplicar(H_real, prueba)[0].round(1))\nprint(\"  DLT con todos los pares:\", aplicar(H_dlt, prueba)[0].round(1))\nprint(\"  RANSAC + reajuste:      \", aplicar(H_r, prueba)[0].round(1),\n      \"| inliers:\", inl.sum(), \"| falsos aceptados:\", (inl & falsos).sum())\nprint(\"Brown y Lowe aceptan el par de imágenes si n_i > 5,9 + 0,22 n_f:\",\n      inl.sum(), \">\", round(5.9 + 0.22 * 60, 1), \"->\", inl.sum() > 5.9 + 0.22 * 60)",
+      "pie": "Corre con Python 3 y numpy. Las coordenadas de la hoja en la foto y la homografía de la panorámica son inventadas. Con 19 pares falsos, la DLT sobre todos los pares se equivoca por más de 30 píxeles; RANSAC con 34 iteraciones (la fórmula de Szeliski para k = 4, p = 0,6 y P = 0,99) encuentra los 41 pares buenos y el resultado coincide con el real a una décima de píxel.",
+      "salida": "H =\n [[  1.366161  -0.070018 102.      ]\n [  0.147228   1.411037  58.      ]\n [ -0.000109   0.000051   1.      ]]\ncentro de la hoja (105, 148.5) cae en el píxel [236.  284.1]\npares falsos: 19 de 60; iteraciones para 99 % con k = 4 y p = 0,6: 34\npunto (320, 240) real: [419.9 246.2]\n  DLT con todos los pares: [406.8 211.6]\n  RANSAC + reajuste:       [419.9 246.3] | inliers: 41 | falsos aceptados: 0\nBrown y Lowe aceptan el par de imágenes si n_i > 5,9 + 0,22 n_f: 41 > 19.1 -> True"
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Cuántas iteraciones de RANSAC hacen falta",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "10 %",
+            "20 %",
+            "30 %",
+            "40 %",
+            "50 %",
+            "60 %"
+          ],
+          "datasets": [
+            {
+              "label": "Traslación (k = 1)",
+              "data": [
+                2,
+                3,
+                4,
+                6,
+                7,
+                10
+              ]
+            },
+            {
+              "label": "Afín (k = 3)",
+              "data": [
+                4,
+                7,
+                11,
+                19,
+                35,
+                70
+              ]
+            },
+            {
+              "label": "Homografía (k = 4)",
+              "data": [
+                5,
+                9,
+                17,
+                34,
+                72,
+                178
+              ]
+            }
+          ]
+        },
+        "options": {
+          "plugins": {
+            "legend": {
+              "position": "bottom"
+            }
+          },
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Fracción de pares falsos"
+              }
+            },
+            "y": {
+              "type": "logarithmic",
+              "title": {
+                "display": true,
+                "text": "Iteraciones para 99 % de éxito"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Calculado con S = log(1 − P) / log(1 − p^k), P = 0,99 y p = 1 − fracción de falsos, redondeando hacia arriba (Szeliski, 2006, ecuación 4.11). El valor para k = 3 y 50 % de falsos, 35, coincide con el ejemplo del tutorial. Por eso conviene el modelo con menos grados de libertad que alcance: cada punto más en la muestra multiplica el trabajo cuando hay muchos falsos."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Edición en el dominio del gradiente: pegar sin que se note",
+      "md": "Querés pegar un pájaro recortado de una foto sobre el cielo de otra. Si copiás los píxeles tal cual, se ve un borde: el fondo del recorte no tiene el mismo brillo ni color que el cielo nuevo. La observación que lo resuelve es que el ojo es mucho más sensible a las **diferencias** entre píxeles vecinos (los gradientes, que viste en L-057) que a los valores absolutos. Entonces: en vez de copiar los **valores** de la fuente, copiamos sus **gradientes**, y dejamos que el borde lo imponga la imagen de destino.\n\n**La formulación.** Pérez, Gangnet y Blake (SIGGRAPH 2003, *Poisson Image Editing*) la plantean como **interpolación guiada**. Sea Ω la región a rellenar, ∂Ω su borde, f* la imagen de destino y v un **campo guía** (en el clonado, el gradiente de la fuente g). Buscamos f que minimice\n\n$\\min_f \\iint_\\Omega \\lVert \\nabla f - \\mathbf{v} \\rVert^2 \\quad \\text{con } f = f^* \\text{ en } \\partial\\Omega$\n\nPor cálculo de variaciones, el mínimo cumple la **ecuación de Poisson** con condición de borde de Dirichlet:\n\n$\\Delta f = \\operatorname{div} \\mathbf{v} \\text{ en } \\Omega, \\qquad f = f^* \\text{ en } \\partial\\Omega$\n\nPara el clonado, v = ∇g y queda Δf = Δg: el laplaciano del resultado tiene que igualar al de la fuente. Las diapositivas de Marschner (Cornell, con material de Frédo Durand) lo ven desde mínimos cuadrados: si G es la matriz de diferencias, las ecuaciones normales son GᵀG f = Gᵀ g, y GᵀG es un laplaciano discreto. **Poisson** es el nombre de la ecuación, no de la distribución de L-069.\n\n**Discretizado.** Con N_p los cuatro vecinos de un píxel p, el paper llega a una ecuación por píxel de Ω:\n\n$|N_p|\\, f_p - \\sum_{q \\in N_p \\cap \\Omega} f_q = \\sum_{q \\in N_p \\cap \\partial\\Omega} f^*_q + \\sum_{q \\in N_p} v_{pq}$, con v_pq = g_p − g_q en el clonado.\n\nEs un sistema lineal grande, ralo, simétrico y definido positivo: una incógnita por píxel. El paper lo resuelve con **Gauss-Seidel con sobrerrelajación** o con **multigrilla en V** (unos 0,4 s para una región de 60.000 píxeles en un Pentium 4); Marschner muestra **gradientes conjugados** con precondicionador jerárquico. Jacobi, el más simple, reemplaza cada píxel por el promedio de sus vecinos más el laplaciano de la fuente, y converge lento pero seguro.\n\n**La intuición en 1D.** En una dimensión, la solución es la fuente más una **rampa lineal** que corrige la diferencia en los dos bordes. En 2D, la corrección es una función armónica (laplaciano cero) que interpola suave la diferencia entre destino y fuente a lo largo del borde: el pegado conserva todo el detalle de la fuente y absorbe el cambio de brillo de manera gradual.\n\n**Variantes del mismo paper:**\n\n- **Gradientes mezclados**: en cada punto, usar el gradiente más fuerte entre la fuente y el destino. Sirve para pegar objetos con agujeros o semitransparentes, como un texto sobre una pared con textura, sin borrar la textura.\n- **Aplanado de textura**: conservar los gradientes solo donde hay bordes, para borrar el grano.\n- **Cambios locales de iluminación y de color**: transformar los gradientes de una región (comprimir los grandes, realzar los chicos) para aclarar una cara subexpuesta o atenuar un reflejo; recolorear un objeto o pasar a gris el fondo.\n- **Mosaicos sin costura**: imponer bordes iguales en lados opuestos de una textura.\n\nLa misma maquinaria aparece en el HDR de Fattal (atenuar gradientes grandes e integrar), en la mezcla de panorámicas y en el pincel corrector de Photoshop, que según Marschner Todor Georgiev desarrolló en Adobe de manera independiente."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: clonado de Poisson en una dimensión",
+      "md": "Una fila de 5 píxeles. Los extremos son del destino y quedan fijos: f₀ = 50 y f₄ = 80. Los tres del medio (Ω) los rellenamos con los gradientes de la fuente g = [10, 20, 30, 25, 15].",
+      "pasos": [
+        "**Ecuación del píxel 1.** Tiene un vecino en el borde (f₀ = 50) y otro en Ω (f₂): 2f₁ − f₂ = 50 + (g₁ − g₀) + (g₁ − g₂) = 50 + (20 − 10) + (20 − 30) = **50**.",
+        "**Ecuación del píxel 2.** Sus dos vecinos están en Ω: 2f₂ − f₁ − f₃ = (30 − 20) + (30 − 25) = **15**.",
+        "**Ecuación del píxel 3.** 2f₃ − f₂ = 80 + (25 − 30) + (25 − 15) = **85**.",
+        "**Resolver.** De la primera, f₁ = (50 + f₂)/2; de la tercera, f₃ = (85 + f₂)/2. En la segunda: 2f₂ − (50 + f₂)/2 − (85 + f₂)/2 = 15, o sea f₂ − 67,5 = 15, y **f₂ = 82,5**. Entonces **f₁ = 66,25** y **f₃ = 83,75**.",
+        "**Comprobar los gradientes.** La fila queda 50; 66,25; 82,5; 83,75; 80. Sus diferencias son 16,25; 16,25; 1,25; −3,75, y las de la fuente 10; 10; −5; −10: todas corridas en +6,25. El detalle (las subidas y bajadas) se conservó.",
+        "**Ver la rampa.** f − g en Ω da 46,25; 52,5; 58,75. En los bordes, destino menos fuente vale 50 − 10 = 40 y 80 − 15 = 65. Los valores del medio son la **recta** de 40 a 65: 40; 46,25; 52,5; 58,75; 65. Esa es la corrección armónica en 1D."
+      ]
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Poisson en 1D y clonado sin costuras en 2D",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\n# 1) El ejemplo resuelto a mano, en 1D: borde 50 ... 80 y fuente g = [10, 20, 30, 25, 15]\ng = np.array([10, 20, 30, 25, 15], float)\nA = np.array([[2, -1, 0], [-1, 2, -1], [0, -1, 2]], float)\nb = np.array([50 + (g[1]-g[0]) + (g[1]-g[2]),\n              (g[2]-g[1]) + (g[2]-g[3]),\n              80 + (g[3]-g[2]) + (g[3]-g[4])])\nf = np.linalg.solve(A, b)\nprint(\"1D: f dentro de la región =\", f, \"| f - g =\", f - g[1:4])\n\n# 2) Clonado sin costuras en 2D (Pérez, Gangnet y Blake, 2003)\nH, W = 24, 32\ny, x = np.mgrid[0:H, 0:W]\ndestino = 60 + 4 * y + 0.5 * x                      # un cielo que se aclara hacia abajo\nfuente = np.full((H, W), 200.0)                     # objeto recortado sobre fondo claro\nfuente[(y - 12) ** 2 + (x - 16) ** 2 < 16] = 120    # un \"pájaro\" oscuro en el centro\nomega = np.zeros((H, W), bool); omega[6:18, 8:24] = True   # región a pegar\n\npegado = destino.copy(); pegado[omega] = fuente[omega]\n\ndef poisson(destino, fuente, omega, iteraciones=3000):\n    f = destino.copy()\n    lap_g = (4 * fuente - np.roll(fuente, 1, 0) - np.roll(fuente, -1, 0)\n             - np.roll(fuente, 1, 1) - np.roll(fuente, -1, 1))   # div v con v = grad g\n    for _ in range(iteraciones):                   # Jacobi: f_p = (suma de vecinos + lap_g) / 4\n        vecinos = (np.roll(f, 1, 0) + np.roll(f, -1, 0) + np.roll(f, 1, 1) + np.roll(f, -1, 1))\n        f = np.where(omega, (vecinos + lap_g) / 4, destino)\n    return f\n\nf2 = poisson(destino, fuente, omega)\ndef salto(img):   # diferencia media a través del borde superior de la región\n    return np.abs(img[6, 8:24] - img[5, 8:24]).mean()\nprint(\"salto en el borde: destino solo %.1f | pegado directo %.1f | Poisson %.1f\"\n      % (salto(destino), salto(pegado), salto(f2)))\nprint(\"salto en el contorno del pájaro: en la fuente %.0f | en el resultado %.1f\"\n      % (fuente[9, 16] - fuente[8, 16], f2[9, 16] - f2[8, 16]))\nr = np.abs(f2[1:-1, 1:-1] * 4 - f2[:-2, 1:-1] - f2[2:, 1:-1] - f2[1:-1, :-2] - f2[1:-1, 2:]\n           - np.where(omega, (4 * fuente - np.roll(fuente, 1, 0) - np.roll(fuente, -1, 0)\n           - np.roll(fuente, 1, 1) - np.roll(fuente, -1, 1)), 0)[1:-1, 1:-1])\nprint(\"residuo máximo de la ecuación de Poisson dentro de la región: %.2e\" % r[omega[1:-1, 1:-1]].max())",
+      "pie": "Corre con Python 3 y numpy. Las imágenes son sintéticas. Pegar directo deja un salto de 112 niveles en el borde; con Poisson el salto vuelve a 4, el mismo que tiene el cielo de destino entre filas vecinas, y el contorno del pájaro conserva su contraste (−76 en vez de −80, porque se le suma la pendiente del cielo). El residuo final muestra que Jacobi convergió a la solución de Δf = Δg.",
+      "salida": "1D: f dentro de la región = [66.25 82.5  83.75] | f - g = [46.25 52.5  58.75]\nsalto en el borde: destino solo 4.0 | pegado directo 112.2 | Poisson 4.0\nsalto en el contorno del pájaro: en la fuente -80 | en el resultado -76.0\nresiduo máximo de la ecuación de Poisson dentro de la región: 1.14e-13"
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Cámaras no convencionales: medir más de lo que una foto guarda",
+      "md": "Una cámara común **integra** la luz: cada píxel suma todos los rayos que pasan por la apertura y llegan a ese punto, y pierde de qué dirección vino cada uno. La segunda mitad de 15-463 estudia cámaras que miden otra cosa y dejan las decisiones para después: pilas focales y profundidad por desenfoque, **campos de luz**, deconvolución, **fotografía codificada**, tiempo de vuelo.\n\n**Campos de luz.** En el espacio libre la radiancia no cambia a lo largo de un rayo, así que la luz de una escena se describe con una función de 4 dimensiones: qué rayo es, no dónde está el detector. En gráficos se usa la parametrización de **dos planos** L(u, v, s, t) de Levoy y Hanrahan (1996): (u, v) es el punto donde el rayo cruza el plano del lente y (s, t) donde cruza el plano del sensor. Así lo presenta la clase *Light Field Photography* de Marschner en Cornell.\n\nLa **cámara plenóptica** pone una grilla de **microlentes** delante del sensor: cada microlente cubre un grupo de píxeles, y cada píxel de ese grupo recibe la luz de una zona distinta de la apertura. Si tomás el mismo píxel debajo de cada microlente obtenés una **vista de subapertura**: la escena vista desde un punto del lente. Con eso se puede:\n\n- **Reenfocar después**: desplazar cada vista de subapertura proporcional a su posición u y promediar (*shift-and-add*). Lo que está en el plano elegido se suma alineado y queda nítido; lo demás se suma corrido y queda borroso. Marschner lo describe como cortar el campo de luz 4D con un plano oblicuo.\n- **Cambiar la apertura sintética**: promediar pocas vistas da mucha profundidad de campo; muchas, poca.\n- **Estimar profundidad**: en una **imagen epipolar**, cada punto de la escena se vuelve una línea cuya pendiente depende de su distancia.\n\nEl precio es la **resolución espacial**: los píxeles se reparten entre posiciones y direcciones. Con M × M píxeles por microlente, la imagen final tiene M² veces menos píxeles que el sensor.\n\n**Fotografía codificada.** En vez de mejorar la óptica, se la **modifica a propósito** para que el problema inverso sea más fácil. Una **apertura codificada** reemplaza el diafragma redondo por una máscara con patrón; un **obturador codificado** abre y cierra durante la exposición siguiendo una secuencia. El desenfoque o el movimiento quedan con una forma que se puede invertir mejor por **deconvolución** (dividir en frecuencia por la respuesta del sistema), porque no tiene frecuencias anuladas.\n\n**Ráfagas y tiempo de vuelo.** Los celulares de hoy son cámaras no convencionales: sacan **ráfagas** de muchas tomas y las fusionan (el caso real de abajo). Y los sensores de **tiempo de vuelo** miden cuánto tarda la luz en ir y volver para obtener profundidad por píxel, la base de los sensores de profundidad de celulares, consolas y robots (L-063)."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Un campo de luz de juguete: reenfocar después de sacar la foto",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\n# Campo de luz de juguete en 1D: 5 posiciones u en la apertura, 64 píxeles s en el sensor.\n# Dos objetos: uno en el plano de foco (disparidad 0) y otro más cerca (disparidad 2 píxeles por vista).\ns = np.arange(64)\ndef escena(s, centro):                         # una \"barra\" brillante de 4 píxeles\n    return ((s >= centro) & (s < centro + 4)).astype(float)\nu = np.arange(-2, 3)\nL = np.array([escena(s, 20) + escena(s - 2 * k, 40) for k in u])   # L[u, s]\n\ndef reenfocar(L, d):\n    \"\"\"Desplazar cada vista d*u píxeles y promediar (shift-and-add).\"\"\"\n    return np.mean([np.roll(L[i], -int(round(d * k))) for i, k in enumerate(u)], axis=0)\n\nfor d in (0, 2):\n    img = reenfocar(L, d)\n    nitidez = lambda a, b: img[a:b].max()      # pico alto = objeto enfocado; bajo = borroso\n    print(f\"enfoque d = {d}: pico del objeto lejano {nitidez(15, 30):.2f}, \"\n          f\"pico del objeto cercano {nitidez(30, 55):.2f}\")\n\n# El costo: con M x M píxeles detrás de cada microlente, la resolución espacial cae M^2 veces\nfor M in (5, 10, 14):\n    print(f\"sensor de 40 Mpx con {M}x{M} píxeles por microlente -> {40e6 / M**2 / 1e6:.2f} Mpx por imagen\")",
+      "pie": "Corre con Python 3 y numpy. El campo de luz es sintético y en 1D (una sola dirección u). Con d = 0 queda nítido el objeto del plano de foco y el cercano se reparte en un pico de 0,40; con d = 2, al revés. Los tamaños de sensor y de microlente de las últimas líneas son ilustrativos: muestran cómo crece el costo en resolución.",
+      "salida": "enfoque d = 0: pico del objeto lejano 1.00, pico del objeto cercano 0.40\nenfoque d = 2: pico del objeto lejano 0.40, pico del objeto cercano 1.00\nsensor de 40 Mpx con 5x5 píxeles por microlente -> 1.60 Mpx por imagen\nsensor de 40 Mpx con 10x10 píxeles por microlente -> 0.40 Mpx por imagen\nsensor de 40 Mpx con 14x14 píxeles por microlente -> 0.20 Mpx por imagen"
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Caso real: HDR+ de Google, HDR con ráfagas en un celular",
+      "md": "Hasinoff, Sharlet, Geiss, Adams, Barron, Kainz, Chen y Levoy publicaron en *ACM Transactions on Graphics* (SIGGRAPH Asia 2016) el sistema detrás del modo HDR+ de los celulares Nexus 6, 5X y 6P (paper y conjunto de datos en hdrplusdata.org). Es un buen ejemplo de cómo se combinan los temas de esta lección en un producto.\n\n- **Exposición constante, no bracketing.** En vez de alternar exposiciones como Debevec, sacan una ráfaga de **2 a 8 fotos iguales, todas subexpuestas** para no quemar las luces. Con exposiciones iguales la alineación es más robusta, y las sombras se recuperan promediando: el ruido baja al fusionar.\n- **Raw.** Toman los datos de Bayer crudos de 10 bits por la API Camera2 de Android, salteando el procesador de imagen del teléfono, y los fusionan a 14 bits.\n- **Alineación por bloques.** Eligen como referencia la foto más nítida de las tres primeras y alinean por bloques, de lo grueso a lo fino, sobre pirámides gaussianas de cuatro niveles.\n- **Fusión en frecuencia.** Combinan los bloques de 16 × 16 (32 × 32 en escenas muy oscuras) con un filtro temporal en el dominio de Fourier tipo Wiener, que promedia donde las fotos coinciden y desconfía donde algo se movió. Así evitan fantasmas.\n- **Mapeo de tonos.** Usan una variante de **fusión de exposiciones**: a partir de la imagen fusionada sintetizan dos exposiciones en gris y las mezclan; después recolorean.\n- **Velocidad.** En un Snapdragon 810 el resultado sale en 2,5 a 4 segundos según el tamaño de la ráfaga.\n\nLa lección práctica: en un celular el sensor es chico y ruidoso, y la calidad sale del **cómputo sobre muchas mediciones**. Los autores publicaron miles de ráfagas raw con sus resultados, que se usan para entrenar y evaluar redes de fotografía computacional."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Fotografía computacional e IA",
+      "md": "- **Redes que reemplazan etapas del pipeline.** Demosaico, reducción de ruido, superresolución y mapeo de tonos se aprenden hoy con redes convolucionales (L-035) entrenadas con pares raw-resultado, como los del conjunto de HDR+. Entender el pipeline clásico te dice qué tiene que aprender la red y cómo armar los datos sintéticos: el código de este tema simula justamente un sensor.\n- **Datos para visión.** Un modelo de visión entrenado con fotos de celular ve imágenes ya procesadas: con nitidez artificial, tonos comprimidos y artefactos de compresión. Si en producción la cámara es otra (una industrial, una de seguridad, raw), el cambio de pipeline es un cambio de distribución que puede bajar el rendimiento (L-024).\n- **Alineación y geometría.** Homografías y RANSAC siguen en todos lados: rectificar documentos antes de un OCR, unir cámaras de vigilancia, registrar imágenes médicas o satelitales, y como primer paso de la estructura a partir del movimiento que alimenta a NeRF y 3D Gaussian Splatting (L-149).\n- **Edición generativa.** Los modelos de difusión (L-040) que rellenan o pegan objetos hacen, con aprendizaje, lo que Poisson hace con una ecuación: que el pegado respete el contexto. Muchos sistemas todavía combinan ambos.\n- **Responsabilidad.** Las mismas técnicas que pegan sin costura sirven para fabricar imágenes falsas, y una foto de celular ya es una reconstrucción, no un registro neutro. Esto importa para evidencias, periodismo y privacidad (L-062, L-065)."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Errores y confusiones comunes",
+      "columnas": [
+        "Error",
+        "Por qué engaña",
+        "Cómo pensarlo"
+      ],
+      "filas": [
+        [
+          "Tratar un JPEG como si fuera lineal",
+          "los números parecen «la luz»",
+          "el JPEG ya pasó por una curva de tono; para HDR o mediciones, recuperá la respuesta (Debevec) o usá raw"
+        ],
+        [
+          "Promediar exposiciones sin pesos",
+          "«más fotos, mejor»",
+          "un píxel saturado dice cualquier cosa; el peso tiene que ser cero en la saturación y bajo en el ruido"
+        ],
+        [
+          "Llamar HDR al mapeo de tonos exagerado",
+          "el «look HDR» de las apps",
+          "HDR es capturar el rango; el mapeo de tonos es mostrarlo, y bien hecho no se nota"
+        ],
+        [
+          "Usar una homografía con paralaje",
+          "alinea bien el fondo",
+          "si la cámara se trasladó y hay profundidad, los objetos cercanos quedan duplicados: girá sobre el centro óptico"
+        ],
+        [
+          "Ajustar H con todos los pares",
+          "mínimos cuadrados «usa toda la información»",
+          "un par falso arruina el ajuste; RANSAC primero y reajuste con los inliers"
+        ],
+        [
+          "Deformar con mapeo directo",
+          "parece lo natural",
+          "deja huecos; usá mapeo inverso con interpolación bilineal"
+        ],
+        [
+          "Confundir el Poisson de la imagen con la distribución",
+          "mismo apellido",
+          "acá es la ecuación Δf = div v, no la distribución de conteos de L-069"
+        ],
+        [
+          "Esperar milagros de un campo de luz",
+          "«enfocás después»",
+          "el reenfoque cuesta resolución espacial: M² veces menos píxeles por imagen"
+        ]
+      ]
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: fusionar, mapear, pegar y alinear",
+      "md": "Cuatro cuentas cortas, una por bloque de la lección. Hacelas con lápiz y después verificalas cambiando los números del código.",
+      "pasos": [
+        "**HDR.** Una cámara lineal de 8 bits marca Z = 30 con t = 1/100 s y Z = 118 con t = 1/25 s. Con pesos de sombrero (w = z en la mitad baja), ¿qué radiancia estimás, en unidades de Z por segundo?",
+        "**Mapeo de tonos.** Una escena tiene luminancia media logarítmica 0,5. Con el operador global de Reinhard y a = 0,18, ¿qué valor de 8 bits recibe un píxel de luminancia 5? ¿Y uno de luminancia 0,5?",
+        "**Poisson.** Fila de 5 píxeles con bordes f₀ = 100 y f₄ = 40, fuente g = [0, 10, 10, 10, 0]. Calculá f₁, f₂ y f₃ con el truco de la rampa y verificá la ecuación del píxel 2.",
+        "**RANSAC.** Si la mitad de las correspondencias son falsas, ¿cuántas iteraciones necesitás para 99 % de éxito con una homografía? ¿Y si te alcanzara un modelo afín?"
+      ],
+      "listo": "Tenés una radiancia, dos valores de 8 bits, tres valores de f que cumplen las tres ecuaciones y dos números de iteraciones.",
+      "solucion": "**HDR:** las estimaciones son 30 / (1/100) = 3000 y 118 × 25 = 2950, con pesos 30 y 118. En logaritmos: (30 × ln 3000 + 118 × ln 2950) / 148 = 7,993, así que E ≈ **2960**. **Mapeo de tonos:** L = 0,18 / 0,5 × 5 = 1,8 y L_d = 1,8 / 2,8 = 0,643, o sea **164** en 8 bits. Para luminancia 0,5: L = 0,18, L_d = 0,18 / 1,18 = 0,153, o sea **39**. **Poisson:** destino menos fuente en los bordes: 100 − 0 = 100 y 40 − 0 = 40; la rampa vale 100, 85, 70, 55, 40. Entonces f₁ = 10 + 85 = **95**, f₂ = 10 + 70 = **80**, f₃ = 10 + 55 = **65**. Píxel 2: 2 × 80 − 95 − 65 = 0 = (10 − 10) + (10 − 10). ✓ **RANSAC:** S = log 0,01 / log(1 − 0,5⁴) = **72** iteraciones; con k = 3, **35**."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Una foto es una **reconstrucción**, no una copia de la escena. El **pipeline de la cámara** convierte mediciones lineales, ruidosas y de un solo color por píxel en una imagen agradable. **HDR** junta varias exposiciones con un promedio ponderado (Debevec y Malik) y el **mapeo de tonos** lo comprime para mostrarlo (Reinhard, filtros bilaterales, gradientes). Las **homografías**, estimadas con DLT y RANSAC, alinean fotos de escenas planas o de una cámara que gira, y con eso se arman **panorámicas**. La **edición en el dominio del gradiente** pega copiando diferencias y resolviendo Δf = div v. Y las **cámaras no convencionales** miden direcciones, códigos o ráfagas para decidir el foco, el rango o el ruido después de disparar."
+    }
+  ],
+  "resumen": [
+    "La fotografía computacional trata la cámara como un instrumento y usa el cómputo para superar los límites del sensor y de la óptica.",
+    "El pipeline de la cámara resta el nivel de negro, balancea blancos, reconstruye el color del mosaico de Bayer, reduce ruido, convierte el color y aplica una curva de tono.",
+    "**HDR** combina varias exposiciones: Debevec y Malik recuperan la respuesta g por mínimos cuadrados y fusionan cada píxel con un promedio ponderado que ignora la saturación; el **mapeo de tonos** de Reinhard comprime con L/(1+L).",
+    "Una **homografía** de 8 grados de libertad alinea exactamente fotos de una escena plana o de una cámara que solo rota; se estima con DLT y SVD dentro de **RANSAC**, y Brown y Lowe la usan para armar panorámicas automáticas.",
+    "La **edición en el dominio del gradiente** copia diferencias en vez de valores y resuelve Δf = div v con el borde del destino: el pegado conserva el detalle y absorbe el cambio de brillo con una corrección suave.",
+    "Los **campos de luz** permiten reenfocar después a costa de resolución, y sistemas como HDR+ muestran que en un celular la calidad sale de fusionar muchas mediciones."
+  ],
+  "glosario": [
+    {
+      "es": "Rango dinámico alto (HDR)",
+      "en": "high dynamic range",
+      "def": "Imagen o técnica que representa un rango de luces mayor al que capta una sola exposición, en general combinando varias."
+    },
+    {
+      "es": "Mapeo de tonos",
+      "en": "tone mapping",
+      "def": "Función que comprime un mapa de radiancia de mucho rango a los valores que puede mostrar una pantalla o una copia."
+    },
+    {
+      "es": "Curva de respuesta de la cámara",
+      "en": "camera response function",
+      "def": "Función, en general no lineal, que relaciona la exposición que recibe un píxel con el valor que guarda la cámara."
+    },
+    {
+      "es": "Mosaico de Bayer",
+      "en": "Bayer color filter array",
+      "def": "Patrón de filtros de 2 × 2 con un rojo, dos verdes y un azul sobre el sensor; cada píxel mide un solo color."
+    },
+    {
+      "es": "Homografía",
+      "en": "homography",
+      "def": "Transformación proyectiva del plano dada por una matriz de 3 × 3 salvo escala, con 8 grados de libertad; preserva las rectas."
+    },
+    {
+      "es": "RANSAC",
+      "en": "random sample consensus",
+      "def": "Método que estima un modelo eligiendo muestras mínimas al azar y quedándose con el que más datos explica, para resistir datos falsos."
+    },
+    {
+      "es": "Edición en el dominio del gradiente",
+      "en": "gradient-domain image editing",
+      "def": "Editar una imagen modificando sus gradientes y reconstruyéndola con la ecuación de Poisson; incluye el clonado sin costuras."
+    },
+    {
+      "es": "Campo de luz",
+      "en": "light field",
+      "def": "Función de 4 dimensiones que da la radiancia de cada rayo; capturarla permite reenfocar y cambiar el punto de vista después."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "En el método de Debevec y Malik, ¿por qué la función de peso vale cero en Z = 255?",
+      "opciones": [
+        "Porque el valor 255 es ruido de lectura",
+        "Porque un píxel saturado no dice cuánta luz llegó realmente",
+        "Porque así se fija la escala de g",
+        "Porque los valores altos son menos frecuentes"
+      ],
+      "correcta": 1,
+      "explicacion": "Un píxel saturado podría corresponder a cualquier radiancia por encima del techo; con **peso cero** no contamina el promedio. La escala se fija aparte con g(Z_mid) = 0."
+    },
+    {
+      "pregunta": "Con el operador global de Reinhard, L_d = L/(1+L), ¿qué pasa con un valor L muy grande?",
+      "opciones": [
+        "Se recorta exactamente a 1",
+        "Se queda igual",
+        "Se acerca a 1 sin pasarlo, aproximadamente como 1 − 1/L",
+        "Se vuelve negativo"
+      ],
+      "correcta": 2,
+      "explicacion": "Para L ≫ 1, L/(1+L) ≈ 1 − 1/L: las luces se **aplastan hacia 1** sin salirse del rango, mientras los valores chicos quedan casi iguales."
+    },
+    {
+      "pregunta": "¿Cuántos pares de puntos correspondientes hacen falta, como mínimo, para estimar una homografía?",
+      "opciones": [
+        "2",
+        "3",
+        "8",
+        "4"
+      ],
+      "correcta": 3,
+      "explicacion": "La homografía tiene **8 grados de libertad** (9 números salvo escala) y cada par da 2 ecuaciones: 4 pares."
+    },
+    {
+      "pregunta": "¿En cuál de estos casos una homografía NO alinea exactamente dos fotos?",
+      "opciones": [
+        "Dos fotos de una fachada plana desde lugares distintos",
+        "Dos fotos girando la cámara sobre su centro óptico",
+        "Dos fotos de una habitación con muebles caminando un metro entre tomas",
+        "Dos fotos de una hoja sobre la mesa"
+      ],
+      "correcta": 2,
+      "explicacion": "Si la cámara se **traslada** y la escena tiene profundidad hay paralaje y ninguna homografía alinea todo; los otros casos son escenas planas o rotación pura."
+    },
+    {
+      "pregunta": "En el clonado de Poisson, ¿qué se copia de la imagen fuente?",
+      "opciones": [
+        "Sus gradientes, con los valores del borde puestos por el destino",
+        "Sus valores de píxel tal cual",
+        "Su histograma",
+        "Solo su color medio"
+      ],
+      "correcta": 0,
+      "explicacion": "Se resuelve Δf = Δg dentro de la región con f igual al destino en el borde: se conservan las **diferencias** de la fuente y el brillo absoluto lo impone el destino."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Carnegie Mellon University, BS in Artificial Intelligence: plan de estudios, con 15-463 Computational Photography en el grupo de electivas Perception and Language",
+      "url": "https://www.cs.cmu.edu/bs-in-artificial-intelligence/curriculum"
+    },
+    {
+      "nombre": "CMU 15-463/663/862 Computational Photography (Ioannis Gkioulekas): descripción y cronograma de la materia",
+      "url": "https://graphics.cs.cmu.edu/courses/15-463/"
+    },
+    {
+      "nombre": "Debevec y Malik (SIGGRAPH 1997), Recovering High Dynamic Range Radiance Maps from Photographs (PDF, copia del curso COS 526 de Princeton)",
+      "url": "https://www.cs.princeton.edu/courses/archive/fall14/cos526/papers/debevec97.pdf"
+    },
+    {
+      "nombre": "Reinhard, Stark, Shirley y Ferwerda (SIGGRAPH 2002), Photographic Tone Reproduction for Digital Images (PDF, lecturas del curso DigiVFX de NTU)",
+      "url": "https://www.csie.ntu.edu.tw/~cyy/courses/vfx/papers/Reinhard2002PTR.pdf"
+    },
+    {
+      "nombre": "Szeliski (2006), Image Alignment and Stitching: A Tutorial (PDF): modelos de movimiento, homografías, RANSAC y proyección cilíndrica",
+      "url": "https://www.csie.ntu.edu.tw/~cyy/courses/vfx/papers/Szeliski2006IAS.pdf"
+    },
+    {
+      "nombre": "Brown y Lowe (ICCV 2003), Recognising Panoramas (PDF)",
+      "url": "https://www.csie.ntu.edu.tw/~cyy/courses/vfx/papers/Brown2003RP.pdf"
+    },
+    {
+      "nombre": "Pérez, Gangnet y Blake (SIGGRAPH 2003), Poisson Image Editing (PDF)",
+      "url": "https://www.csie.ntu.edu.tw/~cyy/courses/vfx/papers/Perez2003PIE.pdf"
+    },
+    {
+      "nombre": "Hasinoff et al. (SIGGRAPH Asia 2016), Burst photography for high dynamic range and low-light imaging on mobile cameras: paper y datos de HDR+",
+      "url": "https://hdrplusdata.org/"
+    }
+  ],
+  "verificado": "2026-12-21",
+  "videos": [
+    {
+      "titulo": "¿Qué es la técnica fotográfica HDR?",
+      "url": "https://www.youtube.com/watch?v=91bwdOSUmL4",
+      "idioma": "es",
+      "tema": "qué es la fotografía HDR",
+      "verificado": "2026-12-21"
+    },
+    {
+      "titulo": "Lecture 09: HDR Tone Mapping With Reinhard Tone Mapping Operator in Digital Image Processing",
+      "url": "https://www.youtube.com/watch?v=hQe7x2yWhNM",
+      "idioma": "en",
+      "tema": "mapeo de tonos con el operador de Reinhard",
+      "verificado": "2026-12-21"
+    },
+    {
+      "titulo": "CVFX Lecture 6: Multiresolution blending and Poisson image editing",
+      "url": "https://www.youtube.com/watch?v=g7zFl8EnbzI",
+      "idioma": "en",
+      "tema": "mezcla multirresolución y edición de Poisson",
+      "verificado": "2026-12-21"
+    }
+  ]
+}

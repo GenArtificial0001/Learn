@@ -10,6 +10,11 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.68.0] - 2026-12-21
+
+### Agregado
+- **Las últimas cinco lecciones nuevas del Programa completo Learn**: L-146 Sistemas distribuidos; L-147 Seguridad en redes inalámbricas y móviles; L-148 IA en el borde; L-150 Fotografía computacional y L-151 Diseño y fabricación computacional. Con estas, los 81 temas que la revisión del 19/12 encontró sin cubrir tienen su lección (42 lecciones nuevas, L-110 a L-151), salvo dos temas de idioma y cultura china, que son formación general de otra disciplina y quedan como requisito del programa. Quedan 0 temas en [docs/temas-sin-cubrir.md](docs/temas-sin-cubrir.md).
+
 ## [1.67.5] - 2026-12-21
 
 ### Agregado

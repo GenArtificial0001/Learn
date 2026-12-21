@@ -1,0 +1,478 @@
+{
+  "id": "L-148",
+  "titulo": "IA en el borde: deep learning en sistemas distribuidos y con pocos recursos",
+  "subtitulo": "Vas a poder achicar un modelo con cuantización, poda y destilación, entrenarlo de forma federada y desplegarlo con ONNX y TensorRT.",
+  "modulo": "Sistemas distribuidos y seguridad",
+  "minutos": 44,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Calcular cuánta memoria ocupa un modelo según su **precisión** y explicar por qué menos bits también acelera",
+    "**Cuantizar** a mano y en código con escala y punto cero, y elegir entre cuantización dinámica, estática, posentrenamiento y **QAT**",
+    "Aplicar **poda por magnitud** con reentrenamiento y distinguir poda **no estructurada** y **estructurada** por su efecto real en la velocidad",
+    "Entrenar un alumno por **destilación** con temperatura y objetivos blandos",
+    "Explicar y programar **FedAvg**, y razonar el efecto de los datos **no IID** y del costo de comunicación",
+    "Exportar un modelo a **ONNX**, cuantizarlo con ONNX Runtime y compilarlo con **TensorRT**"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en esta lección",
+      "md": "Esta lección existe porque el **DPhil in Autonomous Intelligent Machines and Systems (AIMS)** de la Universidad de Oxford, un doctorado que Learn publica, incluye entre los cursos de formación del primer año un módulo sobre deep learning en sistemas distribuidos y con recursos limitados, y ninguna lección de Learn lo desarrollaba de punta a punta. La página de módulos de AIMS lo nombra en su lista de cursos, que se dictan en bloques de una o dos semanas con clases a la mañana y práctica a la tarde, pero no publica su temario.\n\n- **Deep Learning in Distributed & Constrained Systems** (University of Oxford, Department of Engineering Science y Department of Computer Science, DPhil in Autonomous Intelligent Machines and Systems (AIMS), EPSRC Centre for Doctoral Training (Centro de Formación Doctoral en Máquinas y Sistemas Inteligentes Autónomos), materia Año 1: cursos de formación (núcleo)). Como la página oficial solo da el nombre del módulo, acá desarrollamos lo que ese curso tiene que dejarte: **cuantización**, **poda**, **destilación de conocimiento**, **aprendizaje federado** y **despliegue en dispositivos** con ONNX, ONNX Runtime y TensorRT. Juntamos lo que estaba disperso en C-1509 (cuantización de modelos de lenguaje), C-1507 y C-1403 (entrenamiento distribuido, compresión de gradientes y aprendizaje federado), y lo llevamos al caso de un modelo que tiene que correr en un celular, una cámara o un tablero de un auto."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Por qué achicar y repartir: la IA en el borde",
+      "md": "Hasta ahora casi siempre entrenamos y servimos modelos en un servidor con GPUs grandes. **IA en el borde** (*edge AI*) es correr la inferencia, y a veces también parte del entrenamiento, en el dispositivo donde nacen los datos: el celular, la cámara de seguridad, el robot, el sensor del campo. Hay cinco razones para hacerlo:\n\n- **Latencia**: un auto que frena no puede esperar 200 ms de ida y vuelta a la nube.\n- **Conectividad**: un drone o una sembradora pierden señal todo el tiempo.\n- **Privacidad**: las fotos, la voz y lo que escribís no salen del aparato.\n- **Costo**: cada consulta a un servidor cuesta; la inferencia local la paga el dueño del dispositivo.\n- **Energía**: mandar datos por radio suele gastar más batería que procesarlos ahí mismo.\n\nEl precio es trabajar con **recursos limitados**. La cuenta básica es la de memoria: **bytes = parámetros × bytes por parámetro**. Un modelo de 25 millones de parámetros ocupa 25 M × 4 B = **100 MB** en float32, **50 MB** en float16, **25 MB** en int8 y **12,5 MB** en int4. En un microcontrolador con 256 KB de flash (L-145) ni el int4 entra, así que también hay que achicar la arquitectura.\n\nLa segunda cuenta es de **ancho de banda de memoria**. En L-104 vimos el modelo *roofline*: muchas capas hacen pocas operaciones por byte que leen, así que el tiempo lo marca cuánto tardás en traer los pesos, no cuántas multiplicaciones hacés. Por eso pasar de 32 a 8 bits no solo ahorra espacio: lee cuatro veces menos bytes y, en hardware con aritmética entera, acelera. En C-1210 y C-1509 vimos lo mismo para generar texto con modelos de lenguaje.\n\nLa parte **distribuida** del título aparece cuando los datos están repartidos en millones de dispositivos y no se pueden juntar: ahí entra el **aprendizaje federado**, que entrena un modelo común sin mover los datos. Y la parte **con pocos recursos** reúne tres familias de técnicas que se combinan: menos bits por número (**cuantización**), menos números (**poda**) y un modelo más chico que imita a uno grande (**destilación**). Al final, el modelo comprimido se exporta a un formato portable (**ONNX**) y se compila para el hardware de destino (**ONNX Runtime**, **TensorRT**, TensorFlow Lite)."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Del modelo entrenado al dispositivo",
+      "mermaid": "flowchart TD\n  A[\"Modelo entrenado en float32\"] --> B[\"Destilar a un alumno más chico\"]\n  B --> C[\"Podar pesos, canales o cabezas\"]\n  C --> D[\"Cuantizar a int8 o int4\"]\n  D --> E[\"Exportar a ONNX\"]\n  E --> F{\"¿GPU NVIDIA?\"}\n  F -- sí --> G[\"Compilar un motor con TensorRT\"]\n  F -- no --> H{\"¿Microcontrolador?\"}\n  H -- sí --> I[\"TensorFlow Lite Micro (L-145)\"]\n  H -- no --> J[\"ONNX Runtime con el proveedor de ejecución del equipo\"]\n  G --> K[\"Medir exactitud, latencia, memoria y energía\"]\n  I --> K\n  J --> K\n  K -- \"no cumple\" --> B",
+      "pie": "El orden más común: primero se elige o destila la arquitectura, después se poda y al final se cuantiza, porque la cuantización depende de los rangos de los pesos que quedan. Cada paso se vuelve a medir en el dispositivo real."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Cuantización: menos bits por número",
+      "md": "**Cuantizar** es representar cada número real con un entero de pocos bits. El esquema más usado es el **afín**, el mismo que define la documentación de ONNX Runtime: `val_fp32 = scale * (val_quantized - zero_point)`. En símbolos, $x \\approx s\\,(q - z)$, donde $s$ es la **escala** (cuánto vale un escalón) y $z$ el **punto cero** (qué entero representa al 0 real). Para cuantizar se hace el camino inverso y se recorta al rango del entero: $q = \\mathrm{clip}(\\mathrm{round}(x/s) + z,\\ q_{min},\\ q_{max})$.\n\n**Asimétrica o simétrica.** En la asimétrica, el rango real $[x_{min}, x_{max}]$ se estira sobre todo el rango del entero: $s = (x_{max} - x_{min})/(q_{max} - q_{min})$ y $z$ se elige para que el 0 real caiga exacto en un entero. La documentación de ONNX Runtime remarca que es importante que **el cero en coma flotante sea exactamente representable**, porque los rellenos con ceros (*padding*) y las ReLU producen muchísimos ceros y un error ahí se acumula. En la simétrica, $z = 0$ y $s = 2\\max|x| / (q_{max} - q_{min})$: más simple de calcular, se usa mucho para los pesos, que suelen estar centrados en cero.\n\n**Granularidad.** Con una sola escala **por tensor**, un peso grande en una fila agranda los escalones de todas las demás. Con una escala **por canal** (una por cada filtro o neurona de salida) cada canal usa bien sus 256 niveles. ONNX Runtime recomienda probar la cuantización por canal cuando los rangos de los pesos son muy distintos y la pérdida de exactitud es grande. Los métodos para modelos de lenguaje de C-1509 van todavía más fino: una escala por grupo de 64 o 128 pesos.\n\n**Solo aritmética entera.** El paper de Jacob y colegas (Google, 2017) propone un esquema para que la inferencia se haga **solo con enteros**: el producto de dos tensores cuantizados se acumula en int32 y una sola multiplicación por una escala combinada lo devuelve a int8 para la capa siguiente. Así corre en procesadores sin unidad de coma flotante, que son la mayoría de los microcontroladores.\n\n**Qué se cuantiza y cuándo se calculan las escalas.**\n\n- **Cuantización dinámica**: los pesos se cuantizan antes y las escalas de las activaciones se calculan **en cada inferencia**, mirando los valores reales. Es más exacta pero agrega trabajo. ONNX Runtime la sugiere para redes recurrentes y transformers.\n- **Cuantización estática**: las escalas de las activaciones se calculan **una vez** con un conjunto de **calibración** (unos cientos de ejemplos reales) y se reusan. ONNX Runtime ofrece tres métodos de calibración: MinMax (usa el mínimo y el máximo vistos), Entropy (elige el rango que menos cambia la distribución) y Percentile (descarta los valores extremos). La sugiere para redes convolucionales.\n- **Cuantización posentrenamiento** (PTQ): todo lo anterior, sin reentrenar. Rápida; con 8 bits casi siempre alcanza.\n- **Entrenamiento consciente de la cuantización** (QAT): durante el ajuste fino se simula el redondeo en el paso hacia adelante (*fake quantization*) y en el paso hacia atrás se deja pasar el gradiente como si el redondeo fuera la identidad (*straight-through estimator*). La red aprende pesos que sobreviven al redondeo; es lo que conviene con 4 bits o menos. El paper de Jacob presenta justamente un procedimiento de entrenamiento diseñado junto con el esquema de cuantización para conservar la exactitud.\n\n**Cómo queda guardado.** ONNX Runtime representa un modelo cuantizado de dos maneras: el formato **QOperator**, con operadores cuantizados propios como `QLinearConv` o `MatMulInteger`, y el formato **QDQ**, que deja los operadores originales y les pone alrededor pares `QuantizeLinear` / `DequantizeLinear` con la escala y el punto cero. El QDQ es el que entienden los compiladores como TensorRT, que después fusionan esos pares con la operación."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "Cuantización afín",
+      "tex": "q = \\mathrm{clip}\\!\\left(\\mathrm{round}\\!\\left(\\frac{x}{s}\\right) + z,\\; q_{min},\\; q_{max}\\right), \\qquad \\hat{x} = s\\,(q - z), \\qquad s = \\frac{x_{max} - x_{min}}{q_{max} - q_{min}}",
+      "pie": "Con uint8, q va de 0 a 255; con int8 simétrico, de −127 a 127 y z = 0. El error de redondeo de cada número es como mucho s/2, salvo los valores recortados por el clip."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: cuantizar cinco pesos a uint8",
+      "md": "Tomamos los pesos w = [−0,62; −0,10; 0; 0,35; 1,18] y los cuantizamos de forma asimétrica a enteros de 0 a 255.",
+      "pasos": [
+        "**Rango.** x_min = −0,62 y x_max = 1,18, así que el rango real mide 1,18 − (−0,62) = **1,80**.",
+        "**Escala.** s = 1,80 / 255 = **0,0070588**: cada escalón entero vale unas siete milésimas.",
+        "**Punto cero.** z = round(0,62 / 0,0070588) = round(87,83) = **88**. El 0 real se guarda como 88, exacto.",
+        "**Cuantizar.** Dividimos por s, redondeamos y sumamos 88: −0,62 → round(−87,83) + 88 = **0**; −0,10 → round(−14,17) + 88 = **74**; 0 → **88**; 0,35 → round(49,58) + 88 = **138**; 1,18 → round(167,17) + 88 = **255**.",
+        "**Volver a reales.** ŵ = s·(q − 88): (0 − 88)·s = **−0,6212**; (74 − 88)·s = **−0,0988**; **0**; (138 − 88)·s = **0,3529**; (255 − 88)·s = **1,1788**.",
+        "**Error.** Las diferencias son 0,0012; 0,0012; 0; 0,0029 y 0,0012. Todas quedan por debajo de s/2 = 0,0035, como promete la fórmula, y el cero quedó perfecto.",
+        "**Ahorro.** Cada peso pasó de 4 bytes a 1, más una escala y un punto cero por tensor: un **75 %** menos de memoria."
+      ]
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Cuantizar y podar una red chica con numpy",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\nrng = np.random.default_rng(0)\n# Datos sintéticos (ilustrativos): 4 clases en 20 dimensiones\ncentros = rng.normal(0, 1.0, (4, 20))\ndef datos(n):\n    y = rng.integers(0, 4, n)\n    return (centros[y] + 1.1 * rng.normal(size=(n, 20))).astype(np.float32), y\nXtr, ytr = datos(3000); Xte, yte = datos(2000)\n\ndef entrenar(W1, b1, W2, b2, X, y, pasos=400, lr=0.3, mascara=None):\n    for _ in range(pasos):\n        h = np.maximum(0, X @ W1 + b1); z = h @ W2 + b2\n        p = np.exp(z - z.max(1, keepdims=True)); p /= p.sum(1, keepdims=True)\n        g = p.copy(); g[np.arange(len(y)), y] -= 1; g /= len(y)\n        gh = (g @ W2.T) * (h > 0)\n        W2 -= lr * h.T @ g; b2 -= lr * g.sum(0)\n        W1 -= lr * X.T @ gh; b1 -= lr * gh.sum(0)\n        if mascara is not None:                 # los pesos podados quedan en cero\n            W1 *= mascara[0]; W2 *= mascara[1]\n    return W1, b1, W2, b2\n\ndef exactitud(W1, b1, W2, b2):\n    return (np.argmax(np.maximum(0, Xte @ W1 + b1) @ W2 + b2, 1) == yte).mean()\n\nW1 = rng.normal(0, 0.2, (20, 64)).astype(np.float32); b1 = np.zeros(64, np.float32)\nW2 = rng.normal(0, 0.2, (64, 4)).astype(np.float32);  b2 = np.zeros(4, np.float32)\nW1, b1, W2, b2 = entrenar(W1, b1, W2, b2, Xtr, ytr)\nprint(f\"float32: exactitud {exactitud(W1, b1, W2, b2):.3f}, pesos {(W1.size + W2.size) * 4} bytes\")\n\n# 1) Cuantización int8 de los pesos\ndef cuant_asim(w, bits=8):                      # por tensor, con punto cero (uint8)\n    qmax = 2**bits - 1\n    s = (w.max() - w.min()) / qmax\n    zp = int(round(-w.min() / s))\n    q = np.clip(np.round(w / s) + zp, 0, qmax)\n    return (q - zp) * s\ndef cuant_sim_canal(w, bits=8):                 # simétrica, una escala por columna (canal de salida)\n    qmax = 2**(bits - 1) - 1\n    s = np.abs(w).max(0, keepdims=True) / qmax\n    return np.clip(np.round(w / s), -qmax, qmax) * s\nfor nombre, f in [(\"int8 asimétrica por tensor\", cuant_asim), (\"int8 simétrica por canal\", cuant_sim_canal)]:\n    q1, q2 = f(W1), f(W2)\n    err = np.abs(q1 - W1).mean()\n    print(f\"{nombre}: exactitud {exactitud(q1, b1, q2, b2):.3f}, error medio |w-ŵ| {err:.5f}, pesos {W1.size + W2.size} bytes\")\nfor bits in (4, 3, 2):\n    q1, q2 = cuant_sim_canal(W1, bits), cuant_sim_canal(W2, bits)\n    print(f\"int{bits} simétrica por canal: exactitud {exactitud(q1, b1, q2, b2):.3f}\")\n\n# 2) Poda por magnitud, con y sin reentrenar\nprint(\"dispersión  sin reentrenar  con reentrenar\")\nfor disp in (0.0, 0.5, 0.7, 0.8, 0.9, 0.95):\n    corte = np.quantile(np.abs(np.concatenate([W1.ravel(), W2.ravel()])), disp)\n    m = ((np.abs(W1) > corte).astype(np.float32), (np.abs(W2) > corte).astype(np.float32))\n    P = [W1 * m[0], b1.copy(), W2 * m[1], b2.copy()]\n    a0 = exactitud(*P)\n    P = entrenar(*[x.copy() for x in P], Xtr, ytr, pasos=150, mascara=m)\n    print(f\"  {disp:4.0%}        {a0:.3f}          {exactitud(*P):.3f}\")",
+      "salida": "float32: exactitud 0.986, pesos 6144 bytes\nint8 asimétrica por tensor: exactitud 0.986, error medio |w-ŵ| 0.00142, pesos 1536 bytes\nint8 simétrica por canal: exactitud 0.985, error medio |w-ŵ| 0.00085, pesos 1536 bytes\nint4 simétrica por canal: exactitud 0.986\nint3 simétrica por canal: exactitud 0.983\nint2 simétrica por canal: exactitud 0.957\ndispersión  sin reentrenar  con reentrenar\n    0%        0.986          0.985\n   50%        0.983          0.985\n   70%        0.977          0.982\n   80%        0.964          0.981\n   90%        0.928          0.969\n   95%        0.574          0.922",
+      "pie": "Corre con Python 3 y numpy. Los datos son sintéticos e ilustrativos. La tarea es fácil, así que la red aguanta mucho: int8 e incluso int4 por canal no pierden nada, int2 ya pierde casi tres puntos. En la poda, sin reentrenar la exactitud se desploma al 95 % de dispersión (0,574); con 150 pasos de reentrenamiento respetando la máscara vuelve a 0,922."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Poda: sacar lo que no aporta",
+      "md": "Una red entrenada tiene muchos pesos casi nulos que apenas cambian la salida. **Podar** es ponerlos en cero y dejarlos ahí. La regla más simple es la **poda por magnitud**: se elige una **dispersión** objetivo (por ejemplo 90 %, la fracción de pesos en cero) y se eliminan los pesos de menor valor absoluto.\n\n**Podar y reentrenar.** Podar de golpe rompe la red, como se ve en la salida del código: al 90 % sin reentrenar baja de 0,986 a 0,928. Si después se reentrena unos pasos manteniendo en cero los pesos podados (una **máscara**), los pesos que quedan compensan y la exactitud vuelve a 0,969. Lo más efectivo es hacerlo en varias vueltas: podar un poco, reentrenar, podar otro poco.\n\n**No estructurada o estructurada.** Acá está la trampa:\n\n- La poda **no estructurada** saca pesos sueltos en cualquier lugar. Comprime muchísimo, pero la matriz sigue teniendo el mismo tamaño: para ganar espacio hay que guardarla en un formato disperso (valores más índices de dónde están), y los índices ocupan. Para ganar velocidad hace falta hardware o bibliotecas que salten los ceros; en una GPU que multiplica matrices densas, una matriz con 90 % de ceros tarda lo mismo.\n- La poda **estructurada** saca bloques enteros: filtros de una convolución, neuronas de una capa, cabezas de atención, capas completas. Gana menos compresión, pero el resultado es una red densa más chica, que corre más rápido en cualquier hardware sin trucos.\n- En el medio están los patrones **semiestructurados**, por ejemplo dejar a lo sumo 2 pesos no nulos de cada grupo de 4, que algunas GPU recientes aceleran con unidades especiales.\n\n**Deep Compression.** El trabajo de Song Han, Huizi Mao y William Dally (Stanford, 2015) mostró hasta dónde se puede llegar combinando técnicas en tres etapas. Primero, poda que reduce las conexiones entre **9 y 13 veces**. Segundo, **cuantización entrenada con pesos compartidos**: los pesos que quedan se agrupan con k-medias y cada uno guarda solo el índice de su grupo, lo que baja de **32 a 5 bits** por conexión. Tercero, **codificación de Huffman** de esos índices, que da códigos más cortos a los valores más frecuentes. Entre etapas se reentrena. El resultado: AlexNet pasó de **240 MB a 6,9 MB** (35 veces) y VGG-16 de **552 MB a 11,3 MB** (49 veces), **sin perder exactitud** en ImageNet, con aceleraciones de 3 a 4 veces por capa y de 3 a 7 veces menos energía medidas en CPU, GPU y GPU móvil. La página del laboratorio subraya el motivo: un modelo así de chico entra en la memoria SRAM del chip en lugar de la DRAM externa, que es mucho más cara en energía por acceso."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Exactitud según la dispersión, con y sin reentrenar",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "0 %",
+            "50 %",
+            "70 %",
+            "80 %",
+            "90 %",
+            "95 %"
+          ],
+          "datasets": [
+            {
+              "label": "Podada sin reentrenar",
+              "data": [
+                0.986,
+                0.983,
+                0.977,
+                0.964,
+                0.928,
+                0.574
+              ]
+            },
+            {
+              "label": "Podada y reentrenada 150 pasos",
+              "data": [
+                0.985,
+                0.985,
+                0.982,
+                0.981,
+                0.969,
+                0.922
+              ]
+            }
+          ]
+        },
+        "options": {
+          "plugins": {
+            "legend": {
+              "position": "bottom"
+            }
+          },
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Fracción de pesos en cero"
+              }
+            },
+            "y": {
+              "min": 0.5,
+              "max": 1.0,
+              "title": {
+                "display": true,
+                "text": "Exactitud en prueba"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Calculado con el código de numpy de arriba (red 20 → 64 → 4 con datos sintéticos, poda por magnitud global). Los números son de ese experimento de juguete e ilustran la forma de la curva: meseta, codo y caída."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Destilación de conocimiento: un alumno que imita al maestro",
+      "md": "La poda y la cuantización achican un modelo ya hecho. La **destilación** entrena desde cero un modelo **alumno** más chico para que imite a un **maestro** grande (o a un conjunto de modelos). La idea la popularizaron Geoffrey Hinton, Oriol Vinyals y Jeff Dean en 2015: el maestro sabe más de lo que dice su respuesta final. Cuando ve un 2 escrito a mano, además de «es un 2» con 0,9 de probabilidad, le da un poco más a «3» o «7» que a «4». Esas probabilidades chicas cuentan qué clases se parecen, y eso enseña.\n\n**La temperatura.** Con la softmax común esas probabilidades chicas son casi cero. El paper divide los logits por una **temperatura** $T$: $q_i = \\dfrac{e^{z_i/T}}{\\sum_j e^{z_j/T}}$. Con $T = 1$ es la softmax de siempre; con $T$ más alta la distribución se ablanda. Con logits [3, 1, 0], $T = 1$ da [0,844; 0,114; 0,042] y $T = 4$ da [0,481; 0,292; 0,227]: la información sobre las otras clases se vuelve visible.\n\n**La pérdida.** El alumno se entrena con un promedio ponderado de dos términos:\n\n$$\\mathcal{L} = \\alpha\\, T^2\\, \\mathrm{CE}\\big(q^{maestro}_T,\\ q^{alumno}_T\\big) + (1-\\alpha)\\, \\mathrm{CE}\\big(y,\\ q^{alumno}_1\\big)$$\n\nEl primero compara las distribuciones a la misma temperatura alta (los **objetivos blandos**); el segundo, con las etiquetas verdaderas a $T = 1$ y, según el paper, con un peso bastante menor. El factor $T^2$ aparece porque los gradientes del término blando se achican como $1/T^2$: multiplicar por $T^2$ mantiene el equilibrio entre los dos términos aunque cambies la temperatura.\n\n**Lo que midieron.** En MNIST, una red grande regularizada con dos capas de 1200 neuronas cometía **67 errores** en el conjunto de prueba; una red chica de 800 neuronas por capa entrenada sola, **146**; la misma red chica entrenada con los objetivos blandos del maestro a temperatura 20, **74**. En reconocimiento de voz destilaron un conjunto de 10 modelos en uno solo: el modelo base tenía 58,9 % de exactitud por trama y 10,9 % de tasa de error de palabras; el conjunto, 61,1 % y 10,7 %; el modelo destilado, **60,8 % y 10,7 %**. Un solo modelo hizo casi lo mismo que diez.\n\n**Por qué sirve en el borde.** El alumno puede tener otra arquitectura, pensada para el dispositivo. Además, los objetivos blandos se pueden calcular sobre datos **sin etiquetar**: el maestro etiqueta y el alumno aprende. En el código de abajo, un alumno con solo 200 etiquetas llega a 0,620; el mismo alumno entrenado solo con los objetivos blandos del maestro sobre 4000 ejemplos, sin usar ninguna etiqueta, llega a 0,825, casi lo que logra con las 4000 etiquetas reales (0,828). En E-032 vimos la versión con modelos de lenguaje: un modelo grande genera respuestas y uno chico se ajusta con ellas."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Destilar un maestro de 2048 pesos en un alumno de 192",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\nrng = np.random.default_rng(1)\n# Datos sintéticos (ilustrativos): 6 clases, cada una mezcla de 3 nubes en 10 dimensiones\nnubes = rng.normal(0, 1.0, (6, 3, 10))\ndef datos(n):\n    y = rng.integers(0, 6, n); k = rng.integers(0, 3, n)\n    return (nubes[y, k] + 0.75 * rng.normal(size=(n, 10))).astype(np.float32), y\nXtr, ytr = datos(4000); Xte, yte = datos(3000)\n\ndef softmax(z, T=1.0):\n    z = z / T; p = np.exp(z - z.max(1, keepdims=True)); return p / p.sum(1, keepdims=True)\n\ndef red(ocultas, semilla):\n    r = np.random.default_rng(semilla)\n    return [r.normal(0, 0.3, (10, ocultas)), np.zeros(ocultas), r.normal(0, 0.3, (ocultas, 6)), np.zeros(6)]\n\ndef logits(P, X):\n    return np.maximum(0, X @ P[0] + P[1]) @ P[2] + P[3]\n\ndef entrenar(P, X, objetivo, T=1.0, pasos=1500, lr=0.5):\n    \"\"\"objetivo: distribución por fila (one-hot = etiquetas duras; blanda = salida del maestro a temperatura T).\"\"\"\n    for _ in range(pasos):\n        h = np.maximum(0, X @ P[0] + P[1]); z = h @ P[2] + P[3]\n        g = (softmax(z, T) - objetivo) / len(X)      # gradiente de la entropía cruzada respecto de z/T\n        g = g * T                                  # x T² / T: mantiene la escala, como pide Hinton\n        gh = (g @ P[2].T) * (h > 0)\n        P[2] -= lr * h.T @ g; P[3] -= lr * g.sum(0)\n        P[0] -= lr * X.T @ gh; P[1] -= lr * gh.sum(0)\n    return P\n\nexac = lambda P: (logits(P, Xte).argmax(1) == yte).mean()\nduras = np.eye(6)[ytr]\n\nmaestro = entrenar(red(128, 0), Xtr, duras, pasos=2000)\nprint(f\"maestro (128 ocultas, {10*128 + 128*6} pesos): exactitud {exac(maestro):.3f}\")\n\n# El alumno ve solo 200 ejemplos etiquetados...\nn = 200\nalumno_solo = entrenar(red(12, 5), Xtr[:n], duras[:n])\nprint(f\"alumno (12 ocultas, {10*12 + 12*6} pesos) con 200 etiquetas duras: {exac(alumno_solo):.3f}\")\nprint(f\"alumno con las 4000 etiquetas duras (referencia): {exac(entrenar(red(12, 5), Xtr, duras)):.3f}\")\n# ...o los mismos 200 ejemplos más 3800 sin etiqueta, con los objetivos blandos del maestro\nfor T in (1, 4, 10):\n    blandas = softmax(logits(maestro, Xtr), T)\n    alumno = entrenar(red(12, 5), Xtr, blandas, T=T)\n    print(f\"alumno destilado con T = {T:2d}: {exac(alumno):.3f}\")\n\nz = np.array([[3.0, 1.0, 0.0]])\nfor T in (1, 4):\n    print(f\"softmax([3, 1, 0]) con T = {T}:\", np.round(softmax(z, T), 4))",
+      "salida": "maestro (128 ocultas, 2048 pesos): exactitud 0.840\nalumno (12 ocultas, 192 pesos) con 200 etiquetas duras: 0.620\nalumno con las 4000 etiquetas duras (referencia): 0.828\nalumno destilado con T =  1: 0.825\nalumno destilado con T =  4: 0.806\nalumno destilado con T = 10: 0.754\nsoftmax([3, 1, 0]) con T = 1: [[0.8438 0.1142 0.042 ]]\nsoftmax([3, 1, 0]) con T = 4: [[0.481  0.2918 0.2272]]",
+      "pie": "Corre con Python 3 y numpy (unos 15 segundos). Datos sintéticos, ilustrativos. Fijate que en este problema la temperatura más baja anduvo mejor: T es un hiperparámetro y se elige midiendo. En este código el alumno destilado usa solo el término blando (α = 1); el término con etiquetas duras se suma igual que en la fórmula."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Aprendizaje federado: entrenar sin juntar los datos",
+      "md": "Hasta acá el modelo se entrenaba en un servidor y bajaba comprimido al dispositivo. Pero muchas veces los datos más valiosos están **en** los dispositivos y no deberían salir de ahí: lo que la gente escribe, sus fotos, los registros de un hospital. En 2016, Brendan McMahan y colegas de Google propusieron entrenar **sin centralizar los datos** y le pusieron nombre: **aprendizaje federado** (*federated learning*).\n\n**El algoritmo FedAvg** (*federated averaging*, promedio federado). Hay un servidor con el modelo global $w$ y $K$ clientes, cada uno con $n_k$ ejemplos propios. En cada **ronda**:\n\n1. El servidor elige una fracción **C** de los clientes disponibles (el paper usa C = 0,1 en la mayoría de los experimentos) y les manda $w$.\n2. Cada cliente elegido entrena **localmente** con descenso por gradiente estocástico: **E** pasadas por sus datos con minilotes de tamaño **B**.\n3. Cada cliente devuelve su modelo $w_k$, nunca sus datos.\n4. El servidor promedia ponderando por cuántos ejemplos tenía cada uno: $w \\leftarrow \\sum_k \\frac{n_k}{n}\\, w_k$, con $n$ la suma de los $n_k$ de la ronda.\n\nSi E = 1 y B = ∞ (todo el conjunto local como un solo lote), cada cliente hace un solo paso de gradiente y el promedio equivale a un paso de gradiente sobre la unión de los datos: eso es **FedSGD**. FedAvg gana porque cada cliente hace **más trabajo local por ronda**, y lo caro en este mundo es la comunicación, no el cómputo. El paper reporta que reduce las rondas necesarias **entre 10 y 100 veces** frente a SGD sincronizado. Por ejemplo, para que una red convolucional llegue a 99 % de exactitud en MNIST con datos repartidos al azar, FedSGD necesitó **626 rondas** y FedAvg con E = 20 y B = 10, **18**.\n\n**Los datos no son IID.** En un servidor mezclamos los datos al azar; en el mundo federado cada cliente tiene datos de una sola persona, con sus palabras, sus horarios y su manera de escribir. Los datos son **no IID** (no independientes ni idénticamente distribuidos). El paper lo simuló de forma extrema: ordenó MNIST por dígito, lo cortó en 200 fragmentos de 300 ejemplos y le dio 2 fragmentos a cada uno de 100 clientes, así que la mayoría veía solo dos dígitos. Con datos así, cada cliente empuja el modelo hacia sus clases y los promedios convergen más despacio; demasiadas pasadas locales pueden alejar a cada cliente del óptimo común.\n\n**Los problemas de sistema.** Los clientes son celulares: se apagan, se quedan sin batería, tienen redes lentas, y algunos responden tarde (los rezagados). Por eso se cierra cada ronda con los que llegaron y se entrena solo en condiciones favorables.\n\n**Privacidad: mejor, no perfecta.** Que los datos no salgan del aparato ayuda, pero las actualizaciones de los pesos pueden filtrar información de los datos con que se calcularon. Se complementa con dos herramientas: la **agregación segura**, un protocolo criptográfico con el que el servidor solo ve la suma de las actualizaciones y no cada una, y la **privacidad diferencial**, que recorta y agrega ruido a las actualizaciones para acotar cuánto puede revelar cualquier persona. Las vimos en C-1403 y L-062. La comunicación también se comprime con las mismas técnicas de esta lección: actualizaciones cuantizadas o dispersas."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Una ronda de FedAvg",
+      "mermaid": "sequenceDiagram\n  participant S as Servidor\n  participant A as Celular A (n=100)\n  participant B as Celular B (n=300)\n  participant C as Celular C (n=600)\n  S->>A: modelo global w\n  S->>B: modelo global w\n  S->>C: modelo global w\n  Note over A,C: cada uno entrena E pasadas con sus datos locales\n  A->>S: w_A\n  B->>S: w_B\n  C->>S: w_C\n  Note over S: w = 0,1·w_A + 0,3·w_B + 0,6·w_C",
+      "pie": "Por la red viajan modelos, no datos. El peso de cada cliente en el promedio es su fracción de ejemplos: 100, 300 y 600 de 1000."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "FedSGD frente a FedAvg con datos IID y no IID",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\nrng = np.random.default_rng(2)\n# Datos sintéticos (ilustrativos): 10 clases en 30 dimensiones, repartidos entre 50 \"celulares\"\ncentros = rng.normal(0, 1.0, (10, 30))\nescala = np.logspace(-1, 0.7, 30)              # cada dimensión con su propia escala: problema mal condicionado\ndef datos(n):\n    y = rng.integers(0, 10, n)\n    return (centros[y] + 2.0 * rng.normal(size=(n, 30))) * escala, y\nX, y = datos(10000); Xte, yte = datos(3000)\n\ndef repartir(iid, clientes=50):\n    if iid:\n        return np.array_split(rng.permutation(len(y)), clientes)\n    # no IID, como en el paper de FedAvg: ordenar por clase, cortar en 100 fragmentos, 2 por cliente\n    frag = np.array_split(np.argsort(y, kind=\"stable\"), 2 * clientes)\n    orden = rng.permutation(2 * clientes)\n    return [np.concatenate([frag[orden[2 * k]], frag[orden[2 * k + 1]]]) for k in range(clientes)]\n\ndef grad(W, Xc, yc):\n    z = Xc @ W; p = np.exp(z - z.max(1, keepdims=True)); p /= p.sum(1, keepdims=True)\n    p[np.arange(len(yc)), yc] -= 1\n    return Xc.T @ p / len(yc)\n\ndef fedavg(partes, rondas, E, B, C=0.2, lr=0.05, meta=0.80):\n    W = np.zeros((30, 10))\n    for r in range(1, rondas + 1):\n        elegidos = rng.choice(len(partes), int(C * len(partes)), replace=False)\n        nuevos, tam = [], []\n        for k in elegidos:                       # cada celular entrena con SUS datos\n            Wk, idx = W.copy(), partes[k]\n            for _ in range(E):\n                for lote in np.array_split(rng.permutation(idx), max(1, len(idx) // B)):\n                    Wk -= lr * grad(Wk, X[lote], y[lote])\n            nuevos.append(Wk); tam.append(len(idx))\n        tam = np.array(tam) / sum(tam)\n        W = sum(t * Wk for t, Wk in zip(tam, nuevos))   # el servidor promedia, ponderando por n_k / n\n        if (np.argmax(Xte @ W, 1) == yte).mean() >= meta:\n            return r\n    return None\n\n# Referencia: entrenar con todos los datos juntos en un servidor (lo que el aprendizaje federado evita)\nWc = np.zeros((30, 10))\nfor _ in range(5000):\n    Wc -= 0.05 * grad(Wc, X, y)\nprint(f\"centralizado: exactitud {(np.argmax(Xte @ Wc, 1) == yte).mean():.3f}; meta federada: 0.80\")\nbytes_modelo = 30 * 10 * 4\nfor iid in (True, False):\n    partes = repartir(iid)\n    clases = np.mean([len(set(y[p])) for p in partes])\n    for nombre, E, B in [(\"FedSGD (1 paso, lote completo)\", 1, 10**9), (\"FedAvg E=1, B=10\", 1, 10), (\"FedAvg E=5, B=10\", 5, 10)]:\n        r = fedavg(partes, 1000, E, B)\n        txt = f\"{r:3d} rondas, {r * 10 * 2 * bytes_modelo / 1e3:6.1f} KB por la red\" if r else \"no llegó en 1000 rondas\"\n        print(f\"{'IID   ' if iid else 'no IID'} ({clases:.1f} clases/cliente) {nombre:32s}: {txt}\")",
+      "salida": "centralizado: exactitud 0.832; meta federada: 0.80\nIID    (10.0 clases/cliente) FedSGD (1 paso, lote completo)  : 832 rondas, 19968.0 KB por la red\nIID    (10.0 clases/cliente) FedAvg E=1, B=10                :  65 rondas, 1560.0 KB por la red\nIID    (10.0 clases/cliente) FedAvg E=5, B=10                :  23 rondas,  552.0 KB por la red\nno IID (2.1 clases/cliente) FedSGD (1 paso, lote completo)  : 760 rondas, 18240.0 KB por la red\nno IID (2.1 clases/cliente) FedAvg E=1, B=10                : 151 rondas, 3624.0 KB por la red\nno IID (2.1 clases/cliente) FedAvg E=5, B=10                :  71 rondas, 1704.0 KB por la red",
+      "pie": "Corre con Python 3 y numpy (unos 12 segundos). Regresión logística multiclase sobre datos sintéticos repartidos en 50 clientes, 10 por ronda; la partición no IID copia la del paper (fragmentos ordenados por clase, 2 por cliente). Con la misma tasa de aprendizaje, FedAvg con E = 5 llegó a la meta en 23 rondas contra 832 de FedSGD con datos IID; con datos no IID necesitó 71. Los KB cuentan modelos de 1200 bytes, de ida y de vuelta, para 10 clientes por ronda."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Despliegue: ONNX, ONNX Runtime y TensorRT",
+      "md": "Un modelo entrenado en PyTorch es código de Python más tensores. Para que corra en un celular, en un servidor sin Python o en una GPU de una cámara hace falta un formato que describa **el grafo de cómputo** y no dependa del framework.\n\n**ONNX** (*Open Neural Network Exchange*) es ese formato: un archivo con los operadores (Conv, MatMul, Relu...), cómo se conectan y los pesos. PyTorch, TensorFlow y otros frameworks lo exportan. Al exportar con `torch.onnx.export` se pasa una entrada de ejemplo; el exportador recorre el modelo con ella y anota cada operación. Detalles que importan: la versión del conjunto de operadores (*opset*), declarar como **dinámicas** las dimensiones que cambian (el tamaño del lote, el largo de una secuencia) y verificar que la salida del modelo exportado coincida con la del original.\n\n**ONNX Runtime** ejecuta archivos ONNX en muchos sistemas. Su pieza clave son los **proveedores de ejecución** (*execution providers*): el mismo modelo corre en CPU, en GPU con CUDA, con TensorRT o con aceleradores de celulares, y el motor reparte el grafo entre ellos. Trae además las funciones `quantize_dynamic()` y `quantize_static()` para la cuantización que vimos arriba. Su documentación advierte que, para cuantizar en GPU, se usa el proveedor de TensorRT y que hace falta hardware con **Tensor Cores para int8** (cita la T4 y la A100): en placas más viejas, lo normal es no ver mejora.\n\n**TensorRT** es el kit de NVIDIA que convierte un modelo entrenado en un programa específico para una GPU. Tiene dos partes: un **constructor** (*builder*) que compila y un **entorno de ejecución** (*runtime*) que carga y corre. El constructor prueba varias implementaciones de cada capa y elige el núcleo más rápido para **esa** GPU, fusiona operaciones y produce un **motor** (*engine*, también llamado *plan*) serializado. Dos consecuencias: el motor no es portable, si cambiás de GPU o de versión hay que volver a construirlo; y la conversión desde ONNX exige que **todas** las operaciones del modelo estén soportadas por TensorRT o que escribas un *plugin* propio. La herramienta de línea de comandos `trtexec` construye el motor a partir del ONNX.\n\n**Para microcontroladores** el camino es otro: TensorFlow Lite Micro, con el modelo convertido a int8 y grabado como un arreglo en la flash, como vimos en L-145. En todos los casos la regla es la misma: **medir en el dispositivo real**, porque una operación que el motor no soporta puede volver al CPU y arruinar la latencia aunque el resto vuele."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Exportar a ONNX, cuantizar con ONNX Runtime y comparar (no ejecutado)",
+      "lenguaje": "python",
+      "codigo": "# Requiere: pip install torch torchvision onnx onnxruntime  (no se ejecutó acá)\nimport numpy as np, torch, torchvision.models as models\nimport onnxruntime as ort\nfrom onnxruntime.quantization import quantize_dynamic, QuantType\nimport torch.nn.utils.prune as prune\n\nmodelo = models.resnet18(weights=models.ResNet18_Weights.DEFAULT).eval()\n\n# 1) Poda por magnitud no estructurada del 50 % en cada convolución (y se vuelve permanente)\nfor m in modelo.modules():\n    if isinstance(m, torch.nn.Conv2d):\n        prune.l1_unstructured(m, name=\"weight\", amount=0.5)\n        prune.remove(m, \"weight\")\n# (en un proyecto real, acá se reentrena unas épocas antes de seguir)\n\n# 2) Exportar a ONNX con el tamaño del lote dinámico\nx = torch.randn(1, 3, 224, 224)\ntorch.onnx.export(modelo, x, \"resnet18.onnx\", input_names=[\"imagen\"], output_names=[\"logits\"],\n                  dynamic_axes={\"imagen\": {0: \"lote\"}, \"logits\": {0: \"lote\"}})\n\n# 3) Cuantización dinámica de los pesos a int8 (para CNN conviene quantize_static con calibración)\nquantize_dynamic(\"resnet18.onnx\", \"resnet18_int8.onnx\", weight_type=QuantType.QInt8)\n\n# 4) Comparar salidas y verificar que el modelo exportado coincide con el original\nwith torch.no_grad():\n    ref = modelo(x).numpy()\nfor archivo in [\"resnet18.onnx\", \"resnet18_int8.onnx\"]:\n    sesion = ort.InferenceSession(archivo, providers=[\"CPUExecutionProvider\"])\n    sal = sesion.run(None, {\"imagen\": x.numpy()})[0]\n    print(archivo, \"máx |dif| =\", np.abs(sal - ref).max(), \" misma clase:\", sal.argmax() == ref.argmax())\n",
+      "pie": "Necesita PyTorch, torchvision, onnx y onnxruntime (pip install torch torchvision onnx onnxruntime); no se ejecutó acá. El flujo es el de la documentación de ONNX Runtime y del ejemplo de TensorRT con ResNet; los ejemplos en numpy de esta lección muestran las mismas cuentas en un modelo de juguete que sí corre."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Construir un motor de TensorRT desde ONNX (no ejecutado)",
+      "lenguaje": "bash",
+      "codigo": "# Requiere una GPU NVIDIA con TensorRT instalado (no se ejecutó acá).\n# El comando es el del ejemplo oficial de despliegue con ONNX de TensorRT:\ntrtexec --onnx=resnet50/model.onnx --saveEngine=resnet_engine_intro.engine\n\n# El archivo .engine queda atado a esa GPU y a esa versión de TensorRT:\n# si cambia cualquiera de las dos, se vuelve a construir.\n",
+      "pie": "Comando copiado del tutorial «Example Deployment Using ONNX» de la documentación de TensorRT. Para int8, TensorRT toma el modelo en precisión completa más la calibración, o un ONNX en formato QDQ con las escalas ya puestas."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Las técnicas, lado a lado",
+      "columnas": [
+        "Técnica",
+        "Qué reduce",
+        "¿Reentrenar?",
+        "¿Acelera en hardware común?",
+        "Riesgo principal"
+      ],
+      "filas": [
+        [
+          "Cuantización int8 posentrenamiento",
+          "bits por número (4×)",
+          "no; calibrar con datos reales",
+          "sí, si hay aritmética entera o Tensor Cores int8",
+          "activaciones con valores extremos"
+        ],
+        [
+          "Cuantización 4 bits o menos",
+          "bits por número (8× o más)",
+          "conviene QAT o métodos como GPTQ (C-1509)",
+          "depende del motor",
+          "pérdida de exactitud visible"
+        ],
+        [
+          "Poda no estructurada",
+          "cantidad de pesos",
+          "sí, con máscara",
+          "no, salvo soporte de dispersión",
+          "comprime en disco pero no en tiempo"
+        ],
+        [
+          "Poda estructurada",
+          "canales, cabezas, capas",
+          "sí",
+          "sí: queda una red densa más chica",
+          "cae más la exactitud por peso quitado"
+        ],
+        [
+          "Destilación",
+          "tamaño de la arquitectura",
+          "es un entrenamiento completo",
+          "sí",
+          "el alumno no alcanza al maestro"
+        ],
+        [
+          "Aprendizaje federado",
+          "datos que salen del dispositivo",
+          "es otra forma de entrenar",
+          "no aplica",
+          "datos no IID, filtración por las actualizaciones"
+        ]
+      ],
+      "pie": "Se combinan: Deep Compression unió poda, cuantización y Huffman; el modelo federado de Gboard se cuantizó antes de mandarlo a los teléfonos."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Caso real: el teclado Gboard",
+      "md": "El paper *Federated Learning for Mobile Keyboard Prediction* (Hard y colegas, Google, 2018) cuenta cómo entrenaron con aprendizaje federado el modelo que sugiere la siguiente palabra en el teclado Gboard para teléfonos. Junta todo lo de esta lección:\n\n- **Un modelo pensado para el borde.** Una variante de LSTM llamada CIFG, de una sola capa con 670 unidades y unos **1,4 millones de parámetros**. Después de cuantizar los pesos, el modelo que se manda a los teléfonos pesa **1,4 MB**.\n- **Entrenamiento federado a escala.** Unos **1,5 millones de clientes**; el modelo convergió tras **3000 rondas**, en las que se procesaron unos 600 millones de oraciones, y cada ronda se cerraba con entre 100 y 500 actualizaciones de clientes.\n- **Condiciones de sistema.** Un teléfono solo participaba si estaba **cargando, conectado a una red sin costo por uso y sin usar**, con al menos 2 GB de memoria disponible.\n- **Resultado.** Medido sobre los datos que viven en los teléfonos, el modelo federado logró una exactitud *top-1* de **15,8 %** contra **15,0 %** del modelo entrenado en el servidor: una mejora relativa del 5 %. En producción, la métrica de *recall* de impresiones medida con usuarios reales fue 5,82 % contra 5,76 %.\n\nLa lección práctica: el modelo federado no solo protegió mejor los datos, también aprendió de una distribución más parecida a la real que la de los registros del servidor."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Errores comunes",
+      "columnas": [
+        "Error",
+        "Por qué engaña",
+        "Cómo pensarlo"
+      ],
+      "filas": [
+        [
+          "Medir el tamaño y no la latencia",
+          "el archivo bajó 4 veces",
+          "si el motor no tiene núcleos int8 para esa operación, descuantiza y corre en float: medí en el dispositivo"
+        ],
+        [
+          "Podar 90 % sin estructura y esperar 10× de velocidad",
+          "hay 10 veces menos pesos",
+          "una multiplicación densa tarda lo mismo con ceros; usá poda estructurada o un motor con soporte de dispersión"
+        ],
+        [
+          "Calibrar con datos que no son los reales",
+          "cualquier lote sirve para medir rangos",
+          "si los rangos de calibración no se parecen a los de producción, las activaciones se recortan o pierden resolución"
+        ],
+        [
+          "Cuantizar el cero con error",
+          "parece un detalle",
+          "el relleno y las ReLU generan muchos ceros; por eso z se elige para que el 0 sea exacto"
+        ],
+        [
+          "Creer que el aprendizaje federado garantiza privacidad",
+          "los datos no salen",
+          "las actualizaciones filtran información: sumá agregación segura y privacidad diferencial"
+        ],
+        [
+          "Subir las pasadas locales sin medir",
+          "más trabajo local, menos rondas",
+          "con datos no IID cada cliente se aleja del óptimo común; E se ajusta"
+        ],
+        [
+          "Construir el motor de TensorRT en una GPU y usarlo en otra",
+          "es el mismo modelo",
+          "el motor está compilado para esa GPU y esa versión: se reconstruye en el destino"
+        ]
+      ]
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: comprimí y federá a mano",
+      "md": "Resolvé con lápiz y calculadora. Después comprobá con los programas de la lección.",
+      "pasos": [
+        "Cuantizá de forma simétrica a int8 (de −127 a 127) los pesos [−0,5; 0,2; 0,9]. ¿Qué escala usás, qué enteros quedan y qué valores reales recuperás?",
+        "Calculá la softmax de los logits [3, 1, 0] con T = 1 y con T = 4. ¿Qué cambia y por qué le sirve al alumno?",
+        "En una ronda de FedAvg participan tres clientes con 100, 300 y 600 ejemplos. Un peso del modelo vale 0,2; 0,5 y 0,8 en cada uno. ¿Cuánto vale en el modelo global?",
+        "Un detector de 25 millones de parámetros tiene que entrar en 16 MB de memoria. ¿Alcanza con int8? ¿Y con int4? Si además una poda estructurada saca alrededor del 40 % de los parámetros, ¿cuánto ocupa en int8?"
+      ],
+      "listo": "Tenés escala, enteros y error de la cuantización; dos distribuciones con su interpretación; el promedio federado ponderado; y la cuenta de memoria con una decisión justificada.",
+      "solucion": "**1.** s = 0,9 / 127 = **0,0070866**. −0,5 / s = −70,56 → **−71**; 0,2 / s = 28,22 → **28**; 0,9 / s = **127**. Recuperás −71·s = **−0,5031**, 28·s = **0,1984** y **0,9**: errores de 0,0031 y 0,0016, menores que s/2. **2.** Con T = 1: [**0,844; 0,114; 0,042**]. Con T = 4: [**0,481; 0,292; 0,227**]. La clase ganadora es la misma, pero a T = 4 se ve que la segunda clase se parece bastante más que la tercera: esa información sobre similitudes es la que transmiten los objetivos blandos. **3.** Las fracciones son 0,1; 0,3 y 0,6: w = 0,1·0,2 + 0,3·0,5 + 0,6·0,8 = 0,02 + 0,15 + 0,48 = **0,65**. Un promedio sin ponderar daría 0,5: el cliente con más datos pesa más. **4.** En int8 ocupa 25 MB: **no entra**. En int4, 12,5 MB: entra, aunque con 4 bits conviene QAT y medir la exactitud. Sacando el 40 % de los parámetros quedan unos 15 millones, 15 MB en int8: **entra justo**, sin escalas ni activaciones, así que en la práctica conviene la poda más int8 con margen o int4."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Llevar un modelo al borde es una cuenta de **bytes, operaciones y energía**. La **cuantización** guarda cada número con menos bits ($x \\approx s(q - z)$) y, con aritmética entera, acelera; la **poda** saca pesos o estructuras que no aportan, y solo acelera de verdad si es estructurada; la **destilación** entrena un alumno chico con los objetivos blandos de un maestro grande. Cuando los datos viven repartidos en millones de dispositivos, el **aprendizaje federado** entrena sin moverlos: cada cliente trabaja local y el servidor promedia ponderando por cantidad de ejemplos. Al final, **ONNX** lleva el modelo a cualquier motor y **TensorRT** lo compila para una GPU concreta. Y siempre: medir en el dispositivo real."
+    }
+  ],
+  "resumen": [
+    "La IA en el borde corre modelos en el dispositivo por latencia, conectividad, privacidad, costo y energía, con memoria y cómputo limitados: bytes = parámetros × bytes por parámetro.",
+    "La **cuantización** afín representa cada número como s·(q − z); con int8 ahorra 75 % de memoria, y la calibración, la granularidad por canal y el QAT controlan la pérdida.",
+    "La **poda** por magnitud con reentrenamiento elimina la mayoría de los pesos casi sin perder exactitud, pero solo la estructurada acelera en hardware común; Deep Compression llevó AlexNet de 240 MB a 6,9 MB.",
+    "La **destilación** entrena un alumno chico con los objetivos blandos de un maestro a temperatura T, y puede aprovechar datos sin etiquetar.",
+    "El **aprendizaje federado** con FedAvg entrena sin mover los datos, reduce las rondas de comunicación frente a FedSGD y debe lidiar con datos no IID y con la privacidad de las actualizaciones.",
+    "**ONNX** describe el grafo sin depender del framework, **ONNX Runtime** lo corre con distintos proveedores de ejecución y **TensorRT** lo compila en un motor específico para una GPU NVIDIA."
+  ],
+  "glosario": [
+    {
+      "es": "IA en el borde",
+      "en": "edge AI",
+      "def": "Ejecutar modelos de IA en el dispositivo donde se generan los datos, en lugar de en un servidor remoto."
+    },
+    {
+      "es": "Cuantización",
+      "en": "quantization",
+      "def": "Representar pesos y activaciones con enteros de pocos bits mediante una escala y un punto cero."
+    },
+    {
+      "es": "Poda estructurada",
+      "en": "structured pruning",
+      "def": "Eliminar bloques enteros de una red (canales, neuronas, cabezas o capas) para obtener una red densa más chica."
+    },
+    {
+      "es": "Destilación de conocimiento",
+      "en": "knowledge distillation",
+      "def": "Entrenar un modelo alumno para que imite las salidas de un modelo maestro más grande."
+    },
+    {
+      "es": "Objetivos blandos",
+      "en": "soft targets",
+      "def": "Distribución de probabilidad completa que da el maestro, suavizada con una temperatura, usada para entrenar al alumno."
+    },
+    {
+      "es": "Aprendizaje federado",
+      "en": "federated learning",
+      "def": "Entrenamiento de un modelo común en muchos dispositivos que se quedan con sus datos y solo envían actualizaciones del modelo."
+    },
+    {
+      "es": "Datos no IID",
+      "en": "non-IID data",
+      "def": "Datos que no son independientes ni idénticamente distribuidos entre clientes: cada uno ve una distribución distinta."
+    },
+    {
+      "es": "TensorRT",
+      "en": "TensorRT",
+      "def": "Kit de NVIDIA que compila un modelo entrenado en un motor de inferencia optimizado para una GPU concreta."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Un modelo de 25 millones de parámetros, ¿cuánto ocupa en int8?",
+      "opciones": [
+        "100 MB",
+        "50 MB",
+        "25 MB",
+        "12,5 MB"
+      ],
+      "correcta": 2,
+      "explicacion": "Un byte por parámetro: **25 MB**. En float32 serían 100 MB y en int4, 12,5 MB."
+    },
+    {
+      "pregunta": "¿Por qué una poda no estructurada del 90 % suele no acelerar una GPU que multiplica matrices densas?",
+      "opciones": [
+        "Porque la matriz sigue teniendo el mismo tamaño y se multiplica igual, con ceros",
+        "Porque la poda aumenta la cantidad de parámetros",
+        "Porque la GPU no puede leer pesos en cero",
+        "Porque la poda obliga a usar float64"
+      ],
+      "correcta": 0,
+      "explicacion": "Los ceros siguen ahí: sin formato disperso y soporte del hardware, la cuenta tarda lo mismo. La **poda estructurada** sí deja una red más chica."
+    },
+    {
+      "pregunta": "En la destilación de Hinton y colegas, ¿para qué sirve subir la temperatura T?",
+      "opciones": [
+        "Para acelerar la inferencia del maestro",
+        "Para que la softmax sea más puntiaguda",
+        "Para ablandar la distribución y que se vean las probabilidades de las otras clases",
+        "Para reemplazar las etiquetas verdaderas por ruido"
+      ],
+      "correcta": 2,
+      "explicacion": "Con T alta, los **objetivos blandos** muestran qué clases se parecen; el término se multiplica por T² para mantener su peso."
+    },
+    {
+      "pregunta": "En FedAvg, ¿cómo combina el servidor los modelos de los clientes?",
+      "opciones": [
+        "Se queda con el del cliente con menor pérdida",
+        "Los promedia ponderando por la cantidad de ejemplos de cada cliente",
+        "Concatena los datos de todos y reentrena",
+        "Promedia los gradientes de un solo paso sin entrenar localmente"
+      ],
+      "correcta": 1,
+      "explicacion": "w ← Σ (n_k/n)·w_k. Promediar gradientes de un solo paso es **FedSGD**, el caso particular con E = 1 y B = ∞."
+    },
+    {
+      "pregunta": "¿Qué pasa con un motor de TensorRT construido en una GPU si lo llevás a otra GPU distinta?",
+      "opciones": [
+        "Anda igual, porque viene de ONNX",
+        "Anda pero más lento",
+        "Se convierte solo a ONNX",
+        "Hay que volver a construirlo: el motor es específico del hardware"
+      ],
+      "correcta": 3,
+      "explicacion": "El constructor elige núcleos para **esa** GPU; el motor serializado no es portable entre GPUs ni versiones."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "University of Oxford, AIMS CDT, «CDT Taught Modules»: lista de módulos del primer año, entre ellos Deep Learning in Distributed & Constrained Systems",
+      "url": "https://aims.robots.ox.ac.uk/study/modules"
+    },
+    {
+      "nombre": "Han, Mao y Dally, «Deep Compression: Compressing Deep Neural Networks with Pruning, Trained Quantization and Huffman Coding» (arXiv 1510.00149)",
+      "url": "https://arxiv.org/abs/1510.00149"
+    },
+    {
+      "nombre": "Hinton, Vinyals y Dean, «Distilling the Knowledge in a Neural Network» (arXiv 1503.02531)",
+      "url": "https://arxiv.org/pdf/1503.02531"
+    },
+    {
+      "nombre": "McMahan y colegas, «Communication-Efficient Learning of Deep Networks from Decentralized Data» (arXiv 1602.05629)",
+      "url": "https://arxiv.org/pdf/1602.05629"
+    },
+    {
+      "nombre": "Jacob y colegas, «Quantization and Training of Neural Networks for Efficient Integer-Arithmetic-Only Inference» (arXiv 1712.05877)",
+      "url": "https://arxiv.org/abs/1712.05877"
+    },
+    {
+      "nombre": "Hard y colegas, «Federated Learning for Mobile Keyboard Prediction» (arXiv 1811.03604)",
+      "url": "https://arxiv.org/pdf/1811.03604"
+    },
+    {
+      "nombre": "Documentación de ONNX Runtime: «Quantize ONNX models»",
+      "url": "https://onnxruntime.ai/docs/performance/model-optimizations/quantization.html"
+    },
+    {
+      "nombre": "Documentación de NVIDIA TensorRT: «Example Deployment Using ONNX»",
+      "url": "https://docs.nvidia.com/deeplearning/tensorrt/latest/getting-started/quick-start-onnx-deployment.html"
+    }
+  ],
+  "verificado": "2026-12-21",
+  "videos": [
+    {
+      "titulo": "¡IA 4x más pequeña y veloz! El secreto de la cuantización",
+      "url": "https://www.youtube.com/watch?v=15ouHm6hMVc",
+      "idioma": "es",
+      "tema": "cuantización de modelos de IA",
+      "verificado": "2026-12-21"
+    },
+    {
+      "titulo": "Aprendizaje federado: el poder de la colaboración",
+      "url": "https://www.youtube.com/watch?v=omskKuDui1g",
+      "idioma": "es",
+      "tema": "aprendizaje federado",
+      "verificado": "2026-12-21"
+    },
+    {
+      "titulo": "What is Knowledge Distillation?",
+      "url": "https://www.youtube.com/watch?v=JodeQwmp78I",
+      "idioma": "en",
+      "tema": "destilación de conocimiento",
+      "verificado": "2026-12-21"
+    }
+  ]
+}
