@@ -10,6 +10,11 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.72.1] - 2026-12-21
+
+### Agregado
+- Exámenes finales de los seis programas de Learn por escalón (Doctorado, Maestría, Posgrado, Programa terciario, Certificaciones y Curso Learn), 15 preguntas integradoras cada uno.
+
 ## [1.72.0] - 2026-12-21
 
 ### Agregado
