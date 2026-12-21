@@ -10,6 +10,14 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.67.0] - 2026-12-21
+
+### Agregado
+- **Inglés I y II con lecciones propias.** El módulo Inglés I y II del Programa completo Learn tenía 0 lecciones. Ahora tiene cuatro de inglés técnico, armadas con los contenidos mínimos de Inglés I e Inglés II de la Ordenanza 2188 de la UTN: L-152 (estrategias para leer documentación de IA en inglés), L-153 (gramática para textos técnicos: tiempos, modales, voz pasiva y conectores), L-154 (leer papers de IA) y L-155 (escribir y hablar en inglés: paráfrasis, abstracts, issues y presentaciones).
+- **Siete lecciones nuevas del Programa completo Learn** con temas que piden grados, posgrados y doctorados y que ninguna lección cubría: L-113 Sistemas cognitivos, L-117 Interacción humano-IA, L-118 Ciencia cognitiva computacional, L-125 Pensamiento científico y manejo de la información, L-126 Ética profesional y políticas de la computación, L-127 Cálculo en varias variables y L-131 Optimización con restricciones. Van en cuatro módulos nuevos (M26 a M29) y cubren 29 de los 81 temas que faltaban; los que quedan están en [docs/temas-sin-cubrir.md](docs/temas-sin-cubrir.md).
+- 54 términos nuevos en el diccionario y 63 videos candidatos (la acción "Videos" elige los mejores).
+- `tools/modulos/integrar_l.py` (integra lecciones nuevas del Programa completo Learn y marca sus temas como cubiertos) y `tools/modulos/temas_sin_cubrir.py` (regenera la lista de temas que faltan).
+
 ## [1.66.1] - 2026-12-21
 
 ### Agregado
