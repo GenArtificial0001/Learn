@@ -10,6 +10,11 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.71.2] - 2026-12-21
+
+### Agregado
+- Examen final de la Especialización en Ciencia de Datos del ITBA: 15 preguntas integradoras.
+
 ## [1.71.1] - 2026-12-21
 
 ### Agregado
