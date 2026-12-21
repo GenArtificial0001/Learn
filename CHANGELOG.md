@@ -10,6 +10,11 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.69.1] - 2026-12-21
+
+### Agregado
+- Videos para las 11 lecciones del Programa completo Learn que habían salido sin videos (L-156, L-157, L-158, L-161, L-162, L-165, L-166, L-167, L-168, L-169 y L-170): 3 provisorios en cada una y 62 candidatos; la acción "Videos" elige los mejores por vistas y "me gusta".
+
 ## [1.69.0] - 2026-12-21
 
 ### Agregado
