@@ -10,6 +10,13 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.73.3] - 2026-12-22
+
+### Agregado
+- **Actualización diaria del 22/12**: 6 novedades del 21/12: Claude Opus 5.6 y Sonnet 5.6, el límite de velocidad a la automejora que prueba Anthropic, la versión 2 de la constitución de Claude, OpenAI Voyager con su primer modelo GPT-Ada, físicos que usan GPT-Ada en teoría M y en la simulación del Modelo Estándar, y GPT-6.2 Cyber.
+- **Lección N-008: IA que demuestra teoremas**: asistentes de demostración, Lean y cómo se confía en una prueba, con un verificador en Python, el pass@k de DeepSeek-Prover-V2 en miniF2F y los casos de esta semana.
+- **Diccionario**: 7 términos nuevos completos (núcleo de confianza, enunciado formal, Curry-Howard, modus ponens, AlphaProof, corrigibilidad y GPT-Ada), variantes nuevas en 6 términos y 3 a la cola. Videos candidatos para N-008 y para 5 términos.
+
 ## [1.73.2] - 2026-12-21
 
 ### Arreglado
