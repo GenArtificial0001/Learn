@@ -1180,7 +1180,7 @@
     const ant = C.escalones[i - 1], sig = C.escalones[i + 1];
     const fila = (t, v) => (v ? `<div><dt>${esc(t)}</dt><dd>${esc(v)}</dd></div>` : "");
     app.innerHTML = `
-      <p class="small muted no-voz migas">Estudiá en Learn los programas de › ${esc(e.n)}. ${esc(e.titulo)}</p>
+      <p class="small muted no-voz migas"><a href="#/temario">Programa de Estudio Learn</a> › Programas que reúne › ${esc(e.n)}. ${esc(e.titulo)}</p>
       <h1>${esc(e.n)}. ${esc(e.titulo)}</h1>
       ${e.sub ? `<p class="lead">${esc(e.sub)}</p>` : ""}
       <div class="card">${md(e.md || "")}</div>
