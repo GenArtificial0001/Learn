@@ -6,7 +6,18 @@ Todo el contenido va en **español rioplatense** (voseo), con los términos téc
 
 ## 0. Antes de empezar
 
-1. Traé lo último: `git pull origin main`.
+**Candado de tareas programadas (pedido del responsable, 23/12/2026).** Dos IA trabajan sobre este repo y la actualización diaria se hizo dos veces el mismo día (18 y 19/12). Para que no vuelva a pasar, toda tarea programada (`actualizacion-diaria` y cualquier otra que se sume) sigue este protocolo con [status/tareas-programadas.json](status/tareas-programadas.json), antes de gastar tokens en el trabajo:
+
+1. `git pull origin main` y leé el archivo.
+2. Si para la fecha de hoy (hora de Buenos Aires) la tarea figura `"hecha"`, o `"en curso"` con `inicio` de hace menos de 2 horas, **pará sin hacer nada**.
+3. Si no, agregá al principio de `tareas` `{"tarea": "actualizacion-diaria", "fecha": "AAAA-MM-DD", "estado": "en curso", "por": "<tu nombre>", "inicio": "<fecha y hora ISO con -03:00>"}` (o actualizá la entrada vieja de ese día), y hacé commit y push **solo de ese archivo** antes de empezar.
+4. Si el push es rechazado, `git pull`, volvé a leer el archivo y aplicá el paso 2.
+5. Al terminar, cambiá esa entrada a `"estado": "hecha"` con `"fin"` y `"version"`, y subila junto con el trabajo.
+6. Si falla, dejala en `"estado": "fallida"` con `"motivo"`, y subila.
+
+Cada IA usa siempre el mismo nombre en `por` (la sesión de Claude Duet usa `"Claude Duet"`). Una entrada por tarea y fecha; las más nuevas primero.
+
+1. Traé lo último: `git pull origin main` (ya lo hiciste en el candado de arriba).
 2. Leé estos tres archivos para saber dónde quedó la web:
    - `data/progreso.json`: `proximo.temario` (próxima lección del temario), `proximo.tipo` (`temario` o `novedad`), `bloque_n_pendientes` (temas nuevos en espera) y `actualizaciones` (registro; la última entrada dice cuándo fue la corrida anterior).
    - `data/lecciones/indice.json`: lecciones ya publicadas. **Nunca publiques una que ya esté ahí.**

@@ -10,6 +10,11 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.73.6] - 2026-12-23
+
+### Agregado
+- **Candado de tareas programadas**: `status/tareas-programadas.json` registra cada tarea programada por fecha (en curso, hecha o fallida, quién y qué versión). Antes de la actualización diaria, cada IA lo lee y lo marca, así no se hace dos veces el mismo día. Protocolo en UPDATE.md, sección 0, y en AUTOMATIZACION.md.
+
 ## [1.73.5] - 2026-12-23
 
 ### Agregado

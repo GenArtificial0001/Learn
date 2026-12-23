@@ -17,6 +17,7 @@ Todo lo que se actualiza solo, cuándo corre, qué hace y dónde queda registrad
 - **Qué registra:** `data/novedades.json`, la lección nueva en `data/lecciones/` y `data/indice.json`, `data/diccionario.json`, `data/progreso.json`, `data/videos_candidatos.json` y una entrada nueva en [CHANGELOG.md](CHANGELOG.md).
 - **Avisos:** escribe en el chat de Claude Duet solo si algo falla.
 - **Cómo corre desde el 17/12/2026:** la rutina programada no tiene permiso para subir a este repositorio, así que a las 00:00 solo deja el aviso "Learn: hora de la actualización diaria" en el chat, y la sesión de Claude que lleva el proyecto hace la actualización completa y la sube. **Si el proyecto pasa a otra IA o a otra cuenta, esto no corre solo**: hay que hacerlo a mano siguiendo UPDATE.md.
+- **Candado contra el trabajo doble (23/12/2026):** antes de empezar, cada IA lee y marca [status/tareas-programadas.json](status/tareas-programadas.json) como dice UPDATE.md, sección 0; si la tarea de hoy ya está hecha o en curso, no la repite.
 - Hasta el 16/12/2026 corría tres veces por día (6, 12 y 17 hs).
 
 ## 2. Acción de GitHub "Videos"
