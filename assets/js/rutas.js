@@ -23,7 +23,7 @@
 
   // nombre interno → carpeta, y el parámetro que lleva (si lleva)
   const SECCIONES = {
-    temario: { dir: "temario" },
+    temario: { dir: "temario", param: "modulo" },
     "carreras-universitarias": { dir: "carreras-universitarias" },
     practica: { dir: "practica", param: "ruta" },
     carreras: { dir: "carreras", param: "modulo" },

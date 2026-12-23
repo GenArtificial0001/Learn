@@ -834,7 +834,7 @@
     </article>`;
   }
 
-  async function vistaTemario() {
+  async function vistaTemario(abrir) {
     const d = await datos();
     const { temario, indice } = d;
     const des = desgloseAvance(d), av = avanceDe(d);
@@ -866,7 +866,13 @@
           ${b.modulos.map((m) => {
             const mp = m.lecciones.filter((l) => pub.has(l.id)).length;
             const pc = m.lecciones.length ? (mp / m.lecciones.length) * 100 : 0;
-            return `<details class="card modulo" ${b.id === "A" || b.id === "N" ? "open" : ""}>
+            const nomProg = (pid) => { const q = ((d.carreras && d.carreras.programas) || []).find((y) => y.id === pid); return q ? `${String(q.institucion).split(",")[0]} · ${q.nombre}` : pid; };
+            const comps = (m.complementos || []).map((c) => {
+              const ls = c.lecciones.filter((x) => pub.has(x));
+              if (!ls.length) return "";
+              return `<li><span>${mdInline(c.tema)} <span class="small muted">(${esc(nomProg(c.programa))})</span></span><span class="pm-tema-lec no-voz">${ls.map((x) => `<a href="#/leccion/${esc(x)}">${Ico("libro")} ${esc(x)} · ${esc(pub.get(x).titulo)}</a>${est[x] ? ` <span class="chip ok">${Ico("check")}</span>` : ""}`).join("")}</span></li>`;
+            }).join("");
+            return `<details class="card modulo" id="mod-${esc(m.id)}" ${abrir ? (abrir === m.id ? "open" : "") : b.id === "A" || b.id === "N" ? "open" : ""}>
               <summary><span>${esc(m.titulo)} <span class="base">· ${esc(m.base)}</span></span><span class="muted small">${mp}/${m.lecciones.length}</span></summary>
               <div class="barra" style="margin-top:8px"><span style="width:${pc}%"></span></div>
               ${m.nota ? `<p class="small muted">${esc(m.nota)}</p>` : ""}
@@ -882,6 +888,7 @@
                   </li>`;
                 }).join("") || '<li class="pendiente"><span class="small muted">Todavía no hay lecciones acá.</span></li>'}
               </ul>
+              ${comps ? `<div class="complementos"><b class="small">Para completar temas de los programas</b><p class="small muted">Estas lecciones completan temas que este módulo trata más corto que el programa de origen. Ya son parte del Programa de Estudio Learn: suman a tu avance y entran en el examen final.</p><ul class="pm-temas pm-temas-lec">${comps}</ul></div>` : ""}
             </details>`;
           }).join("")}
         </section>`;
@@ -902,6 +909,7 @@
     buscar.addEventListener("input", aplicar);
     filtro.addEventListener("change", aplicar);
     app.querySelector(".voz-todas")?.addEventListener("click", () => escucharLecciones(indice));
+    if (abrir) { const md = document.getElementById("mod-" + abrir); if (md) { md.open = true; md.scrollIntoView({ block: "start" }); } }
   }
 
   async function vistaPractica(abrir) {
@@ -1337,7 +1345,7 @@
     app.innerHTML = `
       <article class="leccion">
         <div class="leccion-head">
-          <p class="small muted no-voz migas"><button type="button" class="btn-volver" data-padre="${infoG ? "#/programa/" + esc(infoG.programa.id) : infoC ? "#/carreras" : infoP ? "#/practica/" + esc(infoP.ruta.id) : "#/temario"}" aria-label="Volver a la página anterior">← Volver</button> ${infoG ? `${enlaceEscalon(escalonDe(carreras, infoG.programa))} › <a href="#/programa/${esc(infoG.programa.id)}">${esc(infoG.programa.institucion)} · ${esc(infoG.programa.nombre)}</a> › Módulo ${infoG.n}` : infoC ? `<a href="#/carreras">Carrera de AI Engineer</a> › <a href="#/carreras/${esc(infoC.modulo.id)}">${esc(infoC.modulo.titulo)}</a>` : infoP ? `<a href="#/practica">Programa de Empresas</a> › <a href="#/practica/${esc(infoP.ruta.id)}">${esc(infoP.ruta.titulo)}</a>` : `<a href="#/temario">Programa de Estudio Learn</a> › ${esc(info ? info.modulo.titulo : (L.modulo || "Novedades"))}`}</p>
+          <p class="small muted no-voz migas"><button type="button" class="btn-volver" data-padre="${infoG ? "#/programa/" + esc(infoG.programa.id) : infoC ? "#/carreras" : infoP ? "#/practica/" + esc(infoP.ruta.id) : "#/temario"}" aria-label="Volver a la página anterior">← Volver</button> ${infoG ? `${enlaceEscalon(escalonDe(carreras, infoG.programa))} › <a href="#/programa/${esc(infoG.programa.id)}">${esc(infoG.programa.institucion)} · ${esc(infoG.programa.nombre)}</a> › Módulo ${infoG.n}` : infoC ? `<a href="#/carreras">Carrera de AI Engineer</a> › <a href="#/carreras/${esc(infoC.modulo.id)}">${esc(infoC.modulo.titulo)}</a>` : infoP ? `<a href="#/practica">Programa de Empresas</a> › <a href="#/practica/${esc(infoP.ruta.id)}">${esc(infoP.ruta.titulo)}</a>` : `<a href="#/temario${info ? "/" + esc(info.modulo.id) : ""}">Programa de Estudio Learn</a> › ${esc(info ? info.modulo.titulo : (L.modulo || "Novedades"))}`}${info && (infoG || infoC || infoP) ? ` <a class="volver-learn" href="#/temario/${esc(info.modulo.id)}">${Ico("anterior")} Volver al Programa de Estudio Learn</a>` : ""}</p>
           <h1>${esc(L.titulo)}</h1>
           ${L.subtitulo ? `<p class="lead">${esc(L.subtitulo)}</p>` : ""}
           <div>
@@ -2398,7 +2406,7 @@
     if (!volviendo) window.scrollTo(0, 0);
     try {
       if (r === "inicio") await vistaInicio();
-      else if (r === "temario") await vistaTemario();
+      else if (r === "temario") await vistaTemario(param ? decodeURIComponent(param) : null);
       else if (r === "carreras-universitarias") await vistaCarrerasUniversitarias();
       else if (r === "practica") await vistaPractica(param ? decodeURIComponent(param) : null);
       else if (r === "carreras") await vistaCarreras(param ? decodeURIComponent(param) : null);

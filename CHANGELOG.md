@@ -10,6 +10,14 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.78.0] - 2026-12-23
+
+### Agregado
+- **"Para completar temas de los programas" en el Programa de Estudio Learn (pedido del responsable)**: la revisión de profundidad encontró temas que una lección trata más corto que su programa. En 23 de ellos ya existe en Learn una lección que los completa: ahora el módulo correspondiente la enlaza debajo de sus lecciones, con el tema y el programa del que sale. Esas lecciones ya son parte del Programa de Estudio Learn, así que suman a tu avance y entran en el examen final.
+- **Volver al Programa de Estudio Learn**: una lección que se abre desde un programa, la Carrera o Empresas muestra un enlace para volver al módulo del Programa de Estudio Learn donde está. El enlace del Programa de Estudio Learn en la ruta de cada lección lleva directo a su módulo, abierto.
+- Se corrigió qué lección desarrolla 14 temas que estaban vinculados a una lección de otro tema (por ejemplo, "El hardware de hoy" ahora lleva a L-104 y "Qué es un algoritmo" a L-085).
+- Los 10 temas de la muestra que todavía no tienen ninguna lección que los complete quedan listados en `docs/revision-profundidad/sin-leccion.md`.
+
 ## [1.77.0] - 2026-12-23
 
 ### Agregado
