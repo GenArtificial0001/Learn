@@ -10,10 +10,10 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
-## [1.74.1] - 2026-12-23
+## [1.74.2] - 2026-12-23
 
 ### Arreglado
-- Menú: el porcentaje de cada programa va a la derecha sin apretar el nombre, el menú ya no se desborda de costado y la página de cada escalón dice que está dentro del Programa de Estudio Learn.
+- Menú: el porcentaje de cada programa va a la derecha sin apretar el nombre, el menú ya no se desborda de costado, las palabras largas no se cortan a la mitad, la marca de la categoría abierta se ve en toda la fila y la página de cada escalón dice que está dentro del Programa de Estudio Learn.
 
 ## [1.74.0] - 2026-12-23
 
