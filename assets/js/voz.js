@@ -512,7 +512,7 @@
         <label class="rp-lectura-l"><input type="checkbox" class="rp-lectura-auto"> Pantalla completa al escuchar</label>
         <label class="rp-seguir-l"><input type="checkbox" class="rp-seguir"> Seguir con la próxima lección</label>
       </div>
-      <div class="rp-aviso small" hidden>En iPhone y iPad la voz del navegador se corta si se bloquea la pantalla o cambiás de app. Dejá la web abierta mientras escuchás.</div>`;
+      <div class="rp-aviso small" hidden>En iPhone y iPad la voz del navegador no suena con el modo silencio activado (el sistema la trata como un aviso, no como música): sacá el silencio para escuchar. También se corta si se bloquea la pantalla o cambiás de app.</div>`;
     document.body.appendChild(barra);
     barra.querySelector(".rp-play").onclick = () => (sonando ? pausar() : seguir());
     barra.querySelector(".rp-prev").onclick = () => saltar(-1);

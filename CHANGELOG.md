@@ -10,6 +10,11 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.73.4] - 2026-12-22
+
+### Cambiado
+- **Aviso en iPhone sobre el modo silencio**: los intentos de la 1.73.2 no lograron que la voz del navegador siga el volumen multimedia; en iPhone el sistema la silencia con el modo silencio. El reproductor ahora lo dice en su aviso de iPhone. Hasta la 1.18.x la web reproducía audio grabado (voz Piper en archivos mp3, con un elemento de audio), que sí sigue el volumen multimedia; volver a ese audio depende de dónde alojarlo.
+
 ## [1.73.3] - 2026-12-22
 
 ### Agregado
