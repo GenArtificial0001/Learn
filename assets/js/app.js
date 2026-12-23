@@ -295,7 +295,7 @@
   function avanceCurso(temario, practica, carreras) {
     const ids = new Set();
     ((carreras && carreras.modulos) || []).forEach((m) => m.lecciones.forEach((l) => ids.add(l.id)));
-    temario.bloques.filter((b) => b.id !== "N").forEach((b) => b.modulos.forEach((m) => m.lecciones.forEach((l) => ids.add(l.id))));
+    temario.bloques.forEach((b) => b.modulos.forEach((m) => m.lecciones.forEach((l) => ids.add(l.id))));
     (practica.rutas || []).forEach((r) => r.lecciones.forEach((l) => ids.add(l.id)));
     const est = leer(LS_ESTUDIADAS);
     const hechas = [...ids].filter((id) => est[id]).length;
@@ -2093,7 +2093,7 @@
     const pub = new Set(leccionesPublicadas(indice).map((l) => l.id));
     const mod = (m) => ({ id: m.id, titulo: m.titulo, lecciones: (m.lecciones || []).map((l) => l.id) });
     const out = [];
-    temario.bloques.filter((b) => b.id !== "N").forEach((b) => out.push({ id: "temario-" + b.id.toLowerCase(), grupo: "Programa de Estudio Learn", titulo: `Programa de Estudio Learn, bloque ${b.id}: ${b.titulo}`, modulos: b.modulos.map(mod) }));
+    temario.bloques.forEach((b) => out.push({ id: "temario-" + b.id.toLowerCase(), grupo: "Programa de Estudio Learn", titulo: `Programa de Estudio Learn, bloque ${b.id}: ${b.titulo}`, modulos: b.modulos.map(mod) }));
     if ((carreras.modulos || []).length) out.push({ id: "carrera", grupo: "Carrera y práctica", titulo: carreras.titulo || "Carrera de AI Engineer", modulos: carreras.modulos.map(mod) });
     if ((practica.rutas || []).length) out.push({ id: "practica", grupo: "Carrera y práctica", titulo: "Programa de Empresas", modulos: practica.rutas.map(mod) });
     (carreras.programas || []).forEach((p) => {

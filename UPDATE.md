@@ -138,6 +138,8 @@ Si una lección necesita un interactivo nuevo, se puede agregar en `assets/js/wi
 
 **Videos de YouTube.** Cada lección nueva lleva sus videos; ver la sección [Videos de YouTube](#videos-de-youtube-todas-las-corridas) más abajo.
 
+**Examen del bloque N (desde el 23/12/2026).** Si la lección nueva es `N-`, sumá 1 o 2 preguntas integradoras a `data/examenes/temario-n.json` que la combinen con otra lección `N-` ya publicada (mismo formato y mismas reglas que los otros bancos: 4 opciones de largo parejo, explicación que cite las lecciones). Así todos los módulos tienen preguntas en el examen final.
+
 **Publicala en el índice.** Agregá a `data/lecciones/indice.json`:
 
 ```json

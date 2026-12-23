@@ -10,6 +10,13 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.76.0] - 2026-12-23
+
+### Agregado
+- **Todos los módulos del Programa de Estudio Learn tienen preguntas en el examen final (pedido del responsable)**: 79 preguntas integradoras nuevas, escritas a partir de las lecciones que citan. Bloque A: 16 (M26, M27, M28, M30, M31, M34, M38 y M39). Bloque B: 6 (M29, M32 y M35). Bloque C: 12 (M24, M25, M33, M36, M37 y M40). Bloque D, nuevo: 39, tres por módulo. Bloque N, los temas que salen de las noticias: 12, y ahora es un curso con su examen final y su Certificación.
+- El examen sigue siendo al azar: cada vez sortea 10 preguntas del banco del bloque y 10 de los cuestionarios de 10 lecciones elegidas al azar, y mezcla el orden de las opciones. Con bancos más grandes, cada intento sale más distinto.
+- La actualización diaria suma 1 o 2 preguntas al examen del bloque N con cada lección nueva de las noticias (UPDATE.md).
+
 ## [1.75.0] - 2026-12-23
 
 ### Cambiado

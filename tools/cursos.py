@@ -28,8 +28,8 @@ def cursos():
     publicadas = {l["id"] for l in (idx["lecciones"] if isinstance(idx, dict) else idx)}
     out = []
     for b in tem["bloques"]:
-        if b["id"] == "N":
-            continue  # bloque N: temas salidos de noticias, crece todos los días; no es un curso cerrado
+        # el bloque N (temas salidos de las noticias) crece todos los días; desde el 23/12/2026 también es un curso con
+        # examen final (pedido del responsable: todos los módulos con preguntas de examen)
         out.append({"id": "temario-" + b["id"].lower(), "titulo": f"Programa de Estudio Learn, bloque {b['id']}: {b['titulo']}",
                     "modulos": [{"id": m["id"], "titulo": m["titulo"], "lecciones": [l["id"] for l in m["lecciones"]]} for m in b["modulos"]]})
     out.append({"id": "carrera", "titulo": car["titulo"],
