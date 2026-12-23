@@ -10,6 +10,16 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.73.5] - 2026-12-23
+
+### Agregado
+- **Actualización diaria del 23/12**: 4 novedades del 22/12: OpenAI exige un caso de seguridad aprobado para toda investigación con inferencia, un físico de Berkeley diseña con Claude un detector de materia oscura más barato, Mistral Discovery y ChatGPT para servicios financieros con GPT-6.3 Astra.
+- **Lección N-009: modelos de IA para atacar y defender sistemas**: uso dual y acceso escalonado, con la carrera entre atacante y defensor simulada en Python, las cifras de ExploitBench Plus y los programas de acceso de diciembre.
+- **Diccionario**: 10 términos nuevos completos (uso dual, acceso estructurado, ventana de exposición, divulgación responsable, prueba de penetración, parche de seguridad, ciberseguridad, Gemini Titanium, GPT-6.2 Cyber y Reflection AI). Videos candidatos para N-009 y para 6 términos.
+
+### Arreglado
+- Plagio en mosaico ya no tiene la variante "parche", que marcaba esa palabra común en cualquier texto.
+
 ## [1.73.4] - 2026-12-22
 
 ### Cambiado
