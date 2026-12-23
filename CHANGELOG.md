@@ -10,6 +10,13 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.74.0] - 2026-12-23
+
+### Cambiado
+- **Menú nuevo, por categorías (pedido del responsable)**: Inicio; **Programa de Estudio Learn** (antes Programa completo Learn), con los 7 escalones de programas que reúne adentro; **Programa de Empresas** (antes Aprendé a usar), con una subcategoría por tecnología (Empezá acá, Claude, ChatGPT, Gemini y Google AI Studio, Codex, Google Antigravity, Meta AI y modelos abiertos, Otras herramientas) y, al final, los Temas transversales (n8n, APIs de IA y Desarrollar con IA); y **Carreras universitarias**, con el Ciclo básico común, la Carrera de AI Engineer y la Carrera de Ciencia de Datos, en una página nueva (`carreras-universitarias/`). Al día, Mi avance y Acerca siguen abajo.
+- **Porcentaje en cada categoría y subcategoría del menú**: cuánto de sus lecciones publicadas marcaste como estudiadas, también en cada escalón y en cada programa. Cada categoría lleva a su página.
+- **Descripción del Programa de Estudio Learn**: reúne en un solo lugar todos los temas oficiales de los 89 programas de doctorado, maestría, posgrado, grado, terciario, certificaciones y cursos que Learn sigue, y ningún tema de esos programas queda sin su lección.
+
 ## [1.73.6] - 2026-12-23
 
 ### Agregado

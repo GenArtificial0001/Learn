@@ -30,11 +30,11 @@ def cursos():
     for b in tem["bloques"]:
         if b["id"] == "N":
             continue  # bloque N: temas salidos de noticias, crece todos los días; no es un curso cerrado
-        out.append({"id": "temario-" + b["id"].lower(), "titulo": f"Programa completo Learn, bloque {b['id']}: {b['titulo']}",
+        out.append({"id": "temario-" + b["id"].lower(), "titulo": f"Programa de Estudio Learn, bloque {b['id']}: {b['titulo']}",
                     "modulos": [{"id": m["id"], "titulo": m["titulo"], "lecciones": [l["id"] for l in m["lecciones"]]} for m in b["modulos"]]})
     out.append({"id": "carrera", "titulo": car["titulo"],
                 "modulos": [{"id": m["id"], "titulo": m["titulo"], "lecciones": [l["id"] for l in m["lecciones"]]} for m in car["modulos"]]})
-    out.append({"id": "practica", "titulo": "Aprendé a usar",
+    out.append({"id": "practica", "titulo": "Programa de Empresas",
                 "modulos": [{"id": r["id"], "titulo": r["titulo"], "lecciones": [l["id"] for l in r["lecciones"]]} for r in pra["rutas"]]})
     for p in car["programas"]:
         mods = []

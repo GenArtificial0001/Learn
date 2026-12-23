@@ -31,14 +31,14 @@
   // El asistente conoce todo Learn: diccionario, lecciones, Estudiá en Learn (carreras propias y sus materias),
   // la Carrera de AI Engineer, Aprendé a usar, el Temario, «Estudiá en Learn los programas de» (escalones, programas y materias)
   // y Novedades. Cada cosa es una "ficha" con su enlace; la búsqueda elige las fichas que van al modelo.
-  const TIPOS = { escalon: "Escalón", programa: "Programa", materia: "Materia", carrera: "Carrera de Learn", modulo: "Módulo", leccion: "Lección", ruta: "Aprendé a usar", rol: "Perfil", stack: "Herramientas", noticia: "Novedad" };
+  const TIPOS = { escalon: "Escalón", programa: "Programa", materia: "Materia", carrera: "Carrera de Learn", modulo: "Módulo", leccion: "Lección", ruta: "Programa de Empresas", rol: "Perfil", stack: "Herramientas", noticia: "Novedad" };
   // lo que se muestra primero cuando dos fichas empatan
   const PESO_TIPO = { escalon: 6, carrera: 5, programa: 5, ruta: 4, modulo: 3, materia: 3, rol: 3, stack: 2, noticia: 2, leccion: 1 };
   // lo que hace cada sección del menú (el menú en sí se lee de la página, así sigue los cambios)
   const SECCION = {
     "": "Página de inicio: lección más nueva, avance y novedades.",
-    temario: "Programa completo Learn (antes Grado Learn y Temario): el programa propio de Learn, en bloques y módulos, que suma lo que enseñan en IA los grados, posgrados, maestrías, doctorados y cursos del mundo; cada tema que un programa enseña y Learn no cubre se agrega acá como lección nueva.",
-    practica: "Aprendé a usar: rutas prácticas para usar herramientas de IA en el día a día.",
+    temario: "Programa de Estudio Learn (antes Grado Learn y Temario): el programa propio de Learn, en bloques y módulos, que suma lo que enseñan en IA los grados, posgrados, maestrías, doctorados y cursos del mundo; cada tema que un programa enseña y Learn no cubre se agrega acá como lección nueva.",
+    practica: "Programa de Empresas (antes Aprendé a usar): rutas prácticas para usar herramientas de IA en el día a día.",
     carreras: "Carrera de AI Engineer: qué hace un AI Engineer, sus perfiles, el stack y las lecciones en orden.",
     noticias: "Novedades de IA explicadas, con su fuente.",
     diccionario: "Diccionario de IA: cada sigla y término explicado, con lecciones y videos.",
@@ -163,7 +163,7 @@
     for (const b of (tem && tem.bloques) || []) {
       for (const m of b.modulos || []) {
         const ls = (m.lecciones || []).map(idDe).filter((id) => leccionPorId.has(id));
-        add({ tipo: "modulo", titulo: m.titulo, sub: `Programa completo Learn, bloque ${b.id}: ${b.titulo}`, enlace: ls.length ? `#/leccion/${ls[0]}` : "#/temario", buscar: `${m.base || ""} ${(m.lecciones || []).map((l) => l.titulo || "").join(" ")}`,
+        add({ tipo: "modulo", titulo: m.titulo, sub: `Programa de Estudio Learn, bloque ${b.id}: ${b.titulo}`, enlace: ls.length ? `#/leccion/${ls[0]}` : "#/temario", buscar: `${m.base || ""} ${(m.lecciones || []).map((l) => l.titulo || "").join(" ")}`,
           detalle: `${m.base ? `Base: ${m.base}\n` : ""}Lecciones:\n${listaLec(ls)}` });
       }
     }
@@ -189,7 +189,7 @@
     const propias = ((escu && escu.carreras) || []).map((c) => `- ${c.titulo}: #/${c.id} (${(c.modulos || []).length} materias)`);
     if (C.titulo) propias.push(`- ${C.titulo}: #/carreras`);
     if (propias.length) partes.push("Estudiá en Learn (carreras propias de Learn, gratis):\n" + propias.join("\n"));
-    if (pra && pra.rutas) partes.push("Aprendé a usar:\n" + pra.rutas.map((r) => `- ${r.titulo}: #/practica/${r.id}`).join("\n"));
+    if (pra && pra.rutas) partes.push("Programa de Empresas:\n" + pra.rutas.map((r) => `- ${r.titulo}: #/practica/${r.id}`).join("\n"));
     if ((C.escalones || []).length) {
       let t = `En «Estudiá en Learn los programas de» hay ${progs.length} programas de otras instituciones, en 7 escalones; cada programa tiene página en Learn con sus materias explicadas:`;
       for (const e of C.escalones) {

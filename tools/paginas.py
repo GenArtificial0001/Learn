@@ -17,8 +17,8 @@ RAIZ = pathlib.Path(__file__).resolve().parent.parent
 
 # carpeta → (título, descripción). Tienen que coincidir con SECCIONES de assets/js/rutas.js
 PAGINAS = {
-    "temario": ("Programa completo Learn", "Programa completo Learn: todo lo que enseñan en IA los grados, posgrados, maestrías, doctorados y cursos del mundo, en un solo programa de Learn."),
-    "practica": ("Aprendé a usar", "Rutas prácticas para usar Claude, ChatGPT, Gemini, Codex, Antigravity, n8n y APIs de IA, paso a paso."),
+    "temario": ("Programa de Estudio Learn", "Programa de Estudio Learn: Reúne en un solo lugar todos los temas oficiales de los 89 programas de doctorado, maestría, posgrado, grado, terciario, certificaciones y cursos que Learn sigue. Ningún tema de esos programas queda sin su lección."),
+    "practica": ("Programa de Empresas", "Rutas prácticas para usar Claude, ChatGPT, Gemini, Codex, Antigravity, n8n y APIs de IA, paso a paso."),
     "carreras": ("Carrera de AI Engineer", "La carrera de AI Engineer de Learn: perfiles, stack y 40 lecciones en orden para trabajar construyendo con IA."),
     "programa": ("Programa", "Un programa de estudio módulo por módulo: los temas oficiales de cada módulo y la lección que los desarrolla."),
     "leccion": ("Lección", "Una lección de Learn con explicación, diagramas, gráficos, glosario y cuestionario."),
@@ -29,6 +29,7 @@ PAGINAS = {
     "cambios": ("Cambios", "Qué cambió en cada versión de Learn."),
     "acerca": ("Acerca", "Qué es Learn, en qué se basa y cómo se actualiza."),
     "certificacion": ("Certificación", "Certificación de finalización de los cursos de Learn: cuestionarios, exámenes de módulo y examen final integrador. No es un título oficial."),
+    "carreras-universitarias": ("Carreras universitarias", "Las carreras propias de Learn: Ciclo básico común, Carrera de AI Engineer y Carrera de Ciencia de Datos, con tu avance en cada una."),
     "ciclo-basico": ("Ciclo básico común", "El ciclo básico común de Learn: probabilidad y estadística, álgebra lineal, análisis matemático, lógica, Python, algoritmos y bases de datos."),
     "ciencia-de-datos": ("Carrera de Ciencia de Datos", "La carrera de Ciencia de Datos de Learn: SQL, estadística aplicada, Pandas, visualización, Power BI, pipelines, machine learning, NLP y proyecto final."),
     "doctorado": ("01. Doctorado", "Doctorados (PhD) en Inteligencia Artificial e investigación: qué son, cuánto duran y cómo se entra."),
