@@ -347,8 +347,12 @@
   }
   function registrarApertura(d, id) {
     const a = avanceDe(d);
-    const c = cursosCertificables(d).find((x) => x.lecciones.includes(id));
-    AV.guardar(almacen, AV.registrarApertura(a, id, c ? c.id : null, Date.now()));
+    // una lección puede estar en varios cursos (por ejemplo, en su programa y en el Programa de Estudio Learn): se anota en todos
+    const cs = cursosCertificables(d).filter((x) => x.lecciones.includes(id));
+    const t = Date.now();
+    if (!cs.length) AV.registrarApertura(a, id, null, t);
+    cs.forEach((c) => AV.registrarApertura(a, id, c.id, t));
+    AV.guardar(almacen, a);
   }
   // avance y ahorro de cada curso: filas por id (cursos de Learn y programas) más el total
   function desgloseAvance(d) {

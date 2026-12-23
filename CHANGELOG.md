@@ -10,6 +10,13 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.75.0] - 2026-12-23
+
+### Cambiado
+- **Todo adentro del Programa de Estudio Learn (pedido del responsable)**: las 470 lecciones propias de los programas de doctorado, maestría, posgrado, grado, terciario, certificaciones y cursos ahora también están en el Programa de Estudio Learn, ordenadas por tema y de lo básico a lo avanzado. Van al módulo de su tema (por ejemplo, 32 de modelos de lenguaje en M04, 27 de robótica en M34, las de Python en M12) o, si no encajan en ninguno, a un **Bloque D nuevo, Especialización, aplicaciones y profesión**, con 13 módulos (aplicaciones con LLM, RAG, agentes, automatización, programación con agentes, SDD, harness y contexto, evaluación y producción, sistemas para LLM, IA en la nube, negocios, análisis de datos y posgrados). Se suman también 21 lecciones de la Carrera de AI Engineer y del Programa de Empresas que eran las únicas que explicaban algún tema oficial. Cada tema de los programas queda una sola vez: se revisó módulo por módulo y una sola lección era copia de otra (C-0805, el mismo curso de RAG con Azure que C-0914). Quedan afuera, con su motivo en `lecciones_fuera`, esa copia y Estudios Judaicos de ORT, que no es un tema de IA.
+- Abrir una lección anota "Continuar donde quedaste" en todos los cursos que la tienen, no solo en el primero.
+- `tools/validar.py` da error si una lección de un programa no está en ningún módulo del Programa de Estudio Learn. Regla en docs/specs/escalones.md.
+
 ## [1.74.2] - 2026-12-23
 
 ### Arreglado

@@ -512,6 +512,12 @@ def main():
     if None in (temario, indice, noticias, progreso):
         return
     ids_temario = {l["id"] for b in temario["bloques"] for m in b["modulos"] for l in m["lecciones"]}
+    # Programa de Estudio Learn (pedido del responsable, 23/12/2026): toda lección C- de un programa también está en algún
+    # módulo del temario, salvo las de "lecciones_fuera" (con su motivo). Así ningún tema de los programas queda afuera.
+    fuera = temario.get("lecciones_fuera") or {}
+    for l in indice.get("lecciones", []):
+        if str(l.get("id", "")).startswith("C-") and l["id"] not in ids_temario and l["id"] not in fuera:
+            errores.append(f"{l['id']}: es lección de un programa y no está en ningún módulo del Programa de Estudio Learn (data/temario.json); sumala al módulo de su tema o anotá en 'lecciones_fuera' por qué queda afuera")
     ids_practica = validar_practica()
     ids_carrera = validar_carreras()
     vistos, ordenes, lecciones = set(), set(), []

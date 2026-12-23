@@ -41,6 +41,8 @@ Un programa nuevo entra **completo** como cualquier programa de `data/carreras.j
 - El programa nuevo va **al final** de `programas`; no se reordena la lista (cambiaría el número de los que no tienen `pp`).
 - El submenú y la página del escalón lo muestran solos: no hace falta tocar `index.html` ni `app.js`.
 
+**Regla del 23/12/2026 (pedido del responsable): todo adentro del Programa de Estudio Learn.** Cada lección C- que se escriba para un programa también se suma, en `data/temario.json`, al módulo de su tema (o a un módulo del Bloque D, Especialización, aplicaciones y profesión, si no encaja en ninguno), con `{"id", "titulo", "fuentes": [institución]}`. Si es copia de otra que ya está o no es un tema de IA, datos, programación ni de la profesión, va en `lecciones_fuera` con su motivo. `tools/validar.py` da error si una C- no está en ningún lado.
+
 ## El programa de Learn de cada escalón (síntesis)
 
 Pedido del responsable de Learn (19/12/2026): en cada escalón, Learn arma **su propio programa**, un híbrido que recopila los temas de todos los programas de ese escalón para hacer "el mejor curso del mundo" de ese nivel, igual que el Temario recopila temas de distintas universidades. Ejemplos: "Maestría Learn en Inteligencia Artificial", "Posgrado Learn …".
