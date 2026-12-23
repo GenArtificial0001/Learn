@@ -36,6 +36,10 @@ def cursos():
                 "modulos": [{"id": m["id"], "titulo": m["titulo"], "lecciones": [l["id"] for l in m["lecciones"]]} for m in car["modulos"]]})
     out.append({"id": "practica", "titulo": "Programa de Empresas",
                 "modulos": [{"id": r["id"], "titulo": r["titulo"], "lecciones": [l["id"] for l in r["lecciones"]]} for r in pra["rutas"]]})
+    # una tecnología del Programa de Empresas = un curso con examen final y Certificación propios (23/12/2026)
+    for r in pra["rutas"]:
+        out.append({"id": "practica-" + r["id"], "titulo": f"Programa de Empresas: {r['titulo']}", "parte": True,
+                    "modulos": [{"id": "M01", "titulo": r["titulo"], "lecciones": [l["id"] for l in r["lecciones"]]}]})
     for p in car["programas"]:
         mods = []
         for i, m in enumerate(p.get("modulos", []), 1):

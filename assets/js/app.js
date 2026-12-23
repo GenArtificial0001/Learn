@@ -2096,6 +2096,8 @@
     temario.bloques.forEach((b) => out.push({ id: "temario-" + b.id.toLowerCase(), grupo: "Programa de Estudio Learn", titulo: `Programa de Estudio Learn, bloque ${b.id}: ${b.titulo}`, modulos: b.modulos.map(mod) }));
     if ((carreras.modulos || []).length) out.push({ id: "carrera", grupo: "Carrera y práctica", titulo: carreras.titulo || "Carrera de AI Engineer", modulos: carreras.modulos.map(mod) });
     if ((practica.rutas || []).length) out.push({ id: "practica", grupo: "Carrera y práctica", titulo: "Programa de Empresas", modulos: practica.rutas.map(mod) });
+    // cada tecnología del Programa de Empresas también es un curso, con su examen final y su Certificación (parte: no suma aparte al contador total)
+    (practica.rutas || []).forEach((r) => out.push({ id: "practica-" + r.id, grupo: "Programa de Empresas por tecnología", titulo: `Programa de Empresas: ${r.titulo}`, parte: true, modulos: [mod(r)] }));
     (carreras.programas || []).forEach((p) => {
       const ms = p.modulos || [];
       out.push({ id: p.id, grupo: "Programas", titulo: `${p.institucion} · ${p.nombre}`, pendientes: ms.filter((m) => !m.leccion).length,

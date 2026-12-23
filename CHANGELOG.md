@@ -10,6 +10,12 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.77.0] - 2026-12-23
+
+### Agregado
+- **Examen final y Certificación por tecnología en el Programa de Empresas (pedido del responsable)**: cada ruta (Empezá acá, Claude, ChatGPT, Gemini y Google AI Studio, Codex, Google Antigravity, Meta AI y modelos abiertos, Otras herramientas, n8n, APIs de IA y Desarrollar con IA) es ahora un curso propio en Certificación, con un banco de 12 preguntas integradoras escritas a partir de sus lecciones. Como los demás, el examen sortea 10 preguntas del banco y 10 de los cuestionarios de sus lecciones, y mezcla las opciones. El Programa de Empresas completo sigue teniendo su examen y su Certificación.
+- El contador total y el Dinero ahorrado no cuentan dos veces esas lecciones: cada tecnología es una parte del Programa de Empresas.
+
 ## [1.76.0] - 2026-12-23
 
 ### Agregado

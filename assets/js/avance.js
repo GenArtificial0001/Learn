@@ -154,7 +154,7 @@
     const idsProg = new Set(progs.map((p) => p.id));
     const propios = [], union = new Set();
     for (const c of cursos || []) {
-      if (idsProg.has(c.id)) continue;
+      if (idsProg.has(c.id) || c.parte) continue; // los programas, y las partes de un curso que ya cuenta (cada tecnología de Empresas), van aparte
       const ids = [...new Set(c.lecciones || [])];
       ids.forEach((id) => union.add(id));
       const hechas = ids.filter((id) => est[id]).length, total = ids.length;
