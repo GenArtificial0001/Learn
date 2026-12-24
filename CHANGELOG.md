@@ -10,6 +10,12 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.80.0] - 2026-12-24
+
+### Agregado
+- **05. Terciario: Tecnicatura Superior en Ciencia de Datos e Inteligencia Artificial de la Ciudad de Buenos Aires** (plan oficial RS-2022-3839-GCABA-MEDGC, la dicta entre otros el IFTS N° 12). Sus 11 materias técnicas, de Técnicas de Programación a Procesamiento Digital de Imágenes, cada una con su desarrollo completo, cómo se cursa en la tecnicatura y las lecciones de Learn que la explican. Examen final de 17 preguntas. No publica arancel.
+- **Programa terciario Learn**: ahora recopila los dos programas del escalón. Suma tres materias que la tecnicatura de la Ciudad enseña y ORT no (lógica computacional y circuitos, procesamiento del lenguaje natural y procesamiento digital de imágenes) y tres preguntas nuevas en su examen final.
+
 ## [1.79.3] - 2026-12-24
 
 ### Agregado

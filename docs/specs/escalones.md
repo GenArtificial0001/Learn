@@ -37,7 +37,7 @@ Un programa nuevo entra **completo** como cualquier programa de `data/carreras.j
 - `escalon`: el id del escalón (por ejemplo `"doctorado"`).
 - La etiqueta de la ficha sale de estos campos, en este orden: `duracion`, `modalidad`, `otorga` (opcional: qué título o certificado da, tal como lo dice la institución), `admision` (opcional: requisitos de admisión en un texto corto, tomado de la página oficial), `pais`, `costo` (precio) y `nivel`. Si un dato no está publicado, no se pone.
 - `lineas` (opcional, sobre todo en Doctorado y Maestrías): lista de 3 a 20 líneas de investigación del programa, cada una un texto corto tomado de la página oficial (por ejemplo "Aprendizaje por refuerzo"). Se muestran en la ficha del escalón (desplegable) y en la página del programa, debajo de la etiqueta.
-- **Número de programa (`pp`).** El PP de los ids `C-PPMM` es el campo `pp` del programa si lo tiene; si no, su posición en `programas` (los 37 de hoy no lo tienen y usan su posición). Todo programa nuevo lleva `pp`, del rango de su escalón, para que dos tareas en paralelo no choquen: Doctorado 38–49, Maestrías 50–69, Posgrados 70–89, Universitario 90–119, y del 120 en adelante Terciario, Certificaciones y Cursos. Con PP de 3 cifras el id queda `C-PPPMM` (por ejemplo `C-10501`). El orden en el índice es `1000 + PP×100 + MM`. `validar.py` controla que no se repita, `armar_entrada.py` e `integrar.py` lo usan.
+- **Número de programa (`pp`).** El PP de los ids `C-PPMM` es el campo `pp` del programa si lo tiene; si no, su posición en `programas` (los 37 de hoy no lo tienen y usan su posición). Todo programa nuevo lleva `pp`, del rango de su escalón, para que dos tareas en paralelo no choquen: Doctorado 38–49, Maestrías 50–69, Posgrados 70–89, Universitario 90–119, y del 120 en adelante Cursos (120–139), Certificaciones (140–159) y Terciario (177 en adelante; 170–176 son de los programas síntesis). Con PP de 3 cifras el id queda `C-PPPMM` (por ejemplo `C-10501`). El orden en el índice es `1000 + PP×100 + MM`. `validar.py` controla que no se repita, `armar_entrada.py` e `integrar.py` lo usan.
 - El programa nuevo va **al final** de `programas`; no se reordena la lista (cambiaría el número de los que no tienen `pp`).
 - El submenú y la página del escalón lo muestran solos: no hace falta tocar `index.html` ni `app.js`.
 
@@ -94,6 +94,7 @@ Pedido del responsable (19/12/2026): en una materia con desarrollo + "Estudialo 
 
 ## Registro
 
+- 24/12/2026: 05. Terciario suma la Tecnicatura Superior en Ciencia de Datos e IA de la Ciudad de Buenos Aires (pp 177, materias con desarrollo + estudialo) y el Programa terciario Learn pasa a recopilar dos programas (1.80.0).
 - 21/12/2026: los 6 programas síntesis de Learn (pp 170, 171, 172, 174, 175 y 176) (1.72.0). ITBA Especialización en Ciencia de Datos en Posgrados (pp 77) (1.71.0). UPenn Robotics (pp 121) y Northwestern Modern Robotics (pp 122) en Cursos (1.70.0).
 
 - 20/12/2026: 06 Certificaciones suma AWS AIF-C01 (pp 140), AWS MLA-C02 (141), Microsoft AI-901 (142) y Google Cloud Generative AI Leader (143) (1.64.0).
