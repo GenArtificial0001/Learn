@@ -10,6 +10,11 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.81.1] - 2026-12-24
+
+### Agregado
+- **Charlas para entender la IA: dos resúmenes completos más**, leídos de la transcripción oficial de TED: Sal Khan, "Cómo la IA podría salvar (y no destruir) la educación" (TED2023, 15:36: el problema de las 2 sigmas y Khanmigo) y Greg Brockman, "La historia interna del potencial de ChatGPT" (TED2023, 30:09: herramientas, cómo se entrena ChatGPT y la entrevista con Chris Anderson sobre los riesgos).
+
 ## [1.81.0] - 2026-12-24
 
 ### Agregado
