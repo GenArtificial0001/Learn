@@ -10,6 +10,11 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.79.2] - 2026-12-24
+
+### Agregado
+- **Doctorado Learn: elevator pitch de investigación**, a pedido del responsable de Learn. La materia "Comunicación científica y docencia" suma el tema "Elevator pitch de investigación: contar tu tesis en 30 segundos y en 2 minutos", desarrollado con sus cinco partes (problema, por qué importa, qué hacés distinto, evidencia y cierre), un ejemplo, errores comunes y una práctica, y "Estudialo en Learn" suma la lección C-1118 (Cómo hacer un buen pitch). El examen final del Doctorado Learn suma una pregunta sobre el tema.
+
 ## [1.79.1] - 2026-12-24
 
 ### Agregado
