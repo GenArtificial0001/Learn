@@ -10,6 +10,11 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.82.2] - 2026-12-24
+
+### Agregado
+- **Lección nueva del Programa de Estudio Learn: L-183, MLOps en Databricks** (módulo "IA en la nube: certificaciones de empresas"): seguimiento con MLflow, registro de modelos en Unity Catalog, alias champion y challenger, tablas de features offline y online, modelos pyfunc con pre y posprocesamiento, `ai_query()` para lotes y Genie Spaces en sistemas multiagente, con dos modelos de juguete que corren, un ejemplo resuelto, ejercicio y cuestionario. Cubre los 7 temas de las certificaciones de Databricks que no tenía ninguna lección: quedan 0 temas sin cubrir. 5 videos candidatos.
+
 ## [1.82.1] - 2026-12-24
 
 ### Agregado
