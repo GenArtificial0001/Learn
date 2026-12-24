@@ -48,14 +48,14 @@ Resultados: completo: 65, superficial: 52, mal_vinculado: 62, sin_leccion: 6.
 | maestrias-02 | jhu-ms-ai | 39 | hecha | Claude Duet |
 | maestrias-03 | duke-aipi | 17 | hecha | Claude Duet |
 | maestrias-04 | mit-sloan-mban | 15 | hecha | Claude Duet |
-| maestrias-05 | stanford-mscs-ia | 40 | pendiente |  |
-| maestrias-06 | stanford-mscs-ia | 1 | pendiente |  |
+| maestrias-05 | stanford-mscs-ia | 40 | en curso | Claude Duet |
+| maestrias-06 | stanford-mscs-ia | 1 | en curso | Claude Duet |
 | maestrias-07 | cmu-ms-machine-learning | 21 | hecha | Claude Duet |
-| maestrias-08 | nus-maestria-ia | 16 | pendiente |  |
-| maestrias-09 | ntu-msc-ai | 18 | pendiente |  |
-| maestrias-10 | berkeley-mids | 18 | pendiente |  |
-| maestrias-11 | cambridge-mphil-mlmi | 29 | pendiente |  |
-| maestrias-12 | tsinghua-advanced-computing | 23 | pendiente |  |
+| maestrias-08 | nus-maestria-ia | 16 | en curso | Claude Duet |
+| maestrias-09 | ntu-msc-ai | 18 | en curso | Claude Duet |
+| maestrias-10 | berkeley-mids | 18 | en curso | Claude Duet |
+| maestrias-11 | cambridge-mphil-mlmi | 29 | en curso | Claude Duet |
+| maestrias-12 | tsinghua-advanced-computing | 23 | en curso | Claude Duet |
 | maestrias-13 | eth-msc-data-science | 30 | pendiente |  |
 | maestrias-14 | imperial-msc-ai | 22 | pendiente |  |
 | maestrias-15 | uba-maestria-explotacion-datos | 18 | pendiente |  |
@@ -243,4 +243,4 @@ Las lecciones nuevas de esta revisión usan los ids L-500 a L-799 (tipo temario)
 
 ## Próximo paso
 
-Tomar la tanda maestrias-05 con `python3 tools/revision_programa.py tomar maestrias-05 --por "<nombre>"`, subir solo el status, y revisar y escribir sus temas como dice el método. Al terminar: `cargar` los resultados, validar, subir y dejar este archivo actualizado.
+Tomar la tanda maestrias-13 con `python3 tools/revision_programa.py tomar maestrias-13 --por "<nombre>"`, subir solo el status, y revisar y escribir sus temas como dice el método. Al terminar: `cargar` los resultados, validar, subir y dejar este archivo actualizado.
