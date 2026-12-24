@@ -10,6 +10,13 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.78.1] - 2026-12-24
+
+### Agregado
+- **Actualización diaria del 24/12**: 4 novedades: GPT-Ada arma animaciones editables escribiendo código y simulando la física (OpenAI, 23/12), y tres del 22/12 que la corrida anterior no había visto: los primeros resultados de OSS Scanner de Anthropic, el estudio de Epoch AI sobre modelos abiertos que entran en una laptop y The Loop de Figure AI.
+- **Lección N-010: software escrito por agentes**: cómo verificar código que nadie escribió a mano, con el problema del oráculo, el error de modo común, la prueba de mutación y la verificación contra un método independiente.
+- **Diccionario**: 12 términos nuevos completos (entre ellos error de modo común, prueba diferencial, pruebas metamórficas, prueba de mutación como variante y OSS Scanner). Videos candidatos para N-010 y para 5 términos. Dos preguntas nuevas en el examen del bloque N.
+
 ## [1.78.0] - 2026-12-23
 
 ### Agregado
