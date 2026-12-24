@@ -95,6 +95,7 @@ Pedido del responsable (19/12/2026): en una materia con desarrollo + "Estudialo 
 ## Registro
 
 - 24/12/2026: 06 Certificaciones suma Google Cloud Professional Data Engineer (pp 144), NVIDIA NCA-GENL (145), Databricks Generative AI Engineer Associate (146) y Databricks Machine Learning Associate (147); el Programa Learn de Certificaciones (pp 175) los suma en `de` (1.82.0).
+- 24/12/2026: 05. Terciario suma el Curso de especialización en IA y Big Data de España (pp 179, Real Decreto 279/2021) y el Programa terciario Learn recopila cuatro programas (1.84.0).
 - 24/12/2026: 05. Terciario suma la tecnicatura de Ciencia de Datos e IA de Salta (pp 178, Resolución 068/2024) y el Programa terciario Learn recopila tres programas (1.83.0).
 - 24/12/2026: 05. Terciario suma la Tecnicatura Superior en Ciencia de Datos e IA de la Ciudad de Buenos Aires (pp 177, materias con desarrollo + estudialo) y el Programa terciario Learn pasa a recopilar dos programas (1.80.0).
 - 21/12/2026: los 6 programas síntesis de Learn (pp 170, 171, 172, 174, 175 y 176) (1.72.0). ITBA Especialización en Ciencia de Datos en Posgrados (pp 77) (1.71.0). UPenn Robotics (pp 121) y Northwestern Modern Robotics (pp 122) en Cursos (1.70.0).

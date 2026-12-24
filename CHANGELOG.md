@@ -10,6 +10,13 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.84.0] - 2026-12-24
+
+### Agregado
+- **05. Terciario: Curso de especialización en Inteligencia Artificial y Big Data de España** (Real Decreto 279/2021, Formación Profesional de Grado Superior, 600 horas y 36 créditos ECTS). Sus cinco módulos oficiales, del 5071 Modelos de Inteligencia Artificial al 5075 Big Data aplicado, cada uno con su desarrollo completo, sus horas y créditos y las lecciones de Learn que lo explican. Examen final de 15 preguntas. El real decreto no fija precios.
+- **Tres lecciones nuevas del Programa de Estudio Learn** con temas de ese curso que ninguna lección cubría: **L-186, Razonamiento impreciso y basado en casos** (lógica difusa, factores de certeza y CBR), **L-187, Ecosistema Hadoop en operación** (Flume, Sqoop, Oozie, integridad de HDFS y monitorización) y **L-188, Plataformas, entornos de modelado y convergencia tecnológica** (KNIME, SPSS Modeler, IoT, nube y blockchain). Todo su código Python se corrió.
+- **Programa terciario Learn**: recopila los cuatro programas del escalón, suma dos materias que vienen de España (modelos de IA con sistemas expertos y robótica, y Big Data aplicado) y tres preguntas nuevas en su examen final.
+
 ## [1.83.0] - 2026-12-24
 
 ### Agregado
