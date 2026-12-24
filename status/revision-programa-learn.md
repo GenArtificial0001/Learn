@@ -44,6 +44,7 @@ Resultados: completo: 74, superficial: 94, mal_vinculado: 152, sin_leccion: 6.
 | Tanda | Programa | Temas | Estado | Por |
 |---|---|---|---|---|
 | muestra-00 | varios (incompletos de la muestra del 23/12) | 33 | hecha | Claude Duet |
+| muestra-01 | varios (pendientes de la muestra y de maestrías) | 5 | en curso | Claude Duet |
 | maestrias-01 | cmu-ms-aie | 26 | hecha | Claude Duet |
 | maestrias-02 | jhu-ms-ai | 39 | hecha | Claude Duet |
 | maestrias-03 | duke-aipi | 17 | hecha | Claude Duet |
@@ -56,10 +57,10 @@ Resultados: completo: 74, superficial: 94, mal_vinculado: 152, sin_leccion: 6.
 | maestrias-10 | berkeley-mids | 18 | hecha | Claude Duet |
 | maestrias-11 | cambridge-mphil-mlmi | 29 | hecha | Claude Duet |
 | maestrias-12 | tsinghua-advanced-computing | 23 | hecha | Claude Duet |
-| maestrias-13 | eth-msc-data-science | 30 | pendiente |  |
-| maestrias-14 | imperial-msc-ai | 22 | pendiente |  |
-| maestrias-15 | uba-maestria-explotacion-datos | 18 | pendiente |  |
-| maestrias-16 | wharton-mba-ia | 39 | pendiente |  |
+| maestrias-13 | eth-msc-data-science | 30 | en curso | Claude Duet |
+| maestrias-14 | imperial-msc-ai | 22 | en curso | Claude Duet |
+| maestrias-15 | uba-maestria-explotacion-datos | 18 | en curso | Claude Duet |
+| maestrias-16 | wharton-mba-ia | 39 | en curso | Claude Duet |
 | posgrados-01 | cmu-certificado-genai-llm | 22 | pendiente |  |
 | posgrados-02 | harvard-extension-ai-graduate-certificate | 4 | pendiente |  |
 | posgrados-03 | columbia-cpa-data-sciences | 15 | pendiente |  |
@@ -247,4 +248,4 @@ Las lecciones nuevas de esta revisión usan los ids L-500 a L-799 (tipo temario)
 
 ## Próximo paso
 
-Tomar la tanda maestrias-13 con `python3 tools/revision_programa.py tomar maestrias-13 --por "<nombre>"`, subir solo el status, y revisar y escribir sus temas como dice el método. Al terminar: `cargar` los resultados, validar, subir y dejar este archivo actualizado.
+Tomar la tanda posgrados-01 con `python3 tools/revision_programa.py tomar posgrados-01 --por "<nombre>"`, subir solo el status, y revisar y escribir sus temas como dice el método. Al terminar: `cargar` los resultados, validar, subir y dejar este archivo actualizado.
