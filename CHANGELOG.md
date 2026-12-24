@@ -10,6 +10,11 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.82.1] - 2026-12-24
+
+### Agregado
+- **Charlas para entender la IA: dos resúmenes completos más**, leídos de la transcripción oficial de TED: Gary Marcus, "Los riesgos urgentes de una IA fuera de control y qué hacer" (TED2023, 14:02: autocompletar estadístico, IA neurosimbólica y una agencia internacional de IA) y Mustafa Suleyman, "¿Qué es una IA, al fin y al cabo?" (TED2024, 22:01: la IA como especie digital, el coeficiente de acción y los riesgos de autonomía). Las 9 charlas de TED en inglés ya tienen su resumen completo.
+
 ## [1.82.0] - 2026-12-24
 
 ### Agregado
