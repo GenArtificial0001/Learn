@@ -21,7 +21,7 @@ Cada IA usa siempre el mismo nombre en `por` (la sesión de Claude Duet usa `"Cl
 
 1. `git pull` y `python3 tools/revision_programa.py estado` (dice la próxima tanda libre).
 2. Tomá la tanda con `python3 tools/revision_programa.py tomar <tanda> --por "<tu nombre>"` y hacé commit y push **solo de `status/`** antes de trabajar. Si la tanda está `en curso` por otra IA desde hace menos de 6 horas, no la toques.
-3. `python3 tools/revision_programa.py temas <tanda>` lista los temas con sus lecciones. Revisá, y escribí o ampliá lo importante y lo a medias como dice el "Método" del status. Las lecciones nuevas usan los ids reservados (L-500 a L-799), van en un módulo de `data/temario.json`, se enlazan en `temas_lecciones` de `data/carreras.json` y suman preguntas al examen del bloque.
+3. `python3 tools/revision_programa.py temas <tanda>` lista los temas con sus lecciones. Revisá, y escribí o ampliá lo importante y lo a medias como dice el "Método" del status. Las lecciones nuevas usan los ids reservados (L-500 a L-999), van en un módulo de `data/temario.json`, se enlazan en `temas_lecciones` de `data/carreras.json` y suman preguntas al examen del bloque.
 4. Al terminar: `python3 tools/revision_programa.py cargar <resultados.json> --por "<tu nombre>"`, validá y subí todo junto (el status queda actualizado).
 
 **Criterio del responsable (24/12/2026):** un tema entra al Programa de Estudio Learn por el conocimiento que aporta para ser experto, nunca por el programa o el proveedor del que viene (Platzi, AWS o cualquier curso). Se deja afuera solo lo que no hace falta para ser experto, como los pasos de una consola o de un producto puntual sin concepto detrás; si hay un concepto detrás, se escribe el concepto.

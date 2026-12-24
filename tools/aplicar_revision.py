@@ -7,7 +7,7 @@
 varios paquetes seguidos y correrlos una sola vez al final. Aplicá primero el paquete que trae una lección que otro enlaza.)
 
 La carpeta tiene:
-  lecciones/<id>.json   lecciones nuevas (ids L-500 a L-799) y lecciones ampliadas, completas.
+  lecciones/<id>.json   lecciones nuevas (ids L-500 a L-999) y lecciones ampliadas, completas.
   cambios.json          {"nuevas": [{"id", "titulo", "modulo", "fuentes": [nombres de programas]}],
                          "enlaces": [{"tema": "<programa>/Mnn/Tnn", "lecciones": [ids que lo desarrollan completo]}],
                          "preguntas": {"temario-a": [preguntas con el formato de data/examenes/]},
@@ -64,8 +64,8 @@ def main():
     tem = leer(D / "temario.json")
     mods = {m["id"]: m for b in tem["bloques"] for m in b["modulos"]}
     for n in c.get("nuevas", []):
-        if not ("L-500" <= n["id"] <= "L-799"):
-            sys.exit(f"{n['id']} fuera del rango reservado L-500 a L-799")
+        if not ("L-500" <= n["id"] <= "L-999"):
+            sys.exit(f"{n['id']} fuera del rango reservado L-500 a L-999")
         if n["modulo"] not in mods:
             sys.exit(f"Módulo inexistente {n['modulo']}")
         if n["id"] not in ya:

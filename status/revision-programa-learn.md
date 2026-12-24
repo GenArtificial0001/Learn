@@ -45,6 +45,7 @@ Resultados: completo: 80, superficial: 145, mal_vinculado: 201, sin_leccion: 6.
 |---|---|---|---|---|
 | muestra-00 | varios (incompletos de la muestra del 23/12) | 33 | hecha | Claude Duet |
 | muestra-01 | varios (pendientes de la muestra y de maestrías) | 5 | hecha | Claude Duet |
+| muestra-02 | varios (pendientes a medias de maestrías) | 2 | en curso | Claude Duet |
 | maestrias-01 | cmu-ms-aie | 26 | hecha | Claude Duet |
 | maestrias-02 | jhu-ms-ai | 39 | hecha | Claude Duet |
 | maestrias-03 | duke-aipi | 17 | hecha | Claude Duet |
@@ -61,13 +62,13 @@ Resultados: completo: 80, superficial: 145, mal_vinculado: 201, sin_leccion: 6.
 | maestrias-14 | imperial-msc-ai | 22 | hecha | Claude Duet |
 | maestrias-15 | uba-maestria-explotacion-datos | 18 | hecha | Claude Duet |
 | maestrias-16 | wharton-mba-ia | 39 | hecha | Claude Duet |
-| posgrados-01 | cmu-certificado-genai-llm | 22 | pendiente |  |
-| posgrados-02 | harvard-extension-ai-graduate-certificate | 4 | pendiente |  |
-| posgrados-03 | columbia-cpa-data-sciences | 15 | pendiente |  |
-| posgrados-04 | uw-modern-ai-methods | 22 | pendiente |  |
-| posgrados-05 | eth-cas-ai-data-ml | 22 | pendiente |  |
-| posgrados-06 | nus-iss-intelligent-reasoning-systems | 28 | pendiente |  |
-| posgrados-07 | fiuba-ceia | 40 | pendiente |  |
+| posgrados-01 | cmu-certificado-genai-llm | 22 | en curso | Claude Duet |
+| posgrados-02 | harvard-extension-ai-graduate-certificate | 4 | en curso | Claude Duet |
+| posgrados-03 | columbia-cpa-data-sciences | 15 | en curso | Claude Duet |
+| posgrados-04 | uw-modern-ai-methods | 22 | en curso | Claude Duet |
+| posgrados-05 | eth-cas-ai-data-ml | 22 | en curso | Claude Duet |
+| posgrados-06 | nus-iss-intelligent-reasoning-systems | 28 | en curso | Claude Duet |
+| posgrados-07 | fiuba-ceia | 40 | en curso | Claude Duet |
 | posgrados-08 | fiuba-ceia | 40 | pendiente |  |
 | posgrados-09 | fiuba-ceia | 24 | pendiente |  |
 | posgrados-10 | stanford-ai-graduate-certificate | 40 | pendiente |  |
@@ -248,7 +249,7 @@ Estado: **hecho** (se escribió o amplió la lección), **espera decisión** (qu
 
 ## Ids reservados
 
-Las lecciones nuevas de esta revisión usan los ids L-500 a L-799 (tipo temario), para no chocar con las L- que agregan otras tareas. Se toma el siguiente libre de ese rango.
+Las lecciones nuevas de esta revisión usan los ids L-500 a L-999 (tipo temario), para no chocar con las L- que agregan otras tareas. Se toma el siguiente libre de ese rango.
 
 ## Decisiones del responsable
 
@@ -263,4 +264,4 @@ Las lecciones nuevas de esta revisión usan los ids L-500 a L-799 (tipo temario)
 
 ## Próximo paso
 
-Tomar la tanda posgrados-01 con `python3 tools/revision_programa.py tomar posgrados-01 --por "<nombre>"`, subir solo el status, y revisar y escribir sus temas como dice el método. Al terminar: `cargar` los resultados, validar, subir y dejar este archivo actualizado.
+Tomar la tanda posgrados-08 con `python3 tools/revision_programa.py tomar posgrados-08 --por "<nombre>"`, subir solo el status, y revisar y escribir sus temas como dice el método. Al terminar: `cargar` los resultados, validar, subir y dejar este archivo actualizado.
