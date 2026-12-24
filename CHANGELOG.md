@@ -10,6 +10,13 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.83.0] - 2026-12-24
+
+### Agregado
+- **05. Terciario: Tecnicatura Superior en Ciencia de Datos e Inteligencia Artificial de la provincia de Salta** (Resolución 068/2024 del Ministerio de Educación, Cultura, Ciencia y Tecnología de Salta, desde el ciclo lectivo 2025). Sus 22 materias técnicas, de Lógica y Algoritmos a Procesamiento del habla, cada una con su desarrollo completo, cómo se cursa (presencial mediada por tecnologías, con aulas satélite en el interior) y las lecciones de Learn que la explican. Examen final de 16 preguntas. La resolución no publica aranceles.
+- **Dos lecciones nuevas del Programa de Estudio Learn** con temas de esa tecnicatura que ninguna lección cubría: **L-184, R para ciencia de datos** (RStudio, estructuras, dplyr, ggplot2, plotly, importar y exportar, programación funcional y un análisis hasta la decisión; todo el código se corrió en R 4.3) y **L-185, Cónicas** (circunferencia, elipse, parábola e hipérbola, discriminante y elipses de confianza).
+- **Programa terciario Learn**: ahora recopila los tres programas del escalón. Suma cinco materias que vienen de Salta (R, herramientas para procesar datos, ética y deontología, procesamiento del habla, y visualización, tableros y storytelling) y cuatro preguntas nuevas en su examen final.
+
 ## [1.82.3] - 2026-12-24
 
 ### Agregado
