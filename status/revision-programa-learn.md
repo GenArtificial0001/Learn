@@ -44,13 +44,13 @@ Resultados: completo: 37, superficial: 26, mal_vinculado: 1, sin_leccion: 6.
 | Tanda | Programa | Temas | Estado | Por |
 |---|---|---|---|---|
 | muestra-00 | varios (incompletos de la muestra del 23/12) | 33 | hecha | Claude Duet |
-| maestrias-01 | cmu-ms-aie | 26 | pendiente |  |
-| maestrias-02 | jhu-ms-ai | 39 | pendiente |  |
-| maestrias-03 | duke-aipi | 17 | pendiente |  |
-| maestrias-04 | mit-sloan-mban | 15 | pendiente |  |
+| maestrias-01 | cmu-ms-aie | 26 | en curso | Claude Duet |
+| maestrias-02 | jhu-ms-ai | 39 | en curso | Claude Duet |
+| maestrias-03 | duke-aipi | 17 | en curso | Claude Duet |
+| maestrias-04 | mit-sloan-mban | 15 | en curso | Claude Duet |
 | maestrias-05 | stanford-mscs-ia | 40 | pendiente |  |
 | maestrias-06 | stanford-mscs-ia | 1 | pendiente |  |
-| maestrias-07 | cmu-ms-machine-learning | 21 | pendiente |  |
+| maestrias-07 | cmu-ms-machine-learning | 21 | en curso | Claude Duet |
 | maestrias-08 | nus-maestria-ia | 16 | pendiente |  |
 | maestrias-09 | ntu-msc-ai | 18 | pendiente |  |
 | maestrias-10 | berkeley-mids | 18 | pendiente |  |
@@ -242,4 +242,4 @@ Las lecciones nuevas de esta revisión usan los ids L-500 a L-799 (tipo temario)
 
 ## Próximo paso
 
-Tomar la tanda maestrias-01 con `python3 tools/revision_programa.py tomar maestrias-01 --por "<nombre>"`, subir solo el status, y revisar y escribir sus temas como dice el método. Al terminar: `cargar` los resultados, validar, subir y dejar este archivo actualizado.
+Tomar la tanda maestrias-05 con `python3 tools/revision_programa.py tomar maestrias-05 --por "<nombre>"`, subir solo el status, y revisar y escribir sus temas como dice el método. Al terminar: `cargar` los resultados, validar, subir y dejar este archivo actualizado.
