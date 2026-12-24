@@ -10,6 +10,14 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.82.0] - 2026-12-24
+
+### Agregado
+- **06. Certificaciones suma 4 exámenes oficiales más** (pp 144 a 147), con datos solo de las páginas y guías oficiales: Google Cloud Professional Data Engineer, NVIDIA-Certified Associate: Generative AI LLMs (NCA-GENL), Databricks Certified Generative AI Engineer Associate y Databricks Certified Machine Learning Associate (versión del 9/12/2026). Cada sección del examen es una materia con su peso, los temas oficiales explicados uno por uno, cómo lo pregunta el examen y "Estudialo en Learn". Examen final de 12 o 13 preguntas cada una. El escalón queda con 11 certificaciones.
+- El **Programa Learn de Certificaciones** recopila ahora los temas de los 11 exámenes: sus materias suman las 4 certificaciones nuevas en "Sale de", y la ingeniería de datos entra al núcleo.
+
+### Pendiente
+- 7 temas propios de Databricks (MLflow, Unity Catalog, Feature Store, pyfunc, ai_query y Genie) no los cubre todavía ninguna lección: quedan en [docs/temas-sin-cubrir.md](docs/temas-sin-cubrir.md) como una lección nueva del Programa completo Learn.
 ## [1.81.1] - 2026-12-24
 
 ### Agregado
