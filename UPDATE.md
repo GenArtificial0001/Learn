@@ -17,6 +17,15 @@ Todo el contenido va en **español rioplatense** (voseo), con los términos téc
 
 Cada IA usa siempre el mismo nombre en `por` (la sesión de Claude Duet usa `"Claude Duet"`). Una entrada por tarea y fecha; las más nuevas primero.
 
+**Revisión y escritura del Programa de Estudio Learn (pedido del responsable, 24/12/2026).** Hay un trabajo largo en curso, por tandas, para que el Programa de Estudio Learn tenga todos los temas de todos los programas al nivel del programa de origen. Su estado, el listado numerado de lo incompleto, lo que espera decisión del responsable y el próximo paso están en [status/revision-programa-learn.md](status/revision-programa-learn.md) (lo arma `tools/revision_programa.py` desde `status/revision-programa-learn.json`; no edites el .md a mano). Si te piden seguir con esa revisión, o vas a agregar o ampliar lecciones del Programa de Estudio Learn:
+
+1. `git pull` y `python3 tools/revision_programa.py estado` (dice la próxima tanda libre).
+2. Tomá la tanda con `python3 tools/revision_programa.py tomar <tanda> --por "<tu nombre>"` y hacé commit y push **solo de `status/`** antes de trabajar. Si la tanda está `en curso` por otra IA desde hace menos de 6 horas, no la toques.
+3. `python3 tools/revision_programa.py temas <tanda>` lista los temas con sus lecciones. Revisá, y escribí o ampliá lo importante y lo a medias como dice el "Método" del status. Las lecciones nuevas usan los ids reservados (L-500 a L-799), van en un módulo de `data/temario.json`, se enlazan en `temas_lecciones` de `data/carreras.json` y suman preguntas al examen del bloque.
+4. Al terminar: `python3 tools/revision_programa.py cargar <resultados.json> --por "<tu nombre>"`, validá y subí todo junto (el status queda actualizado).
+
+La actualización diaria no hace esta revisión, pero si agregás un programa nuevo, `tools/revision_programa.py estado` le arma sus tandas solo.
+
 1. Traé lo último: `git pull origin main` (ya lo hiciste en el candado de arriba).
 2. Leé estos tres archivos para saber dónde quedó la web:
    - `data/progreso.json`: `proximo.temario` (próxima lección del temario), `proximo.tipo` (`temario` o `novedad`), `bloque_n_pendientes` (temas nuevos en espera) y `actualizaciones` (registro; la última entrada dice cuándo fue la corrida anterior).

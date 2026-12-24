@@ -116,4 +116,6 @@ Antes de subir cualquier cambio: `python3 tools/validar.py` tiene que terminar e
 
 ## Próximos pasos
 
+**Revisión y escritura del Programa de Estudio Learn (24/12/2026, en curso):** tema por tema, por tandas con candado. Estado, listado numerado de incompletos, lo que espera decisión del responsable y próximo paso: [status/revision-programa-learn.md](status/revision-programa-learn.md). Protocolo en UPDATE.md §0.
+
 1. Mantener la actualización diaria de las 00:00 (a mano si cambiás de IA, ver "Cómo retomar") y la pausa de subidas.
