@@ -10,6 +10,11 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.79.0] - 2026-12-24
+
+### Agregado
+- **Charlas para entender la IA: resumen completo leído de la transcripción oficial.** Las charlas cuya transcripción se leyó en TED traen ahora "Leer el resumen completo": de qué trata, el argumento paso a paso con sus ejemplos, las preguntas del final si las hay y para qué te sirve, más la duración en la ficha. Primera charla: Stuart Russell, "3 principios para crear una IA más segura" (TED2017, 17:25). Las demás se suman a medida que se leen sus transcripciones.
+
 ## [1.78.1] - 2026-12-24
 
 ### Agregado

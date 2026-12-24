@@ -735,6 +735,15 @@ def validar_charlas():
                 errores.append(f"charlas: {cid}: '{k}' tiene que ser un entero (lo mide tools/medir_charlas.py; nunca a mano)")
         if ("vistas" in c) != ("medido" in c):
             errores.append(f"charlas: {cid}: 'vistas' sin 'medido' (o al revés)")
+        if c.get("duracion") and not re.fullmatch(r"\d{1,2}:\d{2}(:\d{2})?", str(c["duracion"])):
+            errores.append(f"charlas: {cid}: duracion como mm:ss")
+        if c.get("base") == "transcripcion":
+            if len(str(c.get("desarrollo", "")).split()) < 300:
+                errores.append(f"charlas: {cid}: con base 'transcripcion' lleva 'desarrollo' de 300 palabras o más (el resumen completo)")
+            if not c.get("duracion"):
+                errores.append(f"charlas: {cid}: con base 'transcripcion' lleva 'duracion'")
+        elif c.get("desarrollo"):
+            errores.append(f"charlas: {cid}: 'desarrollo' solo va cuando se leyó la transcripción (base 'transcripcion')")
         if len(str(c.get("resumen", "")).split()) < 30:
             errores.append(f"charlas: {cid}: el resumen es muy corto (regla: nunca solo el título)")
 

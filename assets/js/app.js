@@ -1556,7 +1556,7 @@
   const tarjetaCharla = (c) => {
     const id = idYoutube(c.url);
     if (!id) return "";
-    const datos = [c.evento, (c.fecha || "").slice(0, 4), IDIOMAS_CHARLA[c.idioma] ? `en ${IDIOMAS_CHARLA[c.idioma].toLowerCase()}` : "", c.canal, Number.isFinite(c.vistas) ? `${cifraCorta(c.vistas)} vistas` : "", Number.isFinite(c.me_gusta) ? `${cifraCorta(c.me_gusta)} me gusta` : ""].filter(Boolean);
+    const datos = [c.evento, (c.fecha || "").slice(0, 4), c.duracion ? `${c.duracion} min` : "", IDIOMAS_CHARLA[c.idioma] ? `en ${IDIOMAS_CHARLA[c.idioma].toLowerCase()}` : "", c.canal, Number.isFinite(c.vistas) ? `${cifraCorta(c.vistas)} vistas` : "", Number.isFinite(c.me_gusta) ? `${cifraCorta(c.me_gusta)} me gusta` : ""].filter(Boolean);
     const fuente = c.fuente_resumen || {};
     return `<article class="card charla" data-idioma="${esc(c.idioma)}">
       <figure class="video-ficha" data-yt="${esc(id)}">
@@ -1569,6 +1569,7 @@
       <p class="small"><b>${esc(c.orador)}</b>${c.quien ? ` · ${esc(c.quien)}` : ""}</p>
       <p class="small muted">${esc(datos.join(" · "))}</p>
       <div class="charla-resumen">${md(c.resumen)}</div>
+      ${c.desarrollo ? `<details class="charla-desarrollo"><summary>Leer el resumen completo</summary>${md(c.desarrollo)}</details>` : ""}
       ${(c.ideas || []).length ? `<details><summary>Ideas clave</summary><ul>${c.ideas.map((x) => `<li>${mdInline(x)}</li>`).join("")}</ul></details>` : ""}
       <p class="small muted">${c.titulo_es && c.titulo_es !== c.titulo ? `Título original: <i>${esc(c.titulo)}</i>. ` : ""}Resumen hecho a partir de ${esc(BASE_CHARLA[c.base] || "lo publicado")}: <a href="${esc(safeUrl(fuente.url))}" target="_blank" rel="noopener noreferrer">${esc(fuente.nombre || "fuente")}</a>.${c.leccion ? ` Para profundizar: <a href="#/leccion/${esc(c.leccion)}">${esc(c.leccion)}</a>.` : ""} <a href="${esc(safeUrl(c.url))}" target="_blank" rel="noopener noreferrer">Abrir en YouTube</a></p>
     </article>`;

@@ -1,6 +1,6 @@
 # Charlas para entender la IA (TED y conferencias)
 
-**Estado:** hecha · primera tanda publicada en la 1.60.0 (19/12/2026)
+**Estado:** en curso · primera tanda publicada en la 1.60.0 (19/12/2026); resúmenes completos desde la transcripción en la 1.79.0
 
 ## Qué es
 
@@ -16,6 +16,7 @@ Arriba de todo en **Novedades**, como una sección plegable "Charlas para entend
 
 - `id`, `titulo` (el original del video), `titulo_es`, `orador`, `quien` (rol, opcional), `evento`, `tipo` (`TED`, `TEDx` o `Conferencia`), `fecha` (`AAAA-MM` o `AAAA-MM-DD`), `idioma` (`es`, `en`, `pt`, `fr`, …), `url` (YouTube limpia), `alternativas` (opcional: otras subidas de la misma charla), `tema`, `leccion` (opcional, una lección publicada para profundizar), `verificado`.
 - `resumen` (Markdown, en español, al menos 30 palabras) e `ideas` (2 o 3 líneas).
+- `desarrollo` y `duracion` (desde 1.79.0): cuando se leyó la transcripción completa (`base: transcripcion`), la charla lleva el **resumen completo** en Markdown (300 palabras o más; de qué se trata, el argumento en orden con sus ejemplos y cifras, las preguntas del final si las hay y "Para qué te sirve") y la duración `mm:ss`. La tarjeta lo muestra plegado como "Leer el resumen completo". `validar.py` exige los dos con esa base y no deja `desarrollo` con otra base.
 - `base`: de dónde sale el resumen. `transcripcion` (se leyó la transcripción), `cronica` (la crónica oficial del blog de TED) o `descripcion` (la descripción oficial de la charla en TED o YouTube). La tarjeta lo dice. **Nunca se resume algo que no se pudo leer**: si solo hay descripción, el resumen dice solo lo que dice la descripción.
 - `fuente_resumen`: `nombre` y `url` https de lo que se leyó.
 - `canal`, `vistas`, `me_gusta`, `suscriptores` y `medido` los escribe `tools/medir_charlas.py`; **nunca a mano**.
@@ -30,6 +31,7 @@ Orden en la web: primero las que están en español; después, por vistas.
 
 ## Cómo sumar charlas
 
+0. Las transcripciones de ted.com se leen con un navegador (la página la arma con JavaScript; un fetch común no la ve). Abrí `https://www.ted.com/talks/<slug>/transcript` y leé la lista de líneas con marca de tiempo.
 1. Buscar la charla con una búsqueda limitada a `youtube.com` y usar la URL y el título tal como vienen. Nunca inventar ni completar un id.
 2. Leer la transcripción, la crónica del blog de TED o la descripción oficial (TED o YouTube) y escribir el resumen solo con eso. Poner `base` y `fuente_resumen`.
 3. Preferir TED, TEDx y conferencias reconocidas (por ejemplo SAIACONF en Argentina) con gente que trabaja en IA; varios idiomas.
@@ -44,3 +46,4 @@ Orden en la web: primero las que están en español; después, por vistas.
 ## Registro
 
 - 19/12/2026: hecha. Primera tanda de 16 charlas en Novedades (1.60.0). SAIACONF quedó afuera porque no se pudo leer ninguna descripción de sus videos; se puede sumar cuando se lea.
+- 24/12/2026 (1.79.0): campos `desarrollo` y `duracion`; las transcripciones de TED se pudieron leer con el navegador. Primera charla ampliada: Stuart Russell. Siguen, en este orden, las otras 8 de TED en inglés y las 4 en español, portugués y francés que tienen página en ted.com (Fernández Slezak, Danesi, Perroni, Le Cerf); después, las 3 que están solo en YouTube.
