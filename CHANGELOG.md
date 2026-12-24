@@ -10,6 +10,13 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.86.0] - 2026-12-24
+
+### Agregado
+- **Revisión del Programa de Estudio Learn, maestrías (primera parte)**: revisados los 115 temas de la Maestría en Ingeniería de IA de CMU, la AIPI de Duke, la Maestría en IA de Johns Hopkins, el MBAn de MIT Sloan y la Maestría en Machine Learning de CMU. 62 temas que apuntaban a lecciones equivocadas o incompletas ahora enlazan las que los desarrollan.
+- **13 lecciones nuevas del Programa de Estudio Learn**: procesos estocásticos y análisis espectral (L-560); estimación, detección y filtrado óptimo (L-561); ML distribuido (L-563); reconocimiento del habla (L-564); procesamiento de imagen y video (L-565); algoritmos en línea, selección y union-find (L-580); ética de la IA (L-581); programación de GPU y computación en la nube (L-582); machine learning con optimización entera y robusta (L-600); optimización convexa (L-601, que une lo que pedían CMU, Duke y MIT); estadística matemática (L-602); modelos generativos clásicos: autorregresivos, flujos, RBM y score matching (L-603); procesos gaussianos y optimización bayesiana (L-604).
+- **Lecciones ampliadas**: C-1402, C-1403, C-1404, C-1802, C-1803, C-1804 y C-5001 a C-5204 (dónde se estudia a fondo cada materia). 34 preguntas nuevas en el examen final y 14 términos nuevos en el diccionario.
+
 ## [1.85.0] - 2026-12-24
 
 ### Agregado

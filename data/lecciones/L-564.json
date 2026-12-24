@@ -1,0 +1,417 @@
+{
+  "id": "L-564",
+  "titulo": "Reconocimiento automático del habla: log-mel y MFCC, HMM, CTC, atención y transductor, modelos de lenguaje, autosupervisado y WER",
+  "subtitulo": "Cómo una máquina convierte la voz en texto, por qué cada arquitectura se equivoca distinto y cómo medir si un sistema es mejor que otro.",
+  "modulo": "Visión y lenguaje avanzados",
+  "minutos": 60,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Calcular un **espectrograma log-mel** y los **MFCC** desde la forma de onda y elegir marcos y paso",
+    "Explicar el sistema clásico **HMM** con modelo acústico, léxico de pronunciación y modelo de lenguaje",
+    "Calcular la pérdida **CTC** con el algoritmo hacia adelante y verificarla por fuerza bruta",
+    "Comparar **CTC**, **codificador-decodificador con atención** y **transductor**, y ubicar a **Whisper**",
+    "Combinar un **modelo de lenguaje** con peso y **bono por palabra** al decodificar o reordenar n-mejores",
+    "Explicar el preentrenamiento **autosupervisado** de wav2vec 2.0 y HuBERT",
+    "Medir **WER** con su alineamiento, normalizar y decidir con un **bootstrap por enunciado**"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en esta lección",
+      "md": "La electiva **18-781 Speech Recognition and Understanding** de la maestría en Ingeniería de IA de Carnegie Mellon (MS AIE) enseña la tecnología que permite hablarle a una máquina y que la máquina entienda: **fundamentos teóricos, algoritmos esenciales, enfoques principales, estrategias experimentales y sistemas actuales**, con trabajo en representación, algoritmos e interfaz. C-1402 la presenta en una sección con la tasa de error de palabras (WER), y C-5603 (orientación habla de la maestría MLMI de Cambridge) calcula a mano la probabilidad CTC de una etiqueta corta. Esta lección es el recorrido completo, del audio al texto y a su evaluación.\n\nLo que vas a usar: la transformada de Fourier de tiempo corto, la predicción lineal y el cepstrum (L-560), los modelos ocultos de Markov y Viterbi (L-013), los modelos de lenguaje de n-gramas (L-060), las redes recurrentes y los transformers (L-036, L-037), el aprendizaje autosupervisado (L-038) y la búsqueda en haz de un codificador-decodificador (L-520). Los modelos de voz que escuchan y hablan a la vez están en N-005.\n\nAl terminar vas a poder: calcular los espectrogramas log-mel y los MFCC; explicar el sistema clásico HMM con modelo acústico, léxico y modelo de lenguaje; calcular la pérdida CTC con el algoritmo hacia adelante; comparar CTC, atención y transductor; combinar un modelo de lenguaje con pesos; contar sustituciones, borrados e inserciones; y decidir si un sistema es mejor que otro con un intervalo de confianza."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "El problema: del audio a la secuencia de palabras",
+      "md": "El reconocimiento automático del habla (ASR) recibe una forma de onda y devuelve una cadena de palabras. La formulación clásica es bayesiana: buscar W* = argmax_W P(W | X) = argmax_W P(X | W)·P(W), con un **modelo acústico** P(X | W) (cómo suena cada palabra) y un **modelo de lenguaje** P(W) (qué frases son probables). Los sistemas de punta a punta aprenden P(W | X) directamente, pero esa factorización sigue explicando por qué conviene sumar un modelo de lenguaje aparte.\n\nQué lo hace difícil: el tamaño del vocabulario, el estilo (leído contra conversación espontánea, con muletillas, cortes y solapamientos), el canal y el ruido (teléfono, micrófono lejano, una cena con varias personas) y los acentos. El capítulo de ASR de Jurafsky y Martin da una idea del rango con números de referencia: en **LibriSpeech** (960 horas de audiolibros leídos) los mejores sistemas tienen alrededor de **1,4 % de WER en la parte limpia y 2,6 % en la difícil**; en **Switchboard** (conversación telefónica) 5,8 %; en CALLHOME y AMI (reuniones) alrededor de 11 %; y en **CHiME-6** (charla de sobremesa con micrófonos lejanos) 25,5 %. El mismo modelo puede ser casi perfecto en un dominio y malo en otro: por eso evaluar en el dominio propio es parte del trabajo."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Tasa de error de palabras según el tipo de habla",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "LibriSpeech limpio",
+            "LibriSpeech difícil",
+            "Switchboard",
+            "CALLHOME / AMI",
+            "CHiME-6"
+          ],
+          "datasets": [
+            {
+              "label": "WER (%)",
+              "data": [
+                1.4,
+                2.6,
+                5.8,
+                11,
+                25.5
+              ]
+            }
+          ]
+        },
+        "options": {
+          "plugins": {
+            "legend": {
+              "display": false
+            }
+          },
+          "scales": {
+            "y": {
+              "title": {
+                "display": true,
+                "text": "WER (%)"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Datos reales: valores de referencia que cita Jurafsky y Martin, Speech and Language Processing (3.ª ed. borrador), capítulo 16; CALLHOME y AMI figuran como alrededor de 11 %."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Representar el audio: marcos, espectrograma log-mel y MFCC",
+      "md": "La forma de onda a 16 kHz tiene 16.000 números por segundo y cambia demasiado rápido para modelarla directamente (aunque algunos modelos lo hacen). El preprocesamiento clásico, que sigue vigente, es:\n\n1. **Preénfasis**: x[n] − 0,97x[n − 1], que realza las altas frecuencias (la voz pierde energía con la frecuencia).\n2. **Marcos**: ventanas de **25 ms** (400 muestras) cada **10 ms** (160 muestras), con ventana de Hamming. En ese lapso el tracto vocal casi no cambia y la señal es aproximadamente estacionaria (la STFT de L-560).\n3. **Espectro de potencia** de cada marco con la FFT.\n4. **Banco de filtros mel**: entre 40 y 128 filtros triangulares espaciados según la escala **mel**, m = 2595·log₁₀(1 + f/700), casi lineal hasta 1 kHz y logarítmica después, como la resolución del oído (la cóclea como banco de filtros de L-119).\n5. **Logaritmo** de la energía de cada filtro: comprime el rango y vuelve sumas los productos (canal por fuente). El resultado es el **espectrograma log-mel**, la entrada de casi todos los modelos actuales.\n6. **MFCC** (opcional): la transformada discreta del coseno de cada vector log-mel, quedándose con unos 13 coeficientes. Decorrela los filtros y separa la envolvente (tracto vocal) de la estructura fina (tono): es un cepstrum en escala mel. Era la entrada estándar de los modelos con mezclas de gaussianas.\n\nNúmeros que vas a ver: 100 marcos por segundo; Whisper usa 128 canales mel con esa ventana y ese paso, o sea **3.000 marcos por cada contexto de 30 segundos**, y una convolución con paso 2 los reduce a 1.500 (uno cada 20 ms). HuBERT, en cambio, parte del audio crudo con siete capas convolucionales que lo reducen 320 veces, también a un vector cada 20 ms."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Del audio a log-mel y MFCC, paso a paso en numpy",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nfs = 16_000                                          # 16.000 muestras por segundo, lo usual en ASR\nt = np.arange(int(0.5 * fs)) / fs\n# Una \"vocal\" sintética: fundamental de 120 Hz con armónicos, reforzados cerca de 700 y 1.200 Hz (formantes)\nx = sum(np.exp(-((k * 120 - 700) / 300) ** 2) * np.cos(2 * np.pi * k * 120 * t) +\n        0.6 * np.exp(-((k * 120 - 1200) / 300) ** 2) * np.cos(2 * np.pi * k * 120 * t) for k in range(1, 40))\nx = np.append(x[0], x[1:] - 0.97 * x[:-1])          # preénfasis: realza las altas frecuencias\nL, paso, nfft, nmel = 400, 160, 512, 40              # ventana de 25 ms, paso de 10 ms\nmarcos = np.array([x[i:i + L] * np.hamming(L) for i in range(0, len(x) - L + 1, paso)])\npot = np.abs(np.fft.rfft(marcos, nfft)) ** 2 / nfft  # espectro de potencia de cada marco\nmel = lambda f: 2595 * np.log10(1 + f / 700)         # escala mel (fórmula más usada)\nimel = lambda m: 700 * (10 ** (m / 2595) - 1)\nbordes = imel(np.linspace(mel(0), mel(fs / 2), nmel + 2))\nbins = np.floor((nfft + 1) * bordes / fs).astype(int)\nF = np.zeros((nmel, nfft // 2 + 1))                  # banco de 40 filtros triangulares\nfor m in range(1, nmel + 1):\n    a, b, c = bins[m - 1], bins[m], bins[m + 1]\n    F[m - 1, a:b] = (np.arange(a, b) - a) / max(b - a, 1)\n    F[m - 1, b:c] = (c - np.arange(b, c)) / max(c - b, 1)\nlogmel = np.log(pot @ F.T + 1e-10)\nk = np.arange(nmel)\ndct = np.cos(np.pi / nmel * (k[None, :] + 0.5) * np.arange(13)[:, None])   # DCT-II: 13 coeficientes\nmfcc = logmel @ dct.T\nprint(f\"{len(x)} muestras -> {marcos.shape[0]} marcos de {L} muestras cada {paso} (100 por segundo)\")\nprint(f\"log-mel: {logmel.shape},  MFCC: {mfcc.shape}\")\nprint(\"centros de los primeros y últimos filtros mel (Hz):\", np.round(bordes[1:4]).astype(int), \"...\", np.round(bordes[-4:-1]).astype(int))\ncentros = bordes[1:-1]\ntop = np.argsort(logmel.mean(axis=0))[-3:][::-1]\nprint(\"filtros con más energía (Hz):\", np.round(centros[top]).astype(int))\nprint(\"30 s con paso de 10 ms dan\", int(30 / 0.010), \"marcos (los que recibe Whisper antes de su convolución)\")\n",
+      "pie": "Una vocal sintética con formantes cerca de 700 y 1.200 Hz: los filtros con más energía caen en esa zona (el preénfasis realza el segundo). Cada fila de log-mel es un marco de 10 ms.",
+      "salida": "8000 muestras -> 48 marcos de 400 muestras cada 160 (100 por segundo)\nlog-mel: (48, 40),  MFCC: (48, 13)\ncentros de los primeros y últimos filtros mel (Hz): [ 44  92 142] ... [6535 6994 7481]\nfiltros con más energía (Hz): [1171 1290  856]\n30 s con paso de 10 ms dan 3000 marcos (los que recibe Whisper antes de su convolución)"
+    },
+    {
+      "tipo": "texto",
+      "titulo": "El sistema clásico: HMM, léxico y modelo de lenguaje",
+      "md": "Durante unos treinta años el ASR fue un sistema de piezas, y entenderlas explica los nombres que siguen apareciendo:\n\n- **Unidades**: los **fonemas** del idioma, modelados en contexto (**trifonos**: la /a/ entre /k/ y /s/ suena distinta de la /a/ entre /m/ y /n/). Para no tener millones de trifonos se agrupan estados parecidos con árboles de decisión.\n- **Modelo acústico**: cada trifono es un HMM de izquierda a derecha con unos tres estados (L-013). Cada estado emite vectores de características con una mezcla de gaussianas (**HMM-GMM**) o, desde alrededor de 2012, con una red neuronal que da la probabilidad del estado dado el marco (**híbrido DNN-HMM**).\n- **Léxico de pronunciación**: cómo se escribe cada palabra en fonemas.\n- **Modelo de lenguaje**: n-gramas con suavizado (L-060).\n- **Decodificación**: Viterbi sobre el grafo que compone las cuatro piezas, en la práctica como transductores de estados finitos ponderados, con poda en haz.\n- **Entrenamiento**: Baum-Welch (EM) con alineamientos forzados; con redes, primero se alinea con un GMM y después se entrena la red marco a marco.\n\nLo que tiene de bueno: cada pieza se mejora y se adapta por separado (agregar una palabra al léxico es editar un archivo). Lo que tiene de malo: muchas piezas con supuestos propios y un alineamiento marco a marco que hay que fabricar. Los modelos de punta a punta eliminan el alineamiento previo, y las tres maneras de hacerlo son CTC, atención y transductor."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "CTC: aprender sin saber dónde empieza cada letra",
+      "md": "La **clasificación temporal conexionista** (CTC, Graves y coautores, 2006) resolvió el problema central: el audio tiene T marcos, la transcripción tiene U ≤ T símbolos y no sabemos cuál marco corresponde a cuál símbolo. La red produce en cada marco una distribución sobre el alfabeto más un símbolo **blanco** \"_\". Un **camino** es una secuencia de T símbolos; la función **B** lo colapsa: une repetidos consecutivos y saca los blancos. Así \"_aa_b\" y \"a__bb\" colapsan a \"ab\", y para escribir \"aa\" hace falta un blanco en medio (\"a_a\").\n\nLa probabilidad de una transcripción es la **suma sobre todos los caminos** que colapsan a ella, suponiendo independencia entre marcos dado el audio: P(y | X) = Σ_{π ∈ B⁻¹(y)} Πₜ pₜ(πₜ). Hay exponencialmente muchos caminos, pero el **algoritmo hacia adelante** (como el de los HMM) lo calcula en O(T·U): se arma la etiqueta extendida _y₁_y₂_…_ y se lleva α(t, s), la probabilidad de haber emitido el prefijo hasta la posición s en el marco t; a cada posición se llega desde la misma, desde la anterior o, si no es blanco ni repite el símbolo de dos posiciones antes, saltando el blanco intermedio. La pérdida es −log P(y | X) y su gradiente sale con el algoritmo hacia atrás. En su paper, sobre el corpus TIMIT, CTC superó a un HMM de base y a un híbrido HMM-RNN.\n\nConsecuencias: (1) la decodificación voraz es trivial (argmax por marco y colapsar) y rápida; (2) por la independencia entre marcos, CTC no aprende bien la ortografía ni la gramática y suele necesitar un **modelo de lenguaje externo**; (3) sus salidas son \"picudas\" (casi todos los marcos dan blanco), lo que permite procesar en tiempo real."
+    },
+    {
+      "tipo": "analogia",
+      "titulo": "Dictarle a alguien que escribe en una cinta",
+      "md": "Imaginá que dictás y la otra persona anota una letra por cada décima de segundo, aunque estés estirando la misma letra o haciendo una pausa. Al final, une las letras repetidas y borra las pausas. Muchas cintas distintas dan la misma palabra (\"ooolaa\" y \"o_la_\" dicen \"ola\"), y CTC suma la probabilidad de todas. Si querés escribir \"aa\" de verdad, tenés que dejar una pausa en medio: ese es el blanco."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: contar caminos de CTC",
+      "md": "Alfabeto {_, a, b}, T = 3 marcos.",
+      "pasos": [
+        "**Caminos que colapsan a \"ab\"**: hace falta una a, después una b, y el tercer símbolo puede repetir una de ellas o ser blanco en cualquier lugar: aab, abb, ab_, a_b, _ab. Son **5** de los 3³ = 27 caminos posibles.",
+        "**Caminos que colapsan a \"aa\"**: las dos a tienen que estar separadas por un blanco y no sobra lugar: solo **a_a**. Con T = 2 sería imposible: CTC necesita T ≥ U + (cantidad de repeticiones).",
+        "**Con probabilidades** iguales a 1/3 por símbolo y marco, P(\"ab\") = 5·(1/3)³ = 5/27 = **0,185** y P(\"aa\") = 1/27 = **0,037**.",
+        "**Etiqueta extendida de \"ab\"**: _ a _ b _ (5 posiciones). En el último marco se puede terminar en la b o en el blanco final: P = α(T, 4) + α(T, 5). Es la regla que usa el código."
+      ]
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Pérdida CTC: algoritmo hacia adelante contra fuerza bruta",
+      "lenguaje": "python",
+      "codigo": "import itertools\nimport numpy as np\nrng = np.random.default_rng(0)\nalfabeto = [\"_\", \"a\", \"b\"]                       # \"_\" es el blanco de CTC\nT = 5\nprobs = rng.dirichlet(np.ones(3), size=T)       # salida de la red: una distribución por marco\ndef colapsar(camino):\n    \"\"\"Función B de CTC: une repetidos y saca blancos.\"\"\"\n    out, prev = [], None\n    for s in camino:\n        if s != prev and s != 0:\n            out.append(s)\n        prev = s\n    return tuple(out)\ndef ctc_fuerza_bruta(y):\n    total, n = 0.0, 0\n    for camino in itertools.product(range(3), repeat=T):\n        if colapsar(camino) == y:\n            total += np.prod([probs[t, s] for t, s in enumerate(camino)]); n += 1\n    return total, n\ndef ctc_forward(y):\n    \"\"\"Algoritmo hacia adelante sobre la etiqueta extendida _ y1 _ y2 _ ... (programación dinámica).\"\"\"\n    ext = [0]\n    for c in y:\n        ext += [c, 0]\n    S = len(ext); alpha = np.zeros((T, S))\n    alpha[0, 0] = probs[0, 0]; alpha[0, 1] = probs[0, ext[1]]\n    for t in range(1, T):\n        for s in range(S):\n            a = alpha[t - 1, s] + (alpha[t - 1, s - 1] if s >= 1 else 0)\n            if s >= 2 and ext[s] != 0 and ext[s] != ext[s - 2]:   # saltar el blanco solo entre símbolos distintos\n                a += alpha[t - 1, s - 2]\n            alpha[t, s] = a * probs[t, ext[s]]\n    return alpha[-1, -1] + alpha[-1, -2]\nfor etiqueta in (\"ab\", \"aa\", \"aba\"):\n    y = tuple(alfabeto.index(c) for c in etiqueta)\n    p_bf, n = ctc_fuerza_bruta(y)\n    print(f\"P_CTC('{etiqueta}') = {ctc_forward(y):.6f}  fuerza bruta {p_bf:.6f}  ({n} caminos de {3 ** T})\")\nvoraz = \"\".join(alfabeto[s] for s in colapsar(tuple(probs.argmax(axis=1))))\nprint(\"decodificación voraz (argmax por marco y colapsar):\", repr(voraz))\n",
+      "pie": "Con 5 marcos se pueden enumerar los 243 caminos y comprobar que la programación dinámica da exactamente la misma probabilidad. Con 1.000 marcos la enumeración es imposible y el hacia adelante sigue costando T·U.",
+      "salida": "P_CTC('ab') = 0.250536  fuerza bruta 0.250536  (35 caminos de 243)\nP_CTC('aa') = 0.010802  fuerza bruta 0.010802  (15 caminos de 243)\nP_CTC('aba') = 0.188206  fuerza bruta 0.188206  (28 caminos de 243)\ndecodificación voraz (argmax por marco y colapsar): 'ab'"
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Atención, transductor y Whisper",
+      "md": "**Codificador-decodificador con atención** (*Listen, Attend and Spell*). Un codificador (hoy un transformer o un conformer sobre el log-mel reducido por convoluciones) produce una secuencia de vectores; un decodificador autoregresivo genera la transcripción símbolo por símbolo y, en cada paso, mira el audio con **atención cruzada** (las consultas salen del decodificador, las claves y los valores del codificador). Se entrena con entropía cruzada y *teacher forcing* y se decodifica con búsqueda en haz, como el subtitulado de imágenes de L-520. Aprende ortografía y contexto (no supone independencia), pero necesita todo el audio antes de empezar y puede \"alucinar\" texto o repetir frases. Es común entrenarlo con una pérdida mixta: λ·(atención) + (1 − λ)·(CTC), donde CTC fuerza un alineamiento monótono.\n\n**Transductor (RNN-T).** Agrega a CTC una **red de predicción** que mira los símbolos ya emitidos, y una red de unión que combina ese estado con el marco actual. Mantiene el alineamiento monótono y el procesamiento en tiempo real de CTC, pero condiciona cada salida a la historia: por eso se usa para reconocer mientras la persona habla, por ejemplo en un dictado dentro del dispositivo.\n\n**Whisper** (Radford y coautores, OpenAI) es un codificador-decodificador transformer entrenado con **680.000 horas** de audio de internet con transcripciones débiles, multilingüe y **multitarea**: con tokens especiales el mismo modelo transcribe, traduce al inglés, identifica el idioma y detecta voz. Su resultado central es de **robustez**: sin ajustar en cada conjunto de evaluación, generaliza a los benchmarks y se acerca a los sistemas supervisados en cada uno. OWSM es una reproducción abierta con unas 180.000 horas."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "CTC, atención y transductor comparados",
+      "columnas": [
+        "",
+        "CTC",
+        "Codificador-decodificador con atención",
+        "Transductor (RNN-T)"
+      ],
+      "filas": [
+        [
+          "Alineamiento",
+          "monótono, sumado en todos los caminos",
+          "aprendido por la atención (puede no ser monótono)",
+          "monótono, sumado en todos los caminos"
+        ],
+        [
+          "Independencia entre salidas",
+          "sí (necesita modelo de lenguaje externo)",
+          "no: condiciona a lo ya generado",
+          "no: red de predicción"
+        ],
+        [
+          "Tiempo real",
+          "sí",
+          "difícil (necesita todo el audio)",
+          "sí"
+        ],
+        [
+          "Decodificación",
+          "voraz o haz con prefijos",
+          "haz autoregresivo",
+          "haz con estados de la red de predicción"
+        ],
+        [
+          "Fallas típicas",
+          "ortografía y palabras raras",
+          "alucinaciones, repeticiones en audios largos",
+          "más memoria al entrenar"
+        ],
+        [
+          "Ejemplos",
+          "wav2vec 2.0 y HuBERT ajustados",
+          "LAS, Whisper",
+          "dictado en el dispositivo"
+        ]
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Sumar un modelo de lenguaje: pesos, bono por palabra y n-mejores",
+      "md": "Aunque el modelo de punta a punta tenga su propio \"modelo de lenguaje interno\", uno externo entrenado con **mucho más texto del dominio** (pedidos de depósito, historias clínicas) corrige errores que el audio no resuelve. Hay dos formas comunes:\n\n- **Fusión superficial**: durante la búsqueda en haz, cada hipótesis se puntúa con log P(Y | X) + λ·log P_LM(Y).\n- **Reordenar los n-mejores**: el decodificador produce las n hipótesis más probables y después se reordenan con el puntaje combinado (que puede incluir un modelo de lenguaje grande que sería caro usar dentro de la búsqueda).\n\nUn detalle importante: el modelo de lenguaje multiplica una probabilidad menor que 1 por cada palabra, así que **prefiere las frases cortas** y empuja a borrar palabras. Se compensa con un **bono por palabra** β·|Y| (o una normalización por largo). λ y β se ajustan en un conjunto de desarrollo, nunca en el de prueba. El código muestra los tres regímenes: sin modelo de lenguaje gana un error acústico, con modelo de lenguaje sin bono gana una frase a la que le falta una palabra, y con los dos gana la transcripción correcta."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Reordenar n-mejores con un modelo de lenguaje y un bono por palabra",
+      "lenguaje": "python",
+      "codigo": "import math\n# N-mejores hipótesis de un modelo acústico para un audio (log-probabilidades ilustrativas)\nhipotesis = {\n    \"reponer la góndola tres\": -11.2,\n    \"reponer la gondola tres\": -11.0,     # sin tilde: ortografía que el modelo de lenguaje casi no vio\n    \"repone la góndola tres\": -10.9,\n    \"reponer la góndola\": -10.95,         # se comió una palabra\n}\n# Modelo de lenguaje de bigramas estimado de un corpus de pedidos de depósito (probabilidades ilustrativas)\nbigrama = {(\"<s>\", \"reponer\"): 0.30, (\"<s>\", \"repone\"): 0.02, (\"reponer\", \"la\"): 0.6, (\"repone\", \"la\"): 0.5,\n           (\"la\", \"góndola\"): 0.2, (\"la\", \"gondola\"): 0.001, (\"góndola\", \"tres\"): 0.1, (\"gondola\", \"tres\"): 0.1,\n           (\"tres\", \"</s>\"): 0.5, (\"góndola\", \"</s>\"): 0.3}\ndef logp_lm(frase):\n    w = [\"<s>\"] + frase.split() + [\"</s>\"]\n    return sum(math.log(bigrama.get((a, b), 1e-4)) for a, b in zip(w, w[1:]))\ndef puntaje(frase, lam, beta):\n    return hipotesis[frase] + lam * logp_lm(frase) + beta * len(frase.split())\nfor lam, beta in ((0.0, 0.0), (0.5, 0.0), (0.5, 1.5)):\n    ganadora = max(hipotesis, key=lambda h: puntaje(h, lam, beta))\n    print(f\"lambda={lam}, bono por palabra={beta}:  gana '{ganadora}'\")\n    for h in hipotesis:\n        print(f\"    {puntaje(h, lam, beta):7.2f}  {h}\")\n",
+      "pie": "Puntajes ilustrativos. El modelo de lenguaje arregla la palabra mal reconocida y la tilde, pero sin bono por palabra favorece la hipótesis más corta.",
+      "salida": "lambda=0.0, bono por palabra=0.0:  gana 'repone la góndola tres'\n     -11.20  reponer la góndola tres\n     -11.00  reponer la gondola tres\n     -10.90  repone la góndola tres\n     -10.95  reponer la góndola\nlambda=0.5, bono por palabra=0.0:  gana 'reponer la góndola'\n     -14.36  reponer la góndola tres\n     -16.81  reponer la gondola tres\n     -15.51  repone la góndola tres\n     -13.21  reponer la góndola\nlambda=0.5, bono por palabra=1.5:  gana 'reponer la góndola tres'\n      -8.36  reponer la góndola tres\n     -10.81  reponer la gondola tres\n      -9.51  repone la góndola tres\n      -8.71  reponer la góndola"
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Aprendizaje autosupervisado: wav2vec 2.0 y HuBERT",
+      "md": "Transcribir audio a mano es caro; audio sin transcribir sobra. El **aprendizaje autosupervisado** (L-038) preentrena el codificador con audio solo y después lo ajusta con pocas transcripciones.\n\n- **wav2vec 2.0** (Baevski y coautores, 2020): un codificador convolucional sobre el audio crudo, una parte de los vectores se **enmascara** y un transformer tiene que identificar, entre distractores, la versión cuantizada correcta del vector tapado (una tarea contrastiva). Ajustado con CTC, informan 1,8 % y 3,3 % de WER en las partes limpia y difícil de LibriSpeech con todos los datos etiquetados, y **4,8 % y 8,2 % con solo 10 minutos de datos etiquetados** más 53.000 horas sin etiquetar.\n- **HuBERT**: en vez de un cuantizador aprendido, predice para los marcos tapados la etiqueta de un **k-means** fijo. Primera etapa: 100 grupos sobre MFCC de 39 dimensiones; segunda: 500 grupos sobre las salidas de la capa 6 del modelo de la primera etapa. Para ajustarlo se cambia la cabeza por una salida de 29 clases (caracteres) y se entrena con CTC con las convoluciones congeladas.\n\nPor eso hoy un ASR para un idioma o un acento con pocos datos se arma así: modelo autosupervisado preentrenado (o un Whisper), ajuste con CTC o atención sobre unas horas del dominio, y un modelo de lenguaje del dominio para la decodificación."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Evaluar: WER, normalización y significancia",
+      "md": "La métrica estándar es la **tasa de error de palabras**: WER = 100·(S + B + I)/N, con S sustituciones, B borrados e I inserciones del alineamiento de mínima distancia de edición entre la hipótesis y la referencia de N palabras. Dos consecuencias: la WER **puede superar 100 %** (si se insertan muchas palabras) y no distingue errores graves de leves (\"tres\" por \"trece\" cuenta igual que \"la\" por \"las\"). Para idiomas sin espacios o para medir ortografía se usa la tasa de error de **caracteres** (CER). El ejemplo del capítulo de Jurafsky y Martin: 6 sustituciones, 3 inserciones y 1 borrado sobre 13 palabras de referencia dan 100·10/13 = **76,9 %**.\n\nDos estrategias experimentales que 18-781 exige:\n\n1. **Normalizar igual** referencia e hipótesis antes de comparar: mayúsculas, signos, números (\"dos\" o \"2\"), contracciones, muletillas. Una WER sin normalización puede duplicar a la normalizada sin que el sistema cambie (el código lo muestra). Se reporta qué normalización se usó.\n2. **Significancia**: para decidir si el sistema B es mejor que el A no alcanza con comparar dos números. Los errores de palabras vecinas están correlacionados, así que una prueba que trate cada palabra como independiente (McNemar) no corresponde; se usa la prueba de pares por segmentos (MAPSSWE, de NIST) o un **bootstrap por enunciado**: remuestrear enunciados con reposición y mirar el intervalo de la diferencia de WER. Si el intervalo incluye el cero, todavía no podés afirmar la mejora."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "WER con su alineamiento, normalización y bootstrap por enunciado",
+      "lenguaje": "python",
+      "codigo": "import re\nimport numpy as np\ndef alinear(ref, hyp):\n    \"\"\"Distancia de edición por palabras con retroceso: devuelve sustituciones, borrados e inserciones.\"\"\"\n    r, h = ref.split(), hyp.split()\n    D = np.zeros((len(r) + 1, len(h) + 1), int); D[:, 0] = range(len(r) + 1); D[0, :] = range(len(h) + 1)\n    for i in range(1, len(r) + 1):\n        for j in range(1, len(h) + 1):\n            D[i, j] = min(D[i - 1, j] + 1, D[i, j - 1] + 1, D[i - 1, j - 1] + (r[i - 1] != h[j - 1]))\n    i, j, S, B, I = len(r), len(h), 0, 0, 0\n    while i > 0 or j > 0:\n        if i > 0 and j > 0 and D[i, j] == D[i - 1, j - 1] + (r[i - 1] != h[j - 1]):\n            S += r[i - 1] != h[j - 1]; i, j = i - 1, j - 1\n        elif i > 0 and D[i, j] == D[i - 1, j] + 1:\n            B += 1; i -= 1\n        else:\n            I += 1; j -= 1\n    return S, B, I, len(r)\ndef normalizar(s):\n    \"\"\"Minúsculas, sin signos y sin muletillas: lo mismo para referencia e hipótesis.\"\"\"\n    s = re.sub(r\"[¿?¡!.,]\", \"\", s.lower())\n    return \" \".join(w for w in s.split() if w not in {\"eh\", \"este\"})\nref = \"Reponé dos cajas de leche en la góndola tres\"\nhyp = \"eh reponé las cajas de leche en góndola tres tres\"\nS, B, I, N = alinear(ref, hyp)\nprint(f\"sin normalizar: S={S} B={B} I={I} N={N}  WER = {100 * (S + B + I) / N:.1f} %\")\nS, B, I, N = alinear(normalizar(ref), normalizar(hyp))\nprint(f\"normalizado:    S={S} B={B} I={I} N={N}  WER = {100 * (S + B + I) / N:.1f} %\")\nprint(f\"la WER puede pasar 100 %: {100 * sum(alinear('hola', 'ola ola ola')[:3]) / 1:.0f} %\")\n# ¿El sistema B es mejor que el A? Bootstrap por enunciado (los errores dentro de un enunciado están correlacionados)\nrng = np.random.default_rng(1)\nn = 300\npalabras = rng.integers(5, 20, size=n)\nerr_A = rng.binomial(palabras, 0.12); err_B = rng.binomial(palabras, 0.10)     # datos simulados\ndif = []\nfor _ in range(5000):\n    i = rng.integers(0, n, size=n)\n    dif.append((err_A[i].sum() - err_B[i].sum()) / palabras[i].sum())\nlo, hi = np.percentile(dif, [2.5, 97.5])\nprint(f\"WER A {100 * err_A.sum() / palabras.sum():.1f} %, WER B {100 * err_B.sum() / palabras.sum():.1f} %, \"\n      f\"mejora de B: intervalo 95 % [{100 * lo:.2f}, {100 * hi:.2f}] puntos\")\n",
+      "pie": "Normalizar baja la WER de 55,6 % a 33,3 % en la misma frase. Los conteos de errores de los dos sistemas son simulados: la mejora aparente de un punto tiene un intervalo que incluye el cero.",
+      "salida": "sin normalizar: S=4 B=0 I=1 N=9  WER = 55.6 %\nnormalizado:    S=3 B=0 I=0 N=9  WER = 33.3 %\nla WER puede pasar 100 %: 300 %\nWER A 11.5 %, WER B 10.4 %, mejora de B: intervalo 95 % [-0.31, 2.66] puntos"
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Comprensión del habla",
+      "md": "La segunda mitad del nombre de 18-781 es *understanding*: pasar de las palabras a lo que la persona quiere. En un asistente, la **comprensión del lenguaje hablado** extrae una **intención** (\"reponer\") y sus **ranuras** (producto = leche, cantidad = 2, ubicación = góndola 3), y alimenta un gestor de diálogo (C-5603). Hay dos arquitecturas: en **cascada** (ASR, después un modelo de texto) o **de punta a punta** (del audio directo a la intención), que evita que un error de transcripción se propague y puede usar la prosodia (una pregunta y una afirmación con las mismas palabras). En la práctica se evalúa con la exactitud de intención y el F1 de ranuras, no con la WER: un error en \"la\" no importa y uno en \"dos\" sí. Hoy los LLM con entrada de audio y los modelos de voz de dos vías (N-005) mezclan reconocimiento, comprensión y respuesta en un solo modelo, pero las métricas y los errores siguen siendo los de esta lección."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Del audio a la intención",
+      "mermaid": "flowchart LR\n  A[\"Audio 16 kHz\"] --> B[\"Marcos de 25 ms cada 10 ms\"]\n  B --> C[\"Log-mel (o audio crudo en wav2vec y HuBERT)\"]\n  C --> D[\"Codificador: conformer o transformer\"]\n  D --> E{\"¿Cómo se alinea?\"}\n  E -- CTC --> F[\"Blancos y suma de caminos\"]\n  E -- atención --> G[\"Decodificador autoregresivo\"]\n  E -- transductor --> H[\"Red de predicción y unión\"]\n  F --> I[\"Búsqueda en haz con modelo de lenguaje\"]\n  G --> I\n  H --> I\n  I --> J[\"Texto: WER\"]\n  J --> K[\"Intención y ranuras: exactitud y F1\"]"
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Errores comunes",
+      "columnas": [
+        "Error",
+        "Por qué pasa",
+        "Cómo evitarlo"
+      ],
+      "filas": [
+        [
+          "Comparar WER de dos sistemas con normalizaciones distintas",
+          "cada uno trata mayúsculas, números y muletillas a su manera",
+          "una sola función de normalización para todo, reportada"
+        ],
+        [
+          "Afirmar una mejora por una diferencia de pocas décimas",
+          "la WER varía mucho entre enunciados",
+          "bootstrap por enunciado o MAPSSWE"
+        ],
+        [
+          "Ajustar λ y β en el conjunto de prueba",
+          "el número final queda optimista",
+          "ajustarlos en desarrollo y medir una sola vez en prueba"
+        ],
+        [
+          "Usar un modelo leído para habla conversacional o lejana",
+          "el error crece varias veces con el dominio (1,4 % contra 25,5 %)",
+          "evaluar con audio del dominio y ajustar con unas horas propias"
+        ],
+        [
+          "Esperar que CTC escriba bien palabras raras",
+          "supone independencia entre marcos",
+          "sumar un modelo de lenguaje o léxico del dominio"
+        ],
+        [
+          "Usar Whisper en audios largos sin controlar repeticiones",
+          "el decodificador autoregresivo puede alucinar o repetir",
+          "cortar por voz, limitar la generación y revisar con CTC o umbrales"
+        ]
+      ]
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: del audio a la métrica",
+      "md": "Resolvelo a mano y comprobalo con los códigos.",
+      "pasos": [
+        "Un audio de 4 segundos a 16 kHz con ventanas de 25 ms cada 10 ms: ¿cuántos marcos? ¿Y después de una convolución con paso 2, como la de Whisper?",
+        "Con alfabeto {_, a, b} y T = 4, enumerá los caminos que colapsan a \"ba\". ¿Cuántos son?",
+        "Referencia \"poné tres cajas en la góndola\", hipótesis \"pone tres casas en góndola uno\". Calculá S, B, I y la WER (sin normalizar y quitando tildes).",
+        "En el código de n-mejores, ¿qué bono por palabra mínimo hace ganar a la frase correcta con λ = 0,5?"
+      ]
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Solución del ejercicio",
+      "md": "Cuentas redondeadas.",
+      "pasos": [
+        "(64.000 − 400)/160 + 1 = **398 marcos** (casi 100 por segundo); con paso 2, **199**.",
+        "Son **15**. Los 10 que empiezan con b: bbba, bbaa, baaa, bba_, baa_, ba__, bb_a, b_aa, b__a, b_a_. Los 5 que empiezan con blanco: _bba, _baa, _ba_, _b_a, __ba. Ninguno puede tener una b después de la primera a. Verificalo con la función de fuerza bruta cambiando T a 4 y la etiqueta a \"ba\".",
+        "Alineando: poné→pone (S), tres = tres, cajas→casas (S), en = en, la (B), góndola = góndola, uno (I): **S = 2, B = 1, I = 1**, WER = 4/6 = **66,7 %**. Sin tildes, poné = pone: WER = 3/6 = **50 %**.",
+        "La correcta tiene una palabra más que la que gana con λ = 0,5 (−14,36 contra −13,21): necesita β·1 > 1,15, o sea **β > 1,15**."
+      ]
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "El ASR convierte marcos de **log-mel** (25 ms cada 10 ms) en texto. El sistema clásico separa **modelo acústico HMM**, léxico y **modelo de lenguaje**; los de punta a punta resuelven el alineamiento con **CTC** (blancos, suma de caminos con el algoritmo hacia adelante e independencia entre marcos), con **atención** (decodificador autoregresivo, como Whisper) o con el **transductor** (monótono y en tiempo real). Un modelo de lenguaje externo se suma con un peso λ y un **bono por palabra**. El **autosupervisado** (wav2vec 2.0, HuBERT) permite buenos sistemas con minutos de datos etiquetados. Se evalúa con **WER** (S + B + I sobre N), normalizando igual y con **bootstrap por enunciado** antes de afirmar una mejora."
+    }
+  ],
+  "resumen": [
+    "ASR busca argmax P(W | X) ∝ P(X | W)P(W): modelo acústico por modelo de lenguaje; el dominio cambia el error de 1,4 % (audiolibros) a 25,5 % (sobremesa con micrófonos lejanos).",
+    "El log-mel sale de marcos de 25 ms cada 10 ms, FFT, banco de filtros mel y logaritmo; los MFCC son su transformada del coseno.",
+    "El sistema clásico usa HMM de trifonos, léxico, n-gramas y Viterbi sobre un grafo compuesto.",
+    "CTC agrega un blanco, colapsa repetidos y suma todos los caminos con el algoritmo hacia adelante; supone independencia entre marcos.",
+    "La atención condiciona a lo ya generado pero no procesa en tiempo real; el transductor combina alineamiento monótono y dependencia de la historia; Whisper es atención multitarea entrenada con 680.000 horas.",
+    "Un modelo de lenguaje externo se suma con λ y un bono por palabra para no favorecer frases cortas, ajustados en desarrollo.",
+    "WER = (S + B + I)/N puede pasar 100 %; hay que normalizar igual y comparar sistemas con bootstrap por enunciado o MAPSSWE."
+  ],
+  "glosario": [
+    {
+      "es": "Reconocimiento automático del habla",
+      "en": "automatic speech recognition",
+      "def": "Convertir una señal de voz en la secuencia de palabras que se dijo."
+    },
+    {
+      "es": "Espectrograma",
+      "en": "spectrogram",
+      "def": "Imagen tiempo-frecuencia hecha con la transformada de Fourier de tramos cortos de una señal."
+    },
+    {
+      "es": "Clasificación temporal conexionista",
+      "en": "connectionist temporal classification",
+      "def": "Pérdida que suma la probabilidad de todos los alineamientos posibles entre marcos y símbolos usando un blanco."
+    },
+    {
+      "es": "Atención cruzada",
+      "en": "cross-attention",
+      "def": "Atención en la que las consultas salen del decodificador y las claves y valores de la salida del codificador."
+    },
+    {
+      "es": "Búsqueda en haz",
+      "en": "beam search",
+      "def": "Decodificación que mantiene las k hipótesis parciales más probables en cada paso."
+    },
+    {
+      "es": "Modelo de lenguaje",
+      "en": "language model",
+      "def": "Modelo que asigna probabilidades a secuencias de palabras o tokens."
+    },
+    {
+      "es": "Aprendizaje autosupervisado",
+      "en": "self-supervised learning",
+      "def": "Entrenar con una tarea armada a partir de los propios datos sin etiquetas, como predecir partes tapadas."
+    },
+    {
+      "es": "WER",
+      "en": "word error rate",
+      "def": "Tasa de error de palabras: sustituciones, borrados e inserciones sobre el total de palabras de la referencia."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "¿Por qué los sistemas de ASR usan ventanas de unos 25 ms con paso de 10 ms?",
+      "opciones": [
+        "Porque es el tiempo que tarda en pronunciarse una palabra completa",
+        "Porque en ese lapso la voz es casi estacionaria y la STFT tiene sentido",
+        "Porque la FFT solo funciona con exactamente 400 muestras de entrada",
+        "Porque el oído humano no distingue sonidos de menos de 25 ms"
+      ],
+      "correcta": 1,
+      "explicacion": "El tracto vocal cambia lentamente: en 20 a 30 ms la señal es aproximadamente estacionaria, y el paso de 10 ms da 100 marcos por segundo para seguir los cambios."
+    },
+    {
+      "pregunta": "En CTC, ¿para qué sirve el símbolo blanco?",
+      "opciones": [
+        "Para marcar los silencios largos que hay que recortar del audio",
+        "Para rellenar marcos sin símbolo y separar letras repetidas como en \"aa\"",
+        "Para indicar al modelo de lenguaje dónde termina cada palabra",
+        "Para reemplazar los caracteres que no están en el alfabeto"
+      ],
+      "correcta": 1,
+      "explicacion": "La función B une repetidos y saca blancos: sin blanco, \"aa\" se colapsaría a \"a\". Además los marcos sin símbolo nuevo emiten blanco."
+    },
+    {
+      "pregunta": "¿Qué ventaja tiene el transductor (RNN-T) sobre CTC?",
+      "opciones": [
+        "Que no necesita audio etiquetado para entrenarse",
+        "Que condiciona cada salida a los símbolos ya emitidos sin perder el tiempo real",
+        "Que usa atención sobre todo el audio antes de empezar a decodificar",
+        "Que no necesita búsqueda en haz ni modelo de lenguaje para decodificar"
+      ],
+      "correcta": 1,
+      "explicacion": "Su red de predicción mira la historia de salidas, lo que rompe la independencia de CTC, y mantiene el alineamiento monótono que permite transcribir mientras se habla."
+    },
+    {
+      "pregunta": "Al sumar un modelo de lenguaje externo, ¿por qué se agrega un bono por palabra?",
+      "opciones": [
+        "Porque el modelo de lenguaje favorece frases cortas al multiplicar probabilidades",
+        "Porque el modelo acústico asigna menos probabilidad a las palabras largas",
+        "Porque la WER cuenta las inserciones dos veces en la fórmula",
+        "Porque así se evita normalizar referencia e hipótesis antes de evaluar"
+      ],
+      "correcta": 0,
+      "explicacion": "Cada palabra multiplica una probabilidad menor que 1: sin compensación, las hipótesis a las que les faltan palabras ganan puntaje. El código lo muestra."
+    },
+    {
+      "pregunta": "Un sistema baja la WER de 11,5 % a 10,4 % en 300 enunciados. ¿Qué corresponde hacer antes de afirmar la mejora?",
+      "opciones": [
+        "Nada: un punto de diferencia siempre es significativo",
+        "Una prueba de McNemar tratando cada palabra como independiente",
+        "Un bootstrap por enunciado (o MAPSSWE) y ver si el intervalo excluye el cero",
+        "Recalcular la WER sin contar las inserciones de ninguno de los dos"
+      ],
+      "correcta": 2,
+      "explicacion": "Los errores de palabras vecinas están correlacionados; se remuestrean enunciados enteros. En el código el intervalo incluye el cero: la mejora no está demostrada."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Carnegie Mellon ECE: 18-781 Speech Recognition and Understanding",
+      "url": "https://courses.ece.cmu.edu/18781"
+    },
+    {
+      "nombre": "Jurafsky, D. y Martin, J. H.: Speech and Language Processing (3.ª ed. borrador), capítulo 16, Automatic Speech Recognition",
+      "url": "https://web.stanford.edu/~jurafsky/slp3/16.pdf"
+    },
+    {
+      "nombre": "Jurafsky y Martin: índice de capítulos (capítulo 15, Phonetics and Speech Feature Extraction)",
+      "url": "https://web.stanford.edu/~jurafsky/slp3/"
+    },
+    {
+      "nombre": "Graves, A. et al. (2006): Connectionist Temporal Classification, ICML",
+      "url": "https://mlanthology.org/icml/2006/graves2006icml-connectionist"
+    },
+    {
+      "nombre": "Radford, A. et al. (2023): Robust Speech Recognition via Large-Scale Weak Supervision, ICML (Whisper)",
+      "url": "https://proceedings.mlr.press/v202/radford23a.html"
+    },
+    {
+      "nombre": "Baevski, A. et al. (2020): wav2vec 2.0 (arXiv)",
+      "url": "https://arxiv.org/abs/2006.11477v2"
+    }
+  ],
+  "verificado": "2026-12-24"
+}

@@ -1,0 +1,526 @@
+{
+ "id": "L-582",
+ "titulo": "Programar la GPU con CUDA y OpenCL y usar la nube: kernels, reducción, scan, modelos de servicio y elasticidad",
+ "subtitulo": "Lo esencial de dos electivas de infraestructura para IA: cómo se escribe y se reparte un kernel, los algoritmos paralelos canónicos y la nube como modelo con responsabilidades y costos.",
+ "modulo": "Sistemas para LLM: GPU, paralelismo e inferencia",
+ "minutos": 45,
+ "nivel": "avanzado",
+ "objetivos": [
+  "Escribir un **kernel** en CUDA C y en OpenCL y calcular la grilla, los bloques y los **warps** de un lanzamiento",
+  "Explicar qué se puede sincronizar dentro de un bloque y qué no entre bloques, y qué es la **divergencia**",
+  "Implementar una **reducción** en árbol y elegir la indexación que evita divergencia",
+  "Calcular el trabajo y la profundidad del **scan** de Hillis-Steele y de Blelloch, y hacerlo a mano",
+  "Definir la nube con el **NIST**: características esenciales, **IaaS, PaaS y SaaS** y modelos de despliegue",
+  "Aplicar el **modelo de responsabilidad compartida** y calcular el ahorro de la **elasticidad** y de una base reservada"
+ ],
+ "bloques": [
+  {
+   "tipo": "texto",
+   "titulo": "Qué ves en esta lección",
+   "md": "Dos electivas de la maestría en IA de Johns Hopkins tratan del cómputo sobre el que corre la IA. **605.617 Introduction to GPU Programming** enseña a usar la GPU para cómputo general con **CUDA** y **OpenCL**: principios de programación concurrente, consideraciones de hardware y de software, y algoritmos canónicos para matemática y transformación de datos, con dos proyectos propios (uno en cada marco). **605.635 Cloud Computing** enseña los modelos de servicio **IaaS, PaaS y SaaS**, la virtualización, el cómputo elástico, el almacenamiento, las redes, las bases de datos y la seguridad en la nube, y cómo diseñar y desplegar aplicaciones ahí.\n\nLearn ya tiene mucho de la GPU por dentro: la arquitectura, la jerarquía de memoria, el modelo roofline y el tiling en C-1205; los kernels en Triton y la fusión en C-1206; por qué la GPU acelera la IA en L-104. Y de la nube: máquinas virtuales y contenedores en L-106, las plataformas de IA de cada proveedor en E-030, endpoints y autoescalado en AWS en L-500, el servicio de modelos con despliegues graduales en C-2204.\n\nEsta lección escribe lo que faltaba, en versión corta y concreta: **cómo se escribe un kernel en CUDA C y en OpenCL**, cómo se reparte el trabajo en bloques, hilos y warps, los dos **algoritmos paralelos canónicos** (reducción y scan) con su trabajo y su profundidad, y la nube como modelo: **definición del NIST, modelos de servicio y de despliegue, responsabilidad compartida y elasticidad con números**."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "El modelo de programación de CUDA",
+   "md": "Un **kernel** es una función que se ejecuta en la GPU. Al lanzarlo no se llama una vez: se lanzan **miles de hilos** que ejecutan el mismo código, cada uno sobre su parte de los datos. Los hilos se agrupan en **bloques** del mismo tamaño, y los bloques forman una **grilla**; bloques y grillas pueden ser de una, dos o tres dimensiones.\n\nLo que importa de esa jerarquía es qué puede hacer cada nivel:\n\n- Todos los hilos de un bloque corren en **un mismo multiprocesador (SM)** y comparten su **memoria compartida**, una memoria chica y muy rápida dentro del chip. Pueden **sincronizarse** entre ellos (en CUDA, con `__syncthreads()`).\n- Bloques distintos **no** se pueden esperar entre sí durante el kernel: la GPU los reparte entre los SM en el orden que quiere. Por eso un algoritmo que necesita un resultado global se parte en pasos (un kernel por paso) o usa operaciones atómicas.\n- Dentro de un bloque, los hilos se organizan en **warps de 32** que ejecutan la misma instrucción a la vez (modelo SIMT). Si dentro de un warp unos hilos toman un `if` y otros no, el warp ejecuta los dos caminos uno después del otro: es la **divergencia**.\n- La **memoria global** (la DRAM de la GPU) la ven todos los SM, pero es lenta comparada con la compartida y los **registros**, que guardan las variables locales de cada hilo.\n\nCada hilo calcula qué elemento le toca con su posición: `i = blockIdx.x * blockDim.x + threadIdx.x`. Como $n$ casi nunca es múltiplo del tamaño del bloque, se lanzan bloques de más y cada hilo controla `if (i < n)`."
+  },
+  {
+   "tipo": "diagrama",
+   "titulo": "Grilla, bloques, warps y memorias",
+   "mermaid": "flowchart TD\n  A[\"Grilla: todos los bloques de un lanzamiento\"] --> B[\"Bloque 0: corre entero en un SM\"]\n  A --> C[\"Bloque 1: puede ir a otro SM\"]\n  B --> D[\"Warps de 32 hilos: misma instrucción a la vez\"]\n  B --> E[\"Memoria compartida: la ven los hilos del bloque\"]\n  D --> F[\"Registros: variables de cada hilo\"]\n  B --> G[\"Memoria global: la ven todos los SM, más lenta\"]\n  C --> G",
+   "pie": "Resumen del modelo de programación de la guía de CUDA de NVIDIA: un bloque en un SM, warps de 32 hilos, memoria compartida por bloque y global para todos."
+  },
+  {
+   "tipo": "codigo",
+   "titulo": "suma.cu: el primer kernel en CUDA C",
+   "lenguaje": "texto",
+   "codigo": "// suma.cu: suma de vectores en CUDA C (compilar con nvcc suma.cu -o suma)\n#include <cstdio>\n#include <cuda_runtime.h>\n\n__global__ void suma(const float *a, const float *b, float *c, int n) {\n    int i = blockIdx.x * blockDim.x + threadIdx.x;   // índice global del hilo\n    if (i < n) c[i] = a[i] + b[i];                   // los hilos de más no hacen nada\n}\n\nint main() {\n    const int n = 1000000;\n    size_t bytes = n * sizeof(float);\n    float *a, *b, *c;\n    cudaMallocManaged(&a, bytes); cudaMallocManaged(&b, bytes); cudaMallocManaged(&c, bytes);\n    for (int i = 0; i < n; i++) { a[i] = 1.0f; b[i] = 2.0f; }\n    int hilos = 256;\n    int bloques = (n + hilos - 1) / hilos;           // redondeo hacia arriba: 3907 bloques\n    suma<<<bloques, hilos>>>(a, b, c, n);\n    cudaDeviceSynchronize();                         // esperar a que termine la GPU\n    printf(\"c[0] = %f, c[n-1] = %f\\n\", c[0], c[n - 1]);\n    cudaFree(a); cudaFree(b); cudaFree(c);\n    return 0;\n}",
+   "pie": "No se ejecutó acá: hace falta una GPU de NVIDIA y el compilador nvcc. Con n = 1.000.000 y 256 hilos por bloque se lanzan 3.907 bloques; la memoria unificada (cudaMallocManaged) evita copiar a mano entre la CPU y la GPU, y cudaDeviceSynchronize espera a que el kernel termine antes de leer el resultado."
+  },
+  {
+   "tipo": "codigo",
+   "titulo": "suma.cl: el mismo kernel en OpenCL",
+   "lenguaje": "texto",
+   "codigo": "// suma.cl: el mismo kernel en OpenCL C; el programa anfitrión lo compila en tiempo de ejecución\n__kernel void suma(__global const float *a, __global const float *b,\n                   __global float *c, const int n) {\n    int i = get_global_id(0);        // equivale a blockIdx.x * blockDim.x + threadIdx.x\n    if (i < n) c[i] = a[i] + b[i];\n}\n// En el anfitrión (resumido): elegir plataforma y dispositivo, crear contexto y cola de comandos,\n// compilar el programa, crear buffers, fijar argumentos y encolar con\n// clEnqueueNDRangeKernel(cola, kernel, 1, NULL, &global, &local, 0, NULL, NULL);\n// donde global = n redondeado a múltiplo de local, y local = 256 (tamaño del grupo de trabajo).",
+   "pie": "No se ejecutó acá. OpenCL es un estándar abierto de Khronos que corre en GPU de varios fabricantes, CPU y otros aceleradores; a cambio, el programa anfitrión es más largo: hay que elegir plataforma y dispositivo, crear un contexto y una cola de comandos y compilar el kernel en tiempo de ejecución."
+  },
+  {
+   "tipo": "tabla",
+   "titulo": "Las mismas ideas con dos nombres",
+   "columnas": [
+    "Idea",
+    "CUDA",
+    "OpenCL"
+   ],
+   "filas": [
+    [
+     "Función que corre en el dispositivo",
+     "kernel `__global__`",
+     "kernel `__kernel`"
+    ],
+    [
+     "Una ejecución del kernel",
+     "hilo (thread)",
+     "ítem de trabajo (work-item)"
+    ],
+    [
+     "Grupo que comparte memoria rápida y se sincroniza",
+     "bloque (thread block)",
+     "grupo de trabajo (work-group)"
+    ],
+    [
+     "Todo el lanzamiento",
+     "grilla (grid)",
+     "NDRange (tamaño global)"
+    ],
+    [
+     "Índice global",
+     "blockIdx.x * blockDim.x + threadIdx.x",
+     "get_global_id(0)"
+    ],
+    [
+     "Memoria del grupo",
+     "`__shared__`",
+     "`__local`"
+    ],
+    [
+     "Barrera dentro del grupo",
+     "`__syncthreads()`",
+     "`barrier(CLK_LOCAL_MEM_FENCE)`"
+    ],
+    [
+     "Dónde corre",
+     "GPU de NVIDIA",
+     "GPU de varios fabricantes, CPU, FPGA"
+    ]
+   ],
+   "pie": "Términos de la guía de programación de CUDA y de la documentación de OpenCL de Intel. En OpenCL, un grupo de trabajo corre en una sola unidad de cómputo, como un bloque en un SM."
+  },
+  {
+   "tipo": "codigo",
+   "titulo": "Cómo se reparte el trabajo, simulado en Python",
+   "lenguaje": "python",
+   "codigo": "# Cómo reparte CUDA el trabajo: grilla de bloques, hilos, warps y el control de bordes\nn, hilos_por_bloque = 1_000_000, 256\nbloques = (n + hilos_por_bloque - 1) // hilos_por_bloque\nlanzados = bloques * hilos_por_bloque\nprint(f\"bloques = {bloques}, hilos lanzados = {lanzados}, hilos que no trabajan = {lanzados - n}\")\nprint(f\"warps por bloque = {hilos_por_bloque // 32}, warps en total = {lanzados // 32}\")\n\ndef kernel_suma(a, b, c, n, block_idx, block_dim, thread_idx):\n    i = block_idx * block_dim + thread_idx        # el mismo índice que calcula cada hilo en la GPU\n    if i < n:\n        c[i] = a[i] + b[i]\n\n# Simulación secuencial de la grilla sobre un vector chico (en la GPU todos los hilos corren a la vez)\nn_chico, dim = 10, 4\na = list(range(n_chico)); b = [10] * n_chico; c = [None] * n_chico\nfor blk in range((n_chico + dim - 1) // dim):\n    for th in range(dim):\n        kernel_suma(a, b, c, n_chico, blk, dim, th)\nprint(\"c =\", c)\n# ¿Cuántos hilos de un warp toman caminos distintos en el último bloque? (divergencia)\nultimo = list(range((bloques - 1) * hilos_por_bloque, bloques * hilos_por_bloque))\nwarps_divergentes = sum(1 for w in range(0, 256, 32)\n                        if len({i < n for i in ultimo[w:w + 32]}) == 2)\nprint(\"warps con divergencia en el último bloque:\", warps_divergentes)",
+   "salida": "bloques = 3907, hilos lanzados = 1000192, hilos que no trabajan = 192\nwarps por bloque = 8, warps en total = 31256\nc = [10, 11, 12, 13, 14, 15, 16, 17, 18, 19]\nwarps con divergencia en el último bloque: 0",
+   "pie": "La simulación recorre bloques e hilos uno por uno para mostrar el índice; en la GPU corren a la vez. En el último bloque, los 64 hilos válidos ocupan exactamente dos warps y los 192 sobrantes otros seis, así que ningún warp diverge: elegir tamaños que caigan en múltiplos de 32 evita la divergencia en el borde."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "Algoritmo canónico 1: la reducción",
+   "md": "Sumar un millón de números parece secuencial: cada suma depende de la anterior. Pero la suma es **asociativa**, así que se puede hacer en un árbol: en el primer paso, la mitad de los hilos suma pares de elementos; en el segundo, la mitad de esos suma pares de resultados; y así. Con $n$ elementos hay $\\log_2 n$ pasos y $n - 1$ sumas en total: el mismo **trabajo** que el algoritmo secuencial y **profundidad** logarítmica.\n\nEn la GPU cada bloque reduce su parte en memoria compartida, con una barrera entre paso y paso, y escribe un resultado parcial; un segundo kernel (o una operación atómica) suma los parciales. La forma de **indexar** importa mucho:\n\n- **Intercalada**: en el paso con salto $s$, trabaja el hilo $t$ si $t$ es múltiplo de $2s$. Los hilos activos quedan salteados y casi todos los warps tienen hilos que trabajan y otros que no: divergencia en cada paso.\n- **Secuencial**: en cada paso trabajan los primeros $m$ hilos ($m$ = la mitad del paso anterior) y suman el elemento $t$ con el $t + m$. Los hilos activos quedan juntos: los warps están enteros activos o enteros inactivos hasta que quedan menos de 32 hilos.\n\nLas dos dan la misma suma con los mismos pasos; la segunda desperdicia mucho menos el hardware. Es el tipo de decisión de software ligada al hardware que pide la materia."
+  },
+  {
+   "tipo": "codigo",
+   "titulo": "Reducción de un bloque de 256 hilos con dos indexaciones",
+   "lenguaje": "python",
+   "codigo": "# Reducción en árbol dentro de un bloque: dos formas de indexar y cuántos warps divergen\nimport math\n\ndef reduccion(datos, esquema):\n    \"\"\"Simula la suma de un bloque con memoria compartida, paso por paso.\"\"\"\n    s = list(datos)\n    n = len(s)\n    pasos, warps_divergentes = 0, 0\n    if esquema == \"intercalado\":                 # hilo t suma si t % (2·salto) == 0\n        salto = 1\n        while salto < n:\n            activos = [t for t in range(n) if t % (2 * salto) == 0]\n            for t in activos:\n                s[t] += s[t + salto]\n            warps_divergentes += sum(1 for w in range(0, n, 32)\n                                     if 0 < sum(t % (2 * salto) == 0 for t in range(w, w + 32)) < 32)\n            salto *= 2; pasos += 1\n    else:                                        # secuencial: los primeros 'mitad' hilos suman\n        mitad = n // 2\n        while mitad > 0:\n            for t in range(mitad):\n                s[t] += s[t + mitad]\n            warps_divergentes += sum(1 for w in range(0, n, 32)\n                                     if 0 < sum(t < mitad for t in range(w, w + 32)) < 32)\n            mitad //= 2; pasos += 1\n    return s[0], pasos, warps_divergentes\n\ndatos = list(range(1, 257))                      # un bloque de 256 hilos\nfor esquema in (\"intercalado\", \"secuencial\"):\n    total, pasos, div = reduccion(datos, esquema)\n    print(f\"{esquema:12s} suma = {total}  pasos = {pasos} (log2 256 = {int(math.log2(256))})\"\n          f\"  warps divergentes sumados en todos los pasos = {div}\")",
+   "salida": "intercalado  suma = 32896  pasos = 8 (log2 256 = 8)  warps divergentes sumados en todos los pasos = 47\nsecuencial   suma = 32896  pasos = 8 (log2 256 = 8)  warps divergentes sumados en todos los pasos = 5",
+   "pie": "Se cuenta, en cada paso, cuántos warps tienen hilos activos e inactivos a la vez. Con indexación intercalada se acumulan 47 warps divergentes en los ocho pasos; con indexación secuencial, solo 5, todos en los últimos pasos, cuando ya trabajan menos de 32 hilos."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "Algoritmo canónico 2: el scan (sumas prefijas)",
+   "md": "El **scan** toma $x_0, x_1, \\dots, x_{n-1}$ y devuelve las sumas acumuladas. Blelloch lo presenta como uno de los bloques de construcción más simples y útiles de los algoritmos paralelos: parece inherentemente secuencial y sin embargo tiene un algoritmo paralelo eficiente. Se usa para compactar datos (quedarse con los elementos que cumplen una condición sin dejar huecos), ordenar por radix, repartir trabajo de tamaño variable y armar histogramas, y con otros operadores asociativos sirve para recurrencias lineales como las de los modelos de espacio de estados.\n\nDos algoritmos paralelos clásicos:\n\n- **Hillis y Steele**: en el paso $d = 1, 2, 4, \\dots$, cada posición $i \\ge d$ suma el valor de $d$ lugares atrás. Tiene $\\log_2 n$ pasos, pero hace $n \\log_2 n - (n - 1)$ sumas: **no es eficiente en trabajo**.\n- **Blelloch (subida y bajada)**, la versión con árbol que se remonta a Ladner y Fischer: la **subida** arma un árbol de sumas parciales; después la raíz recibe 0 y la **bajada** le pasa a cada hijo izquierdo el valor de su padre y a cada derecho el del padre más la suma del izquierdo. Da el **scan exclusivo** (la suma de todo lo anterior) con unas $2n$ sumas y $2 \\log_2 n$ pasos: trabajo lineal, como el secuencial, y profundidad logarítmica.\n\nCuál conviene depende del hardware: con muchos más hilos que datos, Hillis-Steele termina en menos pasos; con muchos datos, el trabajo extra de $\\log n$ veces sale caro y gana Blelloch."
+  },
+  {
+   "tipo": "codigo",
+   "titulo": "Scan de Hillis-Steele contra Blelloch, con trabajo y pasos",
+   "lenguaje": "python",
+   "codigo": "# Scan (sumas prefijas) en paralelo: Hillis-Steele contra Blelloch (subida y bajada)\nfrom itertools import accumulate\n\ndef hillis_steele(x):\n    x, trabajo, profundidad, d = list(x), 0, 0, 1\n    while d < len(x):                             # en cada paso, cada i >= d suma el de d lugares atrás\n        x = [x[i] + x[i - d] if i >= d else x[i] for i in range(len(x))]\n        trabajo += len(x) - d; profundidad += 1; d *= 2\n    return x, trabajo, profundidad\n\ndef blelloch(x):\n    a, n, trabajo, profundidad = list(x), len(x), 0, 0\n    d = 1\n    while d < n:                                  # subida: sumas parciales en un árbol\n        for i in range(2 * d - 1, n, 2 * d):\n            a[i] += a[i - d]; trabajo += 1\n        d *= 2; profundidad += 1\n    a[n - 1] = 0                                  # la raíz recibe el neutro\n    d = n // 2\n    while d >= 1:                                 # bajada: cada nodo pasa lo de su izquierda\n        for i in range(2 * d - 1, n, 2 * d):\n            a[i - d], a[i] = a[i], a[i] + a[i - d]; trabajo += 1\n        d //= 2; profundidad += 1\n    return a, trabajo, profundidad               # scan exclusivo\n\nx = [3, 1, 7, 0, 4, 1, 6, 3]\nprint(\"entrada        \", x)\nprint(\"Blelloch (excl)\", blelloch(x)[0])\nprint(\"inclusivo      \", list(accumulate(x)))\nfor n in (8, 1024, 2**16):\n    v = [1] * n\n    _, t_hs, p_hs = hillis_steele(v)\n    _, t_b, p_b = blelloch(v)\n    print(f\"n = {n:8d}  Hillis-Steele: trabajo {t_hs:9d}, pasos {p_hs:2d}   Blelloch: trabajo {t_b:8d}, pasos {p_b:2d}\")",
+   "salida": "entrada         [3, 1, 7, 0, 4, 1, 6, 3]\nBlelloch (excl) [0, 3, 4, 11, 11, 15, 16, 22]\ninclusivo       [3, 4, 11, 11, 15, 16, 22, 25]\nn =        8  Hillis-Steele: trabajo        17, pasos  3   Blelloch: trabajo       14, pasos  6\nn =     1024  Hillis-Steele: trabajo      9217, pasos 10   Blelloch: trabajo     2046, pasos 20\nn =    65536  Hillis-Steele: trabajo    983041, pasos 16   Blelloch: trabajo   131070, pasos 32",
+   "pie": "Con 65.536 elementos, Hillis-Steele hace 983.041 sumas en 16 pasos y Blelloch 131.070 sumas en 32 pasos: la mitad de pasos a cambio de 7,5 veces más trabajo. El scan exclusivo de Blelloch es el inclusivo corrido un lugar."
+  },
+  {
+   "tipo": "pasos",
+   "titulo": "Ejemplo resuelto a mano: Blelloch sobre 8 números",
+   "md": "Entrada: 3 1 7 0 4 1 6 3.",
+   "pasos": [
+    "**Subida, d = 1**: cada posición impar suma la de su izquierda → 3 **4** 7 **7** 4 **5** 6 **9**.",
+    "**Subida, d = 2**: las posiciones 3 y 7 suman la que está dos atrás → 3 4 7 **11** 4 5 6 **14**.",
+    "**Subida, d = 4**: la posición 7 suma la 3 → 3 4 7 11 4 5 6 **25**. El 25 es la suma total.",
+    "**Raíz a 0**: 3 4 7 11 4 5 6 **0**.",
+    "**Bajada, d = 4**: posiciones 3 y 7: la izquierda recibe el valor del padre (0) y la derecha el padre más la izquierda vieja (0 + 11) → 3 4 7 **0** 4 5 6 **11**.",
+    "**Bajada, d = 2**: pares (1, 3) y (5, 7) → 3 **0** 7 **4** 4 **11** 6 **16**.",
+    "**Bajada, d = 1**: pares (0, 1), (2, 3), (4, 5), (6, 7) → **0 3 4 11 11 15 16 22**, que es el scan exclusivo que imprime el código."
+   ]
+  },
+  {
+   "tipo": "texto",
+   "titulo": "La nube según el NIST",
+   "md": "La definición del NIST (SP 800-145, 2011) sigue siendo la referencia. La nube es un modelo con **cinco características esenciales**:\n\n1. **Autoservicio a demanda**: pedís servidores o almacenamiento sin hablar con nadie del proveedor.\n2. **Acceso amplio por red**, con mecanismos estándar.\n3. **Recursos compartidos**: el proveedor atiende a muchos clientes con los mismos equipos (multiinquilino) y los asigna según la demanda; sabés la región, no la máquina.\n4. **Elasticidad rápida**: la capacidad crece y se achica con la demanda, a veces sola, y para el cliente parece ilimitada.\n5. **Servicio medido**: el uso se mide y se cobra por lo que se usa.\n\nTiene **tres modelos de servicio**, que se distinguen por qué controla el cliente: en **IaaS** controla sistemas operativos, almacenamiento y aplicaciones sobre máquinas virtuales (por ejemplo, una instancia con GPU); en **PaaS** despliega su aplicación y configura el entorno, sin tocar servidores ni sistema operativo (un servicio que corre tu contenedor o tu modelo); en **SaaS** usa la aplicación del proveedor y solo ajusta su configuración (un asistente de IA listo para usar). Y **cuatro modelos de despliegue**: privada, comunitaria, pública e híbrida.\n\nLa **virtualización** es lo que lo hace posible: un hipervisor reparte una máquina física entre varias virtuales aisladas, y los contenedores comparten el núcleo del sistema operativo con menos costo (lo viste en L-106). Sobre eso, el proveedor arma **almacenamiento** de bloques (un disco para una máquina), de archivos y de objetos (cubos con archivos de cualquier tamaño, donde suelen vivir los datos de entrenamiento y los pesos de los modelos); **redes** virtuales privadas con subredes, balanceadores de carga y reglas de firewall; y **bases de datos** administradas, relacionales o no relacionales (L-093)."
+  },
+  {
+   "tipo": "tabla",
+   "titulo": "Quién se ocupa de qué: el modelo de responsabilidad compartida",
+   "columnas": [
+    "Capa",
+    "IaaS (máquina virtual)",
+    "Servicio administrado (PaaS, almacenamiento)",
+    "SaaS"
+   ],
+   "filas": [
+    [
+     "Edificio, hardware, red física, hipervisor",
+     "Proveedor",
+     "Proveedor",
+     "Proveedor"
+    ],
+    [
+     "Sistema operativo invitado y sus parches",
+     "Cliente",
+     "Proveedor",
+     "Proveedor"
+    ],
+    [
+     "Aplicación y su configuración",
+     "Cliente",
+     "Cliente",
+     "Proveedor (el cliente configura opciones)"
+    ],
+    [
+     "Firewall de la instancia (grupos de seguridad)",
+     "Cliente",
+     "Según el servicio",
+     "Proveedor"
+    ],
+    [
+     "Datos: clasificación y cifrado",
+     "Cliente",
+     "Cliente",
+     "Cliente"
+    ],
+    [
+     "Identidades y permisos (IAM)",
+     "Cliente",
+     "Cliente",
+     "Cliente"
+    ]
+   ],
+   "pie": "Resumido de la guía de seguridad del AWS Well-Architected Framework: el proveedor se ocupa de la seguridad «de» la nube y el cliente de la seguridad «en» la nube, y la parte del cliente depende del servicio. La columna SaaS sigue la definición del NIST, en la que el cliente solo ajusta su configuración."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "Elasticidad con números",
+   "md": "La característica que más cambia la economía de un sistema de IA es la **elasticidad**. Un servicio de inferencia tiene picos: si dimensionás para el pico, pagás todo el día la capacidad que usás una hora. Si **autoescalás** (sumar y sacar instancias según la carga, como el autoescalado de endpoints de L-500), pagás aproximadamente el área bajo la curva de demanda.\n\nAdemás hay dos formas de pagar: **a demanda** (por hora, sin compromiso) o con **reserva** (más barato por hora, pero pagás las horas aunque no las uses). Es exactamente el problema de alquilar o comprar de L-580: una instancia reservada conviene si se usa más que la fracción $\\text{precio reservado} / \\text{precio a demanda}$ de las horas. La estrategia habitual es **reservar la base** que está prendida casi todo el día y cubrir los picos a demanda.\n\nEl código usa precios ilustrativos para que las cuentas sean claras; con los precios reales de un proveedor la forma del razonamiento es la misma."
+  },
+  {
+   "tipo": "codigo",
+   "titulo": "Para el pico, autoescalado o una base reservada",
+   "lenguaje": "python",
+   "codigo": "# Nube elástica: dimensionar para el pico contra autoescalar, y cuándo conviene reservar\nimport math\n\n# Pedidos por segundo a un servicio de inferencia, hora por hora (un día inventado con pico a la tarde)\ndemanda = [20, 15, 10, 10, 10, 15, 30, 60, 90, 110, 120, 130,\n           140, 150, 160, 170, 180, 200, 220, 190, 150, 100, 60, 30]\ncapacidad = 25            # pedidos por segundo que atiende una instancia con GPU\nprecio_hora = 1.00        # a demanda, en dólares por instancia y hora (ilustrativo)\nreservada_hora = 0.60     # con compromiso de un año, por hora, se use o no (ilustrativo)\n\nauto = [math.ceil(d * 1.2 / capacidad) for d in demanda]        # 20 % de margen, hora por hora\nfijo = max(auto)                                                # siempre prendidas para el pico\nprint(\"instancias por hora (autoescalado):\", auto)\nc_fijo = fijo * 24 * precio_hora\nc_auto = sum(auto) * precio_hora\nprint(f\"para el pico: {fijo} instancias x 24 h = US$ {c_fijo:.2f} por día\")\nprint(f\"autoescalado: {sum(auto)} instancia-hora     = US$ {c_auto:.2f} por día ({1 - c_auto / c_fijo:.0%} menos)\")\n\n# Mezcla: reservar la base que siempre está prendida y cubrir el resto a demanda\nfor base in range(0, fijo + 1, 2):\n    costo = base * 24 * reservada_hora + sum(max(0, a - base) for a in auto) * precio_hora\n    print(f\"  reservar {base:2d} y el resto a demanda: US$ {costo:6.2f} por día\")\n# Una instancia reservada conviene si se usa más de esta fracción del tiempo\nprint(f\"punto de equilibrio de una reserva: {reservada_hora / precio_hora:.0%} de las horas\")",
+   "salida": "instancias por hora (autoescalado): [1, 1, 1, 1, 1, 1, 2, 3, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 11, 10, 8, 5, 3, 2]\npara el pico: 11 instancias x 24 h = US$ 264.00 por día\nautoescalado: 125 instancia-hora     = US$ 125.00 por día (53% menos)\n  reservar  0 y el resto a demanda: US$ 125.00 por día\n  reservar  2 y el resto a demanda: US$ 111.80 por día\n  reservar  4 y el resto a demanda: US$ 110.60 por día\n  reservar  6 y el resto a demanda: US$ 113.40 por día\n  reservar  8 y el resto a demanda: US$ 124.20 por día\n  reservar 10 y el resto a demanda: US$ 145.00 por día\npunto de equilibrio de una reserva: 60% de las horas",
+   "pie": "Demanda y precios inventados para el ejemplo. Autoescalar con 20 % de margen cuesta 53 % menos que tener 11 instancias prendidas todo el día. Reservar una base chica baja un poco más el costo; reservar de más vuelve a subirlo, porque se pagan horas reservadas que no se usan."
+  },
+  {
+   "tipo": "grafico",
+   "titulo": "Instancias por hora: dimensionado para el pico contra autoescalado",
+   "chart": {
+    "type": "line",
+    "data": {
+     "labels": [
+      "0 h",
+      "1 h",
+      "2 h",
+      "3 h",
+      "4 h",
+      "5 h",
+      "6 h",
+      "7 h",
+      "8 h",
+      "9 h",
+      "10 h",
+      "11 h",
+      "12 h",
+      "13 h",
+      "14 h",
+      "15 h",
+      "16 h",
+      "17 h",
+      "18 h",
+      "19 h",
+      "20 h",
+      "21 h",
+      "22 h",
+      "23 h"
+     ],
+     "datasets": [
+      {
+       "label": "Autoescalado (20 % de margen)",
+       "data": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        2,
+        3,
+        5,
+        6,
+        6,
+        7,
+        7,
+        8,
+        8,
+        9,
+        9,
+        10,
+        11,
+        10,
+        8,
+        5,
+        3,
+        2
+       ]
+      },
+      {
+       "label": "Para el pico",
+       "data": [
+        11,
+        11,
+        11,
+        11,
+        11,
+        11,
+        11,
+        11,
+        11,
+        11,
+        11,
+        11,
+        11,
+        11,
+        11,
+        11,
+        11,
+        11,
+        11,
+        11,
+        11,
+        11,
+        11,
+        11
+       ]
+      }
+     ]
+    },
+    "options": {
+     "plugins": {
+      "legend": {
+       "position": "bottom"
+      }
+     },
+     "scales": {
+      "y": {
+       "title": {
+        "display": true,
+        "text": "instancias con GPU"
+       }
+      }
+     }
+    }
+   },
+   "pie": "Calculado con el código de la lección a partir de una demanda inventada (pedidos por segundo hora por hora) y una capacidad de 25 pedidos por segundo por instancia. El área entre las dos curvas es lo que se paga de más sin elasticidad."
+  },
+  {
+   "tipo": "tabla",
+   "titulo": "Errores comunes",
+   "columnas": [
+    "Error",
+    "Qué pasa",
+    "Qué hacer"
+   ],
+   "filas": [
+    [
+     "Olvidar el `if (i < n)` en el kernel",
+     "Los hilos sobrantes escriben fuera del vector",
+     "Siempre controlar el borde"
+    ],
+    [
+     "Esperar que bloques distintos se sincronicen",
+     "El orden de los bloques no está definido: resultados que cambian de una corrida a otra",
+     "Partir en dos kernels o usar operaciones atómicas"
+    ],
+    [
+     "Indexación intercalada en una reducción",
+     "Divergencia en casi todos los warps",
+     "Indexación secuencial y tamaños múltiplos de 32"
+    ],
+    [
+     "Usar Hillis-Steele con muchos datos",
+     "Hace log n veces el trabajo necesario",
+     "Blelloch, o una librería que ya lo resuelve"
+    ],
+    [
+     "Creer que en la nube la seguridad es del proveedor",
+     "Datos públicos por un permiso mal puesto o un sistema sin parches",
+     "Leer el modelo de responsabilidad compartida de cada servicio"
+    ],
+    [
+     "Dimensionar para el pico y dejarlo así",
+     "Pagar todo el día capacidad ociosa",
+     "Autoescalar y reservar solo la base"
+    ]
+   ]
+  },
+  {
+   "tipo": "ejercicio",
+   "titulo": "Ejercicio: un kernel, un scan y una factura",
+   "md": "Resolvé a mano y comprobá con el código.",
+   "pasos": [
+    "Con n = 5.000 y 128 hilos por bloque, ¿cuántos bloques se lanzan, cuántos hilos sobran y cuántos warps tiene el último bloque con al menos un hilo trabajando?",
+    "Hacé a mano el scan exclusivo de Blelloch sobre 2 2 2 2 y escribí cuántas sumas hiciste en la subida y en la bajada.",
+    "Con los datos del código de la nube, ¿cuál es la cantidad de instancias reservadas que minimiza el costo? Probá también con base impar.",
+    "Un equipo despliega un modelo en una máquina virtual y otro en un servicio administrado de modelos. ¿Quién parchea el sistema operativo en cada caso? ¿Quién decide quién puede llamar al modelo?"
+   ]
+  },
+  {
+   "tipo": "pasos",
+   "titulo": "Solución del ejercicio",
+   "md": "Cuentas y criterio.",
+   "pasos": [
+    "Bloques: ⌈5.000 / 128⌉ = 40. Hilos lanzados: 5.120; sobran 120. El último bloque cubre 4.992 a 5.119: trabajan 8 hilos (4.992 a 4.999), todos en el primer warp; ese warp diverge (8 trabajan y 24 no) y los otros 3 warps del bloque no hacen nada.",
+    "Subida: (2 2 2 2) → d = 1: 2 4 2 4 → d = 2: 2 4 2 8 (3 sumas). Raíz a 0: 2 4 2 0. Bajada d = 2: 2 0 2 4; d = 1: 0 2 4 6 (3 sumas). Scan exclusivo: 0 2 4 6, con 6 sumas = 2(n − 1).",
+    "Probando de 0 a 5: 125; 115,4; 111,8; 110,2; 110,6; 111. El mínimo es **3** instancias reservadas (US$ 110,20 por día): la tercera instancia se usa 16 de 24 horas (67 %, más que el 60 % de equilibrio) y la cuarta 14 (58 %, menos).",
+    "En la máquina virtual (IaaS) el sistema operativo invitado lo parchea el cliente; en el servicio administrado, el proveedor. En los dos casos, los permisos de quién puede llamar al modelo (IAM) y la protección de los datos son del cliente."
+   ]
+  },
+  {
+   "tipo": "idea",
+   "titulo": "La idea clave",
+   "md": "Programar una GPU es pensar en miles de hilos agrupados en bloques que comparten memoria rápida y en warps que avanzan juntos: los algoritmos canónicos, como la reducción y el scan, convierten problemas que parecen secuenciales en árboles de profundidad logarítmica sin hacer más trabajo. Y la nube es un modelo con reglas claras: qué controla cada parte (IaaS, PaaS, SaaS y la responsabilidad compartida) y cuánto se ahorra cuando la capacidad sigue a la demanda."
+  }
+ ],
+ "resumen": [
+  "Un kernel se lanza como una grilla de bloques; cada bloque corre en un SM, comparte memoria rápida y se sincroniza; los warps de 32 hilos avanzan juntos.",
+  "CUDA y OpenCL tienen las mismas ideas con otros nombres: hilo y work-item, bloque y work-group, grilla y NDRange.",
+  "La reducción en árbol hace n − 1 sumas en log₂ n pasos; con indexación secuencial casi no hay divergencia.",
+  "El scan de Blelloch es eficiente en trabajo (unas 2n sumas, 2 log₂ n pasos); el de Hillis-Steele hace n log₂ n sumas en log₂ n pasos.",
+  "El NIST define la nube por cinco características (autoservicio, red, recursos compartidos, elasticidad, servicio medido), tres modelos de servicio y cuatro de despliegue.",
+  "La seguridad es compartida: el proveedor cuida la infraestructura y el cliente sus datos, permisos y, en IaaS, el sistema operativo; autoescalar y reservar solo la base baja la factura."
+ ],
+ "glosario": [
+  {
+   "es": "CUDA",
+   "en": "CUDA",
+   "def": "Plataforma de NVIDIA para programar la GPU con miles de hilos en paralelo."
+  },
+  {
+   "es": "Kernel de GPU",
+   "en": "GPU kernel",
+   "def": "Función que se ejecuta en la GPU, lanzada como muchos hilos a la vez."
+  },
+  {
+   "es": "Warp",
+   "en": "warp",
+   "def": "Grupo de 32 hilos de una GPU que ejecutan la misma instrucción a la vez."
+  },
+  {
+   "es": "Computación en la nube",
+   "en": "cloud computing",
+   "def": "Modelo de acceso por red a recursos de cómputo compartidos, a demanda, elásticos y medidos."
+  },
+  {
+   "es": "Cómputo elástico",
+   "en": "elastic computing",
+   "def": "Ajustar los recursos a la demanda en lugar de dimensionar para el pico."
+  },
+  {
+   "es": "Máquina virtual",
+   "en": "virtual machine",
+   "def": "Computadora simulada por software sobre una máquina física, aislada de las demás."
+  }
+ ],
+ "quiz": [
+  {
+   "pregunta": "Con n = 1.000.000 y 256 hilos por bloque, ¿cuántos bloques se lanzan?",
+   "opciones": [
+    "3.906",
+    "3.907",
+    "3.900",
+    "4.096"
+   ],
+   "correcta": 1,
+   "explicacion": "⌈1.000.000 / 256⌉ = 3.907. El último bloque tiene 192 hilos que no trabajan gracias al control `if (i < n)`."
+  },
+  {
+   "pregunta": "¿Por qué dos bloques de un mismo kernel no se pueden esperar entre sí?",
+   "opciones": [
+    "Porque usan memorias compartidas de tamaños distintos",
+    "Porque la GPU decide en qué orden y dónde corre cada bloque",
+    "Porque cada bloque usa un lenguaje distinto",
+    "Porque los warps de un bloque no tienen registros"
+   ],
+   "correcta": 1,
+   "explicacion": "Los bloques se reparten entre los SM en un orden no definido; la sincronización con barrera solo vale dentro de un bloque."
+  },
+  {
+   "pregunta": "¿Qué ventaja tiene el scan de Blelloch sobre el de Hillis-Steele con muchos datos?",
+   "opciones": [
+    "Termina en menos pasos que Hillis-Steele",
+    "Hace trabajo lineal en lugar de n log n",
+    "No necesita que el operador sea asociativo",
+    "Da el scan inclusivo sin pasos extra"
+   ],
+   "correcta": 1,
+   "explicacion": "Blelloch hace unas 2n sumas (como el secuencial, a menos de una constante) en 2 log₂ n pasos; Hillis-Steele hace n log₂ n sumas aunque en la mitad de pasos."
+  },
+  {
+   "pregunta": "En IaaS, según el modelo de responsabilidad compartida, ¿quién parchea el sistema operativo invitado?",
+   "opciones": [
+    "El proveedor, siempre",
+    "El cliente",
+    "Un tercero certificado",
+    "Nadie: no hace falta"
+   ],
+   "correcta": 1,
+   "explicacion": "En IaaS (por ejemplo, una máquina virtual) el cliente administra el sistema operativo invitado, sus parches, las aplicaciones y el firewall de la instancia."
+  },
+  {
+   "pregunta": "Una instancia reservada cuesta 0,60 por hora y a demanda 1,00. ¿Cuándo conviene reservarla?",
+   "opciones": [
+    "Si se usa más del 60 % de las horas",
+    "Si se usa más del 40 % de las horas",
+    "Siempre, porque es más barata por hora",
+    "Solo si se usa el 100 % de las horas"
+   ],
+   "correcta": 0,
+   "explicacion": "Reservada se paga siempre; a demanda solo las horas usadas. Conviene si la fracción de uso supera 0,60 / 1,00 = **60 %**, como el punto de equilibrio del código."
+  }
+ ],
+ "fuentes": [
+  {
+   "nombre": "Johns Hopkins Engineering for Professionals: 605.617 Introduction to GPU Programming (descripción de la materia)",
+   "url": "https://ep.jhu.edu/courses/605617-introduction-to-gpu-programming/"
+  },
+  {
+   "nombre": "Johns Hopkins Engineering for Professionals: 605.635 Cloud Computing (descripción de la materia)",
+   "url": "https://ep.jhu.edu/courses/605635-cloud-computing/"
+  },
+  {
+   "nombre": "NVIDIA: CUDA Programming Guide, 1.2 Programming Model",
+   "url": "https://docs.nvidia.com/cuda/cuda-programming-guide/01-introduction/programming-model.html"
+  },
+  {
+   "nombre": "Intel: OpenCL Developer Guide for Intel Processor Graphics, Basic Concepts",
+   "url": "https://www.intel.com/content/www/us/en/docs/opencl-sdk/developer-guide-processor-graphics/2019-4/basic-concepts.html"
+  },
+  {
+   "nombre": "Blelloch, G. E. (1990): Prefix Sums and Their Applications (CMU-CS-90-190)",
+   "url": "https://www.cs.cmu.edu/~scandal/papers/CMU-CS-90-190.html"
+  },
+  {
+   "nombre": "Princeton COS 326 (2020): Parallel Prefix Scan (diapositivas)",
+   "url": "https://www.cs.princeton.edu/courses/archive/fall20/cos326/lec/21-02-parallel-prefix-scan.pdf"
+  },
+  {
+   "nombre": "Mell, P. y Grance, T. (2011): The NIST Definition of Cloud Computing, NIST SP 800-145",
+   "url": "https://nvlpubs.nist.gov/nistpubs/Legacy/SP/nistspecialpublication800-145.pdf"
+  },
+  {
+   "nombre": "AWS Well-Architected Framework, Security Pillar: Shared responsibility",
+   "url": "https://docs.aws.amazon.com/wellarchitected/latest/security-pillar/shared-responsibility.html"
+  }
+ ],
+ "verificado": "2026-12-24"
+}

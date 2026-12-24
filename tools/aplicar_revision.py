@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Aplica al repo el paquete de una tanda de la revisión del Programa de Estudio Learn.
 
-    python3 tools/aplicar_revision.py <carpeta-del-paquete> --por "<nombre>"
+    python3 tools/aplicar_revision.py <carpeta-del-paquete> --por "<nombre>" [--sin-cobertura]
+
+(--sin-cobertura: no corre cobertura_temas.py ni diccionario_usos.py, que tardan unos minutos; sirve para aplicar
+varios paquetes seguidos y correrlos una sola vez al final. Aplicá primero el paquete que trae una lección que otro enlaza.)
 
 La carpeta tiene:
   lecciones/<id>.json   lecciones nuevas (ids L-500 a L-799) y lecciones ampliadas, completas.
@@ -110,7 +113,7 @@ def main():
         dic["terminos"] += [t for t in leer(P / "terminos.json") if t["id"] not in ids]
         escribir(D / "diccionario.json", dic)
 
-    for s in ("cobertura_temas.py", "diccionario_usos.py"):
+    for s in ([] if "--sin-cobertura" in a else ["cobertura_temas.py", "diccionario_usos.py"]):
         subprocess.run([sys.executable, str(RAIZ / "tools" / s)], check=True, stdout=subprocess.DEVNULL)
 
     if c.get("resultados"):

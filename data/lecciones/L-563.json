@@ -1,0 +1,477 @@
+{
+  "id": "L-563",
+  "titulo": "Machine learning distribuido a gran escala: SGD con minilotes, reducción de varianza, SGD local, compresión, descentralización y aprendizaje federado con privacidad diferencial",
+  "subtitulo": "Qué garantiza cada forma de repartir el entrenamiento entre muchas máquinas o dispositivos, y qué se paga por cada ahorro de tiempo, bytes o privacidad.",
+  "modulo": "Aprendizaje automático avanzado",
+  "minutos": 60,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Explicar la convergencia del **SGD con minilotes** (optimización más piso de ruido) y el **lote crítico**",
+    "Implementar **SVRG** y explicar por qué converge en forma lineal con paso fijo",
+    "Comparar **SGD sincrónico y asincrónico**: rezagados y gradientes viejos",
+    "Usar **SGD local** y explicar el resultado de Stich y la deriva con datos no IID",
+    "Comprimir gradientes con **QSGD** y **top-k con realimentación del error**",
+    "Analizar el **SGD descentralizado** con el segundo autovalor de la matriz de mezcla",
+    "Aplicar **DP-SGD** en aprendizaje federado y explicar el **contador de momentos**",
+    "Buscar hiperparámetros con **halving sucesivo** y **Hyperband**"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en esta lección",
+      "md": "La electiva **18-667 Algorithms for Large-scale Distributed Machine Learning and Optimization** de la maestría en Ingeniería de IA de Carnegie Mellon (MS AIE) gira alrededor del **SGD distribuido** y de cómo escalarlo hasta el **aprendizaje federado**. Su lista (que la página aclara que no es exhaustiva): **SGD con minilotes y su análisis de convergencia, momento y reducción de varianza, SGD sincrónico y asincrónico, SGD con actualizaciones locales, compresión y cuantización de gradientes, privacidad diferencial en aprendizaje federado, SGD descentralizado y optimización de hiperparámetros**, con lectura crítica de papers. C-1403 la resume en una sección con un juguete de SGD sincrónico contra local.\n\nLo que ya tenés: la convergencia de SGD en problemas convexos (L-541), momento y Nesterov (L-165), la optimización convexa y el gradiente proximal (L-601), el costo de comunicación de un servidor de parámetros contra un all-reduce en anillo (L-164), FedAvg y cuantización de modelos en el borde (L-148), privacidad diferencial y el mecanismo de Laplace (L-062, C-5304), y el paralelismo de datos y FSDP de los sistemas de LLM (C-1207, C-1208). Esta lección es la parte **algorítmica**: qué garantías tiene cada variante del SGD distribuido y qué se paga por cada ahorro.\n\nLa pregunta que ordena todo: con P máquinas, ¿cuánto más rápido entrenás? En el mejor caso P veces (**aceleración lineal**). Lo que la impide es el **ruido** del gradiente estimado, la **comunicación** (cuántos bytes y cuántas rondas), los **rezagados** (máquinas lentas) y la **heterogeneidad** de los datos."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "SGD con minilotes: ruido, tamaño de lote y aceleración lineal",
+      "md": "En lugar del gradiente completo ∇f(w) = (1/n)Σᵢ∇fᵢ(w), el SGD usa el promedio de b gradientes elegidos al azar. Es **insesgado** y su varianza es σ²/b, donde σ² es la varianza de un gradiente individual. Con P trabajadores que calculan b/P gradientes cada uno y los promedian (SGD **sincrónico**, paralelismo de datos), un paso equivale exactamente a un minilote de tamaño b.\n\nPara f μ-fuertemente convexa y L-suave, con paso fijo η ≤ 1/L, un resultado estándar es:\n\nE[f(wₖ) − f*] ≤ (1 − ημ)ᵏ(f(w₀) − f*) + ηLσ²/(2μb).\n\nDos términos: el **sesgo de optimización**, que se va en forma geométrica, y el **piso de ruido** ηLσ²/(2μb), que no se va con paso fijo. Con pasos decrecientes ηₖ ~ 1/(μk) el error total cae como O(1/k) en convexidad fuerte y O(1/√k) en el caso convexo general (L-541).\n\n**Aceleración lineal y lote crítico.** Duplicar b divide el piso por 2, así que con el doble de máquinas podés dar la mitad de pasos: aceleración lineal. Pero solo mientras domine el ruido; cuando el término de optimización manda, más lote no reduce los pasos necesarios. El tamaño a partir del cual eso pasa es el **lote crítico**: más allá, las máquinas extra se desperdician. Por eso en la práctica se sube la tasa de aprendizaje al subir el lote (se busca que el cociente η/b, que fija el piso, quede parecido) y se usa un calentamiento al principio."
+    },
+    {
+      "tipo": "analogia",
+      "titulo": "Una encuesta con muchos encuestadores",
+      "md": "Para saber qué piensa un país, mandás encuestadores. Con más encuestadores por ronda el promedio es menos ruidoso (lote más grande), pero si todos tienen que esperar al último para entregar, el más lento marca el ritmo (rezagados). Podés dejar que cada uno haga varias rondas en su barrio antes de juntarse (SGD local), mandar solo un resumen corto (compresión) o que cada uno hable solo con los vecinos (descentralizado). Y si las respuestas son privadas, cada encuestador agrega un poco de ruido controlado antes de entregar (privacidad diferencial)."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "Convergencia de SGD con minilotes (μ-fuertemente convexa, L-suave, paso fijo η ≤ 1/L)",
+      "tex": "\\mathbb E\\big[f(w_k)-f^*\\big]\\;\\le\\;\\underbrace{(1-\\eta\\mu)^{k}\\big(f(w_0)-f^*\\big)}_{\\text{optimización}}\\;+\\;\\underbrace{\\frac{\\eta L\\sigma^{2}}{2\\mu b}}_{\\text{piso de ruido}}"
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Tamaño de lote: mismos pasos contra mismo cómputo",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nrng = np.random.default_rng(0)\n# Regresión lineal con 20.000 datos y 20 variables: comparar tamaños de minilote b\nn, d = 20_000, 20\nX = rng.normal(size=(n, d)); w_true = rng.normal(size=d); y = X @ w_true + rng.normal(size=n)\nw_opt = np.linalg.lstsq(X, y, rcond=None)[0]\ndef sgd(b, pasos, eta):\n    w = np.zeros(d)\n    for _ in range(pasos):\n        i = rng.integers(0, n, size=b)\n        g = X[i].T @ (X[i] @ w - y[i]) / b        # gradiente estimado con b ejemplos\n        w -= eta * g\n    return np.sum((w - w_opt) ** 2)\nprint(\"  b   | mismos 200 pasos | mismas 25.600 evaluaciones de gradiente\")\nfor b in (1, 4, 16, 64, 128):\n    e1 = np.mean([sgd(b, 200, 0.02) for _ in range(5)])\n    e2 = np.mean([sgd(b, 25_600 // b, 0.02) for _ in range(5)])\n    print(f\"{b:5d} |     {e1:.2e}     |     {e2:.2e}\")\n",
+      "pie": "Con 200 pasos, pasar de b = 1 a b = 64 baja el error unas 37 veces, y de 64 a 128 casi nada: el término de optimización ya manda (lote crítico). Con el mismo cómputo total, un lote intermedio es el mejor: lote 1 queda en su piso de ruido y lote 128 no llega a dar suficientes pasos.",
+      "salida": "  b   | mismos 200 pasos | mismas 25.600 evaluaciones de gradiente\n    1 |     2.83e-01     |     2.86e-01\n    4 |     6.32e-02     |     5.89e-02\n   16 |     1.60e-02     |     1.21e-02\n   64 |     7.57e-03     |     2.70e-03\n  128 |     7.06e-03     |     6.87e-03"
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Momento y reducción de varianza",
+      "md": "**Momento** (bola pesada, Nesterov) acelera la parte determinista, como viste en L-165; en el caso estocástico ayuda con el mal condicionamiento pero no baja el piso de ruido.\n\nPara una **suma finita** (n datos, lo típico en ML) hay una idea mejor: corregir el gradiente estocástico con uno exacto calculado de vez en cuando. **SVRG** (Johnson y Zhang, 2013) guarda una foto w̃ del modelo y su gradiente completo μ̃ = ∇f(w̃), y en cada paso usa\n\ngₖ = ∇fᵢ(wₖ) − ∇fᵢ(w̃) + μ̃.\n\nSigue siendo insesgado (los dos últimos términos se cancelan en esperanza), y su varianza se **apaga** a medida que wₖ y w̃ se acercan al óptimo, porque ∇fᵢ(wₖ) − ∇fᵢ(w̃) → 0. Resultado: con **paso fijo** converge en forma **lineal** en problemas fuertemente convexos y suaves, como el gradiente completo, pero con un costo por paso de un solo gradiente. Cada etapa cuesta una pasada para μ̃ más unos n pasos baratos. A diferencia de SAG o SDCA, SVRG no necesita guardar un gradiente por ejemplo, lo que lo hace aplicable a modelos grandes. En deep learning la ganancia es menor (las redes no son convexas y el aumento de datos rompe la suma finita), pero la idea reaparece en el aprendizaje federado para corregir la deriva de los clientes."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "SGD contra SVRG en una regresión logística",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nrng = np.random.default_rng(1)\n# Regresión logística regularizada (suma finita de n términos): SGD contra SVRG\nn, d, reg = 2000, 10, 1e-2\nX = rng.normal(size=(n, d)); y = (X @ rng.normal(size=d) + 0.5 * rng.normal(size=n) > 0) * 2 - 1\nf = lambda w: np.mean(np.log1p(np.exp(-y * (X @ w)))) + reg / 2 * w @ w\ndef g_i(w, i):                       # gradiente de los términos i (vector de índices)\n    s = -y[i] / (1 + np.exp(y[i] * (X[i] @ w)))\n    return X[i].T @ s / len(i) + reg * w\nfull = lambda w: g_i(w, np.arange(n))\nw = np.zeros(d)                      # referencia: muchas iteraciones de gradiente completo\nfor _ in range(3000): w -= 0.5 * full(w)\nf_opt = f(w)\nL = 0.25 * np.linalg.eigvalsh(X.T @ X / n).max() + reg\ndef sgd(pasadas, eta0=0.5):\n    w = np.zeros(d); h = []\n    for p in range(pasadas):\n        for k in range(n):\n            w -= eta0 / (1 + 0.01 * (p * n + k)) ** 0.5 * g_i(w, np.array([rng.integers(n)]))\n        h.append(f(w) - f_opt)\n    return h\ndef svrg(pasadas, eta=0.1):\n    w = np.zeros(d); h = []\n    for p in range(pasadas // 2):            # cada etapa: 1 pasada de gradiente completo + n pasos = 2 pasadas\n        w0, mu = w.copy(), full(w)\n        for _ in range(n):\n            i = np.array([rng.integers(n)])\n            w -= eta * (g_i(w, i) - g_i(w0, i) + mu)   # gradiente corregido: insesgado y de varianza que se apaga\n        h += [np.nan, f(w) - f_opt]\n    return h\nhs, hv = sgd(20), svrg(20)\nprint(f\"L = {L:.2f};  brecha f - f* según pasadas por los datos\")\nprint(\"pasada   SGD (paso decreciente)   SVRG (paso fijo 0,1)\")\nfor p in (2, 4, 8, 12, 16, 20):\n    print(f\"{p:5d}        {hs[p - 1]:.2e}               {hv[p - 1]:.2e}\")\n",
+      "pie": "SVRG cuenta dos pasadas por etapa (gradiente completo más n pasos). SGD con paso decreciente se estanca en unos milésimos; SVRG baja de forma geométrica hasta 10⁻¹².",
+      "salida": "L = 0.28;  brecha f - f* según pasadas por los datos\npasada   SGD (paso decreciente)   SVRG (paso fijo 0,1)\n    2        3.39e-03               4.12e-02\n    4        4.80e-03               2.67e-03\n    8        5.49e-03               1.48e-05\n   12        4.80e-03               6.48e-08\n   16        4.73e-03               2.45e-10\n   20        2.68e-03               4.16e-12"
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Brecha f − f* según las pasadas por los datos",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "2",
+            "4",
+            "6",
+            "8",
+            "10",
+            "12",
+            "14",
+            "16",
+            "18",
+            "20"
+          ],
+          "datasets": [
+            {
+              "label": "SGD, paso decreciente",
+              "data": [
+                0.00339,
+                0.0048,
+                0.00404,
+                0.00549,
+                0.00293,
+                0.0048,
+                0.00447,
+                0.00473,
+                0.00256,
+                0.00268
+              ]
+            },
+            {
+              "label": "SVRG, paso fijo 0,1",
+              "data": [
+                0.0412,
+                0.00267,
+                0.000152,
+                1.48e-05,
+                1.63e-06,
+                6.48e-08,
+                6.66e-09,
+                2.45e-10,
+                3.09e-11,
+                4.16e-12
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "type": "logarithmic",
+              "title": {
+                "display": true,
+                "text": "f − f* (escala log)"
+              }
+            },
+            "x": {
+              "title": {
+                "display": true,
+                "text": "pasadas por los datos"
+              }
+            }
+          },
+          "plugins": {
+            "legend": {
+              "position": "bottom"
+            }
+          }
+        }
+      },
+      "pie": "Calculado con las funciones sgd y svrg del código de arriba (misma semilla), leyendo la brecha cada dos pasadas."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Sincrónico, asincrónico y el problema de los rezagados",
+      "md": "En el **SGD sincrónico** todos los trabajadores esperan en cada paso a que llegue el último gradiente (una barrera) y después se promedia, con un servidor de parámetros o con all-reduce (L-164). Es matemáticamente igual a un minilote grande, pero cada paso dura lo que tarda **el más lento**. Si los tiempos de cómputo son variables (exponenciales de media 1, por ejemplo), el máximo de P tiempos tiene media H_P = 1 + 1/2 + … + 1/P ≈ ln P + 0,58: con 512 trabajadores cada ronda tarda casi 7 veces el tiempo medio de uno. Remedios: descartar los últimos (esperar a los primeros P − k) o usar respaldo.\n\nEn el **SGD asincrónico**, cada trabajador lee el modelo, calcula su gradiente y lo aplica apenas termina, sin barrera. No hay espera, pero los gradientes llegan **viejos**: calculados sobre un modelo de hace τ pasos. La teoría (con retraso acotado τ) dice que converge si el paso se achica en proporción al retraso, más o menos η ≲ 1/(Lτ); con pasos grandes y retrasos largos diverge. Con modelos ralos donde cada gradiente toca pocas coordenadas, la versión sin bloqueos (Hogwild!) funciona bien porque los choques son raros. En la práctica actual de deep learning domina el sincrónico con all-reduce, por su reproducibilidad."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Rezagados en lo sincrónico y gradientes viejos en lo asincrónico",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nrng = np.random.default_rng(2)\n# 1) Rezagados en SGD sincrónico: cada ronda espera al trabajador más lento.\n#    Si cada uno tarda un tiempo exponencial de media 1, la ronda tarda E[max] = 1 + 1/2 + ... + 1/P\nfor P in (1, 8, 64, 512):\n    medido = rng.exponential(size=(20_000, P)).max(axis=1).mean()\n    print(f\"P = {P:3d} trabajadores: ronda sincrónica media {medido:.2f}  (armónico H_P = {np.sum(1 / np.arange(1, P + 1)):.2f})\")\n# 2) SGD asincrónico: cada gradiente llega calculado sobre un modelo de hace tau pasos (gradiente viejo)\nA = np.diag(np.linspace(0.1, 1.0, 10))                    # cuadrática f = 1/2 w'Aw, óptimo en 0\ndef asincronico(tau, eta, pasos=3000):\n    hist = [np.ones(10)] * (tau + 1)\n    for _ in range(pasos):\n        if np.sum(hist[-1] ** 2) > 1e6:\n            return float(\"inf\")                            # divergió\n        w_viejo = hist[-(tau + 1)]\n        g = A @ w_viejo + 0.01 * rng.normal(size=10)\n        hist.append(hist[-1] - eta * g); hist = hist[-(tau + 1):]\n    return np.sum(hist[-1] ** 2)\nfor tau in (0, 4, 16, 32):\n    res = \"  \".join(f\"eta={eta}: \" + (f\"{e:.1e}\" if (e := asincronico(tau, eta)) < 10 else \"diverge\") for eta in (0.5, 0.1, 0.02))\n    print(f\"retraso tau = {tau:2d}: error final  {res}\")\n",
+      "pie": "La duración de una ronda sincrónica crece como el número armónico. En lo asincrónico, un retraso de 4 pasos ya hace diverger el paso 0,5; con retraso 32 solo sobrevive el paso 0,02.",
+      "salida": "P =   1 trabajadores: ronda sincrónica media 0.99  (armónico H_P = 1.00)\nP =   8 trabajadores: ronda sincrónica media 2.72  (armónico H_P = 2.72)\nP =  64 trabajadores: ronda sincrónica media 4.74  (armónico H_P = 4.74)\nP = 512 trabajadores: ronda sincrónica media 6.83  (armónico H_P = 6.82)\nretraso tau =  0: error final  eta=0.5: 9.3e-04  eta=0.1: 8.1e-05  eta=0.02: 5.4e-05\nretraso tau =  4: error final  eta=0.5: diverge  eta=0.1: 1.4e-04  eta=0.02: 6.5e-05\nretraso tau = 16: error final  eta=0.5: diverge  eta=0.1: diverge  eta=0.02: 3.3e-05\nretraso tau = 32: error final  eta=0.5: diverge  eta=0.1: diverge  eta=0.02: 6.5e-05"
+    },
+    {
+      "tipo": "texto",
+      "titulo": "SGD local: comunicar cada H pasos",
+      "md": "Si la comunicación es el cuello de botella, la idea más simple es comunicar menos: cada trabajador da **H pasos de SGD con sus propios datos** y recién después se promedian los modelos. Con H = 1 es el SGD sincrónico; con H grande hay H veces menos rondas.\n\n**Qué dice la teoría.** Stich (2018) probó que, en problemas convexos, el **SGD local** converge con la misma velocidad que el SGD con minilotes en cantidad de gradientes calculados (aceleración lineal en trabajadores y tamaño de lote), mientras que la cantidad de **rondas de comunicación se puede reducir hasta un factor T^(1/2)**, siendo T el total de pasos. La intuición: mientras los modelos locales no se alejen mucho entre sí, promediar al final de H pasos es casi lo mismo que promediar en cada paso.\n\n**El límite: datos heterogéneos.** Si cada trabajador tiene datos de otra distribución (no IID, lo normal en federado), cada modelo local tira hacia el óptimo de *sus* datos y los modelos se separan (**deriva de los clientes**): el promedio converge a un punto sesgado y H grande empeora. Correcciones como usar variables de control al estilo SVRG o agregar un término proximal que penaliza alejarse del modelo común atacan esa deriva. Es exactamente FedAvg, que L-148 mostró con datos IID y no IID."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Comprimir lo que se manda: cuantización y esparcimiento",
+      "md": "La otra forma de bajar la comunicación es mandar menos bits por ronda.\n\n**Cuantización estocástica (QSGD).** Alistarh y coautores (2017) proponen mandar, por cada coordenada, el signo y un nivel entre 0 y s de |gᵢ|/‖g‖, redondeando **al azar** hacia arriba o hacia abajo con la probabilidad justa para que el valor esperado sea el verdadero: el gradiente comprimido es **insesgado** y su varianza extra está acotada por min(d/s², √d/s)·‖g‖². El SGD sigue convergiendo, más lento en proporción a esa varianza extra, y la compresión se regula con s. El paper reporta que entrenar ResNet-152 en ImageNet con 16 GPU fue 1,8 veces más rápido hasta la exactitud completa.\n\n**Esparcimiento top-k.** Mandar solo las k coordenadas más grandes (y sus índices) es **sesgado**: las coordenadas de gradiente chico casi nunca se mandan y el modelo deja de aprender en esas direcciones. La corrección es la **realimentación del error** (*error feedback*): lo que no se mandó se guarda y se suma a lo de la ronda siguiente, así nada se pierde, solo se demora. Con realimentación, top-k del 1 al 10 % suele andar casi como sin comprimir.\n\nCuándo conviene: cuando la red es lenta frente al cómputo (muchas máquinas en red común, federado sobre celulares). En un clúster con interconexión rápida y all-reduce eficiente, el ahorro puede no pagar el costo de comprimir."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "QSGD insesgado y top-k con realimentación del error",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nrng = np.random.default_rng(3)\nd = 10_000\ng = rng.normal(size=d)                                   # un gradiente de 10.000 coordenadas\ndef qsgd(v, s):\n    \"\"\"Cuantización estocástica de QSGD con s niveles: insesgada, manda signo + nivel por coordenada.\"\"\"\n    norma = np.linalg.norm(v); r = np.abs(v) / norma * s\n    nivel = np.floor(r) + (rng.random(v.size) < r - np.floor(r))   # redondeo al azar: E[nivel] = r\n    return norma * np.sign(v) * nivel / s\nfor s in (1, 4, 16):\n    muestras = np.array([qsgd(g, s) for _ in range(200)])\n    sesgo = np.linalg.norm(muestras.mean(axis=0) - g) / np.linalg.norm(g)\n    var = np.mean(np.sum((muestras - g) ** 2, axis=1)) / np.sum(g ** 2)\n    bits = d * (1 + np.ceil(np.log2(s + 1))) + 32\n    ruido_prom = np.sqrt(var / 200)                       # lo que se espera del promedio de 200 si no hay sesgo\n    print(f\"QSGD s={s:2d}: |promedio - g|/|g| {sesgo:.3f} (ruido esperado {ruido_prom:.3f})  varianza extra {var:6.2f}·||g||²  bits {bits:,.0f} (contra {32 * d:,} en float32)\")\n# Top-k: mandar solo las k coordenadas más grandes, con y sin realimentación del error.\n# Problema: f(w) = 1/2 sum_j A_j (w_j - 1)^2 con 1.000 variables, 3.000 pasos de tamaño 0,05\nD = 1000; A = np.linspace(0.1, 1, D)\ndef topk(k, realimentar, pasos=3000, eta=0.05):\n    w = np.zeros(D); e = np.zeros(D)\n    for _ in range(pasos):\n        v = eta * A * (w - 1) + e                     # paso deseado más lo que quedó sin mandar\n        idx = np.argpartition(np.abs(v), -k)[-k:]\n        c = np.zeros(D); c[idx] = v[idx]              # se mandan k valores (y sus índices)\n        e = v - c if realimentar else np.zeros(D)\n        w -= c\n    return np.sum((w - 1) ** 2)\nfor k in (20, 100, 1000):\n    print(f\"top-{k:4d}: error sin realimentación {topk(k, False):.1e}   con realimentación {topk(k, True):.1e}\")\n",
+      "pie": "La distancia entre el promedio de 200 versiones cuantizadas y g coincide con el ruido esperado del promedio (no hay sesgo), y la varianza extra queda debajo de √d/s. Los bits son un conteo simple, sin la codificación de Elias que usa el paper. Top-k sin realimentación se traba; con realimentación converge igual que sin comprimir.",
+      "salida": "QSGD s= 1: |promedio - g|/|g| 0.629 (ruido esperado 0.626)  varianza extra  78.35·||g||²  bits 20,032 (contra 320,000 en float32)\nQSGD s= 4: |promedio - g|/|g| 0.308 (ruido esperado 0.308)  varianza extra  18.92·||g||²  bits 40,032 (contra 320,000 en float32)\nQSGD s=16: |promedio - g|/|g| 0.141 (ruido esperado 0.142)  varianza extra   4.01·||g||²  bits 60,032 (contra 320,000 en float32)\ntop-  20: error sin realimentación 9.4e+01   con realimentación 2.2e-13\ntop- 100: error sin realimentación 7.3e-03   con realimentación 3.5e-13\ntop-1000: error sin realimentación 3.6e-13   con realimentación 3.6e-13"
+    },
+    {
+      "tipo": "texto",
+      "titulo": "SGD descentralizado: sin servidor central",
+      "md": "En un esquema centralizado (servidor de parámetros) el nodo central recibe y manda P mensajes por ronda: es el más ocupado. En el **SGD descentralizado** (D-PSGD) cada nodo tiene su copia del modelo, da un paso de SGD y **promedia solo con sus vecinos** de un grafo de comunicación, según una matriz W doblemente estocástica (filas y columnas suman 1): w ← W w − η g.\n\nLa velocidad de consenso depende del **segundo autovalor** |λ₂| de W, igual que la mezcla de una cadena de Markov (L-560): cada ronda achica el desacuerdo por un factor |λ₂|. En un anillo de P nodos, |λ₂| se acerca a 1 como 1 − O(1/P²) y el consenso es lento; en grafos mejor conectados (toros, expansores) es rápido con pocos vecinos. Lian y coautores (2017) mostraron que el D-PSGD tiene una complejidad total de cómputo comparable a la del centralizado pero una comunicación mucho menor en el nodo más ocupado, y en redes de poco ancho de banda o mucha latencia midieron hasta unas diez veces más velocidad que implementaciones centralizadas bien optimizadas, con hasta 112 GPU."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Consenso por chismes en tres topologías",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nrng = np.random.default_rng(4)\nP = 16\ndef anillo(P):                       # cada nodo promedia con sus dos vecinos (pesos 1/3)\n    W = np.zeros((P, P))\n    for i in range(P):\n        W[i, i] = W[i, (i - 1) % P] = W[i, (i + 1) % P] = 1 / 3\n    return W\ndef completo(P): return np.full((P, P), 1 / P)\ndef toro(lado):                      # grilla 4x4 con bordes unidos: 4 vecinos (pesos 1/5)\n    P = lado * lado; W = np.zeros((P, P))\n    for r in range(lado):\n        for c in range(lado):\n            i = r * lado + c\n            for dr, dc in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)):\n                W[i, ((r + dr) % lado) * lado + (c + dc) % lado] += 1 / 5\n    return W\nx0 = rng.normal(size=P)              # un parámetro distinto en cada nodo\nfor nombre, W in ((\"anillo\", anillo(P)), (\"toro 4x4\", toro(4)), (\"completo\", completo(P))):\n    lam2 = sorted(np.abs(np.linalg.eigvals(W)))[-2]          # segundo autovalor: brecha espectral 1 - lam2\n    x, rondas = x0.copy(), 0\n    while np.max(np.abs(x - x0.mean())) > 1e-6 and rondas < 10_000:\n        x = W @ x; rondas += 1                               # una ronda de chismes (gossip)\n    vecinos = int(np.count_nonzero(W[0])) - 1\n    print(f\"{nombre:9s}: |lambda2| = {lam2:.3f}  rondas hasta consenso (1e-6) = {rondas:4d}  mensajes por nodo y ronda = {vecinos}\")\nprint(f\"la media se conserva: {x0.mean():.6f} -> {x.mean():.6f} (W doblemente estocástica)\")\n",
+      "pie": "Las rondas hasta el consenso siguen a |λ₂|: el anillo necesita 251, el toro 28 con dos mensajes más por nodo, y el grafo completo 1 pero con 15 mensajes por nodo (lo que hace un all-reduce).",
+      "salida": "anillo   : |lambda2| = 0.949  rondas hasta consenso (1e-6) =  251  mensajes por nodo y ronda = 2\ntoro 4x4 : |lambda2| = 0.600  rondas hasta consenso (1e-6) =   28  mensajes por nodo y ronda = 4\ncompleto : |lambda2| = 0.000  rondas hasta consenso (1e-6) =    1  mensajes por nodo y ronda = 15\nla media se conserva: 0.087895 -> 0.087895 (W doblemente estocástica)"
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Aprendizaje federado con privacidad diferencial",
+      "md": "En el **aprendizaje federado** los datos quedan en los dispositivos y se entrena un modelo común agregando actualizaciones locales. McMahan y coautores (2016) propusieron **FedAvg** (promediado iterativo de modelos con SGD local) y en sus experimentos, con cinco arquitecturas y cuatro conjuntos de datos no balanceados y no IID, necesitó **entre 10 y 100 veces menos rondas** que el SGD sincrónico. Además de la deriva de clientes: participación parcial (en cada ronda se elige una fracción de clientes), clientes que se caen, y agregación segura (el servidor solo ve la suma, no cada actualización).\n\nNo guardar los datos centralmente **no** es privacidad: las actualizaciones pueden filtrar ejemplos (ataques de inversión y de pertenencia, C-5304). La garantía formal es la **privacidad diferencial**. **DP-SGD** (Abadi y coautores, 2016) la da en cada paso:\n\n1. **Muestreo**: cada ejemplo entra al lote con probabilidad q = L/N.\n2. **Recorte por ejemplo**: cada gradiente se escala para que su norma no pase de C. Así ningún ejemplo influye más que C (sensibilidad acotada).\n3. **Ruido**: se suma ruido gaussiano N(0, σ²C²I) a la suma de gradientes recortados y se divide por L.\n4. **Contabilidad**: el **contador de momentos** suma la pérdida de privacidad de todos los pasos. En el ejemplo del paper (q = 0,01, σ = 4, δ = 10⁻⁵, 10.000 pasos) da ε ≈ 1,26, contra ε ≈ 9,34 del teorema de composición fuerte: la contabilidad fina permite entrenar mucho más con el mismo presupuesto.\n\nEn federado se aplica lo mismo a nivel **cliente**: se recorta la actualización de cada dispositivo y se agrega ruido al promedio, de modo que la garantía protege a una persona entera y no a un ejemplo. El precio es exactitud: más ruido (σ alto) o C chico sesgan y ensucian el aprendizaje."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "DP-SGD: recorte por ejemplo, ruido gaussiano y exactitud",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nrng = np.random.default_rng(5)\n# DP-SGD (Abadi et al., 2016) sobre una regresión logística: recorte por ejemplo + ruido gaussiano\nn, d = 10_000, 20\nX = rng.normal(size=(n, d)); w_star = rng.normal(size=d)\ny = (X @ w_star + rng.normal(size=n) > 0).astype(float)\nXt, yt = X[:8000], y[:8000]; Xv, yv = X[8000:], y[8000:]\ndef dp_sgd(sigma, C=1.0, lote=200, pasos=600, eta=0.5):\n    w = np.zeros(d); q = lote / len(Xt)\n    for _ in range(pasos):\n        m = rng.random(len(Xt)) < q                     # muestreo de Poisson: cada ejemplo entra con prob q\n        Xb, yb = Xt[m], yt[m]\n        p = 1 / (1 + np.exp(-Xb @ w))\n        G = (p - yb)[:, None] * Xb                      # un gradiente por ejemplo\n        G /= np.maximum(1, np.linalg.norm(G, axis=1) / C)[:, None]   # recorte a norma C\n        ruido = rng.normal(scale=sigma * C, size=d)     # ruido N(0, sigma^2 C^2 I)\n        w -= eta * (G.sum(axis=0) + ruido) / lote\n    return np.mean(((Xv @ w) > 0) == yv)\nprint(\"multiplicador de ruido sigma  ->  exactitud en validación\")\nfor sigma in (0.0, 1.0, 4.0, 16.0, 64.0):\n    acc = np.mean([dp_sgd(sigma) for _ in range(3)])\n    print(f\"        {sigma:5.1f}                    {acc:.3f}\")\n",
+      "pie": "El código no calcula ε (haría falta el contador de momentos); muestra el costo en exactitud de subir el multiplicador de ruido σ con recorte C = 1 y q = 0,025.",
+      "salida": "multiplicador de ruido sigma  ->  exactitud en validación\n          0.0                    0.922\n          1.0                    0.921\n          4.0                    0.920\n         16.0                    0.904\n         64.0                    0.817"
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Optimización de hiperparámetros a escala",
+      "md": "Elegir tasa de aprendizaje, tamaño de lote, regularización o arquitectura es otro problema de optimización, pero **caro** (cada evaluación es un entrenamiento) y **sin gradiente**. Las opciones, de menos a más eficiente:\n\n- **Grilla**: desperdicia evaluaciones en las dimensiones que no importan.\n- **Búsqueda al azar**: con el mismo presupuesto prueba más valores distintos de cada hiperparámetro relevante; es la línea de base difícil de superar.\n- **Optimización bayesiana**: un modelo sustituto (por ejemplo un proceso gaussiano, L-560) propone la próxima configuración equilibrando explorar y explotar.\n- **Asignación adaptativa de recursos**: la mayoría de las configuraciones malas se reconocen pronto. El **halving sucesivo** arranca muchas configuraciones con poco presupuesto (pocas épocas), se queda con el mejor tercio, triplica el presupuesto y repite. **Hyperband** (Li y coautores) corre varias versiones con distintos compromisos entre cuántas configuraciones y cuánto presupuesto, y trata el problema como un bandido de exploración pura con infinitos brazos; reportan más de un orden de magnitud de aceleración frente a métodos bayesianos en tareas de deep learning y de kernels.\n\nEn un clúster, estas búsquedas son casi perfectamente paralelas (cada configuración en su máquina) y se combinan con lo anterior: el lote crítico y la tasa de aprendizaje están acoplados, así que conviene buscarlos juntos."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Halving sucesivo contra búsqueda al azar con presupuesto completo",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nrng = np.random.default_rng(6)\n# 81 configuraciones al azar; cada una tiene un error final verdadero y una curva de aprendizaje\n# que baja como error_final + 1/sqrt(épocas) con ruido (curvas sintéticas, ilustrativas)\nK = 81\nfinal = rng.uniform(0.05, 0.40, size=K)\ndef evaluar(i, epocas): return final[i] + 0.5 / np.sqrt(epocas) + rng.normal(scale=0.01)\n# Búsqueda al azar con presupuesto completo: 81 configuraciones x 81 épocas\ncosto_azar = K * 81\nmejor_azar = min(range(K), key=lambda i: evaluar(i, 81))\n# Halving sucesivo (la pieza de Hyperband): empezar con todas a 1 época, quedarse con el mejor tercio, triplicar\nvivas, epocas, costo = list(range(K)), 1, 0\nwhile len(vivas) > 1:\n    puntajes = {i: evaluar(i, epocas) for i in vivas}; costo += len(vivas) * epocas\n    vivas = sorted(vivas, key=puntajes.get)[:max(1, len(vivas) // 3)]\n    epocas *= 3\nganadora = vivas[0]\nprint(f\"mejor posible: error final {final.min():.3f}\")\nprint(f\"búsqueda al azar completa: elige error {final[mejor_azar]:.3f} gastando {costo_azar} épocas\")\nprint(f\"halving sucesivo (factor 3): elige error {final[ganadora]:.3f} gastando {costo} épocas \"\n      f\"({costo_azar / costo:.1f} veces menos)\")\n",
+      "pie": "Curvas de aprendizaje sintéticas (ilustrativas). Con un vigésimo del presupuesto, el halving sucesivo elige una configuración igual o mejor, porque descarta temprano las que ya se ven malas.",
+      "salida": "mejor posible: error final 0.052\nbúsqueda al azar completa: elige error 0.067 gastando 6561 épocas\nhalving sucesivo (factor 3): elige error 0.053 gastando 324 épocas (20.2 veces menos)"
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Dónde se gasta y dónde se ahorra en el SGD distribuido",
+      "mermaid": "flowchart LR\n  A[\"Gradiente local con b/P ejemplos\"] --> B{\"¿Qué limita?\"}\n  B -- ruido --> C[\"Más lote hasta el lote crítico o SVRG\"]\n  B -- \"rondas\" --> D[\"SGD local: promediar cada H pasos\"]\n  B -- bytes --> E[\"QSGD o top-k con realimentación\"]\n  B -- \"nodo central\" --> F[\"Descentralizado: chismes con vecinos\"]\n  B -- rezagados --> G[\"Asincrónico con paso chico o descartar lentos\"]\n  D --> H[\"Federado: deriva de clientes y DP-SGD\"]"
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Las variantes de un vistazo",
+      "columnas": [
+        "Variante",
+        "Qué ahorra",
+        "Qué paga",
+        "Cuándo conviene"
+      ],
+      "filas": [
+        [
+          "Sincrónico con minilote grande",
+          "pasos (aceleración lineal)",
+          "espera al más lento; nada más allá del lote crítico",
+          "clúster homogéneo con interconexión rápida"
+        ],
+        [
+          "Asincrónico",
+          "esperas",
+          "gradientes viejos: paso ~1/τ",
+          "máquinas heterogéneas, modelos ralos"
+        ],
+        [
+          "SGD local (FedAvg)",
+          "rondas de comunicación (hasta ~√T)",
+          "deriva con datos no IID",
+          "red lenta, federado"
+        ],
+        [
+          "QSGD",
+          "bits por ronda",
+          "varianza extra acotada",
+          "ancho de banda escaso"
+        ],
+        [
+          "Top-k con realimentación",
+          "bits (mandar 1 a 10 %)",
+          "memoria del error, demoras",
+          "gradientes con pocas coordenadas grandes"
+        ],
+        [
+          "Descentralizado",
+          "carga del nodo central",
+          "consenso lento si |λ₂| ≈ 1",
+          "sin servidor confiable o con red irregular"
+        ],
+        [
+          "DP-SGD",
+          "riesgo de privacidad (ε, δ)",
+          "exactitud por recorte y ruido",
+          "datos personales, federado"
+        ]
+      ]
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Errores comunes",
+      "columnas": [
+        "Error",
+        "Por qué pasa",
+        "Cómo evitarlo"
+      ],
+      "filas": [
+        [
+          "Subir el lote sin tocar la tasa de aprendizaje",
+          "el piso de ruido baja pero los pasos no rinden más",
+          "ajustar η junto con b y usar calentamiento; medir el lote crítico"
+        ],
+        [
+          "Suponer aceleración lineal con cualquier P",
+          "la comunicación y los rezagados crecen con P",
+          "medir el tiempo por ronda; comprimir o comunicar menos seguido"
+        ],
+        [
+          "Comprimir con top-k sin guardar el error",
+          "las coordenadas chicas no se aprenden nunca",
+          "realimentación del error"
+        ],
+        [
+          "Usar SGD local con H grande en datos no IID",
+          "los modelos locales se van a sus óptimos",
+          "H moderado, término proximal o variables de control"
+        ],
+        [
+          "Decir que federado es privado",
+          "las actualizaciones filtran información",
+          "DP-SGD con contabilidad de privacidad y agregación segura"
+        ],
+        [
+          "Reportar ε sin decir δ, q, σ, pasos y el contador",
+          "ε solo no se puede comparar",
+          "reportar todos los parámetros y el método de contabilidad"
+        ]
+      ]
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: dimensionar un entrenamiento distribuido",
+      "md": "Hacelo con lápiz y comprobalo cambiando los parámetros de los códigos.",
+      "pasos": [
+        "Con η = 0,01, L = 1, μ = 0,1 y σ² = 4, calculá el piso de ruido del SGD con b = 32 y con b = 256. ¿Cuántos pasos tarda el término de optimización en bajar 1.000 veces?",
+        "Una ronda sincrónica con P = 64 trabajadores de tiempos exponenciales de media 1 tarda en promedio H₆₄ ≈ 4,74. Si descartás los 4 más lentos, ¿cuánto tarda (es el tiempo medio del sexagésimo de 64)? Pista: E[k-ésimo de P] = Σ_{i=P−k+1}^{P} 1/i.",
+        "Un modelo de 100 millones de parámetros en float32 se sincroniza con un servidor central. ¿Cuántos MB por trabajador y ronda? ¿Y con QSGD de s = 1 (2 bits por coordenada) o top-k del 1 % (32 bits de valor + 32 de índice)?",
+        "Un anillo de 32 nodos con pesos 1/3 tiene |λ₂| = (1 + 2cos(2π/32))/3. ¿Cuántas rondas para achicar el desacuerdo un millón de veces?"
+      ]
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Solución del ejercicio",
+      "md": "Cuentas redondeadas.",
+      "pasos": [
+        "Piso = ηLσ²/(2μb) = 0,01·1·4/(0,2·b) = 0,2/b: **0,00625** con b = 32 y **0,00078** con b = 256. Optimización: (1 − 0,001)ᵏ = 10⁻³ → k = ln(1000)/0,001 ≈ **6.900 pasos**, sin importar b.",
+        "El sexagésimo de 64 es el k = 60: Σ_{i=5}^{64} 1/i = H₆₄ − H₄ = 4,74 − 2,08 = **2,66**: casi la mitad de esperar a todos, perdiendo 4 gradientes de 64.",
+        "10⁸ × 4 bytes = **400 MB** por ronda. QSGD s = 1: 10⁸ × 2 bits = **25 MB** (16 veces menos). Top-k 1 %: 10⁶ × 8 bytes = **8 MB** (50 veces menos).",
+        "|λ₂| = (1 + 2·0,9808)/3 = 0,9872. Rondas = ln(10⁶)/(−ln 0,9872) = 13,8/0,0129 ≈ **1.070 rondas**: el anillo grande es muy lento para consensuar."
+      ]
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "El SGD distribuido promedia gradientes ruidosos: el lote grande baja el **piso de ruido** y da **aceleración lineal** hasta el **lote crítico**. Después mandan la comunicación y los rezagados. Cada variante compra algo: **SVRG** borra el ruido en sumas finitas, el **SGD local** comunica cada H pasos (hasta √T menos rondas) a riesgo de **deriva** con datos no IID, **QSGD** y **top-k con realimentación** mandan menos bits, el **descentralizado** saca el cuello del nodo central a una velocidad fijada por |λ₂|, y **DP-SGD** (recorte, ruido y contador de momentos) da privacidad formal a cambio de exactitud. Los hiperparámetros se buscan con **halving sucesivo o Hyperband**."
+    }
+  ],
+  "resumen": [
+    "El error del SGD con paso fijo tiene un término de optimización que cae en forma geométrica y un piso de ruido proporcional a η/b; más lote ayuda solo hasta el lote crítico.",
+    "SVRG corrige el gradiente estocástico con una foto y su gradiente completo: insesgado, de varianza que se apaga y con convergencia lineal a paso fijo.",
+    "Lo sincrónico espera al más lento (≈ ln P veces el tiempo medio con tiempos exponenciales); lo asincrónico usa gradientes viejos y exige paso ~1/τ.",
+    "El SGD local promedia cada H pasos: misma velocidad en gradientes y hasta √T menos rondas (Stich), con deriva si los datos no son IID.",
+    "QSGD cuantiza al azar en forma insesgada con varianza extra acotada; top-k necesita realimentación del error para no perder direcciones.",
+    "En el descentralizado cada nodo promedia con sus vecinos y el consenso avanza como |λ₂|ᵏ.",
+    "DP-SGD recorta cada gradiente a norma C, suma ruido N(0, σ²C²I) y lleva la cuenta de ε con el contador de momentos; en federado se aplica por cliente."
+  ],
+  "glosario": [
+    {
+      "es": "Descenso por gradiente con minilotes",
+      "en": "mini-batch gradient descent",
+      "def": "Variante del descenso por gradiente que estima el gradiente con un subconjunto al azar de los datos en cada paso."
+    },
+    {
+      "es": "SGD local",
+      "en": "local SGD",
+      "def": "SGD distribuido en el que cada trabajador da varios pasos solo antes de promediar modelos."
+    },
+    {
+      "es": "Compresión de gradientes",
+      "en": "gradient compression",
+      "def": "Reducir los bits que se comunican por paso cuantizando o mandando solo parte del gradiente."
+    },
+    {
+      "es": "Aprendizaje federado",
+      "en": "federated learning",
+      "def": "Entrenar un modelo común con datos que quedan en los dispositivos, agregando actualizaciones locales."
+    },
+    {
+      "es": "Privacidad diferencial",
+      "en": "differential privacy",
+      "def": "Garantía matemática de que el resultado casi no cambia si se agrega o se quita una persona de los datos."
+    },
+    {
+      "es": "Servidor de parámetros",
+      "en": "parameter server",
+      "def": "Esquema en el que un nodo central guarda el modelo y recibe y reparte los gradientes de los trabajadores."
+    },
+    {
+      "es": "Paralelismo de datos",
+      "en": "data parallelism",
+      "def": "Repartir los ejemplos de cada paso entre varias máquinas con copias del modelo y promediar sus gradientes."
+    },
+    {
+      "es": "Hiperparámetro",
+      "en": "hyperparameter",
+      "def": "Valor que se fija antes de entrenar, como la tasa de aprendizaje o el tamaño de lote."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "En SGD con paso fijo, ¿qué pasa al aumentar el tamaño de lote b más allá del lote crítico?",
+      "opciones": [
+        "El piso de ruido deja de bajar porque depende solo de η",
+        "El error baja más porque ya no domina el término de optimización",
+        "Casi no se ahorran pasos: el término de optimización ya domina",
+        "El algoritmo diverge porque el gradiente queda sesgado"
+      ],
+      "correcta": 2,
+      "explicacion": "El piso ηLσ²/(2μb) sigue bajando con b, pero si el término (1 − ημ)ᵏ manda, hacen falta los mismos pasos: las máquinas extra se desperdician."
+    },
+    {
+      "pregunta": "¿Por qué SVRG puede usar paso fijo y converger en forma lineal, cuando SGD no puede?",
+      "opciones": [
+        "Porque calcula el gradiente completo en cada paso",
+        "Porque la varianza de su gradiente corregido se apaga cerca del óptimo",
+        "Porque usa momento de Nesterov con una tasa decreciente",
+        "Porque su estimación del gradiente está sesgada hacia cero"
+      ],
+      "correcta": 1,
+      "explicacion": "gₖ = ∇fᵢ(wₖ) − ∇fᵢ(w̃) + μ̃ es insesgado y, cuando wₖ y w̃ se acercan al óptimo, la diferencia de gradientes tiende a cero: desaparece el piso de ruido."
+    },
+    {
+      "pregunta": "¿Qué limita al SGD local cuando cada trabajador tiene datos de una distribución distinta?",
+      "opciones": [
+        "El costo de comunicar cada paso al servidor central",
+        "La deriva: cada modelo local tira hacia el óptimo de sus datos",
+        "La cuantización del gradiente, que deja de ser insesgada",
+        "El segundo autovalor de la matriz de mezcla del anillo"
+      ],
+      "correcta": 1,
+      "explicacion": "Con datos no IID los modelos se separan entre promedios y el promedio converge a un punto sesgado; por eso H grande empeora y se usan correcciones."
+    },
+    {
+      "pregunta": "¿Para qué sirve la realimentación del error en la compresión top-k?",
+      "opciones": [
+        "Para que el gradiente comprimido sea exactamente insesgado en cada paso",
+        "Para guardar lo no mandado y sumarlo después, así ninguna dirección se pierde",
+        "Para medir el error de validación y frenar el entrenamiento a tiempo",
+        "Para elegir k en cada ronda según el ancho de banda disponible"
+      ],
+      "correcta": 1,
+      "explicacion": "Top-k es sesgado: sin memoria, las coordenadas chicas no se aprenden. Con realimentación solo se demoran, como muestra el código."
+    },
+    {
+      "pregunta": "En DP-SGD, ¿qué papel cumple el recorte por ejemplo a norma C?",
+      "opciones": [
+        "Acelerar la convergencia al normalizar los gradientes",
+        "Acotar cuánto puede influir un ejemplo, para calibrar el ruido",
+        "Reducir los bits que se mandan por la red en cada paso",
+        "Evitar que la tasa de aprendizaje haga diverger al modelo"
+      ],
+      "correcta": 1,
+      "explicacion": "Con cada gradiente de norma a lo sumo C, la sensibilidad de la suma es C y el ruido N(0, σ²C²I) da la garantía; el contador de momentos suma la pérdida de privacidad de los pasos."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Carnegie Mellon ECE: 18-667 Algorithms for Large-scale Distributed Machine Learning and Optimization",
+      "url": "https://courses.ece.cmu.edu/18667"
+    },
+    {
+      "nombre": "Stich, S. U. (2018): Local SGD Converges Fast and Communicates Little (arXiv)",
+      "url": "https://arxiv.org/abs/1805.09767"
+    },
+    {
+      "nombre": "Johnson, R. y Zhang, T. (2013): Accelerating Stochastic Gradient Descent using Predictive Variance Reduction (NeurIPS)",
+      "url": "https://papers.nips.cc/paper/2013/hash/ac1dd209cbcc5e5d1c6e28598e8cbbe8-Abstract.html"
+    },
+    {
+      "nombre": "Alistarh, D. et al. (2017): QSGD: Communication-Efficient SGD via Gradient Quantization and Encoding (arXiv)",
+      "url": "https://arxiv.org/abs/1610.02132"
+    },
+    {
+      "nombre": "Lian, X. et al. (2017): Can Decentralized Algorithms Outperform Centralized Algorithms? (arXiv)",
+      "url": "https://arxiv.org/abs/1705.09056v2"
+    },
+    {
+      "nombre": "McMahan, H. B. et al. (2016): Communication-Efficient Learning of Deep Networks from Decentralized Data (arXiv)",
+      "url": "https://arxiv.org/abs/1602.05629"
+    },
+    {
+      "nombre": "Abadi, M. et al. (2016): Deep Learning with Differential Privacy (arXiv)",
+      "url": "https://arxiv.org/abs/1607.00133"
+    },
+    {
+      "nombre": "Li, L. et al.: Hyperband: A Novel Bandit-Based Approach to Hyperparameter Optimization (arXiv)",
+      "url": "https://arxiv.org/abs/1603.06560"
+    }
+  ],
+  "verificado": "2026-12-24"
+}

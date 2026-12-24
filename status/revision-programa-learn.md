@@ -25,11 +25,11 @@ Se revisa tema por tema, por tandas de hasta 40 temas de un mismo programa (data
 
 ## Avance
 
-Temas a revisar: 3773 (más 67 requisitos administrativos que no se revisan). Revisados: 70.
+Temas a revisar: 3773 (más 67 requisitos administrativos que no se revisan). Revisados: 185.
 
 | Escalón | Temas | Revisados |
 |---|---|---|
-| maestrias | 372 | 10 |
+| maestrias | 372 | 125 |
 | posgrados | 456 | 10 |
 | doctorado | 237 | 10 |
 | universitario | 747 | 10 |
@@ -37,20 +37,20 @@ Temas a revisar: 3773 (más 67 requisitos administrativos que no se revisan). Re
 | terciario | 218 | 10 |
 | cursos | 1520 | 10 |
 
-Resultados: completo: 37, superficial: 26, mal_vinculado: 1, sin_leccion: 6.
+Resultados: completo: 65, superficial: 52, mal_vinculado: 62, sin_leccion: 6.
 
 ## Tandas
 
 | Tanda | Programa | Temas | Estado | Por |
 |---|---|---|---|---|
 | muestra-00 | varios (incompletos de la muestra del 23/12) | 33 | hecha | Claude Duet |
-| maestrias-01 | cmu-ms-aie | 26 | en curso | Claude Duet |
-| maestrias-02 | jhu-ms-ai | 39 | en curso | Claude Duet |
-| maestrias-03 | duke-aipi | 17 | en curso | Claude Duet |
-| maestrias-04 | mit-sloan-mban | 15 | en curso | Claude Duet |
+| maestrias-01 | cmu-ms-aie | 26 | hecha | Claude Duet |
+| maestrias-02 | jhu-ms-ai | 39 | hecha | Claude Duet |
+| maestrias-03 | duke-aipi | 17 | hecha | Claude Duet |
+| maestrias-04 | mit-sloan-mban | 15 | hecha | Claude Duet |
 | maestrias-05 | stanford-mscs-ia | 40 | pendiente |  |
 | maestrias-06 | stanford-mscs-ia | 1 | pendiente |  |
-| maestrias-07 | cmu-ms-machine-learning | 21 | en curso | Claude Duet |
+| maestrias-07 | cmu-ms-machine-learning | 21 | hecha | Claude Duet |
 | maestrias-08 | nus-maestria-ia | 16 | pendiente |  |
 | maestrias-09 | ntu-msc-ai | 18 | pendiente |  |
 | maestrias-10 | berkeley-mids | 18 | pendiente |  |
@@ -225,6 +225,7 @@ Estado: **hecho** (se escribió o amplió la lección), **espera decisión** (qu
 | 31 | utn-lic-inteligencia-artificial | Búsquedas en espacio de estado y en espacio de solución | superficial | a_medias | hecho | Se agregó L-004 al tema y se sumó a L-004 el contraste entre espacio de estados y espacio de soluciones con las 8 reinas planteadas de las dos maneras, código que cuenta los estados de cada formulació |
 | 32 | tsinghua-clase-ia | Algorithm Design 算法设计 | sin_leccion | importante | hecho | Se escribió L-544 (divide y vencerás con teorema maestro y Karatsuba, voraces con argumento de intercambio, programación dinámica con edición, mochila y Bellman-Ford) y se reasignó el tema a L-544, L- |
 | 33 | jku-bsc-ai | Learning from Usergenerated Data | sin_leccion | importante | hecho | Lección nueva L-521 (sistemas de recomendación: colaborativo usuario-usuario e ítem-ítem con similitud a mano, ALS con retroalimentación implícita, por contenido, precisión@k, recall@k y nDCG a mano,  |
+| 34 | duke-aipi | MENG 540 Gestión de industrias de alta tecnología | superficial | omitir | espera decisión | C-1903 da una sección sobre pasar de hacer a liderar y la tabla de Thomas-Kilmann; liderazgo, comunicación, trabajo en equipo y liderazgo ético quedan resumidos. Es gestión, ajena a la IA. |
 
 ## Ids reservados
 
