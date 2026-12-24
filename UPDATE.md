@@ -24,6 +24,8 @@ Cada IA usa siempre el mismo nombre en `por` (la sesión de Claude Duet usa `"Cl
 3. `python3 tools/revision_programa.py temas <tanda>` lista los temas con sus lecciones. Revisá, y escribí o ampliá lo importante y lo a medias como dice el "Método" del status. Las lecciones nuevas usan los ids reservados (L-500 a L-799), van en un módulo de `data/temario.json`, se enlazan en `temas_lecciones` de `data/carreras.json` y suman preguntas al examen del bloque.
 4. Al terminar: `python3 tools/revision_programa.py cargar <resultados.json> --por "<tu nombre>"`, validá y subí todo junto (el status queda actualizado).
 
+**Criterio del responsable (24/12/2026):** un tema entra al Programa de Estudio Learn por el conocimiento que aporta para ser experto, nunca por el programa o el proveedor del que viene (Platzi, AWS o cualquier curso). Se deja afuera solo lo que no hace falta para ser experto, como los pasos de una consola o de un producto puntual sin concepto detrás; si hay un concepto detrás, se escribe el concepto.
+
 La actualización diaria no hace esta revisión, pero si agregás un programa nuevo, `tools/revision_programa.py estado` le arma sus tandas solo.
 
 1. Traé lo último: `git pull origin main` (ya lo hiciste en el candado de arriba).

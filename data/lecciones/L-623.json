@@ -1,0 +1,361 @@
+{
+  "id": "L-623",
+  "titulo": "Interpretabilidad causal: gradientes integrados, parcheo de activaciones, mediación, steering y abstracción causal",
+  "subtitulo": "Cómo pasar de mirar las activaciones de una red a demostrar qué partes causan su comportamiento, con los métodos que enseña CS 221M.",
+  "modulo": "Modelos de lenguaje grandes",
+  "minutos": 55,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Distinguir la información que **se puede leer** de una capa de la que la red **usa**",
+    "Calcular **gradientes integrados**, explicar sus dos axiomas y comprobar la **completitud**",
+    "Medir efectos **totales, directos e indirectos** con **parcheo de activaciones** y reconocer la sinergia",
+    "Construir un vector de **steering** con un contraste y medir su efecto",
+    "Plantear un modelo causal de alto nivel y evaluarlo con **intervenciones de intercambio** e **IIA**",
+    "Diseñar pares de entradas **contrafácticas** informativos y reportar las líneas de base"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en esta lección",
+      "md": "En L-054 viste la interpretabilidad como un mapa: sondas lineales, neuronas polisemánticas, superposición y autoencoders dispersos. **CS 221M, Interpretabilidad mecanicista**, la materia nueva de Stanford que la maestría lista en la sección C, se pregunta cuál es la estructura interna de las redes neuronales modernas y cómo estudiarla, y pone el énfasis en los **métodos causales** y en los modelos de lenguaje. Su programa recorre análisis de comportamiento y **atribución a la entrada**, **sondas**, métodos causales, **intervenciones para dirigir activaciones** (steering), **análisis de mediación causal**, la **teoría de la abstracción causal**, el diseño de **contrafácticos** y la interpretabilidad causal automatizada, con autoencoders dispersos como tema extra.\n\nLas sondas y los autoencoders dispersos ya están en L-054. Esta lección escribe la parte causal, que es el corazón de la materia:\n\n1. **Atribución a la entrada**: por qué el gradiente engaña y cómo los **gradientes integrados** cumplen dos axiomas que importan.\n2. **Intervenir en vez de mirar**: el **parcheo de activaciones** y el **análisis de mediación** con efectos totales, directos e indirectos.\n3. **Steering**: sumar un vector a las activaciones para cambiar el comportamiento sin reentrenar.\n4. **Abstracción causal**: alinear una red con un modelo causal simple y comprobarlo con **intervenciones de intercambio**; por qué una sonda perfecta puede no decir nada sobre lo que la red **usa**, y cómo se **aprende** la dirección correcta.\n5. Cómo diseñar contrafácticos, errores comunes y un ejercicio con solución.\n\nPara que todo corra en segundos y sin internet trabajamos con una red chica entrenada en una tarea cuya estructura causal conocemos de antemano. Las técnicas son las mismas que se aplican a un transformer de miles de millones de parámetros."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Mirar no es entender: correlación contra causa",
+      "md": "Una **sonda** (L-054) entrena un clasificador sobre las activaciones de una capa y responde: ¿esta información **se puede leer** de acá? Es una pregunta de correlación. Que se pueda leer no quiere decir que la red la **use**: la información puede estar presente como un subproducto que ninguna capa posterior consulta.\n\nLos métodos causales cambian la pregunta: ¿qué pasa con la salida si **cambio** esta activación? Es el mismo salto que en estadística separa un estudio observacional de un experimento (L-136). En una red neuronal el experimento es barato y exacto: podés correr el modelo con una activación reemplazada a mano y medir el efecto, sin ruido y sin confusores.\n\nLa materia organiza esos experimentos en tres niveles:\n\n- **Entrada**: ¿qué partes de la entrada explican la salida? (atribución)\n- **Componentes**: ¿qué neuronas, cabezas de atención o capas transmiten el efecto de un cambio en la entrada? (parcheo y mediación)\n- **Variables de alto nivel**: ¿la red computa, en algún lugar, la variable que un algoritmo simple diría que hace falta? (abstracción causal)"
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Atribución a la entrada y gradientes integrados",
+      "md": "La forma más simple de preguntar qué entrada importó es el gradiente: ∂f/∂xᵢ dice cuánto cambiaría la salida con un empujoncito en xᵢ. Multiplicado por la entrada da «gradiente × entrada». El problema es la **saturación**: si la red ya llegó a su tope, el gradiente local es cero aunque esa entrada haya sido la causa de llegar al tope.\n\nSundararajan, Taly y Yan (2017) proponen dos axiomas que un método de atribución debería cumplir:\n\n- **Sensibilidad**: si una entrada y una referencia difieren en un solo atributo y dan salidas distintas, ese atributo tiene que recibir atribución distinta de cero.\n- **Invariancia de implementación**: dos redes que calculan la misma función tienen que recibir las mismas atribuciones, aunque estén construidas distinto.\n\nY muestran que la mayoría de los métodos conocidos fallan alguno. Su propuesta, **gradientes integrados**, promedia el gradiente a lo largo del camino recto desde una **referencia** x' (por ejemplo, todo ceros o una imagen negra) hasta la entrada x, y lo multiplica por la diferencia. Por el teorema fundamental del cálculo para integrales de línea, las atribuciones **suman exactamente** f(x) − f(x'): es la propiedad de **completitud**. Solo necesita unas cuantas llamadas al gradiente y no cambia la red."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "Gradientes integrados",
+      "tex": "\\mathrm{IG}_i(x) = (x_i - x'_i) \\int_0^1 \\frac{\\partial f\\big(x' + \\alpha (x - x')\\big)}{\\partial x_i}\\, d\\alpha, \\qquad \\sum_i \\mathrm{IG}_i(x) = f(x) - f(x')",
+      "pie": "En la práctica la integral se aproxima con una suma de Riemann de unos cientos de pasos (el código usa 200 y 500)."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Saturación del gradiente y completitud de los gradientes integrados",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n# 1) Saturación: f(x) = 1 − ReLU(1 − x). En x = 2 la salida pasó de f(0) = 0 a f(2) = 1,\n#    pero el gradiente en x = 2 es 0: \"gradiente × entrada\" dice que x no importó.\nf = lambda x: 1 - np.maximum(0, 1 - x)\ndf = lambda x: np.where(x < 1, 1.0, 0.0)\nx, base = 2.0, 0.0\nprint(\"gradiente × entrada:\", df(x) * x)\n# Gradientes integrados: (x − x') · promedio del gradiente sobre el camino recto de x' a x\nalphas = (np.arange(200) + 0.5) / 200\nig = (x - base) * df(base + alphas * (x - base)).mean()\nprint(\"gradientes integrados:\", round(ig, 4), \" f(x) − f(base) =\", f(x) - f(base))\n\n# 2) Completitud en una red chica con dos entradas: las atribuciones suman f(x) − f(base)\nW1 = np.array([[1.5, -2.0], [0.5, 1.0], [-1.0, 0.8]]); b1 = np.array([0.1, -0.2, 0.3])\nw2 = np.array([1.2, -0.7, 2.0]); b2 = -0.5\ndef red(x):\n    return w2 @ np.tanh(W1 @ x + b1) + b2\ndef grad(x):\n    h = np.tanh(W1 @ x + b1)\n    return W1.T @ (w2 * (1 - h ** 2))\nx = np.array([1.0, 2.0]); base = np.zeros(2)\npasos = (np.arange(500) + 0.5) / 500\nG = np.mean([grad(base + a * (x - base)) for a in pasos], axis=0)\nig = (x - base) * G\nprint(\"atribución por gradientes integrados:\", np.round(ig, 4), \" suma =\", round(ig.sum(), 4))\nprint(\"f(x) − f(base) =\", round(red(x) - red(base), 4))\nprint(\"gradiente × entrada:\", np.round(grad(x) * x, 4), \" suma =\", round((grad(x) * x).sum(), 4))",
+      "salida": "gradiente × entrada: 0.0\ngradientes integrados: 1.0  f(x) − f(base) = 1.0\natribución por gradientes integrados: [-0.8015 -0.4728]  suma = -1.2743\nf(x) − f(base) = -1.2743\ngradiente × entrada: [-0.9293  1.3475]  suma = 0.4182",
+      "pie": "En la función saturada, gradiente × entrada da 0 aunque la entrada haya llevado la salida de 0 a 1; gradientes integrados le asigna 1. En la red chica, las atribuciones de gradientes integrados suman exactamente f(x) − f(base) = −1,2743, mientras que gradiente × entrada suma 0,4182 y hasta cambia el signo de la segunda entrada."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "La tarea de laboratorio: una red con estructura conocida",
+      "md": "Para lo que sigue entrenamos una red 3 → 16 → 16 → 1 con tanh. Recibe tres números a, b y c entre 0 y 1 y tiene que decir si **a + b > c + 0,5**. Sabemos cómo se resuelve con un algoritmo simple, un **modelo causal de alto nivel** con una variable intermedia:\n\nS = a + b,  Y = [S > c + 0,5].\n\nLa red llega a 99,7 % de acierto. La pregunta interpretativa es: ¿la red calcula algo que funcione como S? ¿Dónde? ¿Qué neuronas llevan el efecto de c? Las mismas preguntas se hacen con un modelo de lenguaje y una tarea como «¿quién recibió el objeto?» o «¿qué pronombre corresponde?», con más neuronas y más capas.\n\nEl código de la red es el mismo en los dos programas que siguen (se repite para que cada uno corra solo)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Parcheo de activaciones y análisis de mediación",
+      "md": "El experimento básico de la interpretabilidad causal usa **dos entradas** que difieren en lo que te interesa: una **limpia** y una **contrafáctica**. Acá cambiamos solo c: con (0,6; 0,5; 0,3) la respuesta es sí, con (0,6; 0,5; 0,9) es no.\n\n- **Efecto total**: salida(contrafáctica) − salida(limpia).\n- **Efecto indirecto a través de un componente**: corrés la entrada **limpia**, pero **copiás** la activación de ese componente desde la corrida contrafáctica, y medís cuánto cambia la salida. Es el **parcheo de activaciones** (activation patching).\n- **Efecto directo**: lo inverso, corrés la contrafáctica dejando ese componente con su valor limpio; mide lo que pasa por otros caminos.\n\nEste vocabulario viene del **análisis de mediación causal** de la estadística, y Vig y coautores (2020) lo llevaron a los modelos de lenguaje para estudiar el sesgo de género en transformers preentrenados: encontraron que el efecto se concentra en una parte chica de la red (es **disperso**), que distintos componentes lo amplifican o lo atenúan trabajando juntos (es **sinérgico**) y que el efecto total se descompone en un camino directo y caminos indirectos (es **descomponible**).\n\nUn detalle práctico que el código muestra: conviene medir en **logits** y no en probabilidades. Si la red está muy segura, la probabilidad está saturada en 0 o 1 y todos los efectos parecen cero."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "Efectos de la mediación con una entrada limpia y una contrafáctica",
+      "tex": "\\mathrm{ET} = y(x_{c}) - y(x_{l}), \\qquad \\mathrm{EI}_j = y\\big(x_{l} \\mid h_j \\leftarrow h_j(x_{c})\\big) - y(x_{l})",
+      "pie": "ET: efecto total. EIⱼ: efecto indirecto a través del componente j, con la notación «corré x_l pero fijá hⱼ al valor que tuvo con x_c»."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Steering: dirigir el comportamiento con un vector",
+      "md": "Si el parcheo muestra que una dirección del espacio de activaciones lleva una propiedad, se puede usar para **cambiar** el comportamiento. **Activation Addition** (ActAdd, Turner y coautores) toma un par de prompts que contrastan en esa propiedad (por ejemplo «Love» y «Hate»), calcula la diferencia de sus activaciones intermedias, y suma ese **vector de dirección** a las activaciones durante la pasada hacia adelante. No entrena nada: alcanza con un par de ejemplos. Los autores reportan control de propiedades de alto nivel como el tema y el sentimiento, manteniendo el rendimiento en tareas no relacionadas, con modelos como LLaMA-3 y OPT.\n\nEn el código el vector es el promedio de las activaciones de la capa 1 en los casos con respuesta «sí» menos el promedio en los casos «no». Sumado con fuerza α a casos que la red respondía «no», los empuja hacia «sí»: con α = 1, el 91,3 %. El steering es útil y también es una **prueba**: si sumar una dirección cambia la conducta de la forma prevista, esa dirección tiene un papel causal."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Parcheo neurona por neurona, sinergia y steering",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nrng = np.random.default_rng(0)\n# Tarea con estructura causal conocida: S = a + b; Y = 1 si S > c + 0,5\ndef datos(n):\n    X = rng.uniform(0, 1, (n, 3)); return X, (X[:, 0] + X[:, 1] > X[:, 2] + 0.5).astype(float)\n# Red 3 → 16 → 16 → 1 con tanh, entrenada con Adam escrito a mano\nP = {\"W1\": rng.normal(0, 0.7, (16, 3)), \"b1\": np.zeros(16), \"W2\": rng.normal(0, 0.4, (16, 16)),\n     \"b2\": np.zeros(16), \"w3\": rng.normal(0, 0.4, 16), \"b3\": np.zeros(1)}\ndef adelante(X, P, h1_cambio=None):\n    h1 = np.tanh(X @ P[\"W1\"].T + P[\"b1\"])\n    if h1_cambio is not None: h1 = h1_cambio(h1)\n    h2 = np.tanh(h1 @ P[\"W2\"].T + P[\"b2\"])\n    return h1, h2, h2 @ P[\"w3\"] + P[\"b3\"][0]\nm = {k: np.zeros_like(v) for k, v in P.items()}; v2 = {k: np.zeros_like(v) for k, v in P.items()}\nfor t in range(1, 4001):\n    X, y = datos(256)\n    h1, h2, z = adelante(X, P); p = 1 / (1 + np.exp(-z)); dz = (p - y) / len(y)\n    g = {\"w3\": h2.T @ dz, \"b3\": np.array([dz.sum()])}\n    dh2 = np.outer(dz, P[\"w3\"]) * (1 - h2 ** 2); g[\"W2\"] = dh2.T @ h1; g[\"b2\"] = dh2.sum(0)\n    dh1 = dh2 @ P[\"W2\"] * (1 - h1 ** 2); g[\"W1\"] = dh1.T @ X; g[\"b1\"] = dh1.sum(0)\n    for k in P:\n        m[k] = 0.9 * m[k] + 0.1 * g[k]; v2[k] = 0.999 * v2[k] + 0.001 * g[k] ** 2\n        P[k] -= 0.01 * (m[k] / (1 - 0.9 ** t)) / (np.sqrt(v2[k] / (1 - 0.999 ** t)) + 1e-8)\nXp, yp = datos(5000)\nprint(\"acierto de la red en datos nuevos:\", ((adelante(Xp, P)[2] > 0) == yp).mean())\n\n# --- Parcheo de activaciones: entrada limpia y entrada contrafáctica que solo cambia c ---\nlimpia = np.array([[0.6, 0.5, 0.3]])         # S = 1,1 > 0,8 → Y = 1\ncontra = np.array([[0.6, 0.5, 0.9]])         # S = 1,1 < 1,4 → Y = 0\nsig = lambda z: 1 / (1 + np.exp(-z))\nh_l, _, z_l = adelante(limpia, P); h_c, _, z_c = adelante(contra, P)\nprint(f\"logit limpia = {z_l[0]:.2f}   contrafáctica = {z_c[0]:.2f}   efecto total = {z_c[0] - z_l[0]:+.2f}\")\n# Medimos en logits: las probabilidades están saturadas (casi 1 y casi 0) y esconden los efectos\n# Efecto indirecto de cada neurona: correr la limpia, pero copiar esa neurona de la contrafáctica\nefectos = []\nfor j in range(16):\n    def parche(h, j=j):\n        h = h.copy(); h[:, j] = h_c[:, j]; return h\n    efectos.append(adelante(limpia, P, parche)[2][0] - z_l[0])\norden = np.argsort(np.abs(efectos))[::-1]\nprint(\"neuronas con mayor efecto indirecto:\", [(int(j), round(float(efectos[j]), 2)) for j in orden[:4]])\nprint(\"suma de los 16 efectos individuales:\", round(float(np.sum(efectos)), 2))\n# Parchear la capa entera: todo el efecto de c pasa por la capa 1 (no hay atajo directo)\nprint(\"parche de la capa 1 completa:\", round(float(adelante(limpia, P, lambda h: h_c.copy())[2][0] - z_l[0]), 2))\n# Parchear solo las 3 neuronas principales\ntop = orden[:3]\ndef parche3(h):\n    h = h.copy(); h[:, top] = h_c[:, top]; return h\nprint(\"parche de las 3 principales:\", round(float(adelante(limpia, P, parche3)[2][0] - z_l[0]), 2))\n\n# --- Direccionamiento (steering): vector = promedio(h1 | Y=1) − promedio(h1 | Y=0) ---\nX, y = datos(4000)\nh1 = adelante(X, P)[0]\nv = h1[y == 1].mean(0) - h1[y == 0].mean(0)\nX0 = X[(adelante(X, P)[2] < 0)][:1000]       # casos que la red da como Y = 0\nfor alfa in [0.0, 0.5, 1.0, 2.0]:\n    z = adelante(X0, P, lambda h: h + alfa * v)[2]\n    print(f\"steering con α = {alfa}: pasan a Y = 1 el {np.mean(z > 0):.1%} de los casos\")",
+      "salida": "acierto de la red en datos nuevos: 0.997\nlogit limpia = 21.58   contrafáctica = -22.02   efecto total = -43.60\nneuronas con mayor efecto indirecto: [(2, -0.89), (8, -0.66), (6, -0.47), (0, -0.39)]\nsuma de los 16 efectos individuales: -3.46\nparche de la capa 1 completa: -43.6\nparche de las 3 principales: -20.54\nsteering con α = 0.0: pasan a Y = 1 el 0.0% de los casos\nsteering con α = 0.5: pasan a Y = 1 el 52.5% de los casos\nsteering con α = 1.0: pasan a Y = 1 el 91.3% de los casos\nsteering con α = 2.0: pasan a Y = 1 el 100.0% de los casos",
+      "pie": "El efecto total del cambio de c es −43,60 en logits. Ninguna neurona sola lleva mucho (la mayor, −0,89) y los 16 efectos individuales suman apenas −3,46; pero las 3 principales parcheadas **juntas** dan −20,54 y la capa entera −43,6: los componentes actúan en sinergia, como en el estudio de Vig y coautores. Como no hay atajo de la entrada a la capa 2, parchear la capa 1 completa reproduce todo el efecto."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Steering: casos que pasan a «sí» según la fuerza α",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "0",
+            "0,5",
+            "1",
+            "2"
+          ],
+          "datasets": [
+            {
+              "label": "% de casos «no» que pasan a «sí»",
+              "data": [
+                0,
+                52.5,
+                91.3,
+                100
+              ]
+            }
+          ]
+        },
+        "options": {
+          "plugins": {
+            "legend": {
+              "position": "bottom"
+            }
+          },
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "α"
+              }
+            },
+            "y": {
+              "min": 0,
+              "max": 100
+            }
+          }
+        }
+      },
+      "pie": "Calculado con el código de arriba sobre 1.000 casos que la red respondía «no»."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Abstracción causal e intervenciones de intercambio",
+      "md": "El nivel más ambicioso es probar que la red **implementa** un algoritmo. Geiger, Lu, Icard y Potts (2021) formalizan la idea como **abstracción causal**: se alinean representaciones internas de la red con las variables de un modelo causal simple y se verifica que esas representaciones cumplan el **papel causal** que tienen las variables en el modelo.\n\nLa prueba es la **intervención de intercambio** (interchange intervention). Tomás dos entradas, una **base** y una **fuente**. Corrés la base, pero reemplazás la representación que creés que codifica S por la que tuvo la fuente. Si la alineación es correcta, la red tiene que responder lo que respondería el modelo de alto nivel con **la S de la fuente y la c de la base**. El porcentaje de veces que eso pasa es la **exactitud de la intervención de intercambio** (IIA). En su paper, un modelo basado en BERT con buen rendimiento en una tarea de inferencia en lenguaje natural reproducía parcialmente la estructura causal del modelo de lógica natural que generó los datos, y una línea de base más simple no.\n\nDos lecciones del código:\n\n1. **Una sonda perfecta no alcanza.** Una regresión lineal lee S de la capa 1 con R² = 1,000, pero intervenir en la dirección de la sonda deja la IIA en 0,613, igual que **no intervenir** (0,614). La información está, pero esa dirección no es la que la red usa para decidir.\n2. **La dirección se puede aprender.** Si en lugar de ajustar la dirección para **predecir** S la ajustás para que los **intercambios** den la respuesta contrafáctica correcta (la idea de la **búsqueda de alineamiento distribuido**, DAS, que busca con descenso por gradiente una rotación de la representación y entrena solo esa rotación, con la red y el modelo de alto nivel congelados), la IIA sube a 0,827. Que no llegue a 1 dice que S no vive entera en una sola dirección de esta capa: habría que probar un subespacio de más dimensiones u otra capa.\n\nUna dirección al azar da 0,706: más que no intervenir, porque cualquier cambio a veces acierta por casualidad. Por eso siempre se reportan las dos líneas de base."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Una intervención de intercambio",
+      "mermaid": "flowchart LR\n  B[\"Entrada base: a, b, c\"] --> HB[\"Capa 1 de la base\"]\n  F[\"Entrada fuente: a', b', c'\"] --> HF[\"Capa 1 de la fuente\"]\n  HF -- \"componente sobre la dirección de S\" --> HI[\"Capa 1 intervenida\"]\n  HB -- \"resto de la representación\" --> HI\n  HI --> Y[\"Salida de la red\"]\n  M[\"Modelo de alto nivel: S de la fuente, c de la base\"] --> E{\"¿Coinciden?\"}\n  Y --> E\n  E -- sí --> A[\"Suma a la IIA\"]\n  E -- no --> N[\"La alineación falla en este par\"]",
+      "pie": "Esquema propio de Learn con la definición de intervención de intercambio de Geiger, Lu, Icard y Potts (2021)."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Sonda contra dirección aprendida con intercambios",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nrng = np.random.default_rng(0)\n# Tarea con estructura causal conocida: S = a + b; Y = 1 si S > c + 0,5\ndef datos(n):\n    X = rng.uniform(0, 1, (n, 3)); return X, (X[:, 0] + X[:, 1] > X[:, 2] + 0.5).astype(float)\n# Red 3 → 16 → 16 → 1 con tanh, entrenada con Adam escrito a mano\nP = {\"W1\": rng.normal(0, 0.7, (16, 3)), \"b1\": np.zeros(16), \"W2\": rng.normal(0, 0.4, (16, 16)),\n     \"b2\": np.zeros(16), \"w3\": rng.normal(0, 0.4, 16), \"b3\": np.zeros(1)}\ndef adelante(X, P, h1_cambio=None):\n    h1 = np.tanh(X @ P[\"W1\"].T + P[\"b1\"])\n    if h1_cambio is not None: h1 = h1_cambio(h1)\n    h2 = np.tanh(h1 @ P[\"W2\"].T + P[\"b2\"])\n    return h1, h2, h2 @ P[\"w3\"] + P[\"b3\"][0]\nm = {k: np.zeros_like(v) for k, v in P.items()}; v2 = {k: np.zeros_like(v) for k, v in P.items()}\nfor t in range(1, 4001):\n    X, y = datos(256)\n    h1, h2, z = adelante(X, P); p = 1 / (1 + np.exp(-z)); dz = (p - y) / len(y)\n    g = {\"w3\": h2.T @ dz, \"b3\": np.array([dz.sum()])}\n    dh2 = np.outer(dz, P[\"w3\"]) * (1 - h2 ** 2); g[\"W2\"] = dh2.T @ h1; g[\"b2\"] = dh2.sum(0)\n    dh1 = dh2 @ P[\"W2\"] * (1 - h1 ** 2); g[\"W1\"] = dh1.T @ X; g[\"b1\"] = dh1.sum(0)\n    for k in P:\n        m[k] = 0.9 * m[k] + 0.1 * g[k]; v2[k] = 0.999 * v2[k] + 0.001 * g[k] ** 2\n        P[k] -= 0.01 * (m[k] / (1 - 0.9 ** t)) / (np.sqrt(v2[k] / (1 - 0.999 ** t)) + 1e-8)\nXp, yp = datos(5000)\nprint(\"acierto de la red en datos nuevos:\", ((adelante(Xp, P)[2] > 0) == yp).mean())\n\n# --- Abstracción causal: ¿la capa 1 guarda la variable S = a + b del modelo de alto nivel? ---\ndef intervenir(Xb, Xs, d):\n    \"\"\"Intercambio sobre la dirección d: a la corrida de la base le pone la componente\n    a lo largo de d que tuvo la corrida de la fuente.\"\"\"\n    hb = adelante(Xb, P)[0]; hs = adelante(Xs, P)[0]\n    return lambda h: h + np.outer((hs - h) @ d, d)\ndef iia(d, n=4000):\n    Xb, _ = datos(n); Xs, _ = datos(n)\n    esperado = (Xs[:, 0] + Xs[:, 1] > Xb[:, 2] + 0.5)      # Y con la S de la fuente y la c de la base\n    z = adelante(Xb, P, intervenir(Xb, Xs, d))[2]\n    return np.mean((z > 0) == esperado)\n# Línea de base: ¿cuántas veces coincide sin intervenir? (la S de la base y la de la fuente a veces dan lo mismo)\nXb, _ = datos(4000); Xs, _ = datos(4000)\nprint(\"coincidencia sin intervenir:\", round(np.mean((adelante(Xb, P)[2] > 0) == (Xs[:, 0] + Xs[:, 1] > Xb[:, 2] + 0.5)), 3))\n# 1) Sonda lineal: regresión de S sobre h1, y usar su dirección\nX, _ = datos(4000); h1 = adelante(X, P)[0]; S = X[:, 0] + X[:, 1]\nH = np.hstack([h1, np.ones((len(h1), 1))]); coef = np.linalg.lstsq(H, S, rcond=None)[0]\nr2 = 1 - np.var(S - H @ coef) / np.var(S)\nd_sonda = coef[:16] / np.linalg.norm(coef[:16])\nprint(f\"sonda lineal para S: R² = {r2:.3f}; IIA de intervenir en su dirección = {iia(d_sonda):.3f}\")\nd_azar = rng.standard_normal(16); d_azar /= np.linalg.norm(d_azar)\nprint(f\"dirección al azar: IIA = {iia(d_azar):.3f}\")\n# 2) Búsqueda de alineamiento distribuido (una dirección): aprender d maximizando el acierto del intercambio\nd = d_azar.copy()\nfor paso in range(3000):\n    Xb, _ = datos(256); Xs, _ = datos(256)\n    yb = (Xs[:, 0] + Xs[:, 1] > Xb[:, 2] + 0.5).astype(float)\n    hb = adelante(Xb, P)[0]; hs = adelante(Xs, P)[0]; D = hs - hb\n    h1i = hb + np.outer(D @ d, d)\n    h2 = np.tanh(h1i @ P[\"W2\"].T + P[\"b2\"]); z = h2 @ P[\"w3\"] + P[\"b3\"][0]\n    dz = (1 / (1 + np.exp(-z)) - yb) / len(yb)\n    gh = (np.outer(dz, P[\"w3\"]) * (1 - h2 ** 2)) @ P[\"W2\"]            # ∂pérdida/∂h1 intervenida\n    gd = (D * (gh @ d)[:, None] + gh * (D @ d)[:, None]).sum(0)      # regla de la cadena sobre d\n    d -= 0.05 * gd; d /= np.linalg.norm(d)\nprint(f\"dirección aprendida por intercambios: IIA = {iia(d):.3f}\")\nprint(f\"coseno entre la dirección de la sonda y la aprendida: {abs(d @ d_sonda):.3f}\")",
+      "salida": "acierto de la red en datos nuevos: 0.997\ncoincidencia sin intervenir: 0.614\nsonda lineal para S: R² = 1.000; IIA de intervenir en su dirección = 0.613\ndirección al azar: IIA = 0.706\ndirección aprendida por intercambios: IIA = 0.827\ncoseno entre la dirección de la sonda y la aprendida: 0.102",
+      "pie": "La sonda lee S perfecto (R² = 1,000) y aun así intervenir en su dirección no cambia nada (0,613 contra 0,614 sin intervenir). La dirección aprendida con intercambios llega a 0,827 y es casi perpendicular a la de la sonda (coseno 0,102): leer una variable y usarla son cosas distintas."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Resultados de la abstracción causal",
+      "columnas": [
+        "Dirección intervenida",
+        "IIA",
+        "Qué significa"
+      ],
+      "filas": [
+        [
+          "Ninguna (línea de base)",
+          "0,614",
+          "Coincidencia por casualidad entre la S de la base y la de la fuente"
+        ],
+        [
+          "Sonda lineal (R² = 1,000)",
+          "0,613",
+          "Se puede leer S, pero esa dirección no afecta la decisión"
+        ],
+        [
+          "Al azar",
+          "0,706",
+          "Un cambio cualquiera a veces acierta"
+        ],
+        [
+          "Aprendida con intercambios",
+          "0,827",
+          "Captura buena parte del papel causal de S"
+        ]
+      ],
+      "pie": "Datos de la salida del código de arriba."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: qué respuesta espera un intercambio",
+      "md": "El modelo de alto nivel es S = a + b, Y = [S > c + 0,5]. Base: (0,2; 0,3; 0,4). Fuente: (0,7; 0,6; 0,9).",
+      "pasos": [
+        "**Base sola.** S = 0,5 y c + 0,5 = 0,9: Y = [0,5 > 0,9] = **no**.",
+        "**Fuente sola.** S' = 1,3 y c' + 0,5 = 1,4: Y = [1,3 > 1,4] = **no**.",
+        "**Intercambio de S.** S de la fuente (1,3) con la c de la base (0,4): Y* = [1,3 > 0,9] = **sí**. Es la respuesta que la red tiene que dar si la intervención alinea bien.",
+        "**Por qué el par sirve.** La base, la fuente y la respuesta contrafáctica no coinciden: si la red responde «sí» después de intervenir, no puede ser casualidad de que las dos entradas dieran lo mismo. Los pares en los que Y* coincide con la salida sin intervenir no prueban nada; por eso la línea de base es 0,614.",
+        "**Intercambio de c, en cambio.** c de la fuente (0,9) con la S de la base (0,5): [0,5 > 1,4] = **no**. Diseñar contrafácticos es elegir pares donde la variable que te interesa cambie la respuesta."
+      ]
+    },
+    {
+      "tipo": "analogia",
+      "titulo": "El mecánico que desconecta cables",
+      "md": "Mirar el tablero del auto mientras anda (una sonda) te dice qué señales hay. Para saber qué cable hace que se prenda la luz de freno, el mecánico **desconecta un cable y conecta en su lugar el de otro auto** (parcheo e intercambio). Si la luz se comporta como en el otro auto, ese cable lleva la señal. Y si tiene que desconectar tres cables juntos para que pase algo, la señal está repartida: es la sinergia que mostró el código."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Diseñar buenos contrafácticos y automatizar",
+      "md": "Casi todo lo que sale mal en interpretabilidad causal sale mal en la elección de los pares de entradas:\n\n- **Cambiar una sola cosa.** Si la contrafáctica cambia el sujeto **y** la longitud de la oración, no sabés cuál de los dos cambios explica el efecto. En modelos de lenguaje se arman plantillas que cambian una palabra y mantienen la cantidad de tokens.\n- **Elegir pares informativos.** Como en el ejemplo resuelto, sirven los pares en los que el modelo de alto nivel predice una respuesta distinta de la que ya daba la base.\n- **Medir en la escala correcta.** Diferencia de logits entre la respuesta correcta y la incorrecta, mejor que probabilidad.\n- **Reemplazar con valores realistas.** Poner ceros o ruido en una activación saca a la red de su distribución y puede romperla por razones que no tienen que ver con la pregunta; copiar la activación de otra entrada real (parcheo) o su promedio es más seguro.\n\nLa última clase del programa trata la **interpretabilidad causal automatizada**: en vez de probar componentes a mano, se buscan alineaciones con optimización (como la dirección aprendida del código) o se usan modelos para proponer y verificar hipótesis a escala."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes",
+      "md": "- **Concluir que la red usa algo porque una sonda lo lee.** El código mostró una sonda perfecta sin ningún papel causal.\n- **Interpretar gradiente × entrada en redes saturadas.** Puede dar cero a la causa principal; gradientes integrados cumple completitud.\n- **Olvidar la referencia** de gradientes integrados: la atribución depende de contra qué entrada se compara (negro, gris, promedio, texto vacío).\n- **Sumar efectos individuales para explicar el total.** Con sinergia, los efectos de a uno no suman el conjunto.\n- **Reportar IIA sin líneas de base.** Sin la coincidencia sin intervenir y la de una dirección al azar, un 0,7 no dice nada.\n- **Usar steering con fuerza excesiva** y concluir que la dirección «es» la propiedad: con α grande cualquier dirección rompe el comportamiento."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: atribuir, parchear e intercambiar",
+      "md": "Resolvé a mano lo que se pueda y comprobalo con el código.",
+      "pasos": [
+        "Para f(x) = 1 − ReLU(1 − x), calculá los gradientes integrados de x = 0,5 con referencia 0. ¿Coinciden con gradiente × entrada? ¿Por qué?",
+        "Con el modelo de alto nivel de la lección, base (0,5; 0,4; 0,1) y fuente (0,1; 0,1; 0,8): ¿qué responde la base, qué responde la fuente y qué respuesta espera un intercambio de S?",
+        "En el segundo programa, cambiá la contrafáctica para que cambie a en lugar de c (por ejemplo (0,1; 0,5; 0,3)). ¿Esperás que las neuronas con mayor efecto sean las mismas?",
+        "En el tercer programa, entrená la dirección con 300 pasos en lugar de 3.000. ¿Qué pasa con la IIA?",
+        "Explicá con tus palabras por qué la dirección de la sonda y la aprendida pueden ser casi perpendiculares."
+      ]
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Solución del ejercicio",
+      "md": "Los puntos 3 y 4 se verifican corriendo el código.",
+      "pasos": [
+        "En [0; 0,5] la función es lineal con pendiente 1: IG = 0,5 · 1 = **0,5** = f(0,5) − f(0). Gradiente × entrada también da 0,5. Coinciden porque no hay saturación en el camino: los métodos difieren solo cuando el gradiente cambia entre la referencia y la entrada.",
+        "Base: S = 0,9 > 0,6, **sí**. Fuente: S = 0,2 > 1,3 es falso, **no**. Intercambio: S de la fuente (0,2) con la c de la base (0,1): 0,2 > 0,6 es falso, **no**. Es un par informativo porque la respuesta esperada difiere de la de la base.",
+        "No necesariamente: el cambio de a mueve S, mientras que el de c entra por otro lado de la comparación. Si la red separa las dos cosas, otras neuronas van a tener los efectos más grandes; si las mezcla, se van a repetir. Es una forma práctica de ver si una neurona es específica de una variable.",
+        "Con menos pasos la dirección queda más cerca de la inicial al azar y la IIA baja hacia el 0,7 de una dirección cualquiera. La búsqueda de la alineación es un problema de optimización y hay que dejarla converger.",
+        "La sonda busca la dirección que mejor **predice** S a partir de toda la capa, incluidas partes que la capa siguiente ignora. La dirección aprendida busca la que la capa siguiente **lee** para decidir. En esta red S se puede leer de muchas combinaciones de neuronas, pero la decisión depende de una combinación distinta."
+      ]
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Para saber qué hace una red hay que **intervenir**, no solo mirar. Los **gradientes integrados** atribuyen la salida a la entrada con completitud; el **parcheo** y el **análisis de mediación** miden qué componentes transmiten un cambio (y muestran sinergia); el **steering** usa esas direcciones para cambiar el comportamiento; y la **abstracción causal**, con **intervenciones de intercambio**, prueba si la red implementa la variable de un algoritmo simple. Una sonda que lee una variable no demuestra que la red la use."
+    }
+  ],
+  "resumen": [
+    "Una sonda mide correlación; los métodos causales cambian activaciones y miden el efecto en la salida.",
+    "Gradientes integrados promedia el gradiente en el camino desde una referencia y sus atribuciones suman f(x) − f(x').",
+    "El parcheo copia activaciones de una entrada contrafáctica y mide efectos indirectos; los componentes pueden actuar en sinergia.",
+    "Steering suma a las activaciones la diferencia entre un par de contraste y cambia el comportamiento sin entrenar.",
+    "La abstracción causal alinea la red con un modelo simple y la verifica con intervenciones de intercambio (IIA).",
+    "Una dirección que predice una variable puede no tener ningún papel causal; la dirección que la red usa se puede aprender con intercambios."
+  ],
+  "glosario": [
+    {
+      "es": "Interpretabilidad",
+      "en": "interpretability",
+      "def": "Estudio de cómo un modelo procesa la información y por qué produce sus salidas."
+    },
+    {
+      "es": "Sonda lineal",
+      "en": "linear probe",
+      "def": "Clasificador lineal entrenado sobre activaciones para ver si una información se puede leer de ellas."
+    },
+    {
+      "es": "Parcheo de activaciones",
+      "en": "activation patching",
+      "def": "Reemplazar una activación por la que tuvo con otra entrada y medir cuánto cambia la salida."
+    },
+    {
+      "es": "Gradientes integrados",
+      "en": "integrated gradients",
+      "def": "Atribución que promedia el gradiente desde una referencia hasta la entrada y cumple completitud."
+    },
+    {
+      "es": "Direccionamiento de activaciones",
+      "en": "activation steering",
+      "def": "Sumar un vector a las activaciones internas para cambiar el comportamiento del modelo sin reentrenarlo."
+    },
+    {
+      "es": "Atribución de características",
+      "en": "feature attribution",
+      "def": "Repartir la salida de un modelo entre los atributos de la entrada."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Una sonda lee una variable con R² = 1 en una capa. ¿Qué se puede concluir?",
+      "opciones": [
+        "Que la red usa esa variable para decidir en la capa siguiente",
+        "Que esa información está presente, pero no si la red la usa",
+        "Que la variable está codificada en una sola neurona de la capa",
+        "Que intervenir en la dirección de la sonda cambia la salida"
+      ],
+      "correcta": 1,
+      "explicacion": "Leer es correlación. En el código, la sonda lee S perfecto y aun así intervenir en su dirección deja la IIA igual que sin intervenir."
+    },
+    {
+      "pregunta": "¿Qué propiedad garantiza que las atribuciones de gradientes integrados sumen f(x) − f(x')?",
+      "opciones": [
+        "La invariancia de implementación entre redes equivalentes",
+        "La sensibilidad a cada atributo que cambia la salida",
+        "La completitud, por el teorema fundamental del cálculo",
+        "La linealidad de la red en el camino recto de x' a x"
+      ],
+      "correcta": 2,
+      "explicacion": "La integral de línea del gradiente entre x' y x es f(x) − f(x'), sin importar la red; por eso la suma de las atribuciones da exactamente esa diferencia."
+    },
+    {
+      "pregunta": "En el parcheo, los 16 efectos individuales suman −3,46 y la capa entera −43,6. ¿Qué indica?",
+      "opciones": [
+        "Que las neuronas actúan en sinergia y hay que parchearlas juntas",
+        "Que el parcheo está mal hecho y hay que medir en probabilidades",
+        "Que el efecto del cambio de c pasa por un camino directo a la salida",
+        "Que la red no usa la capa 1 para resolver la tarea en ningún caso"
+      ],
+      "correcta": 0,
+      "explicacion": "Los efectos de a uno no suman el conjunto: los componentes se refuerzan entre sí. Como no hay atajo, la capa completa explica todo el efecto."
+    },
+    {
+      "pregunta": "Base (0,2; 0,3; 0,4) y fuente (0,7; 0,6; 0,9) con Y = [a + b > c + 0,5]. ¿Qué espera un intercambio de S?",
+      "opciones": [
+        "No, porque la fuente sola responde que no",
+        "No, porque la base sola responde que no",
+        "Sí, porque la fuente tiene la c más grande",
+        "Sí, porque 1,3 es mayor que 0,4 + 0,5"
+      ],
+      "correcta": 3,
+      "explicacion": "Se toma la S de la fuente (1,3) y la c de la base (0,4): 1,3 > 0,9, así que la respuesta contrafáctica es sí, distinta de la de las dos entradas."
+    },
+    {
+      "pregunta": "¿Cómo construye ActAdd su vector de steering?",
+      "opciones": [
+        "Con la diferencia de activaciones de un par de prompts que contrastan",
+        "Entrenando una capa nueva con ejemplos etiquetados de la propiedad",
+        "Con el gradiente de la salida respecto de las activaciones intermedias",
+        "Promediando las activaciones de todos los tokens de un texto largo"
+      ],
+      "correcta": 0,
+      "explicacion": "ActAdd resta las activaciones intermedias de dos prompts que contrastan (como «Love» y «Hate») y suma esa diferencia durante la pasada hacia adelante, sin optimizar nada."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "CS 221M Mechanistic Interpretability (sitio de la materia, programa por semanas)",
+      "url": "https://cs221m.github.io/"
+    },
+    {
+      "nombre": "CS 221M: programa (syllabus) en PDF",
+      "url": "https://cs221m.github.io/materials/syllabus.pdf"
+    },
+    {
+      "nombre": "Stanford Bulletin: CS 221M Mechanistic Interpretability",
+      "url": "https://bulletin.stanford.edu/course/cs-221m"
+    },
+    {
+      "nombre": "Sundararajan, Taly y Yan (2017). Axiomatic Attribution for Deep Networks",
+      "url": "https://arxiv.org/abs/1703.01365"
+    },
+    {
+      "nombre": "Vig et al. (2020). Investigating Gender Bias in Language Models Using Causal Mediation Analysis",
+      "url": "https://arxiv.org/abs/2004.12265"
+    },
+    {
+      "nombre": "Geiger, Lu, Icard y Potts (2021). Causal Abstractions of Neural Networks",
+      "url": "https://arxiv.org/abs/2106.02997"
+    },
+    {
+      "nombre": "Finding Alignments Between Interpretable Causal Variables and Distributed Neural Representations (DAS)",
+      "url": "https://arxiv.org/html/2303.02536"
+    },
+    {
+      "nombre": "Turner et al. Activation Addition: Steering Language Models Without Optimization",
+      "url": "https://arxiv.org/abs/2308.10248v4"
+    }
+  ],
+  "verificado": "2026-12-24"
+}

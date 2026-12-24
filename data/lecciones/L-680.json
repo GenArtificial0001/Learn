@@ -1,0 +1,487 @@
+{
+  "id": "L-680",
+  "titulo": "Machine learning probabilístico para ranking y texto: TrueSkill con Gibbs y paso de mensajes, mezclas de categóricas, EM, Gibbs colapsado y LDA",
+  "subtitulo": "Los dos grandes casos de un curso de machine learning probabilístico de posgrado: ordenar jugadores a partir de resultados con incertidumbre y descubrir temas en documentos sin etiquetas.",
+  "modulo": "Aprendizaje automático avanzado",
+  "minutos": 70,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Plantear el **modelo de ranking probabilístico** de TrueSkill: habilidades gaussianas, rendimiento con ruido y una comparación que da el resultado.",
+    "Inferir habilidades con **muestreo de Gibbs** alternando rendimientos truncados y habilidades gaussianas, y estimar probabilidades como P(A más hábil que B).",
+    "Dibujar el **grafo de factores** de una partida, pasar los mensajes y resolver el factor no gaussiano con **ajuste de momentos** (la idea de la propagación de expectativas).",
+    "Derivar a mano la actualización de una partida (funciones v y w) y verificarla con Monte Carlo.",
+    "Modelar colecciones de documentos con distribuciones **categóricas y multinomiales**, una **mezcla de categóricas** ajustada con **EM**, y la **asignación latente de Dirichlet (LDA)** con **Gibbs colapsado**, y comprobar con un corpus generado por el propio modelo que recupera los temas.",
+    "Elegir entre inferencia exacta, Gibbs y paso de mensajes según el modelo, y reconocer los errores típicos de cada una."
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en esta lección",
+      "md": "Esta lección desarrolla la parte de **4F13 Probabilistic Machine Learning** (Cambridge, núcleo común de la MPhil MLMI) que no estaba escrita en Learn. Su programa de Michaelmas 2025 tiene cinco bloques: introducción y regresión lineal en los parámetros (2 clases), probabilidad y regresión bayesiana con verosimilitud marginal (3), procesos gaussianos (4), **ranking probabilístico** (5: Gibbs, TrueSkill, grafos de factores, paso de mensajes y aproximación por ajuste de momentos) y **modelado de colecciones de documentos** (3: distribuciones discretas, mezclas con EM, Gibbs en mezclas, Gibbs colapsado y LDA). Los tres trabajos que se evalúan, sin examen final, son justamente regresión con procesos gaussianos, ranking probabilístico y LDA.\n\nLos tres primeros bloques ya están en Learn: la regla de Bayes, los conjugados y el MAP gaussiano como ridge en **L-133**; los procesos gaussianos, la verosimilitud marginal y la equivalencia con modelos lineales en **L-604**; EM e inferencia variacional en **L-112**; suma-producto y Metropolis-Hastings en **L-543**. Acá vas a ver los dos casos que faltaban, con la profundidad del trabajo práctico: un ranking de jugadores que razona con incertidumbre y un modelo de temas que aprende sin etiquetas. En los dos, el problema de fondo es el mismo: la distribución a posteriori no tiene fórmula cerrada y hay que **muestrear** o **aproximar con mensajes**."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "El problema del ranking: ¿quién es mejor si solo ves quién ganó?",
+      "md": "**La intuición.** En un torneo interno de metegol de la planta, Ana le ganó dos veces a Beto, Beto le ganó a Caro y Caro a Dani. ¿Quién es la mejor? ¿Y cuánto confiás en esa respuesta si Ana jugó cinco partidas y Dani seis? Un ranking por puntos acumulados ignora contra quién se jugó y no dice nada sobre la incertidumbre. El sistema **Elo** del ajedrez mejora eso, pero da un número sin margen de error.\n\n**El modelo de TrueSkill.** Herbrich, Minka y Graepel (Microsoft Research, NIPS 2006) propusieron un modelo generativo de tres capas, que 4F13 usa como caso central:\n\n1. Cada jugador $i$ tiene una **habilidad** oculta $s_i$ con distribución a priori $\\mathcal N(\\mu_i, \\sigma_i^2)$.\n2. En cada partida rinde $p_i \\sim \\mathcal N(s_i, \\beta^2)$: un día bueno o malo alrededor de su habilidad.\n3. Gana quien rinde más: si $i$ le gana a $k$, entonces $d = p_i - p_k > 0$ (con un margen $\\varepsilon$ para los empates).\n\nEn Xbox Live usaron $\\mu_0 = 25$, $\\sigma_0 = 25/3$ (así la habilidad es positiva con probabilidad cercana a 99 %) y $\\beta = \\sigma_0/2$. El puntaje que muestran es conservador, $\\mu - 3\\sigma$: alguien nuevo arranca en 0 y sube a medida que el sistema se convence. En el trabajo de 4F13 se usa la misma estructura con escala estándar: a priori $\\mathcal N(0, 1)$ y ruido de rendimiento de varianza 1.\n\n**Por qué es difícil.** El dato es un signo ($d > 0$), no un número. La verosimilitud de una partida es $P(\\text{gana } i \\mid s) = \\Phi\\big((s_i - s_k)/\\sqrt{2}\\beta\\big)$, una acumulada normal: no es conjugada con el a priori gaussiano. Con una sola partida todavía se puede calcular la media y la varianza exactas de la a posteriori; con muchas partidas entrelazadas, no. Hay dos caminos, y 4F13 enseña los dos: **muestreo de Gibbs** y **paso de mensajes con ajuste de momentos**."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Grafo de factores de una partida de TrueSkill",
+      "mermaid": "flowchart TB\n  F1[\"Factor a priori: N(s_A; μ_A, σ_A²)\"] --- SA[\"Habilidad s_A\"]\n  F2[\"Factor a priori: N(s_B; μ_B, σ_B²)\"] --- SB[\"Habilidad s_B\"]\n  SA --- G1[\"Factor rendimiento: N(p_A; s_A, β²)\"]\n  SB --- G2[\"Factor rendimiento: N(p_B; s_B, β²)\"]\n  G1 --- PA[\"Rendimiento p_A\"]\n  G2 --- PB[\"Rendimiento p_B\"]\n  PA --- H[\"Factor diferencia: d = p_A − p_B\"]\n  PB --- H\n  H --- D[\"Diferencia d\"]\n  D --- C[\"Factor resultado: 1(d > ε), no gaussiano\"]",
+      "pie": "Variables (habilidades, rendimientos, diferencia) y factores (a priori, ruido, resta y resultado), según la figura 1 de Herbrich, Minka y Graepel (2006). Todos los factores son gaussianos o lineales salvo el último, que es el que obliga a aproximar."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Camino 1: muestreo de Gibbs con un rendimiento auxiliar",
+      "md": "**La idea.** Gibbs muestrea de una distribución conjunta difícil sorteando cada grupo de variables **condicionado en el resto**, cuando esas condicionales son fáciles (lo viste en L-011 y, en general, como MCMC en L-543). En el ranking el truco es agregar la variable que el modelo ya tiene: el **rendimiento relativo** de cada partida, $t_g = s_i - s_k + \\text{ruido}$, con ruido $\\mathcal N(0, 1)$ en la escala de 4F13.\n\n**Las dos condicionales.**\n\n- **$t \\mid s$**: cada $t_g$ es independiente de los demás. Sin el dato sería $\\mathcal N(s_i - s_k, 1)$; sabiendo que ganó $i$, es esa misma normal **truncada a valores positivos**. Se muestrea fácil por inversión de la acumulada.\n- **$s \\mid t$**: ahora todo es lineal y gaussiano. Si $A$ es la matriz de partidas (fila $g$ con $+1$ en el ganador y $-1$ en el perdedor), $t = A s + \\text{ruido}$ es una **regresión lineal bayesiana** con a priori $\\mathcal N(0, I)$. La a posteriori es gaussiana con precisión $\\Lambda = I + A^\\top A$ y media $\\Lambda^{-1} A^\\top t$: exactamente la cuenta de L-133 y L-604.\n\nAlternando las dos, la cadena converge a la a posteriori conjunta de habilidades. Con las muestras respondés cualquier pregunta: la media de cada habilidad, su desvío y, lo más útil, **probabilidades de comparaciones**, como $P(s_A > s_B)$, contando en qué fracción de las muestras pasa.\n\n**Detalles que el trabajo práctico pide mirar.** Las primeras vueltas dependen del punto de partida: se descartan (**calentamiento**). Las muestras sucesivas están correlacionadas: el error de un promedio no baja como $1/\\sqrt{N}$ sino como $1/\\sqrt{N_{\\text{ef}}}$, con $N_{\\text{ef}}$ el tamaño efectivo, que se estima con la autocorrelación. Y conviene mirar la traza de algunas habilidades para ver que la cadena se mezcla."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: ranking de una liga con Gibbs y con la versión en línea",
+      "lenguaje": "python",
+      "codigo": "# Ranking probabilístico de una liga con muestreo de Gibbs (modelo de 4F13) y comparación con la versión en línea\nimport math\nimport numpy as np\n\nnombres = [\"Ana\", \"Beto\", \"Caro\", \"Dani\"]\npartidas = [(0, 1), (0, 2), (1, 2), (0, 3), (2, 3), (1, 3), (0, 1),\n            (2, 1), (3, 2), (0, 2), (1, 3), (0, 3)]          # (ganador, perdedor)\nJ, G = len(nombres), len(partidas)\nA = np.zeros((G, J))\nfor g, (i, k) in enumerate(partidas):\n    A[g, i], A[g, k] = 1, -1                                  # rendimiento: t = w_i - w_k + ruido\n\ndef normal_truncada_positiva(m, rng):\n    \"\"\"Muestra de N(m, 1) condicionada a ser > 0 (por inversión de la acumulada).\"\"\"\n    Phi = lambda x: 0.5 * (1 + math.erf(x / math.sqrt(2)))\n    u = rng.uniform(Phi(-m), 1.0)\n    # inversa de la acumulada por bisección (sin scipy)\n    lo, hi = -10.0, 10.0\n    for _ in range(60):\n        mid = (lo + hi) / 2\n        lo, hi = (mid, hi) if Phi(mid) < u else (lo, mid)\n    return m + (lo + hi) / 2\n\nrng = np.random.default_rng(1)\nprec = np.eye(J) + A.T @ A                 # precisión a posteriori de w dado t (prior N(0, I), ruido 1)\ncov = np.linalg.inv(prec)\nL = np.linalg.cholesky(cov)\nw = np.zeros(J)\nmuestras = []\nfor it in range(3500):\n    t = np.array([normal_truncada_positiva(m, rng) for m in A @ w])   # 1) t | w\n    media = cov @ (A.T @ t)                                           # 2) w | t, gaussiana\n    w = media + L @ rng.standard_normal(J)\n    if it >= 500:\n        muestras.append(w.copy())\nM = np.array(muestras)\nfor j in np.argsort(-M.mean(0)):\n    print(f\"{nombres[j]:5s} habilidad {M[:, j].mean():+.2f} ± {M[:, j].std():.2f}\")\nprint(f\"P(Ana más hábil que Beto) = {np.mean(M[:, 0] > M[:, 1]):.2f}\")\nprint(f\"P(Caro más hábil que Dani) = {np.mean(M[:, 2] > M[:, 3]):.2f}\")\n\n# Versión en línea (una pasada de ajuste de momentos, como TrueSkill): depende del orden\ndef en_linea(orden):\n    mu, var = np.zeros(J), np.ones(J)\n    for g in orden:\n        i, k = partidas[g]\n        c = math.sqrt(1 + var[i] + var[k])\n        tt = (mu[i] - mu[k]) / c\n        v = math.exp(-tt * tt / 2) / math.sqrt(2 * math.pi) / (0.5 * (1 + math.erf(tt / math.sqrt(2))))\n        ww = v * (v + tt)\n        mu[i] += var[i] / c * v;  mu[k] -= var[k] / c * v\n        var[i] *= 1 - var[i] / c**2 * ww;  var[k] *= 1 - var[k] / c**2 * ww\n    return mu\nprint(\"en línea, orden original:\", np.round(en_linea(range(G)), 2))\nprint(\"en línea, orden inverso: \", np.round(en_linea(reversed(range(G))), 2))\nprint(\"Gibbs (no depende del orden):\", np.round(M.mean(0), 2))\n",
+      "pie": "Corre con Python 3 y NumPy. Doce partidas entre cuatro personas. Gibbs alterna rendimientos truncados y habilidades gaussianas (a priori N(0, 1), ruido de varianza 1, como el trabajo de 4F13); se descartan 500 vueltas de calentamiento. La versión en línea hace una sola pasada de ajuste de momentos, como TrueSkill en producción.",
+      "salida": "Ana   habilidad +1.19 ± 0.70\nBeto  habilidad -0.05 ± 0.65\nCaro  habilidad -0.40 ± 0.64\nDani  habilidad -0.75 ± 0.66\nP(Ana más hábil que Beto) = 0.96\nP(Caro más hábil que Dani) = 0.71\nen línea, orden original: [ 1.29 -0.14 -0.49 -0.8 ]\nen línea, orden inverso:  [ 1.26 -0.01 -0.43 -0.93]\nGibbs (no depende del orden): [ 1.19 -0.05 -0.4  -0.75]"
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Habilidad a posteriori de cada persona (Gibbs)",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "Ana",
+            "Beto",
+            "Caro",
+            "Dani"
+          ],
+          "datasets": [
+            {
+              "label": "Media a posteriori",
+              "data": [
+                1.19,
+                -0.05,
+                -0.4,
+                -0.75
+              ]
+            },
+            {
+              "label": "Desvío a posteriori",
+              "data": [
+                0.7,
+                0.65,
+                0.64,
+                0.66
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "min": -1.5,
+              "max": 1.5
+            }
+          }
+        }
+      },
+      "pie": "Datos calculados con el código de arriba (3.000 muestras de Gibbs). Ana ganó sus cinco partidas y queda arriba; entre Caro y Dani la diferencia de medias (0,35) es la mitad de un desvío, por eso P(Caro > Dani) es solo 0,71."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Camino 2: mensajes en el grafo de factores",
+      "md": "**Repaso.** En un grafo de factores sin ciclos, la marginal de cada variable es el producto de los mensajes que le llegan de sus factores, y cada mensaje de un factor resume todo lo que hay detrás (algoritmo de suma-producto, L-543). Si todos los factores fueran gaussianos, los mensajes serían gaussianas y bastaría con llevar dos números por mensaje: media y varianza (o, más cómodo, **precisión** y precisión por media, que se suman al multiplicar).\n\n**El recorrido de una partida.**\n\n1. Del factor a priori sale $\\mathcal N(\\mu_A, \\sigma_A^2)$ hacia $s_A$.\n2. El factor de rendimiento suma ruido: hacia $p_A$ sale $\\mathcal N(\\mu_A, \\sigma_A^2 + \\beta^2)$.\n3. El factor de diferencia resta: hacia $d$ sale $\\mathcal N(\\mu_A - \\mu_B, c^2)$ con $c^2 = 2\\beta^2 + \\sigma_A^2 + \\sigma_B^2$.\n4. El factor del resultado multiplica por $\\mathbb 1(d > \\varepsilon)$: la marginal de $d$ es una **gaussiana truncada**, que ya no es gaussiana. Acá está el problema.\n5. **Ajuste de momentos**: se reemplaza esa truncada por la gaussiana con su misma media y su misma varianza. El mensaje que vuelve desde el factor resultado es esa gaussiana **dividida** por el mensaje que había llegado (lo que el factor agrega, sin contar dos veces lo que ya se sabía).\n6. Los mensajes vuelven por la resta y el ruido hasta las habilidades, que quedan con media y varianza nuevas.\n\nEsa receta, aplicada a cada factor no gaussiano y repetida hasta que los mensajes no cambian, es la **propagación de expectativas** (*expectation propagation*, Minka): elegir una familia simple (gaussianas), aproximar cada factor difícil en el contexto de los demás y ajustar momentos. Con una sola partida, el ajuste da la media y la varianza **exactas** de la a posteriori (no su forma). Con varias partidas que comparten jugadores, el grafo tiene ciclos o los factores interactúan, y el resultado es una aproximación que suele ser muy buena. TrueSkill en producción hace algo más simple: una pasada por partida, en el orden en que llegan (**filtrado de densidad supuesta**), con un poco de ruido dinámico $\\tau$ para que las habilidades puedan cambiar en el tiempo."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "Actualización de una partida por ajuste de momentos (gana A)",
+      "tex": "c^2 = 2\\beta^2 + \\sigma_A^2 + \\sigma_B^2,\\quad t = \\frac{\\mu_A - \\mu_B}{c},\\quad v(t) = \\frac{\\varphi(t)}{\\Phi(t)},\\quad w(t) = v(t)\\,\\big(v(t) + t\\big)\\\\[4pt] \\mu_A' = \\mu_A + \\frac{\\sigma_A^2}{c}\\,v,\\qquad \\mu_B' = \\mu_B - \\frac{\\sigma_B^2}{c}\\,v,\\qquad \\sigma_A'^2 = \\sigma_A^2\\Big(1 - \\frac{\\sigma_A^2}{c^2}\\,w\\Big)",
+      "pie": "Momentos de una normal truncada (sin margen de empate, ε = 0). φ y Φ son la densidad y la acumulada normal estándar. v mide la sorpresa: si ganó la favorita (t grande), v es casi 0 y nadie se mueve; w está entre 0 y 1 y dice cuánto se achica la varianza."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Sorpresa v(t) y reducción de varianza w(t) según la ventaja previa",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "−3",
+            "−2",
+            "−1,5",
+            "−1",
+            "−0,5",
+            "0",
+            "0,5",
+            "1",
+            "1,5",
+            "2",
+            "3"
+          ],
+          "datasets": [
+            {
+              "label": "v(t)",
+              "data": [
+                3.283,
+                2.373,
+                1.939,
+                1.525,
+                1.141,
+                0.798,
+                0.509,
+                0.288,
+                0.139,
+                0.055,
+                0.004
+              ]
+            },
+            {
+              "label": "w(t)",
+              "data": [
+                0.929,
+                0.886,
+                0.85,
+                0.801,
+                0.732,
+                0.637,
+                0.514,
+                0.37,
+                0.227,
+                0.114,
+                0.013
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "min": 0,
+              "max": 3.5
+            }
+          }
+        }
+      },
+      "pie": "Calculado con las fórmulas de arriba (φ y Φ de la normal estándar). t es la ventaja de la ganadora antes de la partida, en unidades de c. Si gana la que se esperaba que perdiera (t negativo), la corrección de medias es grande."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: la primera partida de dos personas nuevas",
+      "md": "Dos personas nuevas, con los valores de Xbox Live: $\\mu = 25$, $\\sigma = 25/3 \\approx 8{,}333$, $\\beta = \\sigma/2 \\approx 4{,}167$. Gana A.",
+      "pasos": [
+        "**Varianza de la diferencia.** $\\sigma^2 = 69{,}44$ y $\\beta^2 = 17{,}36$. $c^2 = 2 \\cdot 17{,}36 + 69{,}44 + 69{,}44 = 173{,}61$, así que $c = 13{,}18$.",
+        "**Ventaja previa.** $t = (25 - 25)/13{,}18 = 0$: nadie era favorito.",
+        "**Funciones de la truncada.** $\\varphi(0) = 0{,}3989$ y $\\Phi(0) = 0{,}5$, así que $v = 0{,}7979$ y $w = 0{,}7979 \\cdot (0{,}7979 + 0) = 0{,}6366$.",
+        "**Medias.** $\\sigma^2/c = 69{,}44/13{,}18 = 5{,}27$. A sube a $25 + 5{,}27 \\cdot 0{,}7979 = 29{,}21$ y B baja a $20{,}79$: lo que gana una lo pierde la otra porque tenían la misma incertidumbre.",
+        "**Varianzas.** $\\sigma^2/c^2 = 0{,}4$, así que $\\sigma'^2 = 69{,}44 \\cdot (1 - 0{,}4 \\cdot 0{,}6366) = 51{,}76$ y $\\sigma' = 7{,}19$ para las dos: una partida enseña lo mismo sobre la ganadora y la perdedora.",
+        "**Control.** El código siguiente lo comprueba con dos millones de partidas simuladas: entre las que gana A, la habilidad de A tiene media 29,21 y desvío 7,19. El ajuste de momentos da los dos primeros momentos exactos; lo que aproxima es la forma (la a posteriori real es asimétrica)."
+      ]
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: la actualización de TrueSkill contra Monte Carlo",
+      "lenguaje": "python",
+      "codigo": "# TrueSkill, una partida 1 contra 1: actualización por ajuste de momentos y control por Monte Carlo\nimport math\nimport numpy as np\n\ndef phi(x):  return math.exp(-x * x / 2) / math.sqrt(2 * math.pi)   # densidad normal estándar\ndef Phi(x):  return 0.5 * (1 + math.erf(x / math.sqrt(2)))          # acumulada normal estándar\n\ndef partida(mu_g, s_g, mu_p, s_p, beta):\n    \"\"\"Gana g, pierde p. Devuelve las nuevas (media, desvío) de los dos.\"\"\"\n    c = math.sqrt(2 * beta**2 + s_g**2 + s_p**2)\n    t = (mu_g - mu_p) / c\n    v = phi(t) / Phi(t)          # cuánto sorprende el resultado\n    w = v * (v + t)              # cuánto se achica la incertidumbre (entre 0 y 1)\n    nuevo_g = (mu_g + s_g**2 / c * v, s_g * math.sqrt(1 - s_g**2 / c**2 * w))\n    nuevo_p = (mu_p - s_p**2 / c * v, s_p * math.sqrt(1 - s_p**2 / c**2 * w))\n    return nuevo_g, nuevo_p, t, v, w\n\nmu0, s0 = 25.0, 25 / 3          # valores del paper (Xbox Live)\nbeta = s0 / 2\n(g, p, t, v, w) = partida(mu0, s0, mu0, s0, beta)\nprint(f\"t = {t:.3f}  v = {v:.4f}  w = {w:.4f}\")\nprint(f\"ganadora: media {g[0]:.2f}, desvío {g[1]:.2f}\")\nprint(f\"perdedora: media {p[0]:.2f}, desvío {p[1]:.2f}\")\n\n# Control: muestrear habilidades y rendimientos del modelo y quedarse con las partidas donde gana g\nrng = np.random.default_rng(0)\nn = 2_000_000\nsg, sp = rng.normal(mu0, s0, n), rng.normal(mu0, s0, n)\ngana = rng.normal(sg, beta) > rng.normal(sp, beta)\nprint(f\"Monte Carlo ({gana.sum():,} partidas aceptadas): media {sg[gana].mean():.2f}, desvío {sg[gana].std():.2f}\")\n\n# Segunda partida: la ganadora vuelve a ganar, ahora contra alguien nuevo\n(g2, p2, t2, v2, w2) = partida(g[0], g[1], mu0, s0, beta)\nprint(f\"2.ª partida contra alguien nuevo: t = {t2:.3f}, v = {v2:.4f}; ganadora queda en {g2[0]:.2f} ± {g2[1]:.2f}\")\nprint(f\"puntaje conservador μ − 3σ: {g2[0] - 3 * g2[1]:.2f}\")\n",
+      "pie": "Corre con Python 3 y NumPy. Reproduce el ejemplo a mano y lo verifica simulando el modelo generativo completo (habilidad, rendimiento con ruido β, resultado) y condicionando en el resultado observado.",
+      "salida": "t = 0.000  v = 0.7979  w = 0.6366\nganadora: media 29.21, desvío 7.19\nperdedora: media 20.79, desvío 7.19\nMonte Carlo (1,000,561 partidas aceptadas): media 29.21, desvío 7.19\n2.ª partida contra alguien nuevo: t = 0.337, v = 0.5966; ganadora queda en 31.68 ± 6.50\npuntaje conservador μ − 3σ: 12.19"
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Gibbs o mensajes: qué gana cada uno",
+      "md": "Con el mismo modelo, los dos caminos responden distinto:\n\n- **Gibbs** es asintóticamente exacto: con suficientes muestras reproduce la a posteriori conjunta, incluidas las correlaciones entre jugadores (si Ana le ganó a Beto, saber que Beto es bueno sube la estimación de Ana). Cuesta tiempo, hay que diagnosticar la convergencia y no es incremental: si llega una partida nueva, hay que volver a correr.\n- **Paso de mensajes con ajuste de momentos** es rápido y determinista. El paper informa que la actualización corre dentro del doble del tiempo de una actualización de Elo. Pero lleva solo media y varianza por jugador (pierde correlaciones) y, en la versión en línea, **depende del orden** de las partidas: en el juguete, invertir el orden mueve la media de Beto de −0,14 a −0,01. Iterar los mensajes hasta converger (EP completo) saca esa dependencia.\n\n**Qué tan bien anda.** Con datos de la beta de Halo 2, el paper mide la fracción de pares mal ordenados. En las partidas uno contra uno más parejas (el 20 % que cada sistema consideraba más ajustado), Elo erró en 40,57 % y TrueSkill en 30,83 %; en equipos grandes de 8 contra 8, 44,12 % contra 29,94 %. Sobre todas las partidas la diferencia es chica (32,44 % contra 33,24 % en uno contra uno) y en equipos chicos Elo quedó apenas mejor (34,92 % contra 35,23 %): la ventaja está en las partidas difíciles de predecir y en converger con pocas partidas, unas 10 por jugador en la observación del paper."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Modelar documentos: de la bolsa de palabras a la mezcla de categóricas",
+      "md": "**Distribuciones discretas.** Un documento se representa como una **bolsa de palabras**: importan las cuentas, no el orden. Si cada palabra sale de un vocabulario de tamaño $W$ con probabilidades $\\beta = (\\beta_1, \\dots, \\beta_W)$, cada palabra es una variable **categórica** y el vector de cuentas de un documento de $N$ palabras es **multinomial**: $P(c \\mid \\beta) = \\frac{N!}{\\prod_w c_w!} \\prod_w \\beta_w^{c_w}$. La a priori conjugada de $\\beta$ es la **Dirichlet**, $\\text{Dir}(\\eta)$, generalización de la Beta de L-133: a posteriori $\\text{Dir}(\\eta + c)$, o sea, sumar las cuentas a las pseudocuentas.\n\n**Un solo tema para todo el corpus** no alcanza: un remito de depósito y una crónica de fútbol no usan las mismas palabras. El paso siguiente es la **mezcla de categóricas**: hay $K$ componentes, cada una con su $\\beta_k$; cada documento elige **una** componente $z_d$ con probabilidad $\\pi_k$ y genera todas sus palabras con ella. Es el análogo discreto de la mezcla de gaussianas.\n\n**EM para la mezcla.** Como $z_d$ no se ve, se maximiza la verosimilitud con EM (L-112):\n\n- **Paso E**: responsabilidad $r_{dk} \\propto \\pi_k \\prod_w \\beta_{kw}^{c_{dw}}$. Con documentos largos, ese producto es diminuto: se calcula en logaritmos y se resta el máximo antes de exponenciar.\n- **Paso M**: $\\pi_k = \\frac{1}{D}\\sum_d r_{dk}$ y $\\beta_{kw} \\propto \\sum_d r_{dk} c_{dw}$ (más una pseudocuenta para no dar probabilidad cero a palabras no vistas).\n\n**Gibbs en la mezcla.** En vez de responsabilidades, se sortea $z_d$ de su condicional, y después $\\pi$ y $\\beta$ de sus Dirichlet a posteriori. Y como esas Dirichlet son conjugadas, se pueden **integrar** analíticamente: es el **Gibbs colapsado**, que sortea solo las asignaciones y mezcla mucho mejor.\n\n**El límite.** La mezcla obliga a cada documento a tener un solo tema. Un mail que habla del camión del depósito y del partido del domingo queda asignado entero a uno de los dos. Para eso está LDA."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "LDA: cada documento mezcla temas, cada palabra elige uno",
+      "md": "**El modelo generativo** de la asignación latente de Dirichlet (Blei, Ng y Jordan, 2003) cambia dónde vive la variable oculta:\n\n1. Para cada tema $k$: $\\phi_k \\sim \\text{Dir}(\\eta)$, una distribución sobre palabras.\n2. Para cada documento $d$: $\\theta_d \\sim \\text{Dir}(\\alpha)$, sus proporciones de temas.\n3. Para cada palabra $n$ del documento: un tema $z_{dn} \\sim \\text{Cat}(\\theta_d)$ y la palabra $w_{dn} \\sim \\text{Cat}(\\phi_{z_{dn}})$.\n\nAhora el tema es **por palabra**, no por documento. $\\alpha$ chico dice que cada documento usa pocos temas; $\\eta$ chico, que cada tema usa pocas palabras. La Dirichlet es la a priori conjugada de la categórica, así que controla cuán concentradas son las mezclas: con $\\alpha<1$ la masa de $\\theta_d$ se junta en pocos temas; con $\\alpha$ grande, cada documento usa todos un poco.\n\n**Inferir es ir al revés**: ver solo las palabras y estimar $\\theta$, $\\phi$ y los $z$. La a posteriori exacta no se puede calcular. Blei, Ng y Jordan usaron **inferencia variacional** (L-112), con EM para estimar los hiperparámetros; el camino que sigue 4F13 es el muestreo.\n\n**Gibbs colapsado** (Griffiths y Steyvers, 2004). Se integran $\\theta$ y $\\phi$ (conjugadas) y se sortea cada $z_{dn}$ dado todo el resto. Con cuentas que **excluyen** la palabra actual, la condicional sale de multiplicar dos predictivas de Dirichlet: qué tanto le gusta esa palabra al tema y qué tanto usa ese tema el documento (fórmula abajo). El algoritmo es solo contar: sacar la palabra de las tablas de cuentas, calcular $K$ números, sortear y volver a sumarla. Al final, $\\phi$ y $\\theta$ se estiman con las mismas fracciones con pseudocuentas.\n\n**El caso del paper.** Griffiths y Steyvers aplicaron este Gibbs a 28.154 resúmenes de PNAS (1991 a 2001), con 20.551 palabras distintas y 3.026.970 apariciones, usando $\\beta = 0{,}1$ y $\\alpha = 50/T$. Para elegir la cantidad de temas $T$ compararon la verosimilitud marginal estimada entre 50 y 1.000 temas: alcanzó el máximo en $T = 300$ y bajó después.\n\n**Cómo se evalúa** (lo que pide un trabajo de LDA): la **perplejidad** en documentos no vistos, $\\exp(-\\log p(w_{\\text{test}}) / N_{\\text{test}})$, comparada contra un modelo de un solo tema y contra la mezcla; la evolución de la log-verosimilitud conjunta a lo largo de las vueltas de Gibbs para ver la convergencia; y la entropía de $\\theta_d$ para ver cuántos temas usa cada documento. Que los temas se entiendan se mide aparte, con **coherencia** y con la prueba de la palabra intrusa, que están en L-643 junto con LSA y NMF."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "Condicional del Gibbs colapsado de LDA",
+      "tex": "P(z_{dn} = k \\mid z_{-dn}, w) \\;\\propto\\; \\frac{n_{k}^{(w_{dn})} + \\eta}{n_{k}^{(\\cdot)} + W\\eta}\\;\\big(n_{d}^{(k)} + \\alpha\\big),\\qquad \\hat\\phi_{kw} = \\frac{n_k^{(w)} + \\eta}{n_k^{(\\cdot)} + W\\eta},\\quad \\hat\\theta_{dk} = \\frac{n_d^{(k)} + \\alpha}{n_d + K\\alpha}",
+      "pie": "Ecuaciones 5 a 7 de Griffiths y Steyvers (2004), con η en lugar de su β. Las cuentas n de la condicional excluyen la palabra que se está sorteando. El denominador del documento es el mismo para todos los temas y se omite."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: sortear el tema de una palabra",
+      "md": "Dos temas, vocabulario de $W = 11$ palabras, $\\eta = 0{,}1$, $\\alpha = 0{,}5$. Toca la palabra «camion» del documento mezclado (el último del juguete de abajo). Al final de la corrida, sin contar esa palabra, las tablas de cuentas dicen:",
+      "pasos": [
+        "**Tema 0 (logística):** «camion» aparece 4 veces entre las 27 palabras asignadas al tema 0. Primer factor: $(4 + 0{,}1)/(27 + 1{,}1) = 4{,}1/28{,}1 = 0{,}1459$.",
+        "**Tema 1 (fútbol):** «camion» aparece 0 veces entre 28 palabras. Primer factor: $(0 + 0{,}1)/(28 + 1{,}1) = 0{,}0034$.",
+        "**Documento:** de las otras 7 palabras del documento, 3 están en el tema 0 y 4 en el tema 1. Segundo factor: $3 + 0{,}5 = 3{,}5$ y $4 + 0{,}5 = 4{,}5$.",
+        "**Multiplicar.** Tema 0: $0{,}1459 \\cdot 3{,}5 = 0{,}511$. Tema 1: $0{,}0034 \\cdot 4{,}5 = 0{,}015$.",
+        "**Normalizar.** $P(z = 0) = 0{,}511/(0{,}511 + 0{,}015) = 0{,}971$. Aunque el documento usa un poco más el tema 1, la palabra «camion» casi no aparece en fútbol, y gana el tema 0. Así cada palabra de un documento mezclado termina en su tema."
+      ]
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: mezcla de categóricas con EM y LDA con Gibbs colapsado",
+      "lenguaje": "python",
+      "codigo": "# Modelos de documentos: mezcla de categóricas con EM y LDA con Gibbs colapsado, sobre un corpus chico\nimport numpy as np\n\ndocs = [\n    \"pallet stock picking deposito camion stock pallet picking\",\n    \"camion deposito stock remito pallet camion remito stock\",\n    \"picking remito deposito pallet stock camion picking remito\",\n    \"gol partido arquero hincha cancha gol partido gol\",\n    \"hincha cancha partido arquero gol hincha cancha arquero\",\n    \"arquero gol cancha partido hincha partido gol arquero\",\n    \"camion hincha stock partido deposito gol pallet cancha\",   # documento mezclado\n]\nvocab = sorted({p for d in docs for p in d.split()})\nidx = {p: i for i, p in enumerate(vocab)}\nW, D, K = len(vocab), len(docs), 2\ncuentas = np.zeros((D, W))\nfor d, texto in enumerate(docs):\n    for p in texto.split():\n        cuentas[d, idx[p]] += 1\n\n# 1) Mezcla de categóricas: cada documento entero viene de UNA componente. EM.\nrng = np.random.default_rng(3)\npi = np.full(K, 1 / K)\nbeta = rng.dirichlet(np.ones(W), K)            # beta[k, w] = P(palabra w | componente k)\nfor it in range(50):\n    logr = np.log(pi) + cuentas @ np.log(beta).T          # paso E (en logaritmos)\n    logr -= logr.max(1, keepdims=True)\n    r = np.exp(logr); r /= r.sum(1, keepdims=True)\n    pi = r.mean(0)                                         # paso M\n    beta = (r.T @ cuentas + 0.01); beta /= beta.sum(1, keepdims=True)\nprint(\"Mezcla de categóricas, responsabilidad de la componente 0 por documento:\")\nprint(\"  \", np.round(r[:, 0], 2))\n\n# 2) LDA con muestreo de Gibbs colapsado (Griffiths y Steyvers, 2004)\nalfa, eta = 0.5, 0.1\npalabras = [[idx[p] for p in d.split()] for d in docs]\nz = [[rng.integers(K) for _ in d] for d in palabras]\nndk = np.zeros((D, K)); nkw = np.zeros((K, W)); nk = np.zeros(K)\nfor d, doc in enumerate(palabras):\n    for n, w in enumerate(doc):\n        k = z[d][n]; ndk[d, k] += 1; nkw[k, w] += 1; nk[k] += 1\nfor it in range(300):\n    for d, doc in enumerate(palabras):\n        for n, w in enumerate(doc):\n            k = z[d][n]; ndk[d, k] -= 1; nkw[k, w] -= 1; nk[k] -= 1     # sacar la palabra\n            p = (nkw[:, w] + eta) / (nk + W * eta) * (ndk[d] + alfa)    # condicional colapsada\n            k = rng.choice(K, p=p / p.sum())\n            z[d][n] = k; ndk[d, k] += 1; nkw[k, w] += 1; nk[k] += 1     # volver a poner\nphi = (nkw + eta) / (nk[:, None] + W * eta)\ntheta = (ndk + alfa) / (ndk.sum(1, keepdims=True) + K * alfa)\nfor k in range(K):\n    top = np.argsort(-phi[k])[:5]\n    print(f\"tema {k}: \" + \", \".join(f\"{vocab[w]} {phi[k, w]:.2f}\" for w in top))\nprint(\"LDA, proporción del tema 0 por documento (θ):\")\nprint(\"  \", np.round(theta[:, 0], 2))\n",
+      "pie": "Corre con Python 3 y NumPy. Corpus de siete documentos inventado para la lección: tres de logística, tres de fútbol y uno mezclado (el último). EM trabaja en logaritmos; el Gibbs colapsado hace 300 vueltas.",
+      "salida": "Mezcla de categóricas, responsabilidad de la componente 0 por documento:\n   [1. 1. 1. 0. 0. 0. 0.]\ntema 0: stock 0.21, camion 0.18, pallet 0.18, deposito 0.14, picking 0.14\ntema 1: gol 0.24, partido 0.21, arquero 0.18, cancha 0.18, hincha 0.18\nLDA, proporción del tema 0 por documento (θ):\n   [0.94 0.94 0.94 0.06 0.06 0.06 0.5 ]"
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Qué muestra el juguete",
+      "md": "Las dos técnicas separan bien los documentos puros: la mezcla da responsabilidad 1 o 0 y LDA da proporciones de 0,94 y 0,06. La diferencia está en el último documento, que habla de camiones, stock, partidos y goles por partes iguales. La **mezcla de categóricas** lo asigna entero a un componente (responsabilidad 0 para logística): no tiene forma de decir «mitad y mitad». **LDA** le da $\\theta = 0{,}5$, y los temas que encuentra (stock, camión, pallet, depósito, picking contra gol, partido, arquero, cancha, hincha) son los que esperabas, sin haberle dado ninguna etiqueta.\n\nEn la vida real los temas no salen tan limpios: aparecen temas de palabras vacías si no se filtran, temas que mezclan dos ideas si $K$ es chico y temas partidos si $K$ es grande. Por eso se mira la perplejidad en datos aparte y se leen las palabras principales de cada tema antes de usarlo para algo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Comprobar el algoritmo: ¿recupera temas que conocemos?",
+      "md": "Con siete documentos se ve la idea, pero no se puede medir si Gibbs acierta: no sabemos cuáles son los temas «verdaderos». La forma estándar de probar un algoritmo de inferencia es **generar datos con el propio modelo** a partir de parámetros conocidos y ver si los recupera. El código de abajo arma 200 reclamos de 40 palabras con tres temas conocidos (envíos, cobros y celulares), con $\\theta_d \\sim \\text{Dir}(0{,}3)$ para que cada documento mezcle pocos temas, corre 200 barridos del mismo Gibbs colapsado y compara lo estimado con lo real.\n\nDos detalles prácticos. Los temas salen **en otro orden** que los reales (LDA no sabe cómo se llaman), así que hay que emparejarlos por similitud antes de comparar: es el mismo problema que impide promediar φ entre corridas. Y el valor de $\\alpha$ no es el del paper: Griffiths y Steyvers usan $\\alpha = 50/T$ con $T = 300$ temas; con 3 temas y documentos concentrados, acá va $\\alpha = 0{,}5$."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: Gibbs colapsado recupera tres temas conocidos",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nrng = np.random.default_rng(1)\n\n# 1) Generar un corpus con el MODELO de LDA y temas conocidos (para poder comprobar lo recuperado)\nvocab = [\"envío\", \"correo\", \"paquete\", \"demora\", \"seguimiento\", \"cobro\", \"factura\", \"tarjeta\",\n         \"devolución\", \"cuotas\", \"pantalla\", \"batería\", \"celular\", \"garantía\", \"cambio\"]\nW, K, Ddocs, largo = len(vocab), 3, 200, 40\nphi_real = np.full((K, W), 0.01)\nfor k in range(K): phi_real[k, 5 * k:5 * k + 5] = 1.0\nphi_real /= phi_real.sum(1, keepdims=True)\ntheta_real = rng.dirichlet([0.3] * K, size=Ddocs)        # cada documento mezcla pocos temas\ndocs = [[rng.choice(W, p=phi_real[rng.choice(K, p=theta_real[d])]) for _ in range(largo)] for d in range(Ddocs)]\n\n# 2) Muestreo de Gibbs colapsado (Griffiths y Steyvers, 2004). eta = 0,1, la β del paper;\n#    el paper usa alfa = 50/T con T = 300 temas; acá, con 3 temas y documentos de pocos temas, alfa = 0,5\nalfa, eta = 0.5, 0.1\nz = [rng.integers(0, K, len(d)) for d in docs]\nndk = np.zeros((Ddocs, K)); nkw = np.zeros((K, W)); nk = np.zeros(K)\nfor d, doc in enumerate(docs):\n    for w, t in zip(doc, z[d]): ndk[d, t] += 1; nkw[t, w] += 1; nk[t] += 1\nfor it in range(200):\n    for d, doc in enumerate(docs):\n        for i, w in enumerate(doc):\n            t = z[d][i]; ndk[d, t] -= 1; nkw[t, w] -= 1; nk[t] -= 1          # sacar la palabra\n            p = (nkw[:, w] + eta) / (nk + W * eta) * (ndk[d] + alfa)        # P(z_i = k | resto) sin normalizar\n            t = rng.choice(K, p=p / p.sum())\n            z[d][i] = t; ndk[d, t] += 1; nkw[t, w] += 1; nk[t] += 1          # volver a ponerla\nphi = (nkw + eta) / (nk[:, None] + W * eta)\ntheta = (ndk + alfa) / (ndk.sum(1, keepdims=True) + K * alfa)\nfor k in range(K):\n    print(f\"tema {k}:\", \", \".join(f\"{vocab[j]} {phi[k, j]:.2f}\" for j in np.argsort(-phi[k])[:5]))\n# Emparejar temas recuperados con los reales y medir el error de las proporciones\npar = [int(np.argmax(phi_real @ phi[k])) for k in range(K)]\nprint(\"tema recuperado -> tema real:\", par)\nprint(\"error medio en las proporciones por documento:\", round(float(np.abs(theta[:, np.argsort(par)] - theta_real).mean()), 3))\nprint(\"documento 0, real:\", np.round(theta_real[0], 2).tolist(), \" estimado:\", np.round(theta[0, np.argsort(par)], 2).tolist())",
+      "salida": "tema 0: pantalla 0.22, cambio 0.21, garantía 0.20, celular 0.19, batería 0.19\ntema 1: tarjeta 0.21, cobro 0.20, factura 0.20, devolución 0.20, cuotas 0.19\ntema 2: seguimiento 0.21, paquete 0.21, demora 0.19, envío 0.19, correo 0.19\ntema recuperado -> tema real: [2, 1, 0]\nerror medio en las proporciones por documento: 0.04\ndocumento 0, real: [0.05, 0.92, 0.03]  estimado: [0.11, 0.88, 0.01]",
+      "pie": "NumPy con semilla fija; tarda unos 20 segundos (200 barridos sobre 8.000 palabras). El tema recuperado 0 corresponde al real 2 y así: una vez emparejados, el error medio de las proporciones por documento es 0,04."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Los métodos de inferencia de esta lección, lado a lado",
+      "columnas": [
+        "Método",
+        "Qué hace",
+        "Ventaja",
+        "Costo o límite"
+      ],
+      "filas": [
+        [
+          "Exacta (conjugados)",
+          "Fórmula cerrada de la a posteriori",
+          "Sin error de aproximación",
+          "Solo con modelos conjugados: regresión bayesiana, GP con ruido gaussiano"
+        ],
+        [
+          "Gibbs con variable auxiliar",
+          "Sortea rendimientos truncados y habilidades gaussianas",
+          "Asintóticamente exacto, conserva correlaciones",
+          "Calentamiento, autocorrelación, no es incremental"
+        ],
+        [
+          "Ajuste de momentos en línea (TrueSkill)",
+          "Una pasada de mensajes por partida",
+          "Rapidísimo e incremental",
+          "Depende del orden, pierde correlaciones"
+        ],
+        [
+          "Propagación de expectativas",
+          "Itera mensajes con ajuste de momentos hasta converger",
+          "Determinista y en general muy precisa",
+          "Sin garantía de convergencia en todos los modelos"
+        ],
+        [
+          "EM",
+          "Maximiza la verosimilitud con variables ocultas",
+          "Simple y monótono",
+          "Da un punto, no una distribución; óptimos locales"
+        ],
+        [
+          "Gibbs colapsado",
+          "Integra parámetros conjugados y sortea solo asignaciones",
+          "Mezcla mejor que el Gibbs sin colapsar",
+          "Las etiquetas de los temas pueden intercambiarse entre corridas"
+        ]
+      ],
+      "pie": "Elaboración propia a partir del programa de 4F13 y de las lecciones L-133, L-604, L-112 y L-543."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Errores comunes",
+      "columnas": [
+        "Error",
+        "Qué pasa",
+        "Cómo evitarlo"
+      ],
+      "filas": [
+        [
+          "Ranking por media a posteriori sin mirar el desvío",
+          "Alguien con una sola partida ganada queda arriba de alguien con veinte",
+          "Ordená por μ − 3σ o reportá P(A > B)"
+        ],
+        [
+          "Usar las muestras de Gibbs sin calentamiento",
+          "Las primeras reflejan el punto de partida, no los datos",
+          "Descartá las primeras vueltas y mirá las trazas"
+        ],
+        [
+          "Creer que N muestras de Gibbs valen como N independientes",
+          "Los intervalos salen demasiado angostos",
+          "Estimá el tamaño efectivo con la autocorrelación"
+        ],
+        [
+          "Calcular el paso E de la mezcla sin logaritmos",
+          "El producto de cientos de probabilidades da 0 y las responsabilidades, NaN",
+          "Trabajá en log y restá el máximo antes de exponenciar"
+        ],
+        [
+          "Olvidarse de sacar la palabra actual en el Gibbs colapsado",
+          "La palabra se vota a sí misma y la cadena no mezcla",
+          "Restá sus cuentas antes de calcular la condicional"
+        ],
+        [
+          "Promediar φ de varias corridas de LDA",
+          "El tema 0 de una corrida puede ser el tema 3 de otra",
+          "Usá una sola muestra o alineá los temas antes de promediar"
+        ]
+      ]
+    },
+    {
+      "tipo": "analogia",
+      "titulo": "El DT que arma la formación",
+      "md": "Un director técnico no sabe la habilidad real de cada jugador: ve resultados de partidos, que dependen de la habilidad y del día. Al principio tiene una idea vaga (a priori ancha) de los juveniles y una idea firme de los veteranos. Cada partido mueve más su opinión sobre los juveniles que sobre los veteranos (eso es $\\sigma^2/c$), y un resultado inesperado lo hace dudar más que uno esperado (eso es $v$). Si un día le preguntan «¿quién es mejor, el 9 o el 11?», un buen DT no contesta solo con un nombre: dice «el 9, pero no estoy muy seguro», que es $P(s_9 > s_{11}) = 0{,}7$."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: una partida sorpresa, la liga y un tema",
+      "md": "Resolvé a mano lo que se pueda y comprobalo cambiando los números en los códigos.",
+      "pasos": [
+        "**Sorpresa.** Una veterana con $\\mu = 30$, $\\sigma = 2$ pierde contra un recién llegado con $\\mu = 25$, $\\sigma = 25/3$, con $\\beta = 25/6$. Calculá $c$, la $t$ del ganador y cuánto sube su media. ¿Por qué la veterana baja mucho menos de lo que sube el recién llegado?",
+        "**Liga.** En el código de Gibbs agregá tres partidas donde Dani le gana a Ana. ¿Cómo cambian las medias y P(Ana > Beto)? ¿Y los desvíos?",
+        "**Orden.** Con las partidas nuevas, compará la versión en línea en el orden original y en el inverso. ¿Cuánto difieren?",
+        "**Tema.** En el ejemplo a mano de LDA, recalculá la probabilidad del tema 0 si «camion» apareciera 1 vez en el tema 1 (en lugar de 0), con el resto igual.",
+        "**Perplejidad.** Explicá qué cuentas necesitás para calcular la perplejidad de un documento nuevo con φ fijo y por qué hace falta estimar su θ.",
+        "**Prior.** En el código que recupera tres temas conocidos, cambiá alfa a 5. ¿Qué pasa con las proporciones estimadas del documento 0 y con el error medio? ¿Por qué?"
+      ],
+      "listo": "Está listo si: el punto 1 tiene c, t, v y las dos medias con la explicación por las varianzas; los puntos 2 y 3 informan números del código; el punto 4 da una probabilidad menor que 0,971; el 5 menciona que θ del documento nuevo es desconocido y hay que inferirlo (con Gibbs sobre ese documento, dejando φ fijo); y el 6 muestra proporciones más planas y un error mayor.",
+      "solucion": "**1.** $c^2 = 2 \\cdot 17{,}36 + 69{,}44 + 4 = 108{,}17$, $c = 10{,}40$. Para el ganador (recién llegado), $t = (25 - 30)/10{,}40 = -0{,}481$. $\\Phi(-0{,}481) = 0{,}315$ y $\\varphi(-0{,}481) = 0{,}355$, así que $v = 1{,}127$. Su media sube $69{,}44/10{,}40 \\cdot 1{,}127 = 7{,}53$, hasta 32,5. La veterana baja $4/10{,}40 \\cdot 1{,}127 = 0{,}43$, hasta 29,57: con $\\sigma = 2$ el sistema estaba seguro de ella y atribuye la sorpresa sobre todo al desconocido.\n\n**2 y 3.** Dependen de la corrida: Ana baja y Dani sube, P(Ana > Beto) cae, y los desvíos casi no cambian porque cada partida nueva aporta información parecida. La versión en línea muestra una diferencia mayor entre órdenes porque las partidas contradictorias pesan distinto según cuándo llegan.\n\n**4.** Primer factor del tema 1: $(1 + 0{,}1)/29{,}1 = 0{,}0378$; por 4,5 da 0,170. $P(z = 0) = 0{,}511/(0{,}511 + 0{,}170) = 0{,}750$.\n\n**5.** Hace falta $p(w_{\\text{nuevo}}) = \\prod_n \\sum_k \\theta_k \\phi_{k w_n}$. Como $\\theta$ del documento nuevo no se conoce, se estima corriendo Gibbs solo sobre sus palabras con $\\phi$ fijo (o se promedia sobre varias muestras de $\\theta$); usar el θ de otro documento haría trampa o daría cualquier cosa.\n\n**6.** Con $\\alpha = 5$ el documento 0 pasa de (0,11; 0,88; 0,01) a (0,16; 0,75; 0,09) y el error medio sube de 0,04 a 0,092. Un prior grande dice que todos los documentos mezclan todos los temas: las estimaciones se acercan a un tercio cada una y se alejan de las reales, que eran concentradas (generadas con 0,3)."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Ranking y temas son el mismo patrón: un **modelo generativo** con variables ocultas (habilidades, temas), un dato que no es conjugado o no es completo (un ganador, palabras sin etiqueta) y una a posteriori sin fórmula. Se resuelve **muestreando** cada parte dado el resto (Gibbs, mejor si integrás lo conjugado) o **pasando mensajes** y reemplazando lo difícil por la gaussiana con los mismos momentos. Lo que ganás con todo esto es poder decir cuánto sabés: P(A > B), no solo «A primero»."
+    }
+  ],
+  "resumen": [
+    "4F13 dedica cinco clases al ranking probabilístico y tres a modelos de documentos; sus tres trabajos son procesos gaussianos, ranking y LDA.",
+    "TrueSkill modela habilidad gaussiana, rendimiento con ruido β y un resultado que solo dice quién rindió más; la a posteriori no es conjugada.",
+    "Gibbs con rendimientos auxiliares alterna normales truncadas y una regresión lineal bayesiana; da probabilidades como P(A > B) y conserva correlaciones.",
+    "El paso de mensajes con ajuste de momentos reemplaza la gaussiana truncada por una gaussiana con su media y varianza: es la idea de la propagación de expectativas.",
+    "Una partida entre dos nuevos con μ = 25, σ = 25/3 y β = 25/6 deja a la ganadora en 29,21 ± 7,19, lo mismo que da Monte Carlo.",
+    "La mezcla de categóricas asigna cada documento a un tema (EM en logaritmos); LDA da proporciones por documento con priors Dirichlet y se infiere con Gibbs colapsado contando, y con datos generados por el modelo se comprueba que recupera los temas."
+  ],
+  "glosario": [
+    {
+      "es": "Grafo de factores",
+      "en": "factor graph",
+      "def": "Grafo con nodos de variables y de factores que muestra cómo se factoriza una distribución; sobre él se pasan mensajes."
+    },
+    {
+      "es": "Propagación de expectativas",
+      "en": "expectation propagation",
+      "def": "Inferencia aproximada que reemplaza cada factor difícil por uno simple ajustando los momentos en el contexto de los demás, y repite hasta converger."
+    },
+    {
+      "es": "Muestreo de Gibbs colapsado",
+      "en": "collapsed Gibbs sampling",
+      "def": "Gibbs en el que los parámetros conjugados se integran analíticamente y solo se sortean las variables discretas ocultas."
+    },
+    {
+      "es": "Asignación latente de Dirichlet",
+      "en": "latent Dirichlet allocation",
+      "def": "Modelo de temas en el que cada documento mezcla temas y cada palabra elige uno de ellos."
+    },
+    {
+      "es": "Algoritmo EM",
+      "en": "expectation-maximization",
+      "def": "Método que maximiza la verosimilitud con variables ocultas alternando responsabilidades (E) y reestimación (M)."
+    },
+    {
+      "es": "MCMC",
+      "en": "Markov chain Monte Carlo",
+      "def": "Familia de métodos que construyen una cadena de Markov cuya distribución estacionaria es la que se quiere muestrear."
+    },
+    {
+      "es": "Inferencia bayesiana",
+      "en": "Bayesian inference",
+      "def": "Actualizar una distribución sobre lo desconocido combinando el a priori con la verosimilitud de los datos."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "En TrueSkill, ¿por qué la a posteriori de las habilidades no tiene fórmula cerrada?",
+      "opciones": [
+        "Porque el dato es solo quién ganó y su verosimilitud no es gaussiana",
+        "Porque las habilidades a priori no son gaussianas",
+        "Porque el ruido de rendimiento β es desconocido",
+        "Porque hay más jugadores que partidas en la liga"
+      ],
+      "correcta": 0,
+      "explicacion": "El factor del resultado es un indicador 1(d > ε): la verosimilitud es una acumulada normal, no conjugada con el a priori gaussiano."
+    },
+    {
+      "pregunta": "En el Gibbs del ranking, ¿qué distribución tiene cada rendimiento t dado las habilidades y el resultado?",
+      "opciones": [
+        "Una normal sin restricciones centrada en cero",
+        "Una normal truncada al signo del resultado",
+        "Una Beta con las victorias como pseudocuentas",
+        "Una Dirichlet sobre los jugadores de la partida"
+      ],
+      "correcta": 1,
+      "explicacion": "Sin el dato sería N(s_i − s_k, 1); saber que ganó i obliga a que sea positivo, así que es esa normal truncada a valores positivos."
+    },
+    {
+      "pregunta": "Dos personas nuevas juegan con μ = 25, σ = 25/3 y β = 25/6. ¿Qué pasa con sus desvíos después de la partida?",
+      "opciones": [
+        "Baja solo el desvío de la persona que ganó",
+        "Los dos bajan a 7,19, el mismo valor",
+        "Los dos suben porque el resultado sorprende",
+        "Baja solo el desvío de la persona que perdió"
+      ],
+      "correcta": 1,
+      "explicacion": "w = 0,6366 y σ²/c² = 0,4 para las dos: σ'² = 69,44 · (1 − 0,4 · 0,6366) = 51,76, desvío 7,19."
+    },
+    {
+      "pregunta": "¿Qué ventaja tiene LDA sobre una mezcla de categóricas para un mail que trata dos temas?",
+      "opciones": [
+        "Entrena más rápido porque no necesita Gibbs",
+        "Le da proporciones de cada tema al mismo mail",
+        "No necesita elegir la cantidad de temas K",
+        "Usa el orden de las palabras dentro del mail"
+      ],
+      "correcta": 1,
+      "explicacion": "En la mezcla todo el documento sale de un componente; en LDA el tema es por palabra y θ_d mezcla temas. En el juguete el documento mezclado da θ = 0,5."
+    },
+    {
+      "pregunta": "En el Gibbs colapsado de LDA, ¿por qué se restan las cuentas de la palabra antes de sortearla?",
+      "opciones": [
+        "Para que la palabra no se vote a sí misma",
+        "Para que las cuentas den siempre números pares",
+        "Para acelerar el cálculo de la perplejidad",
+        "Para que el tema 0 quede siempre primero"
+      ],
+      "correcta": 0,
+      "explicacion": "La condicional es P(z_dn | z_−dn, w): las cuentas tienen que excluir la asignación actual de esa palabra, como en las ecuaciones de Griffiths y Steyvers."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "University of Cambridge, Probabilistic Machine Learning 4F13, Michaelmas 2025 (programa y trabajos)",
+      "url": "https://mlg.eng.cam.ac.uk/teaching/4f13/2526/"
+    },
+    {
+      "nombre": "Cambridge MLMI: Course Structure",
+      "url": "https://www.mlmi.eng.cam.ac.uk/about-programme/course-structure"
+    },
+    {
+      "nombre": "R. Herbrich, T. Minka y T. Graepel, TrueSkill: A Bayesian Skill Rating System (NIPS 2006), PDF",
+      "url": "https://papers.nips.cc/paper_files/paper/2006/file/f44ee263952e65b3610b8ba51229d1f9-Paper.pdf"
+    },
+    {
+      "nombre": "T. Griffiths y M. Steyvers, Finding scientific topics, PNAS 101 (2004)",
+      "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC387300"
+    },
+    {
+      "nombre": "Blei, Ng y Jordan (2003), Latent Dirichlet Allocation, Journal of Machine Learning Research 3",
+      "url": "https://jmlr.org/papers/v3/blei03a.html"
+    }
+  ],
+  "verificado": "2026-12-24"
+}

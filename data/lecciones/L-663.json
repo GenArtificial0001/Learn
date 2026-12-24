@@ -1,0 +1,420 @@
+{
+  "id": "L-663",
+  "titulo": "Redes avanzadas y gestión inteligente: control de congestión moderno, centros de datos, SDN, telemetría y AIOps",
+  "subtitulo": "Vas a entender cómo se reparte Internet sin un árbitro, cómo se conectan decenas de miles de servidores, cómo se programa una red y cómo se vigilan miles de indicadores con aprendizaje automático.",
+  "modulo": "Redes de Datos",
+  "minutos": 55,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Explicar por qué **AIMD** converge a la equidad y calcular la ventana de **CUBIC**; comparar con BBR",
+    "Dimensionar un **fat-tree** y explicar ECMP, los choques de elefantes y **DCTCP**",
+    "Describir la separación de planos de **SDN** y simular una tabla de flujos OpenFlow",
+    "Calcular tasas con contadores **SNMP** y explicar los registros de flujo **IPFIX**",
+    "Aplicar a KPI de red **DTW**, segmentación y **detección de puntos de cambio y anomalías**"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en esta lección",
+      "md": "En L-108 viste cómo viaja un paquete por TCP/IP, cómo se arman las tablas de enrutamiento y la sierra del control de congestión, y en L-109, seguridad y calidad de servicio. Esta lección sube un piso, a lo que piden dos electivas del Master in Advanced Computing de Tsinghua:\n\n- *Advance Computer Networks* (Dan LI) estudia, según la página del programa, **los principios básicos de diseño de Internet y hacia dónde va la arquitectura futura**, con lectura de papers y un proyecto.\n- *Advanced Network Management* (Dan PEI) es, mirando sus temas publicados, una materia de **inteligencia sobre datos de operación**: ingeniería de características, distancias y similitud, agrupamiento, segmentación y detección de puntos de cambio, con un proyecto grupal que vale el 55 % de la nota.\n\nVas a ver:\n\n1. **Control de congestión moderno**: por qué AIMD converge a un reparto justo, CUBIC (el de Linux por defecto) con su fórmula y BBR, que mide en vez de esperar pérdidas.\n2. **Redes de centros de datos**: la topología *fat-tree*, el reparto por varios caminos (ECMP) y DCTCP.\n3. **Redes definidas por software (SDN)**: separar el plano de control del de datos, con un switch OpenFlow de juguete.\n4. **Gestión de redes**: el modelo clásico (SNMP, MIB, flujos IPFIX) y la gestión con aprendizaje automático (AIOps): contadores, distancias entre curvas, segmentación y detección de anomalías.\n\nLas redes para entrenar modelos grandes (all-reduce, NVLink, InfiniBand) están en C-1207, C-1208 y L-563."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Control de congestión: millones de conexiones que se reparten un caño sin hablarse",
+      "md": "Internet no tiene un árbitro que reparta el ancho de banda: cada conexión TCP decide sola cuánto mandar, mirando solo lo que le pasa a ella. Que eso funcione es uno de los grandes logros de diseño de la red.\n\n**AIMD y la equidad.** La regla clásica es **crecimiento aditivo, reducción multiplicativa**: sin pérdidas, la ventana sube un paquete por RTT; con una pérdida, se divide por dos. ¿Por qué esa combinación? Pensá en dos flujos que comparten un enlace de capacidad $C$. Sumar lo mismo a los dos no cambia su diferencia; dividir los dos por dos **la reduce a la mitad**. Cada ciclo de pérdida achica la injusticia, y el par converge al reparto equitativo $C/2$ cada uno, desde cualquier punto de partida. Entre las reglas lineales de subir y bajar, es la combinación que converge a la vez a usar todo el enlace y a repartirlo parejo.\n\n**El problema de las redes rápidas y lejanas.** Con RTT de 100 ms y un enlace de 10 Gbit/s, la ventana necesaria es de decenas de miles de paquetes. Crecer de a uno por RTT después de cada pérdida tarda minutos: Reno desaprovecha el enlace.\n\n**CUBIC.** Lo especifica el RFC 9438, que dice que fue adoptado como algoritmo por defecto en Linux, Windows y los sistemas de Apple. En vez de crecer por RTT, la ventana es una **función cúbica del tiempo** desde la última pérdida:\n$$W(t) = C\\,(t - K)^3 + W_{\\max}, \\qquad K = \\sqrt[3]{\\frac{W_{\\max}(1-\\beta)}{C}},$$\ncon $C = 0{,}4$ y $\\beta = 0{,}7$ según el RFC. Después de una pérdida, la ventana baja a $\\beta W_{\\max}$, sube rápido, **se aplana cerca de $W_{\\max}$** (donde antes hubo pérdida, así que hay que ir con cuidado) y, si no hay pérdida, vuelve a acelerar para buscar más capacidad. Como depende del tiempo y no del RTT, flujos con distinto RTT se reparten mejor. Y para no ser más lento que Reno en redes cortas, CUBIC sigue la ventana estimada de Reno cuando esa es mayor (la **región amigable con Reno**).\n\n**BBR.** Google propuso en 2016 dejar de usar la pérdida como señal: BBR estima el **ancho de banda del cuello de botella** y el **RTT mínimo**, y manda a ese ritmo, con una ventana cercana al producto de los dos. Evita llenar las colas de los routers (menos latencia), a costa de convivir peor con flujos que sí reaccionan a pérdidas. Lo nombró L-108."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "La ventana de CUBIC y su tiempo de recuperación",
+      "tex": "W_{\\text{cubic}}(t) = C\\,(t-K)^3 + W_{\\max}, \\qquad K = \\sqrt[3]{\\tfrac{W_{\\max}\\,(1-\\beta_{\\text{cubic}})}{C}}, \\qquad C = 0{,}4,\\ \\beta_{\\text{cubic}} = 0{,}7",
+      "pie": "t es el tiempo desde que empezó la etapa de evitar congestión y W_max la ventana en la última pérdida. Con W_max = 100 paquetes, K ≈ 4,2 s: el tiempo para volver a la ventana donde se perdió, si no hay otra pérdida."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "AIMD hacia la equidad y CUBIC frente a Reno",
+      "lenguaje": "python",
+      "codigo": "# 1) AIMD: dos flujos comparten un enlace de capacidad 100 y convergen a la equidad\nC = 100.0\nx1, x2 = 80.0, 10.0\nfor paso in range(200):\n    if x1 + x2 > C:            # pérdida: los dos reducen a la mitad\n        x1, x2 = x1 / 2, x2 / 2\n    else:                       # sin pérdida: los dos suman 1\n        x1, x2 = x1 + 1, x2 + 1\n    if paso in (0, 10, 50, 199):\n        print(f\"paso {paso:3d}: x1 = {x1:5.1f}  x2 = {x2:5.1f}  diferencia = {abs(x1 - x2):5.2f}\")\n\n# 2) CUBIC frente a Reno después de una pérdida con ventana máxima de 100 paquetes\nC_cubic, beta = 0.4, 0.7             # valores de RFC 9438\nW_max = 100.0\nK = ((W_max * (1 - beta)) / C_cubic) ** (1 / 3)\nprint(f\"K = {K:.2f} s (tiempo para volver a W_max)\")\nrtt = 0.1\nfor t in [0, 1, 2, 3, K, 5, 6]:\n    w_cubic = C_cubic * (t - K) ** 3 + W_max\n    w_reno = W_max * 0.5 + t / rtt     # Reno: mitad y +1 paquete por RTT\n    print(f\"t = {t:4.2f} s  CUBIC = {w_cubic:6.1f}  Reno = {w_reno:6.1f}\")",
+      "pie": "Primera parte: dos flujos que empiezan muy desparejos (80 y 10) terminan repartiéndose el enlace casi igual. Segunda parte: con RTT de 100 ms, CUBIC recupera la ventana mucho antes que Reno; pasado K, Reno (que en una red de RTT corto sube 10 paquetes por segundo) supera a la curva cúbica, y por eso el RFC hace que CUBIC siga a Reno en esa región.",
+      "salida": "paso   0: x1 =  81.0  x2 =  11.0  diferencia = 70.00\npaso  10: x1 =  47.0  x2 =  12.0  diferencia = 35.00\npaso  50: x1 =  52.0  x2 =  34.5  diferencia = 17.50\npaso 199: x1 =  36.1  x2 =  35.9  diferencia =  0.27\nK = 4.22 s (tiempo para volver a W_max)\nt = 0.00 s  CUBIC =   70.0  Reno =   50.0\nt = 1.00 s  CUBIC =   86.7  Reno =   60.0\nt = 2.00 s  CUBIC =   95.6  Reno =   70.0\nt = 3.00 s  CUBIC =   99.3  Reno =   80.0\nt = 4.22 s  CUBIC =  100.0  Reno =   92.2\nt = 5.00 s  CUBIC =  100.2  Reno =  100.0\nt = 6.00 s  CUBIC =  102.3  Reno =  110.0"
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Ventana después de una pérdida con W_max = 100: CUBIC y Reno (RTT de 100 ms)",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "0 s",
+            "1 s",
+            "2 s",
+            "3 s",
+            "4 s",
+            "5 s",
+            "6 s",
+            "7 s",
+            "8 s"
+          ],
+          "datasets": [
+            {
+              "label": "CUBIC (sin región amigable)",
+              "data": [
+                70.0,
+                86.7,
+                95.6,
+                99.3,
+                100.0,
+                100.2,
+                102.3,
+                108.6,
+                121.7
+              ]
+            },
+            {
+              "label": "Reno",
+              "data": [
+                50,
+                60,
+                70,
+                80,
+                90,
+                100,
+                110,
+                120,
+                130
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "title": {
+                "display": true,
+                "text": "Ventana (paquetes)"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Calculado con la fórmula de CUBIC y los valores C = 0,4 y β = 0,7 del RFC 9438, y con Reno partiendo de la mitad y sumando un paquete por RTT. La meseta cerca de 100 es la cautela de CUBIC donde antes hubo pérdida."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Redes de centros de datos: miles de servidores, muchos caminos",
+      "md": "Un centro de datos tiene decenas de miles de servidores que se hablan entre sí todo el tiempo (MapReduce, entrenamiento distribuido, microservicios). La topología jerárquica clásica, con pocos switches enormes arriba, se vuelve el cuello de botella y es carísima.\n\n**Fat-tree.** Al-Fares, Loukissas y Vahdat (2008) propusieron armar la red con **switches iguales y baratos de $k$ puertos** en tres niveles: $k$ *pods*, cada uno con $k/2$ switches de borde y $k/2$ de agregación, y $(k/2)^2$ switches de núcleo. Un fat-tree de $k$ puertos soporta $k^3/4$ servidores: con switches de 48 puertos, 48 pods y **27.648 servidores**, con la misma capacidad de enlace en todos los niveles. Entre dos servidores de pods distintos hay $(k/2)^2$ caminos de igual largo.\n\n**ECMP.** Para usar esos caminos, cada switch reparte el tráfico con **multicamino de igual costo**: calcula un hash de la quíntupla del paquete (origen, destino, puertos, protocolo) y elige el camino según el resultado. Todos los paquetes de un flujo van por el mismo camino y no se desordenan. El problema: si dos flujos enormes (**elefantes**) caen en el mismo camino, ese enlace se satura aunque los otros estén libres. Por eso se estudian esquemas que reparten por ráfagas (*flowlets*) o que miden la carga.\n\n**DCTCP.** Dentro del centro de datos, las colas llenas agregan latencia a los mensajes cortos. DCTCP (RFC 8257) usa la marca **ECN** que ponen los switches cuando su cola supera un umbral: el emisor estima la fracción de bytes marcados, $\\alpha \\leftarrow (1-g)\\alpha + gM$, y reduce la ventana **en proporción**, $\\text{cwnd} \\leftarrow \\text{cwnd}\\,(1 - \\alpha/2)$, en vez de dividirla por dos. Con poca congestión recorta poco; con mucha, como Reno. Mantiene las colas cortas sin perder rendimiento. El RFC deja el valor de $g$ a la implementación y menciona que algunas usan 1/16."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Fat-tree, ECMP con elefantes y la reducción proporcional de DCTCP",
+      "lenguaje": "python",
+      "codigo": "import zlib\nfrom collections import Counter\n# 1) Fat-tree de k puertos (Al-Fares, Loukissas y Vahdat, 2008)\nfor k in (4, 16, 48):\n    hosts = k ** 3 // 4\n    switches = k * k + (k // 2) ** 2        # k pods de k switches más (k/2)^2 de núcleo\n    print(f\"k = {k:2d}: {k} pods, {hosts:6d} servidores, {switches:5d} switches, {(k // 2) ** 2} caminos entre pods\")\n\n# 2) ECMP: el switch elige el camino con un hash de la 5-tupla, así un flujo no se desordena\ncaminos = 4\nflujos = [(\"10.0.%d.%d\" % (i % 7, i % 251), \"10.1.0.9\", 40000 + i, 443, 6) for i in range(2000)]\nuso = Counter(zlib.crc32(repr(f).encode()) % caminos for f in flujos)\nprint(\"Flujos por camino con ECMP:\", [uso[c] for c in range(caminos)])\n# Pero si dos flujos \"elefante\" caen en el mismo camino, ese enlace se satura\nelefantes = [(\"10.0.0.1\", \"10.1.0.9\", 50001, 443, 6), (\"10.0.0.2\", \"10.1.0.9\", 50002, 443, 6), (\"10.0.0.3\", \"10.1.0.9\", 50007, 443, 6)]\nprint(\"Camino de cada elefante:\", [zlib.crc32(repr(f).encode()) % caminos for f in elefantes])\n\n# 3) DCTCP: la fracción marcada con ECN dice cuánto reducir\nalfa, g, cwnd = 0.0, 1 / 16, 100.0\nfor rtt, marcados in enumerate([0.0, 0.1, 0.3, 0.3, 0.05, 0.0]):\n    alfa = (1 - g) * alfa + g * marcados\n    if marcados > 0:\n        cwnd = cwnd * (1 - alfa / 2)\n    else:\n        cwnd += 1\n    print(f\"RTT {rtt}: marcado {marcados:.2f}  alfa {alfa:.3f}  ventana {cwnd:6.1f}\")",
+      "pie": "Con k = 48 el código reproduce los 27.648 servidores del paper. ECMP reparte bien 2000 flujos chicos, pero dos de los tres elefantes del ejemplo caen en el mismo camino. DCTCP recorta la ventana apenas un poco cuando solo se marca una fracción chica de los paquetes.",
+      "salida": "k =  4: 4 pods,     16 servidores,    20 switches, 4 caminos entre pods\nk = 16: 16 pods,   1024 servidores,   320 switches, 64 caminos entre pods\nk = 48: 48 pods,  27648 servidores,  2880 switches, 576 caminos entre pods\nFlujos por camino con ECMP: [489, 521, 487, 503]\nCamino de cada elefante: [3, 0, 0]\nRTT 0: marcado 0.00  alfa 0.000  ventana  101.0\nRTT 1: marcado 0.10  alfa 0.006  ventana  100.7\nRTT 2: marcado 0.30  alfa 0.025  ventana   99.4\nRTT 3: marcado 0.30  alfa 0.042  ventana   97.4\nRTT 4: marcado 0.05  alfa 0.042  ventana   95.3\nRTT 5: marcado 0.00  alfa 0.040  ventana   96.3"
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Redes definidas por software: programar la red desde un controlador",
+      "md": "En una red tradicional, cada router corre sus propios protocolos (OSPF, BGP) y decide solo: el **plano de control** (decidir por dónde va cada cosa) y el **plano de datos** (mover paquetes) viven en la misma caja, con software cerrado del fabricante. Cambiar el comportamiento de la red es configurar cientos de equipos uno por uno.\n\n**La idea de SDN.** Separar los planos: los switches solo hacen **coincidencia y acción** sobre una tabla, y un **controlador** centralizado (software común en un servidor) arma esas tablas con una visión global de la red. El paper de OpenFlow (McKeown y otros, 2008) define la tabla de flujos con tres campos por entrada: el **encabezado** que define el flujo, la **acción** y las **estadísticas** (paquetes, bytes y tiempo desde el último paquete). Las acciones básicas que todo switch OpenFlow debe soportar son reenviar por uno o más puertos, **mandar al controlador** (típicamente el primer paquete de un flujo nuevo, para que decida e instale una regla) y descartar.\n\n**Qué permite.** Ingeniería de tráfico con visión global, redes virtuales aisladas para distintos clientes de una nube, firewalls y balanceadores como programas, y experimentar con protocolos nuevos sin cambiar el hardware. El paso siguiente es programar también el plano de datos: con lenguajes como **P4**, el operador define qué encabezados se leen y qué tablas hay.\n\n**Qué cuesta.** El controlador es un punto crítico: si cae o se satura, la red no aprende rutas nuevas, así que se replica (con los protocolos de consenso de L-146). Y mandar el primer paquete de cada flujo al controlador agrega latencia, por lo que en la práctica se instalan reglas por adelantado para el tráfico conocido."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Un switch OpenFlow de juguete con controlador",
+      "lenguaje": "python",
+      "codigo": "import ipaddress\n# Un switch OpenFlow de juguete: tabla de flujos con prioridad, coincidencia y acción\ntabla = [  # (prioridad, coincidencia, acción)\n    (300, {\"dst_port\": 23}, \"descartar\"),                       # nada de telnet\n    (200, {\"dst\": \"10.0.2.0/24\"}, \"reenviar:3\"),\n    (100, {\"dst\": \"10.0.0.0/16\"}, \"reenviar:2\"),\n]\ncontadores = {i: 0 for i in range(len(tabla))}\n\ndef coincide(regla, pkt):\n    for campo, valor in regla.items():\n        if campo == \"dst\":\n            if ipaddress.ip_address(pkt[\"dst\"]) not in ipaddress.ip_network(valor):\n                return False\n        elif pkt.get(campo) != valor:\n            return False\n    return True\n\ndef controlador(pkt):           # ante un paquete sin regla, el controlador decide e instala una\n    red = str(ipaddress.ip_network(pkt[\"dst\"] + \"/24\", strict=False))\n    tabla.append((150, {\"dst\": red}, \"reenviar:4\"))\n    contadores[len(tabla) - 1] = 0\n    return \"enviado al controlador; regla nueva para \" + red\n\ndef procesar(pkt):\n    for i, (prio, regla, accion) in sorted(enumerate(tabla), key=lambda x: -x[1][0]):\n        if coincide(regla, pkt):\n            contadores[i] += 1\n            return accion\n    return controlador(pkt)\n\npaquetes = [{\"dst\": \"10.0.2.7\", \"dst_port\": 443}, {\"dst\": \"10.0.9.1\", \"dst_port\": 80},\n            {\"dst\": \"10.0.2.7\", \"dst_port\": 23}, {\"dst\": \"192.168.5.5\", \"dst_port\": 443},\n            {\"dst\": \"192.168.5.9\", \"dst_port\": 443}]\nfor p in paquetes:\n    print(p[\"dst\"], p[\"dst_port\"], \"->\", procesar(p))\nprint(\"Contadores por regla:\", contadores)",
+      "pie": "Las reglas se evalúan por prioridad: la de telnet gana aunque el destino también coincida con otra. El primer paquete a 192.168.5.x no tiene regla, va al controlador y este instala una; el segundo ya se reenvía directo.",
+      "salida": "10.0.2.7 443 -> reenviar:3\n10.0.9.1 80 -> reenviar:2\n10.0.2.7 23 -> descartar\n192.168.5.5 443 -> enviado al controlador; regla nueva para 192.168.5.0/24\n192.168.5.9 443 -> reenviar:4\nContadores por regla: {0: 1, 1: 1, 2: 1, 3: 1}"
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Plano de datos y plano de control en SDN",
+      "mermaid": "flowchart TD\n  APP[\"Aplicaciones: ingeniería de tráfico, firewall, balanceo\"] --> CTRL[\"Controlador SDN: visión global de la red\"]\n  CTRL -- \"instala reglas\" --> S1[\"Switch 1: tabla de flujos\"]\n  CTRL -- \"instala reglas\" --> S2[\"Switch 2: tabla de flujos\"]\n  P[\"Paquete nuevo\"] --> S1\n  S1 --> M{\"¿Coincide con alguna regla?\"}\n  M -- sí --> A[\"Acción: reenviar, descartar, modificar\"]\n  M -- no --> CTRL\n  A --> S2\n  S1 -. \"estadísticas\" .-> CTRL",
+      "pie": "El switch solo compara y actúa; las decisiones se toman en el controlador, que también recibe las estadísticas para la gestión."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Gestión de redes: del SNMP a la gestión con aprendizaje",
+      "md": "Gestionar una red es saber **qué está pasando** (monitoreo), **detectar lo que anda mal** (fallas, anomalías), **encontrar la causa** y **actuar**. El marco clásico se resume en las siglas FCAPS: fallas, configuración, contabilidad, desempeño (*performance*) y seguridad.\n\n**SNMP y la MIB.** El protocolo clásico es SNMP. Su arquitectura (RFC 3411) tiene **gestores**, que piden datos y reciben notificaciones, y **agentes** en cada equipo, que responden y avisan. Los datos se organizan como objetos en una **base de información de gestión** (MIB): por ejemplo, el contador de bytes que entraron por cada interfaz. Las operaciones son de lectura (Get, GetNext, GetBulk), de escritura (Set) y de notificación (Trap, Inform). Un detalle práctico: los contadores son acumulados y **dan la vuelta** al llegar a su máximo ($2^{32}$ en los de 32 bits), así que la tasa se calcula con la diferencia **módulo** $2^{32}$.\n\n**Flujos.** Para saber **quién** usa la red, no alcanza con contar bytes por interfaz: se exportan **registros de flujo**. IPFIX (RFC 7011, heredero de NetFlow v9) define un flujo como un conjunto de paquetes que pasan por un punto de observación durante un intervalo y comparten propiedades (origen, destino, puertos, protocolo). Un exportador manda los registros a un colector, que los usa para facturación, planificación de capacidad y detección de ataques. Hoy, además, los equipos mandan **telemetría por flujo continuo** (*streaming telemetry*) en vez de esperar que alguien les pregunte.\n\n**Gestión con aprendizaje (AIOps).** Con miles de indicadores (KPI) por minuto, nadie puede mirar gráficos. Lo que enseña la materia de Tsinghua es el kit para automatizarlo:\n- **Ingeniería de características**: de cada serie, nivel, tendencia, estacionalidad diaria y semanal, y residuos.\n- **Distancias y similitud**: la euclídea compara punto a punto y castiga un pico corrido unos minutos; el **alineamiento temporal dinámico** (DTW) permite estirar el tiempo y reconoce la misma forma desplazada.\n- **Agrupamiento**: juntar KPI que se comportan igual (k-medoides con DTW) para vigilar un representante por grupo y no mil curvas.\n- **Segmentación y puntos de cambio**: encontrar cuándo cambió el nivel o la varianza (un despliegue, una falla), con CUSUM (C-5704) o con segmentación binaria, que busca el corte que más reduce la varianza y repite en cada mitad.\n- **Detección de anomalías**: con reglas, con modelos estadísticos de la serie (L-135) o con redes. Donut (Xu y otros, 2018, del grupo de Dan Pei con Alibaba) usa un autoencoder variacional sobre ventanas de KPI estacionales y reporta mejores puntajes F de entre 0,75 y 0,9 en KPI de una gran empresa de Internet, sin etiquetas."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Contador SNMP que da la vuelta, DTW contra euclídea y segmentación de latencias",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n# 1) Contador SNMP de 32 bits (ifInOctets): la tasa se calcula con la diferencia, cuidando la vuelta a cero\nMAX = 2 ** 32\nlect = [4_294_000_000, 4_294_967_000, 1_200_000, 76_200_000]   # una lectura cada 60 s\nfor a, b in zip(lect, lect[1:]):\n    d = (b - a) % MAX\n    print(f\"bytes en 60 s: {d:>11,d}  ->  {d * 8 / 60 / 1e6:6.2f} Mbit/s\")\n\n# 2) Distancia DTW entre curvas de un indicador (KPI): el mismo pico corrido en el tiempo\ndef dtw(a, b):\n    n, m = len(a), len(b)\n    D = np.full((n + 1, m + 1), np.inf); D[0, 0] = 0\n    for i in range(1, n + 1):\n        for j in range(1, m + 1):\n            D[i, j] = abs(a[i - 1] - b[j - 1]) + min(D[i - 1, j], D[i, j - 1], D[i - 1, j - 1])\n    return D[n, m]\nt = np.arange(48)\npico = lambda c: np.exp(-((t - c) / 3.0) ** 2)\na, b, c = pico(20), pico(24), 0.3 * np.ones(48)\nprint(f\"Euclídea a-b {np.linalg.norm(a - b):.2f}  a-plana {np.linalg.norm(a - c):.2f}\")\nprint(f\"DTW       a-b {dtw(a, b):.2f}  a-plana {dtw(a, c):.2f}\")\n\n# 3) Segmentación: dónde cambió el nivel de la latencia (búsqueda binaria del mejor corte)\nrng = np.random.default_rng(1)\nlat = np.r_[rng.normal(120, 8, 70), rng.normal(150, 8, 50), rng.normal(125, 8, 60)]\ndef mejor_corte(x):\n    costo = [np.var(x[:k]) * k + np.var(x[k:]) * (len(x) - k) for k in range(5, len(x) - 5)]\n    k = int(np.argmin(costo)) + 5\n    return k, np.var(x) * len(x) - costo[k - 5]\ndef segmentar(x, ini=0, umbral=2000):\n    if len(x) < 20:\n        return []\n    k, ganancia = mejor_corte(x)\n    if ganancia < umbral:\n        return []\n    return segmentar(x[:k], ini, umbral) + [ini + k] + segmentar(x[k:], ini + k, umbral)\nprint(\"Puntos de cambio encontrados:\", segmentar(lat), \"(verdaderos: 70 y 120)\")",
+      "pie": "La segunda lectura del contador es menor que la primera porque dio la vuelta: la diferencia módulo 2³² da el valor correcto. Para la distancia euclídea, el mismo pico corrido 4 minutos está casi tan lejos como una línea plana; para DTW está a distancia cero. La segmentación binaria encuentra los dos cambios de nivel simulados (en 70 y 120) con un minuto de error.",
+      "salida": "bytes en 60 s:     967,000  ->    0.13 Mbit/s\nbytes en 60 s:   1,200,296  ->    0.16 Mbit/s\nbytes en 60 s:  75,000,000  ->   10.00 Mbit/s\nEuclídea a-b 2.10  a-plana 2.21\nDTW       a-b 0.00  a-plana 14.50\nPuntos de cambio encontrados: [70, 121] (verdaderos: 70 y 120)"
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: AIMD en tres ciclos",
+      "md": "Un enlace de capacidad 10. Dos flujos empiezan con 8 y 2. Cada paso, si la suma supera 10, los dos se dividen por dos; si no, los dos suman 1.",
+      "pasos": [
+        "Paso 1: 8 + 2 = 10, no supera: 9 y 3. Paso 2: 12 > 10, se dividen: 4,5 y 1,5. Diferencia: de 6 a 3.",
+        "Pasos 3 a 5: suman de a 1 hasta 7,5 y 4,5; en el paso 6 la suma, 12, supera la capacidad y se dividen: 3,75 y 2,25. Diferencia: 1,5.",
+        "Los pasos aditivos mantienen la diferencia y cada reducción la parte por la mitad: 6 → 3 → 1,5 → 0,75.",
+        "Después de $n$ reducciones la diferencia es $6/2^n$: converge a cero, y los dos flujos oscilan alrededor de 5.",
+        "Si en vez de dividir los dos restaran lo mismo (reducción aditiva), la diferencia nunca bajaría: por eso la reducción tiene que ser multiplicativa."
+      ]
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Mecanismos y su idea en una línea",
+      "columnas": [
+        "Mecanismo",
+        "Problema que resuelve",
+        "Idea",
+        "Costo"
+      ],
+      "filas": [
+        [
+          "AIMD (Reno)",
+          "repartir sin coordinación",
+          "sumar 1, dividir por 2",
+          "lento en enlaces rápidos y lejanos"
+        ],
+        [
+          "CUBIC",
+          "aprovechar enlaces rápidos",
+          "ventana cúbica en el tiempo",
+          "llena las colas antes de perder"
+        ],
+        [
+          "BBR",
+          "latencia por colas llenas",
+          "medir ancho de banda y RTT mínimo",
+          "convive peor con flujos por pérdidas"
+        ],
+        [
+          "Fat-tree",
+          "cuello de botella en el núcleo",
+          "muchos switches baratos iguales",
+          "muchos cables y caminos para gestionar"
+        ],
+        [
+          "ECMP",
+          "usar todos los caminos",
+          "hash de la quíntupla",
+          "choques de elefantes"
+        ],
+        [
+          "DCTCP",
+          "colas largas en el centro de datos",
+          "ECN y reducción proporcional",
+          "requiere switches con ECN"
+        ],
+        [
+          "SDN",
+          "red difícil de cambiar",
+          "controlador central programable",
+          "el controlador es crítico"
+        ],
+        [
+          "AIOps",
+          "miles de KPI imposibles de mirar",
+          "distancias, grupos, cambios y anomalías",
+          "falsas alarmas si no se calibra"
+        ]
+      ]
+    },
+    {
+      "tipo": "analogia",
+      "titulo": "La autopista y el semáforo inteligente",
+      "md": "El control de congestión es como manejar en una autopista sin radio: cada auto acelera hasta que ve luces de freno (una pérdida) y entonces frena fuerte; así todos terminan yendo parecido. BBR es el conductor que mira el GPS con el tránsito en vivo y va a la velocidad que la ruta permite sin pegarse al de adelante. Un fat-tree es una ciudad con muchas avenidas paralelas en vez de una sola autopista, y SDN es la central de tránsito que programa todos los semáforos a la vez en lugar de que cada esquina decida sola."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Errores comunes",
+      "columnas": [
+        "Error",
+        "Por qué pasa",
+        "Cómo evitarlo"
+      ],
+      "filas": [
+        [
+          "Creer que más ancho de banda arregla la latencia",
+          "las colas se llenan igual",
+          "mirar el RTT bajo carga; BBR o DCTCP"
+        ],
+        [
+          "Calcular la tasa con un contador sin cuidar la vuelta",
+          "da negativa o enorme",
+          "diferencia módulo 2³² (o contadores de 64 bits)"
+        ],
+        [
+          "Suponer que ECMP reparte bien siempre",
+          "funciona con muchos flujos chicos",
+          "vigilar los elefantes por camino"
+        ],
+        [
+          "Comparar curvas de KPI con distancia euclídea",
+          "es lo más simple",
+          "DTW si importa la forma y no el instante exacto"
+        ],
+        [
+          "Alertar por umbral fijo en series estacionales",
+          "el lunes a las 9 siempre hay pico",
+          "modelar la estacionalidad antes de detectar"
+        ],
+        [
+          "Un solo controlador SDN",
+          "simplifica el diseño",
+          "replicarlo con consenso"
+        ]
+      ]
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: la red y el tablero de un proveedor",
+      "md": "Con el código de la lección:",
+      "pasos": [
+        "Calculá K de CUBIC para W_max = 1000 paquetes. ¿Cuánto tarda en volver a W_max? Compará con lo que tardaría Reno con RTT de 100 ms desde la mitad.",
+        "¿Cuántos servidores soporta un fat-tree con switches de 64 puertos? ¿Cuántos switches de núcleo tiene?",
+        "En el código de DCTCP, poné 100 % de paquetes marcados durante 5 RTT. ¿A cuánto baja la ventana? Compará con dividir por dos cinco veces.",
+        "En el switch de juguete, agregá una regla de prioridad 250 que mande a la puerta 5 todo lo que vaya al puerto 443 de 10.0.2.0/24. ¿Qué paquetes cambian de destino?",
+        "En la segmentación, bajá el salto de 150 a 130 ms en el tramo del medio. ¿Sigue encontrando los dos cambios? Probá subir y bajar el umbral.",
+        "Solución guía: (1) K = ∛(1000 × 0,3 / 0,4) ≈ 9,1 s; Reno necesita 500 RTT = 50 s; (2) 64³/4 = 65.536 servidores y 32² = 1024 switches de núcleo; (3) α sube poco a poco (con g = 1/16, 1 − (15/16)⁵ ≈ 0,28), así que la ventana baja mucho menos que con cinco divisiones por dos; (4) solo el primer paquete (10.0.2.7, puerto 443); (5) con un salto más chico la ganancia del corte baja y puede hacer falta bajar el umbral."
+      ]
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "La red funciona por **reglas locales que dan un orden global**: AIMD divide la injusticia por dos en cada pérdida, CUBIC y BBR adaptan esa idea a enlaces rápidos y a colas cortas, y en el centro de datos muchos caminos baratos (fat-tree y ECMP) más señales tempranas (DCTCP) reemplazan al switch gigante. SDN centraliza las decisiones en software, y la gestión moderna convierte contadores y flujos en series que se comparan, agrupan y segmentan para encontrar el problema antes que el usuario."
+    }
+  ],
+  "resumen": [
+    "AIMD suma 1 y divide por 2: las reducciones multiplicativas parten la diferencia entre flujos a la mitad y el reparto converge a la equidad.",
+    "CUBIC hace crecer la ventana como una cúbica del tiempo (C = 0,4, β = 0,7) y se aplana donde hubo pérdida; BBR mide ancho de banda y RTT mínimo en vez de esperar pérdidas.",
+    "Un fat-tree de k puertos soporta k³/4 servidores con switches iguales; ECMP reparte flujos por hash y DCTCP reduce la ventana en proporción a la fracción marcada con ECN.",
+    "SDN separa el plano de control, en un controlador, del plano de datos, que hace coincidencia y acción sobre tablas de flujos.",
+    "SNMP lee contadores de la MIB (con cuidado de la vuelta a cero) e IPFIX exporta registros de flujo; la telemetría continua los reemplaza de a poco.",
+    "La gestión con aprendizaje usa características, distancias como DTW, agrupamiento, segmentación y detección de anomalías sobre miles de KPI."
+  ],
+  "glosario": [
+    {
+      "es": "Control de congestión",
+      "en": "congestion control",
+      "def": "Mecanismos con los que cada emisor ajusta cuánto manda para no saturar la red y repartirla con los demás."
+    },
+    {
+      "es": "Centro de datos",
+      "en": "data center",
+      "def": "Edificio con miles de servidores y la red que los conecta entre sí y con Internet."
+    },
+    {
+      "es": "Redes definidas por software",
+      "en": "software-defined networking (SDN)",
+      "def": "Arquitectura que separa el plano de control, en un controlador programable, del plano de datos de los switches."
+    },
+    {
+      "es": "SNMP",
+      "en": "Simple Network Management Protocol",
+      "def": "Protocolo estándar con el que un gestor lee y modifica datos de gestión de los equipos de red y recibe sus notificaciones."
+    },
+    {
+      "es": "Alineamiento temporal dinámico",
+      "en": "dynamic time warping",
+      "def": "Distancia entre dos series que permite estirar o comprimir el tiempo para alinear formas parecidas."
+    },
+    {
+      "es": "Detección de puntos de cambio",
+      "en": "change point detection",
+      "def": "Encontrar los instantes en que cambia la distribución de una serie, por ejemplo su nivel o su varianza."
+    },
+    {
+      "es": "Detección de anomalías",
+      "en": "anomaly detection",
+      "def": "Identificar datos que se apartan del comportamiento esperado."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Dos flujos con AIMD empiezan con 80 y 10 en un enlace de 100. ¿Por qué terminan parejos?",
+      "opciones": [
+        "Porque sumar 1 achica la diferencia en cada paso",
+        "Porque dividir los dos por 2 parte la diferencia a la mitad en cada pérdida",
+        "Porque el router les asigna la mitad del enlace a cada uno",
+        "Porque el flujo grande pierde más paquetes y se apaga"
+      ],
+      "correcta": 1,
+      "explicacion": "El paso aditivo deja la diferencia igual y el multiplicativo la divide por 2: tras varias pérdidas, tiende a cero."
+    },
+    {
+      "pregunta": "Con CUBIC, W_max = 100 paquetes, C = 0,4 y β = 0,7, ¿cuánto vale K?",
+      "opciones": [
+        "Unos 4,2 segundos",
+        "Unos 30 segundos",
+        "Unos 0,7 segundos",
+        "Unos 100 RTT"
+      ],
+      "correcta": 0,
+      "explicacion": "K = ∛(100 × 0,3 / 0,4) = ∛75 ≈ 4,22 s: el tiempo para volver a la ventana de la última pérdida."
+    },
+    {
+      "pregunta": "Un fat-tree con switches de 48 puertos, ¿cuántos servidores soporta?",
+      "opciones": [
+        "2304 servidores, 48 por 48",
+        "27.648 servidores, k³/4",
+        "110.592 servidores, k³",
+        "576 servidores, (k/2)²"
+      ],
+      "correcta": 1,
+      "explicacion": "Al-Fares y otros: k³/4 = 48³/4 = 27.648 servidores."
+    },
+    {
+      "pregunta": "En un switch OpenFlow llega un paquete que no coincide con ninguna regla. ¿Qué suele pasar?",
+      "opciones": [
+        "El switch lo manda al controlador, que decide e instala una regla",
+        "El switch calcula la ruta con OSPF por su cuenta",
+        "El switch lo descarta siempre, por seguridad",
+        "El switch lo reenvía por todos los puertos para siempre"
+      ],
+      "correcta": 0,
+      "explicacion": "Mandar al controlador es una de las tres acciones básicas de OpenFlow: típicamente para el primer paquete de un flujo nuevo."
+    },
+    {
+      "pregunta": "Querés agrupar KPI de servidores con el mismo pico diario aunque esté corrido unos minutos. ¿Qué distancia usás?",
+      "opciones": [
+        "Euclídea, porque compara punto a punto",
+        "DTW, porque alinea formas desplazadas en el tiempo",
+        "La diferencia de los promedios diarios",
+        "La correlación con una línea constante"
+      ],
+      "correcta": 1,
+      "explicacion": "La euclídea castiga el desplazamiento; DTW estira el tiempo y reconoce la misma forma corrida."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Tsinghua University, Advanced Computing: Curriculum (Advance Computer Networks, Dan LI; Advanced Network Management, Dan PEI)",
+      "url": "https://ac.cs.tsinghua.edu.cn/curriculum.html"
+    },
+    {
+      "nombre": "RFC 9438: CUBIC for Fast and Long-Distance Networks (IETF, 2023)",
+      "url": "https://www.rfc-editor.org/rfc/rfc9438"
+    },
+    {
+      "nombre": "RFC 8257: Data Center TCP (DCTCP) (IETF, 2017)",
+      "url": "https://www.rfc-editor.org/rfc/rfc8257"
+    },
+    {
+      "nombre": "Al-Fares, Loukissas y Vahdat (2008), A Scalable, Commodity Data Center Network Architecture, SIGCOMM",
+      "url": "https://www.cs.princeton.edu/courses/archive/fall10/cos597B/papers/fattree-sigcomm08.pdf"
+    },
+    {
+      "nombre": "McKeown y otros (2008), OpenFlow: Enabling Innovation in Campus Networks",
+      "url": "https://web.stanford.edu/class/cs244/papers/openflow.pdf"
+    },
+    {
+      "nombre": "RFC 3411: An Architecture for Describing SNMP Management Frameworks (IETF, 2002)",
+      "url": "https://www.rfc-editor.org/rfc/rfc3411"
+    },
+    {
+      "nombre": "RFC 7011: Specification of the IPFIX Protocol for the Exchange of Flow Information (IETF, 2013)",
+      "url": "https://www.rfc-editor.org/rfc/rfc7011"
+    },
+    {
+      "nombre": "Xu y otros (2018), Unsupervised Anomaly Detection via Variational Auto-Encoder for Seasonal KPIs in Web Applications (Donut), WWW",
+      "url": "https://arxiv.org/pdf/1802.03903"
+    }
+  ],
+  "verificado": "2026-12-24"
+}

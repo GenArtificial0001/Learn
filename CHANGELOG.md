@@ -10,6 +10,14 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.87.0] - 2026-12-24
+
+### Agregado
+- **Revisión del Programa de Estudio Learn, maestrías (segunda parte)**: revisados los 141 temas del MS in CS de Stanford, la Maestría en IA de NUS, la MSc in AI de NTU, el MIDS de Berkeley, Advanced Computing de Tsinghua y el MPhil MLMI de Cambridge. 90 temas que apuntaban a lecciones incompletas ahora enlazan las que los desarrollan.
+- **18 lecciones nuevas del Programa de Estudio Learn**: POMDP (L-620), RL offline (L-621), multitarea y metaaprendizaje (L-622), interpretabilidad causal (L-623), diálogo hablado (L-624), aprendizaje profundo 3D (L-640), ML confiable: ataques, robustez certificada y desaprendizaje (L-641), minería de texto (L-643), econometría aplicada (L-660), experimentos aleatorizados (L-661), bases de datos distribuidas (L-662), redes avanzadas (L-663), recuperación de información web (L-664), gestión de proyectos de software (L-665), interacción humano-computadora (L-666), TrueSkill y modelos de temas con LDA (L-680), auditoría algorítmica y equidad (L-681), síntesis de voz (L-682) e interfaces cerebro-máquina (L-683). Las lecciones que dos programas pedían por separado (POMDP, síntesis de voz, LDA) quedaron escritas una sola vez.
+- **Lecciones ampliadas**: C-5101, C-5102, C-5103, C-5303, C-5402, C-5403, C-5404, C-5604, C-5605, C-5702, C-5703 y C-5704. Preguntas nuevas en el examen final y términos nuevos en el diccionario.
+- **Criterio del responsable** en el status y en UPDATE.md: un tema entra por el conocimiento que aporta para ser experto, venga del programa o proveedor que venga.
+
 ## [1.86.0] - 2026-12-24
 
 ### Agregado

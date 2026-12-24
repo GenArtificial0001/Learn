@@ -4,7 +4,7 @@ Este archivo lo arma `tools/revision_programa.py` a partir de `revision-programa
 
 ## Objetivo
 
-Que el Programa de Estudio Learn tenga todo lo que enseñan los programas que sigue Learn (doctorados, maestrías, posgrados, grados, terciarios, certificaciones y cursos), cada tema al nivel del programa de origen, para estudiar en un solo lugar sin dejar nada afuera. Cada tema queda escrito una sola vez: si dos programas piden lo mismo, se amplía o se escribe una sola lección y se enlaza desde los dos.
+Que el Programa de Estudio Learn tenga todo lo que enseñan los programas que sigue Learn (doctorados, maestrías, posgrados, grados, terciarios, certificaciones y cursos), cada tema al nivel del programa de origen, para estudiar en un solo lugar sin dejar nada afuera. Cada tema queda escrito una sola vez: si dos programas piden lo mismo, se amplía o se escribe una sola lección y se enlaza desde los dos. Criterio del responsable (24/12/2026): primero se termina el Programa de Estudio Learn con todo lo necesario para ser experto. Un tema entra por el conocimiento que aporta, nunca por el programa o el proveedor del que viene: si Platzi, AWS o cualquier curso trae conocimiento necesario, se suma.
 
 ## Método
 
@@ -21,15 +21,15 @@ Se revisa tema por tema, por tandas de hasta 40 temas de un mismo programa (data
 
 - **importante**: Hace falta para ser experto en IA o es central en el programa de origen. Se escribe.
 - **a_medias**: Útil pero acotado (una herramienta, un detalle de un proveedor, un tema de borde). Se escribe en versión corta.
-- **omitir**: Trámite, detalle de una plataforma comercial o tema ajeno a la IA. No se escribe hasta que el responsable decida.
+- **omitir**: Solo lo que no hace falta para ser experto: pasos de una consola o de un producto puntual sin concepto detrás, trámites, o temas ajenos a la IA y a sus bases (por ejemplo idioma o liderazgo). Si detrás hay un concepto, se extrae y se escribe el concepto. No se escribe hasta que el responsable decida.
 
 ## Avance
 
-Temas a revisar: 3773 (más 67 requisitos administrativos que no se revisan). Revisados: 185.
+Temas a revisar: 3773 (más 67 requisitos administrativos que no se revisan). Revisados: 326.
 
 | Escalón | Temas | Revisados |
 |---|---|---|
-| maestrias | 372 | 125 |
+| maestrias | 372 | 266 |
 | posgrados | 456 | 10 |
 | doctorado | 237 | 10 |
 | universitario | 747 | 10 |
@@ -37,7 +37,7 @@ Temas a revisar: 3773 (más 67 requisitos administrativos que no se revisan). Re
 | terciario | 218 | 10 |
 | cursos | 1520 | 10 |
 
-Resultados: completo: 65, superficial: 52, mal_vinculado: 62, sin_leccion: 6.
+Resultados: completo: 74, superficial: 94, mal_vinculado: 152, sin_leccion: 6.
 
 ## Tandas
 
@@ -48,14 +48,14 @@ Resultados: completo: 65, superficial: 52, mal_vinculado: 62, sin_leccion: 6.
 | maestrias-02 | jhu-ms-ai | 39 | hecha | Claude Duet |
 | maestrias-03 | duke-aipi | 17 | hecha | Claude Duet |
 | maestrias-04 | mit-sloan-mban | 15 | hecha | Claude Duet |
-| maestrias-05 | stanford-mscs-ia | 40 | en curso | Claude Duet |
-| maestrias-06 | stanford-mscs-ia | 1 | en curso | Claude Duet |
+| maestrias-05 | stanford-mscs-ia | 40 | hecha | Claude Duet |
+| maestrias-06 | stanford-mscs-ia | 1 | hecha | Claude Duet |
 | maestrias-07 | cmu-ms-machine-learning | 21 | hecha | Claude Duet |
-| maestrias-08 | nus-maestria-ia | 16 | en curso | Claude Duet |
-| maestrias-09 | ntu-msc-ai | 18 | en curso | Claude Duet |
-| maestrias-10 | berkeley-mids | 18 | en curso | Claude Duet |
-| maestrias-11 | cambridge-mphil-mlmi | 29 | en curso | Claude Duet |
-| maestrias-12 | tsinghua-advanced-computing | 23 | en curso | Claude Duet |
+| maestrias-08 | nus-maestria-ia | 16 | hecha | Claude Duet |
+| maestrias-09 | ntu-msc-ai | 18 | hecha | Claude Duet |
+| maestrias-10 | berkeley-mids | 18 | hecha | Claude Duet |
+| maestrias-11 | cambridge-mphil-mlmi | 29 | hecha | Claude Duet |
+| maestrias-12 | tsinghua-advanced-computing | 23 | hecha | Claude Duet |
 | maestrias-13 | eth-msc-data-science | 30 | pendiente |  |
 | maestrias-14 | imperial-msc-ai | 22 | pendiente |  |
 | maestrias-15 | uba-maestria-explotacion-datos | 18 | pendiente |  |
@@ -196,7 +196,7 @@ Estado: **hecho** (se escribió o amplió la lección), **espera decisión** (qu
 | 2 | aws-aip-c01 | Gobierno y cumplimiento: model cards, linaje de datos, auditoría y monitoreo de deriva y a | superficial | a_medias | hecho | Se amplió C-2003 con código real para activar el registro de invocaciones, crear una model card, filtro de métricas y alarma de abuso, la consulta de Logs Insights por usuario, un juguete que corre de |
 | 3 | google-cloud-genai-leader | Conceptos, casos de uso y enfoques de ML de la IA generativa | sin_leccion | importante | hecho | Se escribió L-501 (D10) con los conceptos de la guía, el criterio de tres preguntas para generativa, tradicional o híbrido, la tabla de casos de uso por crear, resumir, descubrir y automatizar, los tr |
 | 4 | aws-aip-c01 | Patrones de aplicación y herramientas: interfaces con streaming, Amplify y OpenAPI, Bedroc | superficial | a_medias | hecho | Se amplió C-2002 con los límites de API Gateway frente al streaming, un contrato OpenAPI con streaming y límites, BDA paso a paso con código real asíncrono y umbral de revisión humana, la consulta rea |
-| 5 | platzi-ai-software-engineer | Cómo guardar embeddings en Parquet para la nube | superficial | omitir | espera decisión | Se explica en un párrafo por qué Parquet (por columnas, comprime, se calcula una vez) y qué hace el curso, pero no hay ningún procedimiento: falta el código que arma el DataFrame con id, título, texto |
+| 5 | platzi-ai-software-engineer | Cómo guardar embeddings en Parquet para la nube | superficial | a_medias | pendiente | Se explica en un párrafo por qué Parquet (por columnas, comprime, se calcula una vez) y qué hace el curso, pero no hay ningún procedimiento: falta el código que arma el DataFrame con id, título, texto |
 | 6 | hugging-face-cursos | 11 – Fine-tuning de LLMs | superficial | importante | hecho | Se amplió C-2502 (cap. 11) con plantillas de chat ChatML y apply_chat_template (código que corre con Jinja), el procedimiento de evaluación antes y después con lighteval y una comparación pareada que  |
 | 7 | platzi-desarrollo-aplicaciones-ia | Bot jefe: cómo coordinar toda tu flota de bots | superficial | a_medias | hecho | Se amplió C-0813 con las cuatro partes de las instrucciones del bot jefe, instrucciones de ejemplo, qué hacer cuando un especialista falla o una aprobación vence, un ejemplo resuelto de una delegación |
 | 8 | utokyo-doctorado-informatica | Requisito de ética: cursos de ética de Ingeniería, Ciencias o la escuela de posgrado (por  | superficial | importante | hecho | Se escribió L-540 (FFP con criterios de la ORI, caso Schön, mejor semilla y fuga con código, ICMJE y CRediT, Belmont, uso dual y conflicto de interés, caso analizado) y se la enlazó con L-126 y L-065. |
@@ -204,7 +204,7 @@ Estado: **hecho** (se escribió o amplió la lección), **espera decisión** (qu
 | 10 | jhu-ms-ai | RAG agéntico | superficial | importante | hecho | Se amplió C-1803 con Self-RAG, CRAG, Adaptive-RAG y varios saltos con su mecanismo, una tabla comparativa, cómo se evalúa (recall@k, fidelidad, abstención, costo y latencia), un juguete que corre comp |
 | 11 | nus-maestria-ia | CS5339 Teoría y algoritmos para el aprendizaje automático (Theory and Algorithms for Machi | superficial | importante | hecho | Se escribió L-541 (clase finita realizable y agnóstica demostradas, VC y lema de Sauer, Rademacher y clases lineales, márgenes, convergencia de SGD con código) y se la enlazó con C-5303 y L-026. |
 | 12 | berkeley-mids | Visualización de datos | superficial | a_medias | hecho | Se amplió C-5504 con la gramática de gráficos en Altair (exploratorio, explicativo y tablero con pincel), mapas de color perceptualmente uniformes con la luminosidad de viridis y jet calculada, intera |
-| 13 | duke-aipi | AIPI 503: bootcamp online de Python y matemática para ciencia de datos (NumPy, Pandas, Mat | superficial | omitir | espera decisión | La parte de Python, NumPy, Pandas y Matplotlib está completa, con código, simulacro y criterio de suficiencia. La 'matemática para ciencia de datos' queda en estadística descriptiva, producto punto y  |
+| 13 | duke-aipi | AIPI 503: bootcamp online de Python y matemática para ciencia de datos (NumPy, Pandas, Mat | superficial | importante | pendiente | La parte de Python, NumPy, Pandas y Matplotlib está completa, con código, simulacro y criterio de suficiencia. La 'matemática para ciencia de datos' queda en estadística descriptiva, producto punto y  |
 | 14 | eth-msc-data-science | 401-4944-20 Matemática de la ciencia de datos (Mathematics of Data Science) | superficial | importante | hecho | Se escribió L-542 (concentración, JL con demostración, Marchenko-Pastur y BBP medidos, norma nuclear con soft-impute, Cheeger con corte por barrido, NSP y transición de fase de la norma 1). |
 | 15 | ntu-msc-ai | AI6125 Sistemas multiagente (Multi-Agent System) | superficial | importante | hecho | Se amplió C-5404 con red de contratos y FIPA-ACL, agentes BDI, DCOP, asignación óptima contra subasta golosa, núcleo y Shapley, votación (Borda, Condorcet, Arrow, Gibbard-Satterthwaite), código, ejemp |
 | 16 | eth-msc-data-science | 263-5902-00 Visión por computadora (Computer Vision) | superficial | importante | hecho | Se enlazó el tema a L-169, L-170, L-057, L-063, L-043 y L-150, que cubren formación de imagen, calibración, varias vistas, flujo óptico, bordes, detección y segmentación; y se amplió L-169 con puntos  |
@@ -219,13 +219,16 @@ Estado: **hecho** (se escribió o amplió la lección), **espera decisión** (qu
 | 25 | fiuba-ceia | Descripción de imágenes | sin_leccion | importante | hecho | Se escribió la lección nueva L-520, que cubre la descripción de imágenes completa (codificador CNN + decodificador recurrente, atención, entrenamiento, decodificación voraz y en haz, transformers y BL |
 | 26 | eth-cas-ai-data-ml | El hardware de hoy | mal_vinculado | a_medias | hecho | Se reasignó el tema a L-104 y se le sumó un bloque sobre la TPU y los aceleradores especializados (ASIC, MXU, arreglo sistólico) con una tabla CPU, GPU y TPU |
 | 27 | stanford-ai-graduate-certificate | Exact and approximate inference methods | superficial | importante | hecho | Se escribió L-543 (ancho de árbol y mínimo relleno, suma-producto y max-producto, árbol de cliques, BP con ciclos, campo medio y Metropolis-Hastings contra la solución exacta) y se sumó L-112 a la cob |
-| 28 | utn-lic-inteligencia-artificial | Introducción, antecedentes y fundamentación | superficial | omitir | espera decisión | L-064 desarrolla muy bien la pregunta de investigación, los objetivos, el método y el criterio de éxito, pero la introducción, los antecedentes y la fundamentación aparecen solo en una oración, un nod |
+| 28 | utn-lic-inteligencia-artificial | Introducción, antecedentes y fundamentación | superficial | a_medias | pendiente | L-064 desarrolla muy bien la pregunta de investigación, los objetivos, el método y el criterio de éxito, pero la introducción, los antecedentes y la fundamentación aparecen solo en una oración, un nod |
 | 29 | stanford-cs336 | Gated DeltaNet (y variantes) | superficial | importante | hecho | Se amplió la sección 5 de C-1204 con la derivación de la regla delta como paso de gradiente (tabla de objetivos en línea), la forma por bloques con representación WY verificada contra la recurrente en |
-| 30 | jku-bsc-ai | Seminar in AI | sin_leccion | omitir | espera decisión | El seminario consiste en elegir un tema de investigación, leer los papers principales con criterio, presentarlos frente al grupo y responder preguntas; L-064 trata plantear objetivos y método de un pr |
+| 30 | jku-bsc-ai | Seminar in AI | sin_leccion | a_medias | pendiente | El seminario consiste en elegir un tema de investigación, leer los papers principales con criterio, presentarlos frente al grupo y responder preguntas; L-064 trata plantear objetivos y método de un pr |
 | 31 | utn-lic-inteligencia-artificial | Búsquedas en espacio de estado y en espacio de solución | superficial | a_medias | hecho | Se agregó L-004 al tema y se sumó a L-004 el contraste entre espacio de estados y espacio de soluciones con las 8 reinas planteadas de las dos maneras, código que cuenta los estados de cada formulació |
 | 32 | tsinghua-clase-ia | Algorithm Design 算法设计 | sin_leccion | importante | hecho | Se escribió L-544 (divide y vencerás con teorema maestro y Karatsuba, voraces con argumento de intercambio, programación dinámica con edición, mochila y Bellman-Ford) y se reasignó el tema a L-544, L- |
 | 33 | jku-bsc-ai | Learning from Usergenerated Data | sin_leccion | importante | hecho | Lección nueva L-521 (sistemas de recomendación: colaborativo usuario-usuario e ítem-ítem con similitud a mano, ALS con retroalimentación implícita, por contenido, precisión@k, recall@k y nDCG a mano,  |
 | 34 | duke-aipi | MENG 540 Gestión de industrias de alta tecnología | superficial | omitir | espera decisión | C-1903 da una sección sobre pasar de hacer a liderar y la tabla de Thomas-Kilmann; liderazgo, comunicación, trabajo en equipo y liderazgo ético quedan resumidos. Es gestión, ajena a la IA. |
+| 35 | stanford-mscs-ia | Área C de amplitud: Sistemas (por ejemplo CS 143 Compiladores, CS 144 Introducción a las r | superficial | a_medias | pendiente | CS 144 (L-107, L-108, L-109), CS 229S y CS 349D (C-1205 a C-1210, C-1305, L-563) están completos, pero de CS 143 solo están las fases de análisis (L-092) y un intérprete de juguete en C-5102: falta el |
+| 36 | tsinghua-advanced-computing | Idioma chino (Chinese Language) | superficial | omitir | espera decisión | C-5701 explica qué pide la materia y cómo funciona el idioma (tonos, caracteres, pinyin), pero no enseña chino a ningún nivel; es una materia de idioma ajena a la IA. |
+| 37 | tsinghua-advanced-computing | Cultura y sociedad chinas (Chinese Culture and Society) | superficial | omitir | espera decisión | C-5701 resume los temas que nombra la página y la forma de evaluación, sin desarrollar cultura ni sociedad china; es una materia ajena a la IA. |
 
 ## Ids reservados
 
@@ -236,6 +239,7 @@ Las lecciones nuevas de esta revisión usan los ids L-500 a L-799 (tipo temario)
 - 23/12/2026: los temas que falten se completan con enlaces desde el Programa de Estudio Learn ('Para completar temas de los programas') con su avance y su examen (1.78.0).
 - 24/12/2026: primero el listado completo y este status para que cualquier IA siga desde donde quedó.
 - 24/12/2026: revisar y escribir a la vez, tanda por tanda, dejando siempre este status actualizado. Lo importante y lo a medias se escribe; lo que se propone omitir espera decisión.
+- 24/12/2026: criterio para entrar al Programa de Estudio Learn: el conocimiento necesario para ser experto, venga de donde venga (Platzi, AWS o cualquier curso). Se deja afuera solo lo que no hace falta para ser experto; si hay un concepto detrás de un paso de producto, se escribe el concepto.
 
 ## Espera decisión del responsable
 

@@ -1,0 +1,502 @@
+{
+  "id": "L-682",
+  "titulo": "Síntesis del habla y lenguaje hablado en aplicaciones: análisis de texto, prosodia, Tacotron 2, FastSpeech, vocoders, Griffin-Lim, códecs neuronales y evaluación",
+  "subtitulo": "La mitad que le faltaba a un sistema de diálogo hablado: cómo una máquina convierte su respuesta en voz natural, de las reglas para leer números a los códecs que clonan una voz, y cómo se mide si suena bien.",
+  "modulo": "Visión y lenguaje avanzados",
+  "minutos": 80,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Ubicar la síntesis de voz en un sistema de lenguaje hablado y ver los **desafíos de integrar** reconocimiento, comprensión y respuesta.",
+    "Programar el **análisis de texto**: normalización de números, horas y abreviaturas, y conversión de grafemas a fonemas con reglas del español rioplatense.",
+    "Explicar la **prosodia** (duración, entonación, energía) y cómo la modelan los sistemas neuronales.",
+    "Describir las dos etapas neuronales: un **modelo acústico** de texto a espectrograma mel (Tacotron 2, autorregresivo; FastSpeech, en paralelo con duraciones) y un **vocoder** que genera la onda (WaveNet).",
+    "Calcular un **espectrograma mel**, explicar por qué falta la **fase** y reconstruirla con **Griffin-Lim**; calcular la cuantización **mu-law** y el **campo receptivo** de convoluciones dilatadas.",
+    "Explicar los **códecs neuronales**, la **cuantización vectorial residual** y cómo **VALL-E** genera tokens de audio y clona una voz.",
+    "Evaluar síntesis con **MOS** y su intervalo, **CMOS**, **WER** con un reconocedor y **similitud de hablante**, y saber por qué no alcanza con métricas automáticas."
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en esta lección",
+      "md": "**MLMI5 Spoken Language Processing and Generation** es núcleo de la orientación de habla y lenguaje de la MPhil MLMI de Cambridge y optativo en otras. Su página dice que primero examina cómo los sistemas de procesamiento del habla se conectan con **aplicaciones posteriores** y después trata los **sistemas de síntesis de voz** que le dan respuesta al usuario. Al terminar tenés que entender los desafíos de **integrar reconocimiento del habla y procesamiento del lenguaje**, poder desarrollar sistemas de lenguaje hablado a partir de ejemplos y **entender los sistemas de síntesis de voz**.\n\nLa primera mitad ya la tenés: el reconocimiento de punta a punta, la fusión con un modelo de lenguaje, los N-mejores y la comprensión con intención y ranuras en **L-564**; la integración con confianzas, disfluencias y estado del diálogo en **C-5603**; la política de diálogo como decisión secuencial en **C-5602** y **L-014**. Lo que faltaba es la **generación**: el camino de vuelta, del texto que decide el sistema a una voz que una persona entienda y no le moleste escuchar. Acá lo ves de punta a punta, con código que corre, ejemplos a mano y las cifras reales de los papers que definieron el campo.\n\n**CS 224S** (Procesamiento del lenguaje hablado, Stanford) le dedica a la síntesis cuatro clases de su programa de 2025, y esta lección también cubre esa parte: además del camino clásico neuronal, ves cómo el espectrograma mel pierde la **fase** y cómo se reconstruye con **Griffin-Lim**, y la generación más nueva, que trata la voz como **tokens de un códec** y la genera con un modelo de lenguaje (VALL-E). La otra mitad de CS 224S, los sistemas de diálogo, está en **L-624**."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Un turno de diálogo hablado, de la voz del usuario a la voz del sistema",
+      "mermaid": "flowchart LR\n  A[\"Audio del usuario\"] --> B[\"Reconocimiento: N-mejores con confianza\"]\n  B --> C[\"Comprensión: intención y ranuras\"]\n  C --> D{\"¿Confianza suficiente?\"}\n  D -- sí --> E[\"Gestor de diálogo: acción\"]\n  D -- no --> F[\"Pedir confirmación\"]\n  E --> G[\"Generación de texto de la respuesta\"]\n  F --> G\n  G --> H[\"Análisis de texto: normalizar y fonemas\"]\n  H --> I[\"Modelo acústico: espectrograma mel\"]\n  I --> J[\"Vocoder: onda a 16 o 24 kHz\"]\n  J --> K[\"Audio de respuesta\"]",
+      "pie": "Elaboración propia a partir de los objetivos de MLMI5 y de L-564. La parte de la izquierda es reconocimiento y comprensión; desde la generación de texto, síntesis."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Integrar reconocimiento y lenguaje: lo que se rompe en el medio",
+      "md": "Antes de sintetizar, el sistema tiene que haber entendido. Los problemas de la integración que pide el módulo son concretos:\n\n- **El reconocedor no entrega texto escrito.** Llega sin puntuación ni mayúsculas, con muletillas («eh», «este»), repeticiones y autocorrecciones («a Córdoba, no, a Mendoza»). Un modelo de lenguaje entrenado con texto prolijo se equivoca con eso; hay que entrenarlo o adaptarlo con transcripciones de habla real o con salidas del propio reconocedor.\n- **Los errores se propagan.** En cascada, una palabra mal reconocida puede cambiar la intención entera. Por eso se pasan **N-mejores** o un grafo de hipótesis con puntajes, y el módulo de lenguaje reordena con lo que sabe (L-564).\n- **La confianza decide la acción.** Si la ranura «destino» tiene confianza baja, la respuesta correcta no es actuar sino **confirmar** («¿Dijiste Mendoza?»). Confirmar demasiado alarga el diálogo; confirmar poco produce errores caros. Es un compromiso que la política de diálogo aprende con refuerzo (C-5602).\n- **La respuesta tiene que sonar bien dicha.** Un texto pensado para leer («Turno: 18:30 h, Av. Rivadavia 1250») suena mal si se dice tal cual. La generación de la respuesta tiene que escribir para el oído (frases cortas, la información nueva al final) y el sintetizador tiene que interpretar números, horas y abreviaturas.\n- **La latencia se suma.** Reconocer, entender, decidir y sintetizar en cadena puede pasar el segundo de espera, que en una conversación se nota. Los sistemas actuales sintetizan en partes (*streaming*): empiezan a hablar antes de tener toda la frase.\n\nEl último punto es el que conecta con la síntesis: el modelo acústico y el vocoder tienen que ser rápidos, no solo buenos."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Análisis de texto: de lo que está escrito a lo que se dice",
+      "md": "**La intuición.** Un locutor que lee un aviso no dice «signo pesos uno punto quinientos»: dice «mil quinientos pesos». Tampoco pronuncia la *h* ni distingue *v* de *b*. La primera etapa de un sintetizador, llamada **análisis de texto** o *front-end*, hace ese trabajo de lector humano:\n\n1. **Normalización de texto.** Convertir números, fechas, horas, montos, unidades y abreviaturas en palabras. Es más difícil de lo que parece: «1/2» puede ser una fecha o una fracción; «Dr.» puede ser doctor o drive; «18:30» es «dieciocho y treinta» o «seis y media de la tarde» según el estilo.\n2. **Conversión de grafemas a fonemas.** Pasar de letras a sonidos. En español la ortografía es bastante transparente y alcanzan reglas: *c* ante *e, i* y *z* suenan /s/ en el habla rioplatense; *ll* e *y* suenan con el rehilamiento típico (/ʃ/); *qu* es /k/; *j* y *g* ante *e, i* son /x/; la *h* no suena; *r* inicial o doble es vibrante múltiple. En inglés, donde la ortografía es opaca, hace falta un diccionario de pronunciación y un modelo para palabras nuevas.\n3. **Rasgos lingüísticos.** Sílabas, acento, límites de palabra y de frase, tipo de oración (pregunta o afirmación). Alimentan la prosodia.\n\nLos modelos de punta a punta como Tacotron 2 reciben caracteres directamente y aprenden parte de esto, pero en producción casi siempre hay una normalización explícita adelante: un modelo no aprende a leer bien un monto que nunca vio en el entrenamiento.\n\nDos detalles que muestran por qué normalizar no es cosa de reglas sueltas. Primero, la **gramática**: «21 %» se dice «veintiún por ciento», no «veintiuno por ciento», porque el número va delante de un sustantivo (apócope), y lo mismo pasa con «1 peso» o «31 días»; resolverlo exige saber qué viene después. Segundo, la **variedad**: un conversor de grafemas a fonemas peninsular pronuncia mal *calle* o *yerba* para el Río de la Plata. Jurafsky y Martin recuerdan que los primeros sintetizadores recibían fonemas como entrada y que el análisis del texto se sumó después; el sistema de Umeda y Teranishi de 1968 ya tenía un analizador que asignaba fronteras prosódicas, acento y énfasis."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: normalizar y pasar a fonemas",
+      "lenguaje": "python",
+      "codigo": "# Análisis de texto para síntesis en español rioplatense: normalizar y pasar a fonemas con reglas\nimport re\n\nUNIDADES = \"cero uno dos tres cuatro cinco seis siete ocho nueve diez once doce trece catorce quince\".split()\nDECENAS = {20: \"veinte\", 30: \"treinta\", 40: \"cuarenta\", 50: \"cincuenta\", 60: \"sesenta\", 70: \"setenta\", 80: \"ochenta\", 90: \"noventa\"}\nCENTENAS = {100: \"cien\", 200: \"doscientos\", 300: \"trescientos\", 400: \"cuatrocientos\", 500: \"quinientos\",\n            600: \"seiscientos\", 700: \"setecientos\", 800: \"ochocientos\", 900: \"novecientos\"}\n\ndef numero(n):\n    if n < 16: return UNIDADES[n]\n    if n < 20: return \"dieci\" + UNIDADES[n - 10]\n    if n < 30: return \"veinte\" if n == 20 else \"veinti\" + UNIDADES[n - 20]\n    if n < 100: return DECENAS[n // 10 * 10] + (\"\" if n % 10 == 0 else \" y \" + UNIDADES[n % 10])\n    if n < 1000:\n        c = n // 100 * 100\n        if n == 100: return \"cien\"\n        return (\"ciento\" if c == 100 else CENTENAS[c]) + (\"\" if n % 100 == 0 else \" \" + numero(n % 100))\n    if n < 1_000_000:\n        m = n // 1000\n        return (\"mil\" if m == 1 else numero(m) + \" mil\") + (\"\" if n % 1000 == 0 else \" \" + numero(n % 1000))\n    raise ValueError(\"fuera del rango del juguete\")\n\nABREV = {\"av.\": \"avenida\", \"dr.\": \"doctor\", \"dra.\": \"doctora\", \"n.º\": \"número\", \"km\": \"kilómetros\"}\n\ndef normalizar(texto):\n    t = texto.lower()\n    t = re.sub(r\"\\$\\s?([\\d.]+)\", lambda m: numero(int(m.group(1).replace(\".\", \"\"))) + \" pesos\", t)\n    t = re.sub(r\"(\\d{1,2}):(\\d{2})\", lambda m: numero(int(m.group(1))) + (\" y \" + numero(int(m.group(2))) if m.group(2) != \"00\" else \"\"), t)\n    t = re.sub(r\"\\d[\\d.]*\", lambda m: numero(int(m.group(0).replace(\".\", \"\"))), t)\n    for a, b in ABREV.items():\n        t = t.replace(a, b)\n    return re.sub(r\"[^\\wáéíóúüñ ]\", \" \", t).split()\n\nREGLAS = [(\"ch\", \"tʃ\"), (\"ll\", \"ʃ\"), (\"rr\", \"r\"), (\"qu\", \"k\"), (\"gue\", \"ge\"), (\"gui\", \"gi\"), (\"güe\", \"gue\"),\n          (\"ce\", \"se\"), (\"ci\", \"si\"), (\"ge\", \"xe\"), (\"gi\", \"xi\"), (\"c\", \"k\"), (\"z\", \"s\"), (\"v\", \"b\"),\n          (\"j\", \"x\"), (\"h\", \"\"), (\"y\", \"ʃ\"), (\"ñ\", \"ɲ\"), (\"á\", \"a\"), (\"é\", \"e\"), (\"í\", \"i\"), (\"ó\", \"o\"), (\"ú\", \"u\")]\n\ndef fonemas(palabra):\n    if palabra == \"y\": return \"i\"                 # la conjunción suena «i»\n    if palabra.startswith(\"r\"): palabra = \"rr\" + palabra[1:]   # r inicial es vibrante múltiple\n    out, i = [], 0\n    while i < len(palabra):\n        for g, f in REGLAS:\n            if palabra.startswith(g, i):\n                out.append(f); i += len(g); break\n        else:\n            out.append({\"r\": \"ɾ\"}.get(palabra[i], palabra[i])); i += 1\n    return \"\".join(out).replace(\"rr\", \"r\").replace(\"ss\", \"s\")\n\nfrase = \"El Dr. Gil llega a Av. Rivadavia 1250 a las 18:30 y cobra $1.500\"\npalabras = normalizar(frase)\nprint(\"normalizado:\", \" \".join(palabras))\nprint(\"fonemas:    \", \" \".join(fonemas(p) for p in palabras))\n",
+      "pie": "Corre con Python 3, sin bibliotecas. Las reglas son las del habla rioplatense descritas arriba y alcanzan para este ejemplo; un sistema real agrega excepciones, acento y silabeo.",
+      "salida": "normalizado: el doctor gil llega a avenida rivadavia mil doscientos cincuenta a las dieciocho y treinta y cobra mil quinientos pesos\nfonemas:     el doktoɾ xil ʃega a abenida ribadabia mil dosientos sinkuenta a las diesiotʃo i tɾeinta i kobɾa mil kinientos pesos"
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Prosodia: la música de la frase",
+      "md": "Con los fonemas correctos todavía falta lo que hace que una voz suene humana: la **prosodia**. Tiene tres componentes medibles:\n\n- **Duración** de cada fonema y de las pausas. Las vocales acentuadas y las finales de frase se alargan.\n- **Frecuencia fundamental (F0)**, lo que percibimos como altura o entonación. En una pregunta total («¿Llegó el camión?») sube al final; en una afirmación baja.\n- **Energía**, lo que percibimos como volumen o énfasis.\n\nUna prosodia plana suena robótica aunque cada fonema esté bien; una prosodia mal ubicada cambia el sentido («llegó el camión» contra «¿llegó el camión?»). Los sistemas estadísticos clásicos predecían estos tres valores con modelos aparte. Los neuronales los aprenden implícitamente (Tacotron 2) o los predicen de forma explícita (FastSpeech predice duraciones; sus sucesores, también F0 y energía). El paper de WaveNet cuenta un detalle que muestra cuánto importa: su campo receptivo de 240 ms era demasiado corto para capturar dependencias largas de F0 y producía acentos poco naturales en algunas frases, y lo resolvieron agregando un modelo de F0 a 200 Hz."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Modelo acústico: de fonemas a espectrograma mel",
+      "md": "Los sistemas neuronales separan la síntesis en dos redes. La primera, el **modelo acústico**, convierte la secuencia de caracteres o fonemas en un **espectrograma mel**: una imagen de energía por banda de frecuencia (escala mel, como la de L-564) y por cuadro de unos 12,5 ms. Es mucho más fácil de predecir que la onda porque tiene menos valores y es más suave.\n\n**Tacotron 2** (Shen y colegas, Google, 2018) usa una red secuencia a secuencia recurrente con **atención**: un codificador lee los caracteres y un decodificador **autorregresivo** genera el espectrograma cuadro a cuadro, mirando con la atención qué parte del texto toca. Con un WaveNet modificado como vocoder obtuvo un MOS de 4,53, contra 4,58 de voz grabada profesionalmente. Sus dos problemas: es lento (genera un cuadro por vez) y la atención a veces se pierde y **saltea o repite palabras**, sobre todo en frases largas.\n\n**FastSpeech** (Ren y colegas, 2019) ataca esos problemas con una red **no autorregresiva** basada en transformers: genera todos los cuadros a la vez. La clave es el **regulador de largo**: cada fonema tiene una **duración** en cuadros (en el paper, sacada de los alineamientos de atención de un modelo maestro) y su vector se repite esa cantidad de veces para llegar al largo del espectrograma. Así no hay atención que se pierda, y cambiar la velocidad es multiplicar las duraciones. En LJSpeech informan calidad comparable a los autorregresivos, saltos y repeticiones casi eliminados, generación de espectrogramas 270 veces más rápida y síntesis completa unas 38 veces más rápida que un transformer autorregresivo."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: el regulador de largo y un MOS con intervalo",
+      "lenguaje": "python",
+      "codigo": "# Regulador de largo (FastSpeech): de fonemas con duración a cuadros de espectrograma, y control de velocidad\nimport numpy as np\n\nfonemas = [\"k\", \"o\", \"ɾ\", \"d\", \"o\", \"b\", \"a\"]          # «Córdoba», sin acento marcado\nduraciones = np.array([6, 11, 3, 5, 9, 4, 12])          # cuadros de 12,5 ms (ilustrativo)\noculto = np.arange(len(fonemas))                          # en el modelo real, un vector por fonema\n\ndef regulador(h, d, alfa=1.0):\n    \"\"\"Repite cada vector oculto según su duración; alfa < 1 habla más rápido, > 1 más lento.\"\"\"\n    d = np.maximum(1, np.round(d * alfa).astype(int))\n    return np.repeat(h, d), d\n\nfor alfa in (1.0, 0.8, 1.3):\n    cuadros, d = regulador(oculto, duraciones, alfa)\n    print(f\"alfa {alfa}: {len(cuadros)} cuadros = {len(cuadros) * 12.5:.0f} ms; duraciones {d.tolist()}\")\ncuadros, _ = regulador(oculto, duraciones)\nprint(\"qué fonema genera cada cuadro (primeros 25):\", \"\".join(fonemas[i] for i in cuadros[:25]))\n\n# Evaluar naturalidad: puntaje de opinión media (MOS) con su intervalo de confianza\nrng = np.random.default_rng(5)\ndef mos(notas):\n    m, s = notas.mean(), notas.std(ddof=1)\n    return m, 1.96 * s / np.sqrt(len(notas))\nsistemas = {\"voz grabada\": [0.02, 0.03, 0.10, 0.35, 0.50], \"sistema A\": [0.03, 0.07, 0.20, 0.40, 0.30],\n            \"sistema B\": [0.02, 0.06, 0.22, 0.42, 0.28]}             # probabilidades de notas 1..5 (simuladas)\nfor nombre, p in sistemas.items():\n    notas = rng.choice([1, 2, 3, 4, 5], size=400, p=p)\n    m, ic = mos(notas)\n    print(f\"{nombre:12s} MOS {m:.2f} ± {ic:.2f}  (400 notas)\")\n",
+      "pie": "Corre con Python 3 y NumPy. Las duraciones de «Córdoba» y las distribuciones de notas son ilustrativas (simuladas), no medidas; sirven para ver el mecanismo y la cuenta del intervalo.",
+      "salida": "alfa 1.0: 50 cuadros = 625 ms; duraciones [6, 11, 3, 5, 9, 4, 12]\nalfa 0.8: 40 cuadros = 500 ms; duraciones [5, 9, 2, 4, 7, 3, 10]\nalfa 1.3: 65 cuadros = 812 ms; duraciones [8, 14, 4, 6, 12, 5, 16]\nqué fonema genera cada cuadro (primeros 25): kkkkkkoooooooooooɾɾɾddddd\nvoz grabada  MOS 4.24 ± 0.09  (400 notas)\nsistema A    MOS 3.82 ± 0.10  (400 notas)\nsistema B    MOS 3.85 ± 0.10  (400 notas)"
+    },
+    {
+      "tipo": "texto",
+      "titulo": "El espectrograma mel por dentro y la fase que falta",
+      "md": "El **espectrograma mel** es la representación intermedia que conecta las dos mitades: la magnitud de la transformada de Fourier de corto plazo (STFT), agrupada en bandas espaciadas según la escala mel, que imita cómo el oído separa mejor las frecuencias bajas que las altas (la misma representación que usa el reconocedor de L-564). Tiene una ventaja y un problema:\n\n- **Ventaja**: es mucho más compacta y suave que la onda, así que es fácil de predecir desde el texto.\n- **Problema**: guarda solo la **magnitud**, no la **fase**. Para volver al audio hay que inventar una fase coherente, y eso es lo que hace el vocoder. El método clásico de **Griffin y Lim** (1984) lo hace iterando: antitransforma, vuelve a transformar, se queda con la fase nueva y repone la magnitud pedida. Su distorsión de fase se oye con facilidad; los vocoders neuronales aprenden a generar una fase natural.\n\nEl código de abajo arma un espectrograma mel de una vocal sintética con 40 filtros triangulares y después intenta volver al audio con Griffin-Lim, midiendo cuánto se aleja el espectro reconstruido del original."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "Escala mel",
+      "tex": "m(f) = 2595 \\, \\log_{10}\\!\\Big(1 + \\frac{f}{700}\\Big)",
+      "pie": "Una de las fórmulas más usadas para la escala mel. Los 40 filtros triangulares del código están espaciados de manera uniforme en m, así que son angostos en graves y anchos en agudos."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Espectrograma mel de una vocal sintética y reconstrucción de la fase con Griffin-Lim",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nrng = np.random.default_rng(0)\nsr, n_fft, hop = 16000, 512, 128\n# Una \"vocal\" sintética de 0,5 s: tono de 120 Hz con armónicos reforzados cerca de dos formantes (700 y 1200 Hz)\nt = np.arange(int(0.5 * sr)) / sr\nf0 = 120 * (1 + 0.05 * np.sin(2 * np.pi * 3 * t))          # entonación que sube y baja\nfase = 2 * np.pi * np.cumsum(f0) / sr\nx = sum(np.exp(-((k * 120 - 700) / 150) ** 2 - 0) * np.sin(k * fase) +\n        0.6 * np.exp(-((k * 120 - 1200) / 200) ** 2) * np.sin(k * fase) for k in range(1, 40))\nx = x / np.abs(x).max()\nventana = np.hanning(n_fft)\ndef stft(x):\n    marcos = [x[i:i + n_fft] * ventana for i in range(0, len(x) - n_fft, hop)]\n    return np.array([np.fft.rfft(m) for m in marcos])\ndef istft(X, largo):\n    y = np.zeros(largo); norma = np.zeros(largo)\n    for j, fila in enumerate(X):\n        i = j * hop\n        y[i:i + n_fft] += np.fft.irfft(fila) * ventana; norma[i:i + n_fft] += ventana ** 2\n    return y / np.maximum(norma, 1e-8)\n# Banco de filtros mel: 40 triángulos espaciados en la escala mel\nmel = lambda f: 2595 * np.log10(1 + f / 700)\nimel = lambda m: 700 * (10 ** (m / 2595) - 1)\nbordes = imel(np.linspace(mel(0), mel(sr / 2), 42))\nfrec = np.fft.rfftfreq(n_fft, 1 / sr)\nF = np.array([np.clip(np.minimum((frec - bordes[i]) / (bordes[i + 1] - bordes[i]),\n                                 (bordes[i + 2] - frec) / (bordes[i + 2] - bordes[i + 1])), 0, None) for i in range(40)])\nX = stft(x); S = np.abs(X)\nM = F @ S.T                                                   # espectrograma mel: 40 bandas por marco\nprint(f\"señal: {len(x)} muestras; STFT: {S.shape[0]} marcos × {S.shape[1]} frecuencias; mel: {M.shape[1]} marcos × {M.shape[0]} bandas\")\nprint(f\"compresión de la representación: {len(x) / M.size:.2f} muestras de audio por número del mel\")\nprint(\"banda mel con más energía (frecuencia central):\", round(bordes[1:-1][M.mean(1).argmax()]), \"Hz\")\n# Un vocoder tiene que inventar la fase. Griffin-Lim lo hace iterando entre la magnitud dada y una señal posible.\ndef griffin_lim(mag, iteraciones):\n    fase = np.exp(2j * np.pi * rng.random(mag.shape))\n    for _ in range(iteraciones):\n        y = istft(mag * fase, len(x))\n        fase = np.exp(1j * np.angle(stft(y)))\n    return istft(mag * fase, len(x))\nfor it in [0, 10, 50, 100]:\n    y = griffin_lim(S, it)\n    conv = np.linalg.norm(np.abs(stft(y)) - S) / np.linalg.norm(S)\n    print(f\"Griffin-Lim con {it:3d} iteraciones: error espectral relativo = {conv:.3f}\")",
+      "salida": "señal: 8000 muestras; STFT: 59 marcos × 257 frecuencias; mel: 59 marcos × 40 bandas\ncompresión de la representación: 3.39 muestras de audio por número del mel\nbanda mel con más energía (frecuencia central): 764 Hz\nGriffin-Lim con   0 iteraciones: error espectral relativo = 0.634\nGriffin-Lim con  10 iteraciones: error espectral relativo = 0.237\nGriffin-Lim con  50 iteraciones: error espectral relativo = 0.148\nGriffin-Lim con 100 iteraciones: error espectral relativo = 0.110",
+      "pie": "La señal es sintética (un tono de 120 Hz con entonación y armónicos reforzados cerca de 700 y 1.200 Hz, como los dos primeros formantes de una /a/). La banda mel más energética cae en 764 Hz, cerca del primer formante. Griffin-Lim parte de una fase al azar y baja el error espectral de 0,634 a 0,110 en 100 iteraciones, pero no llega a cero: esa diferencia es la distorsión que se escucha."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Griffin-Lim: error espectral según las iteraciones",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "0",
+            "10",
+            "50",
+            "100"
+          ],
+          "datasets": [
+            {
+              "label": "Error espectral relativo",
+              "data": [
+                0.634,
+                0.237,
+                0.148,
+                0.11
+              ]
+            }
+          ]
+        },
+        "options": {
+          "plugins": {
+            "legend": {
+              "position": "bottom"
+            }
+          },
+          "scales": {
+            "y": {
+              "min": 0
+            }
+          }
+        }
+      },
+      "pie": "Calculado con el código de arriba (semilla 0)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Vocoder: del espectrograma a la onda",
+      "md": "La segunda red, el **vocoder**, convierte el espectrograma mel en la onda de audio: 16.000 o 24.000 números por segundo. El espectrograma no tiene la fase, así que no se puede invertir con una cuenta; hay que generarla.\n\n**WaveNet** (van den Oord y colegas, DeepMind, 2016) es un modelo **autorregresivo y totalmente probabilístico** de la onda cruda: predice cada muestra a partir de las anteriores. Dos ideas lo hacen posible:\n\n- **Salida categórica con mu-law.** En lugar de predecir un número real, predice una de **256** clases con una softmax. Para que 256 niveles alcancen (el audio de 16 bits tendría 65.536), primero comprime la amplitud con la transformación **mu-law** con $\\mu = 255$, que da más resolución a los valores chicos, donde el oído es más sensible.\n- **Convoluciones causales dilatadas.** Cada capa mira solo el pasado (causal) y salta muestras con una dilatación que se duplica: 1, 2, 4, …, 512, y el patrón se repite. Cada bloque de 1 a 512 tiene un campo receptivo de 1.024 muestras, que crece exponencialmente con la profundidad en lugar de linealmente.\n\nEn las pruebas de naturalidad del paper (escala de 1 a 5), WaveNet sacó 4,21 en inglés norteamericano y 4,08 en mandarín, contra 3,67 y 3,79 del mejor sistema paramétrico con LSTM y 3,86 y 3,47 del concatenativo con HMM. Su problema es la velocidad: generar muestra por muestra es lentísimo. Los vocoders posteriores (redes de flujo, GAN, difusión) generan en paralelo con calidad parecida; la idea de fondo, aprender la distribución de la onda condicionada al espectrograma, es la misma."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "Compresión mu-law y campo receptivo de las convoluciones dilatadas",
+      "tex": "f(x) = \\operatorname{sign}(x)\\,\\frac{\\ln(1 + \\mu |x|)}{\\ln(1 + \\mu)},\\quad -1 < x < 1,\\ \\mu = 255\\\\[4pt] R = 1 + \\sum_{\\ell=1}^{L} (k - 1)\\, d_\\ell \\;=\\; 1 + (1 + 2 + \\dots + 512) = 1024 \\text{ muestras por bloque } (k = 2)",
+      "pie": "La fórmula de mu-law y μ = 255 son las del paper de WaveNet. R es el campo receptivo de una pila de convoluciones causales de tamaño k con dilataciones d_ℓ."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: mu-law contra cuantización lineal y campo receptivo",
+      "lenguaje": "python",
+      "codigo": "# La salida de un vocoder tipo WaveNet: cuantización mu-law de 256 niveles y campo receptivo de convoluciones dilatadas\nimport numpy as np\n\nmu = 255\ndef mulaw(x):   return np.sign(x) * np.log1p(mu * np.abs(x)) / np.log1p(mu)       # x en (-1, 1)\ndef inversa(y): return np.sign(y) * ((1 + mu) ** np.abs(y) - 1) / mu\n\ndef cuantizar(y, niveles=256):\n    return np.round((y + 1) / 2 * (niveles - 1)) / (niveles - 1) * 2 - 1\n\nt = np.arange(16000) / 16000                     # un segundo a 16 kHz\nprint(\"amplitud   SNR lineal 8 bits   SNR mu-law 8 bits\")\nfor amp in (0.5, 0.1, 0.02):\n    x = amp * np.sin(2 * np.pi * 220 * t)\n    lin = cuantizar(x)\n    mul = inversa(cuantizar(mulaw(x)))\n    snr = lambda xh: 10 * np.log10(np.sum(x**2) / np.sum((x - xh) ** 2))\n    print(f\"  {amp:<6}       {snr(lin):6.1f} dB            {snr(mul):6.1f} dB\")\n\n# Campo receptivo: filtros de tamaño 2 con dilataciones 1, 2, ..., 512 repetidas\nfor bloques in (1, 3):\n    dil = [2**k for k in range(10)] * bloques\n    campo = 1 + sum(dil)                         # cada capa de tamaño 2 agrega su dilatación\n    print(f\"{bloques} bloque(s) de 1..512: campo receptivo {campo} muestras = {campo / 16:.0f} ms a 16 kHz\")\n",
+      "pie": "Corre con Python 3 y NumPy. Un tono de 220 Hz a 16 kHz cuantizado con 256 niveles, de forma lineal y con mu-law. La relación señal a ruido (SNR) se calcula contra la señal original.",
+      "salida": "amplitud   SNR lineal 8 bits   SNR mu-law 8 bits\n  0.5            43.8 dB              38.6 dB\n  0.1            30.3 dB              37.6 dB\n  0.02           16.8 dB              36.6 dB\n1 bloque(s) de 1..512: campo receptivo 1024 muestras = 64 ms a 16 kHz\n3 bloque(s) de 1..512: campo receptivo 3070 muestras = 192 ms a 16 kHz"
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: comprimir una muestra y contar el campo receptivo",
+      "md": "Una muestra de audio vale $x = 0{,}02$ (un sonido suave) y se cuantiza con 256 niveles.",
+      "pasos": [
+        "**Lineal.** 256 niveles en $[-1, 1]$ dan un paso de $2/255 \\approx 0{,}0078$. Los niveles quedan en −1 + 2k/255; el valor 0,02 cae entre 0,0196 y 0,0275. En general el error puede llegar a medio paso, 0,0039, que es casi el 20 % de una señal de amplitud 0,02.",
+        "**Mu-law.** $f(0{,}02) = \\ln(1 + 255 \\cdot 0{,}02)/\\ln(256) = \\ln(6{,}1)/5{,}545 = 1{,}808/5{,}545 = 0{,}326$. Ahora el valor está en la zona donde los niveles uniformes sobre $f$ se traducen en pasos chicos sobre $x$.",
+        "**El paso efectivo.** Cerca de $x = 0{,}02$, la derivada es $f'(x) = \\mu/((1 + \\mu x)\\ln(1 + \\mu)) = 255/(6{,}1 \\cdot 5{,}545) = 7{,}54$. Un paso de 0,0078 en $f$ equivale a $0{,}0078/7{,}54 \\approx 0{,}001$ en $x$: unas 7,5 veces más fino que el lineal.",
+        "**Por eso el juguete** da 16,8 dB de SNR con cuantización lineal y 36,6 dB con mu-law para amplitud 0,02, y casi lo mismo con mu-law para cualquier amplitud: la compresión logarítmica mantiene el error proporcional a la señal.",
+        "**Campo receptivo.** Con filtros de tamaño 2, cada capa agrega su dilatación: $1 + (1 + 2 + 4 + \\dots + 512) = 1 + 1023 = 1024$ muestras, 64 ms a 16 kHz. Tres bloques dan $1 + 3 \\cdot 1023 = 3070$ muestras, 192 ms: todavía menos que una sílaba larga y su contexto, por eso hace falta condicionar con el espectrograma (o con F0) para la prosodia."
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "La generación nueva: TTS con modelos de lenguaje, códecs y tokens de audio",
+      "md": "La generación más reciente trata la voz como **texto**: la convierte en una secuencia de **tokens discretos** y usa un modelo de lenguaje para generarla. Jurafsky y Martin lo resumen como pasar del pipeline «texto → espectrograma mel → onda» a «texto → código discreto → onda», y fijan la meta moderna en la síntesis **zero-shot**: hablar con una voz que no estuvo en el entrenamiento, a partir de un texto y unos 3 segundos de muestra.\n\nLa pieza clave es el **códec neuronal**, que tiene tres partes: un **codificador** que comprime el audio en una secuencia de vectores, un **cuantizador** que reemplaza cada vector por el código más cercano de un diccionario, y un **decodificador** que reconstruye el audio. Con los números de ENCODEC que da el libro: el audio de 24 kHz se reduce a vectores a **75 Hz** (un factor de 320), y cada vector se cuantiza con diccionarios de **1.024 códigos**.\n\nUn solo diccionario es demasiado grueso. La **cuantización vectorial residual** (RVQ) cuantiza el vector, calcula lo que quedó sin explicar (el **residuo**), lo cuantiza con un segundo diccionario, y así sucesivamente; el libro describe **8 códigos por marco** que se suman para reconstruir. El entrenamiento combina pérdidas de reconstrucción, adversarial y de cuantización, con el estimador directo (straight-through) para pasar el gradiente por el paso no derivable.\n\n**VALL-E** (que el libro describe con 60.000 horas de inglés de más de 7.000 hablantes) tokeniza el texto con BPE (L-053) y el habla con el códec, y aprende la probabilidad de los códigos de audio dado el texto. Genera en dos etapas: un modelo **autorregresivo** produce los códigos del primer cuantizador y uno **no autorregresivo** se corre 7 veces para completar los otros. Para clonar una voz, antepone la transcripción de la muestra al texto nuevo y deja que el modelo **siga** con esa voz. CS 224S lee en su clase de síntesis avanzada un modelo de TTS en streaming basado en LLM, CosyVoice 2."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Cuantización vectorial residual: cada etapa explica parte de lo que faltaba",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nrng = np.random.default_rng(1)\n# Cuantización vectorial residual (RVQ), la idea de los códecs neuronales que tokenizan el audio.\n# Simulamos 8.000 vectores de 16 dimensiones (las \"salidas del codificador\", con estructura en grupos).\ncentros = rng.normal(0, 3, (60, 16))\nZ = centros[rng.integers(60, size=8000)] + rng.normal(0, 1, (8000, 16))\ndef kmeans(X, k, it=15):\n    C = X[rng.choice(len(X), k, replace=False)]\n    for _ in range(it):\n        asig = ((X[:, None, :] - C[None]) ** 2).sum(-1).argmin(1)\n        C = np.array([X[asig == j].mean(0) if np.any(asig == j) else C[j] for j in range(k)])\n    return C, asig\nK = 64                                   # 64 códigos por etapa = 6 bits\nresiduo, reconstruccion = Z.copy(), np.zeros_like(Z)\nprint(\"etapas  error relativo  bits por vector\")\nfor etapa in range(1, 9):\n    C, asig = kmeans(residuo, K)\n    reconstruccion += C[asig]; residuo = Z - reconstruccion\n    print(f\"{etapa:6d}  {np.linalg.norm(residuo) / np.linalg.norm(Z):14.3f}  {etapa * 6:15d}\")\n# Cuenta con los números de ENCODEC citados por Jurafsky y Martin: 75 vectores por segundo,\n# 1.024 códigos por libro (10 bits) y 8 libros residuales.\nprint(\"tasa con 8 libros de 1.024 códigos a 75 Hz:\", 75 * 8 * 10, \"bits por segundo\")\nprint(\"audio de 24 kHz en PCM de 16 bits:\", 24000 * 16, \"bits por segundo\")",
+      "salida": "etapas  error relativo  bits por vector\n     1           0.395                6\n     2           0.275               12\n     3           0.222               18\n     4           0.179               24\n     5           0.144               30\n     6           0.117               36\n     7           0.094               42\n     8           0.076               48\ntasa con 8 libros de 1.024 códigos a 75 Hz: 6000 bits por segundo\naudio de 24 kHz en PCM de 16 bits: 384000 bits por segundo",
+      "pie": "Los vectores son sintéticos (60 grupos más ruido en 16 dimensiones), con diccionarios de 64 códigos aprendidos con k-medias. Cada etapa extra baja el error, con rendimientos decrecientes: es el compromiso entre calidad y bits que elige un códec. Las dos últimas líneas hacen la cuenta con los números de ENCODEC del libro: 6 kbit/s contra 384 kbit/s del audio sin comprimir, 64 veces menos."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: cuántos tokens tiene una frase",
+      "md": "Una frase de 4 segundos, con el códec de 75 vectores por segundo y 8 libros residuales de 1.024 códigos.",
+      "pasos": [
+        "**Vectores.** 4 s × 75 = **300** vectores, uno cada 13,3 ms.",
+        "**Tokens.** Cada vector se describe con 8 códigos: 300 × 8 = **2.400** tokens de audio.",
+        "**Bits.** Cada código elige entre 1.024 = 2¹⁰ opciones: 10 bits. 2.400 × 10 = 24.000 bits, o sea **6 kbit/s**.",
+        "**Comparación con el texto.** La misma frase («El turno es el jueves a la tarde, en el consultorio dos») tiene unas pocas decenas de tokens de texto. Generar la voz pide **cien veces más pasos** que generar el texto: por eso VALL-E genera solo el primer libro de forma autorregresiva (300 pasos) y completa los otros 7 en paralelo.",
+        "**Lectura.** La elección de 75 Hz y 8 libros fija a la vez la calidad, el costo de generar y la latencia de un asistente de voz."
+      ]
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Naturalidad (MOS) de los sistemas comparados en el paper de WaveNet",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "Paramétrico LSTM",
+            "Concatenativo HMM",
+            "WaveNet",
+            "Voz natural (16 bits)"
+          ],
+          "datasets": [
+            {
+              "label": "Inglés norteamericano",
+              "data": [
+                3.67,
+                3.86,
+                4.21,
+                4.55
+              ]
+            },
+            {
+              "label": "Mandarín",
+              "data": [
+                3.79,
+                3.47,
+                4.08,
+                4.21
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "min": 1,
+              "max": 5
+            }
+          }
+        }
+      },
+      "pie": "Datos de la tabla de pruebas subjetivas de van den Oord y colegas (2016), escala de 1 a 5. Los intervalos informados van de ±0,067 a ±0,137."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Evaluar una voz: por qué se escucha",
+      "md": "**Métricas automáticas.** Se pueden comparar espectrogramas generados y grabados (distancia mel-cepstral), medir errores de pronunciación pasando el audio por un reconocedor (la WER de L-564 sobre la voz sintética) o contar palabras salteadas. Sirven para depurar, pero no miden **naturalidad**: dos audios con la misma distancia espectral pueden sonar uno natural y otro metálico.\n\n**Puntaje de opinión media (MOS).** Un grupo de oyentes escucha frases y pone una nota de 1 (malo) a 5 (excelente); el MOS es el promedio. Reglas para que valga:\n\n- **Siempre con intervalo de confianza** (en el juguete, media ± 1,96 desvíos sobre la raíz de la cantidad de notas). En el paper de WaveNet los intervalos van de ±0,07 a ±0,14.\n- **Incluir voz grabada** como referencia en la misma prueba: los MOS de pruebas distintas no se comparan entre sí. Tacotron 2 informa 4,53 contra 4,58 de la voz profesional *de esa prueba*.\n- **Mismas frases, oyentes nativos, orden al azar**, y frases que no se usaron para entrenar.\n- **Comparar con cuidado.** En el juguete, los sistemas A y B quedan en 3,82 ± 0,10 y 3,85 ± 0,10: los intervalos se superponen y no se puede afirmar que B sea mejor. Para diferencias chicas se usan pruebas de preferencia pareadas (A contra B con la misma frase) y una prueba estadística.\n\nPara un sistema de diálogo, además de la naturalidad importa la **inteligibilidad** (¿se entendió el número de turno?) y la latencia hasta el primer sonido.\n\n**Las cuatro métricas que lista el libro de Jurafsky y Martin**, para tener a mano:\n\n- **MOS**: notas de 1 a 5 por frase; los sistemas se comparan con pruebas t pareadas.\n- **CMOS** (MOS comparativo, tipo AB): se escuchan dos versiones de la misma frase y se elige la mejor en una escala de −3 a 3; el ejemplo del libro usa 50 frases en orden al azar.\n- **WER con un reconocedor**: mide **inteligibilidad y robustez** (que no se salte ni repita palabras, el defecto típico de los modelos autorregresivos, de Tacotron 2 a VALL-E).\n- **Similitud de hablante**: se pasan la voz sintética y la muestra a un sistema de verificación de hablante y se usa su puntaje, para medir qué tan bien se clonó la voz.\n\nUna advertencia que CS 224S trata en su clase de ética: la misma tecnología que clona una voz con 3 segundos permite suplantar a alguien. Los sistemas responsables piden consentimiento, marcan el audio generado y limitan la clonación (L-045, L-581)."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Generaciones de síntesis de voz",
+      "columnas": [
+        "Enfoque",
+        "Cómo genera",
+        "A favor",
+        "En contra"
+      ],
+      "filas": [
+        [
+          "Concatenativo",
+          "Pega unidades grabadas de una base grande",
+          "Muy natural cuando encuentra buenas unidades",
+          "Saltos audibles en las uniones; cambiar de voz exige grabar todo de nuevo"
+        ],
+        [
+          "Paramétrico estadístico (HMM, LSTM)",
+          "Predice parámetros acústicos y un vocoder de señal los convierte",
+          "Flexible y compacto",
+          "Suena apagado o metálico"
+        ],
+        [
+          "Tacotron 2 + WaveNet",
+          "Espectrograma con atención, onda muestra por muestra",
+          "MOS 4,53 contra 4,58 de la voz grabada en su prueba",
+          "Lento; la atención puede saltear o repetir palabras"
+        ],
+        [
+          "FastSpeech + vocoder en paralelo",
+          "Duraciones explícitas y generación no autorregresiva",
+          "Rápido, robusto y controlable",
+          "Necesita duraciones de entrenamiento (maestro o alineador)"
+        ],
+        [
+          "Con modelo de lenguaje (VALL-E)",
+          "Texto → tokens de un códec con RVQ → onda",
+          "Clona voces con unos segundos de muestra (zero-shot)",
+          "Puede saltear o repetir; riesgo de suplantación"
+        ]
+      ],
+      "pie": "Elaboración propia con los datos de van den Oord y colegas (2016), Shen y colegas (2018), Ren y colegas (2019) y el capítulo de TTS de Jurafsky y Martin."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Errores comunes",
+      "columnas": [
+        "Error",
+        "Qué pasa",
+        "Cómo evitarlo"
+      ],
+      "filas": [
+        [
+          "Normalizar con reglas sueltas",
+          "«21 %» sale «veintiuno por ciento»; fechas y siglas mal leídas",
+          "Usá el contexto (gramáticas o modelos) y probá con frases reales"
+        ],
+        [
+          "Usar un G2P de otra variedad",
+          "*Calle* y *yerba* suenan peninsulares",
+          "Reglas o diccionario del español rioplatense"
+        ],
+        [
+          "Mandar al sintetizador el texto pensado para leer",
+          "Lee «Av.» o «18:30 h» de forma rara",
+          "Normalizá y escribí la respuesta para el oído"
+        ],
+        [
+          "Creer que el espectrograma mel alcanza para volver al audio",
+          "Falta la fase: la voz suena metálica",
+          "Un vocoder que genere la fase (Griffin-Lim como base, uno neuronal en producción)"
+        ],
+        [
+          "Evaluar solo con MOS",
+          "Una voz linda que se saltea palabras saca buena nota en frases cortas",
+          "Sumá WER con un reconocedor y, si clonás, similitud de hablante"
+        ],
+        [
+          "Comparar MOS de pruebas distintas",
+          "Cada prueba tiene su escala implícita",
+          "Incluí voz grabada y todos los sistemas en la misma prueba"
+        ],
+        [
+          "Reportar MOS sin intervalo",
+          "Diferencias de 0,03 parecen mejoras",
+          "Informá ± y usá pruebas pareadas para diferencias chicas"
+        ],
+        [
+          "Confirmar todo o nada",
+          "Diálogos eternos o errores caros",
+          "Confirmá según la confianza y el costo de equivocarse"
+        ],
+        [
+          "Ignorar la latencia",
+          "El usuario habla encima o cuelga",
+          "Sintetizá en partes y medí el tiempo al primer sonido"
+        ],
+        [
+          "Clonar una voz sin consentimiento",
+          "Riesgo de suplantación y daño a la persona",
+          "Pedí consentimiento explícito y marcá el audio sintético (L-045)"
+        ]
+      ]
+    },
+    {
+      "tipo": "analogia",
+      "titulo": "El locutor de la radio",
+      "md": "Un buen locutor hace tres trabajos que en un sintetizador son tres módulos. Primero **lee** el guion y lo convierte en lo que va a decir: «$1.500» en «mil quinientos pesos» (análisis de texto). Después **decide cómo decirlo**: dónde respirar, qué palabra remarcar, si es pregunta (prosodia y modelo acústico). Y por último **pone la voz**: su garganta convierte esa intención en sonido (vocoder). Un locutor que lee perfecto pero sin entonación aburre; uno con linda voz que lee mal los números confunde. Los dos defectos se notan, y por eso se evalúan con oyentes."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: la voz de un asistente de turnos",
+      "md": "Un asistente telefónico de una clínica tiene que decir: «Su turno es el 3/4 a las 9:15 con la Dra. Paz en Av. Belgrano 845».",
+      "pasos": [
+        "**Normalizar.** Extendé el código para leer fechas «día/mes» como «tres de abril» y probalo con la frase. ¿Qué ambigüedad tiene «3/4» y cómo la resolverías en este contexto?",
+        "**Fonemas.** Escribí a mano los fonemas de «Belgrano», «Paz» y «llegar» con las reglas de la lección.",
+        "**Mu-law.** Calculá $f(0{,}5)$ y compará la ganancia de resolución con la del ejemplo de $x = 0{,}02$.",
+        "**Velocidad.** Para personas mayores, el asistente habla 25 % más lento. ¿Qué alfa usás en el regulador de largo y cuánto dura «Córdoba»?",
+        "**Evaluación.** Diseñá una prueba de MOS para comparar la voz nueva con la actual: oyentes, frases, referencias y cómo decidirías si la nueva es mejor.",
+        "**Tokens.** Con el códec de la lección (75 vectores por segundo), ¿cuántos tokens de audio y cuántos bits por segundo tiene una frase de 6 segundos con 4 libros de 1.024 códigos? ¿Qué se pierde respecto de 8 libros?"
+      ],
+      "listo": "Está listo si: el punto 1 lee la fecha y discute fecha contra fracción; el 2 da fonemas coherentes con las reglas; el 3 da f(0,5) ≈ 0,876 y una derivada mucho menor que 7,54; el 4 usa alfa = 1,25 y unos 63 cuadros; el 5 incluye voz grabada, frases no vistas, intervalos y una prueba pareada; y el 6 da 1.800 tokens y 3.000 bit/s.",
+      "solucion": "**1.** Con una regla `(\\d{1,2})/(\\d{1,2})` que lea «día de mes» se obtiene «tres de abril». «3/4» también puede ser «tres cuartos»; en un mensaje de turnos, con «el» adelante y una hora después, es fecha. Un sistema real usa el contexto (o la plantilla del mensaje) para decidir.\n\n**2.** «Belgrano» → /belɡɾano/ (la *g* ante *r* es /g/, la *r* intermedia simple /ɾ/); «Paz» → /pas/; «llegar» → /ʃegaɾ/.\n\n**3.** $f(0{,}5) = \\ln(1 + 127{,}5)/\\ln 256 = \\ln(128{,}5)/5{,}545 = 4{,}856/5{,}545 = 0{,}876$. Derivada: $255/(128{,}5 \\cdot 5{,}545) = 0{,}358$: el paso efectivo es unas 2,8 veces **más grueso** que el lineal. Mu-law resigna resolución en las amplitudes grandes para ganarla en las chicas.\n\n**4.** 25 % más lento es alfa = 1,25: las duraciones (6, 11, 3, 5, 9, 4, 12) pasan a (8, 14, 4, 6, 11, 5, 15) con el redondeo de NumPy, 63 cuadros, unos 788 ms.\n\n**5.** Al menos 20 oyentes nativos, 30 frases de turnos no usadas en el entrenamiento, voz grabada como referencia en la misma prueba, orden al azar. Informar MOS ± intervalo de cada sistema y, como las diferencias suelen ser chicas, una prueba de preferencia pareada (misma frase, A contra B) con una prueba de signos o binomial. Medir además inteligibilidad (que el oyente escriba fecha y hora que escuchó).\n\n**6.** 6 × 75 = 450 vectores; × 4 libros = **1.800** tokens. Cada código vale 10 bits: 75 × 4 × 10 = **3.000 bit/s**. Con la mitad de libros, el residuo que queda sin explicar es mayor (en el código de RVQ, el error con 4 etapas es más del doble que con 8): se pierde detalle, que se oye como voz menos nítida."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Un sistema de lenguaje hablado no termina en entender: tiene que **responder con voz**. La síntesis es una cadena de tres decisiones, **qué decir** (análisis de texto), **cómo decirlo** (prosodia y modelo acústico a espectrograma mel) y **con qué voz** (vocoder, que tiene que inventar la **fase** que el mel no guarda). Tacotron 2 mostró que se puede llegar casi a la voz grabada; FastSpeech, que se puede hacer rápido y sin saltearse palabras; WaveNet, cómo modelar la onda con mu-law y convoluciones dilatadas; y los **códecs neuronales** con VALL-E, que la voz se puede generar como tokens y clonar con segundos de muestra. Todo se juzga, al final, con oídos humanos (MOS, CMOS), con un reconocedor y con intervalos de confianza."
+    }
+  ],
+  "resumen": [
+    "MLMI5 trata cómo se conecta el habla con aplicaciones posteriores y la síntesis de voz que responde al usuario.",
+    "Integrar reconocimiento y lenguaje exige manejar disfluencias, pasar N-mejores, decidir con la confianza y escribir la respuesta para el oído.",
+    "El análisis de texto normaliza números, horas y abreviaturas y pasa de grafemas a fonemas; en español rioplatense alcanzan reglas.",
+    "Tacotron 2 genera espectrogramas con atención y obtuvo MOS 4,53 contra 4,58 de voz grabada; FastSpeech usa duraciones y genera espectrogramas 270 veces más rápido.",
+    "WaveNet predice 256 clases tras comprimir con mu-law (μ = 255) y usa dilataciones 1 a 512 con campo receptivo de 1.024 muestras por bloque.",
+    "El espectrograma mel guarda la magnitud y no la fase; Griffin-Lim la reconstruye iterando, con distorsión audible, y los vocoders neuronales aprenden una fase natural.",
+    "Los códecs neuronales convierten la voz en tokens con cuantización vectorial residual (75 Hz, 8 libros de 1.024 códigos: 6 kbit/s); VALL-E los genera con un modelo de lenguaje y clona voces con segundos de muestra.",
+    "La naturalidad se mide con MOS e intervalo de confianza (y CMOS), con voz grabada en la misma prueba; WER con un reconocedor mide inteligibilidad y la similitud de hablante, la clonación."
+  ],
+  "glosario": [
+    {
+      "es": "Síntesis de voz",
+      "en": "text-to-speech",
+      "def": "Generación de habla a partir de texto."
+    },
+    {
+      "es": "Normalización de texto",
+      "en": "text normalization",
+      "def": "Paso que convierte números, fechas, montos y abreviaturas en las palabras que se dicen."
+    },
+    {
+      "es": "Prosodia",
+      "en": "prosody",
+      "def": "Duración, entonación y energía del habla, que le dan ritmo y sentido."
+    },
+    {
+      "es": "Espectrograma",
+      "en": "spectrogram",
+      "def": "Representación de la energía del sonido por frecuencia y por tiempo; en síntesis, en escala mel."
+    },
+    {
+      "es": "Vocoder",
+      "en": "vocoder",
+      "def": "Módulo que convierte una representación acústica, como un espectrograma mel, en la onda de audio."
+    },
+    {
+      "es": "Puntaje de opinión media",
+      "en": "mean opinion score",
+      "def": "Promedio de notas de 1 a 5 que ponen oyentes a la calidad o naturalidad de un audio."
+    },
+    {
+      "es": "Cuantización vectorial residual",
+      "en": "residual vector quantization",
+      "def": "Cuantizar un vector con un diccionario, cuantizar después lo que quedó sin explicar con otro, y así varias etapas; la suma de los códigos lo reconstruye."
+    },
+    {
+      "es": "Códec neuronal",
+      "en": "neural audio codec",
+      "def": "Red con codificador, cuantizador y decodificador que convierte el audio en una secuencia de códigos discretos y lo reconstruye."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "¿Por qué WaveNet comprime la amplitud con mu-law antes de cuantizar?",
+      "opciones": [
+        "Para que 256 niveles den buena resolución en sonidos suaves",
+        "Para eliminar la fase del espectrograma antes de generar",
+        "Para que el audio ocupe menos memoria al guardarse",
+        "Para que la red no necesite convoluciones dilatadas"
+      ],
+      "correcta": 0,
+      "explicacion": "Con 256 clases en lugar de 65.536, mu-law reparte los niveles en forma logarítmica: más resolución en amplitudes chicas. En el juguete, a amplitud 0,02 la SNR sube de 16,8 a 36,6 dB."
+    },
+    {
+      "pregunta": "¿Qué resuelve el regulador de largo de FastSpeech?",
+      "opciones": [
+        "Que la voz suene con el timbre de otra persona",
+        "Generar todos los cuadros a la vez sin atención que se pierda",
+        "Pasar de espectrograma mel a onda de audio cruda",
+        "Normalizar los números y abreviaturas del texto"
+      ],
+      "correcta": 1,
+      "explicacion": "Repite el vector de cada fonema según su duración para llegar al largo del espectrograma; así genera en paralelo y casi no saltea ni repite palabras."
+    },
+    {
+      "pregunta": "¿Por qué un sistema que predice un espectrograma mel necesita un vocoder?",
+      "opciones": [
+        "Porque el espectrograma mel no tiene información de la entonación",
+        "Porque el espectrograma mel guarda la magnitud pero no la fase",
+        "Porque el texto tiene que pasar antes por la normalización",
+        "Porque la escala mel solo cubre frecuencias por debajo de 1 kHz"
+      ],
+      "correcta": 1,
+      "explicacion": "La STFT tiene magnitud y fase; el mel guarda una versión resumida de la magnitud. El vocoder (Griffin-Lim o uno neuronal) tiene que generar una onda con fase coherente."
+    },
+    {
+      "pregunta": "Dos sistemas tienen MOS 3,82 ± 0,10 y 3,85 ± 0,10. ¿Qué se concluye?",
+      "opciones": [
+        "Que el segundo es claramente mejor que el primero",
+        "Que no se puede afirmar una diferencia con estos datos",
+        "Que los dos superan a la voz grabada de la prueba",
+        "Que hay que repetir la prueba con menos oyentes"
+      ],
+      "correcta": 1,
+      "explicacion": "Los intervalos se superponen ampliamente; para diferencias chicas hace falta una prueba de preferencia pareada y una prueba estadística."
+    },
+    {
+      "pregunta": "¿Qué hace la cuantización vectorial residual en un códec neuronal?",
+      "opciones": [
+        "Elige para cada vector el código más cercano de un único diccionario",
+        "Reduce la frecuencia de muestreo del audio de 24 kHz a 75 Hz",
+        "Cuantiza el residuo con un diccionario nuevo en cada etapa",
+        "Agrupa los fonemas de la frase en sílabas antes de generar la voz"
+      ],
+      "correcta": 2,
+      "explicacion": "RVQ cuantiza el vector, calcula el residuo y lo cuantiza con otro diccionario, varias veces; la suma de los códigos reconstruye el vector. Bajar a 75 Hz lo hace el codificador."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Cambridge MLMI: MLMI5 Spoken Language Processing and Generation",
+      "url": "https://www.mlmi.eng.cam.ac.uk/mlmi-5-spoken-language-processing-and-generation"
+    },
+    {
+      "nombre": "A. van den Oord y colegas, WaveNet: A Generative Model for Raw Audio (2016)",
+      "url": "https://arxiv.org/abs/1609.03499"
+    },
+    {
+      "nombre": "J. Shen y colegas, Natural TTS Synthesis by Conditioning WaveNet on Mel Spectrogram Predictions (Tacotron 2, 2018)",
+      "url": "https://arxiv.org/abs/1712.05884"
+    },
+    {
+      "nombre": "Y. Ren y colegas, FastSpeech: Fast, Robust and Controllable Text to Speech (2019)",
+      "url": "https://arxiv.org/abs/1905.09263"
+    },
+    {
+      "nombre": "CS224S Spoken Language Processing: programa de primavera 2025 (Stanford)",
+      "url": "https://web.stanford.edu/class/cs224s/semesters/2025-spring/syllabus"
+    },
+    {
+      "nombre": "Stanford Bulletin: CS 224S Spoken Language Processing",
+      "url": "https://bulletin.stanford.edu/course/cs-224s"
+    },
+    {
+      "nombre": "Jurafsky y Martin: Speech and Language Processing (3.ª ed., borrador), capítulo 17 Text-to-Speech (PDF)",
+      "url": "https://web.stanford.edu/~jurafsky/slp3/17.pdf"
+    },
+    {
+      "nombre": "Aalto University, Introduction to Speech Processing: el algoritmo de Griffin-Lim",
+      "url": "https://speechprocessingbook.aalto.fi/Modelling/griffinlim.html"
+    }
+  ],
+  "verificado": "2026-12-24"
+}

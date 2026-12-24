@@ -1,0 +1,385 @@
+{
+  "id": "L-662",
+  "titulo": "Bases de datos distribuidas: fragmentación, hashing consistente, consultas distribuidas, commit en dos fases y replicación",
+  "subtitulo": "Vas a poder diseñar cómo se reparte una base de datos entre sedes, estimar cuánto cuesta una consulta que las cruza y elegir cómo mantener atómicas y consistentes las escrituras.",
+  "modulo": "Sistemas distribuidos y seguridad",
+  "minutos": 55,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Diseñar una **fragmentación horizontal y vertical** y verificar completitud, reconstrucción y disyunción",
+    "Comparar hashing por módulo con **hashing consistente** y nodos virtuales",
+    "Estimar el costo de red de un join distribuido y decidir entre coubicación, difusión, reparto y **semijoin**",
+    "Explicar el **commit en dos fases**, su bloqueo, Paxos commit, los interbloqueos globales y la espera de commit de Spanner",
+    "Elegir entre replicación síncrona y asíncrona razonando con CAP y PACELC"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en esta lección",
+      "md": "En L-095 viste transacciones, serializabilidad y bloqueos **en una sola base de datos**, y en L-146, cómo varias máquinas se ponen de acuerdo con relojes lógicos, Paxos y Raft. Esta lección junta las dos cosas: **una base de datos repartida en varias sedes que, para quien la usa, se comporta como una sola**. Es el temario de *Distributed Database System* del Master in Advanced Computing de Tsinghua, que la página del programa resume en **diseño y arquitectura de bases distribuidas, y procesamiento y optimización de consultas**, con un examen (40 %) y un proyecto práctico (60 %).\n\nEl recorrido:\n\n1. **Por qué distribuir** y qué arquitecturas hay (nada compartido, disco compartido, nube).\n2. **Diseño**: fragmentación horizontal y vertical con sus tres reglas de corrección, asignación de fragmentos y replicación.\n3. **Particionado a escala**: hashing por módulo frente a **hashing consistente** con nodos virtuales, como en Dynamo.\n4. **Consultas distribuidas**: el costo es mover datos; join por difusión, por reparto y **semijoin**, con cuentas.\n5. **Transacciones distribuidas**: commit en dos fases y su bloqueo, Paxos commit, interbloqueos globales y relojes de verdad (Spanner y TrueTime).\n6. **Replicación y consistencia**: síncrona o asíncrona, quórums, CAP y PACELC.\n\nEl ejemplo que recorre la lección es una cadena con sedes en Córdoba, Rosario y Mendoza."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Por qué distribuir y cómo se arma",
+      "md": "Una base centralizada tiene un techo de capacidad (una máquina), un único punto de falla y queda lejos de algunos usuarios. Distribuirla da **escala** (más máquinas, más datos y más consultas), **disponibilidad** (si se cae una sede, las otras siguen) y **cercanía** (cada sede consulta sus datos sin cruzar el país). El precio es complejidad: hay que decidir dónde va cada dato, cómo se responde una consulta que toca varias sedes y cómo se mantiene la atomicidad cuando una transacción escribe en dos lugares.\n\n**Transparencia.** La meta clásica es que la aplicación no tenga que saber dónde están los datos: transparencia de **ubicación** (no sabés en qué sede está la fila), de **fragmentación** (consultás la tabla `clientes`, no sus pedazos) y de **replicación** (no elegís a qué copia leer).\n\n**Arquitecturas.** En una arquitectura de **nada compartido** (*shared-nothing*), cada nodo tiene su CPU, memoria y disco, y es dueño de una parte de los datos; es lo más común en sistemas analíticos distribuidos. En una de **disco compartido**, los nodos de cómputo leen un almacenamiento común; las bases nativas de la nube suelen separar así el cómputo (que escala solo) del almacenamiento en objetos. Las diapositivas de bases de datos distribuidas de CMU 15-445 señalan que los sistemas nuevos borran ese límite, por ejemplo filtrando datos en el almacenamiento de objetos antes de mandarlos a los nodos de cómputo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Diseño: fragmentar, asignar y replicar",
+      "md": "**Fragmentación horizontal.** Partís las **filas** según predicados: los clientes de Córdoba y Salta en la sede Córdoba, los de Rosario en Rosario, los de Mendoza en Mendoza. Cada fragmento es una selección $\\sigma_{p_i}(R)$. Conviene cuando cada sede consulta sobre todo sus filas. Una variante es la **horizontal derivada**: los pedidos se fragmentan siguiendo a su cliente, para que el join cliente–pedido quede en la misma sede.\n\n**Fragmentación vertical.** Partís las **columnas**: datos de contacto en un fragmento, saldo e historial en otro, y **la clave primaria en todos**, para poder reconstruir. Cada fragmento es una proyección $\\pi_{A_i}(R)$. Conviene cuando distintas aplicaciones usan columnas distintas.\n\n**Las tres reglas de corrección.** Un diseño es correcto si cumple:\n- **Completitud**: toda fila (o columna) de la tabla está en algún fragmento.\n- **Reconstrucción**: la tabla original se recupera con una operación: **unión** de los fragmentos horizontales, **join por la clave** de los verticales.\n- **Disyunción**: en la horizontal, ninguna fila está en dos fragmentos (si querés copias, eso es replicación y se decide aparte); en la vertical, solo se repite la clave.\n\n**Asignación y replicación.** Después decidís en qué sede va cada fragmento y cuántas copias tiene. Replicar acelera las lecturas y da disponibilidad, pero cada escritura tiene que llegar a todas las copias. La regla de diseño: **poné los datos cerca de quien los lee**, replicá lo que se lee mucho y se escribe poco (catálogos, precios) y no replicés lo que se escribe todo el tiempo (stock en tiempo real)."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Fragmentación horizontal y vertical, con las tres reglas verificadas",
+      "lenguaje": "python",
+      "codigo": "# Fragmentación horizontal y vertical de la tabla de clientes de una cadena con tres sedes\nclientes = [\n    (1, \"Ana\", \"Córdoba\", \"ana@x.ar\", 120_000), (2, \"Beto\", \"Rosario\", \"beto@x.ar\", 45_000),\n    (3, \"Caro\", \"Mendoza\", \"caro@x.ar\", 300_000), (4, \"Dani\", \"Córdoba\", \"dani@x.ar\", 80_000),\n    (5, \"Eli\", \"Rosario\", \"eli@x.ar\", 15_000), (6, \"Fede\", \"Salta\", \"fede@x.ar\", 60_000),\n]\n# Predicados de fragmentación horizontal (uno por sede). Salta no tiene sede: va a Córdoba.\npredicados = {\n    \"sede_cordoba\": lambda c: c[2] in (\"Córdoba\", \"Salta\"),\n    \"sede_rosario\": lambda c: c[2] == \"Rosario\",\n    \"sede_mendoza\": lambda c: c[2] == \"Mendoza\",\n}\nfragmentos = {s: [c for c in clientes if p(c)] for s, p in predicados.items()}\nfor s, f in fragmentos.items():\n    print(s, [c[0] for c in f])\ntodas = [c for f in fragmentos.values() for c in f]\nprint(\"Completitud (cada fila está en algún fragmento):\", sorted(todas) == sorted(clientes))\nprint(\"Disyunción (ninguna fila está en dos):\", len(todas) == len(set(todas)))\nprint(\"Reconstrucción por unión:\", set(todas) == set(clientes))\n\n# Fragmentación vertical: datos de contacto en un sitio, saldo en otro. La clave va en los dos.\ncontacto = {c[0]: (c[1], c[3]) for c in clientes}\nsaldo = {c[0]: c[4] for c in clientes}\nreconstruida = [(k, contacto[k][0], contacto[k][1], saldo[k]) for k in contacto]\nprint(\"Reconstrucción por join en la clave:\", len(reconstruida) == len(clientes))\n# Una consulta solo de saldos toca un fragmento vertical; una de Rosario, un fragmento horizontal\nprint(\"Saldos > 100.000 (solo fragmento de saldos):\", [k for k, v in saldo.items() if v > 100_000])",
+      "pie": "Datos ilustrativos. Salta no tiene sede propia y su predicado la manda a Córdoba: si te olvidás de esa provincia, el diseño deja de ser completo. La consulta de saldos toca solo un fragmento vertical, sin leer datos de contacto.",
+      "salida": "sede_cordoba [1, 4, 6]\nsede_rosario [2, 5]\nsede_mendoza [3]\nCompletitud (cada fila está en algún fragmento): True\nDisyunción (ninguna fila está en dos): True\nReconstrucción por unión: True\nReconstrucción por join en la clave: True\nSaldos > 100.000 (solo fragmento de saldos): [1, 3]"
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Particionado a escala: del módulo al anillo",
+      "md": "Con miles de nodos y millones de claves, la asignación no se hace a mano: se usa una función de hash. La forma ingenua es $\\text{nodo} = h(k) \\bmod N$. Funciona, hasta que agregás un nodo: al pasar de $N$ a $N+1$, casi todas las claves cambian de dueño y hay que moverlas por la red.\n\n**Hashing consistente.** Ponés los nodos y las claves sobre un **anillo** (el espacio de valores del hash) y cada clave pertenece al primer nodo que encontrás avanzando en sentido horario. El paper de Dynamo de Amazon lo describe así: cada nodo recibe un valor al azar que representa su posición en el anillo. Si agregás un nodo, solo se mueven las claves del arco que le toca, en promedio $1/(N+1)$ del total, y **todas van al nodo nuevo**.\n\n**Nodos virtuales.** Con un solo punto por nodo, los arcos quedan muy desparejos y un nodo puede cargar el triple que otro. Dynamo asigna a cada máquina **varios puntos** del anillo: la carga se empareja, una máquina más potente puede recibir más puntos y, si una falla, su carga se reparte entre muchas.\n\n**Replicación en el anillo.** Cada clave se guarda en sus $N$ sucesores del anillo. Las lecturas esperan $R$ respuestas y las escrituras $W$ confirmaciones; con $R + W > N$ todo quórum de lectura se cruza con todo quórum de escritura. Según el paper, la configuración $(N, R, W)$ más usada en Dynamo es $(3, 2, 2)$. Cuando dos escrituras concurrentes producen versiones distintas, los **relojes vectoriales** (L-146) detectan que ninguna es ancestro de la otra y el cliente las reconcilia."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Hashing por módulo contra hashing consistente con nodos virtuales",
+      "lenguaje": "python",
+      "codigo": "import hashlib, bisect\nfrom collections import Counter\n\ndef h(s):\n    return int(hashlib.md5(s.encode()).hexdigest(), 16) % (2 ** 32)\n\nclaves = [f\"cliente-{i}\" for i in range(20_000)]\n\n# Hashing por módulo: nodo = h(clave) mod N\ndef modulo(N):\n    return {k: h(k) % N for k in claves}\na, b = modulo(4), modulo(5)\nprint(f\"Módulo N: al pasar de 4 a 5 nodos se mueven {sum(a[k] != b[k] for k in claves) / len(claves):.0%} de las claves\")\n\n# Hashing consistente con nodos virtuales: cada nodo ocupa v puntos del anillo\ndef anillo(nodos, v):\n    pts = sorted((h(f\"{n}#{i}\"), n) for n in nodos for i in range(v))\n    return [p for p, _ in pts], [n for _, n in pts]\ndef dueno(k, pos, nom):\n    i = bisect.bisect(pos, h(k)) % len(pos)       # primer punto del anillo en sentido horario\n    return nom[i]\nfor v in (1, 100):\n    pos4, nom4 = anillo([\"A\", \"B\", \"C\", \"D\"], v)\n    pos5, nom5 = anillo([\"A\", \"B\", \"C\", \"D\", \"E\"], v)\n    d4 = {k: dueno(k, pos4, nom4) for k in claves}\n    d5 = {k: dueno(k, pos5, nom5) for k in claves}\n    carga = Counter(d4.values())\n    movidas = sum(d4[k] != d5[k] for k in claves) / len(claves)\n    print(f\"Consistente, {v:3d} puntos por nodo: carga máx/mín con 4 nodos = {max(carga.values()) / min(carga.values()):.2f}; \"\n          f\"al sumar E se mueven {movidas:.0%} (ideal 1/5 = 20 %)\")\n    print(\"   ¿Todas las que se mueven van a E?\", all(d5[k] == \"E\" for k in claves if d4[k] != d5[k]))",
+      "pie": "20.000 claves. Con módulo, sumar un quinto nodo mueve el 80 % de las claves. Con el anillo, se mueven entre 15 % y 17 % (el ideal es 20 %) y todas van al nodo nuevo. Con 100 puntos por nodo, la relación entre el nodo más cargado y el menos cargado baja de casi 3 a 1,16.",
+      "salida": "Módulo N: al pasar de 4 a 5 nodos se mueven 80% de las claves\nConsistente,   1 puntos por nodo: carga máx/mín con 4 nodos = 2.95; al sumar E se mueven 17% (ideal 1/5 = 20 %)\n   ¿Todas las que se mueven van a E? True\nConsistente, 100 puntos por nodo: carga máx/mín con 4 nodos = 1.16; al sumar E se mueven 15% (ideal 1/5 = 20 %)\n   ¿Todas las que se mueven van a E? True"
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Claves que cambian de nodo al pasar de 4 a 5 nodos",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "Módulo N",
+            "Anillo, 1 punto por nodo",
+            "Anillo, 100 puntos por nodo",
+            "Ideal (1/5)"
+          ],
+          "datasets": [
+            {
+              "label": "Porcentaje de claves movidas",
+              "data": [
+                80,
+                17,
+                15,
+                20
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "min": 0,
+              "max": 100
+            }
+          }
+        }
+      },
+      "pie": "Medido por el código de esta lección con 20.000 claves y hash MD5. El módulo mueve casi todo; el anillo mueve alrededor de la porción que le toca al nodo nuevo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Consultas distribuidas: lo caro es la red",
+      "md": "En una base centralizada, el optimizador cuenta accesos a disco. En una distribuida, el término dominante suele ser **cuántos bytes cruzan la red** y cuántos mensajes hacen falta. El optimizador traduce la consulta global a consultas sobre fragmentos (**localización**: si la consulta pide clientes de Rosario, solo toca ese fragmento), elige el orden de los joins y **dónde** se ejecuta cada uno.\n\n**Llevar la consulta a los datos.** Siempre que se pueda se manda la consulta (o un pedazo) al nodo que tiene los datos, para filtrar y agregar **ahí** antes de transmitir. Las diapositivas de CMU lo dicen así: hacer todo el filtrado y el procesamiento posible donde están los datos antes de mandarlos por la red.\n\n**Estrategias de join**, según cómo estén particionadas las tablas:\n- **Coubicadas**: si las dos tablas están particionadas por la clave del join, cada nodo hace su join local y no se mueve nada.\n- **Difusión** (*broadcast*): si una tabla es chica, se manda completa a todos los nodos y cada uno la junta con su parte de la grande.\n- **Reparto** (*shuffle*): si ninguna está particionada por la clave, se reparten las dos por esa clave sobre la marcha. Es lo que hace el *shuffle* de MapReduce y Spark (L-164).\n- **Semijoin**: para un join entre dos sedes, la sede A manda **solo las claves** que le interesan; la sede B devuelve solo las filas que coinciden. Formalmente $R \\ltimes S = \\pi_{R}(R \\bowtie S)$, y $R \\bowtie S = (R \\ltimes S) \\bowtie S$ evaluado donde convenga. Conviene cuando el filtro deja pocas claves y las filas son anchas.\n\n**El número que decide** es la selectividad: un semijoin que manda claves de 8 bytes para recibir el 2 % de los pedidos le gana por lejos a mandar la tabla entera; si el filtro deja pasar casi todo, el viaje de ida de las claves es costo puro."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Cuánto mueve cada estrategia de join entre dos sedes",
+      "lenguaje": "python",
+      "codigo": "# Costo de un join distribuido: clientes (sede A) con pedidos (sede B)\nfilas_cli, bytes_cli = 50_000, 200          # tabla de clientes en A\nfilas_ped, bytes_ped = 2_000_000, 120       # tabla de pedidos en B\nclave = 8                                   # bytes de una clave de cliente\nvip = 0.02                                  # solo interesan los clientes VIP (2 %)\nped_por_vip = filas_ped / filas_cli         # pedidos promedio por cliente\nmb = lambda b: b / 1e6\n# Estrategia 1: mandar pedidos completos a A\ne1 = filas_ped * bytes_ped\n# Estrategia 2: filtrar VIP en A y mandar esos clientes completos a B (el join se hace en B)\ne2 = filas_cli * vip * bytes_cli\n# Estrategia 3: semijoin. A manda solo las claves VIP a B; B devuelve solo los pedidos que coinciden\nclaves = filas_cli * vip * clave\nvuelta = filas_cli * vip * ped_por_vip * bytes_ped\ne3 = claves + vuelta\nprint(f\"1) Mandar todos los pedidos a A:          {mb(e1):8.1f} MB\")\nprint(f\"2) Mandar los clientes VIP a B:           {mb(e2):8.2f} MB (el resultado queda en B)\")\nprint(f\"3) Semijoin, resultado en A: claves {mb(claves):.3f} MB + pedidos {mb(vuelta):.1f} MB = {mb(e3):.1f} MB\")\nprint(f\"   El semijoin mueve {e1 / e3:.0f} veces menos que la estrategia 1\")\n# Con un enlace de 100 Mbit/s entre sedes\nfor n, e in [(\"1\", e1), (\"2\", e2), (\"3\", e3)]:\n    print(f\"   Estrategia {n}: {e * 8 / 100e6:6.2f} s de transferencia\")",
+      "pie": "Cuentas con tamaños ilustrativos y un enlace de 100 Mbit/s. Si el resultado puede quedar en B, mandar los clientes VIP es lo más barato; si tiene que quedar en A, el semijoin mueve 50 veces menos que mandar todos los pedidos.",
+      "salida": "1) Mandar todos los pedidos a A:             240.0 MB\n2) Mandar los clientes VIP a B:               0.20 MB (el resultado queda en B)\n3) Semijoin, resultado en A: claves 0.008 MB + pedidos 4.8 MB = 4.8 MB\n   El semijoin mueve 50 veces menos que la estrategia 1\n   Estrategia 1:  19.20 s de transferencia\n   Estrategia 2:   0.02 s de transferencia\n   Estrategia 3:   0.38 s de transferencia"
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: ¿semijoin o tabla entera?",
+      "md": "Sede A: 10.000 productos de 100 bytes, con 5 % en oferta. Sede B: 1.000.000 de ventas de 50 bytes, uniformes entre productos. Clave de producto: 4 bytes. Queremos en A las ventas de productos en oferta.",
+      "pasos": [
+        "Mandar todas las ventas a A: 1.000.000 × 50 = 50 MB.",
+        "Semijoin, ida: claves en oferta = 10.000 × 0,05 = 500 claves × 4 bytes = 2.000 bytes.",
+        "Semijoin, vuelta: ventas que coinciden = 5 % de 1.000.000 = 50.000 filas × 50 bytes = 2,5 MB.",
+        "Total semijoin ≈ 2,502 MB: unas 20 veces menos que mandar la tabla.",
+        "Si el 90 % de los productos estuviera en oferta, la vuelta sería 45 MB más 36 KB de claves: casi lo mismo que mandar todo, y el semijoin no vale la pena. La selectividad decide."
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Transacciones distribuidas: atomicidad entre sedes",
+      "md": "Una transferencia que debita en Córdoba y acredita en Rosario tiene que pasar **en las dos o en ninguna**. Cada sede sabe garantizar ACID localmente (L-095); falta acordar el resultado.\n\n**Commit en dos fases (2PC).** Un coordinador pide a cada participante que se **prepare**: el participante escribe en su registro todo lo necesario para confirmar o deshacer y vota sí o no. Si todos votan sí, el coordinador registra *commit* y lo comunica; si alguno vota no o no responde, registra *abort*. Las diapositivas de CMU subrayan que cada nodo guarda los mensajes y el resultado de cada fase en un registro no volátil, para recuperarse. Su debilidad: si el coordinador cae **después** de que los participantes votaron sí, estos quedan **bloqueados** con sus bloqueos tomados, sin poder decidir solos. En C-5703 viste el diagrama.\n\n**Paxos commit.** Reemplaza al coordinador único por un grupo que decide por consenso (L-146): no bloquea mientras haya una mayoría disponible.\n\n**Concurrencia distribuida.** Con bloqueo en dos fases (2PL) en cada sede más 2PC al final se obtiene serializabilidad global. Pero aparecen **interbloqueos que ninguna sede ve sola**: T1 espera a T2 en Córdoba, T2 espera a T3 y T3 espera a T1 en Rosario. Cada grafo local es acíclico; el global tiene un ciclo. Se resuelve juntando los grafos (detección global), con tiempos de espera o con esquemas por marca de tiempo que nunca dejan formar ciclos (*wait-die*, *wound-wait*).\n\n**Relojes de verdad: Spanner.** Google Spanner combina 2PL estricto, multiversión (MVCC), Paxos para replicar y 2PC entre grupos, y ordena las transacciones con marcas de tiempo globales. Su API TrueTime no devuelve una hora sino un **intervalo** $[\\text{earliest}, \\text{latest}]$ que garantiza contener la hora real; el paper informa una incertidumbre ε que va de 1 a 7 ms y que es de unos 4 ms la mayor parte del tiempo. La regla de **espera de commit**: el coordinador elige una marca $s \\ge$ TT.now().latest y no hace visible la escritura hasta que TT.after(s) sea verdadero, una espera de al menos 2ε. Así, si T1 confirma antes de que empiece T2, la marca de T1 es menor: **consistencia externa** a escala global."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Un interbloqueo que solo se ve al unir los grafos, y la espera de commit de Spanner",
+      "lenguaje": "python",
+      "codigo": "# Interbloqueo distribuido: cada sede ve solo su grafo de espera; el ciclo aparece al unirlos\nespera_cordoba = {\"T1\": [\"T2\"]}           # en Córdoba, T1 espera un bloqueo que tiene T2\nespera_rosario = {\"T2\": [\"T3\"], \"T3\": [\"T1\"]}  # en Rosario, T2 espera a T3 y T3 espera a T1\n\ndef hay_ciclo(g):\n    color = {}\n    def visita(u, camino):\n        color[u] = \"gris\"\n        for v in g.get(u, []):\n            if color.get(v) == \"gris\":\n                return camino + [u, v]\n            if v not in color:\n                c = visita(v, camino + [u])\n                if c:\n                    return c\n        color[u] = \"negro\"\n        return None\n    for u in list(g):\n        if u not in color:\n            c = visita(u, [])\n            if c:\n                return c\n    return None\n\nprint(\"Ciclo en Córdoba sola:\", hay_ciclo(espera_cordoba))\nprint(\"Ciclo en Rosario sola:\", hay_ciclo(espera_rosario))\nglobal_ = {}\nfor g in (espera_cordoba, espera_rosario):\n    for u, vs in g.items():\n        global_.setdefault(u, []).extend(vs)\nprint(\"Ciclo en el grafo global:\", hay_ciclo(global_))\n\n# Spanner: espera de commit con la incertidumbre de TrueTime\nfor eps_ms in (1, 4, 7):\n    print(f\"epsilon = {eps_ms} ms -> espera de commit de al menos 2*epsilon = {2 * eps_ms} ms\")",
+      "pie": "El ciclo T1 → T2 → T3 → T1 no aparece en ningún grafo local. La segunda parte usa los valores de ε que informa el paper de Spanner (de 1 a 7 ms).",
+      "salida": "Ciclo en Córdoba sola: None\nCiclo en Rosario sola: None\nCiclo en el grafo global: ['T1', 'T2', 'T3', 'T1']\nepsilon = 1 ms -> espera de commit de al menos 2*epsilon = 2 ms\nepsilon = 4 ms -> espera de commit de al menos 2*epsilon = 8 ms\nepsilon = 7 ms -> espera de commit de al menos 2*epsilon = 14 ms"
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "De la consulta global a las sedes",
+      "mermaid": "flowchart TD\n  Q[\"Consulta global sobre clientes y pedidos\"] --> L[\"Localización: qué fragmentos toca\"]\n  L --> O{\"¿Las tablas están particionadas por la clave del join?\"}\n  O -- sí --> CO[\"Join coubicado en cada sede\"]\n  O -- no --> CH{\"¿Una tabla es chica?\"}\n  CH -- sí --> BR[\"Difusión de la tabla chica\"]\n  CH -- no --> SJ{\"¿El filtro deja pocas claves?\"}\n  SJ -- sí --> SE[\"Semijoin: mandar claves, recibir filas\"]\n  SJ -- no --> SH[\"Reparto por la clave del join\"]\n  CO --> R[\"Resultado al coordinador\"]\n  BR --> R\n  SE --> R\n  SH --> R\n  R --> T{\"¿La operación escribe en varias sedes?\"}\n  T -- sí --> PC[\"Commit en dos fases o Paxos commit\"]\n  T -- no --> FIN[\"Respuesta\"]\n  PC --> FIN",
+      "pie": "El optimizador distribuido elige la estrategia que menos bytes mueve; si la operación escribe en varias sedes, la atomicidad la da un protocolo de commit."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Replicación, consistencia y el teorema CAP",
+      "md": "**Primaria y réplicas o varias primarias.** Con una **primaria** por dato, todas las escrituras van a ella, que envía su registro a las réplicas; las lecturas pueden ir a las réplicas. Con **varias primarias**, cualquiera acepta escrituras y deben coordinarse.\n\n**Síncrona o asíncrona.** En la **síncrona**, la primaria espera que las réplicas confirmen antes de responder: consistencia fuerte, más latencia. En la **asíncrona**, responde enseguida y las réplicas se ponen al día después: menos latencia, **consistencia eventual**, y si la primaria cae se pueden perder las últimas escrituras.\n\n**CAP y PACELC.** Ante una **partición** de red (las sedes no se ven), un sistema tiene que elegir entre responder igual (**disponibilidad**, aceptando datos desactualizados o en conflicto) o negarse hasta reconectar (**consistencia**). PACELC agrega lo que pasa sin partición: igual hay que elegir entre **latencia** y consistencia. Las bases relacionales distribuidas suelen dejar de aceptar escrituras hasta que vuelva una mayoría; muchas NoSQL usan \"la última escritura gana\". No hay una opción correcta: el carrito de compras de Amazon prefiere estar siempre disponible y un saldo bancario prefiere ser consistente."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Decisiones de diseño y su costo",
+      "columnas": [
+        "Decisión",
+        "Ganás",
+        "Pagás",
+        "Ejemplo"
+      ],
+      "filas": [
+        [
+          "Fragmentación horizontal por región",
+          "consultas locales rápidas",
+          "consultas globales tocan todas las sedes",
+          "clientes por provincia"
+        ],
+        [
+          "Fragmentación vertical",
+          "leer solo las columnas necesarias",
+          "reconstruir con joins",
+          "contacto aparte del historial"
+        ],
+        [
+          "Replicar",
+          "lecturas cercanas y disponibilidad",
+          "cada escritura llega a todas las copias",
+          "catálogo de precios"
+        ],
+        [
+          "Hashing consistente con nodos virtuales",
+          "agregar nodos moviendo poco",
+          "más metadatos del anillo",
+          "Dynamo, Cassandra"
+        ],
+        [
+          "2PC",
+          "atomicidad entre sedes",
+          "bloqueo si cae el coordinador",
+          "transferencia entre sedes"
+        ],
+        [
+          "Replicación síncrona",
+          "consistencia fuerte",
+          "latencia de la réplica más lenta",
+          "saldos"
+        ],
+        [
+          "Replicación asíncrona",
+          "baja latencia",
+          "consistencia eventual, pérdidas al fallar",
+          "contadores de vistas"
+        ]
+      ]
+    },
+    {
+      "tipo": "analogia",
+      "titulo": "Una biblioteca con tres sucursales",
+      "md": "Una biblioteca con sucursales en tres ciudades guarda los libros de cada región donde más se piden (fragmentación horizontal) y tiene copias de los diccionarios en todas (replicación). Para saber qué libros de autores mendocinos hay en Rosario, no conviene mandar todo el catálogo de Rosario a Mendoza: Mendoza manda la lista de autores y Rosario devuelve solo esos libros (semijoin). Y un préstamo entre sucursales se confirma solo si las dos firman la planilla (2PC): si el que coordina se va de vacaciones a mitad del trámite, el libro queda en el limbo."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Errores comunes",
+      "columnas": [
+        "Error",
+        "Por qué pasa",
+        "Cómo evitarlo"
+      ],
+      "filas": [
+        [
+          "Fragmentar sin revisar completitud",
+          "una provincia o un valor nuevo no entra en ningún predicado",
+          "dejar un predicado \"resto\" y probar con los datos reales"
+        ],
+        [
+          "Particionar por módulo N",
+          "es lo más simple",
+          "hashing consistente si los nodos cambian"
+        ],
+        [
+          "Optimizar contando solo disco",
+          "costumbre de bases centralizadas",
+          "estimar bytes por la red y selectividad"
+        ],
+        [
+          "Suponer que 2PC nunca bloquea",
+          "el caso feliz anda",
+          "registro duradero, tiempos de espera y Paxos commit"
+        ],
+        [
+          "Buscar interbloqueos solo localmente",
+          "cada sede ve su parte",
+          "detección global, tiempos de espera o wait-die"
+        ],
+        [
+          "Leer de una réplica asíncrona justo después de escribir",
+          "la réplica todavía no se actualizó",
+          "leer de la primaria o pedir \"leer lo propio\""
+        ]
+      ]
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: la base de la cadena de farmacias",
+      "md": "Una cadena tiene sedes en Buenos Aires, Córdoba y Tucumán.",
+      "pasos": [
+        "Proponé una fragmentación horizontal de `ventas` y una vertical de `clientes` (datos personales y datos de obra social) y verificá las tres reglas de corrección.",
+        "Con 20.000 medicamentos de 150 bytes en Buenos Aires, 3 % de venta bajo receta archivada y claves de 4 bytes, y 4 millones de ventas de 60 bytes en Tucumán, calculá los bytes del semijoin contra mandar todas las ventas.",
+        "En el código del anillo, sumá un sexto nodo y medí qué porcentaje de claves se mueve con 100 puntos por nodo.",
+        "Agregá en el código de interbloqueos una arista T3 → T4 en Córdoba sin otra que vuelva: ¿cambia el ciclo encontrado?",
+        "¿Qué replicación elegirías para el stock de cada sucursal y cuál para el catálogo de precios? Justificá con CAP.",
+        "Solución guía: (2) claves 600 × 4 bytes ≈ 2,4 KB, vuelta 3 % de 4 millones × 60 bytes = 7,2 MB, contra 240 MB de la tabla entera; (3) cerca de 1/6; (4) no, T4 no cierra ningún ciclo; (5) el stock, primaria única con replicación síncrona o lecturas de la primaria; el catálogo, replicado asíncrono en todas las sedes."
+      ]
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Una base distribuida es un acuerdo entre **dónde están los datos** y **cuánto cuesta juntarlos**. Fragmentar bien (completo, reconstruible y disjunto) y particionar con hashing consistente hace que cada sede trabaje con lo suyo; el optimizador elige el join que menos bytes mueve, y el semijoin gana cuando el filtro es selectivo. Cuando una operación escribe en varias sedes, 2PC da atomicidad a costa de poder bloquearse, y la replicación obliga a elegir, ante particiones y también sin ellas, entre consistencia, disponibilidad y latencia."
+    }
+  ],
+  "resumen": [
+    "Distribuir una base da escala, disponibilidad y cercanía a cambio de decidir dónde va cada dato y cómo se coordinan las escrituras.",
+    "La fragmentación horizontal parte filas y se reconstruye por unión; la vertical parte columnas con la clave en todas y se reconstruye por join. Las dos deben ser completas y reconstruibles.",
+    "El hashing consistente mueve solo alrededor de 1/(N+1) de las claves al sumar un nodo; los nodos virtuales emparejan la carga.",
+    "En consultas distribuidas lo caro es la red: el semijoin manda claves y recibe solo filas que coinciden, y conviene cuando el filtro es selectivo.",
+    "El commit en dos fases da atomicidad entre sedes pero bloquea si cae el coordinador; los interbloqueos pueden ser globales; Spanner usa TrueTime y una espera de commit de 2ε.",
+    "La replicación síncrona da consistencia con latencia; la asíncrona, latencia baja con consistencia eventual. CAP y PACELC formalizan esa elección."
+  ],
+  "glosario": [
+    {
+      "es": "Fragmentación horizontal",
+      "en": "horizontal fragmentation",
+      "def": "Partir una tabla por filas según predicados, para guardar cada parte donde más se usa."
+    },
+    {
+      "es": "Hashing consistente",
+      "en": "consistent hashing",
+      "def": "Asignar claves a nodos sobre un anillo de hash, de modo que sumar o quitar un nodo mueve solo una parte chica de las claves."
+    },
+    {
+      "es": "Semi-join",
+      "en": "semi join",
+      "def": "Operación que devuelve las filas de una tabla que tienen pareja en otra; en bases distribuidas reduce los datos que cruzan la red."
+    },
+    {
+      "es": "Commit en dos fases",
+      "en": "two-phase commit",
+      "def": "Protocolo en el que un coordinador pide a cada participante que se prepare y vote, y confirma solo si todos votan que sí."
+    },
+    {
+      "es": "Bloqueo en dos fases (2PL)",
+      "en": "two-phase locking",
+      "def": "Regla de concurrencia en la que una transacción toma todos sus bloqueos antes de liberar alguno; garantiza serializabilidad."
+    },
+    {
+      "es": "Replicación de bases de datos",
+      "en": "database replication",
+      "def": "Mantener copias de los datos en varios nodos para leer más cerca y seguir funcionando si uno falla."
+    },
+    {
+      "es": "Teorema CAP",
+      "en": "CAP theorem",
+      "def": "Ante una partición de red, un sistema distribuido no puede ser a la vez consistente y disponible."
+    },
+    {
+      "es": "Consistencia eventual",
+      "en": "eventual consistency",
+      "def": "Garantía de que, si dejan de llegar escrituras, todas las réplicas terminan con el mismo valor."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Fragmentaste clientes por provincia con un predicado por sede, pero una provincia no tiene sede ni predicado. ¿Qué regla falla?",
+      "opciones": [
+        "Disyunción: esa provincia queda en dos fragmentos",
+        "Completitud: sus clientes no quedan en ningún fragmento",
+        "Reconstrucción por join en la clave primaria",
+        "Ninguna: la replicación lo resuelve sola"
+      ],
+      "correcta": 1,
+      "explicacion": "Si un valor no satisface ningún predicado, sus filas no están en ningún fragmento y la tabla no se puede reconstruir completa."
+    },
+    {
+      "pregunta": "Tenés 4 nodos con hashing por módulo y sumás un quinto. ¿Qué pasa con las claves?",
+      "opciones": [
+        "Se mueve alrededor del 20 % y todo va al nodo nuevo",
+        "Se mueve alrededor del 80 %, entre todos los nodos",
+        "No se mueve ninguna hasta que se reinicia el sistema",
+        "Se mueve exactamente la mitad de las claves"
+      ],
+      "correcta": 1,
+      "explicacion": "Con h(k) mod N, cambiar N cambia el resto de casi todas las claves; el hashing consistente movería cerca de 1/5."
+    },
+    {
+      "pregunta": "¿Cuándo conviene un semijoin entre dos sedes?",
+      "opciones": [
+        "Cuando el filtro deja pocas claves y las filas de la otra tabla son anchas",
+        "Cuando el filtro deja pasar casi todas las filas de la tabla",
+        "Cuando las dos tablas ya están particionadas por la clave del join",
+        "Cuando las dos tablas entran enteras en la memoria de un nodo"
+      ],
+      "correcta": 0,
+      "explicacion": "El semijoin paga el viaje de las claves para recibir solo las filas que coinciden: rinde si son pocas."
+    },
+    {
+      "pregunta": "En 2PC, todos los participantes votaron sí y el coordinador se cae antes de mandar la decisión. ¿Qué pasa?",
+      "opciones": [
+        "Los participantes confirman solos porque votaron que sí",
+        "Los participantes deshacen solos después de un minuto",
+        "Los participantes quedan bloqueados esperando la decisión",
+        "La transacción se repite automáticamente en otra sede"
+      ],
+      "correcta": 2,
+      "explicacion": "Un participante preparado no puede decidir solo: otro podría haber votado no. Queda bloqueado con sus bloqueos tomados; Paxos commit evita ese bloqueo mientras haya mayoría."
+    },
+    {
+      "pregunta": "¿Para qué sirve la espera de commit de Spanner?",
+      "opciones": [
+        "Para que la marca de tiempo de una transacción confirmada ya haya pasado cuando alguien la ve",
+        "Para juntar varias transacciones en un mismo lote y ahorrar red",
+        "Para que las réplicas asíncronas tengan tiempo de copiar los datos",
+        "Para detectar interbloqueos entre sedes antes de confirmar"
+      ],
+      "correcta": 0,
+      "explicacion": "Con TrueTime la hora es un intervalo de ancho 2ε; esperar hasta TT.after(s) garantiza que s ya pasó, y eso da consistencia externa."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Tsinghua University, Advanced Computing: Curriculum (Distributed Database System, Ling FENG)",
+      "url": "https://ac.cs.tsinghua.edu.cn/curriculum.html"
+    },
+    {
+      "nombre": "CMU 15-445/645 (primavera 2024), clase 23: Distributed OLTP Databases (diapositivas)",
+      "url": "https://15445.courses.cs.cmu.edu/spring2024/slides/23-distributedoltp.pdf"
+    },
+    {
+      "nombre": "CMU 15-445/645 (primavera 2024), clase 24: Distributed OLAP Databases (diapositivas)",
+      "url": "https://15445.courses.cs.cmu.edu/spring2024/slides/24-distributedolap.pdf"
+    },
+    {
+      "nombre": "DeCandia y otros (2007), Dynamo: Amazon's Highly Available Key-value Store, SOSP",
+      "url": "https://www.cs.princeton.edu/courses/archive/fall15/cos518/papers/dynamo.pdf"
+    },
+    {
+      "nombre": "Corbett y otros (2012), Spanner: Google's Globally-Distributed Database, OSDI",
+      "url": "https://www.cs.princeton.edu/courses/archive/fall15/cos518/papers/spanner.pdf"
+    }
+  ],
+  "verificado": "2026-12-24"
+}

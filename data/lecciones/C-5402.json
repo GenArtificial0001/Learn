@@ -11,7 +11,8 @@
     "Calcular IoU, aplicar supresión de no máximos y medir superresolución con PSNR (AI6126)",
     "Pasar de una imagen de profundidad a una nube de puntos y comparar nubes, vóxeles, mallas y representaciones implícitas (AI6131)",
     "Explicar cómo funcionan VAE, GAN, difusión y modelos de consistencia y qué problema resuelve cada uno (AI6132)",
-    "Elegir la representación y la métrica adecuadas para una tarea visual concreta"
+    "Elegir la representación y la métrica adecuadas para una tarea visual concreta",
+    "Explicar el ODE de flujo de probabilidad y entrenar un modelo de consistencia con destilación."
   ],
   "bloques": [
     {
@@ -187,6 +188,31 @@
     },
     {
       "tipo": "texto",
+      "titulo": "AI6132 a nivel de maestría: cómo se entrena un modelo de consistencia",
+      "md": "AI6132 pide explicar los algoritmos de aprendizaje de los modelos clave e implementarlos. VAE, GAN y difusión tienen su desarrollo completo en L-040 y L-603; los **modelos de consistencia** quedaron en un párrafo. Acá va el algoritmo, siguiendo el paper de Song, Dhariwal, Chen y Sutskever (2023).\n\n**El punto de partida: el ODE de flujo de probabilidad.** Un modelo de difusión define, además del proceso con ruido, una ecuación diferencial **determinista** cuyas trayectorias llevan el ruido a los datos sin azar. En la versión que usa el paper, con $p_t=p_{\\text{datos}}\\otimes\\mathcal N(0,t^2I)$:\n\n$$\\frac{dx_t}{dt}=-t\\,\\nabla_x\\log p_t(x_t)$$\n\ndonde el **puntaje** $\\nabla\\log p_t$ lo da un modelo de difusión ya entrenado. El paper trabaja entre $\\varepsilon=0,002$ y $T=80$ con píxeles en $[-1,1]$. Generar con difusión es resolver esta ecuación desde $t=T$ hasta $\\varepsilon$ en muchos pasos.\n\n**La idea: aprender el final de la trayectoria.** Una **función de consistencia** $f(x_t,t)$ manda cualquier punto de una trayectoria a su punto inicial $x_\\varepsilon$. Entonces todos los puntos de una misma trayectoria tienen la misma salida (**autoconsistencia**), y en el borde vale $f(x_\\varepsilon,\\varepsilon)=x_\\varepsilon$. Para que el borde se cumpla siempre, se parametriza\n\n$$f_\\theta(x,t)=c_{\\text{skip}}(t)\\,x+c_{\\text{out}}(t)\\,F_\\theta(x,t),\\qquad c_{\\text{skip}}(\\varepsilon)=1,\\ c_{\\text{out}}(\\varepsilon)=0$$\n\ncon $F_\\theta$ una red.\n\n**Destilación de consistencia.** Se discretiza el tiempo $\\varepsilon=t_1<\\dots<t_N=T$. En cada paso: se toma un dato $x$, un $n$ al azar, se le pone ruido de nivel $t_{n+1}$; se da **un paso** del ODE con el puntaje del maestro hasta $t_n$, obteniendo $\\hat x_{t_n}$; y se minimiza\n\n$$\\mathcal L(\\theta)=d\\big(f_\\theta(x_{t_{n+1}},t_{n+1}),\\ f_{\\theta^-}(\\hat x_{t_n},t_n)\\big)$$\n\ndonde $\\theta^-$ es una **media móvil exponencial** de $\\theta$ sin gradiente (estabiliza el objetivo) y $d$ es la distancia cuadrada, L1 o una perceptual. Es una pérdida **local**: solo pide que dos puntos vecinos de una trayectoria den lo mismo; como el borde está fijo, esa igualdad se propaga hasta $T$. También se pueden entrenar **sin maestro** (entrenamiento de consistencia), reemplazando el paso del ODE por un estimador del puntaje.\n\n**Generar.** Un paso: $x=f_\\theta(z,T)$ con $z\\sim\\mathcal N(0,T^2I)$. Varios pasos: volver a meter ruido a un nivel intermedio y aplicar $f$ otra vez, cambiando cómputo por calidad. El paper reporta, para la destilación de consistencia en **un solo paso**, un FID de 3,55 en CIFAR-10 y de 6,20 en ImageNet de 64 × 64.\n\n**En el código** reemplazamos la red de difusión maestra por el puntaje **exacto** de una mezcla de dos gaussianas (se puede calcular a mano), y entrenamos una red chica con la pérdida de destilación. La lectura: con un paso, el modelo de consistencia ya pone la mitad de las muestras en cada modo y cerca de sus medias, aunque más anchas que los datos; con dos pasos se acerca más; el maestro necesitó 39 pasos del ODE."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: destilación de consistencia en 1D contra 39 pasos del ODE",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nrng = np.random.default_rng(9)\n\n# Datos: mezcla de dos gaussianas en 1D (medias -2 y 2, desvío 0,3). Ruido de nivel t: p_t = p_datos * N(0, t^2)\nmu, s, eps, T = np.array([-2.0, 2.0]), 0.3, 0.002, 10.0\ndef puntaje(x, t):                       # ∇ log p_t(x), exacto para la mezcla: hace de modelo de difusión 'maestro'\n    v = (s ** 2 + np.broadcast_to(t, x.shape) ** 2)[:, None]\n    a = -(x[:, None] - mu) ** 2 / (2 * v); w = np.exp(a - a.max(1, keepdims=True)); w /= w.sum(1, keepdims=True)\n    return (w * (mu - x[:, None]) / v).sum(1)\nts = np.geomspace(eps, T, 40)            # discretización del tiempo\ndef paso_ode(x, t1, t0):                 # un paso de Euler del ODE de flujo de probabilidad dx/dt = -t ∇log p_t(x)\n    return x + (t0 - t1) * (-t1 * puntaje(x, t1))\n\n# Modelo de consistencia f(x,t) = c_skip(t) x + c_out(t) F(x,t), con c_skip(eps) = 1 y c_out(eps) = 0.\n# F es una red chica 2 -> 64 -> 64 -> 1 (tanh), con retropropagación escrita a mano y Adam.\nsd = 2.0\nc_skip = lambda t: sd ** 2 / ((t - eps) ** 2 + sd ** 2)\nc_out = lambda t: (t - eps) * sd / np.sqrt(sd ** 2 + t ** 2)\nentrada = lambda x, t: np.c_[x / np.sqrt(sd ** 2 + t ** 2), np.log(t) / 4]\ntam = [(2, 64), (64, 64), (64, 1)]\nP = [p for (a, b) in tam for p in (rng.normal(scale=1 / np.sqrt(a), size=(a, b)), np.zeros(b))]\ndef red(P, h):\n    hs = [h]\n    for i in range(0, 6, 2):\n        h = h @ P[i] + P[i + 1]\n        if i < 4: h = np.tanh(h)\n        hs.append(h)\n    return h[:, 0], hs\ndef f(P, x, t): return c_skip(t) * x + c_out(t) * red(P, entrada(x, t))[0]\ndef grad(P, x, t, g_salida):            # gradiente de sum(g_salida * f) respecto de los parámetros\n    _, hs = red(P, entrada(x, t)); g = (g_salida * c_out(t))[:, None]; G = [None] * 6\n    for i in (4, 2, 0):\n        G[i] = hs[i // 2].T @ g; G[i + 1] = g.sum(0)\n        if i: g = (g @ P[i].T) * (1 - hs[i // 2] ** 2)\n    return G\nP_ema = [p.copy() for p in P]; m = [np.zeros_like(p) for p in P]; v = [np.zeros_like(p) for p in P]\n\n# Destilación de consistencia: f_θ(x_{t_{n+1}}, t_{n+1}) ≈ f_{θ⁻}(x̂_{t_n}, t_n), con x̂ a un paso de ODE del maestro\nfor it in range(1, 4001):\n    x0 = mu[rng.integers(0, 2, 256)] + s * rng.normal(size=256)\n    n = rng.integers(0, len(ts) - 1, 256); t1, t0 = ts[n + 1], ts[n]\n    x1 = x0 + t1 * rng.normal(size=256)\n    e = f(P, x1, t1) - f(P_ema, paso_ode(x1, t1, t0), t0)          # el objetivo no lleva gradiente\n    G = grad(P, x1, t1, 2 * e / len(e))\n    for k in range(6):                                                # Adam\n        m[k] = 0.9 * m[k] + 0.1 * G[k]; v[k] = 0.999 * v[k] + 0.001 * G[k] ** 2\n        P[k] -= 1e-3 * (m[k] / (1 - 0.9 ** it)) / (np.sqrt(v[k] / (1 - 0.999 ** it)) + 1e-8)\n        P_ema[k] = 0.95 * P_ema[k] + 0.05 * P[k]                      # θ⁻: media móvil de θ\n\nz = T * rng.normal(size=5000)\nx_ode = z.copy()\nfor k in range(len(ts) - 1, 0, -1): x_ode = paso_ode(x_ode, ts[k], ts[k - 1])   # maestro: 39 pasos\nx_1 = f(P, z, np.full(5000, T))                                                  # consistencia: 1 paso\nx_2 = f(P, x_1 + np.sqrt(1.0 - eps ** 2) * rng.normal(size=5000), np.full(5000, 1.0))   # 2 pasos: re-ruido a t = 1\ndef describir(x):\n    izq = x < 0\n    return f\"{izq.mean():.2f} a la izquierda; medias {x[izq].mean():+.2f} y {x[~izq].mean():+.2f}; desvíos {x[izq].std():.2f} y {x[~izq].std():.2f}\"\nprint(\"datos reales         : 0.50 a la izquierda; medias -2.00 y +2.00; desvíos 0.30 y 0.30\")\nprint(\"ODE, 39 pasos        :\", describir(x_ode))\nprint(\"consistencia, 1 paso :\", describir(x_1))\nprint(\"consistencia, 2 pasos:\", describir(x_2))",
+      "salida": "datos reales         : 0.50 a la izquierda; medias -2.00 y +2.00; desvíos 0.30 y 0.30\nODE, 39 pasos        : 0.50 a la izquierda; medias -1.95 y +1.96; desvíos 0.31 y 0.31\nconsistencia, 1 paso : 0.50 a la izquierda; medias -1.93 y +1.98; desvíos 0.45 y 0.42\nconsistencia, 2 pasos: 0.50 a la izquierda; medias -2.00 y +2.01; desvíos 0.38 y 0.39",
+      "pie": "NumPy con semilla fija, unos segundos. El maestro es el puntaje exacto de la mezcla (en un caso real es una red de difusión entrenada). c_skip y c_out son elegidas por nosotros para cumplir la condición de borde. Red 2-64-64-1 con tanh, Adam y media móvil 0,95 para θ⁻."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: la condición de borde y un paso del ODE",
+      "md": "Con las funciones del código, $\\varepsilon=0,002$ y $\\sigma_d=2$: $c_{\\text{skip}}(t)=\\frac{4}{(t-\\varepsilon)^2+4}$ y $c_{\\text{out}}(t)=\\frac{2(t-\\varepsilon)}{\\sqrt{4+t^2}}$.",
+      "pasos": [
+        "En $t=\\varepsilon$: $c_{\\text{skip}}=4/4=1$ y $c_{\\text{out}}=0$. Entonces $f(x,\\varepsilon)=x$ sin importar la red: la condición de borde se cumple por construcción.",
+        "En $t=10$: $c_{\\text{skip}}=4/(9,998^2+4)\\approx0,038$ y $c_{\\text{out}}=2\\times9,998/\\sqrt{104}\\approx1,96$. Lejos del borde casi todo lo decide la red.",
+        "Un paso de Euler del ODE desde $x=1$ en $t_1=1$ hasta $t_0=0,8$, para una sola gaussiana de media 2 y desvío 0,3 (simplificación): el puntaje es $(2-1)/(0,09+1)=0,917$.",
+        "$dx/dt=-t\\times\\text{puntaje}=-0,917$. Como $t$ baja 0,2: $\\hat x=1+(0,8-1)\\times(-0,917)=1,183$.",
+        "La pérdida pide que $f_\\theta(1;\\,1)$ sea igual a $f_{\\theta^-}(1,183;\\,0,8)$: dos puntos de la misma trayectoria, un paso más cerca de los datos."
+      ]
+    },
+    {
+      "tipo": "texto",
       "titulo": "Errores comunes, costos y límites",
       "md": "**Errores comunes.**\n- *Medir detección con exactitud de clasificación.* En detección importa la IoU y la precisión promedio a distintos umbrales; un modelo que encuentra el objeto pero con la caja corrida falla.\n- *Confiar solo en el PSNR.* En superresolución, una imagen borrosa puede tener mejor PSNR que una nítida con detalles levemente corridos. Mirá también métricas perceptuales y las imágenes.\n- *Voxelizar sin pensar en la memoria.* Duplicar la resolución de una grilla 3D multiplica por 8 la cantidad de vóxeles.\n- *Evaluar un generativo mirando cinco muestras lindas.* El FID compara distribuciones enteras; además hay que revisar diversidad y colapso de modos.\n\n**Costos.** Las electivas no tienen arancel aparte: entran en la matrícula del programa (S$65.748,80 para admisión 2027/2028 en adelante, con GST, según la página oficial). El costo oculto es el cómputo: entrenar difusión o modelos 3D pide GPU, y NTU no publica qué recursos de cómputo da a estas materias.\n\n**Límites.** El documento oficial no publica bibliografía, cronograma ni datasets de estas materias, ni qué semestre se dictan. Lo que te contamos de cada técnica es contenido general explicado por nosotros a partir de los temas publicados, y los números de los casos reales salen de los resúmenes de los papers citados."
     },
@@ -216,7 +242,8 @@
     "AI6126 aplica deep learning a clasificación, detección, segmentación, superresolución, reconocimiento y subtitulado de video, y se evalúa con un proyecto y comunicación científica.",
     "AI6131 trabaja datos 3D: adquirirlos, representarlos, entenderlos, editarlos y generarlos, con aplicaciones en realidad aumentada y robótica.",
     "AI6132 cubre VAE, GAN, difusión y modelos de consistencia en PyTorch para imagen, video y 3D.",
-    "NTU no publica bibliografía, cronograma ni datasets de estas materias."
+    "NTU no publica bibliografía, cronograma ni datasets de estas materias.",
+    "Un modelo de consistencia aprende a mandar cualquier punto de una trayectoria del ODE de flujo de probabilidad a su origen; se entrena con una pérdida local entre puntos vecinos y un objetivo con media móvil, y genera en uno o pocos pasos."
   ],
   "glosario": [
     {
@@ -332,9 +359,13 @@
     {
       "nombre": "PyTorch: Learn the Basics (tutorial oficial)",
       "url": "https://docs.pytorch.org/tutorials/beginner/basics/intro.html"
+    },
+    {
+      "nombre": "Song, Dhariwal, Chen y Sutskever (2023), Consistency Models, arXiv (PDF)",
+      "url": "https://arxiv.org/pdf/2303.01469"
     }
   ],
-  "verificado": "2026-12-19",
+  "verificado": "2026-12-24",
   "videos": [
     {
       "titulo": "Webinar (AI Tech Talk): Modelos de Difusión, ¿cómo funcionan?",

@@ -1,0 +1,390 @@
+{
+  "id": "L-640",
+  "titulo": "Aprendizaje profundo 3D: nubes de puntos, vóxeles, mallas, funciones implícitas y NeRF",
+  "subtitulo": "Las redes de imágenes suponen una grilla; un objeto 3D llega como puntos sin orden, triángulos o una función. Acá aprendés qué red entiende cada forma y cómo se mide.",
+  "modulo": "Visión y lenguaje avanzados",
+  "minutos": 75,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Comparar nubes de puntos, vóxeles, mallas y representaciones implícitas por memoria, red y uso.",
+    "Demostrar por qué PointNet es invariante a permutaciones y qué son sus puntos críticos.",
+    "Explicar el muestreo del punto más lejano y el agrupamiento de PointNet++.",
+    "Calcular a mano la distancia de Chamfer y el IoU volumétrico.",
+    "Usar funciones de distancia con signo: operaciones de conjuntos, ecuación eikonal y conjunto de nivel cero.",
+    "Derivar y programar la cuadratura del renderizado volumétrico de NeRF.",
+    "Verificar una malla con la fórmula de Euler y suavizarla con el laplaciano."
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en esta lección",
+      "md": "Las redes que viste para imágenes (L-035) suponen una grilla: cada píxel tiene vecinos arriba, abajo y a los costados, y la convolución aprovecha eso. Un objeto en tres dimensiones no viene en una grilla. Un LiDAR te entrega una **lista de puntos sin orden**; un modelo de CAD, una **malla de triángulos**; una cámara de profundidad, una imagen donde cada píxel es una distancia; y una red como NeRF guarda la escena **dentro de sus pesos**, como una función que podés preguntar en cualquier punto del espacio.\n\nEsta lección es el **aprendizaje profundo 3D**: cómo se adquieren los datos, qué representación conviene para cada tarea, qué red procesa cada una y cómo se mide si una forma reconstruida o generada es buena. Es el contenido de materias como AI6131 *3D Deep Learning* de la maestría en IA de NTU (adquisición, representación, comprensión, edición y generación de datos 3D) y complementa la visión 3D geométrica de L-169 (cámaras, epipolar, estéreo) y la visión 3D con aprendizaje de L-170 (profundidad, flujo, pose).\n\nVas a ver, con código que corre solo con NumPy:\n\n1. Las cuatro representaciones (nube de puntos, vóxeles, mallas e implícitas) y su costo.\n2. **PointNet**: por qué una función simétrica resuelve el problema del orden, con la demostración.\n3. **PointNet++**: muestreo del punto más lejano y agrupamiento por bola.\n4. Las **métricas**: distancia de Chamfer, IoU volumétrico.\n5. **Funciones implícitas**: distancia con signo (SDF), operaciones de conjuntos y la ecuación eikonal, con una SDF aprendida.\n6. **NeRF**: la cuadratura del renderizado volumétrico verificada contra la cuenta exacta, y la codificación posicional.\n7. **Mallas**: fórmula de Euler, normales y el suavizado laplaciano como convolución sobre un grafo.\n8. Edición y generación 3D, y cómo se conecta con los modelos generativos de L-040 y L-603."
+    },
+    {
+      "tipo": "analogia",
+      "titulo": "Cuatro maneras de describir una escultura",
+      "md": "Pensá en una escultura de un museo. Podés describirla de cuatro maneras. Con **puntitos de pintura** pegados sobre su superficie (nube de puntos): fácil de juntar, pero los puntos no dicen quién es vecino de quién. Con **cubitos de Lego** (vóxeles): ordenado como una imagen, pero para ver detalles necesitás millones de cubitos. Con un **papel maché de triángulos** (malla): liviano y exacto, pero cada escultura tiene otra cantidad de triángulos conectados de otra forma. O con una **regla que, dado cualquier punto del aire, te dice a qué distancia estás del mármol** (función implícita): no ocupa casi nada y tiene resolución infinita, pero para dibujarla tenés que preguntarle muchas veces. El aprendizaje profundo 3D es, en buena parte, elegir cuál de las cuatro descripciones usar y qué red entiende cada una."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Del sensor a la tarea: representaciones y redes",
+      "mermaid": "flowchart LR\n  A[\"Adquisición: LiDAR, profundidad, estéreo, fotos\"] --> B[\"Nube de puntos: PointNet, PointNet++\"]\n  A --> C[\"Vóxeles: convolución 3D\"]\n  A --> D[\"Malla: convolución sobre grafo\"]\n  A --> E[\"Implícita: SDF, ocupación, NeRF\"]\n  B --> F[\"Comprender: clasificar, segmentar, detectar\"]\n  C --> F\n  D --> G[\"Editar: deformar, suavizar, completar\"]\n  E --> G\n  E --> H[\"Generar: VAE, GAN, difusión en 3D\"]\n  B --> H",
+      "pie": "Esquema propio que ordena los cinco verbos de AI6131 (adquirir, representar, comprender, editar, generar)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Adquisición: de dónde salen los datos 3D",
+      "md": "**Cámara de profundidad (RGB-D).** Cada píxel trae una distancia $Z$. Con la cámara estenopeica de L-169, el píxel $(u,v)$ se convierte en el punto $X=(u-c_x)Z/f_x$, $Y=(v-c_y)Z/f_y$. Una imagen de profundidad es una **nube de puntos organizada**: los puntos vienen ordenados como los píxeles, pero ven solo la cara del objeto que mira a la cámara (es 2,5D, no 3D completo).\n\n**LiDAR.** Un láser que gira mide el tiempo de vuelo de cada pulso. Da puntos precisos hasta decenas de metros, pero **ralos**: muchos puntos cerca y pocos lejos. Es el sensor típico de los autos autónomos (L-121).\n\n**Estéreo y fotogrametría.** Dos cámaras (estéreo) o muchas fotos (estructura a partir del movimiento, L-169) triangulan puntos. No necesitan hardware especial, pero fallan en superficies sin textura (una pared blanca) o brillantes.\n\n**Lo que tienen en común** es que el resultado casi nunca es una forma limpia: hay huecos (lo que ningún sensor vio), ruido, densidad despareja y puntos falsos. Por eso las tareas típicas de AI6131 incluyen **completar** formas parciales y ser **robusto** a puntos que faltan o sobran."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Las cuatro representaciones, comparadas",
+      "columnas": [
+        "Representación",
+        "Qué guarda",
+        "Red típica",
+        "A favor",
+        "En contra"
+      ],
+      "filas": [
+        [
+          "Nube de puntos",
+          "Lista de $N$ puntos $(x,y,z)$, a veces con color o normal",
+          "PointNet, PointNet++",
+          "Es lo que da el sensor; liviana",
+          "Sin orden ni vecinos; densidad despareja"
+        ],
+        [
+          "Vóxeles",
+          "Grilla 3D de ocupación o de valores",
+          "Convolución 3D",
+          "Se reusa todo lo de las CNN",
+          "Memoria cúbica: $r^3$ celdas"
+        ],
+        [
+          "Malla",
+          "Vértices y triángulos (caras)",
+          "Convolución sobre grafos (L-034, C-7021)",
+          "Exacta y liviana; la usan CAD y videojuegos",
+          "Topología distinta en cada objeto"
+        ],
+        [
+          "Implícita",
+          "Una función $f(x,y,z)$: distancia con signo, ocupación o densidad y color",
+          "MLP (DeepSDF, NeRF)",
+          "Resolución continua; pocos parámetros",
+          "Para dibujarla hay que evaluarla muchas veces"
+        ]
+      ],
+      "pie": "Resumen propio; los nombres de las redes son los de los papers citados en Fuentes."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "El problema del orden y la idea de PointNet",
+      "md": "Una nube de $N$ puntos es un **conjunto**: el escáner puede entregar los mismos puntos en cualquier orden, y la respuesta (\"es una silla\") no puede cambiar. Si aplanás la lista en un vector de $3N$ números y se lo das a una red común, cada permutación es otra entrada: hay $N!$ maneras de escribir la misma silla. Las alternativas viejas eran voxelizar o sacar fotos del objeto desde varios ángulos; el paper de PointNet (Qi, Su, Mo y Guibas, 2017) dice justamente que eso vuelve los datos innecesariamente voluminosos, y propone una red que **consume la nube directamente** y respeta la invariancia a permutaciones.\n\n**La construcción.** Una misma red chica $h$ (un MLP) se aplica a **cada punto por separado**, y los resultados se combinan con una función **simétrica**, el máximo coordenada por coordenada:\n\n$$f(\\{x_1,\\dots,x_N\\}) = \\gamma\\Big(\\max_{i=1..N} h(x_i)\\Big)$$\n\n**Demostración de la invariancia.** Sea $\\pi$ una permutación de $\\{1,\\dots,N\\}$. Para cada coordenada $k$, $\\max_i h_k(x_{\\pi(i)}) = \\max_i h_k(x_i)$, porque el máximo de un conjunto de números no depende del orden en que los mirás. Entonces el vector de máximos es el mismo y $\\gamma$ recibe la misma entrada: $f$ es invariante. Lo mismo vale para la suma o el promedio, que también son simétricos; la diferencia está en cuántos puntos influyen en el resultado (lo ves en el ejercicio).\n\n**Puntos críticos.** Cada coordenada del máximo la gana un solo punto. Si el vector tiene $K$ coordenadas, como mucho $K$ puntos deciden el rasgo global: los **puntos críticos**. Todos los demás se pueden mover (sin superar al ganador) o borrar sin cambiar la salida. Esa es la razón de la robustez que analiza el paper frente a perturbaciones y puntos faltantes, y la verificás en el código: con 64 coordenadas, 62 puntos de 1.024 alcanzan para reproducir exacto el rasgo global.\n\n**Para segmentar** (una etiqueta por punto), PointNet concatena el rasgo global a cada rasgo local y aplica otro MLP por punto: cada punto sabe \"qué soy yo\" y \"de qué objeto formo parte\"."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: invariancia de PointNet, puntos críticos y memoria de los vóxeles",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nrng = np.random.default_rng(0)\n\n# Una nube de 1.024 puntos sobre una esfera de radio 1 (una pelota escaneada)\nn = 1024\np = rng.normal(size=(n, 3))\np /= np.linalg.norm(p, axis=1, keepdims=True)\n\n# PointNet mínima: la MISMA red de una capa para cada punto (3 -> 64) y un máximo por columna\nW = rng.normal(scale=0.5, size=(3, 64)); b = rng.normal(scale=0.1, size=64)\ndef pointnet(nube):\n    h = np.maximum(nube @ W + b, 0)      # rasgo por punto (ReLU), forma (n, 64)\n    return h.max(axis=0)                 # función simétrica: no depende del orden\n\ng1 = pointnet(p)\ng2 = pointnet(p[rng.permutation(n)])     # los mismos puntos en otro orden\nprint(\"diferencia máxima tras permutar:\", np.abs(g1 - g2).max())\n\n# Una red común sobre la lista aplanada sí depende del orden\nV = rng.normal(size=(3 * n, 8))\nplano = lambda nube: nube.reshape(-1) @ V\nprint(\"red sobre la lista aplanada, diferencia:\", round(float(np.abs(plano(p) - plano(p[rng.permutation(n)])).max()), 2))\n\n# Puntos críticos: cuántos puntos distintos ganan algún máximo (el resto no cambia el rasgo)\nh = np.maximum(p @ W + b, 0)\ncriticos = np.unique(h.argmax(axis=0))\nprint(\"puntos críticos:\", len(criticos), \"de\", n)\nprint(\"rasgo con solo los críticos igual al completo:\", np.allclose(pointnet(p[criticos]), g1))\n\n# Memoria de una grilla de vóxeles de float32 según la resolución\nfor r in (32, 64, 128, 256):\n    print(f\"vóxeles {r}^3: {r**3:>11,} celdas, {r**3*4/2**20:8.1f} MiB\")",
+      "salida": "diferencia máxima tras permutar: 0.0\nred sobre la lista aplanada, diferencia: 39.48\npuntos críticos: 62 de 1024\nrasgo con solo los críticos igual al completo: True\nvóxeles 32^3:      32,768 celdas,      0.1 MiB\nvóxeles 64^3:     262,144 celdas,      1.0 MiB\nvóxeles 128^3:   2,097,152 celdas,      8.0 MiB\nvóxeles 256^3:  16,777,216 celdas,     64.0 MiB",
+      "pie": "NumPy con semilla fija. La red tiene pesos al azar: lo que se muestra no depende de entrenar, sino de la estructura (MLP compartido + máximo). La memoria supone un float32 por celda."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Memoria de una grilla de vóxeles según la resolución",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "32³",
+            "64³",
+            "128³",
+            "256³"
+          ],
+          "datasets": [
+            {
+              "label": "MiB por grilla (float32)",
+              "data": [
+                0.125,
+                1,
+                8,
+                64
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "type": "logarithmic",
+              "title": {
+                "display": true,
+                "text": "MiB (escala logarítmica)"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Calculado: r³ celdas × 4 bytes / 2²⁰ (son los valores que imprime el código; 32³ da 0,125 MiB). Cada vez que duplicás la resolución, la memoria se multiplica por 8; por un lote de 32 objetos y varios canales por capa, la cuenta se multiplica de nuevo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "PointNet++: volver a tener vecinos",
+      "md": "PointNet mira cada punto solo y después todo junto: no tiene nada intermedio, así que no capta **estructura local** (la curva de un borde, la textura de una superficie). Una CNN sí la tiene: sus primeras capas miran parches chicos y las siguientes, regiones cada vez más grandes. **PointNet++** (Qi, Yi, Su y Guibas, 2017) recupera esa jerarquía aplicando PointNet de forma recursiva sobre particiones anidadas de la nube, usando las distancias del espacio para armar los vecindarios. Cada nivel tiene tres pasos:\n\n1. **Muestreo**: elegir $M$ centros que cubran bien la nube. Se usa el **muestreo del punto más lejano** (*farthest point sampling*, FPS): el siguiente centro es siempre el punto más lejos de todos los elegidos. Cubre mejor que el azar cuando la densidad es despareja.\n2. **Agrupamiento**: para cada centro, los puntos dentro de una bola de radio $r$ (o sus $k$ vecinos más cercanos).\n3. **PointNet local**: una PointNet chica resume cada grupo en un vector, expresado en coordenadas relativas al centro.\n\nEl resultado son $M$ puntos \"gordos\" con rasgos más ricos, y se repite. Para segmentar se vuelve a la resolución original interpolando rasgos. Como la densidad cambia (lo cercano al LiDAR es denso, lo lejano ralo), el paper agrega capas que combinan rasgos de **varias escalas** y aprenden a pesarlas según la densidad.\n\n**Otras familias** que vas a encontrar: redes que arman un grafo de $k$ vecinos y hacen convolución sobre aristas, convoluciones sobre puntos con núcleos continuos, y Transformers de puntos donde la atención (L-037) reemplaza al máximo como forma de combinar vecinos. Todas comparten la misma regla: la operación que junta vecinos tiene que ser simétrica."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Medir formas: distancia de Chamfer e IoU volumétrico",
+      "md": "Para entrenar una red que **reconstruye o genera** una nube, necesitás comparar dos conjuntos de puntos de distinto tamaño y sin correspondencia. La **distancia de Chamfer** suma, para cada punto de un conjunto, la distancia al cuadrado a su vecino más cercano del otro, en las dos direcciones:\n\n$$d_{CD}(A,B)=\\frac{1}{|A|}\\sum_{a\\in A}\\min_{b\\in B}\\|a-b\\|^2+\\frac{1}{|B|}\\sum_{b\\in B}\\min_{a\\in A}\\|a-b\\|^2$$\n\nLas dos direcciones importan: con una sola, una nube concentrada en un rincón del objeto podría tener distancia cero. Chamfer es diferenciable casi en todas partes y barata con estructuras de vecinos; su defecto es que no castiga bien la densidad (muchos puntos amontonados en una zona y pocos en otra). La **distancia del transportador de tierra** (*Earth Mover's Distance*) exige una correspondencia uno a uno entre los puntos y sí la castiga, pero es más cara.\n\nPara vóxeles o formas implícitas se usa el **IoU volumétrico**: volumen de la intersección sobre volumen de la unión, la versión 3D del IoU de cajas que viste en detección. Para mallas, además de Chamfer sobre puntos muestreados de la superficie, se miden la **consistencia de normales** y el F-score a un umbral de distancia.\n\nEn el código siguiente medís dos cosas: que FPS resume mejor la nube que el azar (Chamfer más bajo contra la nube completa) y cómo crece Chamfer al desplazar una nube: casi como el cuadrado del desplazamiento mientras los vecinos más cercanos sigan siendo los mismos, y más lento cuando cada punto encuentra otro vecino más cerca."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: Chamfer, muestreo del punto más lejano y agrupamiento por bola",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nrng = np.random.default_rng(1)\n\ndef chamfer(A, B):\n    d = ((A[:, None, :] - B[None, :, :]) ** 2).sum(-1)   # distancias al cuadrado, todas contra todas\n    return d.min(1).mean() + d.min(0).mean()\n\n# Muestreo del punto más lejano (FPS), el primer paso de PointNet++\ndef fps(P, k):\n    elegidos = [0]\n    dist = ((P - P[0]) ** 2).sum(1)\n    for _ in range(k - 1):\n        i = int(dist.argmax()); elegidos.append(i)\n        dist = np.minimum(dist, ((P - P[i]) ** 2).sum(1))\n    return np.array(elegidos)\n\n# Una caja de 2 x 1 x 0,5 m muestreada sobre su superficie, con más densidad en una cara\ndef caja(n):\n    q = rng.uniform(-1, 1, size=(n, 3)) * [1.0, 0.5, 0.25]\n    eje = rng.integers(0, 3, n)\n    q[np.arange(n), eje] = np.sign(rng.normal(size=n)) * np.array([1.0, 0.5, 0.25])[eje]\n    return q\nP = np.vstack([caja(1500), caja(500) * [1, 1, 0] + [0, 0, 0.25]])   # cara de arriba sobremuestreada\nidx_fps = fps(P, 64)\nidx_azar = rng.choice(len(P), 64, replace=False)\nprint(\"Chamfer de 64 puntos contra la nube completa:\")\nprint(\"  muestreo al azar :\", round(chamfer(P[idx_azar], P), 4))\nprint(\"  muestreo FPS     :\", round(chamfer(P[idx_fps], P), 4))\n\n# Agrupar por bola: vecinos a menos de 0,3 m de cada centro (lo que ve cada PointNet local)\nd = np.sqrt(((P[idx_fps][:, None] - P[None]) ** 2).sum(-1))\nvecinos = (d < 0.3).sum(1)\nprint(\"vecinos por centro: mínimo\", vecinos.min(), \"mediana\", int(np.median(vecinos)), \"máximo\", vecinos.max())\n\n# Chamfer de una nube desplazada: crece con el cuadrado del desplazamiento\nfor s in (0.0, 0.05, 0.1, 0.2):\n    print(f\"desplazar {s:.2f} m -> Chamfer {chamfer(P[idx_fps] + [s, 0, 0], P[idx_fps]):.4f}\")",
+      "salida": "Chamfer de 64 puntos contra la nube completa:\n  muestreo al azar : 0.0275\n  muestreo FPS     : 0.0185\nvecinos por centro: mínimo 30 mediana 84 máximo 182\ndesplazar 0.00 m -> Chamfer 0.0000\ndesplazar 0.05 m -> Chamfer 0.0050\ndesplazar 0.10 m -> Chamfer 0.0200\ndesplazar 0.20 m -> Chamfer 0.0522",
+      "pie": "NumPy con semilla fija. La caja tiene la cara de arriba sobremuestreada a propósito: es donde el azar desperdicia puntos y FPS no."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: Chamfer entre dos nubes chicas",
+      "md": "Nubes en el plano (para hacerlo a mano): $A=\\{(0,0),(2,0)\\}$ y $B=\\{(0,1),(2,0),(3,0)\\}$.",
+      "pasos": [
+        "De A a B. Para (0,0): distancias al cuadrado a (0,1), (2,0), (3,0) son 1, 4 y 9; el mínimo es 1. Para (2,0): el mínimo es 0 (está en B).",
+        "Promedio de A a B: (1 + 0) / 2 = 0,5.",
+        "De B a A. Para (0,1): a (0,0) da 1 y a (2,0) da 5; mínimo 1. Para (2,0): 0. Para (3,0): a (2,0) da 1 y a (0,0) da 9; mínimo 1.",
+        "Promedio de B a A: (1 + 0 + 1) / 3 = 0,667.",
+        "Chamfer = 0,5 + 0,667 = 1,167.",
+        "Control: si borrás (3,0) de B, la parte de B a A baja a (1 + 0) / 2 = 0,5 y Chamfer queda en 1,0. Si solo miraras de A a B, el punto (3,0) nunca aparecería: por eso se suman las dos direcciones."
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Funciones implícitas: la forma como una función",
+      "md": "Una **función de distancia con signo** (SDF) asigna a cada punto del espacio su distancia a la superficie, negativa adentro y positiva afuera. La superficie es el **conjunto de nivel cero**: $\\{x : f(x)=0\\}$. Para una esfera de radio $r$, $f(x)=\\|x\\|-r$. Las SDF tienen tres propiedades que las vuelven cómodas:\n\n- **Operaciones de conjuntos baratas**: la unión de dos formas es $\\min(f_1,f_2)$, la intersección $\\max(f_1,f_2)$ y la resta $\\max(f_1,-f_2)$. Así se modela por composición, como en CAD.\n- **Ecuación eikonal**: donde la SDF es suave, $\\|\\nabla f\\|=1$, y el gradiente en la superficie es la **normal**. Al entrenar una red para que sea una SDF se agrega una penalización $(\\|\\nabla f\\|-1)^2$.\n- **Resolución continua**: podés evaluarla en cualquier punto. Para dibujarla se arma una grilla, se evalúa $f$ y se extrae la superficie con el algoritmo de **cubos marchantes** (*marching cubes*), que pone triángulos donde $f$ cambia de signo entre vértices de una celda.\n\n**DeepSDF** (Park y otros, 2019) aprende una SDF continua para **toda una clase de formas** (no un solo objeto): la red recibe el punto y un código latente de la forma, y devuelve la distancia. Con eso puede representar, interpolar y completar formas a partir de datos parciales o ruidosos, con un modelo mucho más chico que los anteriores según sus autores. Las **redes de ocupación** hacen lo mismo pero devuelven la probabilidad de estar adentro (una clasificación en vez de una regresión).\n\nEl código de abajo verifica las tres propiedades y ajusta una SDF en 2D con rasgos de Fourier aleatorios y mínimos cuadrados. No es una red profunda, pero muestra el punto: una función con pocos parámetros guarda la forma entera y responde adentro/afuera en puntos que nunca vio."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: SDF exactas, operaciones de conjuntos, eikonal y una SDF aprendida",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nrng = np.random.default_rng(2)\n\n# SDF exactas: esfera de radio 0,5 y caja de semilados (0,4; 0,3; 0,2)\ndef sdf_esfera(x, r=0.5): return np.linalg.norm(x, axis=-1) - r\ndef sdf_caja(x, h=np.array([0.4, 0.3, 0.2])):\n    q = np.abs(x) - h\n    return np.linalg.norm(np.maximum(q, 0), axis=-1) + np.minimum(q.max(-1), 0)\n\n# Operaciones de conjuntos con SDF: unión = mínimo, intersección = máximo, resta = max(a, -b)\nX = rng.uniform(-1, 1, size=(400_000, 3))\na, c = sdf_esfera(X), sdf_caja(X - [0.4, 0, 0])\nfor nombre, f in [(\"esfera\", a), (\"unión\", np.minimum(a, c)), (\"esfera menos caja\", np.maximum(a, -c))]:\n    print(f\"volumen de {nombre:18s} por Monte Carlo: {8 * (f < 0).mean():.4f}\")\nprint(\"volumen exacto de la esfera: \", round(4 / 3 * np.pi * 0.5 ** 3, 4))\n\n# Eikonal: el gradiente de una SDF tiene norma 1 (y apunta según la normal)\nx0 = np.array([0.3, 0.2, 0.1]); e = 1e-5\ngrad = np.array([(sdf_esfera(x0 + e * v) - sdf_esfera(x0 - e * v)) / (2 * e) for v in np.eye(3)])\nprint(\"norma del gradiente:\", round(float(np.linalg.norm(grad)), 6), \"| normal:\", np.round(grad, 3))\n\n# Una función implícita aprendida en 2D: rasgos de Fourier aleatorios + mínimos cuadrados\n# objetivo: la SDF de un círculo de radio 0,6 (ilustra qué aprende DeepSDF, sin red profunda)\nP = rng.uniform(-1, 1, size=(4000, 2)); y = np.linalg.norm(P, axis=1) - 0.6\nB = rng.normal(scale=3.0, size=(2, 256))\nfi = lambda Z: np.hstack([np.sin(Z @ B), np.cos(Z @ B)])\nw, *_ = np.linalg.lstsq(fi(P), y, rcond=None)\nt = np.linspace(0, 2 * np.pi, 360)\nborde = 0.6 * np.c_[np.cos(t), np.sin(t)]\nprint(\"valor predicho sobre el borde verdadero: máx |f| =\", round(float(np.abs(fi(borde) @ w).max()), 4))\nQ = rng.uniform(-1, 1, size=(20000, 2))\nacierto = ((fi(Q) @ w < 0) == (np.linalg.norm(Q, axis=1) < 0.6)).mean()\nprint(\"adentro/afuera correcto en 20.000 puntos nuevos:\", f\"{acierto:.2%}\")",
+      "salida": "volumen de esfera             por Monte Carlo: 0.5247\nvolumen de unión              por Monte Carlo: 0.6081\nvolumen de esfera menos caja  por Monte Carlo: 0.4164\nvolumen exacto de la esfera:  0.5236\nnorma del gradiente: 1.0 | normal: [0.802 0.535 0.267]\nvalor predicho sobre el borde verdadero: máx |f| = 0.0019\nadentro/afuera correcto en 20.000 puntos nuevos: 99.87%",
+      "pie": "NumPy con semilla fija. El volumen se estima con 400.000 puntos al azar en el cubo [-1, 1]³ (volumen 8). La SDF aprendida usa 512 rasgos de Fourier y se ajusta por mínimos cuadrados."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "NeRF: una escena guardada en una red",
+      "md": "**NeRF** (Mildenhall y otros, 2020) representa una escena como una función continua de cinco números: la posición $(x,y,z)$ y la dirección de mirada $(\\theta,\\phi)$. Para cada punto devuelve una **densidad** $\\sigma$ (cuánto frena la luz) y un **color** que depende de la dirección (para captar brillos). Una imagen nueva se genera tirando un rayo por cada píxel, muestreando puntos a lo largo del rayo y combinándolos con **renderizado volumétrico** clásico. Como ese renderizado es diferenciable, la red se optimiza solo con fotos de poses conocidas: comparás el color renderizado con el de la foto y bajás el error.\n\n**La cuenta del rayo.** Con muestras en profundidades $t_1<\\dots<t_N$ y separaciones $\\delta_i=t_{i+1}-t_i$:\n\n$$\\hat C = \\sum_{i=1}^{N} T_i\\,\\big(1-e^{-\\sigma_i\\delta_i}\\big)\\,c_i, \\qquad T_i=\\exp\\Big(-\\sum_{j<i}\\sigma_j\\delta_j\\Big)$$\n\n$T_i$ es la **transmitancia**: la probabilidad de que la luz llegue hasta la muestra $i$ sin chocar antes. $1-e^{-\\sigma_i\\delta_i}$ es la probabilidad de que choque en ese tramo. Su producto es el **peso** de la muestra; los pesos suman la opacidad del rayo y, multiplicados por $t_i$, dan la profundidad esperada. Para densidad constante $\\sigma$ en un tramo de largo $L$, la opacidad exacta es $1-e^{-\\sigma L}$, y la cuadratura la reproduce porque cada tramo se integra exacto bajo el supuesto de densidad constante por tramo.\n\n**Codificación posicional.** Un MLP que recibe $(x,y,z)$ crudos aprende funciones suaves y deja borrosos los detalles. NeRF primero pasa cada coordenada por $\\gamma(p)=(\\sin 2^0\\pi p,\\cos 2^0\\pi p,\\dots,\\sin 2^{L-1}\\pi p,\\cos 2^{L-1}\\pi p)$: dos puntos muy cercanos quedan lejos en la codificación, y la red puede representar cambios rápidos. Es la misma idea de los rasgos de Fourier de la SDF anterior.\n\n**Después de NeRF.** El costo es alto: una evaluación de la red por cada muestra de cada rayo, y un rayo por píxel. Los métodos que siguieron guardan rasgos en grillas o tablas para evaluar más rápido, y el **splatting de gaussianas 3D** reemplaza la red por millones de gaussianas que se proyectan directamente sobre la imagen (lo ves en L-169 y L-150). La cuenta de pesos por transmitancia es la misma."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: cuadratura del renderizado volumétrico y codificación posicional",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\n# Renderizado volumétrico de NeRF en un rayo, con la cuadratura del paper:\n# C = sum_i T_i (1 - exp(-sigma_i delta_i)) c_i,  T_i = exp(-sum_{j<i} sigma_j delta_j)\ndef render(sigma, color, t):\n    delta = np.diff(t, append=t[-1] + 1e10)\n    alfa = 1 - np.exp(-sigma * delta)\n    T = np.exp(-np.concatenate([[0], np.cumsum(sigma * delta)[:-1]]))\n    w = T * alfa\n    return w, (w[:, None] * color).sum(0), (w * t).sum()\n\nt = np.linspace(2, 6, 128)                       # 128 muestras entre 2 y 6 m\nsigma = np.where(np.abs(t - 4) < 0.1, 50.0, 0.0) # una pared fina y opaca a 4 m\ncolor = np.tile([0.8, 0.3, 0.1], (128, 1))       # la pared es naranja\nw, C, prof = render(sigma, color, t)\nprint(\"suma de pesos (opacidad acumulada):\", round(w.sum(), 4))\nprint(\"color del píxel:\", np.round(C, 3), \"| profundidad esperada:\", round(prof, 3), \"m\")\n\n# Niebla uniforme: comparar con la cuenta exacta 1 - exp(-sigma * L)\nfor s in (0.1, 0.5, 1.0):\n    w, _, _ = render(np.full(128, s), color, t)\n    print(f\"niebla sigma={s}: opacidad cuadratura {w[:-1].sum():.4f} vs exacta {1 - np.exp(-s * (t[-1] - t[0])):.4f}\")\n\n# Codificación posicional: con frecuencias altas dos puntos cercanos se separan\ngamma = lambda p, L: np.array([f(2 ** k * np.pi * p) for k in range(L) for f in (np.sin, np.cos)])\na, b = 0.500, 0.505\nfor L in (1, 4, 10):\n    print(f\"L={L:2d}: distancia entre codificaciones = {np.linalg.norm(gamma(a, L) - gamma(b, L)):.3f}\")",
+      "salida": "suma de pesos (opacidad acumulada): 0.9999\ncolor del píxel: [0.8 0.3 0.1] | profundidad esperada: 3.929 m\nniebla sigma=0.1: opacidad cuadratura 0.3297 vs exacta 0.3297\nniebla sigma=0.5: opacidad cuadratura 0.8647 vs exacta 0.8647\nniebla sigma=1.0: opacidad cuadratura 0.9817 vs exacta 0.9817\nL= 1: distancia entre codificaciones = 0.016\nL= 4: distancia entre codificaciones = 0.145\nL=10: distancia entre codificaciones = 3.124",
+      "pie": "NumPy. La pared fina devuelve su color y una profundidad cercana a su cara de adelante (3,9 m), no a su centro: los pesos se concentran donde el rayo choca primero. En la niebla se compara la suma de pesos de los tramos internos con la integral exacta."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Mallas: grafos con geometría",
+      "md": "Una **malla** son vértices $V$ en $\\mathbb{R}^3$ y caras (casi siempre triángulos) que los unen. Es un **grafo** con posiciones, y por eso las redes para mallas son parientes de las redes de grafos (L-034, C-7021): en cada capa, cada vértice combina su rasgo con el de sus vecinos por aristas.\n\n**Tres cuentas que tenés que saber hacer.**\n\n- **Fórmula de Euler**: para una malla cerrada sin agujeros (topología de esfera), $V-A+C=2$. Si te da otra cosa, hay huecos, asas (una taza con manija da 0) o errores de conexión. Es el primer control de calidad de una malla generada.\n- **Normales y áreas**: la normal de un triángulo $(a,b,c)$ es $(b-a)\\times(c-a)$; su norma es el doble del área. Que todas apunten hacia afuera depende de recorrer los vértices siempre en el mismo sentido.\n- **Laplaciano**: $L x_i = x_i - \\frac{1}{|N(i)|}\\sum_{j\\in N(i)} x_j$ mide cuánto se aparta un vértice del promedio de sus vecinos. Moverlo hacia ese promedio es **suavizar**: es la convolución más simple sobre una malla, el equivalente al filtro de promedio de L-056.\n\n**Lo que el suavizado enseña.** Al suavizar, el ruido baja, pero la malla **se encoge**: los vértices de una superficie curva se van hacia adentro. Los métodos que corrigen eso alternan un paso que encoge con otro que infla. Las redes de mallas aprenden pesos en lugar de usar promedios fijos, y las que **deforman una plantilla** (empezar de una esfera y mover sus vértices hasta parecerse a la forma) heredan su topología: no pueden crear una manija que la plantilla no tenía. Por eso las implícitas, que no tienen topología fija, ganaron terreno en reconstrucción."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: icosaedro subdividido, Euler, normales y suavizado laplaciano",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nrng = np.random.default_rng(3)\n\n# Icosaedro: 12 vértices y 20 triángulos\nf = (1 + 5 ** 0.5) / 2\nV = np.array([[-1, f, 0], [1, f, 0], [-1, -f, 0], [1, -f, 0], [0, -1, f], [0, 1, f],\n              [0, -1, -f], [0, 1, -f], [f, 0, -1], [f, 0, 1], [-f, 0, -1], [-f, 0, 1]], float)\nF = np.array([[0,11,5],[0,5,1],[0,1,7],[0,7,10],[0,10,11],[1,5,9],[5,11,4],[11,10,2],[10,7,6],[7,1,8],\n              [3,9,4],[3,4,2],[3,2,6],[3,6,8],[3,8,9],[4,9,5],[2,4,11],[6,2,10],[8,6,7],[9,8,1]])\n\ndef subdividir(V, F):\n    cache, V = {}, list(V)\n    def medio(i, j):\n        k = (min(i, j), max(i, j))\n        if k not in cache: cache[k] = len(V); V.append((V[i] + V[j]) / 2)\n        return cache[k]\n    F2 = []\n    for a, b, c in F:\n        ab, bc, ca = medio(a, b), medio(b, c), medio(c, a)\n        F2 += [[a, ab, ca], [b, bc, ab], [c, ca, bc], [ab, bc, ca]]\n    return np.array(V), np.array(F2)\n\nfor _ in range(3): V, F = subdividir(V, F)\nV /= np.linalg.norm(V, axis=1, keepdims=True)          # esfera unitaria de triángulos\naristas = {tuple(sorted(e)) for t in F for e in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])]}\nprint(\"V =\", len(V), \" A =\", len(aristas), \" C =\", len(F), \" V - A + C =\", len(V) - len(aristas) + len(F))\n\n# Normales de cara por producto vectorial y área total (comparar con 4*pi)\nn = np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]])\nprint(\"área de la malla:\", round(0.5 * np.linalg.norm(n, axis=1).sum(), 4), \"| 4*pi =\", round(4 * np.pi, 4))\ncentro = V[F].mean(1)\nprint(\"normales hacia afuera:\", f\"{(np.sum(n * centro, 1) > 0).mean():.0%}\")\n\n# Suavizado laplaciano = la 'convolución' más simple sobre la malla: promediar con los vecinos\nvec = [[] for _ in V]\nfor i, j in aristas: vec[i].append(j); vec[j].append(i)\nruido = V + rng.normal(scale=0.05, size=V.shape)\nX = ruido.copy()\nfor paso in range(1, 4):\n    X = 0.5 * X + 0.5 * np.array([X[v].mean(0) for v in vec])\n    r = np.linalg.norm(X, axis=1)\n    print(f\"paso {paso}: desvío del radio {r.std():.4f} (con ruido {np.linalg.norm(ruido, axis=1).std():.4f}), radio medio {r.mean():.4f}\")",
+      "salida": "V = 642  A = 1920  C = 1280  V - A + C = 2\nárea de la malla: 12.5062 | 4*pi = 12.5664\nnormales hacia afuera: 100%\npaso 1: desvío del radio 0.0256 (con ruido 0.0495), radio medio 0.9984\npaso 2: desvío del radio 0.0174 (con ruido 0.0495), radio medio 0.9924\npaso 3: desvío del radio 0.0138 (con ruido 0.0495), radio medio 0.9867",
+      "pie": "NumPy con semilla fija. Tres subdivisiones del icosaedro dan 642 vértices y 1.280 triángulos. El área se acerca a 4π desde abajo porque los triángulos son planos."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Editar y generar en 3D",
+      "md": "**Edición.** Las transformaciones rígidas son matrices de rotación y una traslación (L-075). Deformar con control se hace sobre la malla (mover unos vértices y que el resto acompañe minimizando el laplaciano, para conservar los detalles) o sobre el **espacio latente** de una implícita: si dos sillas tienen códigos $z_1$ y $z_2$, decodificar $(1-t)z_1+tz_2$ da sillas intermedias, que es la interpolación que reporta DeepSDF. **Completar** una forma parcial es buscar el código latente que mejor explica los puntos observados y decodificar la forma entera.\n\n**Generación.** Las familias de L-040 y L-603 se trasladan a 3D cambiando la representación: VAE y GAN sobre vóxeles, modelos de difusión que eliminan ruido directamente sobre las coordenadas de una nube de puntos (la función que predice el ruido tiene que ser una red de puntos, invariante o equivariante a permutaciones), y difusión sobre los códigos latentes de una implícita. Una línea muy activa genera 3D **a partir de modelos de imagen**: se optimiza una NeRF para que sus vistas, desde cualquier ángulo, sean probables según un modelo de difusión de imágenes ya entrenado.\n\n**Qué se evalúa.** Para generación no alcanza con una muestra linda: se comparan conjuntos de formas generadas con conjuntos reales usando Chamfer o EMD como distancia base (cobertura, emparejamiento de distancia mínima), igual que el FID compara distribuciones de imágenes (C-5402)."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Errores y confusiones comunes",
+      "columnas": [
+        "Error",
+        "Por qué está mal",
+        "Qué hacer"
+      ],
+      "filas": [
+        [
+          "Aplanar la nube y usar una red común",
+          "Cada orden de los puntos es otra entrada; no generaliza",
+          "Función simétrica (máximo, suma) o atención"
+        ],
+        [
+          "Voxelizar a alta resolución \"para no perder detalle\"",
+          "La memoria crece como $r^3$",
+          "Implícitas, grillas ralas u octrees"
+        ],
+        [
+          "Medir Chamfer en una sola dirección",
+          "Una nube que cubre un rincón puede dar cero",
+          "Sumar las dos direcciones; mirar también EMD o F-score"
+        ],
+        [
+          "Confiar en que una SDF aprendida es una distancia",
+          "Sin el término eikonal la red solo acierta el signo",
+          "Penalizar $(\\|\\nabla f\\|-1)^2$"
+        ],
+        [
+          "Suavizar una malla muchas veces",
+          "Encoge la forma",
+          "Alternar pasos que encogen e inflan, o pocos pasos"
+        ],
+        [
+          "Entrenar NeRF con poses de cámara malas",
+          "La geometría se arma mal aunque la foto renderizada se parezca",
+          "Calibrar bien (L-169) o optimizar también las poses"
+        ]
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Dónde se usa y por qué te sirve",
+      "md": "En **robótica**, un brazo que arma pedidos en un depósito segmenta la nube de puntos de la caja para decidir dónde agarrar (L-063, C-12104). En **conducción autónoma**, la detección 3D sobre LiDAR es parte del ciclo percepción-predicción-planificación (L-121). En **realidad aumentada**, el teléfono reconstruye la mesa para apoyar un objeto virtual. En **CAD y fabricación** (L-151), las SDF permiten modelar por composición. En el **sector inmobiliario y el turismo**, NeRF y el splatting generan recorridos a partir de fotos.\n\nLa idea que se lleva el resto de la IA: **la arquitectura tiene que respetar la simetría de los datos**. Las CNN respetan la traslación de la imagen, PointNet respeta la permutación del conjunto, las redes de grafos respetan el reetiquetado de nodos. Cuando diseñes un modelo para datos nuevos (moléculas en L-122, conjuntos de documentos para un agente), la primera pregunta es la misma: ¿qué transformaciones no deberían cambiar la respuesta?"
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: de la nube a la forma",
+      "md": "Usá los cinco códigos de la lección.",
+      "pasos": [
+        "En el primer código, reemplazá el máximo por la suma. ¿Sigue siendo invariante a permutaciones? ¿Qué pasa con los 'puntos críticos'?",
+        "En el segundo, calculá a mano Chamfer entre A = {(0,0)} y B = {(1,0),(0,2)}, y verificalo con la función chamfer pasando arreglos 2D.",
+        "En el tercero, escribí la SDF de un cilindro infinito de radio 0,3 sobre el eje z y estimá por Monte Carlo el volumen de su intersección con la esfera de radio 0,5.",
+        "En el cuarto, poné dos paredes, una roja semitransparente (sigma = 2 en 0,2 m) a 3 m y una azul opaca a 5 m. ¿De qué color sale el píxel?",
+        "En el quinto, contá V, A y C para un cubo hecho de 12 triángulos y verificá Euler."
+      ],
+      "listo": "Está bien si: la suma también es invariante pero todos los puntos influyen; Chamfer da 1 + (1 + 4)/2 = 3,5; el volumen de la intersección sale cerca de 0,25; el píxel mezcla rojo y azul con más azul; el cubo da 8 − 18 + 12 = 2.",
+      "solucion": "**Suma.** Sumar no depende del orden, así que sigue siendo invariante; pero cada punto aporta a todas las coordenadas, así que no hay puntos críticos y un punto falso mueve el rasgo. **Chamfer.** De A a B: el vecino de (0,0) es (1,0), distancia al cuadrado 1. De B a A: (1,0) da 1 y (0,2) da 4, promedio 2,5. Total 3,5. **Cilindro.** sdf = sqrt(x² + y²) − 0,3; la intersección es max(sdf_cil, sdf_esfera). El volumen exacto de un cilindro de radio 0,3 cortado por una esfera de radio 0,5 es 4π/3 (0,5³ − 0,4³) ≈ 0,256. **Paredes.** La roja deja pasar e^(−2·0,2) ≈ 0,67 de la luz: el píxel es cerca de un tercio rojo y dos tercios azul. **Cubo.** 8 vértices, 12 aristas del cubo más 6 diagonales (una por cara) = 18, y 12 triángulos: 8 − 18 + 12 = 2."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "En 3D no hay una sola forma de guardar un objeto: **nube de puntos** (lo que da el sensor), **vóxeles** (fáciles pero caros, $r^3$), **mallas** (grafos con geometría) e **implícitas** (una función, como la SDF o NeRF). Cada una pide su red: PointNet resuelve el orden con un **máximo simétrico**, PointNet++ recupera los vecinos con **FPS y bolas**, las mallas se procesan como **grafos**, y las implícitas son **MLP** que se renderizan con **cubos marchantes** o con la **cuadratura volumétrica** de NeRF. Se mide con **Chamfer**, EMD e IoU volumétrico."
+    }
+  ],
+  "resumen": [
+    "Los datos 3D llegan de cámaras de profundidad, LiDAR, estéreo o fotogrametría, con huecos, ruido y densidad despareja.",
+    "Las cuatro representaciones son nube de puntos, vóxeles (memoria r³), mallas e implícitas.",
+    "PointNet aplica el mismo MLP a cada punto y combina con un máximo: es invariante a permutaciones y pocos puntos críticos deciden el rasgo.",
+    "PointNet++ agrega jerarquía con muestreo del punto más lejano, agrupamiento por bola y PointNet locales en varias escalas.",
+    "Chamfer compara nubes en las dos direcciones; el IoU volumétrico compara volúmenes.",
+    "Una SDF es negativa adentro, positiva afuera y cero en la superficie; unión y resta son mínimos y máximos, y su gradiente tiene norma 1.",
+    "NeRF guarda densidad y color en una red y renderiza con pesos de transmitancia; la codificación posicional le permite representar detalle.",
+    "Una malla cerrada con topología de esfera cumple V − A + C = 2; el suavizado laplaciano baja el ruido pero encoge."
+  ],
+  "glosario": [
+    {
+      "es": "Nube de puntos",
+      "en": "point cloud",
+      "def": "Conjunto de puntos 3D sin orden que entrega un sensor como un LiDAR o una cámara de profundidad."
+    },
+    {
+      "es": "Vóxel",
+      "en": "voxel",
+      "def": "Celda de una grilla 3D, la versión en volumen del píxel."
+    },
+    {
+      "es": "Campo de distancia con signo",
+      "en": "signed distance function",
+      "def": "Función que da la distancia de un punto a una superficie, negativa adentro y positiva afuera."
+    },
+    {
+      "es": "Distancia de Chamfer",
+      "en": "Chamfer distance",
+      "def": "Medida entre dos nubes de puntos que promedia, en las dos direcciones, la distancia de cada punto a su vecino más cercano del otro conjunto."
+    },
+    {
+      "es": "Renderizado volumétrico",
+      "en": "volume rendering",
+      "def": "Cálculo del color de un rayo sumando densidad y color de muestras a lo largo del rayo, pesadas por la transmitancia."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "¿Por qué PointNet da la misma salida si el escáner entrega los puntos en otro orden?",
+      "opciones": [
+        "Porque ordena los puntos por distancia antes de procesarlos",
+        "Porque combina los rasgos de cada punto con un máximo",
+        "Porque convierte la nube en vóxeles de tamaño fijo",
+        "Porque entrena con todas las permutaciones posibles"
+      ],
+      "correcta": 1,
+      "explicacion": "El mismo MLP se aplica a cada punto y los rasgos se combinan con un máximo coordenada por coordenada, que no depende del orden (demostración en la lección)."
+    },
+    {
+      "pregunta": "Duplicás la resolución de una grilla de vóxeles de 128³ a 256³. ¿Cuánto crece la memoria?",
+      "opciones": [
+        "Se duplica",
+        "Se cuadruplica",
+        "Se multiplica por 8",
+        "Se multiplica por 16"
+      ],
+      "correcta": 2,
+      "explicacion": "La cantidad de celdas es r³: (256/128)³ = 8. En float32 pasa de 8 MiB a 64 MiB por grilla, como imprime el primer código."
+    },
+    {
+      "pregunta": "¿Qué representa el conjunto de nivel cero de una función de distancia con signo?",
+      "opciones": [
+        "El centro de masa del objeto",
+        "Los puntos más alejados del objeto",
+        "La superficie del objeto",
+        "El interior completo del objeto"
+      ],
+      "correcta": 2,
+      "explicacion": "La SDF es negativa adentro y positiva afuera; donde vale cero está la superficie, que se extrae con cubos marchantes."
+    },
+    {
+      "pregunta": "En el renderizado de NeRF, ¿qué mide la transmitancia T_i de una muestra?",
+      "opciones": [
+        "La fracción de luz que llega hasta ella sin chocar",
+        "El color que emite ese punto del espacio hacia la cámara",
+        "La distancia entre esa muestra y la siguiente",
+        "La densidad del material en ese punto"
+      ],
+      "correcta": 0,
+      "explicacion": "T_i = exp(−Σ_{j<i} σ_j δ_j) es la fracción de luz que sobrevive hasta la muestra i; multiplicada por la probabilidad de choque en el tramo da el peso."
+    },
+    {
+      "pregunta": "Una malla generada da V − A + C = 0. ¿Qué indica?",
+      "opciones": [
+        "Que todas sus normales apuntan hacia adentro",
+        "Que es una esfera perfecta sin errores",
+        "Que tiene demasiados vértices para el área que cubre",
+        "Que no tiene topología de esfera, como una asa"
+      ],
+      "correcta": 3,
+      "explicacion": "Una superficie cerrada con topología de esfera cumple V − A + C = 2; una con una asa, como una taza o una dona, da 0."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "NTU Singapore: contenidos de las materias del MSc in Artificial Intelligence (AI6131 3D Deep Learning), PDF",
+      "url": "https://www.ntu.edu.sg/media/docs/librariesprovider118/pg/coursecontent_msai_13mar25.pdf?sfvrsn=daa77ce8_1"
+    },
+    {
+      "nombre": "Qi, Su, Mo y Guibas (2017), PointNet: Deep Learning on Point Sets for 3D Classification and Segmentation, arXiv",
+      "url": "https://arxiv.org/abs/1612.00593"
+    },
+    {
+      "nombre": "Qi, Yi, Su y Guibas (2017), PointNet++: Deep Hierarchical Feature Learning on Point Sets in a Metric Space, arXiv",
+      "url": "https://arxiv.org/abs/1706.02413"
+    },
+    {
+      "nombre": "Park y otros (2019), DeepSDF: Learning Continuous Signed Distance Functions for Shape Representation, arXiv",
+      "url": "https://arxiv.org/abs/1901.05103"
+    },
+    {
+      "nombre": "Mildenhall y otros (2020), NeRF: Representing Scenes as Neural Radiance Fields for View Synthesis, arXiv",
+      "url": "https://arxiv.org/abs/2003.08934"
+    }
+  ],
+  "verificado": "2026-12-24"
+}

@@ -1,0 +1,374 @@
+{
+  "id": "L-621",
+  "titulo": "Aprendizaje por refuerzo offline: cambio de distribución, CQL, IQL y evaluación fuera de política",
+  "subtitulo": "Cómo aprender una política mejor que la de tus registros sin probar nada nuevo, y cómo estimar cuánto rinde antes de usarla.",
+  "modulo": "Aprendizaje por refuerzo avanzado",
+  "minutos": 55,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Plantear el RL **offline** con una política de comportamiento y distinguirlo de off-policy y de la clonación",
+    "Explicar por qué el **máximo de Bellman** sobreestima acciones sin datos y por qué offline no se corrige",
+    "Aplicar las restricciones de política (**AWR**) y el pesimismo de **CQL**, y elegir el peso α",
+    "Calcular **expectiles** a mano y explicar cómo **IQL** evita consultar acciones fuera de los datos",
+    "Estimar el valor de una política con **muestreo por importancia** ordinario, por decisión y ponderado, y medir su varianza",
+    "Conectar el RL offline con la imitación y con el ajuste de LLM por preferencias"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en esta lección",
+      "md": "En L-027 y L-041 el agente aprende **probando**: actúa, ve qué pasa y corrige. En muchos problemas reales eso está prohibido o es carísimo: no podés dejar que un algoritmo pruebe dosis en pacientes, maniobras en un auto o precios en tu negocio para ver qué pasa. Lo que sí tenés son **registros**: miles de decisiones tomadas por médicos, choferes o el sistema anterior, con sus resultados. El **aprendizaje por refuerzo offline** (también *batch RL*) aprende una política **solo de esos datos**, sin juntar ninguno nuevo.\n\nLas dos materias de RL de la maestría le dedican clases enteras: **CS 224R** tiene una clase de *Offline RL* y otra de *Imitation Learning* en su programa de 2026, y **CS 234** reparte el tema en tres clases (offline e imitación, offline y RLHF, offline y bandidos). Esta lección cubre lo que piden:\n\n1. El planteo: datos fijos de una **política de comportamiento** y una política nueva que nunca se prueba.\n2. Por qué el Q-learning común **falla offline**: el **cambio de distribución** y la sobreestimación de acciones que no están en los datos.\n3. Las dos familias de solución: **restringir la política** (clonación filtrada, regresión ponderada por la ventaja) y **ser pesimista con Q** (CQL).\n4. **IQL**, que nunca evalúa acciones fuera de los datos gracias a la regresión por expectiles.\n5. **Evaluación fuera de política**: muestreo por importancia, por decisión y ponderado, y por qué su varianza explota con el horizonte.\n6. Cómo se conecta con la imitación (L-047, C-7017) y con el ajuste de LLM con preferencias.\n\nEl código es NumPy puro, corre sin internet y muestra su salida real."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "El planteo: un conjunto de datos y ninguna prueba más",
+      "md": "Tenés un conjunto D = {(s, a, r, s')} juntado por una **política de comportamiento** π_β, que puede ser una persona, un sistema viejo o una mezcla de varias. No conocés necesariamente π_β, solo sus decisiones. Querés una política π que rinda **más** que π_β, y la vas a usar sin haberla probado nunca.\n\nHay tres maneras de usar esos datos, de menos a más ambiciosa:\n\n- **Clonación de comportamiento** (behavior cloning, BC): aprender a imitar π_β por aprendizaje supervisado. Es segura pero no puede superar a quien juntó los datos. Ya la viste con sus problemas en C-7017 y C-12304 (el error que se acumula y DAgger, que necesita volver a consultar al experto, algo que offline no podés).\n- **Clonación filtrada**: imitar solo las trayectorias buenas (por ejemplo, el 10 % de mayor retorno). Simple y sorprendentemente fuerte cuando los datos tienen algo bueno.\n- **RL offline propiamente dicho**: estimar valores Q con los datos y mejorar la política. Es lo único que puede **combinar pedazos** de trayectorias distintas (el inicio de una buena con el final de otra) y superar con claridad a π_β. También es lo más peligroso, como vas a ver."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "De los datos a una política, sin volver a interactuar",
+      "mermaid": "flowchart LR\n  D[\"Datos fijos: decisiones de la política de comportamiento\"] --> BC[\"Clonación de comportamiento: imitar\"]\n  D --> FBC[\"Clonación filtrada: imitar lo mejor\"]\n  D --> Q[\"Estimar Q con Bellman\"]\n  Q --> P{\"¿La política nueva elige acciones que no están en los datos?\"}\n  P -- sí --> X[\"Sobreestimación: Q inventa valores altos\"]\n  P -- no --> OK[\"Mejora confiable\"]\n  X --> C1[\"Restringir la política: AWR, BC + RL\"]\n  X --> C2[\"Pesimismo con Q: CQL\"]\n  X --> C3[\"No consultar fuera de los datos: IQL\"]\n  OK --> E[\"Evaluar fuera de política antes de desplegar\"]",
+      "pie": "Esquema propio de Learn con las familias de métodos del tutorial de Levine, Kumar, Tucker y Fu (2020)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Por qué el Q-learning común falla sin interactuar",
+      "md": "El objetivo de Bellman para Q-learning (L-027) es y = r + γ · maxₐ' Q(s', a'). Ese **máximo** recorre todas las acciones, incluidas las que π_β **nunca** tomó en s'. Para esas acciones Q no tiene ningún dato: su valor es lo que la red o la tabla haya generalizado, con error. El máximo elige justamente las que tienen **error positivo**, y como la política se entrena para maximizar Q, va hacia esas acciones.\n\nEn RL **online** eso se corrige solo: el agente prueba la acción sobreestimada, ve que es mala y baja su Q. **Offline no hay corrección**: el tutorial de Levine y coautores lo resume en que la política no puede corregir esos valores demasiado optimistas, y los errores se acumulan a través del bootstrap de Bellman. El síntoma típico es que el retorno de la política sube al principio del entrenamiento y después **cae** a medida que Q se infla.\n\nEste es el **cambio de distribución** (distributional shift): la política que querés evaluar visita estados y acciones distintos de los de los datos, y el modelo aprendido es confiable solo donde hubo datos.\n\nUn detalle que ayuda a entenderlo: aunque no haya bootstrap, tomar el máximo de estimaciones ruidosas ya sesga hacia arriba. Si tenés ocho acciones con valor real parecido y estimás cada una con pocos datos, la mejor estimada es casi siempre una que tuvo **suerte**: es la maldición del ganador. El código siguiente lo muestra en un problema de un solo paso."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "El objetivo de Q-learning y dónde se rompe offline",
+      "tex": "y = r + \\gamma\\, \\max_{a'} Q(s', a'), \\qquad a' \\sim \\text{todas las acciones, aunque } \\pi_\\beta(a' \\mid s') \\approx 0",
+      "pie": "Si Q(s', a') está sobreestimada para una acción sin datos, el error entra al objetivo y se propaga hacia atrás por los demás estados."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Familia 1: restringir la política a lo que hay en los datos",
+      "md": "Si el problema es que la política se va a acciones sin datos, una solución es **mantenerla cerca de π_β**. El tutorial agrupa así estas restricciones:\n\n- **Divergencia explícita**: maximizar Q con una penalización o restricción de KL entre π y π_β (necesita estimar π_β, por ejemplo con clonación).\n- **Restricción implícita**: la **regresión ponderada por la ventaja** (AWR, AWAC). En vez de maximizar Q directamente, hace clonación de comportamiento con pesos exp(β · A(s, a)), donde A = Q − V. Las acciones de los datos que fueron mejores que el promedio pesan más; las que no aparecen en los datos **no pueden** aparecer en la política, porque solo se clonan acciones de D.\n- **Distancias entre distribuciones** como MMD o Wasserstein.\n\nEl tutorial advierte que restringir a la **densidad** de π_β puede ser demasiado: si π_β era uniforme, una restricción de KL obliga a una política innecesariamente al azar. Lo que realmente importa es el **soporte**: no elegir acciones que π_β nunca tomó."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Familia 2: ser pesimista con Q (CQL)",
+      "md": "**Conservative Q-Learning** (Kumar, Zhou, Tucker y Levine, 2020) ataca el problema desde el lado de Q. Agrega al error de Bellman un **regularizador** que empuja hacia abajo los valores Q de las acciones que elige la política (o de todas, con un log-suma-exp) y empuja hacia arriba los de las acciones que están en los datos:\n\nmin_Q  α · Eₛ [ log Σₐ exp Q(s, a) − E_{a∼D} Q(s, a) ] + ½ E_D [ (Q(s, a) − y)² ].\n\nEl primer término sube cuando Q le da valor alto a acciones que no aparecen en los datos; el segundo es el Bellman de siempre. Los autores demuestran que la Q resultante queda **por debajo** del valor real de la política (una cota inferior), así que maximizarla es seguro: si una acción parece buena, es porque los datos lo respaldan. En la práctica se suma con pocas líneas a una implementación de Q-learning profundo o actor-crítico, y en el resumen del paper reportan políticas con un retorno final de **2 a 5 veces** mayor que los métodos offline anteriores, sobre todo con datos complejos y multimodales.\n\nEl hiperparámetro α regula el pesimismo: con α = 0 volvés al Q-learning ingenuo; con α muy grande, la política se pega a las acciones más frecuentes de los datos y queda como una clonación."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "Objetivo de CQL",
+      "tex": "\\min_Q \\; \\alpha\\, \\mathbb{E}_{s\\sim D}\\Big[\\log \\sum_a e^{Q(s,a)} - \\mathbb{E}_{a\\sim D}\\,Q(s,a)\\Big] + \\tfrac12\\, \\mathbb{E}_{(s,a,r,s')\\sim D}\\Big[\\big(Q(s,a) - r - \\gamma\\, \\mathbb{E}_{a'\\sim\\pi} Q(s',a')\\big)^2\\Big]",
+      "pie": "Variante con log-suma-exp del paper de CQL (Kumar et al., 2020). En el código de abajo el problema tiene un solo paso, así que el término de Bellman se reduce a regresión sobre la recompensa."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Ingenuo, clonación y conservador en un problema de un paso",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nrng = np.random.default_rng(0)\n# Un paso de decisión (bandido contextual) con 20 estados y 8 acciones.\n# Recompensa media real: la acción 0 vale 1,0; la 1 y la 2 valen 0,6; las otras 0,0.\nS, A = 20, 8\nmedia = np.zeros((S, A)); media[:, 0] = 1.0; media[:, 1:3] = 0.6\nruido = 2.0\n# Política de comportamiento (la que juntó los datos): casi siempre 0, 1 o 2\npb = np.array([0.30, 0.30, 0.30] + [0.02] * 5); pb /= pb.sum()\ndatos = []\nfor s in range(S):\n    for _ in range(40):                                  # 40 transiciones por estado\n        a = rng.choice(A, p=pb)\n        datos.append((s, a, media[s, a] + ruido * rng.standard_normal()))\ndatos = np.array(datos)\ns_, a_, r_ = datos[:, 0].astype(int), datos[:, 1].astype(int), datos[:, 2]\nn = np.zeros((S, A)); suma = np.zeros((S, A))\nnp.add.at(n, (s_, a_), 1); np.add.at(suma, (s_, a_), r_)\nprint(f\"pares (estado, acción) sin ningún dato: {(n == 0).sum()} de {S*A}; con un solo dato: {(n == 1).sum()}\")\n\ndef valor_real(pol):                                     # recompensa media real de la política\n    return media[np.arange(S), pol].mean()\n\n# 1) Ingenuo: estimar Q por promedio (0 si no hay datos, como un Q inicializado en 0) y tomar el máximo\nQ = np.where(n > 0, suma / np.maximum(n, 1), 0.0)\ningenua = Q.argmax(1)\n# 2) Clonación de comportamiento: la acción más frecuente en los datos\nbc = n.argmax(1)\n# 3) Conservador al estilo CQL (tabular): minimizar error cuadrático + α·(logsumexp Q − Q en los datos)\ndef cql(alfa, pasos=3000, lr=0.05):\n    Qc = np.zeros((S, A))\n    for _ in range(pasos):\n        g = np.zeros((S, A))\n        np.add.at(g, (s_, a_), (Qc[s_, a_] - r_))          # gradiente del error de Bellman (acá, de regresión)\n        p = np.exp(Qc - Qc.max(1, keepdims=True)); p /= p.sum(1, keepdims=True)\n        g += alfa * (p * n.sum(1, keepdims=True) - n)        # empuja hacia abajo lo que no está en los datos\n        Qc -= lr * g / n.sum(1, keepdims=True)\n    return Qc\nfor nombre, pol in [(\"ingenua (max de Q)\", ingenua), (\"clonación de comportamiento\", bc)]:\n    print(f\"{nombre:28s} valor real = {valor_real(pol):.3f}\")\nfor alfa in [0.5, 2.0, 8.0]:\n    pol = cql(alfa).argmax(1)\n    print(f\"conservadora, α = {alfa:<4}          valor real = {valor_real(pol):.3f}\")\nprint(f\"óptimo (siempre la acción 0)  valor real = {valor_real(np.zeros(S, int)):.3f}\")\nprint(\"acciones elegidas por la ingenua:\", np.bincount(ingenua, minlength=A))",
+      "salida": "pares (estado, acción) sin ningún dato: 47 de 160; con un solo dato: 32\ningenua (max de Q)           valor real = 0.450\nclonación de comportamiento  valor real = 0.740\nconservadora, α = 0.5           valor real = 0.740\nconservadora, α = 2.0           valor real = 0.800\nconservadora, α = 8.0           valor real = 0.720\nóptimo (siempre la acción 0)  valor real = 1.000\nacciones elegidas por la ingenua: [6 1 4 2 2 1 2 2]",
+      "pie": "Con ruido de desvío 2 y unos 12 datos por acción frecuente, distinguir la acción buena (1,0) de las regulares (0,6) cuesta, y por eso ningún método llega a 1,0. Lo importante es el orden: la política ingenua elige acciones raras que tuvieron suerte y rinde 0,45, peor que imitar (0,74). El conservador con α = 2 mejora a la clonación (0,80); con α = 8 el pesimismo pesa tanto que vuelve a parecerse a imitar."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Valor real de cada política aprendida offline",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "Ingenua",
+            "Clonación",
+            "Conservadora α = 0,5",
+            "Conservadora α = 2",
+            "Conservadora α = 8",
+            "Óptima"
+          ],
+          "datasets": [
+            {
+              "label": "Recompensa media real",
+              "data": [
+                0.45,
+                0.74,
+                0.74,
+                0.8,
+                0.72,
+                1.0
+              ]
+            }
+          ]
+        },
+        "options": {
+          "plugins": {
+            "legend": {
+              "display": false
+            }
+          },
+          "scales": {
+            "y": {
+              "min": 0,
+              "max": 1.1
+            }
+          }
+        }
+      },
+      "pie": "Calculado con el código de arriba (semilla 0). Es un solo conjunto de datos: con otra semilla los números cambian, pero el orden ingenua < clonación ≲ conservadora se mantiene en este problema."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Familia 3: no preguntar nunca fuera de los datos (IQL)",
+      "md": "**Implicit Q-Learning** (Kostrikov, Nair y Levine) evita el problema de raíz: en ningún momento evalúa Q en una acción que no está en los datos. El truco está en reemplazar el máximo de Bellman por un **expectil** alto.\n\nPensá en un estado s. Los datos traen varias acciones con sus Q(s, a). El **promedio** de esos Q es el valor de π_β; el **máximo** es lo que querría Q-learning, pero no se puede calcular sin consultar acciones nuevas. Un **expectil** τ es un punto intermedio: se obtiene minimizando una pérdida cuadrática asimétrica que castiga con peso τ los errores por debajo y con 1 − τ los de arriba. Con τ = 0,5 es el promedio; a medida que τ → 1 se acerca al máximo **de las acciones que aparecen en los datos**.\n\nIQL entrena tres cosas:\n\n1. V(s) con la pérdida de expectil sobre Q(s, a) de los datos.\n2. Q(s, a) con el objetivo r + γ V(s'), sin máximo.\n3. La política por **clonación ponderada por la ventaja**, con pesos exp(β · (Q − V)), igual que AWR.\n\nEl resumen del paper lo describe así: modela el valor del estado como una variable aleatoria que depende de la acción y toma un expectil superior para estimar el valor de la mejor acción disponible, y extrae la política con clonación ponderada por la ventaja."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "Pérdida de expectil de IQL",
+      "tex": "L_V(\\psi) = \\mathbb{E}_{(s,a)\\sim D}\\Big[\\, \\big|\\tau - \\mathbb{1}\\{u < 0\\}\\big|\\, u^2 \\Big], \\qquad u = Q(s,a) - V_\\psi(s)",
+      "pie": "Con τ = 0,5 es error cuadrático común y V estima el promedio; con τ cerca de 1, V estima el valor de las mejores acciones que hay en los datos."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Expectiles y extracción de la política de IQL",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nrng = np.random.default_rng(2)\n# IQL: la regresión por expectiles estima \"el valor de la mejor acción que aparece en los datos\"\n# sin evaluar nunca una acción que no está en los datos.\n# En un estado, los datos traen Q(s,a) de las acciones que tomó la política de comportamiento.\nq_en_datos = np.concatenate([rng.normal(1.0, 0.1, 30),   # acción 0, buena\n                             rng.normal(0.6, 0.1, 60),   # acciones mediocres, más frecuentes\n                             rng.normal(0.2, 0.1, 10)])\ndef expectil(x, tau, pasos=5000, lr=0.05):\n    v = x.mean()\n    for _ in range(pasos):\n        u = x - v\n        peso = np.where(u > 0, tau, 1 - tau)            # pérdida |τ − 1(u<0)| · u²\n        v += lr * (peso * u).mean() * 2\n    return v\nfor tau in [0.5, 0.7, 0.9, 0.99]:\n    print(f\"τ = {tau:<4}  V(s) = {expectil(q_en_datos, tau):.3f}\")\nprint(f\"promedio = {q_en_datos.mean():.3f}   máximo en los datos = {q_en_datos.max():.3f}\")\n# Extracción de la política: clonación ponderada por la ventaja, peso exp(β·(Q − V))\nV = expectil(q_en_datos, 0.9)\nacciones = np.array([0] * 30 + [1] * 60 + [2] * 10)\nfor beta in [0.0, 3.0, 10.0]:\n    w = np.exp(beta * (q_en_datos - V))\n    prob = np.array([w[acciones == k].sum() for k in range(3)]) / w.sum()\n    print(f\"β = {beta:<4} probabilidad de cada acción en la política: {np.round(prob, 3)}\")",
+      "salida": "τ = 0.5   V(s) = 0.679\nτ = 0.7   V(s) = 0.770\nτ = 0.9   V(s) = 0.909\nτ = 0.99  V(s) = 1.064\npromedio = 0.679   máximo en los datos = 1.206\nβ = 0.0  probabilidad de cada acción en la política: [0.3 0.6 0.1]\nβ = 3.0  probabilidad de cada acción en la política: [0.604 0.379 0.017]\nβ = 10.0 probabilidad de cada acción en la política: [0.961 0.039 0.   ]",
+      "pie": "Con τ = 0,9, V ya está cerca del valor de la acción buena (1,0) sin haber evaluado nada fuera de los datos. En la extracción, β = 0 es clonación pura (reproduce las frecuencias 0,3, 0,6 y 0,1) y β = 10 concentra la política en la acción buena, que en los datos era minoría."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: un expectil de tres números",
+      "md": "Datos de Q en un estado: 0, 0 y 1. Buscamos el expectil τ = 0,75, el v que anula el gradiente de la pérdida asimétrica.",
+      "pasos": [
+        "La condición de mínimo es τ · Σ_{qᵢ > v} (qᵢ − v) = (1 − τ) · Σ_{qᵢ < v} (v − qᵢ).",
+        "Para v entre 0 y 1: a la izquierda quedan los dos ceros y a la derecha el 1. Queda 0,75 · (1 − v) = 0,25 · 2v.",
+        "0,75 − 0,75v = 0,5v ⇒ 0,75 = 1,25v ⇒ **v = 0,6**.",
+        "Con τ = 0,5 la misma cuenta da 0,5(1 − v) = 0,5 · 2v ⇒ v = 1/3, el **promedio**. Con τ = 0,9: 0,9(1 − v) = 0,2v ⇒ v = 0,9/1,1 ≈ **0,818**, más cerca del máximo 1.",
+        "Nunca pasa de 1: el expectil no puede superar el máximo de los datos, y por eso IQL no inventa valores para acciones que no vio."
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Evaluar una política sin desplegarla",
+      "md": "Antes de usar una política aprendida offline querés saber **cuánto rinde**, y tampoco podés probarla. La **evaluación fuera de política** (off-policy evaluation, OPE) estima el retorno de π con los datos de π_β.\n\nLa herramienta básica es el **muestreo por importancia** (L-011 lo usó en redes bayesianas). Cada trayectoria de los datos se repesa por cuánto más (o menos) probable era bajo π que bajo π_β:\n\nρ_t = π(a_t | s_t) / π_β(a_t | s_t),  w_{0:t} = ρ₀ · ρ₁ · … · ρ_t.\n\n- **IS ordinario**: promedio de w_{0:H−1} · (retorno total). Insesgado, pero el peso es un **producto** de H cocientes.\n- **IS por decisión**: cada recompensa r_t se pesa solo con w_{0:t}, porque lo que pasa después de t no la afecta. También insesgado y con menos varianza.\n- **IS ponderado** (normalizado): divide por la suma de los pesos en vez de por la cantidad de trayectorias. Tiene **sesgo** (que se va con muchos datos) pero muchísima menos varianza.\n\nEl tutorial insiste en que, como los pesos se multiplican paso a paso, la varianza crece de forma dramática en problemas secuenciales, y que el problema sigue cuando la política aprendida se aleja mucho de π_β, que es justo el caso interesante. Por eso en la práctica se combinan con modelos (estimadores dobles robustos, evaluación con una Q ajustada) y se reportan con intervalos."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Muestreo por importancia: la varianza explota con el horizonte",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nrng = np.random.default_rng(1)\n# Evaluación fuera de política: datos de una política de comportamiento al azar (50/50),\n# queremos el valor de una política que elige la acción \"buena\" con probabilidad 0,9.\n# Recompensa 1 por paso si se elige la buena, 0 si no. Valor real = 0,9 · H.\npb, pe = 0.5, 0.9\ndef estimar(H, n_tray=200):\n    a = rng.random((n_tray, H)) < pb                    # True = acción buena\n    r = a.astype(float)\n    rho = np.where(a, pe / pb, (1 - pe) / (1 - pb))     # cociente por paso\n    w = np.cumprod(rho, axis=1)                         # peso acumulado hasta t\n    is_ord = (w[:, -1] * r.sum(1)).mean()               # IS de trayectoria completa\n    is_pd = (w * r).sum(1).mean()                       # IS por decisión\n    is_w = (w[:, -1] * r.sum(1)).sum() / w[:, -1].sum() # IS ponderado (normalizado)\n    return is_ord, is_pd, is_w\nprint(\" H  real | desvío entre 300 repeticiones: IS ord.  IS por dec.  IS pond. | media IS pond. | peso máximo\")\nfor H in [1, 2, 5, 10, 20]:\n    est = np.array([estimar(H) for _ in range(300)])\n    print(f\"{H:2d}  {0.9*H:4.1f} | {est[:,0].std():37.2f}  {est[:,1].std():11.2f}  {est[:,2].std():8.2f} | {est[:,2].mean():14.2f} | {(pe/pb)**H:11.1f}\")",
+      "salida": " H  real | desvío entre 300 repeticiones: IS ord.  IS por dec.  IS pond. | media IS pond. | peso máximo\n 1   0.9 |                                  0.06         0.06      0.01 |           0.90 |         1.8\n 2   1.8 |                                  0.18         0.14      0.03 |           1.80 |         3.2\n 5   4.5 |                                  1.17         0.56      0.14 |           4.48 |        18.9\n10   9.0 |                                  7.60         2.33      0.57 |           8.54 |       357.0\n20  18.0 |                                 80.91        17.56      0.89 |          15.57 |    127482.4",
+      "pie": "300 repeticiones de 200 trayectorias cada una. Con H = 20 el peso de una trayectoria que siempre eligió la acción buena es 1,8²⁰ ≈ 127.000: unas pocas trayectorias dominan el promedio. El IS ponderado tiene desvío chico, pero su media (15,57 contra 18) muestra el sesgo que paga con 200 trayectorias."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Métodos de RL offline de un vistazo",
+      "columnas": [
+        "Método",
+        "Idea",
+        "Puede superar a los datos",
+        "Riesgo principal"
+      ],
+      "filas": [
+        [
+          "Clonación de comportamiento",
+          "Imitar π_β con aprendizaje supervisado",
+          "No",
+          "Hereda los errores de π_β"
+        ],
+        [
+          "Clonación filtrada",
+          "Imitar solo lo mejor de los datos",
+          "Poco",
+          "Necesita buenas trayectorias completas"
+        ],
+        [
+          "AWR / AWAC",
+          "Clonar con pesos exp(β·A)",
+          "Sí, dentro del soporte",
+          "Depende de estimar bien A"
+        ],
+        [
+          "CQL",
+          "Q pesimista con regularizador",
+          "Sí",
+          "α mal elegido: ingenuo o clonación"
+        ],
+        [
+          "IQL",
+          "Expectil de V, Q sin máximo, extracción AWR",
+          "Sí",
+          "τ y β mal elegidos"
+        ],
+        [
+          "Q-learning ingenuo",
+          "Bellman con máximo sobre todas las acciones",
+          "En teoría",
+          "Sobreestima acciones sin datos"
+        ]
+      ],
+      "pie": "Resumen propio de Learn a partir del tutorial de Levine et al. y de los papers de CQL e IQL."
+    },
+    {
+      "tipo": "analogia",
+      "titulo": "Aprender a cocinar mirando videos viejos",
+      "md": "Tenés cientos de videos de un cocinero y querés cocinar mejor que él, sin poder entrar a la cocina a probar. Copiarlo todo (clonación) te deja igual que él. Copiar solo los platos que salieron mejor (clonación filtrada) ya ayuda. Inventar una combinación que nunca viste («seguro que con el doble de sal queda mejor») es peligroso: nadie la probó y tu confianza sale de la nada. El RL offline sensato combina lo que sí viste (el principio de un plato con el final de otro) y desconfía de lo que nunca apareció en los videos."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Dónde aparece hoy: robots, salud y modelos de lenguaje",
+      "md": "- **Robótica**: los conjuntos de demostraciones de LeRobot (C-12301) y los de varios robots se usan primero con clonación (C-12304) y después con RL offline para mejorar donde las demostraciones fallan. CS 224R cierra con clases de RL para robots y para modelos visión-lenguaje-acción.\n- **Salud y decisiones públicas**: historias clínicas y registros de programas sociales son datos offline por naturaleza; ahí la evaluación fuera de política importa tanto como el aprendizaje, y se combina con la inferencia causal de L-136.\n- **Modelos de lenguaje**: el ajuste con preferencias de L-047 es, en buena medida, aprendizaje offline: DPO optimiza una política con un conjunto fijo de comparaciones y un término que la mantiene cerca del modelo de referencia, que es la misma idea de **restringir la política** de esta lección. CS 234 junta *Offline RL* y *RLHF* en la misma clase por eso."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes",
+      "md": "- **Usar Q-learning común con datos fijos** y confiar en que va a andar porque anda online. Sin interacción, el máximo de Bellman inventa valores.\n- **Evaluar la política aprendida con su propia Q.** Una Q sobreestimada siempre dice que la política es buena; evaluá con OPE o con un conjunto separado.\n- **Elegir α, τ o β mirando el retorno en el entorno real** cuando el caso de uso no permite probar. Esa elección es en sí misma un problema de evaluación fuera de política.\n- **Ignorar la cobertura de los datos.** Si π_β nunca hizo algo parecido a la política óptima, ningún método offline la va a encontrar; ningún algoritmo saca información que no está.\n- **Reportar IS ordinario con horizontes largos** sin mirar el peso máximo: un solo episodio puede dominar el estimador.\n- **Confundir offline con off-policy.** Off-policy (como DQN) aprende de datos de otra política pero sigue juntando datos nuevos; offline no junta ninguno."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: datos, pesimismo y evaluación",
+      "md": "Resolvé con lápiz lo que se pueda y comprobá con el código.",
+      "pasos": [
+        "En el primer programa, cambiá la política de comportamiento para que tome las acciones raras con probabilidad 0,10 cada una (y normalizá). ¿Qué esperás que pase con la política ingenua? ¿Y con la brecha entre conservadora y clonación?",
+        "Calculá a mano el expectil τ = 0,8 de los datos 0, 0 y 1.",
+        "En el segundo programa, con H = 10, ¿cuánto vale el peso de una trayectoria que eligió la acción buena 10 veces? ¿Y el de una que la eligió 5 veces?",
+        "Cambiá la política a evaluar a pe = 0,6. ¿Qué le pasa al desvío del IS ordinario con H = 20? Explicá por qué.",
+        "Explicá por qué IQL no necesita el término de pesimismo de CQL."
+      ]
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Solución del ejercicio",
+      "md": "Los puntos 1 y 4 se verifican corriendo el código.",
+      "pasos": [
+        "Con más datos de las acciones raras hay menos pares sin datos y menos estimaciones de una sola muestra, así que la maldición del ganador pesa menos: la ingenua mejora y la ventaja del conservador sobre la clonación se achica. La cobertura de los datos es la variable que más importa en RL offline.",
+        "0,8(1 − v) = 0,2 · 2v ⇒ 0,8 = 1,2v ⇒ **v = 2/3 ≈ 0,667**.",
+        "Diez veces la buena: (0,9/0,5)¹⁰ = 1,8¹⁰ ≈ **357** (lo imprime el código). Cinco y cinco: 1,8⁵ · 0,2⁵ = 18,9 · 0,00032 ≈ **0,006**. Unas pocas trayectorias tienen todo el peso.",
+        "Con pe = 0,6 los cocientes son 1,2 y 0,8: el peso máximo es 1,2²⁰ ≈ 38 en lugar de 127.000, y el desvío baja muchísimo. La varianza depende de cuánto se aleja π de π_β, no solo del horizonte.",
+        "Porque nunca evalúa Q en acciones fuera de los datos: el objetivo de Q usa V(s'), y V se ajusta con los Q de acciones de D. La sobreestimación que corrige CQL viene del máximo sobre acciones sin datos, que IQL no calcula."
+      ]
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Offline no podés probar, así que **no podés corregir** los valores que Q inventa para acciones sin datos. Las soluciones son quedarse en lo que los datos respaldan (**restringir la política**, AWR), ser **pesimista** con Q (CQL) o **no preguntar** fuera de los datos (IQL, con expectiles). Y antes de usar la política, evaluala **fuera de política**, sabiendo que el muestreo por importancia se vuelve inútil cuando la política se aleja mucho de los datos o el horizonte es largo."
+    }
+  ],
+  "resumen": [
+    "El RL offline aprende de un conjunto fijo de datos de una política de comportamiento, sin interactuar.",
+    "El máximo de Bellman elige acciones sin datos con error positivo; offline ese error no se corrige y se propaga.",
+    "Restringir la política al soporte de los datos (AWR) o ser pesimista con Q (CQL) evita la sobreestimación.",
+    "IQL usa un expectil alto de los Q de los datos en lugar del máximo y extrae la política con clonación ponderada por la ventaja.",
+    "El muestreo por importancia estima el valor de una política con datos ajenos, pero su varianza crece con el horizonte y con la distancia entre políticas.",
+    "Sin cobertura de los datos no hay algoritmo que encuentre la política óptima."
+  ],
+  "glosario": [
+    {
+      "es": "Clonación de comportamiento",
+      "en": "behavior cloning",
+      "def": "Aprender una política imitando con aprendizaje supervisado las acciones de los datos."
+    },
+    {
+      "es": "Muestreo por importancia",
+      "en": "importance sampling",
+      "def": "Estimar un promedio bajo una distribución usando muestras de otra, repesadas por el cociente de probabilidades."
+    },
+    {
+      "es": "Peso de importancia",
+      "en": "importance weight",
+      "def": "Cociente entre la probabilidad de una acción o trayectoria bajo la política evaluada y bajo la que juntó los datos."
+    },
+    {
+      "es": "Q-learning",
+      "en": "Q-learning",
+      "def": "Algoritmo que aprende el valor de cada acción en cada estado con el objetivo de Bellman y un máximo."
+    },
+    {
+      "es": "Aprendizaje por imitación",
+      "en": "imitation learning",
+      "def": "Aprender una política a partir de demostraciones de un experto en lugar de una recompensa."
+    },
+    {
+      "es": "Evaluación fuera de línea",
+      "en": "offline evaluation",
+      "def": "Estimar el rendimiento de un modelo o política con datos ya juntados, sin desplegarlo."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "¿Por qué el Q-learning común puede fallar con un conjunto fijo de datos?",
+      "opciones": [
+        "Porque offline no se puede usar ningún factor de descuento γ menor que 1",
+        "Porque el máximo elige acciones sin datos cuyo error ya no se corrige",
+        "Porque la red neuronal no puede entrenarse con lotes de datos repetidos",
+        "Porque las recompensas offline tienen siempre menos ruido que las online"
+      ],
+      "correcta": 1,
+      "explicacion": "El objetivo usa maxₐ' Q(s', a') sobre todas las acciones; las que no aparecen en los datos pueden tener error positivo y, sin interactuar, nada lo corrige."
+    },
+    {
+      "pregunta": "¿Qué hace el regularizador de CQL?",
+      "opciones": [
+        "Sube los Q de todas las acciones para fomentar la exploración",
+        "Reemplaza el error de Bellman por una pérdida de clasificación",
+        "Baja los Q fuera de los datos y sube los Q de los datos",
+        "Fuerza a la política a ser uniforme sobre todas las acciones"
+      ],
+      "correcta": 2,
+      "explicacion": "El término log Σ exp Q − E_D Q penaliza dar valor alto a acciones que no están en los datos; así la Q queda como cota inferior del valor de la política."
+    },
+    {
+      "pregunta": "¿Cuál es el expectil τ = 0,75 de los valores 0, 0 y 1?",
+      "opciones": [
+        "0,333, el promedio de los tres valores",
+        "0,75, igual al valor de τ",
+        "1, el máximo de los tres valores",
+        "0,6, de 0,75(1 − v) = 0,25 · 2v"
+      ],
+      "correcta": 3,
+      "explicacion": "La condición de mínimo da 0,75(1 − v) = 0,5v, o sea v = 0,6: entre el promedio (1/3) y el máximo (1)."
+    },
+    {
+      "pregunta": "¿Por qué la varianza del muestreo por importancia ordinario crece con el horizonte?",
+      "opciones": [
+        "Porque el peso de una trayectoria es un producto de cocientes por paso",
+        "Porque las recompensas de pasos lejanos tienen más ruido que las cercanas",
+        "Porque el descuento hace que las primeras recompensas pesen demasiado",
+        "Porque cada trayectoria se usa una sola vez en todo el estimador"
+      ],
+      "correcta": 0,
+      "explicacion": "w = ρ₀ · ρ₁ · … · ρ_{H−1}: con H = 20 y cocientes de 1,8 el peso máximo pasa de 127.000, y pocas trayectorias dominan el promedio."
+    },
+    {
+      "pregunta": "¿Qué diferencia al RL offline del RL off-policy como DQN?",
+      "opciones": [
+        "Offline usa redes neuronales y off-policy usa solo tablas",
+        "Off-policy sigue juntando datos; offline no junta ninguno",
+        "Offline necesita conocer la política de comportamiento exacta",
+        "Off-policy no puede reutilizar transiciones viejas de la memoria"
+      ],
+      "correcta": 1,
+      "explicacion": "DQN aprende de datos de políticas anteriores pero sigue interactuando y agregando transiciones; offline trabaja con un conjunto fijo."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "CS 224R Deep Reinforcement Learning (Stanford, programa 2026)",
+      "url": "https://cs224r.stanford.edu"
+    },
+    {
+      "nombre": "Stanford Bulletin: CS 224R Deep Reinforcement Learning",
+      "url": "https://bulletin.stanford.edu/course/cs-224r"
+    },
+    {
+      "nombre": "CS234 Reinforcement Learning (Stanford, programa de clases)",
+      "url": "https://web.stanford.edu/class/cs234"
+    },
+    {
+      "nombre": "Levine, Kumar, Tucker y Fu (2020). Offline Reinforcement Learning: Tutorial, Review, and Perspectives on Open Problems (PDF)",
+      "url": "https://arxiv.org/pdf/2005.01643"
+    },
+    {
+      "nombre": "Kumar, Zhou, Tucker y Levine (2020). Conservative Q-Learning for Offline Reinforcement Learning",
+      "url": "https://arxiv.org/abs/2006.04779"
+    },
+    {
+      "nombre": "Kostrikov, Nair y Levine. Offline Reinforcement Learning with Implicit Q-Learning",
+      "url": "https://arxiv.org/abs/2110.06169"
+    }
+  ],
+  "verificado": "2026-12-24"
+}

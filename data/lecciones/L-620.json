@@ -1,0 +1,488 @@
+{
+  "id": "L-620",
+  "titulo": "POMDP: decidir sin ver el estado, con creencias, vectores alfa, QMDP, PBVI y POMCP",
+  "subtitulo": "El modelo que usan robots, sistemas anticolisión y asistentes de diálogo cuando sus sensores mienten un poco: cómo actualizar lo que creés y cómo elegir qué hacer con eso.",
+  "modulo": "Aprendizaje por refuerzo avanzado",
+  "minutos": 80,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Definir un **POMDP** con sus siete piezas y explicar por qué la **creencia** es un estadístico suficiente de la historia",
+    "Actualizar una creencia con la regla de Bayes y calcular **P(o | b, a)**, a mano y en código",
+    "Escribir la ecuación de **Bellman sobre creencias** y explicar por qué el MDP de creencias es continuo",
+    "Explicar por qué la función de valor es **lineal a trozos y convexa** y hacer **iteración de valores exacta** con vectores alfa y poda",
+    "Aplicar **QMDP** y **PBVI**, decir qué cota da cada una y mostrar con el ejemplo del **cartel** cuándo falla QMDP",
+    "Describir la planificación **en línea** y programar un **POMCP** mínimo con partículas y un simulador de caja negra"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en esta lección",
+      "md": "En L-014 resolviste un **MDP**: el agente sabe en qué estado está y elige la acción que maximiza la suma descontada de recompensas. En L-013 viste el otro lado: un **modelo oculto de Markov** donde no ves el estado y lo **estimás** con el algoritmo hacia adelante o con partículas. Y en L-012 calculaste cuánto vale una información antes de pagarla. Esta lección junta las tres cosas en el modelo que ocupa la última parte de **CS 238, Toma de decisiones bajo incertidumbre** (la misma materia que AA 228, con el libro *Algorithms for Decision Making* de Kochenderfer, Wheeler y Wray como apunte oficial): el **POMDP**, un proceso de decisión de Markov **parcialmente observable**. Es también el modelo central de *Reinforcement Learning and Sequential Decision Making* (CS5446, NUS) y el punto de partida de la planificación bajo incertidumbre en robótica avanzada (CS6244, NUS). L-014 y C-5104 lo mencionan y actualizan una creencia; acá lo resolvés de verdad.\n\nVas a ver, en este orden:\n\n1. La definición formal: estados, acciones, transiciones, **observaciones**, recompensas y descuento.\n2. La **creencia** como estado suficiente y su actualización con la regla de Bayes, con el problema del tigre resuelto a mano.\n3. Por qué un POMDP es un MDP sobre creencias y por qué ese MDP tiene infinitos estados.\n4. Los **vectores alfa**: por qué la función de valor es **lineal a trozos y convexa** y cómo hace la **iteración de valores exacta** con ellos.\n5. Aproximaciones **fuera de línea**: **QMDP** e **iteración de valores basada en puntos (PBVI)**, y el caso del **cartel**, donde QMDP falla por completo porque informarse cuesta.\n6. Planificación **en línea**: búsqueda hacia adelante sobre creencias y un **POMCP** mínimo programado desde cero (Monte Carlo sobre historias, con partículas).\n7. Cuándo conviene cada método, dónde aparece (de robots a agentes con LLM), errores comunes y un ejercicio con solución.\n\nTodo el código es Python con NumPy, corre sin internet y la salida que ves debajo de cada bloque es la real."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "El problema: decidir sin ver el estado",
+      "md": "Un robot de inspección no sabe con certeza si la pieza que tiene adelante está fisurada: su cámara se equivoca de vez en cuando. Un sistema anticolisión de aviones (CS 238 nombra el control de tránsito aéreo y la vigilancia aeronáutica como aplicaciones) no ve la posición exacta del otro avión: tiene mediciones de radar con ruido. Un asistente de diálogo no sabe qué quiere el usuario: tiene una transcripción que puede estar mal.\n\nEn los tres casos pasa lo mismo:\n\n- **El estado importa** para la recompensa (fisurada o no, distancia real, intención real).\n- **El agente no lo ve**: recibe una **observación** que depende del estado pero con ruido.\n- **Algunas acciones sirven para informarse** (mirar de nuevo, pedir que repita) y cuestan algo, y otras **cambian el mundo** (descartar la pieza, maniobrar, ejecutar el pedido).\n\nUn MDP no puede representar esto: su política es una función del estado, y acá el estado no está disponible. Hace falta un modelo que trate la información como parte del problema de decisión. Eso es un POMDP."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "Un POMDP es una tupla de siete piezas",
+      "tex": "\\langle \\mathcal{S},\\ \\mathcal{A},\\ \\mathcal{O},\\ T(s' \\mid s,a),\\ Z(o \\mid s',a),\\ R(s,a),\\ \\gamma \\rangle",
+      "pie": "S estados, A acciones, O observaciones, T transición, Z modelo de observación (qué se ve al llegar a s' después de hacer a), R recompensa y γ descuento. Es la notación de Kaelbling, Littman y Cassandra (1998); el libro de CS 238 usa O(o | a, s') para la misma Z."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "La creencia: todo lo que hace falta recordar",
+      "md": "Si no ves el estado, ¿de qué depende tu decisión? En principio, de **toda la historia** de acciones y observaciones: h = (a₁, o₁, a₂, o₂, …). Eso crece sin límite. El resultado central de la teoría es que alcanza con una distribución de probabilidad sobre los estados, la **creencia** b(s) = P(s | h). La creencia es un **estadístico suficiente** de la historia: dos historias que llevan a la misma creencia piden la misma decisión óptima.\n\nDespués de hacer la acción a y ver la observación o, la creencia nueva sale de la regla de Bayes en dos pasos, igual que el algoritmo hacia adelante de L-013:\n\n1. **Predicción** con la transición: b̄(s') = Σₛ T(s' | s, a) · b(s).\n2. **Corrección** con la observación: b'(s') ∝ Z(o | s', a) · b̄(s'), y se normaliza dividiendo por P(o | b, a) = Σₛ' Z(o | s', a) · b̄(s').\n\nEsa P(o | b, a) no es un detalle: es la probabilidad de cada rama del futuro, y la vas a usar para calcular el valor esperado de una acción que informa."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "Actualización de la creencia (filtro bayesiano)",
+      "tex": "b'(s') = \\frac{Z(o \\mid s',a)\\, \\sum_{s} T(s' \\mid s,a)\\, b(s)}{P(o \\mid b,a)}, \\qquad P(o \\mid b,a) = \\sum_{s'} Z(o \\mid s',a) \\sum_{s} T(s' \\mid s,a)\\, b(s)",
+      "pie": "Es el estimador de estado (state estimator) de Kaelbling, Littman y Cassandra (1998, sección 3.3)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "El problema del tigre",
+      "md": "El ejemplo clásico del paper de 1998 es simple y tiene todo lo que importa. Estás frente a dos puertas cerradas. Detrás de una hay un tigre y detrás de la otra un premio. Podés:\n\n- **Escuchar**: cuesta **−1** y oís al tigre del lado correcto con probabilidad **0,85** (y del lado equivocado con 0,15). Escuchar no mueve al tigre.\n- **Abrir la izquierda** o **abrir la derecha**: si sale el premio ganás **+10**; si sale el tigre, **−100**. Después de abrir, el problema se reinicia con el tigre puesto al azar.\n\nCon dos estados (tigre a la izquierda o a la derecha), la creencia es un solo número: p = b(tigre izquierda). Abrir la derecha rinde en promedio 10p − 100(1 − p) = 110p − 100, que es positivo solo si p > 100/110 ≈ 0,909. La pregunta interesante es **cuántas veces escuchar** antes de abrir, y eso depende de cuánto vale cada escucha, que es un problema de valor de la información a varios pasos (L-012 lo resolvía a un paso). El paper no fija el descuento; acá usamos γ = 0,95."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: dos escuchas",
+      "md": "Arrancás sin saber nada: b = (0,5; 0,5). Escuchar no cambia el estado, así que la predicción deja la creencia igual y solo trabaja la corrección.",
+      "pasos": [
+        "**Primera escucha, oís «izquierda».** P(o) = 0,85 · 0,5 + 0,15 · 0,5 = 0,5. La creencia nueva es b(izq) = 0,85 · 0,5 / 0,5 = **0,85**.",
+        "**¿Ya conviene abrir la derecha?** 110 · 0,85 − 100 = **−6,5**. No: en promedio perdés.",
+        "**Segunda escucha, otra vez «izquierda».** P(o) = 0,85 · 0,85 + 0,15 · 0,15 = 0,7225 + 0,0225 = **0,745**. b(izq) = 0,7225 / 0,745 = **0,9698**.",
+        "**Ahora sí.** 110 · 0,9698 − 100 = **+6,68**. Abrir la derecha ya tiene valor esperado positivo.",
+        "**Si en la segunda hubieras oído «derecha»**: P(o) = 0,15 · 0,85 + 0,85 · 0,15 = 0,255 y b(izq) = 0,1275 / 0,255 = **0,5**. Volvés al punto de partida: con observaciones simétricas, lo que cuenta es la **diferencia** entre oídas a cada lado.",
+        "**Lo que todavía no sabemos**: si conviene abrir apenas el valor inmediato es positivo o escuchar una vez más. Eso lo decide la función de valor completa, que calculamos más abajo."
+      ]
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Filtro de creencia del tigre",
+      "lenguaje": "python",
+      "codigo": "# El problema del tigre (Kaelbling, Littman y Cassandra, 1998)\n# Estados: 0 = tigre a la izquierda, 1 = tigre a la derecha\n# Acciones: 0 = escuchar, 1 = abrir izquierda, 2 = abrir derecha\n# Observaciones: 0 = se oye a la izquierda, 1 = se oye a la derecha\nS, A, O = 2, 3, 2\nR = [[-1, -1], [-100, 10], [10, -100]]        # R[a][s]\ndef T(s, a, s2):                              # abrir reinicia el problema al azar\n    if a == 0:\n        return 1.0 if s2 == s else 0.0\n    return 0.5\ndef Z(a, s2, o):                              # P(o | s', a)\n    if a == 0:\n        return 0.85 if o == s2 else 0.15\n    return 0.5\n\ndef actualizar(b, a, o):\n    \"\"\"b'(s') = Z(o|s',a) · Σ_s T(s,a,s') b(s) / P(o|b,a)\"\"\"\n    pred = [sum(T(s, a, s2) * b[s] for s in range(S)) for s2 in range(S)]\n    nb = [Z(a, s2, o) * pred[s2] for s2 in range(S)]\n    po = sum(nb)\n    return [x / po for x in nb], po\n\nb = [0.5, 0.5]\nfor o in [0, 0, 1, 0]:\n    b, po = actualizar(b, 0, o)\n    print(f\"escucho y oigo {'izq' if o == 0 else 'der'}: P(o)={po:.3f}  b(tigre izq)={b[0]:.4f}\")\n\n# ¿Cuántas veces seguidas tengo que oír \"izquierda\" para que abrir la derecha convenga?\nb = [0.5, 0.5]\nfor k in range(1, 5):\n    b, _ = actualizar(b, 0, 0)\n    ganancia_abrir_der = R[2][0] * b[0] + R[2][1] * b[1]\n    print(f\"{k} veces 'izq': b(izq)={b[0]:.4f}, recompensa esperada de abrir la derecha = {ganancia_abrir_der:+.2f}\")",
+      "salida": "escucho y oigo izq: P(o)=0.500  b(tigre izq)=0.8500\nescucho y oigo izq: P(o)=0.745  b(tigre izq)=0.9698\nescucho y oigo der: P(o)=0.171  b(tigre izq)=0.8500\nescucho y oigo izq: P(o)=0.745  b(tigre izq)=0.9698\n1 veces 'izq': b(izq)=0.8500, recompensa esperada de abrir la derecha = -6.50\n2 veces 'izq': b(izq)=0.9698, recompensa esperada de abrir la derecha = +6.68\n3 veces 'izq': b(izq)=0.9945, recompensa esperada de abrir la derecha = +9.40\n4 veces 'izq': b(izq)=0.9990, recompensa esperada de abrir la derecha = +9.89",
+      "pie": "Comprobá a mano los números del ejemplo. La P(o) de la tercera escucha (0,171) muestra que oír lo contrario de lo que venías oyendo era poco probable con una creencia de 0,97."
+    },
+    {
+      "tipo": "analogia",
+      "titulo": "El médico que pide otro análisis",
+      "md": "Un médico no ve la enfermedad: ve resultados de análisis que a veces fallan. Con cada análisis **actualiza su sospecha** (la creencia). Pedir otro análisis cuesta tiempo y plata (escuchar cuesta −1), pero operar a ciegas puede ser carísimo (abrir la puerta del tigre). El buen médico no opera cuando la sospecha pasa del 50 %, ni pide análisis para siempre: opera cuando **el valor de seguir averiguando** es menor que su costo. Un POMDP es exactamente ese cálculo hecho con números."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Un POMDP es un MDP sobre creencias",
+      "md": "Con la creencia como estado, el POMDP se convierte en un MDP común, el **MDP de creencias** (belief MDP):\n\n- Su estado es b, un punto del **símplex** de distribuciones sobre S (con |S| estados, un punto de un espacio de dimensión |S| − 1).\n- La recompensa de hacer a en b es R(b, a) = Σₛ b(s) R(s, a).\n- La transición es casi determinista: desde b, haciendo a, pasás a la creencia b' = τ(b, a, o) con probabilidad P(o | b, a).\n\nEntonces vale una ecuación de Bellman (L-014) sobre creencias:\n\nV*(b) = maxₐ [ R(b, a) + γ Σₒ P(o | b, a) · V*(τ(b, a, o)) ].\n\nEl problema es que el MDP de creencias tiene **infinitos estados continuos**: no podés hacer una tabla. Con dos estados la creencia es un número entre 0 y 1; con 100 estados es un punto de un símplex de 99 dimensiones. Papadimitriou y Tsitsiklis (1987) demostraron que el problema parcialmente observable es PSPACE-completo, todavía menos probable de resolver en tiempo polinomial que uno NP-completo, y eso explica por qué casi todo el trabajo práctico está en las aproximaciones."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "Bellman sobre creencias",
+      "tex": "V^*(b) = \\max_{a} \\Big[ \\sum_s b(s) R(s,a) + \\gamma \\sum_{o} P(o \\mid b,a)\\, V^*\\big(\\tau(b,a,o)\\big) \\Big]",
+      "pie": "τ(b, a, o) es la actualización de la creencia de arriba. La suma sobre o es lo que le da valor a la información: una acción que separa bien las observaciones lleva a creencias más definidas, donde se decide mejor."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Vectores alfa: por qué la función de valor es lineal a trozos y convexa",
+      "md": "La idea que vuelve el problema tratable viene de pensar en **planes condicionales**. Un plan de horizonte t (un árbol de política) dice qué hacer ahora y, para cada observación posible, qué plan de horizonte t − 1 seguir. Si fijás un plan p, su valor esperado desde cada estado s es un número αₚ(s). Desde una creencia b, el valor del plan es el promedio\n\nVₚ(b) = Σₛ b(s) αₚ(s) = αₚ · b,\n\nque es **lineal en b**. El vector αₚ (uno por plan) se llama **vector alfa**. La función de valor óptima de horizonte t elige el mejor plan para cada creencia:\n\nVₜ(b) = maxₚ αₚ · b.\n\nEl máximo de funciones lineales es **lineal a trozos y convexo** (así lo enuncia el paper de 1998). Convexo tiene una lectura intuitiva: en las puntas del símplex (sabés el estado) el valor es alto; en el medio (no sabés nada) es bajo, porque decidís peor. La curvatura hacia arriba es justamente el valor de la información.\n\nLa **iteración de valores exacta** construye el conjunto Γₜ de vectores alfa a partir de Γₜ₋₁:\n\n1. Para cada acción a, observación o y vector α de Γₜ₋₁, calcula gₐ,ₒ,α(s) = Σₛ' T(s' | s, a) Z(o | s', a) α(s').\n2. Para cada acción, forma todas las combinaciones que eligen un g por observación: αₐ = R(·, a) + γ Σₒ gₐ,ₒ,α(o). Hay |Γₜ₋₁|^|O| combinaciones por acción.\n3. **Poda** los vectores que no son máximos en ninguna creencia (están dominados).\n\nSin poda, el conjunto crece de forma doblemente exponencial con el horizonte. La poda exacta resuelve un programa lineal por vector; con dos estados alcanza con revisar una grilla fina de creencias, que es lo que hace el código."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Iteración de valores exacta con vectores alfa (tigre, γ = 0,95)",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n# Tigre: T[a,s,s'], Z[a,s',o], R[a,s], descuento 0,95\nT = np.zeros((3, 2, 2)); T[0] = np.eye(2); T[1] = T[2] = 0.5\nZ = np.zeros((3, 2, 2)); Z[0] = [[0.85, 0.15], [0.15, 0.85]]; Z[1] = Z[2] = 0.5\nR = np.array([[-1., -1.], [-100., 10.], [10., -100.]])\ng = 0.95\ngrilla = np.stack([np.linspace(0, 1, 1001), 1 - np.linspace(0, 1, 1001)], 1)\n\ndef podar(alfas):\n    \"\"\"Deja solo los vectores que son el máximo en algún punto de la grilla de creencias.\"\"\"\n    A = np.array(alfas)\n    ganadores = np.unique(np.argmax(grilla @ A.T, axis=1))\n    out = {tuple(np.round(A[i], 6)): A[i] for i in ganadores}\n    return list(out.values())\n\ndef backup_exacto(Gamma):\n    nuevos = []\n    for a in range(3):\n        # g[o][k](s) = Σ_s' T(s,a,s') Z(a,s',o) α_k(s')\n        gao = [[T[a] @ (Z[a][:, o] * al) for al in Gamma] for o in range(2)]\n        # suma cruzada sobre observaciones\n        parcial = [R[a] + g * x for x in gao[0]]\n        parcial = podar([p + g * x for p in parcial for x in gao[1]])\n        nuevos += parcial\n    return podar(nuevos)\n\nGamma = [np.zeros(2)]\nfor t in range(1, 301):\n    Gamma = backup_exacto(Gamma)\n    if t in (1, 2, 3, 5, 10, 20, 50, 100, 300):\n        V = (grilla @ np.array(Gamma).T).max(1)\n        print(f\"horizonte {t:2d}: {len(Gamma):2d} vectores alfa, V(0,5)={V[500]:7.3f}\")\n\n# Política: la acción del vector que gana en cada creencia\nacc = {}\nfor al in Gamma:\n    pass\ndef accion_exacta(b, Gamma_por_accion):\n    return max(Gamma_por_accion, key=lambda par: par[1] @ b)[0]\n# rehacemos el último backup recordando la acción de cada vector\netiquetados = []\nfor a in range(3):\n    gao = [[T[a] @ (Z[a][:, o] * al) for al in Gamma] for o in range(2)]\n    for x0 in gao[0]:\n        for x1 in gao[1]:\n            etiquetados.append((a, R[a] + g * x0 + g * x1))\nnombres = [\"escuchar\", \"abrir izq\", \"abrir der\"]\nfor p in [0.02, 0.03, 0.04, 0.10, 0.50, 0.90, 0.96, 0.97, 0.98]:\n    b = np.array([p, 1 - p])\n    print(f\"b(tigre izq)={p:.2f} -> {nombres[accion_exacta(b, etiquetados)]}\")",
+      "salida": "horizonte  1:  3 vectores alfa, V(0,5)= -1.000\nhorizonte  2:  5 vectores alfa, V(0,5)= -1.950\nhorizonte  3:  9 vectores alfa, V(0,5)=  2.310\nhorizonte  5: 13 vectores alfa, V(0,5)=  2.763\nhorizonte 10: 27 vectores alfa, V(0,5)=  6.693\nhorizonte 20: 59 vectores alfa, V(0,5)= 11.880\nhorizonte 50: 11 vectores alfa, V(0,5)= 17.760\nhorizonte 100:  9 vectores alfa, V(0,5)= 19.247\nhorizonte 300:  9 vectores alfa, V(0,5)= 19.371\nb(tigre izq)=0.02 -> abrir izq\nb(tigre izq)=0.03 -> abrir izq\nb(tigre izq)=0.04 -> escuchar\nb(tigre izq)=0.10 -> escuchar\nb(tigre izq)=0.50 -> escuchar\nb(tigre izq)=0.90 -> escuchar\nb(tigre izq)=0.96 -> escuchar\nb(tigre izq)=0.97 -> abrir der\nb(tigre izq)=0.98 -> abrir der",
+      "pie": "La poda revisa una grilla de 1.001 creencias y redondea a 6 decimales para descartar duplicados, así que es una aproximación muy fina de la poda exacta con programación lineal. En horizontes intermedios sobreviven muchos vectores casi iguales; al converger quedan 9, y la política resulta ser: escuchar hasta que la creencia pasa de 0,96 (dos escuchas netas a un mismo lado) y entonces abrir la puerta contraria."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Función de valor óptima del tigre según la creencia",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "0",
+            "0,1",
+            "0,2",
+            "0,3",
+            "0,4",
+            "0,5",
+            "0,6",
+            "0,7",
+            "0,8",
+            "0,9",
+            "1"
+          ],
+          "datasets": [
+            {
+              "label": "V*(b) con γ = 0,95",
+              "data": [
+                28.4,
+                22.57,
+                20.53,
+                20.03,
+                19.52,
+                19.37,
+                19.52,
+                20.03,
+                20.53,
+                22.57,
+                28.4
+              ]
+            }
+          ]
+        },
+        "options": {
+          "plugins": {
+            "legend": {
+              "position": "bottom"
+            }
+          },
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "b(tigre a la izquierda)"
+              }
+            },
+            "y": {
+              "title": {
+                "display": true,
+                "text": "valor esperado descontado"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Calculado con los 9 vectores alfa del código de arriba (horizonte 300). Es convexa y simétrica: vale menos en el centro, donde no sabés dónde está el tigre, y más en las puntas."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Mapa de métodos para resolver un POMDP",
+      "mermaid": "flowchart TD\n  P[\"POMDP: estados ocultos y observaciones con ruido\"] --> F[\"Creencia: filtro bayesiano, estadístico suficiente\"]\n  F --> M[\"MDP de creencias: infinitos estados continuos\"]\n  M --> X[\"Exacto: vectores alfa, poda con programas lineales\"]\n  M --> OFF[\"Aproximado fuera de línea: QMDP, PBVI, cotas\"]\n  M --> ON[\"En línea: búsqueda hacia adelante, POMCP\"]\n  X --> C{\"¿Pocos estados y horizonte corto?\"}\n  C -- sí --> X2[\"Solución óptima\"]\n  C -- no --> OFF\n  ON --> S[\"Solo necesita un simulador\"]",
+      "pie": "Esquema propio de Learn con la organización de la parte de incertidumbre de estado del libro de CS 238."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Aproximaciones fuera de línea: QMDP y PBVI",
+      "md": "**QMDP** es la aproximación clásica más barata. Resuelve el MDP como si vieras el estado, obtiene Q*(s, a), y en el POMDP elige la acción que maximiza Σₛ b(s) Q*(s, a). Es una **cota superior** del valor verdadero, porque supone que a partir del próximo paso la incertidumbre desaparece. Su defecto es justamente ese: **nunca valora informarse por sí mismo**. Si una acción solo sirve para averiguar (mirar, preguntar) y no acerca a la meta, QMDP la subestima. En el tigre, la escucha cuesta poco y abrir a ciegas es muy malo, así que QMDP termina escuchando y coincide con la óptima; en problemas con acciones puramente informativas caras, falla.\n\n**PBVI**, iteración de valores basada en puntos (Pineau, Gordon y Thrun, 2003), conserva la estructura de vectores alfa pero hace el backup solo en un **conjunto finito de creencias** B elegido simulando trayectorias. Para cada b ∈ B arma el mejor vector alfa en ese punto:\n\nαᵇ = R(·, a*) + γ Σₒ argmax_{α ∈ Γ} (gₐ*,ₒ,α · b),\n\nsin enumerar todas las combinaciones. El costo por iteración es polinomial (|B| · |A| · |O| · |Γ| · |S|²) en lugar de exponencial, y al ir agregando creencias a B mejora con el tiempo: es un algoritmo **de cualquier momento** (anytime). Su valor es una **cota inferior** si arranca de un vector pesimista, como hace el código."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "QMDP, PBVI y dos políticas ingenuas, comparadas por simulación",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nT = np.zeros((3, 2, 2)); T[0] = np.eye(2); T[1] = T[2] = 0.5\nZ = np.zeros((3, 2, 2)); Z[0] = [[0.85, 0.15], [0.15, 0.85]]; Z[1] = Z[2] = 0.5\nR = np.array([[-1., -1.], [-100., 10.], [10., -100.]])\ng = 0.95\n\n# 1) QMDP: resolver el MDP como si viéramos el estado y promediar Q con la creencia\nQ = np.zeros((3, 2))\nfor _ in range(2000):\n    V = Q.max(0)\n    Q = R + g * np.einsum(\"ast,t->as\", T, V)\nqmdp = lambda b: int(np.argmax(Q @ b))\nprint(\"Q del MDP (filas: escuchar, abrir izq, abrir der):\\n\", np.round(Q, 1))\n\n# 2) PBVI: backups solo en un conjunto finito de creencias\nB = [np.array([p, 1 - p]) for p in (0.03, 0.15, 0.5, 0.85, 0.97)]\ndef backup_punto(b, Gamma):\n    mejor, acc = None, None\n    for a in range(3):\n        al = R[a].copy()\n        for o in range(2):\n            cands = [T[a] @ (Z[a][:, o] * x) for x in Gamma]\n            al += g * max(cands, key=lambda v: v @ b)\n        if mejor is None or al @ b > mejor @ b:\n            mejor, acc = al, a\n    return mejor, acc\nGamma = [np.full(2, R.min() / (1 - g))]           # cota inferior inicial\nfor it in range(300):\n    pares = [backup_punto(b, Gamma) for b in B]\n    Gamma = [p[0] for p in pares]\nacciones_pbvi = [p[1] for p in pares]\ndef pbvi(b):\n    i = int(np.argmax([al @ b for al in Gamma]))\n    return acciones_pbvi[i]\nprint(\"PBVI con 5 creencias: V(0,5) =\", round(max(al @ B[2] for al in Gamma), 3))\n\n# 3) Política ingenua: abrir apenas se oye algo\ningenua_estado = {}\ndef simular(politica, episodios=3000, pasos=80, semilla=0):\n    rng = np.random.default_rng(semilla)\n    total = 0.0\n    for _ in range(episodios):\n        s = rng.integers(2); b = np.array([0.5, 0.5]); ret = 0.0; ultima = None\n        for t in range(pasos):\n            a = politica(b, ultima)\n            ret += g ** t * R[a, s]\n            s2 = rng.choice(2, p=T[a, s]); o = rng.choice(2, p=Z[a, s2])\n            nb = Z[a][:, o] * (T[a].T @ b); b = nb / nb.sum()\n            s, ultima = s2, (o if a == 0 else None)\n        total += ret\n    return total / episodios\npol = {\n    \"QMDP\": lambda b, u: qmdp(b),\n    \"PBVI (5 creencias)\": lambda b, u: pbvi(b),\n    \"abrir al primer sonido\": lambda b, u: 0 if u is None else (2 if u == 0 else 1),\n    \"escuchar siempre\": lambda b, u: 0,\n}\nfor nombre, p in pol.items():\n    print(f\"{nombre:24s} retorno descontado medio = {simular(p):7.2f}\")",
+      "salida": "Q del MDP (filas: escuchar, abrir izq, abrir der):\n [[189. 189.]\n [ 90. 200.]\n [200.  90.]]\nPBVI con 5 creencias: V(0,5) = 19.371\nQMDP                     retorno descontado medio =   18.33\nPBVI (5 creencias)       retorno descontado medio =   18.33\nabrir al primer sonido   retorno descontado medio =  -73.54\nescuchar siempre         retorno descontado medio =  -19.67",
+      "pie": "Cada número es el promedio de 3.000 episodios de 80 pasos con γ = 0,95. La diferencia entre 18,33 y el V(0,5) = 19,37 de la solución exacta es sobre todo ruido de muestreo: el retorno tiene mucha varianza porque cada error cuesta −100. Con 5 creencias PBVI ya recupera el valor exacto en b = 0,5. Abrir al primer sonido y escuchar siempre son mucho peores: la primera no junta información suficiente y la segunda nunca la usa."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Resultados de la simulación",
+      "columnas": [
+        "Política",
+        "Retorno medio",
+        "Qué le pasa"
+      ],
+      "filas": [
+        [
+          "QMDP",
+          "18,33",
+          "Coincide con la óptima en este problema"
+        ],
+        [
+          "PBVI con 5 creencias",
+          "18,33",
+          "Recupera el valor exacto en b = 0,5"
+        ],
+        [
+          "Abrir al primer sonido",
+          "−73,54",
+          "Abre con creencia 0,85: pierde 6,5 en promedio cada vez"
+        ],
+        [
+          "Escuchar siempre",
+          "−19,67",
+          "Paga −1 por paso para siempre: −1/(1 − 0,95) = −20"
+        ]
+      ],
+      "pie": "Datos de la salida del código de arriba."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "El punto ciego de QMDP, con números: el cartel",
+      "md": "En el tigre, QMDP actúa igual que la política óptima, pero **no por las razones correctas**. Sus umbrales (abre con creencia 0,10 o 0,90) no son los exactos (0,04 y 0,961); lo que pasa es que las creencias que de verdad aparecen (0,5; 0,85; 0,97…) caen del mismo lado de los dos pares de umbrales.\n\n**El supuesto escondido.** QMDP actúa como si **después de este paso toda la incertidumbre fuera a desaparecer**. Entonces nunca le asigna valor a informarse: en el MDP con estado visible, una acción que solo sirve para saber es puro costo. Para verlo armamos una variante propia, el **cartel**: no se puede escuchar; hay un cartel que dice la verdad y leerlo cuesta 5; esperar cuesta 0 y no informa nada. Con creencia 0,5:\n\n- El **óptimo** lee el cartel y después abre la puerta correcta, y el problema se reinicia: V = −5 + 0,95 · (10 + 0,95 · V), o sea V = 4,5 / 0,0975 ≈ **46,2**.\n- **QMDP** cree que esperar vale 190 (en el MDP esperar no cuesta, y después sabría qué abrir) y que leer vale 185 (lo mismo, menos 5). Elige esperar… y como esperar no cambia la creencia, **espera para siempre**: valor real 0.\n\nEs la versión formal del valor de la información de L-012: una buena política para POMDP tiene que poder elegir acciones cuyo único fruto es saber. El código compara QMDP con una **solución de referencia** que hace iteración de valores sobre una grilla de 1.001 creencias interpolando (con dos estados la creencia es un número), y de paso confirma con otro método el valor 19,37 del tigre."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Solución de referencia en grilla, QMDP en el tigre y QMDP en el cartel",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n# Problema del tigre (Kaelbling, Littman y Cassandra, 1998). Parámetros elegidos para este juguete.\n# Estados: 0 = tigre a la izquierda, 1 = tigre a la derecha. Acciones: 0 escuchar, 1 abrir izquierda, 2 abrir derecha.\ngamma, acierto = 0.95, 0.85\nR = np.array([[-1.0, -100.0, 10.0],      # tigre a la izquierda: abrir izquierda es malo\n              [-1.0, 10.0, -100.0]])     # tigre a la derecha\nT = np.zeros((3, 2, 2)); T[0] = np.eye(2); T[1] = T[2] = 0.5   # abrir reinicia el problema al azar\nZ = np.zeros((3, 2, 2))                  # Z[a, s', o]: probabilidad de oír 'izquierda' (0) o 'derecha' (1)\nZ[0] = [[acierto, 1 - acierto], [1 - acierto, acierto]]; Z[1] = Z[2] = 0.5\n\np = np.linspace(0, 1, 1001)\ndef resolver_grilla(R, T, Z, iters=600):\n    \"\"\"Iteración de valores en una grilla fina de creencias (2 estados), interpolando.\"\"\"\n    V = np.zeros_like(p)\n    def Q(V):\n        q = np.zeros((len(p), R.shape[1]))\n        for a in range(R.shape[1]):\n            q[:, a] = p * R[0, a] + (1 - p) * R[1, a]\n            for o in range(Z.shape[2]):\n                bp = Z[a][:, o] * (np.c_[p, 1 - p] @ T[a]); po = bp.sum(1)\n                ok = po > 1e-12\n                q[ok, a] += gamma * po[ok] * np.interp(bp[ok, 0] / po[ok], p, V)\n        return q\n    for _ in range(iters): V = Q(V).max(1)\n    return V, Q(V)\ndef qmdp(R, T, iters=600):\n    \"\"\"QMDP: resolver el MDP como si el estado se viera y promediar Q con la creencia.\"\"\"\n    Qm = np.zeros(R.shape)\n    for _ in range(iters): Qm = R + gamma * np.einsum('ast,t->sa', T, Qm.max(1))\n    return np.c_[p, 1 - p] @ Qm\numbrales = lambda pol: [round(float(p[i + 1]), 3) for i in np.where(np.diff(pol) != 0)[0]]\n\nV, Q = resolver_grilla(R, T, Z)\nprint(\"TIGRE  valor en b = 0,5:\", round(float(np.interp(0.5, p, V)), 2),\n      \"| umbrales exactos:\", umbrales(Q.argmax(1)), \"| umbrales QMDP:\", umbrales(qmdp(R, T).argmax(1)))\n\n# Variante 'cartel': no se puede escuchar; leer un cartel cuesta 5 y dice la verdad; esperar cuesta 0 y no dice nada\nRc = np.array([[0.0, -5.0, -100.0, 10.0], [0.0, -5.0, 10.0, -100.0]])   # esperar, leer, abrir izq., abrir der.\nTc = np.zeros((4, 2, 2)); Tc[0] = Tc[1] = np.eye(2); Tc[2] = Tc[3] = 0.5\nZc = np.zeros((4, 2, 2)); Zc[0] = Zc[2] = Zc[3] = 0.5; Zc[1] = np.eye(2)\nnom = [\"esperar\", \"leer el cartel\", \"abrir izq.\", \"abrir der.\"]\nV, Q = resolver_grilla(Rc, Tc, Zc); Qq = qmdp(Rc, Tc)\ni = 500\nprint(\"CARTEL en b = 0,5 -> óptimo:\", nom[Q[i].argmax()], f\"(valor {V[i]:.1f})\",\n      \"| QMDP elige:\", nom[Qq[i].argmax()], f\"(cree que vale {Qq[i].max():.1f})\")\nprint(\"  Q exacto  :\", \", \".join(f\"{n} {q:.1f}\" for n, q in zip(nom, Q[i])))\nprint(\"  Q de QMDP :\", \", \".join(f\"{n} {q:.1f}\" for n, q in zip(nom, Qq[i])))\nprint(\"  si sigue a QMDP espera para siempre: valor real 0, contra\", round(float(V[i]), 1))",
+      "salida": "TIGRE  valor en b = 0,5: 19.37 | umbrales exactos: [0.04, 0.961] | umbrales QMDP: [0.1, 0.901]\nCARTEL en b = 0,5 -> óptimo: leer el cartel (valor 46.2) | QMDP elige: esperar (cree que vale 190.0)\n  Q exacto  : esperar 43.8, leer el cartel 46.2, abrir izq. -1.2, abrir der. -1.2\n  Q de QMDP : esperar 190.0, leer el cartel 185.0, abrir izq. 145.0, abrir der. 145.0\n  si sigue a QMDP espera para siempre: valor real 0, contra 46.2",
+      "pie": "NumPy. Ojo con el orden de los ejes: en este programa y en el de POMCP, R[s, a] va por estado (filas) y acción (columnas), al revés que en los programas anteriores. La referencia en grilla da el mismo V(0,5) = 19,37 que los vectores alfa, y el 46,2 del cartel coincide con la cuenta a mano."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Planificación en línea: buscar desde la creencia actual",
+      "md": "Las aproximaciones fuera de línea calculan una política para **todas** las creencias. Cuando el espacio de estados es enorme, conviene planificar **solo desde la creencia en la que estás**, en cada paso, y tirar el resto.\n\n- **Búsqueda hacia adelante** (forward search): arma un árbol que alterna acciones y observaciones hasta una profundidad d, actualiza la creencia en cada nodo y aplica Bellman de abajo hacia arriba. Su costo crece como (|A| · |O|)^d, así que se combina con una heurística o una cota en las hojas (por ejemplo, el valor de QMDP).\n- **Ramificar y acotar** (branch and bound): poda ramas cuyo valor optimista ya es peor que el de otra rama conocida.\n- **POMCP** (Silver y Veness, 2010) junta MCTS (L-161) con un **filtro de partículas** (L-013). Cada simulación toma un estado de muestra de las partículas de la raíz, lo hace correr con un **simulador de caja negra** y recorre el árbol de historias eligiendo acciones con UCB; las partículas que llegan a cada nodo representan su creencia, así que no hace falta escribir T ni Z explícitamente. El paper lo prueba en una batalla naval de 10 × 10 con unos 10¹⁸ estados y en un PacMan parcialmente observable con unos 10⁵⁶ estados, y lo presenta como el primer planificador de propósito general con buen rendimiento en POMDP tan grandes y sin estructura factorizada.\n\nLa ventaja de los métodos en línea es que gastan cómputo donde importa (la creencia actual); la desventaja es que hay que pensar en cada paso, con un límite de tiempo."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Planificar en línea: búsqueda sobre historias",
+      "mermaid": "flowchart TD\n  A[\"Creencia actual: partículas\"] --> B[\"Muestrear un estado s\"]\n  B --> C{\"¿Historia ya en el árbol?\"}\n  C -- sí --> D[\"Elegir acción con UCB1\"]\n  D --> E[\"Simulador: s', o, r\"]\n  E --> F[\"Bajar a la historia h + (a, o)\"]\n  F --> C\n  C -- no --> G[\"Expandir y estimar con un rollout\"]\n  G --> H[\"Propagar el retorno hacia arriba\"]\n  H --> B\n  H --> I[\"Al terminar: actuar con la acción más visitada\"]\n  I --> J[\"Observar y filtrar las partículas\"]\n  J --> A",
+      "pie": "Esquema propio de la idea de POMCP (Silver y Veness, 2010) sobre el MCTS de L-161."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "POMCP desde cero: Monte Carlo sobre historias",
+      "md": "El programa de abajo es un POMCP mínimo sobre el tigre, con las dos piezas de Monte Carlo del paper:\n\n- **MCTS desde la creencia actual.** Los nodos no son estados (que no se ven) sino **historias** de acciones y observaciones. Cada simulación arranca muestreando un estado de las partículas, baja por el árbol eligiendo acciones con **UCB1** y, cuando llega a una historia nueva, la estima con un *rollout*.\n- **Creencia por partículas.** La creencia es un conjunto de estados posibles; después de actuar y observar se quedan las que son compatibles con lo observado. Acá se hace por rechazo: se simula desde partículas al azar y se guardan las que producen la observación real.\n\nEl planificador solo llama a `simulador(s, a)`, que devuelve s', o y r: no ve las matrices.\n\n**El conocimiento del dominio importa.** Con rollouts al azar (abrir puertas al azar cuesta −45 en promedio) todas las estimaciones quedan hundidas y el planificador nunca se anima a abrir; con un rollout simple (\"escuchar\"), la búsqueda reproduce la política exacta: escucha con 0,5 y con 0,85, y abre la derecha con 0,97. Los valores Q que imprime no son los exactos (los sesgan el rollout y la profundidad de 12 pasos), pero el **orden** de las acciones sí lo es, y eso es lo que decide. Silver y Veness reportan lo mismo a gran escala: con conocimiento simple del dominio, POMCP rinde mejor buscando menos."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "POMCP mínimo con partículas y un simulador de caja negra",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n# Problema del tigre (Kaelbling, Littman y Cassandra, 1998). Parámetros elegidos para este juguete.\n# Estados: 0 = tigre a la izquierda, 1 = tigre a la derecha. Acciones: 0 escuchar, 1 abrir izquierda, 2 abrir derecha.\ngamma, acierto = 0.95, 0.85\nR = np.array([[-1.0, -100.0, 10.0],      # tigre a la izquierda: abrir izquierda es malo\n              [-1.0, 10.0, -100.0]])     # tigre a la derecha\n\nimport math, random\nrandom.seed(3)\n\n# Simulador de caja negra: solo genera (s', o, r) a partir de (s, a). POMCP no necesita las matrices.\ndef simulador(s, a):\n    r = R[s, a]\n    if a == 0: return s, (s if random.random() < acierto else 1 - s), r\n    return random.randint(0, 1), random.randint(0, 1), r\n\ndef pomcp(particulas, n_sim=20000, prof=12, c=30.0):\n    N, Nh, Qv = {}, {}, {}                # visitas por (historia, acción), por historia y valor medio\n    def rollout(s, d):\n        if d == 0: return 0.0\n        a = 0                              # política de rollout simple: escuchar (conocimiento del dominio)\n        s2, o, r = simulador(s, a)\n        return r + gamma * rollout(s2, d - 1)\n    def simular(s, h, d):\n        if d == 0: return 0.0\n        if h not in Nh:                   # nodo nuevo: se expande y se estima con un rollout\n            Nh[h] = 0\n            for a in range(3): N[h, a] = 0; Qv[h, a] = 0.0\n            return rollout(s, d)\n        # UCB1 sobre las acciones de esta historia (como en MCTS, L-161)\n        a = max(range(3), key=lambda a: float('inf') if N[h, a] == 0 else Qv[h, a] + c * math.sqrt(math.log(Nh[h]) / N[h, a]))\n        s2, o, r = simulador(s, a)\n        G = r + gamma * simular(s2, h + ((a, o),), d - 1)\n        Nh[h] += 1; N[h, a] += 1; Qv[h, a] += (G - Qv[h, a]) / N[h, a]\n        return G\n    for _ in range(n_sim):\n        simular(random.choice(particulas), (), prof)   # cada simulación arranca de un estado muestreado de la creencia\n    return [round(float(Qv[(), a]), 1) for a in range(3)], [N[(), a] for a in range(3)]\n\ndef filtrar(particulas, a, o, n=2000):     # actualización de la creencia por rechazo, con partículas\n    nuevas = []\n    while len(nuevas) < n:\n        s2, o2, _ = simulador(random.choice(particulas), a)\n        if o2 == o: nuevas.append(s2)\n    return nuevas\n\nnombre = [\"escuchar\", \"abrir izq.\", \"abrir der.\"]\ncreencia = [random.randint(0, 1) for _ in range(2000)]\nfor paso, oido in enumerate([0, 0, None]):\n    q, visitas = pomcp(creencia)\n    a = int(max(range(3), key=lambda i: visitas[i]))\n    print(f\"P(tigre izq.) ≈ {creencia.count(0) / len(creencia):.2f}: elige {nombre[a]:10s} Q ≈ {q}  visitas {visitas}\")\n    if oido is None: break\n    creencia = filtrar(creencia, 0, oido)",
+      "salida": "P(tigre izq.) ≈ 0.49: elige escuchar   Q ≈ [-12.3, -108.2, -108.2]  visitas [19997, 1, 1]\nP(tigre izq.) ≈ 0.85: elige escuchar   Q ≈ [-9.9, -108.2, -38.7]  visitas [19963, 1, 35]\nP(tigre izq.) ≈ 0.97: elige abrir der. Q ≈ [-26.4, -108.2, -7.4]  visitas [220, 1, 19778]",
+      "pie": "Python puro con semilla fija (random), salvo la tabla R de NumPy. 20.000 simulaciones por decisión, profundidad 12, constante de exploración 30 y 2.000 partículas. La creencia aproximada se imprime como la fracción de partículas con el tigre a la izquierda."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Métodos para resolver un POMDP",
+      "columnas": [
+        "Método",
+        "Qué calcula",
+        "Necesita",
+        "Cuándo usarlo"
+      ],
+      "filas": [
+        [
+          "Iteración de valores exacta",
+          "Todos los vectores alfa no dominados",
+          "El modelo completo",
+          "Problemas de juguete (pocos estados y observaciones)"
+        ],
+        [
+          "PBVI y variantes por puntos",
+          "Un vector alfa por creencia elegida; cota inferior",
+          "El modelo completo",
+          "Cientos o miles de estados, fuera de línea"
+        ],
+        [
+          "QMDP",
+          "Promedio de $Q_{\\text{MDP}}$ con la creencia",
+          "El modelo; resolver un MDP",
+          "Cuando la incertidumbre se resuelve sola y no hace falta informarse"
+        ],
+        [
+          "POMCP (MCTS en línea)",
+          "La mejor acción para la creencia actual",
+          "Solo un simulador",
+          "Espacios enormes, decisiones en línea"
+        ],
+        [
+          "RL profundo con memoria",
+          "Una política sobre la historia (redes recurrentes o Transformers)",
+          "Interacción o simulador; muchos datos",
+          "Cuando no hay modelo y se puede simular mucho (L-041, L-160)"
+        ]
+      ],
+      "pie": "Resumen propio de Learn. La última fila conecta con L-041 y L-160."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Qué más cubre la materia alrededor de los POMDP",
+      "md": "CS 238 llega a los POMDP después de redes bayesianas (L-010, L-011), diagramas de influencia y valor de la información (L-012), programación dinámica y MDP (L-014) y aprendizaje por refuerzo (L-027, L-041). Con esta lección queda cubierta la última gran parte, **incertidumbre de estado**. Tres conexiones que conviene tener a mano:\n\n- **Filtros para creencias continuas**: con estados continuos y modelos lineales gaussianos, la actualización de la creencia es el **filtro de Kalman** (L-561); con modelos no lineales, filtros de partículas (L-013). El POMDP decide sobre lo que el filtro estima.\n- **Controladores de memoria finita**: una política de POMDP también puede escribirse como un autómata cuyos nodos son vectores alfa (lo menciona el paper de 1998). En el tigre, los 9 vectores finales se pueden leer como un controlador que cuenta escuchas netas.\n- **Varios agentes**: si hay varios agentes con observaciones distintas, el modelo pasa a ser un POMDP descentralizado (Dec-POMDP) o un juego parcialmente observable; la teoría de juegos de base está en L-116."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Dónde se usa y por qué te sirve",
+      "md": "Un robot que busca un objeto en una casa, un auto que no sabe si el peatón va a cruzar (L-121), un sistema de diálogo que no sabe qué quiso decir el usuario y decide si repreguntar, un médico que decide si pedir otro estudio antes de tratar (L-123): todos son POMDP. En robótica, la planificación bajo incertidumbre es una de las líneas de investigación de las materias avanzadas (CS6244 en NUS, C-5302), y los métodos de esta lección son la base de los que se usan con espacios continuos.\n\nY los agentes con LLM (L-050, L-156) enfrentan exactamente el problema del cartel: ¿busco más información (otra consulta, otra herramienta, una pregunta al usuario) o respondo ya? Un agente que nunca se informa es QMDP; uno que pregunta todo el tiempo paga demasiado. Pensarlo como POMDP te da el criterio: informarse vale lo que mejora la decisión esperada, menos lo que cuesta."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes",
+      "md": "- **Decidir sobre el estado más probable.** Tomar argmax b(s) y actuar como en el MDP pierde justamente lo que importa: con creencia 0,85 el estado más probable es «tigre a la izquierda», pero abrir la derecha pierde en promedio.\n- **Olvidar normalizar** la creencia o calcular mal P(o | b, a): esa probabilidad pondera las ramas del futuro.\n- **Confundir Z(o | s', a) con Z(o | s, a).** La observación depende del estado al que llegaste, después de la acción.\n- **Creer que QMDP es seguro.** Es una cota superior: puede sobreestimar el valor y no paga por informarse.\n- **No podar.** Sin poda, la iteración exacta explota: con 3 acciones y 2 observaciones, de 9 vectores pasás a 3 · 9² = 243 en un solo paso.\n- **Comparar políticas con pocas simulaciones.** Con recompensas de −100 el retorno tiene mucha varianza; mirá el error estándar antes de declarar un ganador.\n- **Tomar los Q de MCTS como valores exactos.** En POMCP están sesgados por el rollout y la profundidad: usá el orden de las acciones, no el número.\n- **Usar pocas partículas con observaciones muy informativas.** Las partículas compatibles con lo observado se agotan; hacen falta más partículas o reinvigorarlas con ruido."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: un tigre con oído peor, otro cartel y otro rollout",
+      "md": "Usá los programas de la lección y cambiá solo lo que se pide.",
+      "pasos": [
+        "Con precisión de escucha 0,85, calculá a mano la creencia después de oír «izquierda», «izquierda», «izquierda». ¿Cuál es el valor inmediato de abrir la derecha?",
+        "Cambiá la precisión a 0,7 en los tres primeros programas. Sin correrlo, ¿esperás que la política óptima escuche más o menos veces antes de abrir? ¿Por qué?",
+        "Corré la iteración exacta con precisión 0,7. ¿A partir de qué creencia abre? ¿Cuántas escuchas netas hacen falta para llegar?",
+        "Con precisión 0,85, cambiá el costo de escuchar de −1 a −10. Explicá qué le pasa a QMDP: ¿con qué creencia abre según su regla Σ b(s) Q(s, a)?",
+        "Explicá con tus palabras por qué la función de valor del gráfico tiene forma de V suavizada y no de U invertida.",
+        "En el programa del cartel, subí el costo de leerlo de 5 a 15. ¿Sigue conviniendo leerlo? Hacé la cuenta del valor con la fórmula de la lección.",
+        "En el POMCP, cambiá el rollout por uno al azar (a = random.randint(0, 2)). ¿Qué acción elige con creencia 0,97 y por qué?"
+      ]
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Solución del ejercicio",
+      "md": "Los puntos 3, 4 y 7 se verifican corriendo el código.",
+      "pasos": [
+        "Tercera escucha a la izquierda: P(o) = 0,85 · 0,9698 + 0,15 · 0,0302 = 0,8243 + 0,0045 = 0,8289 y b(izq) = 0,8243 / 0,8289 = **0,9945**. Abrir la derecha rinde 110 · 0,9945 − 100 = **+9,40**, como imprime el primer programa.",
+        "**Más veces.** Cada escucha informa menos (la razón de verosimilitud baja de 0,85/0,15 ≈ 5,7 a 0,7/0,3 ≈ 2,3), así que hacen falta más escuchas para llegar a una creencia que justifique abrir.",
+        "El umbral sigue cerca de 0,9 o más, porque lo fija la asimetría entre +10 y −100. Con razón 2,33 por escucha, la creencia tras k escuchas netas es 2,33ᵏ/(1 + 2,33ᵏ): 0,70, 0,84, 0,93, 0,97. La política óptima necesita del orden de 3 o 4 escuchas netas; el número exacto sale del código.",
+        "Con escuchar a −10, Q(escuchar, s) = −10 + 0,95 · 200 = 180, mientras que abrir bien vale 200 y abrir mal 90. QMDP abre la derecha cuando 200p + 90(1 − p) > 180, es decir con **p > 0,818**: abre después de una sola escucha (0,85). Es el defecto de QMDP: supone que después de este paso ya vas a saber todo, así que no paga por informarse.",
+        "Porque es el **máximo de funciones lineales** de la creencia (vectores alfa), y un máximo de rectas es convexo. En las puntas sabés dónde está el tigre y ganás 10 por paso desde ya; en el medio tenés que gastar en escuchar antes de ganar, y por eso vale menos.",
+        "Con costo 15: V = −15 + 0,95 · (10 + 0,95 · V), así que V · (1 − 0,9025) = −5,5 y **V ≈ −56,4**. Como esperar para siempre vale 0, ahora el óptimo espera: informarse ya no compensa. QMDP, por una vez, coincide.",
+        "Después de abrir, el problema se reinicia y el rollout al azar abre puertas al azar, con −45 de promedio por paso: el valor de cualquier rama que abra queda muy hundido y escuchar (que posterga ese rollout) parece mejor, así que **tiende a seguir escuchando** aun con 0,97. Por eso el paper subraya el conocimiento del dominio."
+      ]
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Cuando no ves el estado, decidís sobre la **creencia**, que se actualiza con Bayes. La función de valor sobre creencias es el máximo de **vectores alfa**: lineal a trozos y convexa, y su curvatura es el valor de la información. La solución exacta solo escala a problemas chicos; en la práctica se usan **QMDP** (barato, pero no paga por informarse: en el cartel espera para siempre), **PBVI** (un vector alfa por creencia elegida, cota inferior) o planificadores **en línea** como **POMCP**, que buscan sobre historias con partículas y solo necesitan un simulador."
+    }
+  ],
+  "resumen": [
+    "Un POMDP agrega a un MDP observaciones ruidosas Z(o | s', a): el agente no ve el estado.",
+    "La creencia b(s) = P(s | historia) es un estadístico suficiente y se actualiza con predicción y corrección bayesianas.",
+    "El POMDP es un MDP sobre creencias, con infinitos estados continuos; resolverlo en forma exacta es PSPACE-completo.",
+    "La función de valor es el máximo de vectores alfa (uno por plan condicional): lineal a trozos y convexa.",
+    "QMDP es una cota superior barata que no valora informarse: en el cartel espera para siempre (valor 0 contra 46,2).",
+    "PBVI hace backups en un conjunto finito de creencias, guarda un vector alfa por punto y mejora con el tiempo.",
+    "POMCP planifica en línea sobre historias con MCTS, partículas y un simulador de caja negra; el rollout con conocimiento del dominio importa."
+  ],
+  "glosario": [
+    {
+      "es": "POMDP",
+      "en": "partially observable Markov decision process",
+      "def": "Proceso de decisión de Markov en el que el agente recibe observaciones ruidosas en lugar del estado."
+    },
+    {
+      "es": "Estado de creencia",
+      "en": "belief state",
+      "def": "Distribución de probabilidad sobre los estados, que resume toda la historia de acciones y observaciones."
+    },
+    {
+      "es": "Proceso de decisión de Markov",
+      "en": "Markov decision process",
+      "def": "Modelo de decisión secuencial con estados observables, transiciones probabilísticas y recompensas."
+    },
+    {
+      "es": "Ecuación de Bellman",
+      "en": "Bellman equation",
+      "def": "Relación recursiva entre el valor de un estado (o creencia) y el de sus sucesores."
+    },
+    {
+      "es": "Filtro de partículas",
+      "en": "particle filter",
+      "def": "Aproximación de una creencia con muestras ponderadas que se propagan y se repesan con cada observación."
+    },
+    {
+      "es": "Búsqueda de árbol de Monte Carlo",
+      "en": "Monte Carlo tree search",
+      "def": "Planificación que construye un árbol con simulaciones y elige acciones balanceando exploración y explotación."
+    },
+    {
+      "es": "Vector alfa",
+      "en": "alpha vector",
+      "def": "Vector con el valor de un plan en cada estado; el valor del plan con creencia b es el producto b · α."
+    },
+    {
+      "es": "Iteración de valores por puntos",
+      "en": "point-based value iteration",
+      "def": "Aproximación que hace backups de Bellman solo en un conjunto de creencias representativas, con un vector alfa por punto."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "¿Por qué en un POMDP alcanza con la creencia y no hace falta guardar toda la historia?",
+      "opciones": [
+        "Porque la historia tiene a lo sumo tantos pasos como estados tiene el problema",
+        "Porque la creencia es un estadístico suficiente para decidir en forma óptima",
+        "Porque las observaciones son independientes de las acciones que se eligen",
+        "Porque el descuento γ hace que las observaciones viejas no influyan nada"
+      ],
+      "correcta": 1,
+      "explicacion": "Dos historias que dan la misma creencia piden la misma decisión óptima: la creencia resume todo lo relevante. La historia crece sin límite, y las observaciones sí dependen de las acciones."
+    },
+    {
+      "pregunta": "En el tigre, con creencia 0,85 de que está a la izquierda, ¿qué rinde en promedio abrir la derecha?",
+      "opciones": [
+        "+8,5, porque el premio sale con probabilidad 0,85",
+        "−15, porque el tigre sale con probabilidad 0,15",
+        "−6,5, por 0,85 · 10 + 0,15 · (−100)",
+        "+6,68, igual que después de dos escuchas"
+      ],
+      "correcta": 2,
+      "explicacion": "0,85 · 10 − 0,15 · 100 = 8,5 − 15 = −6,5. Por eso con una sola escucha todavía no conviene abrir: decidir por el estado más probable sería un error."
+    },
+    {
+      "pregunta": "¿Por qué la función de valor de un POMDP es convexa en la creencia?",
+      "opciones": [
+        "Porque se obtiene con descenso por gradiente sobre una pérdida convexa",
+        "Porque la recompensa de todo POMDP es una función convexa del estado",
+        "Porque el filtro bayesiano siempre hace converger la creencia a un vértice",
+        "Porque es el máximo de funciones lineales, una por cada plan condicional"
+      ],
+      "correcta": 3,
+      "explicacion": "Cada plan da un valor lineal en b (un vector alfa) y la función de valor elige el mejor: el máximo de funciones lineales es lineal a trozos y convexo."
+    },
+    {
+      "pregunta": "En la variante del cartel, ¿por qué QMDP elige esperar para siempre?",
+      "opciones": [
+        "Porque leer el cartel mueve al tigre de una puerta a la otra",
+        "Porque con γ = 0,95 cualquier plan termina valiendo cero",
+        "Porque cree que después sabrá el estado y no paga por saber",
+        "Porque el cartel dice la verdad solo el 85 % de las veces"
+      ],
+      "correcta": 2,
+      "explicacion": "QMDP promedia valores de un MDP con estado visible, donde informarse es puro costo; entonces espera (que no cuesta) y nunca lee: valor real 0 contra 46,2 del óptimo. Es una cota superior que no valora informarse."
+    },
+    {
+      "pregunta": "¿Qué necesita POMCP del problema para planificar?",
+      "opciones": [
+        "Las matrices T y Z completas y la lista de todos los vectores alfa",
+        "Un simulador de caja negra del que se puedan sacar muestras",
+        "Una solución previa del MDP para inicializar cada nodo del árbol",
+        "Un conjunto de creencias elegido de antemano, como el de PBVI"
+      ],
+      "correcta": 1,
+      "explicacion": "POMCP muestrea estados de las partículas y los hace correr en un simulador; las partículas que llegan a cada nodo representan su creencia, sin escribir T ni Z."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Stanford Bulletin: CS 238 Decision Making under Uncertainty",
+      "url": "https://bulletin.stanford.edu/course/cs-238"
+    },
+    {
+      "nombre": "AA228/CS238 Decision Making under Uncertainty (sitio de la materia, con el libro como apunte oficial)",
+      "url": "https://aa228.stanford.edu/"
+    },
+    {
+      "nombre": "Kochenderfer, Wheeler y Wray: repositorio y erratas de Algorithms for Decision Making (MIT Press, 2022)",
+      "url": "https://github.com/sisl/algorithmsbook"
+    },
+    {
+      "nombre": "Kaelbling, Littman y Cassandra (1998). Planning and acting in partially observable stochastic domains (PDF)",
+      "url": "https://people.smp.uq.edu.au/YoniNazarathy/Control4406_2014/resources/KaelblingLittmanCassandra1998.pdf"
+    },
+    {
+      "nombre": "Kaelbling, Littman y Cassandra (1998), Planning and acting in partially observable stochastic domains, Artificial Intelligence 101",
+      "url": "https://www.sciencedirect.com/science/article/pii/S000437029800023X"
+    },
+    {
+      "nombre": "Pineau, Gordon y Thrun (2003). Point-based value iteration: An anytime algorithm for POMDPs (IJCAI)",
+      "url": "https://ijcai.org/proceedings/2003/146"
+    },
+    {
+      "nombre": "Silver y Veness (2010). Monte-Carlo Planning in Large POMDPs (NeurIPS)",
+      "url": "https://neurips.cc/virtual/2010/poster/2145"
+    },
+    {
+      "nombre": "Papadimitriou y Tsitsiklis (1987). The Complexity of Markov Decision Processes. Mathematics of Operations Research 12(3)",
+      "url": "https://pubsonline.informs.org/doi/fpi/10.1287/moor.12.3.441"
+    },
+    {
+      "nombre": "Stanford Bulletin: Master of Science in Computer Science",
+      "url": "https://bulletin.stanford.edu/programs/graduate/computer-science/master-of-science"
+    }
+  ],
+  "verificado": "2026-12-24"
+}
