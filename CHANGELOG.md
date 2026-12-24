@@ -10,6 +10,11 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.79.1] - 2026-12-24
+
+### Agregado
+- **Charlas para entender la IA: dos resúmenes completos más**, leídos de la transcripción oficial de TED: Fei-Fei Li, "Cómo les enseñamos a las computadoras a entender imágenes" (TED2015, 17:48: ImageNet, redes convolucionales y descripción de fotos) y Noriko Arai, "¿Puede un robot aprobar el examen de ingreso a la universidad?" (TED2017, 13:27: el Todai Robot y la lectura con comprensión).
+
 ## [1.79.0] - 2026-12-24
 
 ### Agregado
