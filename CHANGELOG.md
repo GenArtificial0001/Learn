@@ -10,6 +10,11 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.79.3] - 2026-12-24
+
+### Agregado
+- **Charlas para entender la IA: dos resúmenes completos más**, leídos de la transcripción oficial de TED: Joy Buolamwini, "Cómo lucho contra el sesgo en los algoritmos" (TEDxBeaconStreet, 8:34: la mirada codificada y el movimiento incoding) y Yejin Choi, "Por qué la IA es increíblemente inteligente y asombrosamente tonta" (TED2023, 16:02: sentido común, escala y datos abiertos, con las preguntas de Chris Anderson).
+
 ## [1.79.2] - 2026-12-24
 
 ### Agregado
