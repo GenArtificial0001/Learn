@@ -10,6 +10,11 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.82.3] - 2026-12-24
+
+### Agregado
+- Charlas para entender la IA: resumen completo (desde la transcripción oficial en TED) de las charlas de Diego Fernández Slezak (español) y Mariana Perroni (portugués), y duración de las de Cecilia Danesi y Vincent Le Cerf, que no tienen transcripción en TED.
+
 ## [1.82.2] - 2026-12-24
 
 ### Agregado
