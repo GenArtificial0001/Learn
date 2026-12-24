@@ -10,6 +10,12 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.81.0] - 2026-12-24
+
+### Agregado
+- **Elevator pitch en la Maestría Learn**, como pidió el responsable: lección nueva **L-182, "Elevator pitch para maestría: presentar tu proyecto y tu perfil en 30 a 60 segundos"**, en el Programa de Estudio Learn (módulo "Investigación, ética y profesión"). Desarrolla las cinco partes del pitch (gancho, problema, qué hiciste, resultado con una cifra comparada y pedido), las versiones de 30 y 60 segundos, tres usos (el proyecto final ante una empresa socia, tu perfil en una feria o en LinkedIn y el «contame de vos» de una entrevista), cómo comunicar resultados técnicos a quien decide, pósters y defensa oral, con ejemplos de antes y después, un medidor de duración y jerga en Python, una rúbrica y un ejercicio con solución. No repite el pitch de producto (C-1118) ni la defensa de tesis de doctorado (C-3804).
+- La materia "Estrategia de IA, investigación y proyecto final" de la Maestría Learn suma el tema "Elevator pitch" con su desarrollo y L-182 en "Estudialo en Learn".
+
 ## [1.80.0] - 2026-12-24
 
 ### Agregado
