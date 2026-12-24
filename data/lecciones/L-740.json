@@ -1,0 +1,420 @@
+{
+ "id": "L-740",
+ "titulo": "Análisis de supervivencia: censura, Kaplan-Meier, prueba log-rank y el modelo de Cox",
+ "subtitulo": "Cuando lo que importa es cuánto tarda en pasar algo (una baja, una falla, una recaída) y muchos casos todavía no terminaron, hay que usar bien la censura o las cuentas salen muy mal.",
+ "modulo": "Estadística avanzada",
+ "minutos": 55,
+ "nivel": "avanzado",
+ "objetivos": [
+  "Explicar qué es la censura por derecha, el supuesto de censura no informativa y por qué tirar o recontar censurados sesga",
+  "Relacionar la función de supervivencia con la función de riesgo e interpretar sus formas típicas",
+  "Calcular a mano y en código el estimador de Kaplan-Meier, su intervalo de Greenwood y la mediana de supervivencia",
+  "Comparar dos curvas con la prueba log-rank y saber cuándo pierde potencia",
+  "Estimar un modelo de Cox por verosimilitud parcial con Newton-Raphson, interpretar razones de riesgo y evaluar con el índice de concordancia",
+  "Pedirle a un modelo de lenguaje un análisis de supervivencia con instrucciones estructuradas y verificar el resultado"
+ ],
+ "bloques": [
+  {
+   "tipo": "texto",
+   "titulo": "Qué ves en esta lección",
+   "md": "Esta lección desarrolla el **análisis de supervivencia**, una de las cuatro técnicas intermedias que lista la descripción de **STAT 7730 *Data Science Using ChatGPT*** del MBA con mayor en IA de **The Wharton School** (las otras tres son clasificación generativa, series de tiempo e inferencia bayesiana, que ya tienen su lección: L-018, L-135 y L-133). En C-6104 viste un primer juguete de Kaplan-Meier con diez suscriptores; acá va el tema completo, al nivel de una materia de posgrado de ciencia de datos:\n\n1. Qué es la **censura** y por qué rompe una regresión o un promedio común.\n2. La **función de supervivencia** y la **función de riesgo** (*hazard*), y cómo se relacionan.\n3. El estimador de **Kaplan-Meier**, con su intervalo de confianza por la fórmula de **Greenwood** y la **mediana** de supervivencia.\n4. La **prueba log-rank** para comparar dos curvas.\n5. El **modelo de riesgos proporcionales de Cox**: qué es una razón de riesgos, cómo se estima por **verosimilitud parcial** con Newton-Raphson y cómo se evalúa con el **índice de concordancia**.\n6. Qué supuestos revisar y cómo usar un modelo de lenguaje como asistente de programación sin dejar de verificar, que es el enfoque de STAT 7730.\n\nTodo el código corre con numpy y sin internet, y lo escribimos desde cero para que veas cada cuenta. La aplicación que nos acompaña es la baja de clientes (*churn*), que en L-025 y en C-6102 tratamos como clasificación sí/no; acá la miramos como lo que es: **cuánto tarda** en pasar."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "El problema: datos que todavía no terminaron",
+   "md": "Una billetera virtual quiere saber cuánto tiempo se quedan sus clientes. Tiene 400 clientes que entraron en distintos meses de los últimos dos años. Hoy, 172 ya se dieron de baja: de ellos sabemos el tiempo exacto. Los otros 228 **siguen activos**: de ellos solo sabemos que duraron *al menos* lo que llevan. Ese dato incompleto se llama **censura por derecha**: el evento (la baja) no ocurrió todavía dentro del período observado.\n\nHay dos atajos tentadores y los dos están mal:\n\n- **Tirar a los censurados** y promediar solo a los que se fueron. Te quedás con los que se fueron rápido (justamente los que alcanzaron a irse) y **subestimás** la permanencia.\n- **Tratar a los censurados como si se hubieran ido** el día del corte. También subestima: un cliente que lleva tres meses y sigue no se fue a los tres meses.\n\nTampoco sirve una regresión lineal del tiempo contra las variables, porque la variable que querés explicar no está completa. El análisis de supervivencia usa toda la información: de cada censurado aprovecha que **sobrevivió hasta su corte**, y después lo saca del grupo en riesgo sin contarlo como evento.\n\n**El supuesto clave: censura no informativa.** Todo lo que sigue supone que el motivo por el que un caso queda censurado no tiene que ver con su riesgo de evento (la censura es **independiente** del tiempo de evento, dadas las variables del modelo). Que el estudio termine en una fecha fija cumple el supuesto. Que los clientes más disconformes dejen de contestar la encuesta y desaparezcan de los datos antes de darse de baja, no: ahí la censura esconde justo a los que se iban a ir. Las diapositivas del capítulo 11 de *An Introduction to Statistical Learning* (ISLR2) insisten en esto antes de cualquier fórmula."
+  },
+  {
+   "tipo": "analogia",
+   "titulo": "La prueba de las lamparitas",
+   "md": "Un fabricante prende 100 lamparitas y apaga el ensayo a las 1.000 horas. Se quemaron 30; las otras 70 siguen prendidas. Decir que \"la vida media es el promedio de las 30 que se quemaron\" es absurdo: las 70 buenas no entran. Decir que \"las 70 duraron 1.000 horas\" también: siguen prendidas. Lo correcto es decir \"a las 1.000 horas sobrevive el 70 %\" y, para cada momento antes, calcular la proporción que sigue andando entre las que todavía estaban en prueba. Eso es, exactamente, lo que hace Kaplan-Meier."
+  },
+  {
+   "tipo": "formula",
+   "titulo": "Supervivencia, riesgo y riesgo acumulado",
+   "tex": "S(t) = P(T > t) \\qquad h(t) = \\lim_{\\Delta t \\to 0} \\frac{P(t \\le T < t + \\Delta t \\mid T \\ge t)}{\\Delta t} \\qquad S(t) = \\exp\\!\\Big(-\\int_0^t h(u)\\,du\\Big)",
+   "pie": "T es el tiempo hasta el evento. La función de riesgo h(t) es la tasa instantánea de evento en t entre quienes llegaron a t (ISLR2, capítulo 11). Con riesgo constante h(t) = λ, la supervivencia es exponencial: S(t) = e^{−λt}."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "Dos funciones que dicen lo mismo de dos maneras",
+   "md": "La **función de supervivencia** $S(t)$ es la probabilidad de seguir \"vivo\" (cliente activo, máquina andando, paciente sin recaída) después de $t$. Arranca en 1 y baja.\n\nLa **función de riesgo** $h(t)$ responde otra pregunta: *entre los que siguen hoy, qué tan rápido se están yendo ahora*. Es una tasa, no una probabilidad: puede ser mayor que 1 si medís en años y el evento es muy frecuente. Las dos se determinan mutuamente por la fórmula de arriba.\n\n**Formas típicas del riesgo:**\n\n- **Constante** (exponencial): una lamparita sin desgaste; la chance de quemarse esta hora no depende de cuántas horas lleva.\n- **Decreciente**: clientes nuevos. El riesgo de baja es alto el primer mes (el que no se adaptó se va) y baja con la antigüedad. Por eso el promedio de duración de una cohorte nueva engaña.\n- **Creciente**: desgaste de una pieza mecánica.\n- **En bañera**: alto al principio (fallas de fábrica), bajo en el medio y alto al final (desgaste).\n\nLa forma del riesgo es información de negocio: si el riesgo de baja se concentra en los primeros 60 días, la acción de retención va en el *onboarding*, no en una oferta al cliente de tres años."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "Kaplan-Meier: multiplicar las supervivencias de cada paso",
+   "md": "Kaplan y Meier (1958) propusieron estimar $S(t)$ sin suponer ninguna forma. Ordenás los tiempos donde hubo eventos, $t_1 < t_2 < \\dots$, y en cada uno contás:\n\n- $n_i$: los que estaban **en riesgo** justo antes de $t_i$ (siguen activos y no fueron censurados antes);\n- $d_i$: los que tuvieron el evento en $t_i$.\n\nLa probabilidad condicional de pasar $t_i$, dado que llegaste, se estima con $1 - d_i/n_i$. Como sobrevivir hasta $t$ es sobrevivir cada paso, se multiplican. Un censurado aporta a todos los $n_i$ anteriores a su corte y después sale **sin** contar como evento. Si un censurado y un evento caen en el mismo tiempo, la convención es que el censurado todavía estaba en riesgo en ese momento.\n\n**Incertidumbre.** La fórmula de **Greenwood** da la varianza aproximada del estimador; con ella armás un intervalo del 95 % como $\\hat S(t) \\pm 1{,}96\\,\\widehat{ee}$ (hay versiones en escala log-log que no se salen de [0, 1], que conviene usar cuando $S$ está cerca de 0 o de 1).\n\n**Mediana de supervivencia.** Es el primer tiempo en que la curva queda en 0,5 o menos. Es mucho más robusta que la media, que con censura ni siquiera se puede calcular si la curva no llega a 0."
+  },
+  {
+   "tipo": "formula",
+   "titulo": "Estimador de Kaplan-Meier y varianza de Greenwood",
+   "tex": "\\hat S(t) = \\prod_{t_i \\le t} \\left(1 - \\frac{d_i}{n_i}\\right) \\qquad \\widehat{\\mathrm{Var}}\\big(\\hat S(t)\\big) = \\hat S(t)^2 \\sum_{t_i \\le t} \\frac{d_i}{n_i\\,(n_i - d_i)}",
+   "pie": "n_i: en riesgo justo antes de t_i; d_i: eventos en t_i. Es el estimador de Kaplan y Meier (1958); la varianza es la aproximación de Greenwood."
+  },
+  {
+   "tipo": "diagrama",
+   "titulo": "El recorrido de un análisis de supervivencia",
+   "mermaid": "flowchart TD\n  A[\"Datos: tiempo, evento (1) o censura (0), variables\"] --> B{\"¿La censura es no informativa?\"}\n  B -- no --> X[\"Revisar el diseño: el sesgo no lo arregla ningún modelo\"]\n  B -- sí --> C[\"Curvas de Kaplan-Meier por grupo, con intervalos\"]\n  C --> D[\"Prueba log-rank: ¿las curvas difieren?\"]\n  D --> E[\"Modelo de Cox: razones de riesgo ajustadas\"]\n  E --> F{\"¿Se cumplen los riesgos proporcionales?\"}\n  F -- sí --> G[\"Interpretar HR, evaluar con C-index y decidir\"]\n  F -- no --> H[\"Estratificar, interacción con el tiempo o modelo flexible\"]",
+   "pie": "Esquema propio que ordena los pasos del capítulo 11 de ISLR2: censura, Kaplan-Meier, log-rank, Cox y evaluación."
+  },
+  {
+   "tipo": "codigo",
+   "titulo": "kaplan_meier.py: curvas, Greenwood, mediana, atajos sesgados y log-rank",
+   "lenguaje": "python",
+   "codigo": "import numpy as np\n\nrng = np.random.default_rng(42)\nn = 400\nplan = rng.integers(0, 2, n)                 # 0 = plan mensual, 1 = plan anual\n# Tiempo real hasta la baja (meses): exponencial, el plan anual se va a la mitad de ritmo\nlam = np.where(plan == 1, 0.04, 0.08)\nT = rng.exponential(1 / lam)\nC = rng.uniform(0, 24, n)                    # fecha de corte: cada cliente entró en otro momento\nt = np.minimum(T, C)\ne = (T <= C).astype(int)                     # 1 = se dio de baja, 0 = censurado\nprint(f\"clientes {n}, bajas observadas {e.sum()}, censurados {n - e.sum()}\")\n\ndef kaplan_meier(t, e):\n    tiempos = np.unique(t[e == 1])\n    S, var_acum, filas = 1.0, 0.0, []\n    for u in tiempos:\n        n_r = np.sum(t >= u)                 # en riesgo justo antes de u\n        d = np.sum((t == u) & (e == 1))      # bajas en u\n        S *= 1 - d / n_r\n        var_acum += d / (n_r * (n_r - d))    # suma de Greenwood\n        filas.append((u, n_r, d, S, S * np.sqrt(var_acum)))\n    return np.array(filas)\n\ndef S_en(km, x):\n    fil = km[km[:, 0] <= x]\n    return (1.0, 0.0) if len(fil) == 0 else (fil[-1, 3], fil[-1, 4])\n\nfor g, nombre in [(0, \"mensual\"), (1, \"anual\")]:\n    km = kaplan_meier(t[plan == g], e[plan == g])\n    s12, ee = S_en(km, 12)\n    verdad = np.exp(-(0.08 if g == 0 else 0.04) * 12)\n    med = km[km[:, 3] <= 0.5, 0]\n    print(f\"plan {nombre:8s} S(12) KM = {s12:.3f} ± {1.96*ee:.3f}  (verdadero {verdad:.3f})  \"\n          f\"mediana = {med[0] if len(med) else float('nan'):.1f} meses\")\n\n# Dos atajos que sesgan, en el plan mensual\nm = plan == 0\ntira = np.mean(t[m & (e == 1)] > 12) * 1.0          # tirar a los censurados\ningenuo = np.mean(t[m] > 12)                         # tratar censura como baja\nprint(f\"atajo 1, tirar censurados:       S(12) = {tira:.3f}\")\nprint(f\"atajo 2, censurado = se fue:      S(12) = {ingenuo:.3f}\")\n\n# Puntos para el gráfico\nfor g in (0, 1):\n    km = kaplan_meier(t[plan == g], e[plan == g])\n    print(\"curva\", g, [round(float(S_en(km, x)[0]), 3) for x in range(0, 25, 3)])\n\n# Prueba log-rank\nO1 = E1 = V = 0.0\nfor u in np.unique(t[e == 1]):\n    n_r = np.sum(t >= u); d = np.sum((t == u) & (e == 1))\n    n1 = np.sum((t >= u) & (plan == 1)); d1 = np.sum((t == u) & (e == 1) & (plan == 1))\n    O1 += d1; E1 += d * n1 / n_r\n    if n_r > 1:\n        V += d * (n1 / n_r) * (1 - n1 / n_r) * (n_r - d) / (n_r - 1)\nZ = (O1 - E1) / np.sqrt(V)\nprint(f\"log-rank: observadas {O1:.0f}, esperadas {E1:.1f}, Z = {Z:.2f}, chi2 = {Z**2:.1f}\")\n",
+   "salida": "clientes 400, bajas observadas 172, censurados 228\nplan mensual  S(12) KM = 0.412 ± 0.082  (verdadero 0.383)  mediana = 9.1 meses\nplan anual    S(12) KM = 0.645 ± 0.082  (verdadero 0.619)  mediana = 16.3 meses\natajo 1, tirar censurados:       S(12) = 0.113\natajo 2, censurado = se fue:      S(12) = 0.208\ncurva 0 [1.0, 0.804, 0.626, 0.501, 0.412, 0.297, 0.278, 0.257, 0.257]\ncurva 1 [1.0, 0.846, 0.794, 0.715, 0.645, 0.556, 0.48, 0.453, 0.388]\nlog-rank: observadas 66, esperadas 92.2, Z = -4.02, chi2 = 16.1\n",
+   "pie": "Solo numpy. Datos simulados con semilla fija: los tiempos verdaderos son exponenciales con riesgo 0,08 por mes (plan mensual) y 0,04 (plan anual), así que la supervivencia verdadera a 12 meses es e^{−0,96} ≈ 0,383 y e^{−0,48} ≈ 0,619. El corte de cada cliente es uniforme entre 0 y 24 meses."
+  },
+  {
+   "tipo": "grafico",
+   "titulo": "Curvas de Kaplan-Meier por plan (clientes simulados)",
+   "chart": {
+    "type": "line",
+    "data": {
+     "labels": [
+      "0",
+      "3",
+      "6",
+      "9",
+      "12",
+      "15",
+      "18",
+      "21",
+      "24"
+     ],
+     "datasets": [
+      {
+       "label": "Plan mensual (Kaplan-Meier)",
+       "data": [
+        1.0,
+        0.804,
+        0.626,
+        0.501,
+        0.412,
+        0.297,
+        0.278,
+        0.257,
+        0.257
+       ]
+      },
+      {
+       "label": "Plan anual (Kaplan-Meier)",
+       "data": [
+        1.0,
+        0.846,
+        0.794,
+        0.715,
+        0.645,
+        0.556,
+        0.48,
+        0.453,
+        0.388
+       ]
+      },
+      {
+       "label": "Mensual, curva verdadera e^(−0,08 t)",
+       "data": [
+        1.0,
+        0.787,
+        0.619,
+        0.487,
+        0.383,
+        0.301,
+        0.237,
+        0.186,
+        0.147
+       ]
+      }
+     ]
+    },
+    "options": {
+     "scales": {
+      "x": {
+       "title": {
+        "display": true,
+        "text": "Meses desde el alta"
+       }
+      },
+      "y": {
+       "title": {
+        "display": true,
+        "text": "Proporción que sigue activa"
+       },
+       "min": 0,
+       "max": 1
+      }
+     }
+    }
+   },
+   "pie": "Las dos curvas de Kaplan-Meier son los valores que imprime kaplan_meier.py cada 3 meses. La curva verdadera se calculó con e^{−0,08 t}. Al final de la curva quedan pocos clientes en riesgo y el estimador se aleja más de la verdad: por eso conviene mostrar los intervalos."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "Cómo leer la salida",
+   "md": "- **Kaplan-Meier anda.** A 12 meses estima 0,412 en el plan mensual contra 0,383 verdadero, y 0,645 contra 0,619 en el anual: los dos valores verdaderos caen dentro de los intervalos (± 0,082).\n- **Los atajos fallan por mucho.** Tirar a los censurados da 0,113 y tratarlos como bajas da 0,208, cuando la verdad es 0,383. No es un detalle: un modelo de valor de cliente armado con esas cifras subestimaría la permanencia a la mitad o a un tercio.\n- **Medianas.** 9,1 meses en el mensual y 16,3 en el anual (las verdaderas son ln 2 / 0,08 ≈ 8,7 y ln 2 / 0,04 ≈ 17,3).\n- **Log-rank.** En el plan anual se observaron 66 bajas cuando, si los dos planes tuvieran la misma curva, se esperaban 92,2. Z = −4,02 (χ² = 16,1 con 1 grado de libertad): diferencia clara."
+  },
+  {
+   "tipo": "pasos",
+   "titulo": "Ejemplo resuelto a mano: Kaplan-Meier, Greenwood y por qué no se tiran los censurados",
+   "md": "Ocho clientes, tiempos en meses (c = censurado, sigue activo): 2, 3c, 4, 4, 6c, 7, 9c, 10.",
+   "pasos": [
+    "Tiempos con eventos: 2, 4, 7 y 10. En t = 2 están en riesgo los 8 y hay 1 baja: $\\hat S(2) = 1 - 1/8 = 0{,}875$.",
+    "En t = 4: el censurado de 3 ya salió, así que en riesgo quedan 6 (4, 4, 6c, 7, 9c, 10) y hay 2 bajas: $\\hat S(4) = 0{,}875 \\cdot (1 - 2/6) = 0{,}583$.",
+    "En t = 7: el censurado de 6 salió; en riesgo 3 (7, 9c, 10), 1 baja: $\\hat S(7) = 0{,}583 \\cdot 2/3 = 0{,}389$. En t = 10: en riesgo 1, 1 baja: $\\hat S(10) = 0$.",
+    "Mediana: el primer tiempo con $\\hat S \\le 0{,}5$ es t = 7 meses.",
+    "Greenwood en t = 4: $\\sum d_i/(n_i(n_i-d_i)) = 1/(8 \\cdot 7) + 2/(6 \\cdot 4) = 0{,}0179 + 0{,}0833 = 0{,}1012$. Varianza $= 0{,}583^2 \\cdot 0{,}1012 = 0{,}0344$; error estándar 0,186. Con 8 casos el intervalo del 95 % va de 0,22 a 0,95: muy ancho.",
+    "Si tirás los 3 censurados te quedan 5 bajas (2, 4, 4, 7, 10) y la proporción que pasó los 4 meses da 2/5 = 0,40 en vez de 0,583: los que siguen activos son, justamente, los que más duran."
+   ]
+  },
+  {
+   "tipo": "texto",
+   "titulo": "La prueba log-rank: ¿dos curvas o una?",
+   "md": "Para comparar dos grupos (plan mensual contra anual, tratamiento contra control) la pregunta es si sus curvas de supervivencia son la misma. La **prueba log-rank** recorre cada tiempo con eventos y compara, en el grupo 1, las bajas **observadas** con las **esperadas** si no hubiera diferencia: si en ese momento hay $n_i$ en riesgo, $n_{1i}$ de ellos del grupo 1, y ocurren $d_i$ eventos, se esperan $d_i \\, n_{1i}/n_i$ del grupo 1. Suma las diferencias observado − esperado y las divide por su desvío. Con muestras grandes el estadístico es aproximadamente normal estándar (ISLR2).\n\n**Qué detecta y qué no.** Es la prueba con más potencia cuando un grupo tiene un riesgo proporcionalmente más alto todo el tiempo. Si las curvas se **cruzan** (un plan pierde muchos clientes al principio y pocos después, y el otro al revés), las diferencias de signo opuesto se cancelan y la prueba puede no ver nada. Siempre mirá las curvas antes de leer el valor p."
+  },
+  {
+   "tipo": "formula",
+   "titulo": "Estadístico log-rank",
+   "tex": "W = \\frac{\\sum_i \\big(d_{1i} - \\mathbb{E}[d_{1i}]\\big)}{\\sqrt{\\sum_i \\mathrm{Var}(d_{1i})}} \\qquad \\mathbb{E}[d_{1i}] = \\frac{d_i\\, n_{1i}}{n_i} \\qquad \\mathrm{Var}(d_{1i}) = \\frac{d_i\\,(n_{1i}/n_i)(1 - n_{1i}/n_i)(n_i - d_i)}{n_i - 1}",
+   "pie": "La varianza es la de una hipergeométrica en cada tiempo con eventos. Con muestras grandes W es aproximadamente N(0, 1) (ISLR2, capítulo 11); W² se compara con una χ² de 1 grado de libertad."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "El modelo de Cox: una regresión para el riesgo",
+   "md": "Kaplan-Meier y log-rank comparan grupos. Para usar varias variables a la vez (plan, reclamos, antigüedad, uso de la app) hace falta un modelo. Cox (1972) propuso:\n\n$$h(t \\mid x) = h_0(t)\\, e^{x^\\top \\beta}$$\n\n- $h_0(t)$ es el **riesgo base**, de cualquier forma, y **no se estima**: por eso se dice que el modelo es semiparamétrico.\n- $e^{\\beta_j}$ es la **razón de riesgos** (*hazard ratio*, HR) de la variable $j$: cuánto se multiplica el riesgo, en todo momento, por una unidad más de $x_j$ con lo demás fijo. HR = 1,35 por reclamo quiere decir 35 % más de riesgo de baja en cada momento por cada reclamo.\n- **Riesgos proporcionales**: el cociente de riesgos entre dos clientes no cambia con el tiempo. Es el supuesto que hay que revisar.\n\n**Cómo se estima sin conocer $h_0$.** En cada tiempo $t_i$ en que alguien tuvo el evento, preguntás: de todos los que estaban en riesgo, ¿qué probabilidad tenía de ser justo ese? Esa probabilidad es $e^{x_i^\\top\\beta} / \\sum_{j \\in R(t_i)} e^{x_j^\\top\\beta}$, y el $h_0(t_i)$ se cancela arriba y abajo. El producto de esos cocientes es la **verosimilitud parcial**. Es cóncava en $\\beta$, así que Newton-Raphson (L-601) llega al máximo en pocos pasos. El error estándar sale de la inversa del hessiano, como en cualquier máxima verosimilitud (L-602). Con tiempos empatados se usan aproximaciones (Breslow, Efron); el código usa tiempos continuos, sin empates.\n\n**Evaluar.** El **índice de concordancia** (C-index de Harrell) toma todos los pares comparables (uno se fue antes y el otro seguía activo en ese momento) y cuenta en qué proporción el modelo le asignó más riesgo al que se fue antes. Vale 0,5 al azar y 1 si ordena perfecto: es el equivalente del AUC (L-025) para datos censurados."
+  },
+  {
+   "tipo": "formula",
+   "titulo": "Verosimilitud parcial de Cox",
+   "tex": "PL(\\beta) = \\prod_{i:\\ \\delta_i = 1} \\frac{\\exp(x_i^\\top \\beta)}{\\sum_{j \\in R(t_i)} \\exp(x_j^\\top \\beta)} \\qquad \\nabla \\log PL = \\sum_{i:\\,\\delta_i=1} \\big(x_i - \\bar x_w(t_i)\\big)",
+   "pie": "δ_i = 1 si hubo evento; R(t_i) es el conjunto en riesgo en t_i; x̄_w(t_i) es el promedio de x en el conjunto en riesgo, pesado por e^{xᵀβ}. Es la forma del modelo de Cox (1972)."
+  },
+  {
+   "tipo": "codigo",
+   "titulo": "cox_desde_cero.py: Newton-Raphson, razones de riesgo e índice de concordancia",
+   "lenguaje": "python",
+   "codigo": "import numpy as np\n\nrng = np.random.default_rng(7)\nn = 600\nanual = rng.integers(0, 2, n).astype(float)          # 1 = plan anual\nreclamos = rng.poisson(1.5, n).astype(float)         # reclamos en el último trimestre\nX = np.column_stack([anual, reclamos])\nbeta_real = np.array([-0.7, 0.3])                    # HR verdaderos: 0,50 y 1,35\nh0 = 0.05                                            # riesgo base mensual\nT = rng.exponential(1 / (h0 * np.exp(X @ beta_real)))\nC = rng.uniform(0, 24, n)\nt, e = np.minimum(T, C), (T <= C).astype(float)\n\norden = np.argsort(-t)                               # de mayor a menor tiempo\nt, e, X = t[orden], e[orden], X[orden]\n\ndef log_vero_parcial(b):\n    eta = X @ b\n    w = np.exp(eta)\n    S0 = np.cumsum(w)                                # suma sobre el conjunto en riesgo (t_j >= t_i)\n    S1 = np.cumsum(w[:, None] * X, axis=0)\n    S2 = np.cumsum(w[:, None, None] * X[:, :, None] * X[:, None, :], axis=0)\n    ll = np.sum(e * (eta - np.log(S0)))\n    xbar = S1 / S0[:, None]\n    grad = np.sum(e[:, None] * (X - xbar), axis=0)\n    hess = -np.sum(e[:, None, None] * (S2 / S0[:, None, None]\n                   - xbar[:, :, None] * xbar[:, None, :]), axis=0)\n    return ll, grad, hess\n\nb = np.zeros(2)\nfor it in range(1, 8):                               # Newton-Raphson\n    ll, g, H = log_vero_parcial(b)\n    paso = np.linalg.solve(H, g)\n    b = b - paso\n    print(f\"iteración {it}: log-verosimilitud parcial {ll:.4f}, beta = {np.round(b, 4)}\")\n    if np.max(np.abs(paso)) < 1e-8:\n        break\nll, g, H = log_vero_parcial(b)\nee = np.sqrt(np.diag(np.linalg.inv(-H)))\nfor nombre, bj, sj in zip([\"anual\", \"reclamos\"], b, ee):\n    print(f\"{nombre:9s} beta {bj:6.3f}  ee {sj:.3f}  z {bj/sj:6.2f}  HR {np.exp(bj):.3f}  \"\n          f\"IC95 [{np.exp(bj-1.96*sj):.3f}, {np.exp(bj+1.96*sj):.3f}]\")\n\n# Índice de concordancia de Harrell: ¿el que tiene más riesgo se va antes?\nriesgo = X @ b\nconc = pares = 0\nfor i in range(n):\n    if e[i] == 0:\n        continue\n    otros = t > t[i]                                 # siguen activos cuando i se va\n    pares += otros.sum()\n    conc += np.sum(riesgo[i] > riesgo[otros]) + 0.5 * np.sum(riesgo[i] == riesgo[otros])\nprint(f\"bajas {int(e.sum())} de {n};  C-index = {conc / pares:.3f}\")\n",
+   "salida": "iteración 1: log-verosimilitud parcial -1482.7155, beta = [-0.7687  0.3562]\niteración 2: log-verosimilitud parcial -1447.3201, beta = [-0.7441  0.3041]\niteración 3: log-verosimilitud parcial -1446.6481, beta = [-0.7439  0.3026]\niteración 4: log-verosimilitud parcial -1446.6476, beta = [-0.7439  0.3026]\niteración 5: log-verosimilitud parcial -1446.6476, beta = [-0.7439  0.3026]\nanual     beta -0.744  ee 0.127  z  -5.87  HR 0.475  IC95 [0.371, 0.609]\nreclamos  beta  0.303  ee 0.047  z   6.37  HR 1.353  IC95 [1.233, 1.485]\nbajas 260 de 600;  C-index = 0.643\n",
+   "pie": "Solo numpy. Datos simulados con semilla fija y riesgos verdaderos conocidos: HR 0,50 para el plan anual y 1,35 por reclamo. Ordenar de mayor a menor tiempo permite calcular la suma sobre el conjunto en riesgo con una suma acumulada."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "Qué dice la salida, en idioma de negocio",
+   "md": "- Newton converge en 4 pasos: la log-verosimilitud parcial ya no cambia en el cuarto decimal.\n- **Plan anual: HR 0,475** (verdadero 0,50), intervalo [0,371; 0,609]. Un cliente anual tiene en cada momento menos de la mitad del riesgo de baja de uno mensual con los mismos reclamos.\n- **Reclamos: HR 1,353 por reclamo** (verdadero 1,35). Tres reclamos contra ninguno: $1{,}353^3 = e^{3 \\cdot 0{,}303} \\approx 2{,}48$ veces el riesgo.\n- **C-index 0,643**: el modelo ordena bien dos de cada tres pares comparables. No es alto, y está bien que no lo sea: con solo dos variables y tiempos exponenciales hay mucho azar que ninguna variable explica.\n\n**De la razón de riesgos a la supervivencia.** Con riesgos proporcionales, $S(t \\mid x) = S_0(t)^{\\exp(x^\\top\\beta)}$. Si el cliente base (mensual, sin reclamos) tiene $S_0(12) = 0{,}5$, uno con tres reclamos tiene $0{,}5^{2{,}48} \\approx 0{,}18$: de cada 100 así, a los 12 meses quedan 18. Esa cuenta es la que convierte un coeficiente en una decisión de retención."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "Supuestos, extensiones y dónde se usa",
+   "md": "**Revisar los riesgos proporcionales.** Dos chequeos simples: graficar $\\log(-\\log \\hat S(t))$ de Kaplan-Meier por grupo contra $\\log t$ (las curvas tienen que ser casi paralelas) y agregar una interacción de la variable con el tiempo (si su coeficiente es claramente distinto de cero, el efecto cambia con el tiempo). Los paquetes estadísticos ofrecen además pruebas con los residuos de Schoenfeld. Si una variable no cumple, se puede **estratificar** por ella (cada estrato con su propio riesgo base).\n\n**Extensiones que vas a encontrar.**\n\n- **Variables que cambian con el tiempo** (el uso de la app de este mes): el conjunto en riesgo se arma con el valor vigente en cada momento.\n- **Riesgos competitivos**: un cliente puede irse a la competencia o cerrar la cuenta por mudarse; tratar uno como censura del otro sesga si los dos están relacionados.\n- **Modelos paramétricos** (exponencial, Weibull): suponen una forma para $h_0$ y permiten extrapolar más allá de los datos, a cambio de ese supuesto.\n- **Aprendizaje automático con censura**: bosques de supervivencia y redes que optimizan la verosimilitud parcial. La lógica de la censura es la misma; lo que cambia es la función $x^\\top\\beta$.\n\n**Dónde se usa.** Baja de clientes y valor de vida del cliente; tiempo hasta el incumplimiento de un crédito (la PD por plazo de C-6102); mantenimiento predictivo (tiempo hasta la falla); salud, donde nació (tiempo hasta la recaída o la muerte, con los cuidados de validación de L-123); recursos humanos (tiempo hasta la renuncia)."
+  },
+  {
+   "tipo": "tabla",
+   "titulo": "Errores comunes",
+   "columnas": [
+    "Error",
+    "Por qué es un problema",
+    "Qué hacer"
+   ],
+   "filas": [
+    [
+     "Tirar a los censurados o contarlos como eventos",
+     "Subestima la supervivencia: en el juguete, 0,11 o 0,21 contra 0,38 verdadero",
+     "Kaplan-Meier o Cox, que usan la censura"
+    ],
+    [
+     "Usar la media de duración",
+     "Con censura no se puede calcular y la cola larga la domina",
+     "Reportar la mediana y S(t) en horizontes fijos"
+    ],
+    [
+     "Censura informativa",
+     "Si los que se iban a ir desaparecen antes, todo el análisis sesga",
+     "Revisar por qué se censura cada caso"
+    ],
+    [
+     "Confundir HR con probabilidad",
+     "HR 2 no es el doble de probabilidad de irse en un año",
+     "Pasar a S(t | x) = S₀(t)^HR"
+    ],
+    [
+     "Leer el log-rank sin mirar las curvas",
+     "Si se cruzan, la prueba puede no detectar diferencias",
+     "Graficar siempre y revisar riesgos proporcionales"
+    ],
+    [
+     "Variables medidas después del inicio",
+     "Usar el futuro para explicar el pasado (sesgo de tiempo inmortal)",
+     "Medir las variables al inicio o tratarlas como dependientes del tiempo"
+    ]
+   ],
+   "pie": "Resumen propio de los problemas que trata esta lección."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "Con un modelo de lenguaje como asistente, como en STAT 7730",
+   "md": "La descripción de STAT 7730 dice que ChatGPT sirve sobre todo como **asistente de programación y cálculo**, guiado por **ingeniería de instrucciones estructurada** (L-044), y que el trabajo humano se corre hacia modelar, interpretar y decidir. En supervivencia eso se traduce en un pedido que deja explícitas las decisiones que el modelo de lenguaje no puede tomar por vos:\n\n1. **Contexto y unidad**: \"una fila por cliente; `t` en meses desde el alta; `e` = 1 si se dio de baja, 0 si sigue activo al 30/11\".\n2. **Qué es censura y por qué**: \"los activos están censurados por la fecha de corte; no hay otras salidas\".\n3. **Qué método y qué salida**: \"Kaplan-Meier por plan con intervalos de Greenwood, log-rank, y Cox con plan y reclamos; devolvé HR con IC 95 % y C-index\".\n4. **Cómo verificar**: \"agregá una simulación con HR conocidos y comprobá que el código los recupera\", que es exactamente lo que hacen los dos códigos de esta lección.\n\nLo que tenés que revisar vos siempre: que los censurados no se hayan tirado ni contado como bajas, que el conjunto en riesgo incluya a los empatados con un censurado, que las variables estén medidas al inicio y que la interpretación del HR no se haya convertido en una probabilidad."
+  },
+  {
+   "tipo": "ejercicio",
+   "titulo": "Ejercicio: supervivencia de suscriptores y lectura de un Cox",
+   "md": "Trabajás en una plataforma de cursos por suscripción y querés estimar la permanencia y qué la explica.",
+   "pasos": [
+    "Ocho suscriptores, meses hasta la baja (c = censurado): 1, 3, 3c, 5, 6c, 8, 8, 12c. Calculá a mano la curva de Kaplan-Meier en cada tiempo con eventos y la mediana.",
+    "En kaplan_meier.py, si la empresa tirara a los censurados para calcular la permanencia a 12 meses del plan mensual, ¿qué cifra informaría y cuánto se equivocaría?",
+    "Con la salida de cox_desde_cero.py, ¿cuántas veces es el riesgo de un cliente anual con 2 reclamos respecto de uno mensual sin reclamos?",
+    "Si el cliente base tiene S₀(12) = 0,6, ¿qué supervivencia a 12 meses tiene un cliente mensual con 3 reclamos (HR 2,48)?",
+    "En cox_desde_cero.py cambiá el corte a uniforme entre 0 y 12 meses (`C = rng.uniform(0, 12, n)`). ¿Qué pasa con la cantidad de bajas y con los errores estándar? ¿Por qué?"
+   ],
+   "listo": "Está bien si: la curva da 0,875 en t = 1, 0,75 en t = 3, 0,60 en t = 5 y 0,20 en t = 8, con mediana 8; decís 0,113 contra 0,383 verdadero; el HR da ≈ 0,87; la supervivencia da ≈ 0,28; y ves menos bajas (164 en vez de 260) y errores estándar más grandes.",
+   "solucion": "**Paso 1.** t = 1: 8 en riesgo, 1 baja → 0,875. t = 3: 7 en riesgo (el censurado en 3 todavía cuenta), 1 baja → 0,875 · 6/7 = 0,75. t = 5: 5 en riesgo, 1 baja → 0,75 · 4/5 = 0,60. t = 8: 3 en riesgo, 2 bajas → 0,60 · 1/3 = 0,20. La mediana es 8, el primer tiempo con S ≤ 0,5.\n\n**Paso 2.** Informaría 0,113 (el atajo 1 de la salida) cuando la verdad es 0,383: diría que a los 12 meses queda el 11 % cuando queda el 38 %.\n\n**Paso 3.** $e^{-0{,}744 + 2 \\cdot 0{,}303} = e^{-0{,}138} \\approx 0{,}87$: el plan anual compensa con creces dos reclamos, pero el riesgo queda apenas 13 % por debajo del base.\n\n**Paso 4.** $0{,}6^{2{,}48} = e^{2{,}48 \\ln 0{,}6} = e^{-1{,}267} \\approx 0{,}28$.\n\n**Paso 5.** Con el corte en 12 meses se observan 164 bajas en vez de 260; los HR estimados quedan cerca (0,525 y 1,371) pero los errores estándar suben (0,159 contra 0,127 en el plan; 0,056 contra 0,047 en reclamos). En Cox la información viene de los **eventos**, no de la cantidad de filas: con menos bajas observadas, más incertidumbre."
+  },
+  {
+   "tipo": "idea",
+   "titulo": "La idea clave",
+   "md": "Cuando lo que te importa es **cuánto tarda** algo en pasar y parte de los casos todavía no terminó, no tires ni inventes datos: usá la **censura**. **Kaplan-Meier** estima la supervivencia multiplicando, paso a paso, la proporción que sigue entre los que estaban en riesgo; **log-rank** compara curvas; el **modelo de Cox** da **razones de riesgo** ajustadas sin suponer la forma del riesgo base, estimadas por **verosimilitud parcial**, y el **C-index** dice qué tan bien ordena. El supuesto que no se negocia es que la censura no esconda a los que se iban a ir."
+  }
+ ],
+ "resumen": [
+  "En datos de duración, parte de los casos está **censurada**: todavía no tuvo el evento cuando se cortó la observación.",
+  "Tirar a los censurados o tratarlos como eventos **subestima** la supervivencia; en el juguete, 0,11 o 0,21 contra 0,38 verdadero.",
+  "**Kaplan-Meier** multiplica 1 − d/n en cada tiempo con eventos; **Greenwood** da su varianza y la **mediana** es el primer tiempo con S ≤ 0,5.",
+  "La **prueba log-rank** compara bajas observadas y esperadas en cada tiempo; pierde potencia si las curvas se cruzan.",
+  "El **modelo de Cox** escribe h(t | x) = h₀(t)·e^{xᵀβ}; e^{β} es la **razón de riesgos**, se estima por **verosimilitud parcial** y se evalúa con el **C-index**.",
+  "Todo descansa en la **censura no informativa** y, en Cox, en los **riesgos proporcionales**: hay que revisarlos."
+ ],
+ "glosario": [
+  {
+   "es": "Análisis de supervivencia",
+   "en": "survival analysis",
+   "def": "Conjunto de métodos para modelar el tiempo hasta un evento cuando parte de los casos todavía no lo tuvo."
+  },
+  {
+   "es": "Censura",
+   "en": "censoring",
+   "def": "Dato de duración incompleto: solo se sabe que el evento no ocurrió antes de cierto tiempo."
+  },
+  {
+   "es": "Función de riesgo",
+   "en": "hazard function",
+   "def": "Tasa instantánea de evento en un momento entre quienes llegaron sin evento hasta ese momento."
+  },
+  {
+   "es": "Prueba log-rank",
+   "en": "log-rank test",
+   "def": "Prueba que compara dos curvas de supervivencia sumando, en cada tiempo con eventos, las diferencias entre eventos observados y esperados."
+  },
+  {
+   "es": "Modelo de Cox",
+   "en": "Cox proportional hazards model",
+   "def": "Regresión para la función de riesgo, h(t | x) = h₀(t)·e^{xᵀβ}, que se estima sin conocer el riesgo base."
+  },
+  {
+   "es": "Máxima verosimilitud",
+   "en": "maximum likelihood",
+   "def": "Método que elige los parámetros que hacen más probable lo observado; Cox usa una versión parcial."
+  },
+  {
+   "es": "Abandono de clientes",
+   "en": "churn",
+   "def": "Baja de clientes de un servicio; con análisis de supervivencia se estudia cuándo ocurre, no solo si ocurre."
+  }
+ ],
+ "quiz": [
+  {
+   "pregunta": "Una empresa calcula la permanencia promedio usando solo a los clientes que ya se dieron de baja. ¿Qué le pasa al resultado?",
+   "opciones": [
+    "Subestima la permanencia, porque deja afuera a los que duran más",
+    "Sobreestima la permanencia, porque los que se van rápido pesan poco",
+    "Queda bien si la muestra es grande, porque la censura se compensa",
+    "Queda bien si se usa la mediana en vez de la media de duración"
+   ],
+   "correcta": 0,
+   "explicacion": "Los censurados siguen activos: son justo los que más duran. Sacarlos deja solo a los que alcanzaron a irse, y la permanencia sale baja (0,113 contra 0,383 en el juguete)."
+  },
+  {
+   "pregunta": "En t = 4 hay 6 clientes en riesgo y 2 bajas, y la supervivencia anterior era 0,875. ¿Cuánto vale el estimador de Kaplan-Meier en t = 4?",
+   "opciones": [
+    "0,875 − 2/6 ≈ 0,542",
+    "(6 − 2)/8 = 0,500",
+    "0,875 · (1 − 2/6) ≈ 0,583",
+    "0,875 · 2/6 ≈ 0,292"
+   ],
+   "correcta": 2,
+   "explicacion": "Kaplan-Meier multiplica la supervivencia anterior por la proporción que pasa el paso entre los que estaban en riesgo: 0,875 · 4/6 = 0,583."
+  },
+  {
+   "pregunta": "Un modelo de Cox da β = 0,303 para la cantidad de reclamos. ¿Qué significa?",
+   "opciones": [
+    "Cada reclamo suma 0,303 a la probabilidad de darse de baja en el año",
+    "Cada reclamo multiplica por e^{0,303} ≈ 1,35 el riesgo de baja en cada momento",
+    "Cada reclamo acorta en 0,303 meses la permanencia esperada del cliente",
+    "El 30,3 % de las bajas del período se explica por los reclamos recibidos"
+   ],
+   "correcta": 1,
+   "explicacion": "En Cox, e^{β} es la razón de riesgos: el riesgo instantáneo se multiplica por 1,35 por reclamo, con lo demás fijo y en todo momento (riesgos proporcionales)."
+  },
+  {
+   "pregunta": "¿Por qué el modelo de Cox puede estimar β sin estimar el riesgo base h₀(t)?",
+   "opciones": [
+    "Porque supone que el riesgo base es constante, como en la exponencial",
+    "Porque estima h₀(t) aparte con Kaplan-Meier y lo resta antes de ajustar",
+    "Porque solo usa a los censurados y ellos no dependen del riesgo base",
+    "Porque en la verosimilitud parcial h₀(t) aparece arriba y abajo y se cancela"
+   ],
+   "correcta": 3,
+   "explicacion": "Cada factor de la verosimilitud parcial es la probabilidad de que, entre los que estaban en riesgo, el evento le toque a ese caso; h₀(t_i) multiplica a todos y se cancela."
+  },
+  {
+   "pregunta": "Dos curvas de supervivencia se cruzan: un plan pierde muchos clientes al principio y el otro más tarde. ¿Qué cuidado hay que tener?",
+   "opciones": [
+    "La prueba log-rank detecta mejor la diferencia porque los cruces la amplifican",
+    "La prueba log-rank puede no detectar la diferencia y Cox viola riesgos proporcionales",
+    "Hay que tirar a los censurados de los primeros meses para que no se crucen",
+    "El C-index pasa a ser mayor que 1 y hay que normalizarlo por el cruce"
+   ],
+   "correcta": 1,
+   "explicacion": "Las diferencias de signo opuesto se cancelan en la suma del log-rank, y un cociente de riesgos que cambia con el tiempo rompe el supuesto central de Cox: hay que mirar las curvas y estratificar o modelar la interacción con el tiempo."
+  }
+ ],
+ "fuentes": [
+  {
+   "nombre": "Penn Catalog: cursos STAT (STAT 7730 Data Science Using ChatGPT, con análisis de supervivencia)",
+   "url": "https://catalog.upenn.edu/courses/stat/"
+  },
+  {
+   "nombre": "James, Witten, Hastie, Tibshirani: An Introduction to Statistical Learning (2.ª ed.), diapositivas del capítulo 11, Survival Analysis and Censored Data",
+   "url": "https://hastie.su.domains/ISLR2/Slides/Ch11_Survival_Analysis.pdf"
+  },
+  {
+   "nombre": "Stalpers, L. J. A. y Kaplan, E. L. (2018). Edward L. Kaplan and the Kaplan-Meier Survival Curve. BSHM Bulletin 33(2), 109-135 (historia y cita del artículo de Kaplan y Meier, JASA 53(282), 1958, 457-481)",
+   "url": "https://www.est.ufmg.br/~enricoc/pdf/sobre/Edward%20L.%20Kaplan%20and%20the%20Kaplan-Meier%20Survival%20Curve.pdf"
+  },
+  {
+   "nombre": "Cox, D. R. (1972). Regression Models and Life-Tables. Journal of the Royal Statistical Society, Series B, 34(2), 187-220",
+   "url": "https://www.stat.cmu.edu/~ryantibs/journalclub/cox_1972.pdf"
+  }
+ ],
+ "verificado": "2026-12-24",
+ "videos": [
+  {
+   "titulo": "¿Qué son las Curvas de SOBREVIDA? 📈⚰️📉 (Kaplan-Meier)",
+   "url": "https://www.youtube.com/watch?v=SaivxCszzdk",
+   "idioma": "es",
+   "tema": "Curvas de Kaplan-Meier",
+   "verificado": "2026-12-24"
+  },
+  {
+   "titulo": "Kaplan-Meier-Curve [Simply Explained]",
+   "url": "https://www.youtube.com/watch?v=L_ziqYhksG8",
+   "idioma": "en",
+   "tema": "Kaplan-Meier paso a paso",
+   "verificado": "2026-12-24"
+  },
+  {
+   "titulo": "COX REGRESSION and HAZARD RATIOS - easily explained with an example!",
+   "url": "https://www.youtube.com/watch?v=vtOj8-3bI3M",
+   "idioma": "en",
+   "tema": "Modelo de Cox y razones de riesgo",
+   "verificado": "2026-12-24"
+  }
+ ]
+}

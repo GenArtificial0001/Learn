@@ -25,11 +25,11 @@ Se revisa tema por tema, por tandas de hasta 40 temas de un mismo programa (data
 
 ## Avance
 
-Temas a revisar: 3773 (más 67 requisitos administrativos que no se revisan). Revisados: 326.
+Temas a revisar: 3773 (más 67 requisitos administrativos que no se revisan). Revisados: 432.
 
 | Escalón | Temas | Revisados |
 |---|---|---|
-| maestrias | 372 | 266 |
+| maestrias | 372 | 372 |
 | posgrados | 456 | 10 |
 | doctorado | 237 | 10 |
 | universitario | 747 | 10 |
@@ -37,14 +37,14 @@ Temas a revisar: 3773 (más 67 requisitos administrativos que no se revisan). Re
 | terciario | 218 | 10 |
 | cursos | 1520 | 10 |
 
-Resultados: completo: 74, superficial: 94, mal_vinculado: 152, sin_leccion: 6.
+Resultados: completo: 80, superficial: 145, mal_vinculado: 201, sin_leccion: 6.
 
 ## Tandas
 
 | Tanda | Programa | Temas | Estado | Por |
 |---|---|---|---|---|
 | muestra-00 | varios (incompletos de la muestra del 23/12) | 33 | hecha | Claude Duet |
-| muestra-01 | varios (pendientes de la muestra y de maestrías) | 5 | en curso | Claude Duet |
+| muestra-01 | varios (pendientes de la muestra y de maestrías) | 5 | hecha | Claude Duet |
 | maestrias-01 | cmu-ms-aie | 26 | hecha | Claude Duet |
 | maestrias-02 | jhu-ms-ai | 39 | hecha | Claude Duet |
 | maestrias-03 | duke-aipi | 17 | hecha | Claude Duet |
@@ -57,10 +57,10 @@ Resultados: completo: 74, superficial: 94, mal_vinculado: 152, sin_leccion: 6.
 | maestrias-10 | berkeley-mids | 18 | hecha | Claude Duet |
 | maestrias-11 | cambridge-mphil-mlmi | 29 | hecha | Claude Duet |
 | maestrias-12 | tsinghua-advanced-computing | 23 | hecha | Claude Duet |
-| maestrias-13 | eth-msc-data-science | 30 | en curso | Claude Duet |
-| maestrias-14 | imperial-msc-ai | 22 | en curso | Claude Duet |
-| maestrias-15 | uba-maestria-explotacion-datos | 18 | en curso | Claude Duet |
-| maestrias-16 | wharton-mba-ia | 39 | en curso | Claude Duet |
+| maestrias-13 | eth-msc-data-science | 30 | hecha | Claude Duet |
+| maestrias-14 | imperial-msc-ai | 22 | hecha | Claude Duet |
+| maestrias-15 | uba-maestria-explotacion-datos | 18 | hecha | Claude Duet |
+| maestrias-16 | wharton-mba-ia | 39 | hecha | Claude Duet |
 | posgrados-01 | cmu-certificado-genai-llm | 22 | pendiente |  |
 | posgrados-02 | harvard-extension-ai-graduate-certificate | 4 | pendiente |  |
 | posgrados-03 | columbia-cpa-data-sciences | 15 | pendiente |  |
@@ -197,7 +197,7 @@ Estado: **hecho** (se escribió o amplió la lección), **espera decisión** (qu
 | 2 | aws-aip-c01 | Gobierno y cumplimiento: model cards, linaje de datos, auditoría y monitoreo de deriva y a | superficial | a_medias | hecho | Se amplió C-2003 con código real para activar el registro de invocaciones, crear una model card, filtro de métricas y alarma de abuso, la consulta de Logs Insights por usuario, un juguete que corre de |
 | 3 | google-cloud-genai-leader | Conceptos, casos de uso y enfoques de ML de la IA generativa | sin_leccion | importante | hecho | Se escribió L-501 (D10) con los conceptos de la guía, el criterio de tres preguntas para generativa, tradicional o híbrido, la tabla de casos de uso por crear, resumir, descubrir y automatizar, los tr |
 | 4 | aws-aip-c01 | Patrones de aplicación y herramientas: interfaces con streaming, Amplify y OpenAPI, Bedroc | superficial | a_medias | hecho | Se amplió C-2002 con los límites de API Gateway frente al streaming, un contrato OpenAPI con streaming y límites, BDA paso a paso con código real asíncrono y umbral de revisión humana, la consulta rea |
-| 5 | platzi-ai-software-engineer | Cómo guardar embeddings en Parquet para la nube | superficial | a_medias | pendiente | Se explica en un párrafo por qué Parquet (por columnas, comprime, se calcula una vez) y qué hace el curso, pero no hay ningún procedimiento: falta el código que arma el DataFrame con id, título, texto |
+| 5 | platzi-ai-software-engineer | Cómo guardar embeddings en Parquet para la nube | superficial | a_medias | hecho | Se amplió C-0914 con el procedimiento de Parquet (DataFrame con embedding como lista de float32, to_parquet con pyarrow, Blob Storage, read_parquet por columnas y subida por lotes con upload_documents |
 | 6 | hugging-face-cursos | 11 – Fine-tuning de LLMs | superficial | importante | hecho | Se amplió C-2502 (cap. 11) con plantillas de chat ChatML y apply_chat_template (código que corre con Jinja), el procedimiento de evaluación antes y después con lighteval y una comparación pareada que  |
 | 7 | platzi-desarrollo-aplicaciones-ia | Bot jefe: cómo coordinar toda tu flota de bots | superficial | a_medias | hecho | Se amplió C-0813 con las cuatro partes de las instrucciones del bot jefe, instrucciones de ejemplo, qué hacer cuando un especialista falla o una aprobación vence, un ejemplo resuelto de una delegación |
 | 8 | utokyo-doctorado-informatica | Requisito de ética: cursos de ética de Ingeniería, Ciencias o la escuela de posgrado (por  | superficial | importante | hecho | Se escribió L-540 (FFP con criterios de la ORI, caso Schön, mejor semilla y fuga con código, ICMJE y CRediT, Belmont, uso dual y conflicto de interés, caso analizado) y se la enlazó con L-126 y L-065. |
@@ -205,7 +205,7 @@ Estado: **hecho** (se escribió o amplió la lección), **espera decisión** (qu
 | 10 | jhu-ms-ai | RAG agéntico | superficial | importante | hecho | Se amplió C-1803 con Self-RAG, CRAG, Adaptive-RAG y varios saltos con su mecanismo, una tabla comparativa, cómo se evalúa (recall@k, fidelidad, abstención, costo y latencia), un juguete que corre comp |
 | 11 | nus-maestria-ia | CS5339 Teoría y algoritmos para el aprendizaje automático (Theory and Algorithms for Machi | superficial | importante | hecho | Se escribió L-541 (clase finita realizable y agnóstica demostradas, VC y lema de Sauer, Rademacher y clases lineales, márgenes, convergencia de SGD con código) y se la enlazó con C-5303 y L-026. |
 | 12 | berkeley-mids | Visualización de datos | superficial | a_medias | hecho | Se amplió C-5504 con la gramática de gráficos en Altair (exploratorio, explicativo y tablero con pincel), mapas de color perceptualmente uniformes con la luminosidad de viridis y jet calculada, intera |
-| 13 | duke-aipi | AIPI 503: bootcamp online de Python y matemática para ciencia de datos (NumPy, Pandas, Mat | superficial | importante | pendiente | La parte de Python, NumPy, Pandas y Matplotlib está completa, con código, simulacro y criterio de suficiencia. La 'matemática para ciencia de datos' queda en estadística descriptiva, producto punto y  |
+| 13 | duke-aipi | AIPI 503: bootcamp online de Python y matemática para ciencia de datos (NumPy, Pandas, Mat | superficial | importante | hecho | Se amplió C-1901 con derivadas, gradiente, regla de la cadena y descenso por gradiente en NumPy, binomial, normal, esperanza y Bayes, normas, inversa y ecuaciones normales (texto, fórmulas, código, ej |
 | 14 | eth-msc-data-science | 401-4944-20 Matemática de la ciencia de datos (Mathematics of Data Science) | superficial | importante | hecho | Se escribió L-542 (concentración, JL con demostración, Marchenko-Pastur y BBP medidos, norma nuclear con soft-impute, Cheeger con corte por barrido, NSP y transición de fase de la norma 1). |
 | 15 | ntu-msc-ai | AI6125 Sistemas multiagente (Multi-Agent System) | superficial | importante | hecho | Se amplió C-5404 con red de contratos y FIPA-ACL, agentes BDI, DCOP, asignación óptima contra subasta golosa, núcleo y Shapley, votación (Borda, Condorcet, Arrow, Gibbard-Satterthwaite), código, ejemp |
 | 16 | eth-msc-data-science | 263-5902-00 Visión por computadora (Computer Vision) | superficial | importante | hecho | Se enlazó el tema a L-169, L-170, L-057, L-063, L-043 y L-150, que cubren formación de imagen, calibración, varias vistas, flujo óptico, bordes, detección y segmentación; y se amplió L-169 con puntos  |
@@ -220,16 +220,31 @@ Estado: **hecho** (se escribió o amplió la lección), **espera decisión** (qu
 | 25 | fiuba-ceia | Descripción de imágenes | sin_leccion | importante | hecho | Se escribió la lección nueva L-520, que cubre la descripción de imágenes completa (codificador CNN + decodificador recurrente, atención, entrenamiento, decodificación voraz y en haz, transformers y BL |
 | 26 | eth-cas-ai-data-ml | El hardware de hoy | mal_vinculado | a_medias | hecho | Se reasignó el tema a L-104 y se le sumó un bloque sobre la TPU y los aceleradores especializados (ASIC, MXU, arreglo sistólico) con una tabla CPU, GPU y TPU |
 | 27 | stanford-ai-graduate-certificate | Exact and approximate inference methods | superficial | importante | hecho | Se escribió L-543 (ancho de árbol y mínimo relleno, suma-producto y max-producto, árbol de cliques, BP con ciclos, campo medio y Metropolis-Hastings contra la solución exacta) y se sumó L-112 a la cob |
-| 28 | utn-lic-inteligencia-artificial | Introducción, antecedentes y fundamentación | superficial | a_medias | pendiente | L-064 desarrolla muy bien la pregunta de investigación, los objetivos, el método y el criterio de éxito, pero la introducción, los antecedentes y la fundamentación aparecen solo en una oración, un nod |
+| 28 | utn-lic-inteligencia-artificial | Introducción, antecedentes y fundamentación | superficial | a_medias | hecho | Se amplió L-064 con «Escribir la introducción, los antecedentes y la fundamentación» (modelo CaRS en cuatro párrafos, matriz de antecedentes con fuentes reales, fundamentación con relevancia, benefici |
 | 29 | stanford-cs336 | Gated DeltaNet (y variantes) | superficial | importante | hecho | Se amplió la sección 5 de C-1204 con la derivación de la regla delta como paso de gradiente (tabla de objetivos en línea), la forma por bloques con representación WY verificada contra la recurrente en |
-| 30 | jku-bsc-ai | Seminar in AI | sin_leccion | a_medias | pendiente | El seminario consiste en elegir un tema de investigación, leer los papers principales con criterio, presentarlos frente al grupo y responder preguntas; L-064 trata plantear objetivos y método de un pr |
+| 30 | jku-bsc-ai | Seminar in AI | sin_leccion | a_medias | hecho | Se amplió L-125 con el seminario de investigación de grado (lista de lectura, tres pasadas enlazando L-154, lista de control para criticar un resultado, charla de 20 minutos, preguntas e informe) y un |
 | 31 | utn-lic-inteligencia-artificial | Búsquedas en espacio de estado y en espacio de solución | superficial | a_medias | hecho | Se agregó L-004 al tema y se sumó a L-004 el contraste entre espacio de estados y espacio de soluciones con las 8 reinas planteadas de las dos maneras, código que cuenta los estados de cada formulació |
 | 32 | tsinghua-clase-ia | Algorithm Design 算法设计 | sin_leccion | importante | hecho | Se escribió L-544 (divide y vencerás con teorema maestro y Karatsuba, voraces con argumento de intercambio, programación dinámica con edición, mochila y Bellman-Ford) y se reasignó el tema a L-544, L- |
 | 33 | jku-bsc-ai | Learning from Usergenerated Data | sin_leccion | importante | hecho | Lección nueva L-521 (sistemas de recomendación: colaborativo usuario-usuario e ítem-ítem con similitud a mano, ALS con retroalimentación implícita, por contenido, precisión@k, recall@k y nDCG a mano,  |
 | 34 | duke-aipi | MENG 540 Gestión de industrias de alta tecnología | superficial | omitir | espera decisión | C-1903 da una sección sobre pasar de hacer a liderar y la tabla de Thomas-Kilmann; liderazgo, comunicación, trabajo en equipo y liderazgo ético quedan resumidos. Es gestión, ajena a la IA. |
-| 35 | stanford-mscs-ia | Área C de amplitud: Sistemas (por ejemplo CS 143 Compiladores, CS 144 Introducción a las r | superficial | a_medias | pendiente | CS 144 (L-107, L-108, L-109), CS 229S y CS 349D (C-1205 a C-1210, C-1305, L-563) están completos, pero de CS 143 solo están las fases de análisis (L-092) y un intérprete de juguete en C-5102: falta el |
+| 35 | stanford-mscs-ia | Área C de amplitud: Sistemas (por ejemplo CS 143 Compiladores, CS 144 Introducción a las r | superficial | a_medias | hecho | Lección nueva L-760 (back-end de un compilador: código de tres direcciones y SSA, plegado, propagación, CSE, código muerto, vivacidad, asignación de registros por coloreo con derrames y generación de  |
 | 36 | tsinghua-advanced-computing | Idioma chino (Chinese Language) | superficial | omitir | espera decisión | C-5701 explica qué pide la materia y cómo funciona el idioma (tonos, caracteres, pinyin), pero no enseña chino a ningún nivel; es una materia de idioma ajena a la IA. |
 | 37 | tsinghua-advanced-computing | Cultura y sociedad chinas (Chinese Culture and Society) | superficial | omitir | espera decisión | C-5701 resume los temas que nombra la página y la forma de evaluación, sin desarrollar cultura ni sociedad china; es una materia ajena a la IA. |
+| 38 | imperial-msc-ai | COMP70007 Optimización computacional (Computational Optimisation), primavera | superficial | a_medias | pendiente | C-5903 da un párrafo y un juguete de gradiente contra Newton; convexidad, KKT, Lagrange, métodos de primer y segundo orden y su convergencia están en L-601 y L-078, pero faltan los métodos de orden ce |
+| 39 | imperial-msc-ai | COMP70006 Finanzas computacionales (Computational Finance), otoño | superficial | omitir | espera decisión | C-5904 da el valor del dinero en el tiempo, un árbol binomial y la cartera de mínima varianza; faltan Black-Scholes y la paridad put-call, bonos y duración, CAPM, medidas de riesgo (VaR y CVaR), simul |
+| 40 | imperial-msc-ai | COMP70017 Principios de los registros distribuidos (Principles of Distributed Ledgers), ot | superficial | omitir | espera decisión | C-5904 y L-146 cubren cadenas de bloques, prueba de trabajo y de participación, Merkle y consenso, y C-5904 un AMM; faltan la programación de contratos en Solidity y la EVM, el diseño de aplicaciones  |
+| 41 | imperial-msc-ai | COMP70021 Computación cuántica (Quantum Computing), otoño | superficial | a_medias | pendiente | C-5904 y L-140 cubren qubits, compuertas, entrelazamiento, Deutsch-Jozsa, Grover, Shor y el costo de un qubit lógico; faltan la simulación de sistemas físicos (simulación hamiltoniana y Trotter), el a |
+| 42 | wharton-mba-ia | Contabilidad: ACCT 6110 Fundamentos de contabilidad financiera, o ACCT 6130 Fundamentos de | superficial | omitir | espera decisión | C-6101 resume ACCT 6110/6130 en un bloque (los tres estados, partida doble, devengado y costo relevante con un ejemplo); falta la contabilidad financiera completa (asientos, análisis de estados y nota |
+| 43 | wharton-mba-ia | Finanzas corporativas: FNCE 6110 Finanzas corporativas, o FNCE 6210 Finanzas corporativas  | superficial | omitir | espera decisión | C-6101 desarrolla VPN, TIR y recupero con código y gráfico; CAPM, opciones, eficiencia de mercado, estructura y costo de capital y dividendos van en una línea cada uno. Son finanzas corporativas, ajen |
+| 44 | wharton-mba-ia | Macroeconomía: FNCE 6130 Macroeconomía y el entorno económico global, o FNCE 6230 (media C | superficial | omitir | espera decisión | C-6101 da la descripción de FNCE 6130, la relación de Fisher y por qué deflactar precios para un modelo de demanda; ingreso nacional, dinero, tipo de cambio y políticas de estabilización no se desarro |
+| 45 | wharton-mba-ia | Estudios legales: LGST 6110 Responsabilidad en la gestión global, LGST 6120 Responsabilida | superficial | omitir | espera decisión | C-6101 describe las tres materias y aplica los tres marcos éticos a usar datos de clientes; sistemas legales, gobierno corporativo, soborno, deberes del agente e información privilegiada no se desarro |
+| 46 | wharton-mba-ia | Management: MGMT 6100 Fundamentos de trabajo en equipo y liderazgo, y MGMT 6110 Gestión de | superficial | omitir | espera decisión | C-6101 describe MGMT 6100, 6110 y 6120 y los aplica a la IA en un párrafo; liderazgo, dinámica de equipos y estrategia de empresas establecidas o emergentes no se desarrollan. Es liderazgo y gestión,  |
+| 47 | wharton-mba-ia | Marketing: MKTG 6110 Dirección de marketing, y MKTG 6120 Estrategia de marketing dinámica  | superficial | omitir | espera decisión | C-6101 describe MKTG 6110, 6120 y 6130 (segmentación, mezcla, ciclo de vida, simulación SABRE) en un bloque sin práctica. Es dirección de marketing, ajena a la IA; la parte analítica (segmentar con cl |
+| 48 | wharton-mba-ia | Comunicación gerencial: WHCP 6160 Comunicación gerencial, o WHCP 6180 Comunicación emprend | superficial | omitir | espera decisión | C-6101 describe WHCP 6160 y 6180 y da una estructura de mensaje aplicada a un proyecto de IA; persuasión, presentación y pitch no se practican. Es comunicación, ajena a la IA. |
+| 49 | wharton-mba-ia | MKTG 7370 Neurociencia aplicada a decisiones de negocio | superficial | omitir | espera decisión | C-6102 describe MKTG 7370 y da un concepto central en dos líneas; anatomía cerebral, métodos de medición y sus aplicaciones a publicidad y decisiones no se desarrollan. Es neurociencia aplicada al mar |
+| 50 | wharton-mba-ia | MKTG 7680 Contagioso: cómo prenden las cosas | superficial | omitir | espera decisión | C-6102 describe MKTG 7680 y la cuenta de R mayor o menor que 1; la psicología y sociología de por qué las ideas se difunden no se desarrolla. Es marketing, ajeno a la IA; la difusión en redes con mode |
+| 51 | wharton-mba-ia | MGMT 7310 Estrategia tecnológica | superficial | omitir | espera decisión | C-6103 da la idea de crear y capturar valor en ecosistemas y la aplica al mercado de IA; complementos, apropiabilidad, estándares, disrupción y simulación de estrategia no se desarrollan. Es estrategi |
+| 52 | wharton-mba-ia | MGMT 8020 Cambio, innovación y emprendimiento | superficial | omitir | espera decisión | C-6103 describe MGMT 8020 y la diferencia entre riesgo y ambigüedad; la gestión de startups y equipos emprendedores con simulaciones no se desarrolla. Es emprendimiento, ajeno a la IA; los proyectos d |
 
 ## Ids reservados
 

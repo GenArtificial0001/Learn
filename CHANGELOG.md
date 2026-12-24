@@ -10,6 +10,13 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.88.0] - 2026-12-24
+
+### Agregado
+- **Revisión del Programa de Estudio Learn: maestrías terminadas.** Revisados los 106 temas que faltaban (MSc in Data Science de ETH, MSc in AI de Imperial, Maestría en Explotación de Datos de la UBA y MBA con IA de Wharton): los 372 temas de las 16 maestrías quedaron revisados. Con el criterio del responsable (entra lo necesario para ser experto, venga de donde venga) se escribieron también 5 temas que estaban en espera.
+- **14 lecciones nuevas del Programa de Estudio Learn**: Bayes no paramétrico (L-700), aprendizaje profundo bayesiano y decisiones con incertidumbre (L-701), predicción estructurada en NLP con semianillos (L-702), programación lógica y ASP (L-720), aprendizaje basado en lógica (L-721), explicaciones post hoc: SHAP, LIME y contrafácticos (L-722), causalidad estructural de Pearl (L-723), ML para imágenes médicas (L-724), teoría estadística de la información (L-725), refuerzo sin modelo y mejoras de DQN, DDPG, TD3 y SAC (L-726), análisis multivariado y minería clásica (L-727), especificación de agentes: IRL, GAIL y lógicas (L-728), análisis de supervivencia (L-740) y back-end de un compilador (L-760).
+- **Lecciones ampliadas**: C-0914 (embeddings en Parquet), C-1901 (matemática para ciencia de datos), L-064 (introducción, antecedentes y fundamentación), L-125 (seminario: leer y presentar papers), C-5801 a C-5804 y C-6101 a C-6104. Preguntas nuevas en el examen final y términos nuevos en el diccionario.
+
 ## [1.87.0] - 2026-12-24
 
 ### Agregado

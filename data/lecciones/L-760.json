@@ -1,0 +1,379 @@
+{
+  "id": "L-760",
+  "titulo": "Back-end de un compilador: representación intermedia, optimización, asignación de registros y generación de código",
+  "subtitulo": "Vas a poder convertir un árbol de sintaxis en código de tres direcciones, optimizarlo, asignar registros coloreando un grafo y generar instrucciones que corren en una máquina simulada.",
+  "modulo": "Sintaxis y Semántica de los Lenguajes",
+  "minutos": 50,
+  "nivel": "intermedio",
+  "objetivos": [
+    "Explicar qué hace el back-end de un compilador y por qué se usa una representación intermedia",
+    "Traducir expresiones a código de tres direcciones y reconocer la forma SSA y la función φ",
+    "Aplicar plegado y propagación de constantes, identidades algebraicas, eliminación de subexpresiones comunes y de código muerto, y saber cuándo no son seguras",
+    "Calcular la vivacidad hacia atrás y construir un grafo de interferencia",
+    "Asignar registros por coloreo (simplificar, derramar, seleccionar) y estimar el costo de un derrame",
+    "Generar código para una máquina de registros y comprobarlo, y reconocer estas ideas en el bytecode de Python y en torch.compile"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en esta lección",
+      "md": "En L-092 viste la primera mitad de un compilador: el **análisis léxico** corta el texto en tokens, el **sintáctico** arma el árbol y el **semántico** controla que tenga sentido. Esa mitad se llama *front-end* y termina con un árbol de sintaxis abstracta verificado. Esta lección es la otra mitad, el **back-end**: cómo ese árbol se convierte en instrucciones que una máquina ejecuta rápido.\n\nEl tema lo pide el **área C de amplitud (Sistemas)** de la maestría en Computer Science de Stanford con especialización en IA, que pone como ejemplo **CS 143, Compiladores** (C-5102 explica cómo se arma esa amplitud). Según el Stanford Bulletin, CS 143 cubre análisis léxico, teoría de parsing, tablas de símbolos, sistemas de tipos, alcance y análisis semántico, y además **representaciones intermedias, entornos de ejecución, generación de código y análisis y optimización básicos de programas**; durante la materia se construye un compilador para un lenguaje orientado a objetos simple (en la página del curso, el lenguaje Cool). El programa de clases incluye **generación de código**, **código intermedio y optimización local**, **optimización global** y **asignación de registros**. Esos cuatro temas son los de esta lección:\n\n1. La **representación intermedia** (IR): el código de tres direcciones y la forma SSA.\n2. Las **optimizaciones** clásicas: plegado y propagación de constantes, subexpresiones comunes y eliminación de código muerto, y el análisis de flujo de datos que las sostiene (vivacidad).\n3. La **asignación de registros** por coloreo de grafos, con derrames cuando no alcanzan.\n4. La **generación de código** para una máquina de registros, y cómo lo hace el propio Python.\n\nTodo se hace con un mini compilador en Python que corre sin internet, un ejemplo resuelto a mano y un ejercicio. Para IA importa más de lo que parece: `torch.compile` y los compiladores de modelos aplican estas mismas ideas a grafos de tensores, y entender qué puede y qué no puede optimizar un compilador te ayuda a escribir código que corra rápido en una GPU."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Del árbol a las instrucciones: qué hace el back-end",
+      "md": "Pensá en la línea `imp = base * cant * iva`. El front-end la entiende: sabe que es una asignación, que hay dos multiplicaciones y en qué orden van. Pero un procesador no ejecuta árboles. Ejecuta instrucciones simples, de a una, que leen y escriben **registros**: unas pocas celdas de memoria dentro del procesador, rapidísimas y escasas (un procesador x86-64 tiene 16 registros enteros de 64 bits, como viste en L-142). Todo lo demás vive en la memoria, que es mucho más lenta.\n\nEl back-end resuelve entonces tres problemas:\n\n- **Aplanar.** Pasar del árbol a una lista de pasos chicos, cada uno con una sola operación. Esa lista es la **representación intermedia** (IR, *intermediate representation*).\n- **Mejorar.** Reescribir esa lista para que haga lo mismo con menos trabajo: calcular en tiempo de compilación lo que ya se sabe, no repetir cuentas, borrar lo que nadie usa. Son las **optimizaciones**.\n- **Bajar a la máquina.** Elegir instrucciones reales y decidir qué valor va en qué registro en cada momento. Son la **selección de instrucciones** y la **asignación de registros**.\n\nLa IR es la pieza que hace todo esto manejable. Un compilador moderno no va directo de cada lenguaje a cada procesador: traduce todos los lenguajes de entrada a una IR común, optimiza ahí una sola vez y después genera código para cada procesador. LLVM, por ejemplo, usa una IR que se puede guardar en memoria, en un archivo binario (*bitcode*) o como texto legible, y que está en forma SSA. Clang (C y C++), Rust y Swift generan IR de LLVM y reutilizan sus optimizaciones y sus generadores de código."
+    },
+    {
+      "tipo": "analogia",
+      "titulo": "Una mudanza con un camión chico",
+      "md": "Tenés que mudar una casa con un camión de **tres lugares**. Primero hacés la lista de viajes en pasos simples («llevar la heladera», «llevar la mesa»): es la IR. Después la mejorás: si dos cajas van al mismo lugar, las llevás juntas; si una caja es basura, no la llevás (código muerto); si sabés de antemano que la mesa se desarma, la desarmás antes de salir y no en el camino (plegado de constantes). Por último decidís qué va en el camión en cada viaje: dos muebles que tienen que estar a la vez en la casa nueva no pueden compartir lugar (interferencia). Si en algún momento necesitás cuatro lugares, algo queda en un depósito y lo vas a buscar después: eso es un **derrame**, y cuesta un viaje extra."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "El back-end de un compilador",
+      "mermaid": "flowchart LR\n  A[\"AST verificado: salida del front-end\"] --> B[\"Generar IR: código de tres direcciones\"]\n  B --> C[\"Optimizar: plegado, propagación, subexpresiones comunes\"]\n  C --> D[\"Análisis de vivacidad: qué valor se usa después\"]\n  D --> E[\"Eliminar código muerto\"]\n  E --> F[\"Asignar registros: grafo de interferencia y coloreo\"]\n  F --> G{\"¿Alcanzan los registros?\"}\n  G -- sí --> H[\"Generar instrucciones de máquina\"]\n  G -- no --> I[\"Derramar a memoria: LOAD y STORE extra\"]\n  I --> H",
+      "pie": "El orden es el del mini compilador de la lección. Los compiladores reales repiten varias pasadas de optimización y la selección de instrucciones puede ir antes o después de asignar registros."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "La representación intermedia: código de tres direcciones y SSA",
+      "md": "**Código de tres direcciones.** Cada instrucción tiene a lo sumo un operador y tres «direcciones»: un destino y dos operandos, como `t1 = a * b`. Las expresiones anidadas se aplanan con **temporales** (`t1`, `t2`, …) que inventa el compilador. Para `total = bruto + imp + envio + 0` quedan tres instrucciones: `t5 = bruto + imp`, `t6 = t5 + envio`, `total = t6 + 0`. Así, cada paso es tan simple que se puede analizar, mover o borrar sin pensar en el árbol.\n\n**Bloques básicos y grafo de flujo de control.** Un **bloque básico** es una secuencia de instrucciones sin saltos en el medio: se entra por la primera y se sale por la última. Los `if` y los bucles conectan bloques con flechas, y eso forma el **grafo de flujo de control** (CFG). Las optimizaciones **locales** trabajan dentro de un bloque; las **globales** recorren el CFG entero. Nuestro ejemplo es un solo bloque, para que todo entre en una pantalla.\n\n**Forma SSA.** En *static single assignment* cada variable se asigna **una sola vez** en el texto del programa. Si el código original reasigna `x`, se renombra: `x1 = …`, `x2 = …`. Cuando dos caminos del CFG se juntan (después de un `if`), una función especial **φ** (*phi*) elige el valor según por dónde se llegó: `x3 = φ(x1, x2)`. La ventaja es enorme: cada uso tiene exactamente una definición, así que propagar constantes, encontrar subexpresiones comunes o detectar código muerto se vuelve una búsqueda directa. Por eso LLVM y la mayoría de los compiladores modernos optimizan en SSA. En nuestro ejemplo cada nombre se asigna una vez, así que ya está en SSA sin φ, y eso es lo que permite que el optimizador reemplace un nombre por su valor sin miedo a que cambie después.\n\n**Máquina de pila o de registros.** Hay dos estilos de IR de bajo nivel. En una **máquina de pila** las instrucciones toman sus operandos de una pila (`LOAD_NAME base`, `LOAD_NAME cant`, `BINARY_OP *`): el bytecode de CPython es así, y el código es compacto y fácil de generar. En una **máquina de registros** cada instrucción nombra dónde lee y dónde escribe (`MUL R0, R0, R1`): se parece más al procesador real y deja optimizar el uso de registros. La tabla de abajo compara las representaciones de una misma línea."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Una línea, cuatro representaciones: imp = base * cant * iva",
+      "columnas": [
+        "Representación",
+        "Cómo se ve",
+        "Para qué sirve"
+      ],
+      "filas": [
+        [
+          "Árbol de sintaxis abstracta",
+          "`Assign(imp, BinOp(BinOp(base * cant) * iva))`",
+          "Lo arma el front-end; sirve para el análisis semántico (L-092)"
+        ],
+        [
+          "Tres direcciones",
+          "`t2 = base * cant` · `imp = t2 * iva`",
+          "Optimizar: cada paso tiene una sola operación"
+        ],
+        [
+          "Bytecode de pila (CPython)",
+          "`LOAD_NAME base` · `LOAD_NAME cant` · `BINARY_OP *` · `LOAD_NAME iva` · `BINARY_OP *` · `STORE_NAME imp`",
+          "Compacto y fácil de interpretar"
+        ],
+        [
+          "Máquina de registros",
+          "`MUL R0, R0, R1` · `MUL R2, R0, #0.21`",
+          "Cercano al procesador; la constante ya está plegada"
+        ]
+      ],
+      "pie": "Las filas de tres direcciones y de registros salen del mini compilador de la lección (la de registros, después de optimizar). La de CPython es la salida real de `dis` en Python 3.13, que aparece más abajo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Optimizaciones: hacer lo mismo con menos trabajo",
+      "md": "Una optimización es correcta si el programa optimizado produce **exactamente los mismos resultados observables** que el original. Las cuatro más clásicas, todas presentes en el mini compilador:\n\n- **Plegado de constantes** (*constant folding*): si los dos operandos son constantes, la cuenta se hace al compilar. `21 * 1 / 100` se reemplaza por `0.21` y `250 * 2` por `500`.\n- **Propagación de constantes y de copias**: si `iva = 0.21`, cada uso posterior de `iva` se reemplaza por `0.21`; si `total = t6`, los usos de `total` pueden leer `t6`. Esto destapa más plegados.\n- **Identidades algebraicas**: `x + 0`, `x * 1` y `x - 0` son `x`. Ojo con las que parecen inocentes: `x * 0 = 0` no vale en punto flotante si `x` puede ser infinito o NaN, y reordenar sumas de flotantes cambia el redondeo. Por eso los compiladores no las aplican salvo que les des permiso (opciones de «matemática rápida»).\n- **Eliminación de subexpresiones comunes** (CSE): si `base * cant` ya se calculó y ni `base` ni `cant` cambiaron, la segunda vez se reutiliza el resultado. La técnica local se llama **numeración de valores**: se guarda una tabla de «operación y operandos → quién tiene ese valor». Si la operación es conmutativa, `base * cant` y `cant * base` son la misma clave.\n- **Eliminación de código muerto** (DCE): una instrucción cuyo resultado nadie usa después, y que no tiene efectos (no imprime, no escribe en memoria compartida), se borra. Para saber si «nadie lo usa después» hace falta el análisis de vivacidad.\n\n**Análisis de vivacidad.** Una variable está **viva** en un punto si su valor actual puede leerse más adelante antes de ser reescrito. Se calcula **hacia atrás**: al final solo están vivas las salidas del programa; al pasar por una instrucción `d = a op b` de abajo hacia arriba, `d` deja de estar viva (se está definiendo ahí) y `a` y `b` pasan a estarlo (se usan ahí). En un CFG con bucles se itera hasta que los conjuntos no cambian: es un **análisis de flujo de datos**, y las ecuaciones de abajo son su forma general. El mismo análisis sirve para dos cosas: borrar código muerto (si `d` no está viva después de definirse, la instrucción sobra) y asignar registros (dos variables vivas a la vez no pueden compartir registro)."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "Vivacidad: las ecuaciones de flujo de datos",
+      "tex": "\\mathrm{in}[n] = \\mathrm{use}[n] \\cup \\big(\\mathrm{out}[n] \\setminus \\mathrm{def}[n]\\big) \\qquad \\mathrm{out}[n] = \\bigcup_{s \\,\\in\\, \\mathrm{suc}(n)} \\mathrm{in}[s]",
+      "pie": "use[n]: variables que lee la instrucción n; def[n]: la que escribe; suc(n): las instrucciones que pueden ejecutarse después. Se resuelven de atrás hacia adelante hasta que nada cambia (punto fijo)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Asignación de registros: interferencia y coloreo",
+      "md": "La IR usa todas las variables y temporales que quiera, como si hubiera infinitos registros. El procesador tiene pocos. La **asignación de registros** decide qué valor va en qué registro, y es una de las optimizaciones que más impacto tiene, porque un acceso a memoria cuesta mucho más que uno a registro.\n\n**El grafo de interferencia.** Cada variable es un nodo. Dos variables **interfieren** (hay una arista entre ellas) si una se define en un punto donde la otra sigue viva: en ese momento las dos tienen que existir a la vez, así que no pueden compartir registro. Variables que nunca se pisan sí pueden compartirlo: en el ejemplo, `bruto`, `t5`, `t6` y `total` terminan todas en `R0`.\n\n**Coloreo.** Asignar *k* registros es pintar el grafo con *k* colores sin que dos vecinos tengan el mismo. Decidir si un grafo se puede pintar con *k* colores es NP-completo (para *k* de 3 en adelante), así que se usan heurísticas. La más conocida, que propuso Gregory Chaitin a comienzos de los años ochenta, tiene dos fases:\n\n1. **Simplificar.** Si un nodo tiene menos de *k* vecinos, seguro que se va a poder pintar (siempre le queda un color libre). Se lo saca del grafo y se lo apila. Sacarlo baja el grado de sus vecinos, y eso destraba otros.\n2. **Derramar si hace falta.** Si todos los nodos que quedan tienen *k* o más vecinos, se elige uno para **derramar** (*spill*): vivirá en memoria. La elección busca el que más vecinos tiene (libera más aristas) y el que menos se usa (cuesta menos ir a buscarlo); nuestro mini compilador mira solo los vecinos.\n3. **Seleccionar.** Se desapilan los nodos y a cada uno se le da el color más bajo que no tenga ningún vecino ya pintado.\n\nUna variable derramada se guarda con `STORE` después de calcularse y se trae con `LOAD` antes de cada uso, en registros reservados para eso. Por eso en el ejemplo, con **3 registros** el programa entra entero y con **2** aparece un `STORE` y un `LOAD` extra.\n\n**Otras formas.** Los compiladores que tienen que ser rápidos al compilar (por ejemplo, los compiladores en tiempo de ejecución, JIT) usan **escaneo lineal** (*linear scan*): ordenan los intervalos de vida y asignan en una pasada, un poco peor pero mucho más rápido. Y la **fusión de copias** (*coalescing*) intenta poner en el mismo registro los dos lados de una copia `a = b`, para que la copia desaparezca: en el ejemplo, `total = t6` no genera ninguna instrucción porque los dos quedaron en `R0`."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Generación de código: de la IR a la máquina",
+      "md": "Con los registros decididos, cada instrucción de tres direcciones se traduce a una o más instrucciones de la máquina destino. Nuestra máquina de juguete tiene seis: `LOAD` y `STORE` (memoria ↔ registro), `MOV`, `ADD`, `SUB`, `MUL` y `DIV`, que aceptan registros o constantes inmediatas (`#500`). Un procesador real agrega tres problemas que en el ejemplo no aparecen:\n\n- **Selección de instrucciones**: el procesador puede tener instrucciones que hacen dos cosas a la vez (multiplicar y sumar en una, cargar desde una dirección calculada), y elegir bien reduce instrucciones. Se hace cubriendo el árbol de la IR con «moldes» de instrucciones.\n- **Convenciones de llamada**: al llamar a una función, en qué registros van los argumentos, cuáles tiene que guardar quien llama y cuáles quien es llamado, y cómo se arma el marco en la pila (el **entorno de ejecución** que nombra CS 143; la memoria y la pila de un proceso están en L-142).\n- **Planificación de instrucciones**: reordenar instrucciones independientes para que el procesador no espere el resultado de una operación lenta.\n\nAl final suele pasar una **optimización de mirilla** (*peephole*): mirar ventanas de dos o tres instrucciones y reemplazar patrones malos por buenos. La más simple, que hace nuestro generador, es no emitir `MOV R0, R0`.\n\nEl código de abajo junta todo: usa el módulo `ast` de Python como front-end (el mismo de L-092), genera código de tres direcciones, optimiza, elimina código muerto, construye el grafo de interferencia, colorea con 3 y con 2 registros, genera las instrucciones y las **ejecuta en un simulador** para comprobar que el resultado coincide con el que da Python. Esa última verificación es la que hacen en serio los equipos de compiladores: probar que el programa optimizado y el original dan lo mismo."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "minicompilador.py: IR, optimización, vivacidad, registros y código",
+      "lenguaje": "python",
+      "codigo": "import ast\n\nFUENTE = \"\"\"\niva = 21 * 1 / 100\nbruto = base * cant\nimp = base * cant * iva\nenvio = 250 * 2 + cant * 10\nsin_uso = bruto * 3\ntotal = bruto + imp + envio + 0\n\"\"\"\nENTRADAS, SALIDAS = [\"base\", \"cant\"], [\"total\"]\nOPS = {ast.Add: \"+\", ast.Sub: \"-\", ast.Mult: \"*\", ast.Div: \"/\"}\nCALC = {\"+\": lambda a, b: a + b, \"-\": lambda a, b: a - b,\n        \"*\": lambda a, b: a * b, \"/\": lambda a, b: a / b}\n\n# 1) Front-end (módulo ast de Python) -> código de tres direcciones: (destino, op, a, b)\ndef a_tres_direcciones(fuente):\n    codigo, n = [], [0]\n    def expr(nodo, destino=None):\n        if isinstance(nodo, ast.Constant): return nodo.value\n        if isinstance(nodo, ast.Name): return nodo.id\n        a, b = expr(nodo.left), expr(nodo.right)\n        if destino is None:\n            n[0] += 1; destino = f\"t{n[0]}\"\n        codigo.append((destino, OPS[type(nodo.op)], a, b))\n        return destino\n    for st in ast.parse(fuente).body:\n        x = st.targets[0].id\n        r = expr(st.value, x)\n        if r != x: codigo.append((x, \"copia\", r, None))\n    return codigo\n\n# 2) Optimización local: plegado y propagación de constantes y copias,\n#    identidades algebraicas y subexpresiones comunes (numeración de valores)\ndef optimizar(codigo):\n    valor, vistas, salida = {}, {}, []\n    for d, op, a, b in codigo:\n        a, b = valor.get(a, a), valor.get(b, b)\n        num = lambda v: isinstance(v, (int, float))\n        if op == \"copia\":\n            valor[d] = a; salida.append((d, \"copia\", a, None)); continue\n        if num(a) and num(b):                                   # plegado de constantes\n            valor[d] = CALC[op](a, b); salida.append((d, \"copia\", valor[d], None)); continue\n        if (op == \"+\" and b == 0) or (op in \"*/\" and b == 1) or (op == \"-\" and b == 0):\n            valor[d] = a; salida.append((d, \"copia\", a, None)); continue\n        if (op == \"+\" and a == 0) or (op == \"*\" and a == 1):\n            valor[d] = b; salida.append((d, \"copia\", b, None)); continue\n        clave = (op,) + (tuple(sorted(map(str, (a, b)))) if op in \"+*\" else (str(a), str(b)))\n        if clave in vistas:                                     # subexpresión común\n            valor[d] = vistas[clave]; salida.append((d, \"copia\", vistas[clave], None)); continue\n        vistas[clave] = d\n        salida.append((d, op, a, b))\n    return salida\n\n# 3) Eliminación de código muerto con vivacidad hacia atrás\ndef eliminar_muerto(codigo, salidas):\n    vivas, quedan = set(salidas), []\n    for ins in reversed(codigo):\n        d, op, a, b = ins\n        if d in vivas:\n            quedan.append(ins); vivas.discard(d)\n            vivas |= {v for v in (a, b) if isinstance(v, str)}\n    return quedan[::-1]\n\n# 4) Asignación de registros: vivacidad -> grafo de interferencia -> coloreo (Chaitin)\ndef interferencias(codigo, salidas):\n    vivas, g = set(salidas), {}\n    for d, op, a, b in reversed(codigo):\n        g.setdefault(d, set())\n        for v in vivas - {d}:\n            g[d].add(v); g.setdefault(v, set()).add(d)\n        vivas = (vivas - {d}) | {v for v in (a, b) if isinstance(v, str)}\n    for v in vivas:                                             # entradas vivas al comenzar\n        g.setdefault(v, set()).update(vivas - {v})\n        for w in vivas - {v}: g.setdefault(w, set()).add(v)\n    return g\n\ndef colorear(g, k):\n    g2, pila, derramadas = {v: set(n) for v, n in g.items()}, [], []\n    while g2:\n        v = next((v for v in g2 if len(g2[v]) < k), None)       # simplificar\n        if v is None:                                           # derramar el de más vecinos\n            v = max(g2, key=lambda x: len(g2[x])); derramadas.append(v)\n        else:\n            pila.append(v)\n        for w in g2.pop(v): g2[w].discard(v)\n    color = {}\n    for v in reversed(pila):                                    # seleccionar\n        usados = {color[w] for w in g[v] if w in color}\n        color[v] = min(c for c in range(k) if c not in usados)\n    return color, derramadas\n\n# 5) Generación de código para una máquina de registros (S0 y S1 quedan para derrames)\ndef generar(codigo, color):\n    reg = lambda v: f\"R{color[v]}\"\n    asm = [f\"LOAD  {reg(v)}, [{v}]\" for v in ENTRADAS if v in color]\n    def leer(v, s):\n        if not isinstance(v, str): return f\"#{v}\"\n        if v in color: return reg(v)\n        asm.append(f\"LOAD  {s}, [{v}]\"); return s\n    for d, op, a, b in codigo:\n        ra = leer(a, \"S0\"); rb = leer(b, \"S1\") if b is not None else None\n        rd = reg(d) if d in color else \"S0\"\n        nombre = {\"+\": \"ADD\", \"-\": \"SUB\", \"*\": \"MUL\", \"/\": \"DIV\"}.get(op, \"MOV\")\n        if not (nombre == \"MOV\" and rd == ra):                   # mirilla: MOV R0, R0 sobra\n            asm.append(f\"{nombre:5s} {rd}, {ra}\" + (f\", {rb}\" if rb else \"\"))\n        if d not in color: asm.append(f\"STORE [{d}], S0\")\n    asm += [f\"STORE [{v}], {reg(v)}\" for v in SALIDAS if v in color]\n    return asm\n\ndef ejecutar(asm, memoria):                                     # simulador de la máquina\n    r = {}\n    val = lambda x: float(x[1:]) if x.startswith(\"#\") else r[x]\n    for linea in asm:\n        op, args = linea.split(None, 1); args = [x.strip() for x in args.split(\",\")]\n        if op == \"LOAD\": r[args[0]] = memoria[args[1][1:-1]]\n        elif op == \"STORE\": memoria[args[0][1:-1]] = r[args[1]]\n        elif op == \"MOV\": r[args[0]] = val(args[1])\n        else: r[args[0]] = CALC[{\"ADD\": \"+\", \"SUB\": \"-\", \"MUL\": \"*\", \"DIV\": \"/\"}[op]](val(args[1]), val(args[2]))\n    return memoria\n\ntac = a_tres_direcciones(FUENTE)\nopt = optimizar(tac)\nfinal = eliminar_muerto(opt, SALIDAS)\nmuestra = lambda c: \"\\n\".join(f\"  {d} = {a}\" if op == \"copia\" else f\"  {d} = {a} {op} {b}\" for d, op, a, b in c)\nprint(f\"Tres direcciones ({len(tac)} instrucciones):\\n{muestra(tac)}\")\nprint(f\"Optimizado y sin código muerto ({len(final)}):\\n{muestra(final)}\")\ng = interferencias(final, SALIDAS)\nprint(\"Interferencias:\", {v: sorted(n) for v, n in sorted(g.items())})\nesperado = {\"base\": 1000.0, \"cant\": 3.0}\nexec(FUENTE, {}, esperado)\nfor k in (3, 2):\n    color, derr = colorear(g, k)\n    asm = generar(final, color)\n    mem = ejecutar(asm, {\"base\": 1000.0, \"cant\": 3.0})\n    print(f\"\\nk = {k} registros: colores {color}, derramadas {derr}, {len(asm)} instrucciones\")\n    print(\"\\n\".join(\"  \" + l for l in asm))\n    print(f\"  total = {mem['total']}  (Python: {esperado['total']})\")",
+      "salida": "Tres direcciones (12 instrucciones):\n  t1 = 21 * 1\n  iva = t1 / 100\n  bruto = base * cant\n  t2 = base * cant\n  imp = t2 * iva\n  t3 = 250 * 2\n  t4 = cant * 10\n  envio = t3 + t4\n  sin_uso = bruto * 3\n  t5 = bruto + imp\n  t6 = t5 + envio\n  total = t6 + 0\nOptimizado y sin código muerto (7):\n  bruto = base * cant\n  imp = bruto * 0.21\n  t4 = cant * 10\n  envio = 500 + t4\n  t5 = bruto + imp\n  t6 = t5 + envio\n  total = t6\nInterferencias: {'base': ['cant'], 'bruto': ['cant', 'envio', 'imp', 't4'], 'cant': ['base', 'bruto', 'imp'], 'envio': ['bruto', 'imp', 't5'], 'imp': ['bruto', 'cant', 'envio', 't4'], 't4': ['bruto', 'imp'], 't5': ['envio'], 't6': [], 'total': []}\n\nk = 3 registros: colores {'base': 0, 'cant': 1, 'imp': 0, 'bruto': 2, 't4': 1, 'envio': 1, 't5': 0, 't6': 0, 'total': 0}, derramadas [], 9 instrucciones\n  LOAD  R0, [base]\n  LOAD  R1, [cant]\n  MUL   R2, R0, R1\n  MUL   R0, R2, #0.21\n  MUL   R1, R1, #10\n  ADD   R1, #500, R1\n  ADD   R0, R2, R0\n  ADD   R0, R0, R1\n  STORE [total], R0\n  total = 4160.0  (Python: 4160.0)\n\nk = 2 registros: colores {'cant': 0, 'imp': 1, 't4': 0, 'envio': 0, 'base': 1, 't5': 1, 't6': 0, 'total': 0}, derramadas ['bruto'], 12 instrucciones\n  LOAD  R1, [base]\n  LOAD  R0, [cant]\n  MUL   S0, R1, R0\n  STORE [bruto], S0\n  LOAD  S0, [bruto]\n  MUL   R1, S0, #0.21\n  MUL   R0, R0, #10\n  ADD   R0, #500, R0\n  LOAD  S0, [bruto]\n  ADD   R1, S0, R1\n  ADD   R0, R1, R0\n  STORE [total], R0\n  total = 4160.0  (Python: 4160.0)",
+      "pie": "Corre con la biblioteca estándar de Python. Supone un solo bloque básico y que cada nombre se asigna una vez (forma SSA sin φ). Las entradas `base` y `cant` arrancan en memoria y se cargan al comienzo; S0 y S1 son registros reservados para los derrames. Con 2 registros se derrama `imp`: hay empate de vecinos con `bruto` y el código elige el primero que encuentra."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: optimizar, analizar vivacidad y colorear con 2 registros",
+      "md": "Seguimos el programa del código. Entradas: `base` y `cant`; salida: `total`.",
+      "pasos": [
+        "**Tres direcciones.** Las 6 líneas dan 12 instrucciones: cada operación anidada genera un temporal (`t1` a `t6`) y la última operación de cada línea escribe directo en su variable.",
+        "**Plegado.** `t1 = 21 * 1` → 21; `iva = t1 / 100` → con `t1` propagado, `21 / 100` = **0.21**. `t3 = 250 * 2` → **500**. Las tres quedan como copias de constantes.",
+        "**Subexpresión común.** `t2 = base * cant` tiene la misma clave que `bruto = base * cant`: `t2` pasa a ser una copia de `bruto`, y `imp = t2 * iva` queda `imp = bruto * 0.21`.",
+        "**Identidad.** `total = t6 + 0` queda `total = t6`. Y `envio = t3 + t4` queda `envio = 500 + t4`.",
+        "**Código muerto.** Recorriendo hacia atrás desde `total`: se necesitan `t6`, `t5`, `envio`, `t4`, `imp` y `bruto`. `sin_uso` no la usa nadie, y las copias `t1`, `iva`, `t2` y `t3` ya no se leen porque sus valores se propagaron. Quedan **7 instrucciones**.",
+        "**Vivacidad hacia atrás** (vivas *después* de cada instrucción): 7 `total = t6` → {total}; 6 `t6 = t5 + envio` → {t6}; 5 `t5 = bruto + imp` → {t5, envio}; 4 `envio = 500 + t4` → {bruto, imp, envio}; 3 `t4 = cant * 10` → {bruto, imp, t4}; 2 `imp = bruto * 0.21` → {bruto, imp, cant}; 1 `bruto = base * cant` → {bruto, cant}. Antes de la 1: {base, cant}.",
+        "**Interferencias.** Cada destino choca con lo que está vivo después de definirse: bruto–cant (1); imp–bruto, imp–cant (2); t4–bruto, t4–imp (3); envio–bruto, envio–imp (4); t5–envio (5); y base–cant porque las dos están vivas al entrar. Grados: bruto 4, imp 4, cant 3, envio 3, t4 2, base 1, t5 1, t6 0, total 0.",
+        "**Simplificar con k = 2.** Salen base, t5, t6 y total (menos de 2 vecinos). Quedan bruto (4: cant, imp, t4, envio), imp (4), cant (2: bruto, imp), envio (2) y t4 (2): ninguno con menos de 2. Hay que **derramar**: empatan bruto e imp con 4; el código elige **imp**.",
+        "**Seguir simplificando.** Sin imp, cant, envio y t4 quedan con un solo vecino (bruto) y salen; después sale bruto. Al desapilar y pintar con los colores 0 y 1, los vecinos siempre quedan distintos: cant = 0, bruto = 1, t4 = 0, envio = 0, base = 1, t5 = 1, t6 = 0, total = 0. Es lo que imprime el código.",
+        "**Costo del derrame.** Con 3 registros el programa usa 9 instrucciones y 3 accesos a memoria (dos LOAD de las entradas y el STORE del resultado). Con 2 registros son 11 instrucciones y 5 accesos: el STORE de `imp` después de calcularlo y su LOAD antes de usarlo. Resultado en los dos casos: 1000 × 3 = 3000; 3000 × 0,21 = 630; 3 × 10 + 500 = 530; 3000 + 630 + 530 = **4160**, igual que Python."
+      ]
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Grafo de interferencia del ejemplo",
+      "mermaid": "flowchart LR\n  base[\"base\"] --- cant[\"cant\"]\n  cant --- bruto[\"bruto\"]\n  cant --- imp[\"imp\"]\n  bruto --- imp\n  bruto --- t4[\"t4\"]\n  imp --- t4\n  bruto --- envio[\"envio\"]\n  imp --- envio\n  envio --- t5[\"t5\"]\n  t6[\"t6\"]\n  total[\"total\"]",
+      "pie": "Una arista une dos variables que están vivas a la vez. bruto e imp tienen 4 vecinos cada una: con 2 registros, una de las dos tiene que ir a memoria. t6 y total no chocan con nadie y comparten R0 con bruto (k = 3) o con cant (k = 2)."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Instrucciones y accesos a memoria en cada etapa del ejemplo",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "Tres direcciones",
+            "Optimizado, sin código muerto",
+            "Máquina con 3 registros",
+            "Máquina con 2 registros"
+          ],
+          "datasets": [
+            {
+              "label": "Instrucciones",
+              "data": [
+                12,
+                7,
+                9,
+                11
+              ]
+            },
+            {
+              "label": "Accesos a memoria (LOAD y STORE)",
+              "data": [
+                null,
+                null,
+                3,
+                5
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "beginAtZero": true,
+              "title": {
+                "display": true,
+                "text": "Cantidad"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Calculado con el mini compilador de la lección (contando las líneas que imprime en cada etapa). El código de máquina tiene más instrucciones que la IR optimizada porque suma la carga de las entradas y la escritura del resultado; el derrame agrega un STORE y un LOAD."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "El compilador de Python hace lo mismo: mirarlo con dis",
+      "lenguaje": "python",
+      "codigo": "import dis\n\ncodigo = \"\"\"\niva = 21 * 1 / 100\ntotal = base * cant * iva\nif False:\n    nunca = 1\n\"\"\"\ndis.dis(compile(codigo, \"<learn>\", \"exec\"))",
+      "salida": "  0           RESUME                   0\n\n  2           LOAD_CONST               0 (0.21)\n              STORE_NAME               0 (iva)\n\n  3           LOAD_NAME                1 (base)\n              LOAD_NAME                2 (cant)\n              BINARY_OP                5 (*)\n              LOAD_NAME                0 (iva)\n              BINARY_OP                5 (*)\n              STORE_NAME               3 (total)\n\n  4           RETURN_CONST             1 (None)",
+      "pie": "Salida real con Python 3.13. El bytecode es un detalle de implementación de CPython y puede cambiar entre versiones, así que en otra versión vas a ver nombres o números distintos."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Qué muestra el bytecode de Python y dónde más vas a ver estas ideas",
+      "md": "La salida de `dis` confirma tres cosas de la lección con un compilador real:\n\n- **Plegado de constantes**: `21 * 1 / 100` no aparece como dos operaciones; CPython ya guardó `0.21` como constante (`LOAD_CONST 0.21`).\n- **Código muerto**: el bloque `if False:` desapareció entero; no hay ninguna instrucción para `nunca = 1`.\n- **Máquina de pila**: `base * cant * iva` se ejecuta apilando `base` y `cant`, aplicando `BINARY_OP *` (que saca dos valores y apila el resultado), apilando `iva` y multiplicando otra vez. No hay registros que asignar, porque la pila los reemplaza: es más simple de generar, a cambio de más instrucciones y de que el intérprete haga más trabajo en cada una.\n\nLo que **no** hace CPython es eliminar la subexpresión común ni propagar `iva` a la línea siguiente: en Python un nombre global puede cambiar en cualquier momento (otra función o un módulo pueden reasignarlo), así que el compilador no puede suponer que `iva` sigue valiendo 0.21. Es el mismo motivo por el que la forma SSA y la ausencia de efectos son tan valiosas: sin ellas, el optimizador no puede probar que un cambio es seguro.\n\n**En IA.** Los compiladores de modelos aplican el mismo esquema a un grafo de operaciones con tensores: capturan el programa en una IR, la optimizan y generan código para la GPU. El tutorial de `torch.compile` lo describe como compilar en tiempo de ejecución (JIT) el código de PyTorch a **kernels optimizados**, y atribuye la mejora a **reducir el costo de Python y las lecturas y escrituras en la memoria de la GPU**. Esto último es la versión con tensores de lo que viste con los registros: si dos operaciones seguidas se hacen en un mismo kernel, el tensor intermedio no tiene que ir a la memoria y volver, igual que un valor que se queda en un registro en lugar de derramarse. Y las **rupturas de grafo** (*graph breaks*) que menciona el tutorial son, otra vez, lugares donde el compilador no puede probar qué hace el código Python y tiene que dejar de optimizar ahí. En los sistemas de inferencia de LLM (C-1205 y siguientes) estos compiladores son una pieza central del costo por token."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Errores comunes",
+      "columnas": [
+        "Error",
+        "Por qué está mal",
+        "Cómo evitarlo"
+      ],
+      "filas": [
+        [
+          "Aplicar `x * 0 = 0` o reordenar sumas con flotantes",
+          "Con infinito o NaN el resultado cambia, y la suma de flotantes no es asociativa (L-142), así que reordenarla cambia el redondeo",
+          "Aplicar identidades solo cuando el tipo lo permite; en flotantes, solo las exactas como `x * 1`"
+        ],
+        [
+          "Propagar un valor que puede cambiar",
+          "Si la variable se reasigna o la modifica otra función, el reemplazo da otro resultado",
+          "Trabajar en SSA y no propagar a través de llamadas o memoria compartida sin análisis"
+        ],
+        [
+          "Borrar una instrucción con efectos porque «nadie usa el resultado»",
+          "Un `print` o una escritura en memoria es observable aunque no se lea",
+          "Eliminar solo instrucciones puras (sin efectos)"
+        ],
+        [
+          "Calcular la vivacidad hacia adelante",
+          "Si una variable se usa depende de lo que viene después",
+          "Recorrer hacia atrás, desde las salidas"
+        ],
+        [
+          "Confundir «interfieren» con «aparecen en la misma instrucción»",
+          "`total = t6` usa las dos, pero no están vivas a la vez y pueden compartir registro",
+          "Interferencia = el destino choca con lo vivo después de definirse"
+        ],
+        [
+          "Creer que derramar es un error",
+          "Es la salida normal cuando no alcanzan los registros; solo cuesta accesos a memoria",
+          "Elegir para derramar lo que tiene más vecinos y se usa menos"
+        ],
+        [
+          "Optimizar sin probar",
+          "Un optimizador con un error rompe programas correctos",
+          "Comparar siempre la salida optimizada contra la original, como hace el simulador"
+        ]
+      ]
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: compilá a mano un programa de cinco líneas",
+      "md": "Programa con entradas `x` e `y` y salida `e`:\n\n```\na = x + y\nb = y + x\nc = a * 2 * 1\nd = 7 - 7\ne = c + b + d\n```",
+      "pasos": [
+        "Escribí el código de tres direcciones (con temporales para las operaciones anidadas).",
+        "Aplicá plegado de constantes, identidades, subexpresiones comunes (recordá que la suma es conmutativa) y eliminación de código muerto. ¿Cuántas instrucciones quedan?",
+        "Calculá la vivacidad hacia atrás y dibujá el grafo de interferencia, sin olvidar las entradas.",
+        "¿Cuántos registros hacen falta como mínimo? Pintá el grafo con ese número.",
+        "Escribí el código de la máquina de juguete y calculá `e` para x = 4 e y = 5.",
+        "Comprobá todo cambiando `FUENTE`, `ENTRADAS` y `SALIDAS` en el mini compilador."
+      ],
+      "listo": "Está bien si quedan 4 instrucciones, el grafo tiene dos aristas (x–y y a–t1), alcanzan 2 registros, el código de máquina tiene 6 instrucciones y da e = 27.",
+      "solucion": "**1.** `a = x + y`, `b = y + x`, `t1 = a * 2`, `c = t1 * 1`, `d = 7 - 7`, `t2 = c + b`, `e = t2 + d`: 7 instrucciones.\n\n**2.** `b = y + x` tiene la misma clave que `a` (suma conmutativa): `b` se vuelve copia de `a`. `c = t1 * 1` es copia de `t1`. `d = 7 - 7` se pliega a 0. Propagando: `t2 = t1 + a` y `e = t2 + 0`, que es copia de `t2`. El código muerto elimina las copias que ya nadie lee (`b`, `c`, `d`). Quedan **4**: `a = x + y`, `t1 = a * 2`, `t2 = t1 + a`, `e = t2`.\n\n**3.** Vivas después de cada instrucción: `e = t2` → {e}; `t2 = t1 + a` → {t2}; `t1 = a * 2` → {t1, a}; `a = x + y` → {a}; al entrar: {x, y}. Aristas: **a–t1** (t1 se define con a viva) y **x–y** (vivas a la vez al entrar).\n\n**4.** Hay aristas, así que 1 registro no alcanza; con **2** sí: x = 0, y = 1, a = 0, t1 = 1, t2 = 0, e = 0.\n\n**5.** `LOAD R0, [x]` · `LOAD R1, [y]` · `ADD R0, R0, R1` · `MUL R1, R0, #2` · `ADD R0, R1, R0` · `STORE [e], R0` (6 instrucciones; `e = t2` no genera nada porque los dos están en R0). Con x = 4 e y = 5: a = 9, t1 = 18, t2 = 27, **e = 27**.\n\n**6.** El mini compilador imprime exactamente estas cuatro instrucciones, las dos aristas, los mismos colores y `e = 27.0 (Python: 27.0)`."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "El back-end convierte un árbol en instrucciones en tres movimientos: **aplanar** a una representación intermedia simple (tres direcciones, idealmente en **SSA**), **mejorar** con optimizaciones que conservan el resultado (plegado, propagación, subexpresiones comunes, código muerto) y **bajar a la máquina** asignando registros. La pieza que une todo es el **análisis de vivacidad**: dice qué código sobra y qué valores no pueden compartir registro. La asignación de registros es **colorear un grafo de interferencia**; cuando los colores no alcanzan, se **derrama** a memoria y se paga en accesos. Python, LLVM y `torch.compile` hacen lo mismo con distintas IR, y todos dependen de poder **probar** que un cambio es seguro."
+    }
+  ],
+  "resumen": [
+    "El **back-end** toma el árbol verificado del front-end (L-092) y lo convierte en instrucciones: aplanar a una **representación intermedia**, optimizar y bajar a la máquina.",
+    "El **código de tres direcciones** tiene una operación por instrucción y usa temporales; en **SSA** cada variable se asigna una vez y φ junta valores de caminos distintos, lo que simplifica las optimizaciones (LLVM optimiza en SSA).",
+    "**Plegado** y **propagación** de constantes, **identidades**, **subexpresiones comunes** (numeración de valores) y **eliminación de código muerto** hacen lo mismo con menos trabajo, siempre que conserven el resultado (cuidado con los flotantes y los efectos).",
+    "La **vivacidad** se calcula hacia atrás con ecuaciones de flujo de datos; dos variables vivas a la vez **interfieren**.",
+    "Asignar *k* registros es **colorear** el grafo de interferencia: se simplifican los nodos con menos de *k* vecinos y, si no queda ninguno, se **derrama** uno a memoria; en el ejemplo, pasar de 3 a 2 registros agrega un STORE y un LOAD.",
+    "CPython pliega constantes y borra código muerto pero no propaga nombres, porque pueden cambiar; `torch.compile` aplica el mismo esquema a tensores para ahorrar lecturas y escrituras en la memoria de la GPU."
+  ],
+  "glosario": [
+    {
+      "es": "Compilador",
+      "en": "compiler",
+      "def": "Programa que traduce código de un lenguaje a otro, en un front-end que analiza y un back-end que optimiza y genera código."
+    },
+    {
+      "es": "Árbol de sintaxis abstracta",
+      "en": "abstract syntax tree",
+      "def": "Árbol con la estructura esencial del programa; es la entrada del back-end."
+    },
+    {
+      "es": "Representación intermedia",
+      "en": "intermediate representation",
+      "def": "Forma del programa entre el código fuente y el de máquina, pensada para analizarla y optimizarla, como el código de tres direcciones o la IR de LLVM."
+    },
+    {
+      "es": "Plegado de constantes",
+      "en": "constant folding",
+      "def": "Optimización que calcula al compilar las operaciones cuyos operandos ya se conocen, como 250 * 2."
+    },
+    {
+      "es": "Eliminación de código muerto",
+      "en": "dead code elimination",
+      "def": "Optimización que borra instrucciones sin efectos cuyo resultado nadie usa después."
+    },
+    {
+      "es": "Asignación de registros",
+      "en": "register allocation",
+      "def": "Decidir qué valor va en qué registro del procesador; se modela como el coloreo de un grafo de interferencia."
+    },
+    {
+      "es": "Máquina virtual",
+      "en": "virtual machine",
+      "def": "Procesador definido por software que ejecuta un código intermedio, como la máquina de pila del bytecode de CPython."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "¿Por qué los compiladores modernos usan una representación intermedia en lugar de traducir directo del árbol a cada procesador?",
+      "opciones": [
+        "Porque permite optimizar una sola vez y generar código para varios lenguajes y procesadores",
+        "Porque los procesadores actuales ejecutan árboles de sintaxis abstracta en forma directa",
+        "Porque la representación intermedia ocupa siempre menos memoria que el código de máquina",
+        "Porque el análisis léxico y el sintáctico solo pueden hacerse sobre la representación intermedia"
+      ],
+      "correcta": 0,
+      "explicacion": "La IR separa el front-end del back-end: muchos lenguajes generan la misma IR (como la de LLVM) y sus optimizaciones y generadores de código se reutilizan. Los procesadores no ejecutan árboles, y el análisis léxico y sintáctico va antes de la IR."
+    },
+    {
+      "pregunta": "En `x = 2.0 * 3.0` seguido de `y = a * 0`, con `a` de punto flotante, ¿qué optimización es siempre segura?",
+      "opciones": [
+        "Reemplazar `y = a * 0` por `y = 0` en todos los casos",
+        "Plegar `2.0 * 3.0` a `6.0`, porque los dos operandos son constantes",
+        "Borrar `x` aunque se use después, porque es una constante",
+        "Reordenar las dos líneas para que `y` se calcule primero"
+      ],
+      "correcta": 1,
+      "explicacion": "El plegado de constantes da el mismo resultado. `a * 0` no es 0 si `a` es infinito o NaN, borrar `x` cuando se usa cambia el programa, y reordenar no optimiza nada en este caso."
+    },
+    {
+      "pregunta": "En el ejemplo, ¿por qué `bruto` e `imp` no pueden compartir registro, pero `bruto` y `total` sí?",
+      "opciones": [
+        "Porque `bruto` e `imp` se multiplican entre sí y `total` es solo una copia",
+        "Porque `imp` se derrama a memoria y `total` nunca sale del procesador",
+        "Porque `bruto` sigue viva cuando se define `imp`, y ya está muerta cuando se define `total`",
+        "Porque `total` es una salida y las salidas nunca ocupan registros propios"
+      ],
+      "correcta": 2,
+      "explicacion": "Interferir significa estar vivas a la vez: `bruto` se usa después de calcular `imp` (en `t5 = bruto + imp`), pero no después de `total = t6`. Que se operen juntas o que una sea salida no decide nada."
+    },
+    {
+      "pregunta": "Al colorear con *k* registros, todos los nodos que quedan tienen *k* o más vecinos. ¿Qué hace el método de Chaitin?",
+      "opciones": [
+        "Detiene la compilación con un error por falta de registros disponibles",
+        "Agrega un registro más a la máquina y vuelve a empezar el coloreo",
+        "Pinta igual los nodos y deja que dos vecinos compartan el mismo color",
+        "Elige un nodo para derramar a memoria, lo saca del grafo y sigue simplificando"
+      ],
+      "correcta": 3,
+      "explicacion": "Derramar es la salida normal: la variable vive en memoria con STORE y LOAD extra, lo que baja el grado de sus vecinos y destraba la simplificación. La máquina no cambia y dos vecinos nunca comparten color."
+    },
+    {
+      "pregunta": "Con `dis`, Python 3.13 muestra `LOAD_CONST 0.21` para `iva = 21 * 1 / 100`, pero en la línea siguiente sigue cargando `iva` por su nombre. ¿Por qué no lo reemplaza por 0.21?",
+      "opciones": [
+        "Porque un nombre global puede reasignarse desde otro lugar y no puede probar que siga valiendo 0.21",
+        "Porque CPython no aplica ninguna optimización al compilar el código fuente",
+        "Porque una constante de punto flotante no puede guardarse dentro del bytecode",
+        "Porque la máquina de pila necesita leer siempre las variables desde la memoria"
+      ],
+      "correcta": 0,
+      "explicacion": "CPython sí optimiza (plegó la constante y borró el `if False`), y 0.21 se guarda como constante. No propaga porque en Python un nombre puede cambiar en cualquier momento: sin poder probar que el cambio es seguro, el compilador no lo hace."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Stanford Bulletin: CS 143 Compilers (temas: representaciones intermedias, entornos de ejecución, generación de código, análisis y optimización)",
+      "url": "https://bulletin.stanford.edu/course/cs-143"
+    },
+    {
+      "nombre": "Stanford CS 143: página del curso (clases de generación de código, código intermedio y optimización local, optimización global y asignación de registros; proyecto en Cool)",
+      "url": "https://web.stanford.edu/class/cs143/"
+    },
+    {
+      "nombre": "LLVM Language Reference Manual (IR basada en SSA y sus tres formas)",
+      "url": "https://llvm.org/docs/LangRef.html"
+    },
+    {
+      "nombre": "Python 3: dis, desensamblador del bytecode de CPython",
+      "url": "https://docs.python.org/3/library/dis.html"
+    },
+    {
+      "nombre": "PyTorch: Introduction to torch.compile (tutorial)",
+      "url": "https://docs.pytorch.org/tutorials/intermediate/torch_compile_tutorial"
+    }
+  ],
+  "verificado": "2026-12-24"
+}

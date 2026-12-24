@@ -1,0 +1,329 @@
+{
+ "id": "L-724",
+ "titulo": "Aprendizaje automático para imágenes médicas: segmentación y sus métricas, registro de imágenes, problemas inversos de reconstrucción y confiabilidad",
+ "subtitulo": "Las tres tareas que distinguen al análisis de imágenes médicas de la visión por computadora común, con las métricas, las pérdidas y los algoritmos que se usan en un hospital.",
+ "modulo": "IA aplicada por dominio",
+ "minutos": 60,
+ "nivel": "avanzado",
+ "objetivos": [
+  "Evaluar una segmentación con **Dice**, IoU y distancia de **Hausdorff** y explicar por qué la exactitud por píxel engaña con lesiones chicas",
+  "Describir la arquitectura **U-Net** y la pérdida de Dice para entrenar segmentadores con clases desbalanceadas",
+  "Plantear el **registro de imágenes** como optimización (transformación, medida de similitud, regularización) y elegir **información mutua** para imágenes de distintas modalidades",
+  "Explicar el registro deformable aprendido (**VoxelMorph**) con su pérdida de similitud más suavidad",
+  "Plantear la reconstrucción de una resonancia acelerada como **problema inverso**, resolverla con ISTA y entender las redes desenrolladas"
+ ],
+ "bloques": [
+  {
+   "tipo": "texto",
+   "titulo": "Qué ves en esta lección",
+   "md": "**Machine Learning for Imaging** (COMP70014) del Imperial College London tiene este temario: introducción, **segmentación** de imágenes, **registro** de imágenes, aprendizaje de representaciones **autosupervisado**, **problemas inversos** (superresolución, reconstrucción de imágenes), aprendizaje automático **confiable** en imágenes (privacidad, explicabilidad) y **causalidad** en imágenes; y pide implementar y evaluar técnicas de segmentación, registro y aprendizaje autosupervisado.\n\nEn Learn ya tenés las redes convolucionales (L-035), el autosupervisado y la transferencia (L-038), los filtros, bordes y segmentación clásica (L-056, L-057), el procesamiento de imagen con Wiener, variación total e inpainting (L-565), y el machine learning para salud con imágenes médicas, división por paciente, sesgos y cambio de distribución (L-123). Esta lección cubre lo que faltaba: **cómo se mide y se entrena una segmentación médica**, **cómo se alinean dos imágenes** (incluso de modalidades distintas) y **cómo se reconstruye una imagen a partir de mediciones incompletas**, con código que corre en numpy. Al final, la parte de confiabilidad y causalidad conecta con L-722, L-723 y L-641."
+  },
+  {
+   "tipo": "diagrama",
+   "titulo": "Del escáner al diagnóstico: dónde entra cada tarea",
+   "mermaid": "flowchart LR\n  A[\"Escáner: mide datos crudos (por ejemplo, Fourier en resonancia)\"] --> B[\"Reconstrucción: problema inverso\"]\n  B --> C[\"Registro: alinear con estudios previos o con un atlas\"]\n  C --> D[\"Segmentación: marcar órganos y lesiones\"]\n  D --> E[\"Medidas: volumen, crecimiento, respuesta al tratamiento\"]\n  E --> F{\"¿Es confiable?\"}\n  F -- sí --> G[\"Informe para el médico\"]\n  F -- no --> H[\"Revisión: incertidumbre, sesgo, cambio de escáner\"]",
+   "pie": "Cada etapa tiene su propia formulación de aprendizaje automático; los errores de una se arrastran a las siguientes."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "1. Segmentación: medir bien antes de entrenar",
+   "md": "Segmentar es asignar una etiqueta a cada píxel (o vóxel, en 3D): tumor, hígado, fondo. En medicina la estructura de interés suele ser **chica**: una lesión puede ocupar menos del 3 % de la imagen. Eso rompe las métricas ingenuas. Un modelo que dice \"no hay lesión\" en todos los píxeles acierta el 97 % y no sirve para nada.\n\nPor eso se usan medidas de **superposición** y de **contorno**:\n\n- **Coeficiente de Dice**: 2|P ∩ G| / (|P| + |G|), donde P es la predicción y G la verdad. Vale 1 si coinciden y 0 si no se tocan. Es el F1 de los píxeles positivos: ignora los verdaderos negativos, que son la inmensa mayoría.\n- **IoU** (índice de Jaccard): |P ∩ G| / |P ∪ G|. Se relaciona con Dice por IoU = Dice / (2 − Dice), así que ordenan igual, pero IoU castiga más.\n- **Distancia de Hausdorff**: el peor caso de la distancia entre los contornos (cuán lejos está el píxel predicho más alejado de la verdad, y viceversa). Detecta un falso positivo lejano que Dice casi no ve. En la práctica se informa el percentil 95 (HD95) para que un solo píxel no domine.\n\nEl código compara tres predicciones sobre una lesión circular. Mirá la columna de exactitud: las tres pasan el 97 %, y la que no detecta nada tiene casi la misma exactitud que la que está corrida dos píxeles."
+  },
+  {
+   "tipo": "codigo",
+   "titulo": "Juguete que corre: exactitud, Dice, IoU y Hausdorff sobre una lesión chica",
+   "lenguaje": "python",
+   "codigo": "import numpy as np\n\nH = W = 64\nyy, xx = np.mgrid[:H, :W]\nreal = ((yy - 30) ** 2 + (xx - 34) ** 2 <= 6 ** 2)            # lesión real: círculo de radio 6\npred_a = ((yy - 31) ** 2 + (xx - 36) ** 2 <= 6 ** 2)          # predicción corrida 2 píxeles\npred_b = np.zeros_like(real)                                 # predicción vacía: \"no hay lesión\"\npred_c = real.copy(); pred_c[5:8, 5:8] = True                # perfecta + falso positivo lejano\n\ndef dice(p, g):   return 2 * (p & g).sum() / (p.sum() + g.sum())\ndef iou(p, g):    return (p & g).sum() / (p | g).sum()\ndef exactitud(p, g): return (p == g).mean()\n\ndef hausdorff(p, g):\n    \"\"\"Distancia de Hausdorff entre los píxeles de dos máscaras (peor caso, en píxeles).\"\"\"\n    P, G = np.argwhere(p), np.argwhere(g)\n    if len(P) == 0 or len(G) == 0:\n        return float(\"inf\")\n    d = np.sqrt(((P[:, None, :] - G[None, :, :]) ** 2).sum(-1))\n    return max(d.min(1).max(), d.min(0).max())\n\nprint(f\"La lesión ocupa {real.mean():.1%} de la imagen\")\nfor nombre, p in ((\"corrida 2 px\", pred_a), (\"vacía\", pred_b), (\"con falso positivo\", pred_c)):\n    print(f\"{nombre:18s} exactitud {exactitud(p, real):.3f}  Dice {dice(p, real):.3f}  \"\n          f\"IoU {iou(p, real):.3f}  Hausdorff {hausdorff(p, real):5.1f}\")",
+   "pie": "La predicción vacía tiene exactitud 0,972 y Dice 0. La que agrega un falso positivo de 9 píxeles lejos de la lesión tiene Dice 0,962, pero Hausdorff 32,6: por eso se informan las dos familias de métricas.",
+   "salida": "La lesión ocupa 2.8% de la imagen\ncorrida 2 px       exactitud 0.987  Dice 0.761  IoU 0.614  Hausdorff   2.2\nvacía              exactitud 0.972  Dice 0.000  IoU 0.000  Hausdorff   inf\ncon falso positivo exactitud 0.998  Dice 0.962  IoU 0.926  Hausdorff  32.6"
+  },
+  {
+   "tipo": "texto",
+   "titulo": "U-Net y la pérdida de Dice",
+   "md": "La arquitectura de referencia es la **U-Net** (Ronneberger, Fischer y Brox, 2015). Tiene un camino que **contrae** (convoluciones y reducción de tamaño, para captar contexto: \"esto está dentro del hígado\") y un camino simétrico que **expande** (convoluciones y aumento de tamaño, para localizar con precisión), unidos por **conexiones de salto** que copian los mapas de alta resolución del primer camino al segundo. Esas conexiones son las que devuelven los bordes finos que la reducción había perdido. El artículo original mostró que, con mucho aumento de datos (deformaciones elásticas), se entrena con **muy pocas** imágenes anotadas, que es la situación normal en medicina. En 3D se usan variantes como 3D U-Net y V-Net, y el sistema **nnU-Net** automatiza la configuración (tamaño de parche, normalización, aumento) y sigue siendo una línea de base difícil de superar.\n\n**La pérdida.** La entropía cruzada por píxel trata igual a cada píxel, así que con 97 % de fondo el gradiente lo domina el fondo. La **pérdida de Dice suave** reemplaza las máscaras binarias por probabilidades p de la red:\n\nL_Dice = 1 − (2 Σ pᵢ gᵢ + ε) / (Σ pᵢ + Σ gᵢ + ε),\n\nque es diferenciable y se normaliza por el tamaño de la estructura, así que una lesión chica pesa lo mismo que un órgano grande. En la práctica se suma con la entropía cruzada (pérdida combinada), que da gradientes más estables al principio del entrenamiento.\n\n**Anotar cuesta caro.** Etiquetar un volumen 3D puede llevar horas de un especialista, y dos especialistas no coinciden. Por eso pesan el **aprendizaje autosupervisado** (L-038: preentrenar con imágenes sin etiquetar con tareas de reconstrucción o contraste), el aprendizaje semisupervisado y el uso de anotaciones débiles (cajas, puntos)."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "2. Registro: alinear dos imágenes",
+   "md": "**Registrar** es encontrar la transformación espacial T que lleva una imagen **móvil** M a coincidir con una **fija** F: la tomografía de hoy con la de hace seis meses, la resonancia con la tomografía del mismo paciente, el cerebro de un paciente con un atlas. Todo método de registro tiene tres ingredientes:\n\n1. **Modelo de transformación**: rígida (rotación y traslación, para hueso o cerebro dentro del cráneo), afín (agrega escala y cizalla) o **deformable** (un campo de desplazamientos u(x) por píxel, para tejidos blandos que se mueven y respiran).\n2. **Medida de similitud** entre F y M∘T: suma de diferencias al cuadrado (si las intensidades son comparables), correlación cruzada normalizada (si la relación es lineal) o **información mutua** (si las imágenes son de modalidades distintas).\n3. **Optimizador y regularización**: se busca T que maximiza la similitud; si T es deformable, se agrega un término que penaliza deformaciones bruscas, porque si no el campo \"pinta\" cualquier imagen sobre cualquier otra.\n\n**Por qué la información mutua.** En una resonancia T1 el líquido es oscuro y en una T2 es claro; en una tomografía el hueso es blanquísimo y en una resonancia casi negro. No hay una función lineal entre intensidades, así que restar o correlacionar falla. La **información mutua** I(F; M) = H(F) + H(M) − H(F, M) (L-107) solo pide que las intensidades sean **predecibles** unas de otras: cuando las imágenes están alineadas, el histograma conjunto se concentra en pocos grupos (cada tejido con su par de intensidades) y la entropía conjunta baja. Collignon y colaboradores, por un lado, y Viola y Wells, por otro, la propusieron de forma independiente a mediados de los años noventa, y desde entonces es el estándar del registro multimodal, como resume la revisión de Pluim, Maintz y Viergever (2003)."
+  },
+  {
+   "tipo": "codigo",
+   "titulo": "Juguete que corre: registrar dos modalidades con diferencias, correlación e información mutua",
+   "lenguaje": "python",
+   "codigo": "import numpy as np\nrng = np.random.default_rng(0)\n\n# Imagen fija: \"resonancia\" sintética con tres tejidos (fondo, tejido, lesión)\nH = W = 64\nyy, xx = np.mgrid[:H, :W]\ntejido = ((yy - 32) / 22) ** 2 + ((xx - 32) / 16) ** 2 <= 1\nlesion = (yy - 26) ** 2 + (xx - 38) ** 2 <= 25\nfija = 0.1 + 0.5 * tejido + 0.3 * lesion + rng.normal(0, 0.03, (H, W))\n# Imagen móvil: otra modalidad (las intensidades se invierten y cambian) y corrida (+3, -2)\netiqueta = 0 + 1 * tejido + 1 * lesion\nmapa = np.array([0.8, 0.2, 0.6])                        # fondo claro, tejido oscuro, lesión media\nmovil = np.roll(mapa[etiqueta], (3, -2), axis=(0, 1)) + rng.normal(0, 0.03, (H, W))\n\ndef info_mutua(a, b, bins=16):\n    h, _, _ = np.histogram2d(a.ravel(), b.ravel(), bins=bins)\n    p = h / h.sum(); pa = p.sum(1, keepdims=True); pb = p.sum(0, keepdims=True)\n    nz = p > 0\n    return (p[nz] * np.log(p[nz] / (pa @ pb)[nz])).sum()\n\ndef ncc(a, b):\n    a = a - a.mean(); b = b - b.mean()\n    return (a * b).sum() / np.sqrt((a ** 2).sum() * (b ** 2).sum())\n\nres = {}\nfor dy in range(-5, 6):\n    for dx in range(-5, 6):\n        m = np.roll(movil, (dy, dx), axis=(0, 1))       # transformación candidata: traslación\n        res[(dy, dx)] = (((m - fija) ** 2).mean(), ncc(m, fija), info_mutua(m, fija))\nmejor_ssd = min(res, key=lambda k: res[k][0])\nmejor_ncc = max(res, key=lambda k: res[k][1])\nmejor_mi = max(res, key=lambda k: res[k][2])\nprint(\"Traslación correcta para alinear: (-3, +2)\")\nprint(f\"Mínima suma de cuadrados   -> {mejor_ssd}\")\nprint(f\"Máxima correlación (NCC)   -> {mejor_ncc}   NCC = {res[mejor_ncc][1]:+.3f}\")\nprint(f\"Máxima información mutua   -> {mejor_mi}   IM = {res[mejor_mi][2]:.3f} nats\")\nprint(\"IM con el corrimiento vertical correcto y dx de -3 a +5:\",\n      [round(float(res[(-3, dx)][2]), 2) for dx in range(-3, 6)])\npeor_ncc = min(res, key=lambda k: res[k][1])\nprint(f\"Mínima correlación (la más negativa) -> {peor_ncc}   NCC = {res[peor_ncc][1]:+.3f}\")",
+   "pie": "La imagen móvil tiene el contraste cambiado (fondo claro, tejido oscuro) y está corrida. La suma de cuadrados y la correlación máxima eligen una traslación absurda; la información mutua encuentra la correcta sin saber cómo se relacionan las intensidades. La correlación también la encontraría si supiéramos que hay que buscar el mínimo, porque acá la relación es casi inversa; la información mutua no necesita saberlo.",
+   "salida": "Traslación correcta para alinear: (-3, +2)\nMínima suma de cuadrados   -> (5, -5)\nMáxima correlación (NCC)   -> (5, -5)   NCC = -0.449\nMáxima información mutua   -> (-3, 2)   IM = 0.654 nats\nIM con el corrimiento vertical correcto y dx de -3 a +5: [0.29, 0.33, 0.39, 0.45, 0.54, 0.65, 0.54, 0.45, 0.39]\nMínima correlación (la más negativa) -> (-3, 2)   NCC = -0.911"
+  },
+  {
+   "tipo": "grafico",
+   "titulo": "Información mutua según el corrimiento horizontal",
+   "chart": {
+    "type": "line",
+    "data": {
+     "labels": [
+      "dx = −3",
+      "dx = −2",
+      "dx = −1",
+      "dx = 0",
+      "dx = +1",
+      "dx = +2",
+      "dx = +3",
+      "dx = +4",
+      "dx = +5"
+     ],
+     "datasets": [
+      {
+       "label": "Información mutua (nats)",
+       "data": [
+        0.29,
+        0.33,
+        0.39,
+        0.45,
+        0.54,
+        0.65,
+        0.54,
+        0.45,
+        0.39
+       ]
+      }
+     ]
+    },
+    "options": {
+     "scales": {
+      "y": {
+       "beginAtZero": true
+      }
+     }
+    }
+   },
+   "pie": "Valores calculados con el código de arriba, con el corrimiento vertical ya en su valor correcto. El máximo está en dx = +2, la traslación que alinea las imágenes; la curva sube de forma suave, lo que permite optimizarla con gradiente o búsquedas locales."
+  },
+  {
+   "tipo": "formula",
+   "titulo": "Registro deformable aprendido (VoxelMorph)",
+   "tex": "\\mathcal{L}(F, M; \\theta) = -\\,\\mathrm{Sim}\\big(F,\\; M \\circ \\phi_{\\theta}\\big) + \\lambda \\sum_{p} \\big\\lVert \\nabla u_{\\theta}(p) \\big\\rVert^2, \\qquad \\phi_{\\theta}(p) = p + u_{\\theta}(p), \\quad u_{\\theta} = g_{\\theta}(F, M)",
+   "pie": "Una red g (una U-Net) recibe el par de imágenes y devuelve el campo de desplazamientos u; un transformador espacial deforma M con interpolación diferenciable. La pérdida no necesita deformaciones verdaderas: es similitud más suavidad (Balakrishnan y otros, 2019)."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "Del registro iterativo al aprendido",
+   "md": "Los métodos clásicos (Demons, B-splines de forma libre, SyN) optimizan la transformación **para cada par** de imágenes, con cientos de iteraciones: minutos por par en 3D. **VoxelMorph** (Balakrishnan, Zhao, Sabuncu, Guttag y Dalca) aprende una función que predice el campo de desplazamientos en una sola pasada: se entrena una vez sobre muchos pares, minimizando la pérdida del recuadro (por ejemplo con correlación cruzada local o información mutua como similitud), y después registra un par nuevo en una fracción de segundo con exactitud comparable a los métodos clásicos. Si hay segmentaciones disponibles al entrenar, se agrega un término de Dice entre las segmentaciones deformadas, y la exactitud mejora.\n\nDos detalles que importan en la práctica. El término de suavidad con λ controla el compromiso entre ajustar la imagen y deformar de forma plausible: con λ chico el campo puede plegarse (determinante del jacobiano negativo, es decir, tejido que se \"da vuelta\"), y por eso se informa el porcentaje de vóxeles con jacobiano no positivo. Y para garantizar transformaciones invertibles se parametriza el campo como la integral de un campo de velocidades estacionario (registro **difeomorfo**), que se calcula con escalado y elevación al cuadrado."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "3. Problemas inversos: reconstruir con mediciones incompletas",
+   "md": "Un **problema inverso** recupera una imagen x a partir de mediciones y = A x + ruido, cuando A pierde información. En resonancia magnética el escáner mide el **espacio k**, los coeficientes de Fourier de la imagen: A = (Fourier, seguido de quedarse con las frecuencias medidas). Medir menos frecuencias acorta el estudio (menos tiempo en el resonador, menos movimiento del paciente), pero el sistema queda **indeterminado**: hay infinitas imágenes compatibles con lo medido. Rellenar con ceros y antitransformar da una imagen llena de artefactos.\n\nLa salida es agregar un **prior**: elegir, entre todas las imágenes compatibles, la más plausible. Es la idea de sensado comprimido (L-565, L-542): si la imagen es **rala** en alguna representación (pocos píxeles brillantes, o pocos bordes, o pocos coeficientes de ondículas), se resuelve\n\nmin_x ½‖A x − y‖² + λ ‖Ψ x‖₁\n\ncon **ISTA**: un paso de gradiente sobre el término de datos (que hace que la imagen respete lo medido) y un **umbral suave** (que impone la ralez). El código lo hace con una señal rala y un cuarto de los coeficientes de Fourier.\n\n**Redes desenrolladas.** La **red variacional** de Hammernik y otros (2017) toma un número fijo de iteraciones de un esquema de este tipo y **aprende** sus piezas (los filtros del regularizador, las funciones de activación que reemplazan al umbral, los pesos del término de datos) a partir de pares de imágenes completas y submuestreadas. En resonancias de rodilla reales reconstruye con mejor calidad que el sensado comprimido clásico en unos 0,2 segundos por imagen. La misma receta (un paso de consistencia con los datos alternado con un paso aprendido) se usa para superresolución, tomografía con pocas proyecciones y eliminación de ruido. El paso de consistencia con los datos es lo que la distingue de una red que simplemente \"embellece\" la imagen: lo que se midió no se puede contradecir."
+  },
+  {
+   "tipo": "codigo",
+   "titulo": "Juguete que corre: relleno con ceros contra ISTA con un cuarto de las mediciones",
+   "lenguaje": "python",
+   "codigo": "import numpy as np\nrng = np.random.default_rng(4)\n\n# \"Imagen\" 1D rala: pocas estructuras brillantes (como vasos en una angiografía)\nn = 256\nx_real = np.zeros(n)\nx_real[rng.choice(n, 10, replace=False)] = rng.uniform(1, 3, 10)\n\n# El escáner mide coeficientes de Fourier; para ir 4 veces más rápido medimos solo el 25 %\nmedidos = rng.choice(n, n // 4, replace=False)\nF = lambda x: np.fft.fft(x, norm=\"ortho\")[medidos]\ndef Ft(y):                                           # adjunto: rellenar con ceros y antitransformar\n    z = np.zeros(n, complex); z[medidos] = y\n    return np.fft.ifft(z, norm=\"ortho\")\ny = F(x_real)\n\nrelleno_cero = Ft(y).real                            # reconstrucción ingenua\nerr = lambda x: np.linalg.norm(x - x_real) / np.linalg.norm(x_real)\nprint(f\"Relleno con ceros (lo que da la antitransformada): error relativo {err(relleno_cero):.3f}\")\n\n# ISTA: minimizar 1/2 ||F x - y||^2 + lam ||x||_1 con pasos de gradiente y umbral suave\nlam, x = 0.02, np.zeros(n)\nfor k in range(1, 301):\n    g = Ft(F(x) - y).real                            # gradiente del término de datos (paso 1)\n    v = x - g\n    x = np.sign(v) * np.maximum(np.abs(v) - lam, 0)  # prior de ralez: umbral suave\n    if k in (1, 10, 50, 300):\n        print(f\"ISTA, iteración {k:3d}: error relativo {err(x):.3f}\")\nprint(\"Picos recuperados en el lugar correcto:\", int(((x > 0.5) & (x_real > 0)).sum()), \"de 10\")",
+   "pie": "Con 64 de 256 coeficientes de Fourier, la antitransformada con ceros tiene un error relativo de 0,825. ISTA con el prior de ralez baja el error a 0,043 y ubica los 10 picos. Una red desenrollada aprendería λ, el paso y el umbral de cada iteración.",
+   "salida": "Relleno con ceros (lo que da la antitransformada): error relativo 0.825\nISTA, iteración   1: error relativo 0.822\nISTA, iteración  10: error relativo 0.631\nISTA, iteración  50: error relativo 0.223\nISTA, iteración 300: error relativo 0.043\nPicos recuperados en el lugar correcto: 10 de 10"
+  },
+  {
+   "tipo": "pasos",
+   "titulo": "Ejemplo resuelto a mano: Dice, IoU y una iteración de ISTA",
+   "md": "Dos cuentas que aparecen en el examen de la materia.",
+   "pasos": [
+    "Una lesión de 100 píxeles. La red marca 90 píxeles, de los cuales 80 son lesión. Intersección 80; Dice = 2·80 / (90 + 100) = 160 / 190 = 0,842.",
+    "IoU = 80 / (90 + 100 − 80) = 80 / 110 = 0,727. Control con la fórmula: Dice / (2 − Dice) = 0,842 / 1,158 = 0,727.",
+    "Exactitud en una imagen de 64 × 64 = 4.096 píxeles: errores = 10 falsos positivos + 20 falsos negativos = 30; exactitud = 4.066 / 4.096 = 0,993. Con un Dice de 0,84, la exactitud dice 99 %: por eso no se usa.",
+    "ISTA, umbral suave con λ = 0,02: si después del paso de gradiente un píxel vale 0,015, queda en 0 (|0,015| < λ); si vale 0,5, queda en 0,48; si vale −0,1, queda en −0,08.",
+    "El umbral achica todo hacia cero en λ y anula lo chico: eso es lo que limpia los artefactos del submuestreo (muchos valores chicos repartidos) y deja los picos verdaderos, que son grandes."
+   ]
+  },
+  {
+   "tipo": "texto",
+   "titulo": "4. Confiabilidad y causalidad en imágenes",
+   "md": "La última parte del temario no es una técnica sino una actitud, y conecta con lecciones que ya tenés:\n\n- **Privacidad.** Las imágenes médicas son datos sensibles y no se pueden juntar libremente. El **aprendizaje federado** entrena un modelo en varios hospitales sin mover las imágenes (cada hospital entrena localmente y comparte actualizaciones del modelo), y la **privacidad diferencial** (L-641, C-5304) acota cuánto puede filtrar el modelo sobre un paciente. También hay que borrar datos identificatorios de los encabezados DICOM y, en estudios de cabeza, la cara reconstruible.\n- **Explicabilidad.** Mapas de saliencia y atribuciones (L-722) muestran qué píxeles pesaron, pero con los mismos problemas de fidelidad y manipulación; un mapa \"lindo\" no prueba que el modelo mire la lesión.\n- **Causalidad y cambio de distribución.** Un modelo puede aprender atajos: el tipo de escáner, una regla de medición pegada en la imagen o la posición del paciente (acostado en los graves). Son **confusores** en el sentido de L-723: el hospital y el escáner influyen a la vez en la imagen y en la probabilidad de enfermedad. Pensar el proceso de generación de los datos con un diagrama causal ayuda a decidir qué estratificar, qué aumentar con datos sintéticos y qué validar externamente. La causalidad en imágenes también trata de **contrafácticos de imagen**: \"¿cómo se vería esta resonancia si el paciente tuviera diez años más?\", generados con modelos causales profundos, para entender qué cambia el modelo y para aumentar datos de grupos poco representados.\n- **Validación.** División por paciente (nunca por imagen), validación externa en otro hospital y reporte por subgrupos, como en L-123."
+  },
+  {
+   "tipo": "tabla",
+   "titulo": "Elegir la medida de similitud para registrar",
+   "columnas": [
+    "Medida",
+    "Supone",
+    "Sirve para",
+    "Falla cuando"
+   ],
+   "filas": [
+    [
+     "Suma de diferencias al cuadrado",
+     "Mismas intensidades para el mismo tejido",
+     "Mismo escáner, mismo protocolo, seguimiento",
+     "Cambia el contraste o la modalidad"
+    ],
+    [
+     "Correlación cruzada normalizada (local)",
+     "Relación lineal de intensidades",
+     "Misma modalidad con cambios de brillo; VoxelMorph",
+     "La relación no es lineal o cambia de signo por zonas"
+    ],
+    [
+     "Información mutua",
+     "Intensidades predecibles unas de otras",
+     "Multimodal: resonancia con tomografía, T1 con T2",
+     "Imágenes con poco solapamiento o histogramas pobres"
+    ]
+   ],
+   "pie": "La información mutua normalizada corrige la dependencia del tamaño de la zona superpuesta."
+  },
+  {
+   "tipo": "analogia",
+   "titulo": "Calcar un mapa viejo",
+   "md": "Registrar es como calcar un mapa de la ciudad de 1950 sobre uno de hoy. Si los dos usan los mismos colores, comparás color con color (suma de cuadrados). Si el viejo pinta los parques de gris y el nuevo de verde, eso no sirve, pero igual sabés que donde en uno hay gris en el otro hay verde: es lo que mide la información mutua. Y si la ciudad creció y algunas calles se curvaron, necesitás estirar el papel (registro deformable), pero sin romperlo ni doblarlo sobre sí mismo (la regularización)."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "Errores comunes",
+   "md": "- **Informar exactitud por píxel** en segmentación de estructuras chicas. Usá Dice y una distancia de contorno, por estructura y por paciente.\n- **Promediar Dice entre pacientes sin mirar los casos vacíos**: si un paciente no tiene lesión y la red predice cero, Dice queda indefinido (0/0); hay que decidir y declarar cómo se trata.\n- **Registrar multimodal con suma de cuadrados**: el juguete muestra que elige cualquier cosa.\n- **Dejar el término de suavidad en cero** en registro deformable: el campo se pliega y la imagen deformada \"coincide\" sin sentido anatómico.\n- **Confiar en una reconstrucción aprendida sin paso de consistencia**: puede inventar estructuras plausibles que no estaban (alucinaciones), lo más peligroso en un diagnóstico.\n- **Dividir el conjunto por cortes** de un mismo volumen: el modelo ve al mismo paciente al entrenar y al evaluar (L-123)."
+  },
+  {
+   "tipo": "ejercicio",
+   "titulo": "Ejercicio: medir, registrar y reconstruir",
+   "md": "Usá los tres códigos de la lección.",
+   "pasos": [
+    "En el código de Dice, achicá el radio de la lesión real a 3 píxeles y repetí la predicción corrida 2 píxeles (también de radio 3). Antes de correr, ¿esperás que Dice suba o baje?",
+    "En el registro, cambiá el mapa de intensidades de la móvil a [0.1, 0.6, 0.9] (la misma modalidad). ¿Qué medidas encuentran ahora la traslación correcta?",
+    "En la reconstrucción, medí el 12,5 % de los coeficientes (n // 8) en lugar del 25 %. ¿Qué esperás del error de ISTA?",
+    "Escribí la pérdida de Dice suave para una predicción p = (0,9; 0,8; 0,1; 0,2) y verdad g = (1; 1; 0; 0), con ε = 0."
+   ],
+   "listo": "Está bien si: en el paso 1 Dice baja de 0,761 a 0,552 (el mismo corrimiento es proporcionalmente mayor en una lesión chica); en el paso 2 las tres medidas encuentran (−3, +2); en el paso 3 el error de ISTA a las 300 iteraciones sube de 0,043 a 0,195 (con la semilla de la lección los 10 picos siguen en su lugar); y en el paso 4 la pérdida da 1 − 3,4 / 4,0 = 0,15.",
+   "solucion": "**Paso 1.** Dice compara intersección con tamaño. Un corrimiento de 2 píxeles en un círculo de radio 6 deja buena parte superpuesta; en uno de radio 3 el corrimiento es dos tercios del radio y la intersección cae mucho más en proporción. Es la razón por la que las lesiones chicas tienen Dice más bajo con errores de borde iguales.\n\n**Paso 2.** Con las mismas intensidades las imágenes coinciden salvo ruido al alinearlas: la suma de cuadrados es mínima, la correlación máxima y la información mutua máxima en la traslación correcta.\n\n**Paso 3.** Con 32 mediciones para recuperar 10 picos (más sus amplitudes), el problema se acerca al límite de lo que el sensado comprimido puede resolver: ISTA converge más lento y a las 300 iteraciones el error es 0,195; con menos mediciones o más picos empieza a fallar la ubicación. La teoría pide del orden de k·log(n/k) mediciones para k picos.\n\n**Paso 4.** Σ p·g = 0,9 + 0,8 = 1,7; Σ p = 2,0; Σ g = 2. L = 1 − 2·1,7 / (2,0 + 2) = 1 − 3,4 / 4 = 0,15."
+  },
+  {
+   "tipo": "idea",
+   "titulo": "La idea clave",
+   "md": "En imágenes médicas las estructuras son chicas y las anotaciones escasas: se mide con **Dice** y **Hausdorff**, no con exactitud, y se entrena con **U-Net**, pérdida de Dice y autosupervisado. **Registrar** es optimizar una transformación con una **similitud** y una **regularización**; entre modalidades distintas, la **información mutua** encuentra la alineación sin saber cómo se relacionan las intensidades, y **VoxelMorph** aprende a hacerlo en una pasada. **Reconstruir** con mediciones incompletas es un **problema inverso**: consistencia con los datos más un prior, de **ISTA** a las redes desenrolladas. Y todo se valida por paciente, por hospital y con la causalidad en mente."
+  }
+ ],
+ "resumen": [
+  "En segmentación médica la exactitud por píxel engaña; se usan Dice (2|P∩G|/(|P|+|G|)), IoU y distancias de contorno como Hausdorff o HD95.",
+  "U-Net combina un camino de contracción y uno de expansión con conexiones de salto; la pérdida de Dice suave compensa el desbalance de clases.",
+  "Registrar es buscar la transformación que maximiza la similitud entre imagen fija y móvil, con regularización si es deformable.",
+  "La información mutua sirve para registrar modalidades distintas porque solo pide que las intensidades sean predecibles unas de otras.",
+  "VoxelMorph aprende a predecir el campo de desplazamientos con una pérdida de similitud más suavidad, sin deformaciones verdaderas.",
+  "Reconstruir una resonancia acelerada es un problema inverso: ISTA alterna consistencia con los datos y un umbral de ralez; las redes desenrolladas aprenden esas piezas.",
+  "La confiabilidad en imágenes incluye privacidad (federado, privacidad diferencial), explicaciones con cautela y control de confusores como el escáner."
+ ],
+ "glosario": [
+  {
+   "es": "Segmentación de imágenes",
+   "en": "image segmentation",
+   "def": "Asignar una etiqueta a cada píxel o vóxel, por ejemplo lesión o fondo."
+  },
+  {
+   "es": "U-Net",
+   "en": "U-Net",
+   "def": "Red convolucional con caminos de contracción y expansión unidos por conexiones de salto, estándar en segmentación médica."
+  },
+  {
+   "es": "Registro de imágenes",
+   "en": "image registration",
+   "def": "Encontrar la transformación espacial que alinea una imagen móvil con una fija maximizando una similitud."
+  },
+  {
+   "es": "Información mutua",
+   "en": "mutual information",
+   "def": "Cantidad de información que una variable da sobre otra; en registro mide cuán predecibles son las intensidades de una imagen a partir de la otra."
+  },
+  {
+   "es": "Aprendizaje autosupervisado",
+   "en": "self-supervised learning",
+   "def": "Preentrenar con tareas inventadas a partir de los propios datos sin etiquetas, útil cuando anotar cuesta horas de especialista."
+  },
+  {
+   "es": "Aprendizaje federado",
+   "en": "federated learning",
+   "def": "Entrenar un modelo en varias instituciones sin mover los datos, compartiendo solo actualizaciones del modelo."
+  },
+  {
+   "es": "Privacidad diferencial",
+   "en": "differential privacy",
+   "def": "Garantía matemática que acota cuánto puede cambiar la salida de un algoritmo por incluir o no los datos de una persona."
+  }
+ ],
+ "quiz": [
+  {
+   "pregunta": "Una lesión ocupa el 2 % de la imagen y la red predice 'sin lesión' en todos los píxeles. ¿Qué valen exactitud y Dice?",
+   "opciones": [
+    "0,98 y 0",
+    "0,02 y 0,98",
+    "0,98 y 0,98",
+    "0,50 y 0,50"
+   ],
+   "correcta": 0,
+   "explicacion": "Acierta todos los píxeles de fondo (98 %) pero no tiene intersección con la lesión: Dice 0. Es el caso de la predicción vacía del juguete (L-724)."
+  },
+  {
+   "pregunta": "¿Por qué se usa información mutua para registrar una resonancia con una tomografía?",
+   "opciones": [
+    "Porque es más rápida que la suma de cuadrados",
+    "Porque no exige una relación lineal de intensidades",
+    "Porque solo funciona con transformaciones rígidas",
+    "Porque elimina la necesidad de interpolar la imagen"
+   ],
+   "correcta": 1,
+   "explicacion": "Entre modalidades el mismo tejido tiene intensidades distintas sin relación lineal; la información mutua solo pide que una intensidad sea predecible a partir de la otra, y es máxima cuando las imágenes están alineadas."
+  },
+  {
+   "pregunta": "¿Qué papel cumple el término λ Σ‖∇u‖² en VoxelMorph?",
+   "opciones": [
+    "Mide la similitud entre las imágenes",
+    "Normaliza las intensidades de la imagen móvil",
+    "Penaliza deformaciones bruscas del campo",
+    "Agrega las segmentaciones al entrenamiento"
+   ],
+   "correcta": 2,
+   "explicacion": "Es la regularización de suavidad: sin ella el campo de desplazamientos puede plegarse y forzar coincidencias sin sentido anatómico."
+  },
+  {
+   "pregunta": "En ISTA para reconstrucción, ¿qué hace el umbral suave?",
+   "opciones": [
+    "Respeta las frecuencias medidas del espacio k",
+    "Calcula la antitransformada de Fourier",
+    "Elige qué frecuencias medir en el escáner",
+    "Impone el prior de ralez anulando lo chico"
+   ],
+   "correcta": 3,
+   "explicacion": "El paso de gradiente impone la consistencia con lo medido; el umbral suave achica y anula los valores chicos, que es el prior de ralez que elimina artefactos."
+  },
+  {
+   "pregunta": "¿Qué agrega una red desenrollada (como la red variacional) respecto de ISTA clásico?",
+   "opciones": [
+    "Aprende las piezas de cada iteración",
+    "Elimina el paso de consistencia con los datos",
+    "Mide más frecuencias en el escáner",
+    "Reemplaza a Fourier por convoluciones"
+   ],
+   "correcta": 0,
+   "explicacion": "Fija un número de iteraciones y aprende filtros, activaciones y pesos de datos con pares de imágenes; conserva el paso de consistencia, que impide contradecir lo medido."
+  }
+ ],
+ "fuentes": [
+  {
+   "nombre": "Imperial College London, Department of Computing: módulo 70014 Machine Learning for Imaging (temario)",
+   "url": "https://www.imperial.ac.uk/computing/current-students/courses/70014/"
+  },
+  {
+   "nombre": "Ronneberger, O., Fischer, P. y Brox, T. (2015). U-Net: Convolutional Networks for Biomedical Image Segmentation",
+   "url": "https://arxiv.org/abs/1505.04597"
+  },
+  {
+   "nombre": "Balakrishnan, G., Zhao, A., Sabuncu, M. R., Guttag, J. y Dalca, A. V. (2019). VoxelMorph: A Learning Framework for Deformable Medical Image Registration",
+   "url": "https://arxiv.org/abs/1809.05231"
+  },
+  {
+   "nombre": "Pluim, J. P. W., Maintz, J. B. A. y Viergever, M. A. (2003). Mutual-information-based registration of medical images: a survey. IEEE TMI, 22, 986-1004",
+   "url": "https://researchinformation.umcutrecht.nl/en/publications/mutual-information-based-registration-of-medical-images-a-survey/"
+  },
+  {
+   "nombre": "Hammernik, K. y otros (2017). Learning a Variational Network for Reconstruction of Accelerated MRI Data",
+   "url": "https://arxiv.org/abs/1704.00447"
+  }
+ ],
+ "verificado": "2026-12-24"
+}
