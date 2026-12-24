@@ -4,7 +4,7 @@
   "subtitulo": "Construir agentes con frenos, elegir cómo desplegar, integrar con sistemas de la empresa y llamar a los modelos con streaming, reintentos y enrutamiento",
   "modulo": "Amazon Web Services · AWS Certified Generative AI Developer – Professional (AIP-C01) · Módulo 2",
   "programa": "aws-aip-c01",
-  "minutos": 32,
+  "minutos": 42,
   "nivel": "avanzado",
   "objetivos": [
     "Diseñar agentes ReAct con memoria, estado, herramientas MCP, condiciones de parada y aprobación humana",
@@ -206,6 +206,33 @@
     },
     {
       "tipo": "texto",
+      "titulo": "Sección 5 en la práctica: límites de API Gateway, contrato OpenAPI, BDA y la consulta de CloudWatch",
+      "md": "**El tiempo de API Gateway frente a un modelo que tarda.** Durante años las APIs REST de API Gateway tuvieron un tope de **29 segundos** de integración: si el modelo tardaba más, el cliente recibía un error aunque la respuesta estuviera por llegar. Desde junio de 2024 ese tope se puede subir en las APIs REST regionales y privadas, con la advertencia de AWS de que puede hacer falta bajar la cuota de throttling de la cuenta. Desde noviembre de 2025 las APIs REST también hacen **streaming de la respuesta** con integraciones Lambda, HTTP proxy y privadas, con tiempos de integración de hasta **15 minutos** y respuestas de más de 10 MB. Las tres salidas, de mejor a peor para un chat: **streaming** (la primera palabra llega enseguida y el tiempo total deja de ser el problema), **trabajo asíncrono** (la API devuelve un identificador y el cliente consulta o recibe un evento: sirve para documentos largos y lotes) y, como último recurso, **subir el timeout**.\n\n**OpenAPI: el contrato primero.** Un contrato OpenAPI dice qué entra, qué sale y qué errores hay antes de escribir el código; de él se generan clientes, documentación y validaciones en API Gateway. En una API de IA el contrato tiene que dejar explícitos los **límites** (largo máximo del texto, rango de `max_tokens`), los **dos formatos de respuesta** (JSON completo o `text/event-stream` en fragmentos) y los errores propios: **413** si el texto es demasiado largo y **429** con `Retry-After` cuando hay throttling, para que el cliente aplique el backoff de la sección 4.\n\n**Bedrock Data Automation (BDA) paso a paso.** Se arma un **proyecto** y se le asocian **blueprints**: cada blueprint es una lista de campos a extraer (nombre, tipo, una descripción de hasta 300 caracteres que guía la normalización), y cada campo es **explícito** (está escrito en el documento, como el CUIT) o **implícito** (hay que transformarlo, como una fecha a AAAA-MM-DD). Un proyecto admite hasta 40 blueprints de documentos y BDA manda cada archivo al que mejor coincide. La llamada **asíncrona** `InvokeDataAutomationAsync` admite blueprints de hasta 100 campos (la síncrona, 15), recibe la ubicación del archivo en S3, el proyecto y un perfil, y devuelve un `invocationArn`; el resultado queda en la carpeta de salida y se puede pedir un evento de EventBridge al terminar. Cada campo extraído trae un **puntaje de confianza**. En un caso publicado por AWS con revisión humana, los campos se clasifican en confianza alta (90 a 100 %), media (70 a 89 %) y baja (menos de 70 %), una función Lambda compara cada campo con el umbral y lo que queda abajo va a una tarea de revisión humana en SageMaker AI; el umbral por defecto de esa interfaz es 70 %, y los autores recomiendan ajustarlo con datos propios.\n\n**Amazon Q Developer**, en concreto: dentro del editor le pedís que genere el cliente a partir del contrato OpenAPI, que escriba pruebas para el manejo de `max_tokens` y del 429, o que explique un error de permisos de IAM.\n\n**La consulta real de CloudWatch Logs Insights.** Con el registro de invocaciones activado (Dominio 3), cada llamada con Converse deja su respuesta en `output.outputBodyJson`, que incluye el motivo de corte. Esta consulta cuenta, por hora, cuántas respuestas se cortaron por `maxTokens` y qué proporción del total son:\n\n```\nfields @timestamp, output.outputBodyJson.stopReason as motivo\n| stats sum(strcontains(motivo, \"max_tokens\")) as cortadas, count(*) as total by bin(1h)\n| sort cortadas desc\n```\n\nSi en alguna hora la proporción sube, hay dos causas típicas: pedidos más largos que de costumbre (un tipo de reclamo nuevo) o un `maxTokens` que quedó bajo después de un cambio de prompt. El juguete de abajo hace la misma cuenta sobre registros simulados."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "openapi-resumir.yaml",
+      "lenguaje": "yaml",
+      "codigo": "openapi: 3.0.3\ninfo:\n  title: API de resúmenes de reclamos\n  version: 1.0.0\npaths:\n  /v1/resumir:\n    post:\n      summary: Resume un reclamo y propone una acción\n      requestBody:\n        required: true\n        content:\n          application/json:\n            schema:\n              type: object\n              required: [texto]\n              properties:\n                texto:\n                  type: string\n                  maxLength: 20000          # se corta antes de llegar al modelo\n                max_tokens:\n                  type: integer\n                  minimum: 50\n                  maximum: 1000\n                  default: 400\n                stream:\n                  type: boolean\n                  default: true\n      responses:\n        \"200\":\n          description: Resumen. Con stream=true llega en fragmentos (Server-Sent Events).\n          content:\n            text/event-stream:\n              schema:\n                type: string\n                example: \"data: {\\\"delta\\\": \\\"El cliente reclama\\\"}\\n\\n\"\n            application/json:\n              schema:\n                type: object\n                properties:\n                  resumen: {type: string}\n                  accion: {type: string, enum: [reenvio, nota_de_credito, descarte, revisar]}\n                  stop_reason: {type: string}\n        \"413\":\n          description: El texto supera el máximo permitido.\n        \"429\":\n          description: Demasiados pedidos; reintentar después.\n          headers:\n            Retry-After:\n              schema: {type: integer}\n              description: Segundos a esperar antes de reintentar.",
+      "pie": "Contrato de ejemplo en OpenAPI 3.0 (verificamos que el YAML se lee bien con PyYAML). Los límites (20.000 caracteres, de 50 a 1.000 tokens) son ilustrativos: se eligen según el modelo y el costo por pedido."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "La versión real: una factura procesada en forma asíncrona con BDA",
+      "lenguaje": "python",
+      "codigo": "# Bedrock Data Automation: procesar una factura en forma asíncrona con el proyecto y sus blueprints\n# (necesita una cuenta de AWS, un proyecto de BDA creado y permisos; no se ejecutó acá)\nimport boto3\n\nREGION, CUENTA = \"us-east-1\", \"123456789012\"\nbda = boto3.client(\"bedrock-data-automation-runtime\", region_name=REGION)\n\nrespuesta = bda.invoke_data_automation_async(\n    inputConfiguration={\"s3Uri\": \"s3://distribuidora-docs/entrada/factura-0001.pdf\"},\n    outputConfiguration={\"s3Uri\": \"s3://distribuidora-docs/salida/\"},\n    dataAutomationConfiguration={\n        \"dataAutomationProjectArn\": f\"arn:aws:bedrock:{REGION}:{CUENTA}:data-automation-project/facturas\",\n        \"stage\": \"LIVE\",\n    },\n    dataAutomationProfileArn=f\"arn:aws:bedrock:{REGION}:{CUENTA}:data-automation-profile/mi-perfil\",\n    notificationConfiguration={\"eventBridgeConfiguration\": {\"eventBridgeEnabled\": True}},\n)\narn = respuesta[\"invocationArn\"]   # el identificador del trabajo\n\n# Con EventBridge activado llega un evento al terminar; sin él, se consulta el estado\nestado = bda.get_data_automation_status(invocationArn=arn)\nprint(estado[\"status\"])   # InProgress, Success (con la ubicación del resultado en S3), ServiceError o ClientError",
+      "pie": "Código con boto3 que necesita una cuenta de AWS, un proyecto de BDA con su blueprint de facturas y permisos: no se ejecutó acá. Los nombres de parámetros siguen la referencia de boto3 de invoke_data_automation_async y los estados, la guía de uso de la API de BDA."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: revisión humana por confianza y respuestas cortadas por max_tokens",
+      "lenguaje": "python",
+      "codigo": "# Juguete que corre: revisión humana por confianza y respuestas cortadas por max_tokens\nfrom collections import Counter\n\n# 1) Campos extraídos de una factura con su confianza (formato simplificado, no el JSON exacto de BDA)\nfactura = {\"cuit\": (\"30-71234567-9\", 0.97), \"fecha\": (\"2026-12-02\", 0.95),\n           \"total\": (845300.0, 0.88), \"condicion_iva\": (\"Responsable Inscripto\", 0.62)}\nUMBRAL = 0.70                     # debajo de esto, una persona revisa el campo\nrevisar = [c for c, (_, conf) in factura.items() if conf < UMBRAL]\nprint(\"Campos a revisión humana:\", revisar or \"ninguno\")\nprint(\"Se carga sola en el ERP:\", not revisar)\n\n# 2) Registros de invocación simplificados: (hora, stopReason, tokens de salida)\nlogs = [(9, \"end_turn\", 310), (9, \"max_tokens\", 400), (9, \"end_turn\", 280),\n        (10, \"max_tokens\", 400), (10, \"max_tokens\", 400), (10, \"end_turn\", 350),\n        (10, \"max_tokens\", 400), (11, \"end_turn\", 220), (11, \"end_turn\", 330)]\ncortadas = Counter(h for h, motivo, _ in logs if motivo == \"max_tokens\")\ntotal = Counter(h for h, _, _ in logs)\nfor h in sorted(total):\n    print(f\"{h}:00  cortadas {cortadas[h]} de {total[h]} ({cortadas[h] / total[h]:.0%})\")",
+      "salida": "Campos a revisión humana: ['condicion_iva']\nSe carga sola en el ERP: False\n9:00  cortadas 1 de 3 (33%)\n10:00  cortadas 3 de 4 (75%)\n11:00  cortadas 0 de 2 (0%)",
+      "pie": "Corre con Python 3, solo biblioteca estándar. Los campos y los registros son simulados y el formato está simplificado (no es el JSON exacto que devuelve BDA). La condición de IVA, con 62 % de confianza, frena la carga automática; y a las 10 se cortaron 3 de 4 respuestas, la señal para revisar `maxTokens`."
+    },
+    {
+      "tipo": "texto",
       "titulo": "Errores comunes, costos y límites",
       "md": "- **Agente sin máximo de vueltas ni presupuesto.** Un bucle de herramientas puede gastar en una hora lo del mes.\n- **Herramientas con permisos amplios.** Si la Lambda puede borrar, el agente puede borrar. IAM es el freno que no depende del modelo.\n- **Comprar Provisioned Throughput y olvidarse.** Se factura por hora hasta que lo borrás; con compromiso de 1 o 6 meses ni siquiera podés borrarlo antes.\n- **Reintentar sin espera o sin tope.** Reintentos inmediatos empeoran el throttling; sin tope, un chat queda colgado casi un minuto.\n- **Seis reintentos en una interfaz de chat.** Para lo interactivo: pocos intentos, fallback rápido y un mensaje honesto.\n- **Cascada sin medir la confianza.** Si casi todo escala, la cascada cuesta más que ir directo al modelo grande.\n- **Sin streaming en respuestas largas.** El usuario ve una pantalla vacía 20 segundos y recarga, duplicando el gasto.\n- **Cada equipo con su integración.** Sin GenAI gateway no hay cuotas, ni registro de costos, ni un lugar para cambiar de modelo."
     },
@@ -225,10 +252,11 @@
         "Definí la regla de humano en el circuito y cómo se implementa la espera.",
         "Elegí entre bajo demanda y Provisioned Throughput para 1.500 reclamos diarios concentrados en horario comercial.",
         "Configurá los reintentos (modo, intentos máximos) y el fallback.",
-        "Calculá el costo diario de una cascada donde el 30 % escala, con precios ilustrativos de US$ 0,0004 (chico) y US$ 0,006 (grande) por consulta."
+        "Calculá el costo diario de una cascada donde el 30 % escala, con precios ilustrativos de US$ 0,0004 (chico) y US$ 0,006 (grande) por consulta.",
+        "Herramientas de la sección 5: los reclamos llegan a veces con la factura en PDF. Escribí el contrato OpenAPI del endpoint que recibe el reclamo (límites, respuesta en streaming, 413 y 429), decidí cómo procesar la factura con BDA (qué campos explícitos e implícitos, llamada síncrona o asíncrona, umbral de revisión humana) y escribí la consulta de Logs Insights que te avisa si las respuestas se están cortando."
       ],
-      "listo": "Está bien si: la entrada es por eventos y el agente no bloquea al ERP; cada herramienta tiene un esquema claro y la elección Lambda/ECS se justifica por estado y complejidad; hay al menos tres frenos con números; las acciones con plata pasan por aprobación con Step Functions; elegiste bajo demanda con un argumento de volumen; los reintentos tienen tope y hay respaldo; y la cuenta de la cascada da US$ 3,30.",
-      "solucion": "**Arquitectura**: el mail o el mensaje cae en una cola SQS; EventBridge o la propia cola dispara una Lambda que invoca al agente (Strands). El agente consulta el ERP a través de herramientas; el resultado se escribe en el CRM.\n\n**Herramientas**: `buscar_pedido(nro)` en un servidor MCP sobre **Lambda** (lectura simple, sin estado); `generar_propuesta(nro, tipo, monto)` en **ECS** si necesita una conexión persistente al ERP viejo y validaciones pesadas.\n\n**Frenos**: máximo 6 vueltas, 8.000 tokens por reclamo, timeout de 20 s por herramienta, corte si repite la misma acción, rol IAM de solo lectura sobre el ERP salvo la herramienta de propuestas.\n\n**Humano**: toda nota de crédito mayor a $ 50.000 o todo reenvío urgente queda en Step Functions esperando un *task token* que devuelve el supervisor desde una pantalla.\n\n**Despliegue**: 1.500 reclamos por día son unos 3 por minuto en 8 horas: bajo demanda alcanza y no deja capacidad ociosa pagada.\n\n**Reintentos**: boto3 en modo standard con `total_max_attempts` 4 para el procesamiento en cola (no es interactivo), fallback a un modelo de respaldo vía inference profile.\n\n**Cascada**: 1.500 × 0,0004 = US$ 0,60; 1.500 × 0,30 × 0,006 = 450 × 0,006 = US$ 2,70. Total **US$ 3,30** por día, contra 1.500 × 0,006 = US$ 9 solo con el grande."
+      "listo": "Está bien si: la entrada es por eventos y el agente no bloquea al ERP; cada herramienta tiene un esquema claro y la elección Lambda/ECS se justifica por estado y complejidad; hay al menos tres frenos con números; las acciones con plata pasan por aprobación con Step Functions; elegiste bajo demanda con un argumento de volumen; los reintentos tienen tope y hay respaldo; y la cuenta de la cascada da US$ 3,30. En el paso 8, el contrato tiene `maxLength`, el rango de `max_tokens`, `text/event-stream`, 413 y 429 con `Retry-After`; la factura va por la llamada asíncrona con un umbral de revisión de alrededor de 70 %; y la consulta cuenta `stopReason = max_tokens` por hora.",
+      "solucion": "**Arquitectura**: el mail o el mensaje cae en una cola SQS; EventBridge o la propia cola dispara una Lambda que invoca al agente (Strands). El agente consulta el ERP a través de herramientas; el resultado se escribe en el CRM.\n\n**Herramientas**: `buscar_pedido(nro)` en un servidor MCP sobre **Lambda** (lectura simple, sin estado); `generar_propuesta(nro, tipo, monto)` en **ECS** si necesita una conexión persistente al ERP viejo y validaciones pesadas.\n\n**Frenos**: máximo 6 vueltas, 8.000 tokens por reclamo, timeout de 20 s por herramienta, corte si repite la misma acción, rol IAM de solo lectura sobre el ERP salvo la herramienta de propuestas.\n\n**Humano**: toda nota de crédito mayor a $ 50.000 o todo reenvío urgente queda en Step Functions esperando un *task token* que devuelve el supervisor desde una pantalla.\n\n**Despliegue**: 1.500 reclamos por día son unos 3 por minuto en 8 horas: bajo demanda alcanza y no deja capacidad ociosa pagada.\n\n**Reintentos**: boto3 en modo standard con `total_max_attempts` 4 para el procesamiento en cola (no es interactivo), fallback a un modelo de respaldo vía inference profile.\n\n**Cascada**: 1.500 × 0,0004 = US$ 0,60; 1.500 × 0,30 × 0,006 = 450 × 0,006 = US$ 2,70. Total **US$ 3,30** por día, contra 1.500 × 0,006 = US$ 9 solo con el grande.\n\n**Sección 5**: contrato como `openapi-resumir.yaml`, con `POST /v1/reclamos`, `texto` con `maxLength`, `max_tokens` entre 50 y 1.000, respuesta 200 en JSON o `text/event-stream`, 413 si el texto excede el límite y 429 con `Retry-After`. Factura: blueprint con CUIT, número, fecha y total como campos explícitos y la fecha normalizada a AAAA-MM-DD como implícita; llamada asíncrona (`InvokeDataAutomationAsync`) porque es un proceso en cola y no interactivo, con evento de EventBridge al terminar; los campos con confianza menor a 70 % van a revisión humana antes de tocar el ERP. Consulta: `fields output.outputBodyJson.stopReason as motivo | stats sum(strcontains(motivo, \"max_tokens\")) as cortadas, count(*) as total by bin(1h)`."
     },
     {
       "tipo": "idea",
@@ -241,7 +269,8 @@
     "Un agente trabaja en vueltas **ReAct**; necesita memoria afuera, **condiciones de parada**, permisos IAM acotados y **humano en el circuito** para acciones caras.",
     "**Strands Agents** construye agentes con herramientas `@tool` y MCP; **Agent Squad** enruta cada consulta al agente especialista correcto.",
     "**Provisioned Throughput** se paga por hora y unidad de modelo, es obligatorio para modelos personalizados y no se combina con inference profiles; la **cascada** ahorra mientras no escale casi todo.",
-    "Cada llamada al modelo lleva **backoff exponencial** con tope, límite de tasa, fallback y trazas; el **streaming** muestra la primera palabra enseguida."
+    "Cada llamada al modelo lleva **backoff exponencial** con tope, límite de tasa, fallback y trazas; el **streaming** muestra la primera palabra enseguida.",
+    "Para respuestas largas, **streaming** (API Gateway REST lo admite desde noviembre de 2025, hasta 15 minutos) o trabajo asíncrono antes que subir el tope de 29 s; el contrato **OpenAPI** deja explícitos límites, streaming, 413 y 429; **BDA** procesa documentos con proyectos y blueprints en forma asíncrona y manda a revisión humana lo de baja confianza; Logs Insights cuenta `stopReason = max_tokens` por hora."
   ],
   "glosario": [
     {
@@ -374,9 +403,45 @@
     {
       "nombre": "AWS Machine Learning Blog: How the Amazon AMET Payments team accelerates test case generation with Strands Agents",
       "url": "https://aws.amazon.com/blogs/machine-learning/how-the-amazon-amet-payments-team-accelerates-test-case-generation-with-strands-agents/"
+    },
+    {
+      "nombre": "AWS What's New (4 de junio de 2024): API Gateway integration timeout limit increase beyond 29 seconds",
+      "url": "https://aws.amazon.com/about-aws/whats-new/2024/06/amazon-api-gateway-integration-timeout-limit-29-seconds"
+    },
+    {
+      "nombre": "AWS What's New (19 de noviembre de 2025): Amazon API Gateway now supports response streaming for REST APIs",
+      "url": "https://aws.amazon.com/about-aws/whats-new/2025/11/api-gateway-response-streaming-rest-apis"
+    },
+    {
+      "nombre": "Amazon Bedrock: Custom output and blueprints (proyectos y blueprints de BDA)",
+      "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/bda-custom-output-idp.html"
+    },
+    {
+      "nombre": "Amazon Bedrock: Blueprints de BDA (campos explícitos e implícitos, confianza, límites)",
+      "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/bda-blueprint-info.html"
+    },
+    {
+      "nombre": "Amazon Bedrock: Using the Bedrock Data Automation API (estados del trabajo asíncrono)",
+      "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/bda-using-api.html"
+    },
+    {
+      "nombre": "Boto3: bedrock-data-automation-runtime invoke_data_automation_async",
+      "url": "https://docs.aws.amazon.com/boto3/latest/reference/services/bedrock-data-automation-runtime/client/invoke_data_automation_async.html"
+    },
+    {
+      "nombre": "AWS Machine Learning Blog: Process multi-page documents with human review using Amazon Bedrock Data Automation and Amazon SageMaker AI",
+      "url": "https://aws.amazon.com/blogs/machine-learning/process-multi-page-documents-with-human-review-using-amazon-bedrock-data-automation-and-amazon-sagemaker-ai/"
+    },
+    {
+      "nombre": "Amazon CloudWatch Logs Insights: operaciones y funciones (strcontains, bin)",
+      "url": "https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/CWL_QuerySyntax-operations-functions.html"
+    },
+    {
+      "nombre": "Amazon Bedrock API Reference: Converse (valores de stopReason)",
+      "url": "https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_Converse.html"
     }
   ],
-  "verificado": "2026-12-16",
+  "verificado": "2026-12-24",
   "videos": [
     {
       "titulo": "Crea tu primer agente en Python con Strands Agents",

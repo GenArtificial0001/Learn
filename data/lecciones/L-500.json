@@ -1,0 +1,501 @@
+{
+ "id": "L-500",
+ "titulo": "Aprovisionar y configurar recursos para ML e IA en AWS: endpoints de SageMaker AI, VPC, autoescalado y bases de conocimiento",
+ "subtitulo": "Vas a poder elegir el tipo de endpoint para cada carga, ponerlo en una red privada, desplegarlo por código y calcular cuántas instancias pide con su política de autoescalado.",
+ "modulo": "IA en la nube: certificaciones de empresas",
+ "minutos": 45,
+ "nivel": "intermedio",
+ "objetivos": [
+  "Elegir entre inferencia en **tiempo real**, **sin servidor**, **asíncrona** y **por lotes** de SageMaker AI según el tamaño del pedido, el tiempo de proceso y el patrón de tráfico",
+  "Poner un endpoint dentro de una **VPC** con subredes en dos zonas, grupos de seguridad y un endpoint de S3",
+  "Desplegar por código los tres objetos de SageMaker AI (modelo, configuración y endpoint) con Boto3",
+  "Elegir la **métrica de autoescalado** y calcular el valor objetivo y la cantidad de instancias para una carga dada, también con GPU",
+  "Decidir entre recursos **a demanda** y **aprovisionados** en SageMaker AI y en Bedrock",
+  "Crear una **base de conocimiento** de Bedrock: modelo de embeddings, almacén vectorial, fuente de datos y sincronización"
+ ],
+ "bloques": [
+  {
+   "tipo": "texto",
+   "titulo": "Qué ves en esta lección",
+   "md": "Esta lección desarrolla la tarea 3.2 de la guía oficial del examen **AWS Certified Machine Learning Engineer – Associate (MLA-C02)**: *aprovisionar y configurar recursos para cargas de ML e IA según la arquitectura y los requisitos*. La guía la parte en once habilidades: balancear recursos a demanda y aprovisionados, automatizar el cómputo, construir contenedores, configurar endpoints de SageMaker AI dentro de una VPC, desplegar modelos por código (SDK de Python, CLI o Boto3), elegir métricas de autoescalado, crear bases de conocimiento de Bedrock, armar pipelines de recuperación, manejar el estado de los agentes, escalar cargas con GPU y desplegar infraestructura para flujos con agentes.\n\nLas lecciones genéricas de la carrera ya te dieron la base: en E-028 armaste una API con FastAPI y Docker, y en E-029 la escalaste en Kubernetes con un autoescalador horizontal. Acá bajamos esas ideas a los servicios que evalúa el examen, con sus nombres, sus límites y sus números. Las bases de conocimiento de Bedrock (chunking, embeddings, búsqueda híbrida) están desarrolladas en detalle en C-2001; acá vemos cómo se aprovisionan. Si venís de Google Cloud, C-2204 cubre el mismo problema en Vertex AI y te va a servir para comparar.\n\nEl hilo de toda la lección es una pregunta: **¿cuánta máquina hace falta, dónde y durante cuánto tiempo?** Un endpoint sobredimensionado quema plata las 24 horas; uno corto responde con errores en el pico. El examen pone casos con números y pide elegir: el tipo de endpoint, la red, la métrica y el valor objetivo del autoescalado."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "Cuatro formas de servir un modelo en SageMaker AI",
+   "md": "SageMaker AI ofrece cuatro opciones de inferencia, y la documentación da para cada una sus límites. Elegir bien es leer tres datos del enunciado: **cuánto pesa cada pedido**, **cuánto tarda en procesarse** y **cómo es el tráfico** (parejo, intermitente o todo junto una vez por día).\n\n- **Tiempo real** (*real-time inference*): un endpoint persistente, con el tipo de instancia que elijas, que contesta por una API REST. Es la opción para tráfico sostenido y baja latencia. Admite pedidos de hasta **25 MB** y **60 segundos** de proceso (8 minutos si la respuesta va en streaming). Pagás las instancias mientras existan, las uses o no.\n- **Sin servidor** (*serverless inference*): SageMaker AI maneja la infraestructura y el escalado; no elegís instancias ni políticas, y pagás solo lo que usás, no el tiempo ocioso. Es para tráfico **intermitente o impredecible**. Admite pedidos de hasta **4 MB** y **60 segundos**. Se configura con la memoria (de 1024 a 6144 MB, en pasos de 1 GB) y la concurrencia máxima.\n- **Asíncrona** (*asynchronous inference*): los pedidos entran a una cola, el resultado se escribe en S3 y se puede avisar por SNS. Es para pedidos **grandes y lentos**: hasta **1 GB** y hasta **una hora** de proceso. Y es la única de las tres con endpoint que se puede **escalar a cero** instancias cuando no hay pedidos.\n- **Por lotes** (*batch transform*): no hay endpoint. Se lanza un trabajo sobre un conjunto de datos que ya está en S3 (de varios GB) y puede tardar días. Es para puntuar toda la cartera de clientes una vez por noche o preprocesar un dataset.\n\nUna regla práctica para el examen: si el enunciado dice \"una persona espera la respuesta\", es tiempo real o sin servidor; si dice \"archivos grandes\", \"videos\" o \"puede tardar varios minutos\", es asíncrona; si dice \"todos los registros una vez por día\" y nadie espera, es por lotes. Entre tiempo real y sin servidor decide el patrón de tráfico: parejo y alto, tiempo real; con horas muertas y picos aislados, sin servidor."
+  },
+  {
+   "tipo": "tabla",
+   "titulo": "Las cuatro opciones de inferencia, lado a lado",
+   "columnas": [
+    "Opción",
+    "Pedido máximo",
+    "Tiempo de proceso",
+    "Tráfico ideal",
+    "Qué pagás",
+    "Ejemplo"
+   ],
+   "filas": [
+    [
+     "Tiempo real",
+     "25 MB",
+     "60 s (8 min en streaming)",
+     "sostenido, baja latencia",
+     "instancias encendidas todo el tiempo",
+     "precio sugerido en cada visita a la tienda online"
+    ],
+    [
+     "Sin servidor",
+     "4 MB",
+     "60 s",
+     "intermitente o impredecible",
+     "solo lo que se usa",
+     "un clasificador de reclamos que recibe 200 pedidos por día"
+    ],
+    [
+     "Asíncrona",
+     "1 GB",
+     "hasta 1 hora",
+     "pedidos grandes que pueden esperar",
+     "instancias, pero puede bajar a cero",
+     "transcribir audios de un call center"
+    ],
+    [
+     "Por lotes",
+     "datasets de GB",
+     "días",
+     "todo junto, sin nadie esperando",
+     "el trabajo mientras dura",
+     "puntuar el riesgo de toda la cartera cada noche"
+    ]
+   ],
+   "pie": "Límites según la página «Inference options in Amazon SageMaker AI» de la documentación de AWS. Los ejemplos son nuestros."
+  },
+  {
+   "tipo": "diagrama",
+   "titulo": "Qué opción de inferencia elegir",
+   "mermaid": "flowchart TD\n  A[\"Llega un caso: pedidos, tamaño y tráfico\"] --> B{\"¿Alguien espera la respuesta en el momento?\"}\n  B -- no --> C{\"¿Los datos ya están todos juntos?\"}\n  C -- sí --> D[\"Por lotes: batch transform sobre S3\"]\n  C -- no --> E[\"Asíncrona: cola, resultado en S3, puede bajar a cero\"]\n  B -- sí --> F{\"¿El pedido pesa más de 25 MB o tarda más de 60 s?\"}\n  F -- sí --> E\n  F -- no --> G{\"¿El tráfico es parejo y sostenido?\"}\n  G -- sí --> H[\"Tiempo real: instancias con autoescalado\"]\n  G -- no --> I{\"¿Pedido de hasta 4 MB?\"}\n  I -- sí --> J[\"Sin servidor: pagás lo que usás\"]\n  I -- no --> H",
+   "pie": "Un atajo para las preguntas de elección. Con streaming, el tiempo real admite respuestas de hasta 8 minutos; si el caso habla de un LLM que contesta en streaming, el tiempo real sigue siendo candidato."
+  },
+  {
+   "tipo": "analogia",
+   "titulo": "La panadería del barrio",
+   "md": "Una panadería atiende a sus clientes de cuatro maneras. El **mostrador** abre todo el día con empleados fijos: atiende rápido, pero los sueldos se pagan aunque a la siesta no entre nadie (tiempo real). Para las horas muertas contrata un **delivery por pedido**: paga solo cuando hay uno, pero el primero de la tarde tarda un poco más en salir (sin servidor). Las **tortas por encargo** se anotan en una lista y se entregan cuando están listas, aunque tarden una hora (asíncrona). Y las **facturas para la escuela** se hornean de noche, todas juntas, para entregar a la mañana (por lotes). Ninguna forma es mejor: cada una conviene para un tipo de pedido, y una panadería bien llevada usa varias a la vez."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "Un endpoint dentro de una VPC",
+   "md": "Por defecto, los contenedores de un endpoint corren en la red que administra AWS. Cuando el modelo tiene que leer datos privados (una base de datos de la empresa, un servicio interno) o cuando la política de seguridad prohíbe salir a internet, el endpoint se pone **dentro de tu VPC**. La documentación de SageMaker AI lo explica en pasos concretos:\n\n1. **`VpcConfig` en el modelo.** Al crear el modelo (`CreateModel`) se indican las **subredes** y los **grupos de seguridad**. SageMaker AI crea interfaces de red en tu VPC y se las conecta a los contenedores.\n2. **Al menos dos subredes en zonas de disponibilidad distintas**, aunque el endpoint tenga una sola instancia.\n3. **Sin internet por defecto.** Esas interfaces no tienen salida a internet: el contenedor solo ve lo que hay en tu VPC. Para llegar a un servicio de AWS se crea un **endpoint de VPC de interfaz** (PrivateLink); para lo que no tiene endpoint, o está fuera de AWS, hace falta un **NAT gateway** y grupos de seguridad que permitan la salida.\n4. **Endpoint de S3.** Como los artefactos del modelo y los datos suelen estar en S3, sin internet hace falta un **endpoint de gateway para S3**; conviene una política propia en vez de acceso total, y una política del bucket que solo acepte tráfico desde tu VPC.\n5. **Permisos de red.** El rol tiene que poder crear, describir y borrar interfaces de red (`ec2:CreateNetworkInterface` y compañía).\n\nEl grupo de seguridad funciona como un firewall de la interfaz: abrí solo lo necesario (por ejemplo, el puerto de la base de datos hacia su grupo). El error típico del examen es el endpoint que queda \"colgado\" al crearse porque no puede bajar el modelo de S3: falta el endpoint de gateway o la ruta.\n\nEn C-2003 viste la otra cara: cómo una aplicación llega a **Bedrock** sin salir a internet con endpoints de VPC de interfaz. Son piezas que se combinan: la aplicación en una subred privada llama al endpoint de SageMaker AI y a Bedrock por PrivateLink, y ninguno toca internet."
+  },
+  {
+   "tipo": "diagrama",
+   "titulo": "Un endpoint privado de SageMaker AI",
+   "mermaid": "flowchart LR\n  U[\"Aplicación interna: subred privada\"] --> E[\"Endpoint de SageMaker AI: interfaces en dos zonas\"]\n  E --> SG{\"¿El grupo de seguridad lo permite?\"}\n  SG -- sí --> DB[\"Base de datos interna: misma VPC\"]\n  SG -- no --> X[\"Conexión rechazada\"]\n  E --> S3G[\"Endpoint de gateway de S3: artefactos del modelo\"]\n  E --> PL[\"Endpoint de interfaz: otros servicios de AWS\"]\n  E --> NAT[\"NAT gateway: solo si hace falta salir afuera\"]",
+   "pie": "Sin el endpoint de gateway de S3 ni un NAT, el contenedor no puede descargar el modelo y el endpoint no termina de crearse."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "Desplegar por código: modelo, configuración y endpoint",
+   "md": "La habilidad 3.2.5 pide desplegar \"por código\": con el **SDK de Python de SageMaker** (que esconde los pasos detrás de un `model.deploy(...)`), con la **CLI** o con **Boto3**. Lo que conviene entender es que, por debajo, siempre se crean **tres objetos**:\n\n1. **El modelo** (`CreateModel`): qué imagen de contenedor corre (por ejemplo, una que subiste a ECR), dónde están los artefactos entrenados (`model.tar.gz` en S3), con qué rol de IAM y en qué red (`VpcConfig`).\n2. **La configuración del endpoint** (`CreateEndpointConfig`): una o más **variantes de producción**, cada una con su modelo, su tipo de instancia y su cantidad inicial. Acá se decide la opción de inferencia: con `InstanceType` e `InitialInstanceCount` es tiempo real; con `ServerlessConfig` (memoria y concurrencia máxima) es sin servidor; con `AsyncInferenceConfig` (la carpeta de S3 donde quedan los resultados) es asíncrona.\n3. **El endpoint** (`CreateEndpoint`): la URL que se invoca, que apunta a una configuración.\n\nSepararlos tiene una ventaja que el examen pregunta: para cambiar de versión de modelo o de tipo de instancia se crea una **configuración nueva** y se actualiza el endpoint para que apunte a ella; el endpoint mantiene su nombre y los clientes no cambian nada. Con dos variantes en la misma configuración y pesos distintos se reparte el tráfico entre dos modelos para compararlos.\n\nDespués de crear el endpoint se registra como **objetivo escalable** en Application Auto Scaling (el recurso se escribe `endpoint/<nombre>/variant/<variante>` y la dimensión es `sagemaker:variant:DesiredInstanceCount`, con un mínimo y un máximo) y se le asigna una **política**. El código de abajo hace todo el recorrido."
+  },
+  {
+   "tipo": "codigo",
+   "titulo": "La versión real: endpoint en una VPC con autoescalado, con Boto3",
+   "lenguaje": "python",
+   "codigo": "# Desplegar un modelo en un endpoint de SageMaker AI dentro de una VPC, con autoescalado\n# (necesita una cuenta de AWS, el modelo en S3, una VPC y permisos; no se ejecutó acá)\nimport boto3\n\nREGION, CUENTA = \"us-east-1\", \"123456789012\"\nsm = boto3.client(\"sagemaker\", region_name=REGION)\naas = boto3.client(\"application-autoscaling\", region_name=REGION)\n\n# 1) El modelo: imagen del contenedor, artefactos en S3 y la red privada\nsm.create_model(\n    ModelName=\"demanda-xgb-v3\",\n    ExecutionRoleArn=f\"arn:aws:iam::{CUENTA}:role/SageMakerEjecucion\",\n    PrimaryContainer={\n        \"Image\": f\"{CUENTA}.dkr.ecr.{REGION}.amazonaws.com/demanda-xgb:3\",\n        \"ModelDataUrl\": \"s3://distribuidora-modelos/demanda/v3/model.tar.gz\",\n    },\n    VpcConfig={  # al menos dos subredes privadas en zonas de disponibilidad distintas\n        \"Subnets\": [\"subnet-0aaa1111bbbb2222c\", \"subnet-0ddd3333eeee4444f\"],\n        \"SecurityGroupIds\": [\"sg-0123456789abcdef0\"],\n    },\n)\n\n# 2) La configuración: qué tipo de instancia y cuántas (tiempo real)\nsm.create_endpoint_config(\n    EndpointConfigName=\"demanda-xgb-v3-tiempo-real\",\n    ProductionVariants=[{\n        \"VariantName\": \"principal\",\n        \"ModelName\": \"demanda-xgb-v3\",\n        \"InstanceType\": \"ml.c5.xlarge\",\n        \"InitialInstanceCount\": 2,\n    }],\n)\n# Variante sin servidor (tráfico intermitente): en vez de tipo y cantidad de instancias,\n#   \"ServerlessConfig\": {\"MemorySizeInMB\": 2048, \"MaxConcurrency\": 10}\n# Variante asíncrona (pedidos grandes y largos): AsyncInferenceConfig con\n#   {\"OutputConfig\": {\"S3OutputPath\": \"s3://distribuidora-modelos/salidas/\"}}\n\n# 3) El endpoint\nsm.create_endpoint(EndpointName=\"demanda\", EndpointConfigName=\"demanda-xgb-v3-tiempo-real\")\nsm.get_waiter(\"endpoint_in_service\").wait(EndpointName=\"demanda\")\n\n# 4) Autoescalado por objetivo: 360 invocaciones por minuto y por instancia, entre 2 y 6\nrecurso = \"endpoint/demanda/variant/principal\"\naas.register_scalable_target(\n    ServiceNamespace=\"sagemaker\", ResourceId=recurso,\n    ScalableDimension=\"sagemaker:variant:DesiredInstanceCount\",\n    MinCapacity=2, MaxCapacity=6,\n)\naas.put_scaling_policy(\n    PolicyName=\"invocaciones-por-instancia\", PolicyType=\"TargetTrackingScaling\",\n    ServiceNamespace=\"sagemaker\", ResourceId=recurso,\n    ScalableDimension=\"sagemaker:variant:DesiredInstanceCount\",\n    TargetTrackingScalingPolicyConfiguration={\n        \"TargetValue\": 360.0,\n        \"PredefinedMetricSpecification\": {\"PredefinedMetricType\": \"SageMakerVariantInvocationsPerInstance\"},\n        \"ScaleOutCooldown\": 300,   # sube rápido\n        \"ScaleInCooldown\": 600,    # baja con más cuidado\n    },\n)",
+   "pie": "Código con boto3 que necesita una cuenta de AWS, una imagen en ECR, el modelo en S3, una VPC y permisos: no se ejecutó acá. Los nombres de los parámetros siguen la referencia de boto3 (create_model, create_endpoint_config) y la guía de SageMaker AI para definir políticas de escalado; el valor 360 sale de la cuenta que hacemos más abajo."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "Elegir la métrica de autoescalado",
+   "md": "El autoescalado de un endpoint de tiempo real se hace casi siempre con una política de **seguimiento de objetivo** (*target tracking*): elegís una métrica y un valor, y Application Auto Scaling agrega o saca instancias para mantener la métrica cerca de ese valor, como un termostato. La pregunta del examen es **qué métrica**:\n\n- **`SageMakerVariantInvocationsPerInstance`**: invocaciones por minuto que recibe cada instancia, en promedio. Es la métrica predefinida clásica y funciona bien cuando todos los pedidos cuestan parecido (un modelo tabular, un clasificador).\n- **`SageMakerVariantConcurrentRequestsPerModelHighResolution`**: pedidos concurrentes por modelo, medidos cada 10 segundos en vez de cada minuto. Según la documentación, la política sale a escalar mucho más rápido (la bajada sigue igual). Es mejor para modelos donde los pedidos duran muy distinto, como un LLM que a veces genera 20 tokens y a veces 2.000: contar invocaciones engaña, contar cuántos pedidos están en curso no.\n- **Métricas propias** (*customized*): por ejemplo `CPUUtilization` del espacio de nombres `/aws/sagemaker/Endpoints`, con el nombre del endpoint y de la variante como dimensiones. Para **GPU** existe `GPUUtilization` en el mismo espacio de nombres, con un detalle que confunde: el porcentaje se **multiplica por la cantidad de GPU** de la instancia (con cuatro GPU va de 0 a 400 %), así que un objetivo de 70 % por GPU en una instancia de cuatro se escribe 280.\n\n**El valor objetivo se mide, no se adivina.** La guía de pruebas de carga de SageMaker AI da el procedimiento: desplegar el modelo en **una sola instancia**, mandarle cada vez más pedidos en paralelo con una herramienta de carga y anotar el punto en que la latencia sube o empiezan a fallar pedidos: ese es el **máximo de pedidos por segundo** (MAX_RPS) de una instancia. El objetivo es ese máximo por un **factor de seguridad** (recomiendan empezar con 0,5) y por 60, porque la métrica se mide por minuto.\n\n**Los tiempos de enfriamiento** (*cooldowns*) evitan el serrucho: `ScaleOutCooldown` es cuánto esperar después de agregar instancias antes de volver a agregar, y `ScaleInCooldown`, cuánto esperar antes de volver a sacar. El ejemplo de la documentación usa 300 segundos para subir y 600 para bajar: se sube rápido para no fallar en el pico y se baja con calma para no sacar instancias que en cinco minutos vuelven a hacer falta. El **mínimo** de instancias también es una decisión: con dos, el endpoint sigue vivo si se cae una zona de disponibilidad."
+  },
+  {
+   "tipo": "formula",
+   "titulo": "Valor objetivo e instancias necesarias",
+   "tex": "\\text{objetivo} = \\text{MAX\\_RPS} \\times \\text{seguridad} \\times 60 \\qquad n = \\min\\Big(n_{\\max},\\ \\max\\Big(n_{\\min},\\ \\Big\\lceil \\frac{\\text{invocaciones por minuto}}{\\text{objetivo}} \\Big\\rceil\\Big)\\Big)",
+   "pie": "La primera fórmula es la de la guía de pruebas de carga de SageMaker AI. La segunda es la cuenta que hace, en régimen, una política de seguimiento de objetivo con mínimo y máximo: la carga dividida por lo que le toca a cada instancia, redondeada hacia arriba."
+  },
+  {
+   "tipo": "pasos",
+   "titulo": "Ejemplo resuelto a mano: cuántas instancias pide el pico",
+   "md": "Una distribuidora sirve un modelo de demanda en `ml.c5.xlarge`. La prueba de carga con una instancia mostró que la latencia se dispara a partir de 12 pedidos por segundo. En el pico del día llegan 1.700 invocaciones por minuto.",
+   "pasos": [
+    "**Objetivo por instancia:** 12 × 0,5 × 60 = **360 invocaciones por minuto**. Con el factor 0,5, cada instancia trabaja a la mitad de su máximo y queda margen para absorber un salto mientras se crean instancias nuevas.",
+    "**Instancias en el pico:** 1.700 / 360 = 4,72, que se redondea a **5**.",
+    "**Comprobación:** 5 instancias aguantan, al máximo, 5 × 12 × 60 = 3.600 invocaciones por minuto; el pico usa el 47 %. Si el tráfico se duplicara de golpe, todavía no se saturarían mientras se agregan más.",
+    "**De madrugada:** con 20 invocaciones por minuto la cuenta da 1, pero el mínimo es 2 por las dos zonas de disponibilidad: quedan **2**.",
+    "**Máximo:** se fija por encima del pico esperado (acá 6) para que una campaña no dispare instancias sin límite, y se vigila con una alarma si el endpoint pasa mucho tiempo en el máximo."
+   ]
+  },
+  {
+   "tipo": "codigo",
+   "titulo": "Juguete que corre: un día de tráfico con autoescalado por objetivo",
+   "lenguaje": "python",
+   "codigo": "# Cuántas instancias pide un endpoint de SageMaker AI: la cuenta del autoescalado por objetivo\nimport math\n\nMAX_RPS = 12          # pedidos por segundo que aguanta UNA instancia (medido con una prueba de carga)\nSEGURIDAD = 0.5       # factor de seguridad recomendado para empezar\nobjetivo = MAX_RPS * SEGURIDAD * 60      # invocaciones por minuto y por instancia\nprint(f\"Objetivo de SageMakerVariantInvocationsPerInstance: {objetivo:.0f} por minuto\")\n\n# Tráfico de un día hábil, en invocaciones por minuto (promedio de cada hora; ilustrativo)\ntrafico = [40, 30, 20, 20, 30, 80, 300, 900, 1500, 1700, 1600, 1400,\n           1300, 1500, 1650, 1600, 1300, 900, 600, 400, 250, 150, 90, 60]\nMINIMO, MAXIMO = 2, 6   # mínimo 2 para tener dos zonas de disponibilidad; tope de costo\n\ninstancias = [min(MAXIMO, max(MINIMO, math.ceil(t / objetivo))) for t in trafico]\nsaturadas = [h for h, t in enumerate(trafico) if t > instancias[h] * MAX_RPS * 60]\nprint(\"Instancias por hora:\", instancias)\nprint(\"Horas con más carga de la que aguantan las instancias:\", saturadas or \"ninguna\")\n\nfijo = max(math.ceil(t / objetivo) for t in trafico) * 24\nautoescalado = sum(instancias)\nprint(f\"Instancias-hora al día: fijas para el pico = {fijo}, con autoescalado = {autoescalado} \"\n      f\"({1 - autoescalado / fijo:.0%} menos)\")",
+   "salida": "Objetivo de SageMakerVariantInvocationsPerInstance: 360 por minuto\nInstancias por hora: [2, 2, 2, 2, 2, 2, 2, 3, 5, 5, 5, 4, 4, 5, 5, 5, 4, 3, 2, 2, 2, 2, 2, 2]\nHoras con más carga de la que aguantan las instancias: ninguna\nInstancias-hora al día: fijas para el pico = 120, con autoescalado = 74 (38% menos)",
+   "pie": "Corre con Python 3, solo biblioteca estándar. El tráfico es ilustrativo y la cuenta supone el régimen estable de la política (sin los minutos que tarda en crear una instancia). Con autoescalado entre 2 y 6 instancias, el día usa 74 instancias-hora en vez de 120 si se dejaran fijas las 5 del pico: un 38 % menos, sin ninguna hora saturada."
+  },
+  {
+   "tipo": "grafico",
+   "titulo": "Tráfico por hora e instancias que pide la política",
+   "chart": {
+    "type": "bar",
+    "data": {
+     "labels": [
+      "0 h",
+      "1 h",
+      "2 h",
+      "3 h",
+      "4 h",
+      "5 h",
+      "6 h",
+      "7 h",
+      "8 h",
+      "9 h",
+      "10 h",
+      "11 h",
+      "12 h",
+      "13 h",
+      "14 h",
+      "15 h",
+      "16 h",
+      "17 h",
+      "18 h",
+      "19 h",
+      "20 h",
+      "21 h",
+      "22 h",
+      "23 h"
+     ],
+     "datasets": [
+      {
+       "type": "line",
+       "label": "Invocaciones por minuto (eje izquierdo)",
+       "data": [
+        40,
+        30,
+        20,
+        20,
+        30,
+        80,
+        300,
+        900,
+        1500,
+        1700,
+        1600,
+        1400,
+        1300,
+        1500,
+        1650,
+        1600,
+        1300,
+        900,
+        600,
+        400,
+        250,
+        150,
+        90,
+        60
+       ],
+       "yAxisID": "y"
+      },
+      {
+       "type": "bar",
+       "label": "Instancias (eje derecho)",
+       "data": [
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2,
+        3,
+        5,
+        5,
+        5,
+        4,
+        4,
+        5,
+        5,
+        5,
+        4,
+        3,
+        2,
+        2,
+        2,
+        2,
+        2,
+        2
+       ],
+       "yAxisID": "y1"
+      }
+     ]
+    },
+    "options": {
+     "scales": {
+      "y": {
+       "position": "left",
+       "title": {
+        "display": true,
+        "text": "invocaciones por minuto"
+       }
+      },
+      "y1": {
+       "position": "right",
+       "min": 0,
+       "max": 7,
+       "title": {
+        "display": true,
+        "text": "instancias"
+       },
+       "grid": {
+        "drawOnChartArea": false
+       }
+      }
+     }
+    }
+   },
+   "pie": "Datos calculados con el código de arriba: tráfico ilustrativo de un día hábil y la cantidad de instancias con objetivo de 360 invocaciones por minuto, mínimo 2 y máximo 6."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "A demanda o aprovisionado",
+   "md": "La habilidad 3.2.1 pide balancear recursos **a demanda** y **aprovisionados** por rendimiento y costo. La misma decisión aparece en los dos servicios:\n\n**En SageMaker AI**, un endpoint de tiempo real es capacidad aprovisionada: pagás las instancias encendidas, con o sin pedidos; el autoescalado achica la cuenta pero nunca la lleva a cero. Sin servidor es a demanda: pagás por uso. La asíncrona queda en el medio: tiene instancias, pero puede bajar a cero cuando la cola está vacía. Con tráfico parejo y alto, las instancias salen más baratas por pedido; con tráfico escaso o en ráfagas, el sin servidor evita pagar horas ociosas.\n\n**En Bedrock**, la invocación **a demanda** cobra por token y comparte capacidad con otros clientes. El **Provisioned Throughput** compra capacidad fija en **unidades de modelo** (cada una procesa una cantidad de tokens de entrada y genera una de salida por minuto), se factura **por hora** desde que se compra hasta que se borra, y tiene tres plazos: sin compromiso (se puede borrar en cualquier momento), un mes o seis meses, con descuento mayor cuanto más largo. Hay un caso en que no es opcional: **un modelo personalizado** (ajustado con tus datos) solo se puede usar con Provisioned Throughput. La pregunta típica del examen: \"un modelo ajustado con fine-tuning que se usa pocas horas por mes\" tiene un costo fijo que hay que justificar, o conviene probar antes si un modelo base con un buen prompt y RAG alcanza (L-049 y E-032).\n\nLa regla: **aprovisionar lo que es base y predecible, y dejar a demanda lo que varía**. Un asistente con un piso de uso constante en horario comercial puede tener el piso aprovisionado y los picos a demanda; un piloto con tráfico incierto arranca a demanda y se aprovisiona cuando hay datos de uso."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "Crear una base de conocimiento de Bedrock",
+   "md": "La habilidad 3.2.7 pide crear y gestionar bases de conocimiento de Bedrock: configurar el almacén vectorial, indexar documentos y optimizar la recuperación. El diseño (tamaño de los fragmentos, solapamiento, búsqueda semántica o híbrida, filtros por metadatos, cómo se mide la recuperación) está en C-2001; acá van los recursos que hay que aprovisionar y en qué orden, según la documentación de Bedrock:\n\n1. **Rol de servicio**: un rol de IAM que Bedrock asume para leer la fuente y escribir en el almacén vectorial (se puede dejar que Bedrock lo cree).\n2. **Modelo de embeddings**: convierte cada fragmento en un vector. Se elige el modelo (por ejemplo, Titan Text Embeddings V2), el **tipo** de vector (punto flotante de 32 bits, más preciso y más caro, o binario, menos preciso y más barato) y las **dimensiones** (más dimensiones, más exactitud, más costo y latencia). Si los documentos traen imágenes, audio o video, hace falta un modelo multimodal.\n3. **Almacén vectorial**: con *quick create*, Bedrock crea uno en OpenSearch Serverless, Aurora PostgreSQL Serverless, Neptune Analytics o S3 Vectors; o se usa uno existente indicando los nombres de los campos del vector, del texto y de los metadatos. Ojo: si la fuente es Confluence, SharePoint o Salesforce, el único almacén admitido es OpenSearch Serverless.\n4. **Fuente de datos**: por ejemplo un bucket de S3 con los manuales, con su estrategia de chunking y de parsing.\n5. **Sincronización**: cada vez que cambian los documentos se corre un **trabajo de ingesta**, que lee, fragmenta, calcula embeddings y escribe en el índice. Se puede automatizar (un evento cuando llega un archivo nuevo al bucket dispara la ingesta), que es parte de la tarea 3.3 del mismo dominio.\n\nEl costo de una base de conocimiento no está solo en las consultas: el almacén vectorial tiene un costo propio (OpenSearch Serverless cobra capacidad aunque no consultes), y cada sincronización paga embeddings de los documentos que cambiaron."
+  },
+  {
+   "tipo": "codigo",
+   "titulo": "La versión real: base de conocimiento y trabajo de ingesta",
+   "lenguaje": "python",
+   "codigo": "# Crear una base de conocimiento de Bedrock y sincronizar su fuente de datos\n# (necesita una cuenta de AWS, una colección de OpenSearch Serverless y permisos; no se ejecutó acá)\nimport boto3\n\nREGION, CUENTA = \"us-east-1\", \"123456789012\"\nagente = boto3.client(\"bedrock-agent\", region_name=REGION)\n\nkb = agente.create_knowledge_base(\n    name=\"manuales-reparto\",\n    roleArn=f\"arn:aws:iam::{CUENTA}:role/BedrockKnowledgeBaseRole\",\n    knowledgeBaseConfiguration={\n        \"type\": \"VECTOR\",\n        \"vectorKnowledgeBaseConfiguration\": {\n            \"embeddingModelArn\": f\"arn:aws:bedrock:{REGION}::foundation-model/amazon.titan-embed-text-v2:0\",\n        },\n    },\n    storageConfiguration={\n        \"type\": \"OPENSEARCH_SERVERLESS\",\n        \"opensearchServerlessConfiguration\": {\n            \"collectionArn\": f\"arn:aws:aoss:{REGION}:{CUENTA}:collection/abcdefghij1234567890\",\n            \"vectorIndexName\": \"manuales\",\n            \"fieldMapping\": {\"vectorField\": \"vector\", \"textField\": \"text\", \"metadataField\": \"metadata\"},\n        },\n    },\n)\nkb_id = kb[\"knowledgeBase\"][\"knowledgeBaseId\"]\n\n# La fuente de datos (un bucket de S3 con su estrategia de chunking) se conecta con create_data_source;\n# después, cada sincronización es un trabajo de ingesta:\ntrabajo = agente.start_ingestion_job(knowledgeBaseId=kb_id, dataSourceId=\"ID-DE-LA-FUENTE\")\nprint(trabajo[\"ingestionJob\"][\"status\"])   # STARTING, IN_PROGRESS, COMPLETE, FAILED...",
+   "pie": "Código con boto3 que necesita una cuenta de AWS, una colección de OpenSearch Serverless con su índice y permisos: no se ejecutó acá. La estructura sigue el ejemplo de CreateKnowledgeBase de la documentación de Bedrock y la referencia de boto3 de start_ingestion_job, con sus estados."
+  },
+  {
+   "tipo": "tabla",
+   "titulo": "Errores comunes",
+   "columnas": [
+    "Error",
+    "Qué pasa",
+    "Cómo evitarlo"
+   ],
+   "filas": [
+    [
+     "Elegir tiempo real para 200 pedidos por día",
+     "pagás dos instancias las 24 horas para usarlas minutos",
+     "sin servidor, o asíncrona que baja a cero"
+    ],
+    [
+     "Mandar videos de 300 MB a un endpoint de tiempo real",
+     "el pedido supera los 25 MB y falla",
+     "asíncrona: hasta 1 GB y una hora"
+    ],
+    [
+     "Endpoint en una VPC sin endpoint de S3 ni NAT",
+     "el contenedor no baja el modelo y el endpoint no termina de crearse",
+     "endpoint de gateway de S3 y ruta en las subredes"
+    ],
+    [
+     "Una sola subred",
+     "la creación falla: hacen falta dos zonas",
+     "dos subredes privadas en zonas distintas"
+    ],
+    [
+     "Objetivo de autoescalado a ojo",
+     "o se satura en el pico o paga instancias de más",
+     "prueba de carga con una instancia y factor 0,5"
+    ],
+    [
+     "Invocaciones por instancia para un LLM",
+     "pedidos de 20 y de 2.000 tokens cuentan igual",
+     "concurrencia de alta resolución o GPU"
+    ],
+    [
+     "GPUUtilization 70 en una instancia de 4 GPU",
+     "es 17,5 % por GPU: escala de más",
+     "multiplicar el objetivo por la cantidad de GPU"
+    ],
+    [
+     "Mínimo de 1 instancia en producción",
+     "si se cae la zona, no hay endpoint",
+     "mínimo 2"
+    ],
+    [
+     "Provisioned Throughput de seis meses para un piloto",
+     "costo fijo que no se puede borrar hasta el final del plazo",
+     "sin compromiso o a demanda hasta tener datos de uso"
+    ]
+   ],
+   "pie": "Límites y comportamientos según la documentación de SageMaker AI y Bedrock citada en las fuentes."
+  },
+  {
+   "tipo": "ejercicio",
+   "titulo": "Ejercicio: elegí la arquitectura de tres cargas de una prepaga",
+   "md": "Una empresa de medicina prepaga quiere servir tres modelos en AWS. Para cada uno, elegí la opción de inferencia y la red, y para el primero calculá el autoescalado.",
+   "pasos": [
+    "**Autorización de prácticas en el momento**: un modelo tabular que contesta en 80 ms si una práctica se autoriza. La prueba de carga dio un máximo de 20 pedidos por segundo por instancia `ml.m5.large`. En el pico llegan 3.000 pedidos por minuto y de noche 60. Los datos del afiliado están en una base interna. Elegí la opción, la métrica, el valor objetivo, el mínimo y las instancias del pico.",
+    "**Lectura de recetas escaneadas**: PDF de 5 a 40 MB que tardan entre 2 y 6 minutos en procesarse; los afiliados las suben a cualquier hora y la respuesta puede llegar por mail.",
+    "**Riesgo de toda la cartera**: 2 millones de afiliados que se puntúan una vez por mes para el informe de directorio.",
+    "**Asistente de coberturas con un modelo de Bedrock ajustado con fine-tuning**: se usa solo en horario comercial. ¿Qué implica el ajuste para la forma de pagar? ¿Qué alternativa probarías antes?",
+    "**Red**: el modelo de autorizaciones lee la base de afiliados y no puede salir a internet. ¿Qué pones en `VpcConfig` y qué endpoints de VPC hacen falta?"
+   ],
+   "listo": "Salió si elegís tiempo real con objetivo de 600 invocaciones por minuto y 5 instancias en el pico, asíncrona para las recetas, por lotes para la cartera, notás que el modelo ajustado exige Provisioned Throughput, y la red tiene dos subredes privadas, un grupo de seguridad hacia la base y el endpoint de gateway de S3.",
+   "solucion": "1) Tiempo real (una persona espera y el tráfico es sostenido en el día). Métrica `SageMakerVariantInvocationsPerInstance`, porque todos los pedidos cuestan parecido. Objetivo: 20 × 0,5 × 60 = **600** invocaciones por minuto. Pico: 3.000 / 600 = **5** instancias. De noche: 60 / 600 = 0,1, que da 1, pero el mínimo es **2** por las dos zonas. Máximo: por ejemplo 7, con margen sobre el pico.\n\n2) **Asíncrona**: los PDF superan los 25 MB del tiempo real (y los 4 MB del sin servidor) y tardan más de 60 segundos; la asíncrona admite hasta 1 GB y una hora, deja el resultado en S3, avisa por SNS y baja a cero si no hay recetas.\n\n3) **Por lotes** (batch transform): los datos ya están todos juntos, nadie espera la respuesta y puede tardar horas. No hace falta un endpoint encendido el resto del mes.\n\n4) Un modelo personalizado en Bedrock **solo se usa con Provisioned Throughput**, que se paga por hora mientras exista, aunque se use solo en horario comercial. Antes de ajustar, probaría el modelo base con un buen prompt y una base de conocimiento con los planes (RAG), que se paga a demanda por token; si el ajuste hace falta, empezaría sin compromiso para poder borrarlo.\n\n5) `VpcConfig` con **dos subredes privadas en zonas distintas** y un **grupo de seguridad** que permita salir solo al puerto de la base de afiliados (y que el grupo de la base acepte ese origen). Sin internet: **endpoint de gateway de S3** para bajar el modelo, y endpoints de interfaz para los servicios de AWS que use el contenedor (por ejemplo, CloudWatch Logs). Sin NAT, porque no hay que salir de AWS."
+  },
+  {
+   "tipo": "idea",
+   "titulo": "La idea clave",
+   "md": "Aprovisionar bien es **contestar con números cuánta máquina hace falta, dónde y cuándo**. La opción de inferencia sale del tamaño del pedido, el tiempo de proceso y el patrón de tráfico (tiempo real, sin servidor, asíncrona o por lotes). La red privada pide dos subredes, grupos de seguridad y endpoints de VPC, empezando por S3. El autoescalado se diseña con una prueba de carga: objetivo = máximo por instancia × 0,5 × 60, mínimo 2 por las zonas, y la métrica que represente el costo real de cada pedido (concurrencia o GPU para un LLM). Y lo predecible se aprovisiona, lo que varía se deja a demanda."
+  }
+ ],
+ "resumen": [
+  "La tarea 3.2 del MLA-C02 pide elegir recursos a demanda o aprovisionados, endpoints en VPC, despliegue por código, métricas de autoescalado, GPU y bases de conocimiento de Bedrock.",
+  "SageMaker AI sirve en **tiempo real** (25 MB, 60 s), **sin servidor** (4 MB, 60 s, pagás lo que usás), **asíncrona** (1 GB, una hora, baja a cero) y **por lotes** (GB, días, sin endpoint).",
+  "Un endpoint en una **VPC** necesita `VpcConfig` con dos subredes en zonas distintas y grupos de seguridad; sin internet, hace falta un endpoint de gateway de S3 y endpoints de interfaz o NAT para lo demás.",
+  "Desplegar es crear **modelo, configuración y endpoint**; para cambiar de versión se crea otra configuración y se actualiza el endpoint.",
+  "El **objetivo** de `SageMakerVariantInvocationsPerInstance` es MAX_RPS × 0,5 × 60; para LLM conviene la concurrencia de alta resolución, y `GPUUtilization` se multiplica por la cantidad de GPU.",
+  "En Bedrock, **Provisioned Throughput** se paga por hora en unidades de modelo y es obligatorio para modelos personalizados; una base de conocimiento necesita rol, modelo de embeddings, almacén vectorial, fuente y trabajos de ingesta."
+ ],
+ "glosario": [
+  {
+   "es": "Endpoint",
+   "en": "endpoint",
+   "def": "Dirección de una API que recibe pedidos; en SageMaker AI, el recurso que sirve un modelo para inferencia."
+  },
+  {
+   "es": "Procesamiento por lotes",
+   "en": "batch processing",
+   "def": "Procesar muchos registros juntos, sin que nadie espere la respuesta en el momento; en SageMaker AI, batch transform."
+  },
+  {
+   "es": "Endpoint de VPC",
+   "en": "VPC endpoint",
+   "def": "Conexión privada desde una VPC a un servicio de AWS sin pasar por internet."
+  },
+  {
+   "es": "Autoescalado",
+   "en": "autoscaling",
+   "def": "Agregar o quitar instancias según una métrica para seguir la carga."
+  },
+  {
+   "es": "Throughput",
+   "en": "throughput",
+   "def": "Cantidad de trabajo que un sistema procesa por unidad de tiempo, como pedidos por segundo o tokens por minuto."
+  },
+  {
+   "es": "Rendimiento aprovisionado",
+   "en": "provisioned throughput",
+   "def": "Capacidad fija de un modelo que se compra y se paga por hora, en vez de pagar por uso."
+  },
+  {
+   "es": "Base de conocimiento",
+   "en": "knowledge base",
+   "def": "Colección de documentos indexados con embeddings que un asistente consulta para responder con datos propios."
+  }
+ ],
+ "quiz": [
+  {
+   "pregunta": "Un call center quiere transcribir y resumir audios de 200 MB que tardan unos 10 minutos cada uno; el resultado puede llegar más tarde. ¿Qué opción de inferencia conviene?",
+   "opciones": [
+    "Tiempo real con streaming, porque llega a 8 minutos de respuesta",
+    "Sin servidor, porque se paga solo lo que se usa y no hay horas ociosas",
+    "Asíncrona, que admite hasta 1 GB y una hora, y puede bajar a cero",
+    "Por lotes, porque cada audio se procesa apenas llega al bucket"
+   ],
+   "correcta": 2,
+   "explicacion": "El pedido supera los 25 MB del tiempo real y los 4 MB del sin servidor, y el proceso pasa los 60 segundos (y los 8 minutos del streaming). La **asíncrona** admite 1 GB y una hora. Por lotes sirve cuando los datos ya están todos juntos, no para pedidos que llegan de a uno."
+  },
+  {
+   "pregunta": "La prueba de carga muestra que una instancia aguanta 15 pedidos por segundo. ¿Qué valor objetivo de SageMakerVariantInvocationsPerInstance corresponde con el factor de seguridad recomendado?",
+   "opciones": [
+    "450 invocaciones por minuto",
+    "900 invocaciones por minuto",
+    "7,5 invocaciones por segundo",
+    "15 invocaciones por minuto"
+   ],
+   "correcta": 0,
+   "explicacion": "Objetivo = MAX_RPS × 0,5 × 60 = 15 × 0,5 × 60 = **450**. La métrica es por minuto, por eso se multiplica por 60; 900 sería sin factor de seguridad."
+  },
+  {
+   "pregunta": "Un endpoint en una VPC sin salida a internet queda trabado al crearse. ¿Cuál es la causa más probable?",
+   "opciones": [
+    "El grupo de seguridad tiene que permitir entrada desde internet",
+    "Los endpoints en VPC necesitan al menos tres instancias",
+    "SageMaker AI no admite endpoints de tiempo real dentro de una VPC",
+    "Falta un endpoint de gateway de S3 para bajar los artefactos del modelo"
+   ],
+   "correcta": 3,
+   "explicacion": "Sin internet, el contenedor no llega a S3 salvo que exista un **endpoint de gateway de S3** (o un NAT). La documentación pide además dos subredes en zonas distintas, no tres instancias."
+  },
+  {
+   "pregunta": "Un LLM servido en SageMaker AI recibe pedidos que generan entre 20 y 2.000 tokens. ¿Qué métrica de autoescalado representa mejor su carga?",
+   "opciones": [
+    "Invocaciones por instancia y por minuto, la predefinida",
+    "Pedidos concurrentes por modelo, de alta resolución",
+    "Uso de CPU de la instancia, con objetivo de 50 %",
+    "Cantidad de errores 5XX del endpoint por minuto"
+   ],
+   "correcta": 1,
+   "explicacion": "Con pedidos de duración muy distinta, contar invocaciones engaña. La **concurrencia** mide cuántos pedidos están en curso y, con alta resolución (cada 10 s), la política escala más rápido. La CPU no refleja la carga de un modelo en GPU."
+  },
+  {
+   "pregunta": "Ajustaste un modelo con fine-tuning en Bedrock. ¿Qué implica para la forma de pagar su uso?",
+   "opciones": [
+    "Se puede invocar a demanda, pagando por token como el modelo base",
+    "Solo se puede usar desde un endpoint asíncrono de SageMaker AI",
+    "Hay que comprar Provisioned Throughput, que se paga por hora",
+    "Se paga una vez al ajustarlo y después cada invocación es gratis"
+   ],
+   "correcta": 2,
+   "explicacion": "Según la documentación de Bedrock, un modelo personalizado **solo se puede usar con Provisioned Throughput**, que se factura por hora mientras exista, con o sin compromiso de uno o seis meses."
+  }
+ ],
+ "fuentes": [
+  {
+   "nombre": "AWS Certification: guía del examen MLA-C02, dominio 3 (tarea 3.2)",
+   "url": "https://docs.aws.amazon.com/aws-certification/latest/machine-learning-engineer-associate-02/machine-learning-engineer-associate-02-domain3.html"
+  },
+  {
+   "nombre": "Amazon SageMaker AI: Inference options (tiempo real, sin servidor, asíncrona y por lotes)",
+   "url": "https://docs.aws.amazon.com/sagemaker/latest/dg/deploy-model-options.html"
+  },
+  {
+   "nombre": "Amazon SageMaker AI: Give hosted endpoints access to resources in your Amazon VPC",
+   "url": "https://docs.aws.amazon.com/sagemaker/latest/dg/host-vpc.html"
+  },
+  {
+   "nombre": "Amazon SageMaker AI: Define a scaling policy (métricas predefinidas, propias y cooldowns)",
+   "url": "https://docs.aws.amazon.com/sagemaker/latest/dg/endpoint-auto-scaling-add-code-define.html"
+  },
+  {
+   "nombre": "Amazon SageMaker AI: Load testing your auto scaling configuration (MAX_RPS × factor × 60)",
+   "url": "https://docs.aws.amazon.com/sagemaker/latest/dg/endpoint-scaling-loadtest.html"
+  },
+  {
+   "nombre": "Amazon SageMaker AI: métricas de CloudWatch (GPUUtilization, Invocations, ModelLatency)",
+   "url": "https://docs.aws.amazon.com/sagemaker/latest/dg/monitoring-cloudwatch.html"
+  },
+  {
+   "nombre": "Boto3: SageMaker create_endpoint_config (ServerlessConfig y AsyncInferenceConfig)",
+   "url": "https://docs.aws.amazon.com/boto3/latest/reference/services/sagemaker/client/create_endpoint_config.html"
+  },
+  {
+   "nombre": "Amazon Bedrock: Provisioned Throughput",
+   "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/prov-throughput.html"
+  },
+  {
+   "nombre": "Amazon Bedrock: crear una base de conocimiento con un almacén vectorial",
+   "url": "https://docs.aws.amazon.com/bedrock/latest/userguide/knowledge-base-create.html"
+  },
+  {
+   "nombre": "Boto3: bedrock-agent start_ingestion_job",
+   "url": "https://docs.aws.amazon.com/boto3/latest/reference/services/bedrock-agent/client/start_ingestion_job.html"
+  }
+ ],
+ "verificado": "2026-12-24"
+}

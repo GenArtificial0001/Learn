@@ -10,6 +10,13 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.85.0] - 2026-12-24
+
+### Agregado
+- **Revisión y escritura del Programa de Estudio Learn, tanda 0**: los 29 temas incompletos de la muestra de profundidad que no esperan decisión quedaron al nivel de su programa de origen. 9 lecciones nuevas del Programa de Estudio Learn: L-500 (despliegue de ML en AWS SageMaker AI), L-501 (conceptos y casos de uso de la IA generativa), L-520 (subtitulado y descripción de imágenes y video, que sirve a CMU y a la CEIA de FIUBA), L-521 (sistemas de recomendación y datos generados por usuarios), L-540 (integridad y ética de la investigación), L-541 (teoría del aprendizaje: cotas, VC, Rademacher), L-542 (matemática de la ciencia de datos en alta dimensión), L-543 (inferencia exacta y aproximada en modelos gráficos) y L-544 (diseño de algoritmos). 21 lecciones ampliadas (entre ellas C-2002, C-2003, C-0813, C-5504, C-6102, L-004, L-083, L-104, C-2502, L-040, C-1204, C-1803, C-1009, L-169, L-032, L-164, C-5704, C-5404, C-1403 y C-7017), con código que corre, ejemplos resueltos y ejercicios.
+- **Examen final**: 35 preguntas nuevas en los bancos de los bloques A, B, C y D. 12 términos nuevos en el diccionario.
+- **Status de la revisión** en status/revision-programa-learn.md, con candado por tanda (tools/revision_programa.py) y tools/aplicar_revision.py para integrar cada tanda. 4 temas de la muestra quedan esperando decisión del responsable.
+
 ## [1.84.0] - 2026-12-24
 
 ### Agregado

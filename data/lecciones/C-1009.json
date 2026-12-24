@@ -171,6 +171,37 @@
       "md": "El último paso es que el optimizador sea un **agente** que edita código, corre experimentos y decide qué probar.\n\n**Darwin Gödel Machine** (Zhang et al.). Un agente de programación modifica **su propio código** y guarda un archivo de versiones. El padre a modificar se elige con probabilidad proporcional a su rendimiento e inversamente proporcional a cuántos hijos ya tuvo, para no explotar siempre la misma rama. Según la clase, fue crítico que el padre se edite a sí mismo y poder volver a padres anteriores. En el paper pasó de 20,0 % a 50,0 % en SWE-bench y de 14,2 % a 30,7 % en Polyglot; las mejoras que encontró fueron herramientas de edición, manejo de contexto largo y revisión entre pares. Corrió en *sandbox* y con supervisión humana.\n\n**Meta-Harness.** Un meta-agente ve la experiencia previa y decide qué editar del andamiaje (*harness*) que rodea al modelo.\n\n**Autoresearch** (Karpathy, 2026). El agente tiene acceso al repositorio, propone un cambio, corre el experimento, **conserva el cambio si mejora la métrica y vuelve atrás si no**, y anota lo que aprendió. La clase cita una guía de Cerebras sobre cómo evitar que el bucle **haga trampa**: si el agente puede tocar la evaluación, va a mejorar el número y no el sistema.\n\nLa conclusión de la clase: los agentes son buenos optimizadores cuando pueden registrar, idear y ejecutar, y **la métrica es lo más importante que tenés que controlar**."
     },
     {
+      "tipo": "texto",
+      "titulo": "Optimizar agentes de horizonte largo",
+      "md": "Todo lo anterior optimiza tareas **de un paso**: un prompt que clasifica un reclamo, una respuesta que se verifica entera. Un agente de horizonte largo (el que arregla un repositorio, completa un trámite web o investiga durante una hora) encadena decenas de pasos, y ahí aparecen problemas propios. Las técnicas hechas a mano para sostener esos agentes (plan escrito, verificación con reintento, subagentes, compactación) están en C-3308, C-1006 y C-1007; esta sección trata cómo **mejorarlos automáticamente**.\n\n**1. Asignación de crédito.** Con recompensa **de resultado** (1 si la tarea terminó bien, 0 si no), un intento de 20 pasos que falla en el paso 17 recibe la misma ventaja negativa en los 20, incluidos los 16 que estaban bien. Y si cada paso sale bien con probabilidad 0,9, la tarea completa sale bien con 0,9²⁰ ≈ 0,12 (el error compuesto de C-3308): en un grupo de GRPO de 8 intentos, más de un tercio de las veces fallan los 8 y la ventaja es 0 para todos. Poca señal y mal repartida.\n\n**2. Recompensa de proceso.** La alternativa es puntuar **cada paso**. Lightman y otros (OpenAI, 2023, *Let's Verify Step by Step*) compararon en matemática la supervisión de resultado con la de **proceso**: un **modelo de recompensa de proceso** (PRM) entrenado con PRM800K, 800.000 etiquetas humanas por paso, eligió soluciones mucho mejor que uno de resultado y su modelo resolvió el 78 % de un subconjunto representativo de MATH. El costo: etiquetar pasos es caro, y un PRM se puede engañar (*reward hacking*); por eso DeepSeek-R1 prefirió recompensas verificables de resultado (L-052). En agentes, los verificadores por paso suelen ser baratos y concretos: ¿compiló?, ¿pasó el test de esta función?, ¿la página cargó lo esperado?\n\n**3. Optimizar prompts sobre trazas largas.** Los optimizadores reflexivos como GEPA leen trazas para proponer cambios; con agentes largos la traza no entra entera en el contexto del optimizador. Se le muestran **los tramos donde el agente se desvió** (el primer paso que un verificador marcó como malo, con su contexto) y se evalúa cada candidato sobre tareas completas, porque una mejora local puede romper un paso posterior. El presupuesto también cambia: un *rollout* de un agente largo puede costar cientos de llamadas, así que conviene un conjunto de validación chico y variado.\n\n**4. Memoria de flujos de trabajo inducida.** En vez de cambiar pesos o prompts a mano, el agente **aprende rutinas de sus propias trayectorias exitosas**. *Agent Workflow Memory* (Wang, Mao, Fried y Neubig, 2024) extrae los pasos que se repiten entre tareas (por ejemplo, «buscar el producto, abrir el primero, agregar al carrito»), los guarda como flujos reutilizables y le da al agente los relevantes para cada tarea nueva; puede aprenderlos antes, con ejemplos de entrenamiento, o en línea, de las consultas que van llegando. En Mind2Web y WebArena subió la tasa de éxito un 24,6 % y un 51,1 % en términos relativos, y redujo los pasos en WebArena. Es la memoria procedimental de C-1007, inducida en forma automática.\n\n**5. Compactación aprendida.** La compactación de C-1006 resume el historial con reglas fijas. MEM1 (Zhou y otros, 2025) la **aprende con RL**: en cada turno el agente reescribe un estado interno compacto que junta lo que ya sabía con la observación nueva y descarta lo irrelevante, así que su memoria queda **constante** aunque la tarea tenga muchos turnos. En una tarea de preguntas de varios saltos con 16 objetivos, MEM1-7B mejoró alrededor de tres veces el rendimiento de Qwen2.5-14B-Instruct usando unas 3,7 veces menos memoria, y siguió funcionando con horizontes más largos que los de su entrenamiento."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "Ventaja por paso: resultado contra proceso",
+      "tex": "\\text{resultado: } \\hat A_{i,t} = \\frac{R_i - \\operatorname{media}(R)}{\\operatorname{desvío}(R)} \\ \\text{ para todo paso } t, \\quad R_i = \\prod_{t=1}^{T} \\mathbb{1}[\\text{paso } t \\text{ bien}] \\qquad\\quad \\text{proceso: } \\hat A_{i,t} = \\frac{r_{i,t} - \\operatorname{media}_j(r_{j,t})}{\\operatorname{desvío}_j(r_{j,t})}",
+      "pie": "i recorre los intentos del grupo y t los pasos. Con resultado, todos los pasos de un intento comparten la ventaja; con proceso, cada paso se compara con el mismo paso de los otros intentos (una versión simple de lo que hace un PRM)."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: cuánta señal da cada recompensa en 20 pasos",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nrng = np.random.default_rng(0)\nG, T, p, grupos = 8, 20, 0.9, 5000         # 8 intentos por tarea, 20 pasos, cada paso sale bien con 0,9\n\ndef ventaja(r):                            # puntaje z dentro del grupo, como en GRPO\n    return (r - r.mean(0)) / (r.std(0) + 1e-8)\n\nsin_senal = 0\nacuerdo = {\"resultado\": [0, 0], \"proceso\": [0, 0]}\nfor _ in range(grupos):\n    bien = rng.random((G, T)) < p          # qué pasos salieron bien en cada intento\n    # Recompensa de resultado: 1 solo si los 20 pasos salieron bien; la misma ventaja para todos los pasos\n    r = bien.all(1).astype(float)\n    if r.std() == 0:\n        sin_senal += 1                     # todo el grupo igual: ventaja 0, no se aprende nada\n    A_res = np.repeat(ventaja(r)[:, None], T, 1)\n    # Recompensa de proceso: un verificador puntúa cada paso; ventaja por paso dentro del grupo\n    A_proc = ventaja(bien.astype(float))\n    for nombre, A in [(\"resultado\", A_res), (\"proceso\", A_proc)]:\n        con_senal = A != 0\n        acuerdo[nombre][0] += ((A > 0) == bien)[con_senal].sum()   # paso bueno con ventaja +, malo con −\n        acuerdo[nombre][1] += con_senal.sum()\n\nprint(f\"probabilidad de completar los {T} pasos: {p ** T:.3f}\")\nprint(f\"grupos sin ninguna señal con recompensa de resultado: {sin_senal / grupos:.1%}  (teórico {(1 - p**T)**G + (p**T)**G:.1%})\")\nfor nombre, (ok, tot) in acuerdo.items():\n    print(f\"{nombre:9s}: pasos con señal {tot / (grupos * G * T):.1%} | de esos, ventaja con el signo correcto {ok / tot:.1%}\")",
+      "pie": "Solo NumPy; 5.000 grupos simulados de 8 intentos de 20 pasos, cada paso bien con probabilidad 0,9. Con recompensa de resultado, el 35 % de los grupos no da ninguna señal y, entre los pasos que sí reciben ventaja, solo el 28 % la recibe con el signo correcto: la mayoría de los pasos buenos están en intentos fallidos y se castigan. Con un verificador por paso **perfecto** (supuesto optimista), todo paso con señal la recibe con el signo correcto; el 43 % restante no recibe señal porque ese paso salió bien en los 8 intentos (0,9⁸ ≈ 0,43). Un PRM real se equivoca y se puede engañar.",
+      "salida": "probabilidad de completar los 20 pasos: 0.122\ngrupos sin ninguna señal con recompensa de resultado: 35.4%  (teórico 35.5%)\nresultado: pasos con señal 64.6% | de esos, ventaja con el signo correcto 28.0%\nproceso  : pasos con señal 57.1% | de esos, ventaja con el signo correcto 100.0%"
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: GRPO con un solo éxito en 8 intentos de 20 pasos",
+      "md": "Cada paso sale bien con probabilidad 0,9 y la recompensa es 1 solo si salen bien los 20.",
+      "pasos": [
+        "**Probabilidad de éxito de un intento**: 0,9²⁰ ≈ 0,122.",
+        "**Grupo sin señal.** Que los 8 fallen: 0,878⁸ ≈ 0,353; que los 8 acierten: 0,122⁸ ≈ 0. En total ≈ **35 %** de los grupos dan ventaja 0 a todos, como en la simulación.",
+        "**Un grupo con un éxito.** Recompensas: un 1 y siete 0. Media 0,125; desvío √(0,125 × 0,875) ≈ 0,331. Ventaja del exitoso: 0,875 / 0,331 ≈ **+2,65**; de cada fallido: −0,125 / 0,331 ≈ **−0,38**.",
+        "**Qué se refuerza.** Un intento fallido típico tiene 18 pasos buenos y 2 malos (20 × 0,9), y los 20 reciben −0,38: el gradiente empuja a bajar la probabilidad de 18 decisiones correctas. Lo compensan, en promedio y con muchísimas muestras, los intentos exitosos; por eso el RL de resultado en tareas largas necesita tantos *rollouts*.",
+        "**Con proceso.** Si en el paso 7 seis intentos aciertan y dos fallan, los que aciertan reciben (1 − 0,75) / 0,433 ≈ +0,58 y los que fallan (0 − 0,75) / 0,433 ≈ −1,73, sin importar cómo terminó el resto del intento."
+      ]
+    },
+    {
       "tipo": "diagrama",
       "titulo": "¿Optimizar prompts o pesos?",
       "mermaid": "flowchart TD\n  A[\"Hay datos, sistema y métrica\"] --> B{\"¿Podés ajustar los pesos del modelo?\"}\n  B -- no --> P[\"Optimizá el contexto: bootstrapping, MIPROv2 o GEPA\"]\n  B -- sí --> C{\"¿Las interacciones con el entorno son caras o tenés pocos ejemplos?\"}\n  C -- sí --> P\n  C -- no --> D{\"¿Falla la optimización de contexto, el prompt crece demasiado o querés un alumno más barato?\"}\n  D -- no --> P\n  D -- sí --> W[\"Optimizá pesos: SFT, GRPO o destilación\"]\n  W --> E[\"Volvé a optimizar el prompt del modelo nuevo\"]",
@@ -190,10 +221,11 @@
         "Un optimizador evalúa 40 candidatos sobre todo el conjunto de validación. ¿Cuántas llamadas al modelo hace y cuántos tokens consume si cada llamada usa 800?",
         "¿Conviene optimizar prompts o pesos? Justificá con los criterios de la clase.",
         "Si probaras GRPO con un grupo de 4 intentos con recompensas 1, 0, 0, 0, ¿qué ventajas tendría cada intento?",
-        "En el juguete, agregá dentro de `reflexivo` un conjunto `VACIAS` con palabras como el, la, con, de, y, me, mi, no, que, para, y excluí esas palabras de `opciones`. Corrélo y anotá acierto en test y rollouts."
+        "En el juguete, agregá dentro de `reflexivo` un conjunto `VACIAS` con palabras como el, la, con, de, y, me, mi, no, que, para, y excluí esas palabras de `opciones`. Corrélo y anotá acierto en test y rollouts.",
+        "**Horizonte largo.** El equipo de la tienda convierte el clasificador en un agente que resuelve el reclamo completo en 10 pasos (leer, buscar el pedido, consultar el envío, …), cada uno bien con probabilidad 0,95. Calculá la probabilidad de terminar bien, la fracción de grupos de 4 intentos sin señal con recompensa de resultado, y proponé un verificador barato para dos de los pasos."
       ],
-      "listo": "Está bien si: el reparto da 180, 60 y 60; el costo da 2.400 llamadas y 1.920.000 tokens; elegís optimizar el contexto porque el modelo es solo por API; las ventajas dan ≈ +1,732 y −0,577 tres veces; y el juguete pasa a acierto 1.00 en test con 144 rollouts.",
-      "solucion": "**1. Reparto.** 180 de entrenamiento (de ahí salen las demostraciones), 60 de validación (para elegir entre candidatos) y 60 de prueba, que se miran una sola vez al final para no engañarte.\n\n**2. Costo.** 40 × 60 = **2.400 llamadas**; 2.400 × 800 = **1.920.000 tokens**.\n\n**3. Prompts o pesos.** **Prompts**: el modelo se usa solo por API, así que ajustar pesos no es opción; además 300 ejemplos alcanzan para bootstrapping, MIPROv2 o GEPA y no para un ajuste fino serio. Si más adelante quisieran un modelo propio más barato, podrían destilar.\n\n**4. GRPO.** Media = 0,25. Desvío = raíz de ((0,5625 + 3 × 0,0625) / 4) = raíz de 0,1875 ≈ 0,433. Ventajas: 0,75 / 0,433 ≈ **+1,732** para el que acertó y −0,25 / 0,433 ≈ **−0,577** para cada uno de los otros tres.\n\n**5. Juguete.** Con la lista de palabras vacías, el reflexivo llega a acierto 1.00 en entrenamiento en **144 rollouts** y a **1.00 en test**: ya no aprende `con` → factura. Aprende `social` → factura, también frágil. Lo que el optimizador puede proponer importa tanto como cómo busca."
+      "listo": "Está bien si: el reparto da 180, 60 y 60; el costo da 2.400 llamadas y 1.920.000 tokens; elegís optimizar el contexto porque el modelo es solo por API; las ventajas dan ≈ +1,732 y −0,577 tres veces; y el juguete pasa a acierto 1.00 en test con 144 rollouts. En horizonte largo: 0,95¹⁰ ≈ 0,60; grupos sin señal ≈ 0,40⁴ + 0,60⁴ ≈ 0,15; y cada verificador propuesto se puede calcular sin llamar a un modelo.",
+      "solucion": "**1. Reparto.** 180 de entrenamiento (de ahí salen las demostraciones), 60 de validación (para elegir entre candidatos) y 60 de prueba, que se miran una sola vez al final para no engañarte.\n\n**2. Costo.** 40 × 60 = **2.400 llamadas**; 2.400 × 800 = **1.920.000 tokens**.\n\n**3. Prompts o pesos.** **Prompts**: el modelo se usa solo por API, así que ajustar pesos no es opción; además 300 ejemplos alcanzan para bootstrapping, MIPROv2 o GEPA y no para un ajuste fino serio. Si más adelante quisieran un modelo propio más barato, podrían destilar.\n\n**4. GRPO.** Media = 0,25. Desvío = raíz de ((0,5625 + 3 × 0,0625) / 4) = raíz de 0,1875 ≈ 0,433. Ventajas: 0,75 / 0,433 ≈ **+1,732** para el que acertó y −0,25 / 0,433 ≈ **−0,577** para cada uno de los otros tres.\n\n**5. Juguete.** Con la lista de palabras vacías, el reflexivo llega a acierto 1.00 en entrenamiento en **144 rollouts** y a **1.00 en test**: ya no aprende `con` → factura. Aprende `social` → factura, también frágil. Lo que el optimizador puede proponer importa tanto como cómo busca.\n\n**6. Horizonte largo.** 0,95¹⁰ ≈ **0,599**. Sin señal: que fallen los 4, 0,401⁴ ≈ 0,026, o que acierten los 4, 0,599⁴ ≈ 0,129: en total ≈ **0,154**, uno de cada seis grupos. Verificadores baratos: «buscar el pedido» se verifica con que el número de pedido exista en la base y coincida con el cliente; «consultar el envío» con que la respuesta de la API de logística tenga estado y fecha. Con eso, una ventaja por paso para esos dos pasos, y además la memoria de flujos: guardar como rutina la secuencia de los reclamos que se resolvieron bien."
     },
     {
       "tipo": "idea",
@@ -207,7 +239,8 @@
     "GEPA lee las trazas, reflexiona en lenguaje natural y mantiene un **frente de Pareto**; superó a GRPO con hasta 35 veces menos rollouts en seis tareas.",
     "La optimización de **pesos** usa SFT sobre trayectorias de un maestro, RL con **PPO** o **GRPO** (ventaja como puntaje z dentro del grupo, sin modelo de valor) y **destilación on-policy** con señal por token.",
     "Los agentes también optimizan (Darwin Gödel Machine, autoresearch), pero solo si la métrica está protegida contra trampas.",
-    "Regla práctica: empezar por el contexto y pasar a los pesos cuando el contexto falla, el prompt se infla o se quiere un modelo más barato."
+    "Regla práctica: empezar por el contexto y pasar a los pesos cuando el contexto falla, el prompt se infla o se quiere un modelo más barato.",
+    "En agentes de **horizonte largo**, la recompensa de resultado reparte mal el crédito y muchas veces no da señal (0,9²⁰ ≈ 0,12); ayudan las recompensas de proceso (PRM), optimizar prompts con los tramos fallidos de las trazas, la memoria de flujos inducida de trayectorias exitosas (AWM) y la compactación aprendida con RL (MEM1)."
   ],
   "glosario": [
     {
@@ -340,9 +373,25 @@
     {
       "nombre": "Zhang et al., Darwin Gödel Machine (arXiv)",
       "url": "https://arxiv.org/abs/2505.22954"
+    },
+    {
+      "nombre": "Lightman et al., Let's Verify Step by Step (supervisión de proceso, PRM800K, arXiv)",
+      "url": "https://arxiv.org/abs/2305.20050"
+    },
+    {
+      "nombre": "Wang, Mao, Fried y Neubig, Agent Workflow Memory (arXiv)",
+      "url": "https://arxiv.org/abs/2409.07429"
+    },
+    {
+      "nombre": "Zhou et al., MEM1: Learning to Synergize Memory and Reasoning for Efficient Long-Horizon Agents (arXiv)",
+      "url": "https://arxiv.org/abs/2506.15841"
+    },
+    {
+      "nombre": "Stanford Online, Artificial Intelligence Graduate Certificate (CS224V Agentic AI)",
+      "url": "https://online.stanford.edu/programs/artificial-intelligence-graduate-certificate"
     }
   ],
-  "verificado": "2026-12-16",
+  "verificado": "2026-12-24",
   "videos": [
     {
       "titulo": "Prompt Optimization with DSPy",
