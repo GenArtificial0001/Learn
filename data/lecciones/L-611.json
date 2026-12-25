@@ -1,0 +1,330 @@
+{
+ "id": "L-611",
+ "titulo": "Lakehouse para aprendizaje automático: tablas con registro de transacciones (Delta Lake), viaje en el tiempo, salteo de archivos con orden Z, arquitectura medallón, calidad y linaje",
+ "subtitulo": "Cómo un montón de archivos Parquet en la nube se comporta como una base de datos con transacciones y versiones, y por qué eso importa para entrenar modelos reproducibles.",
+ "modulo": "Datos: almacenes, big data y visualización",
+ "minutos": 40,
+ "nivel": "avanzado",
+ "objetivos": [
+  "Explicar los problemas de la arquitectura de **dos capas** y qué propone el **lakehouse**",
+  "Describir el **registro de transacciones** de Delta Lake: acciones, checkpoints y **concurrencia optimista**",
+  "Reconstruir versiones y usar el **viaje en el tiempo** para entrenar de forma reproducible",
+  "Calcular cuántos archivos se **saltean** con estadísticas y por qué ayuda el **orden Z**",
+  "Organizar tablas en **bronce, plata y oro** con expectativas de calidad y **linaje**"
+ ],
+ "bloques": [
+  {
+   "tipo": "texto",
+   "titulo": "Qué ves en esta lección",
+   "md": "El curso de doctorado **Gestión de Datos Masivos para Aprendizaje Automático** del Departamento de Computación de la UBA (3 puntos) enseña a diseñar los repositorios de datos que alimentan a la IA: almacenes de datos (*data warehouses*) y lagos de datos (*data lakes*), su arquitectura y modelado, linaje y gobierno, protección de datos personales, ingesta ETL y ELT y en tiempo real, calidad, explotación con BI y aprendizaje automático, entornos analíticos aislados (*sandboxes*) y las tendencias nuevas, en especial el **lakehouse**.\n\nBuena parte está en Learn: arquitectura y diseño de un almacén con Inmon y Kimball, medidas aditivas y dimensiones lentamente cambiantes en L-980; diseño físico y OLAP en L-173; las 4 V y Hadoop en L-174; ETL, ELT y captura de cambios en L-031 y L-773; Spark con Structured Streaming en L-772; NoSQL en L-771; catálogo, linaje y tablas de rasgos en Databricks en L-183; protección de datos personales en L-126.\n\nLo que faltaba es **cómo funciona por dentro un lakehouse**: por qué la arquitectura de dos capas (lago más almacén) da problemas, cómo una **capa de metadatos con registro de transacciones** (Delta Lake, Apache Iceberg, Apache Hudi) le da a un montón de archivos Parquet en un almacenamiento de objetos las garantías **ACID** de una base de datos, con **viaje en el tiempo**, y cómo se lee rápido salteando archivos con estadísticas y ordenando con **curvas Z**. Cerramos con la **arquitectura medallón**, las **expectativas de calidad** y el **linaje** que hacen confiable un conjunto de entrenamiento."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "El problema de las dos capas",
+   "md": "La arquitectura típica de la década pasada tenía dos capas: un **lago de datos** barato (archivos en un almacenamiento de objetos como S3, en formatos abiertos como Parquet) donde se tira todo, y un **almacén de datos** caro donde se copia, con ETL, lo que usan los tableros. Armbrust, Ghodsi, Xin y Zaharia (2021) enumeran sus problemas:\n\n- **Confiabilidad**: mantener lago y almacén consistentes exige ETL continuo, y cada paso puede fallar o degradar la calidad por diferencias entre motores.\n- **Datos viejos**: lo nuevo tarda días en llegar al almacén; citan una encuesta en la que el 86 % de los analistas usa datos desactualizados.\n- **Mal soporte para ML**: las bibliotecas de aprendizaje automático leen mal desde un almacén por ODBC o JDBC, y si leen los archivos del lago directamente pierden transacciones, versiones e índices.\n- **Costo**: los datos se guardan dos veces y el ETL cuesta siempre.\n\nUn **lakehouse** es la propuesta para unir las dos capas: un sistema sobre almacenamiento barato y de acceso directo, en formatos abiertos, que agrega lo que daba el almacén: transacciones ACID, versiones, auditoría, índices, caché y optimización de consultas. Las bibliotecas de ML leen los mismos archivos que el motor SQL, sin copias."
+  },
+  {
+   "tipo": "analogia",
+   "titulo": "El cuaderno de actas",
+   "md": "Imaginá un depósito de cajas (los archivos) donde nadie abre una caja para cambiarla: si hay que corregir algo, se pone una caja nueva. Lo que dice qué cajas forman \"el inventario de hoy\" es un **cuaderno de actas numeradas**: \"acta 3: se agregan las cajas 7 y 8\", \"acta 4: se retira la caja 2 y se agrega la 9\". Para saber el inventario de cualquier día alcanza con leer las actas hasta ese número. Si dos personas quieren escribir el acta 5 a la vez, la primera que la firma gana y la otra relee y escribe la 6. Eso es un registro de transacciones."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "Cómo una tabla de archivos se vuelve transaccional: Delta Lake por dentro",
+   "md": "Armbrust y coautores (2020) describen Delta Lake así:\n\n- Los **datos** son archivos Parquet inmutables. Nunca se modifican: una actualización escribe archivos nuevos.\n- La **tabla** es la lista de archivos que indica un **registro de transacciones** guardado en el mismo almacenamiento, en la carpeta _delta_log. Cada transacción es un archivo JSON con número creciente (000003.json) que contiene **acciones** a aplicar sobre la versión anterior: *metaData* (esquema y particiones), *add* y *remove* (archivos que entran o salen, con estadísticas como mínimo y máximo de cada columna), *commitInfo* (quién y qué), *txn* (para escrituras exactamente una vez) y *protocol*.\n- Para no leer miles de JSON, cada **10 transacciones** (por omisión) se escribe un **checkpoint** en Parquet con el estado completo, y un archivo _last_checkpoint indica cuál es el último.\n- **Concurrencia optimista**: un escritor prepara su versión r + 1 y la confirma creando el archivo r+1.json **solo si no existe** (*put-if-absent*). Si otro ganó, relee lo que cambió, verifica que no haya conflicto y reintenta. Google Cloud Storage y Azure lo ofrecen de forma nativa; HDFS usa renombres atómicos; en S3, que no lo tenía, usaban un servicio de coordinación aparte.\n- **Aislamiento**: las escrituras son serializables (ordenadas por número de versión) y las lecturas ven una foto consistente (aislamiento de instantánea). Las transacciones son de una sola tabla.\n- **Viaje en el tiempo**: como datos y registro son inmutables, se puede leer cualquier versión (VERSION AS OF, TIMESTAMP AS OF) mientras los archivos viejos no se borren por la política de retención.\n- **Esquema obligatorio**: un escritor no puede agregar datos que no respeten el esquema de la tabla.\n\nPara ML, el viaje en el tiempo es oro: un modelo se entrena con \"la tabla de rasgos en la versión 412\" y se puede **reproducir** exactamente meses después (C-3806)."
+  },
+  {
+   "tipo": "diagrama",
+   "titulo": "Lectura y escritura en una tabla con registro de transacciones",
+   "mermaid": "flowchart TD\n  A[\"Escritor: escribe archivos Parquet nuevos\"] --> B[\"Prepara la transacción r+1: agregar y quitar archivos, con estadísticas\"]\n  B --> C{\"¿Existe ya r+1.json en el registro?\"}\n  C -- no --> D[\"Lo crea: versión confirmada\"]\n  C -- sí --> E[\"Relee los cambios, chequea conflictos y reintenta con r+2\"]\n  E --> C\n  F[\"Lector: último checkpoint más los JSON siguientes\"] --> G[\"Lista de archivos de la versión pedida\"]\n  G --> H[\"Saltea archivos con mínimo y máximo y lee el resto\"]",
+   "pie": "Esquema de Delta Lake según Armbrust et al. (2020). Iceberg y Hudi resuelven lo mismo con otros formatos de metadatos."
+  },
+  {
+   "tipo": "codigo",
+   "titulo": "registro.py: una tabla con registro de transacciones, viaje en el tiempo y dos escritores",
+   "codigo": "import json, os, tempfile\n\n# Una tabla con registro de transacciones al estilo Delta Lake, en un directorio común:\n# los datos son archivos inmutables y la tabla es la lista de archivos que dice el registro.\nraiz = tempfile.mkdtemp()\nlog = os.path.join(raiz, \"_registro\")\nos.makedirs(log)\n\ndef confirmar(version, acciones):\n    \"\"\"Escribe el registro N.json solo si nadie lo escribió antes (poner-si-no-existe).\"\"\"\n    ruta = os.path.join(log, f\"{version:06d}.json\")\n    try:\n        fd = os.open(ruta, os.O_CREAT | os.O_EXCL | os.O_WRONLY)\n    except FileExistsError:\n        return False                                  # otro escritor ganó esa versión: hay que reintentar\n    with os.fdopen(fd, \"w\") as f:\n        for a in acciones:\n            f.write(json.dumps(a) + \"\\n\")\n    return True\n\ndef ultima_version():\n    vs = [int(n[:6]) for n in os.listdir(log) if n.endswith(\".json\")]\n    return max(vs) if vs else -1\n\ndef escribir_archivo(filas, nombre):\n    with open(os.path.join(raiz, nombre), \"w\") as f:\n        json.dump(filas, f)\n    return {\"agregar\": nombre, \"filas\": len(filas), \"min_monto\": min(r[\"monto\"] for r in filas), \"max_monto\": max(r[\"monto\"] for r in filas)}\n\ndef foto(version=None):\n    \"\"\"Reconstruye qué archivos forman la tabla en una versión, aplicando el registro en orden.\"\"\"\n    version = ultima_version() if version is None else version\n    archivos = {}\n    for v in range(version + 1):\n        with open(os.path.join(log, f\"{v:06d}.json\")) as f:\n            for linea in f:\n                a = json.loads(linea)\n                if \"agregar\" in a: archivos[a[\"agregar\"]] = a\n                if \"quitar\" in a: archivos.pop(a[\"quitar\"], None)\n    return archivos\n\ndef leer(version=None):\n    filas = []\n    for nombre in foto(version):\n        with open(os.path.join(raiz, nombre)) as f:\n            filas += json.load(f)\n    return filas\n\n# v0: crear la tabla; v1: agregar ventas; v2: corregir un archivo (quitar y agregar otro) en una sola transacción\nconfirmar(0, [{\"esquema\": {\"id\": \"int\", \"monto\": \"float\"}}, escribir_archivo([{\"id\": 1, \"monto\": 10.0}, {\"id\": 2, \"monto\": 25.0}], \"p0.json\")])\nconfirmar(1, [escribir_archivo([{\"id\": 3, \"monto\": 40.0}], \"p1.json\")])\nconfirmar(2, [{\"quitar\": \"p0.json\"}, escribir_archivo([{\"id\": 1, \"monto\": 10.0}, {\"id\": 2, \"monto\": 52.0}], \"p2.json\")])\n\nprint(\"versión actual:\", ultima_version(), \"| filas:\", sorted((r[\"id\"], r[\"monto\"]) for r in leer()))\nprint(\"viaje en el tiempo a la versión 1:\", sorted((r[\"id\"], r[\"monto\"]) for r in leer(1)))\n\n# Dos escritores leen la versión 2 y los dos intentan confirmar la 3: solo uno puede\na = confirmar(3, [escribir_archivo([{\"id\": 4, \"monto\": 5.0}], \"pa.json\")])\nb = confirmar(3, [escribir_archivo([{\"id\": 5, \"monto\": 7.0}], \"pb.json\")])\nprint(\"escritor A confirmó la versión 3:\", a, \"| escritor B:\", b)\nif not b:\n    # B relee, verifica que no hay conflicto (A no tocó archivos que B leyó) y reintenta con la versión siguiente\n    b = confirmar(ultima_version() + 1, [{\"agregar\": \"pb.json\", \"filas\": 1, \"min_monto\": 7.0, \"max_monto\": 7.0}])\n    print(\"B reintentó y confirmó la versión\", ultima_version(), \":\", b)\nprint(\"archivos en el directorio:\", sorted(n for n in os.listdir(raiz) if n.endswith(\".json\")))\nprint(\"archivos que forman la tabla hoy:\", sorted(foto()))\n\nimport shutil\nshutil.rmtree(raiz)                                   # borrar la tabla de prueba\n",
+   "pie": "Juguete en un directorio local con datos en JSON en lugar de Parquet, para que corra sin dependencias. Poner-si-no-existe se implementa con O_CREAT | O_EXCL: el segundo escritor de la versión 3 falla y reintenta como versión 4. El archivo p0.json sigue en el directorio (sirve para viajar a la versión 1) aunque ya no forma parte de la tabla.",
+   "salida": "versión actual: 2 | filas: [(1, 10.0), (2, 52.0), (3, 40.0)]\nviaje en el tiempo a la versión 1: [(1, 10.0), (2, 25.0), (3, 40.0)]\nescritor A confirmó la versión 3: True | escritor B: False\nB reintentó y confirmó la versión 4 : True\narchivos en el directorio: ['p0.json', 'p1.json', 'p2.json', 'pa.json', 'pb.json']\narchivos que forman la tabla hoy: ['p1.json', 'p2.json', 'pa.json', 'pb.json']\n"
+  },
+  {
+   "tipo": "pasos",
+   "titulo": "Ejemplo resuelto a mano: reconstruir una versión",
+   "md": "Registro de una tabla: v0 agrega A y B; v1 agrega C; v2 quita A y agrega D; v3 quita C.",
+   "pasos": [
+    "**Versión 0.** {A, B}.",
+    "**Versión 1.** {A, B} + C = {A, B, C}.",
+    "**Versión 2.** Se quita A y se agrega D: {B, C, D}. Las dos acciones están en el mismo JSON: cualquier lector ve las dos o ninguna (atomicidad).",
+    "**Versión 3.** Se quita C: {B, D}.",
+    "**Viaje en el tiempo a v1.** Se aplican solo v0 y v1: {A, B, C}. A y C tienen que seguir en el almacenamiento hasta que la retención permita borrarlos (vacuum).",
+    "**Con checkpoint en v2.** Un lector de la versión 3 lee el checkpoint (estado {B, C, D}) y solo el JSON de v3, en vez de los cuatro."
+   ]
+  },
+  {
+   "tipo": "texto",
+   "titulo": "Leer poco: estadísticas, saltear archivos y curvas Z",
+   "md": "En un lakehouse no hay índices clásicos sobre filas, pero hay **datos auxiliares** por archivo: mínimo y máximo de cada columna, conteos de nulos, filtros de Bloom. Con un filtro como monto entre 100 y 110, el motor descarta sin abrirlos todos los archivos cuyo rango [mín, máx] no toca el intervalo: es el **salteo de datos** (*data skipping*).\n\nCuánto se saltea depende del **orden** de las filas. Si los datos llegaron en orden aleatorio, cada archivo tiene valores de todo el rango y no se saltea nada. Si se ordenan por una columna, los filtros sobre **esa** columna leen pocos archivos, pero los filtros sobre otra no ganan nada. Una **curva Z** (o de Hilbert) intercala los bits de varias columnas: puntos cercanos en el plano quedan cerca en el orden, y los filtros sobre **cualquiera** de esas columnas leen bastante menos que sin orden. Delta Lake reporta que, en un conjunto de 500 TB de tráfico de red, el orden Z permitió saltear el 93 % de los datos en consultas sobre varios atributos.\n\nPara entrenar modelos importa por dos razones: leer un subconjunto (un país, una semana, una clase rara) sin recorrer todo, y que las lecturas repetidas por época sean baratas."
+  },
+  {
+   "tipo": "codigo",
+   "titulo": "saltear.py: archivos leídos según el orden de los datos",
+   "codigo": "import numpy as np\n\n# Saltear archivos con estadísticas mínimo-máximo por archivo, y el efecto del orden de los datos (Z-order).\nrng = np.random.default_rng(0)\nN, POR_ARCHIVO = 200_000, 2_000\na = rng.integers(0, 1024, N)          # por ejemplo, id de cliente\nb = rng.integers(0, 1024, N)          # por ejemplo, id de producto\n\ndef z(x, y, bits=10):\n    \"\"\"Curva Z: intercala los bits de x e y, así puntos cercanos en (x, y) quedan cerca en el orden.\"\"\"\n    k = 0\n    for i in range(bits):\n        k |= ((x >> i) & 1) << (2 * i) | ((y >> i) & 1) << (2 * i + 1)\n    return k\n\nordenes = {\"sin orden\": np.arange(N), \"ordenado por a\": np.argsort(a, kind=\"stable\"), \"orden Z sobre (a, b)\": np.argsort(z(a, b), kind=\"stable\")}\n\ndef archivos_leidos(orden, col, lo, hi):\n    v = {\"a\": a, \"b\": b}[col][orden].reshape(-1, POR_ARCHIVO)\n    mn, mx = v.min(axis=1), v.max(axis=1)              # estadísticas guardadas en el registro de cada archivo\n    return int(np.sum((mx >= lo) & (mn <= hi)))         # solo se leen los archivos cuyo rango toca el filtro\n\nprint(f\"{N // POR_ARCHIVO} archivos de {POR_ARCHIVO} filas\")\nprint(\"orden                 | filtro a en [100, 110] | filtro b en [100, 110]\")\nfor nombre, o in ordenes.items():\n    print(f\"{nombre:21s} | {archivos_leidos(o, 'a', 100, 110):12d} leídos | {archivos_leidos(o, 'b', 100, 110):12d} leídos\")\n",
+   "pie": "200.000 filas en 100 archivos. Ordenar por a hace que un filtro sobre a lea 2 archivos, pero uno sobre b lea los 100; el orden Z sobre (a, b) lee 19 y 16: un compromiso que sirve para las dos columnas.",
+   "salida": "100 archivos de 2000 filas\norden                 | filtro a en [100, 110] | filtro b en [100, 110]\nsin orden             |          100 leídos |          100 leídos\nordenado por a        |            2 leídos |          100 leídos\norden Z sobre (a, b)  |           19 leídos |           16 leídos\n"
+  },
+  {
+   "tipo": "grafico",
+   "titulo": "Archivos leídos (de 100) para un filtro angosto",
+   "chart": {
+    "type": "bar",
+    "data": {
+     "labels": [
+      "Sin orden",
+      "Ordenado por a",
+      "Orden Z sobre (a, b)"
+     ],
+     "datasets": [
+      {
+       "label": "Filtro sobre a",
+       "data": [
+        100,
+        2,
+        19
+       ]
+      },
+      {
+       "label": "Filtro sobre b",
+       "data": [
+        100,
+        100,
+        16
+       ]
+      }
+     ]
+    },
+    "options": {
+     "plugins": {
+      "legend": {
+       "position": "bottom"
+      }
+     }
+    }
+   },
+   "pie": "Calculado con saltear.py (filtros [100, 110] sobre columnas uniformes de 0 a 1023)."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "Arquitectura medallón, calidad, linaje y gobierno",
+   "md": "Sobre esa base, la organización más usada es la **arquitectura medallón**, tres niveles de tablas:\n\n- **Bronce**: lo crudo, tal como llegó de la ingesta (ELT, L-031), con duplicados y errores. No se borra: permite reprocesar.\n- **Plata**: limpio y conformado; tipos correctos, duplicados eliminados, claves resueltas, filas que no pasan las reglas apartadas en una tabla de cuarentena.\n- **Oro**: agregado y listo para usar: tablas de hechos y dimensiones para tableros (L-980) o **tablas de rasgos** para entrenar modelos (L-183).\n\n**Calidad de datos.** Las reglas se escriben como **expectativas** que se evalúan en cada carga: no nulo, rango válido, unicidad, integridad referencial, frescura. Lo que importa no es solo filtrar sino **medir**: cuántas filas rechazó cada regla y si eso cambió respecto de ayer, porque un salto suele ser un cambio en la fuente. El marco DAMA-DMBOK, en la bibliografía del curso, organiza la calidad en dimensiones como completitud, validez, unicidad, consistencia y actualidad.\n\n**Linaje.** Para cada tabla, de qué tablas y versiones sale y con qué transformación. Con viaje en el tiempo, el linaje se vuelve exacto: \"oro.rasgos_cliente v57 sale de plata.ventas v412\". Es lo que permite responder \"¿con qué datos se entrenó este modelo?\" y propagar un borrado.\n\n**Gobierno y datos personales.** Catálogo con dueños y descripciones, permisos por tabla y columna, enmascarado de datos personales y retención: el borrado que pide una ley de protección de datos tiene que llegar también a las versiones viejas (vacuum) y a los modelos entrenados con ellas (L-126). Los **sandboxes analíticos** son espacios aislados donde un equipo de ciencia de datos explora copias o vistas sin tocar las tablas de producción."
+  },
+  {
+   "tipo": "codigo",
+   "titulo": "calidad.py: de bronce a oro con expectativas y linaje",
+   "codigo": "import random\n\n# Arquitectura medallón con controles de calidad: bronce (crudo) -> plata (limpio) -> oro (para ML y tableros).\nrandom.seed(0)\nbronce = []\nfor i in range(1000):\n    fila = {\"id\": i, \"cliente\": random.choice([\"a\", \"b\", \"c\", None]), \"monto\": round(random.gauss(100, 40), 2),\n            \"fecha\": f\"2026-12-{random.randint(1, 31):02d}\"}\n    if random.random() < 0.02:\n        fila[\"monto\"] = -abs(fila[\"monto\"])           # errores de carga\n    bronce.append(fila)\nbronce += bronce[:15]                                 # filas duplicadas por un reintento de la ingesta\n\nexpectativas = {\n    \"cliente no nulo\": lambda r: r[\"cliente\"] is not None,\n    \"monto no negativo\": lambda r: r[\"monto\"] >= 0,\n    \"fecha válida\": lambda r: 1 <= int(r[\"fecha\"][-2:]) <= 31,\n}\nvistos, plata, rechazos = set(), [], {k: 0 for k in expectativas}\nrechazos[\"id duplicado\"] = 0\nfor r in bronce:\n    if r[\"id\"] in vistos:\n        rechazos[\"id duplicado\"] += 1; continue\n    fallas = [k for k, f in expectativas.items() if not f(r)]\n    for k in fallas:\n        rechazos[k] += 1\n    if not fallas:\n        plata.append(r); vistos.add(r[\"id\"])\n\noro = {}\nfor r in plata:                                       # rasgo agregado por cliente, listo para un modelo\n    oro.setdefault(r[\"cliente\"], []).append(r[\"monto\"])\noro = {c: {\"compras\": len(v), \"monto_medio\": round(sum(v) / len(v), 2)} for c, v in sorted(oro.items())}\n\nprint(f\"bronce: {len(bronce)} filas -> plata: {len(plata)} filas\")\nprint(\"rechazos por regla:\", rechazos)\nprint(\"oro (rasgos por cliente):\", oro)\nlinaje = {\"tabla\": \"oro.rasgos_cliente\", \"origen\": \"plata.ventas\", \"version_origen\": 2, \"reglas\": list(expectativas) + [\"id duplicado\"]}\nprint(\"linaje registrado:\", linaje)\n",
+   "pie": "Datos sintéticos de ventas con nulos, montos negativos y filas duplicadas por un reintento. Se rechazan 13 duplicados y no 15 porque dos de las filas originales repetidas ya habían sido rechazadas por otra regla.",
+   "salida": "bronce: 1015 filas -> plata: 725 filas\nrechazos por regla: {'cliente no nulo': 258, 'monto no negativo': 25, 'fecha válida': 0, 'id duplicado': 13}\noro (rasgos por cliente): {'a': {'compras': 237, 'monto_medio': 98.42}, 'b': {'compras': 246, 'monto_medio': 98.18}, 'c': {'compras': 242, 'monto_medio': 96.9}}\nlinaje registrado: {'tabla': 'oro.rasgos_cliente', 'origen': 'plata.ventas', 'version_origen': 2, 'reglas': ['cliente no nulo', 'monto no negativo', 'fecha válida', 'id duplicado']}\n"
+  },
+  {
+   "tipo": "tabla",
+   "titulo": "Almacén, lago y lakehouse",
+   "columnas": [
+    "Aspecto",
+    "Almacén de datos",
+    "Lago de datos",
+    "Lakehouse"
+   ],
+   "filas": [
+    [
+     "Almacenamiento",
+     "Propio del motor, caro",
+     "Objetos, barato",
+     "Objetos, barato"
+    ],
+    [
+     "Formato",
+     "Cerrado",
+     "Abierto (Parquet, ORC)",
+     "Abierto más registro de transacciones"
+    ],
+    [
+     "Transacciones ACID",
+     "Sí",
+     "No",
+     "Sí, por tabla"
+    ],
+    [
+     "Versiones y viaje en el tiempo",
+     "Limitado",
+     "No",
+     "Sí"
+    ],
+    [
+     "Datos no estructurados",
+     "No",
+     "Sí",
+     "Sí"
+    ],
+    [
+     "Lectura desde ML",
+     "Lenta (ODBC o JDBC)",
+     "Directa, sin garantías",
+     "Directa, con garantías"
+    ],
+    [
+     "Rendimiento SQL",
+     "Alto",
+     "Bajo",
+     "Alto con caché, estadísticas y orden"
+    ]
+   ]
+  },
+  {
+   "tipo": "texto",
+   "titulo": "Errores comunes",
+   "md": "- **Llamar lakehouse a un lago con tablas de Hive.** Sin registro de transacciones no hay atomicidad: un lector puede ver una carga a medias.\n- **Borrar archivos viejos a mano.** Rompe el viaje en el tiempo y las lecturas en curso; se usa la operación de limpieza con retención.\n- **Particionar por una columna de muchísimos valores.** Genera millones de archivos chicos y lentos; mejor particionar grueso (por fecha) y ordenar (Z) dentro.\n- **Entrenar sobre \"la tabla\" sin versión.** Sin anotar la versión, el entrenamiento no se puede reproducir.\n- **Filtrar filas malas sin contarlas.** Una regla que rechaza el 30 % de golpe es una alarma, no un detalle.\n- **Olvidar los datos personales en las versiones viejas.** El derecho al borrado alcanza al historial."
+  },
+  {
+   "tipo": "ejercicio",
+   "titulo": "Ejercicio: versiones, salteo y calidad",
+   "md": "Resolvé con lápiz y verificá con los códigos.",
+   "pasos": [
+    "Registro: v0 agrega A, B, C; v1 quita B y agrega D; v2 agrega E; v3 quita A y C y agrega F. ¿Qué archivos tiene la tabla en v3 y en v1? ¿Cuáles se pueden borrar si la retención permite viajar solo hasta v2?",
+    "Dos escritores leen la versión 7 y los dos intentan confirmar la 8. ¿Qué pasa con cada uno? ¿Cuándo el segundo puede reintentar sin más y cuándo tiene que abortar?",
+    "En saltear.py, ¿qué esperás para un filtro sobre a si ordenás por b? Probalo.",
+    "En calidad.py, la regla \"cliente no nulo\" rechaza 258 filas. ¿Qué harías con esas filas en lugar de descartarlas y qué controlarías en la carga de mañana?"
+   ]
+  },
+  {
+   "tipo": "pasos",
+   "titulo": "Solución del ejercicio",
+   "md": "Respuestas con su razonamiento.",
+   "pasos": [
+    "v1: {A, C, D}. v3: {D, E, F}. Para poder viajar hasta v2 hacen falta los archivos de v2 = {A, C, D, E} y de v3; B (que salió en v1) se puede borrar. A y C todavía no, porque forman parte de v2.",
+    "El primero que cree 8.json confirma la versión 8. El segundo falla al crear 8.json, relee la transacción 8: si no tocó archivos que él leyó o modificó (por ejemplo, los dos solo agregaron archivos nuevos), reintenta como 9; si la 8 quitó o cambió archivos que él leyó, hay conflicto y tiene que abortar o recalcular.",
+    "Ordenar por b es simétrico a ordenar por a: un filtro sobre b leería unos 2 archivos y uno sobre a, los 100.",
+    "Mandarlas a una tabla de **cuarentena** con la regla que fallaron, para revisarlas o corregir la fuente (quizá el cliente se puede recuperar con otra clave). Mañana controlaría que la proporción de nulos se mantenga cerca del 25 % de hoy: un salto indica un cambio en la fuente."
+   ]
+  },
+  {
+   "tipo": "idea",
+   "titulo": "La idea clave",
+   "md": "Un lakehouse es un lago de archivos abiertos más un registro de transacciones que dice qué archivos forman cada versión de cada tabla. Escribir es agregar un acta numerada con poner-si-no-existe; leer es aplicar las actas hasta una versión. Eso da ACID, viaje en el tiempo y reproducibilidad; las estadísticas por archivo y el orden Z dan velocidad. Encima, bronce, plata y oro con expectativas de calidad medidas y linaje por versión convierten datos masivos en conjuntos de entrenamiento confiables."
+  }
+ ],
+ "resumen": [
+  "La arquitectura lago más almacén duplica datos, los deja viejos y lee mal desde ML; el lakehouse une las dos sobre formatos abiertos.",
+  "En Delta Lake la tabla es la lista de archivos Parquet que indica un registro de JSON numerados con acciones de agregar y quitar.",
+  "Se confirma creando N.json solo si no existe (concurrencia optimista); hay checkpoints cada 10 transacciones.",
+  "Datos y registro inmutables permiten viajar en el tiempo y reproducir un entrenamiento por versión.",
+  "Estadísticas mínimo-máximo por archivo y orden Z permiten saltear la mayoría de los archivos en filtros sobre varias columnas.",
+  "Bronce, plata y oro con expectativas medidas, cuarentena y linaje por versión hacen confiables los datos de entrenamiento."
+ ],
+ "glosario": [
+  {
+   "es": "Lago de datos",
+   "en": "data lake",
+   "def": "Repositorio de archivos crudos en formatos abiertos sobre almacenamiento barato."
+  },
+  {
+   "es": "Almacén de datos",
+   "en": "data warehouse",
+   "def": "Base analítica integrada y modelada para consultas y tableros."
+  },
+  {
+   "es": "Arquitectura medallón",
+   "en": "medallion architecture",
+   "def": "Organización de tablas en bronce (crudo), plata (limpio) y oro (agregado)."
+  },
+  {
+   "es": "Parquet",
+   "en": "Apache Parquet",
+   "def": "Formato de archivo columnar abierto, con compresión y estadísticas por bloque."
+  },
+  {
+   "es": "ACID",
+   "en": "ACID",
+   "def": "Atomicidad, consistencia, aislamiento y durabilidad de las transacciones."
+  },
+  {
+   "es": "ELT",
+   "en": "extract, load, transform",
+   "def": "Cargar los datos crudos al destino y transformarlos adentro."
+  },
+  {
+   "es": "Linaje de datos",
+   "en": "data lineage",
+   "def": "Registro de qué fuentes y transformaciones produjeron cada tabla."
+  }
+ ],
+ "quiz": [
+  {
+   "pregunta": "En Delta Lake, ¿qué define qué archivos forman una versión de la tabla?",
+   "opciones": [
+    "El registro de transacciones aplicado hasta esa versión",
+    "La fecha de modificación de cada archivo Parquet",
+    "El nombre de la carpeta de partición más reciente",
+    "Un índice B+ que el motor guarda en memoria"
+   ],
+   "correcta": 0,
+   "explicacion": "Cada JSON numerado tiene acciones de agregar y quitar archivos; la versión N es el resultado de aplicarlas en orden hasta N (o desde el último checkpoint)."
+  },
+  {
+   "pregunta": "Dos escritores intentan confirmar la misma versión. ¿Cómo lo resuelve Delta Lake?",
+   "opciones": [
+    "Bloquea la tabla entera con un candado global antes de escribir",
+    "Fusiona automáticamente los dos archivos JSON",
+    "Gana quien crea primero el archivo; el otro relee y reintenta",
+    "Acepta las dos versiones y al leer descarta la escrita antes"
+   ],
+   "correcta": 2,
+   "explicacion": "Es concurrencia optimista con poner-si-no-existe: solo un cliente puede crear N.json; el otro verifica conflictos y reintenta con N + 1, como en registro.py."
+  },
+  {
+   "pregunta": "¿Por qué el viaje en el tiempo sirve para el aprendizaje automático?",
+   "opciones": [
+    "Porque acelera el entrenamiento cuando se usan GPU",
+    "Porque comprime mejor los archivos Parquet",
+    "Porque elimina la necesidad de validar datos",
+    "Porque permite reproducir un entrenamiento por versión"
+   ],
+   "correcta": 3,
+   "explicacion": "Anotando la versión de la tabla de rasgos se puede volver a leer exactamente los mismos datos meses después, y el linaje queda exacto."
+  },
+  {
+   "pregunta": "Los datos están ordenados por la columna a. ¿Qué pasa con un filtro angosto sobre otra columna b?",
+   "opciones": [
+    "Lee muy pocos archivos, igual que un filtro sobre a",
+    "No saltea casi nada: lee todos los archivos",
+    "Falla con un error porque b no está ordenada",
+    "Lee exactamente la mitad de los archivos de la tabla"
+   ],
+   "correcta": 1,
+   "explicacion": "Con orden por a, cada archivo tiene valores de b de todo el rango y el mínimo-máximo no descarta ninguno (100 de 100 en saltear.py); el orden Z da un compromiso para las dos."
+  },
+  {
+   "pregunta": "En la arquitectura medallón, ¿qué nivel guarda los datos tal como llegaron?",
+   "opciones": [
+    "Oro, agregado y listo para los modelos",
+    "Plata, con reglas de calidad",
+    "Bronce, crudo y sin borrar",
+    "Cuarentena, con las filas malas"
+   ],
+   "correcta": 2,
+   "explicacion": "Bronce conserva lo crudo para poder reprocesar; plata limpia y conforma; oro agrega para tableros y rasgos de modelos."
+  }
+ ],
+ "fuentes": [
+  {
+   "nombre": "UBA, Departamento de Computación: Gestión de Datos Masivos para Aprendizaje Automático (programa y bibliografía)",
+   "url": "https://www.dc.uba.ar/wp-content/uploads/2025/12/Programa-Gestion-de-Datos-Masivos-para-Aprendizaje-Automatico.docx.pdf"
+  },
+  {
+   "nombre": "Armbrust, M., Ghodsi, A., Xin, R. y Zaharia, M. (2021). Lakehouse: A New Generation of Open Platforms that Unify Data Warehousing and Advanced Analytics. CIDR",
+   "url": "https://www.cidrdb.org/cidr2021/papers/cidr2021_paper17.pdf"
+  },
+  {
+   "nombre": "Armbrust, M. et al. (2020). Delta Lake: High-Performance ACID Table Storage over Cloud Object Stores. PVLDB 13(12)",
+   "url": "https://www.vldb.org/pvldb/vol13/p3411-armbrust.pdf"
+  }
+ ],
+ "verificado": "2026-12-25"
+}

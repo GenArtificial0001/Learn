@@ -1,0 +1,377 @@
+{
+  "id": "L-583",
+  "titulo": "Datos más grandes que la memoria: Parquet por dentro, cálculo por bloques y grafos de tareas con Dask",
+  "subtitulo": "Vas a entender por qué el formato del archivo y el orden de las tareas deciden si un cálculo sobre muchos datos termina en minutos o no termina.",
+  "modulo": "Datos: almacenes, big data y visualización",
+  "minutos": 55,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Explicar la estructura de un archivo **Parquet** (grupos de filas, trozos de columna, páginas y pie) y por qué el pie va al final",
+    "Calcular a mano cuánto ocupa una columna con codificación **PLAIN**, **diccionario** y **corridas con empaquetado de bits**",
+    "Medir sobre un archivo real el efecto de la **poda de columnas** y de la **poda de grupos de filas** con estadísticas mínimo-máximo",
+    "Diseñar un **algoritmo por bloques** con resúmenes asociativos y combinar medias y varianzas con la fórmula de Chan, Golub y LeVeque",
+    "Describir un **grafo de tareas** de Dask y explicar por qué el orden que elige el planificador decide la memoria",
+    "Elegir entre pandas, Dask, Spark y un almacén columnar según el tamaño de los datos y la forma de la consulta"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en esta lección",
+      "md": "En [L-174](#/leccion/L-174) viste Hadoop y las bases MPP, en [L-772](#/leccion/L-772) Spark por dentro y en [L-164](#/leccion/L-164) algoritmos para datos masivos (MapReduce, LSH, Count-Min). Esta lección completa lo que una materia de ingeniería de datos de doctorado, como **DS-GA 1004 Big Data** del Center for Data Science de NYU (almacenamiento distribuido, cómputo distribuido y algoritmos escalables con Hadoop, Spark y Dask), pide y Learn tenía solo nombrado:\n\n1. **Por qué el formato del archivo decide cuánto tarda una consulta**: filas contra columnas, y Parquet por dentro (grupos de filas, trozos de columna, páginas, pie con metadatos).\n2. **Codificaciones**: diccionario, corridas (RLE) con empaquetado de bits y deltas; cuándo cada una gana y cuándo el escritor vuelve a la codificación plana.\n3. **Leer menos**: poda de columnas y poda de grupos de filas con las estadísticas mínimo-máximo, medido sobre un archivo Parquet real.\n4. **Calcular por bloques**: algoritmos que combinan resúmenes parciales, con la fórmula exacta para unir medias y varianzas.\n5. **Grafos de tareas**: cómo Dask representa un cálculo como un diccionario de tareas, cómo un planificador elige el orden y por qué ese orden decide la memoria.\n6. **Qué herramienta usar**: pandas, Dask, Spark o una base columnar, según tamaño, forma de la consulta y cantidad de máquinas."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "El problema: tres velocidades muy distintas",
+      "md": "Un cálculo sobre datos grandes tiene tres recursos que se agotan en orden: **memoria** (rápida y chica), **disco** (grande y más lento) y **red** (la más lenta cuando hay que mover datos entre máquinas). Casi todas las ideas de esta lección son maneras de usar menos del recurso caro:\n\n- **Leer menos bytes del disco**: guardar por columnas y comprimir, para que una consulta que usa 2 columnas de 50 no lea las otras 48.\n- **Saltear bloques enteros**: si el archivo dice qué valores mínimos y máximos tiene cada bloque, una consulta con filtro puede ignorar los bloques que seguro no cumplen.\n- **No cargar todo en memoria**: procesar el archivo de a bloques que sí entran y combinar resúmenes parciales.\n- **Mover poco por la red**: combinar localmente antes de mandar (lo viste con el combinador de MapReduce en [L-164](#/leccion/L-164) y con el shuffle de [L-772](#/leccion/L-772)).\n\nUna cuenta para dimensionar: mil millones de filas con 10 columnas de números de 8 bytes son 10⁹ × 10 × 8 = 80 GB sin comprimir. No entran en la memoria de una notebook, pero sí en un disco; la pregunta es cuánto de eso necesitás leer de verdad para responder."
+    },
+    {
+      "tipo": "analogia",
+      "titulo": "La biblioteca y la planilla de préstamos",
+      "md": "Imaginá que querés saber cuántos libros de química se prestaron en diciembre. Si la biblioteca guarda **una ficha por préstamo** con todos los datos (lector, libro, fecha, sucursal, observaciones), tenés que leer cada ficha entera. Si guarda **una planilla por dato** (una con todas las fechas, otra con todos los temas), leés solo dos planillas. Y si cada planilla tiene en la tapa \"préstamos del 1 al 36 de enero\", \"del 36 al 73\"..., ni siquiera abrís las que no llegan a diciembre. Eso es, exactamente, almacenamiento columnar más estadísticas por bloque."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Filas contra columnas, y Parquet por dentro",
+      "md": "Un formato **por filas** (CSV, la mayoría de las tablas de una base transaccional) guarda juntos todos los campos de un registro: es ideal para insertar o leer un registro completo. Un formato **columnar** guarda juntos todos los valores de una columna ([L-173](#/leccion/L-173) lo vio para almacenes de datos): es ideal para consultas analíticas que recorren muchas filas y pocas columnas, y comprime mejor porque los valores de una columna se parecen entre sí.\n\n**Apache Parquet** es el formato columnar abierto más usado en ciencia de datos. Según su documentación, un archivo tiene esta forma:\n\n- Empieza y termina con los 4 bytes mágicos `PAR1`.\n- La tabla se parte en **grupos de filas** (*row groups*); dentro de cada grupo hay un **trozo de columna** (*column chunk*) por columna, y cada trozo se divide en **páginas**.\n- Los **metadatos del archivo** van al final, después de los datos, con su largo en 4 bytes. Eso permite escribir el archivo en una sola pasada. Un lector primero lee el pie, ahí encuentra dónde empieza cada trozo de columna y sus estadísticas, y después va directo a los trozos que necesita.\n\nLa documentación recomienda **grupos de filas grandes, de 512 MB a 1 GB**, y no da un tamaño único de página: depende de la carga, del almacenamiento y del motor que lee. La razón del tamaño grande es que leer muchos bytes seguidos es mucho más barato que saltar entre lecturas chicas; la contra es que la poda (más abajo) trabaja de a grupo entero."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Un archivo Parquet por dentro",
+      "mermaid": "flowchart TD\n  A[\"PAR1: cuatro bytes mágicos\"] --> G1[\"Grupo de filas 1: un trozo por columna\"]\n  G1 --> C1[\"Trozo de la columna fecha: página de diccionario, páginas de datos\"]\n  G1 --> C2[\"Trozo de la columna monto: páginas de datos\"]\n  G1 --> G2[\"Grupo de filas 2 ... grupo de filas M\"]\n  G2 --> F[\"Pie: esquema, ubicación de cada trozo, estadísticas mín y máx\"]\n  F --> L[\"Largo del pie en 4 bytes y PAR1 otra vez\"]\n  R[\"Lector\"] --> P{\"¿Lee primero el pie?\"}\n  P -- sí --> S[\"Salta directo a los trozos útiles\"]\n  P -- no --> T[\"Tendría que recorrer todo el archivo\"]",
+      "pie": "Estructura según la documentación de Apache Parquet (file format). El pie al final es lo que permite escribir en una pasada y leer en forma selectiva."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Codificaciones: el truco antes de comprimir",
+      "md": "Antes de pasar por un compresor general (Snappy, Zstandard, gzip), Parquet **codifica** cada columna de una manera que aprovecha su forma. Las tres que más importan, según la documentación de codificaciones:\n\n- **PLAIN**: los valores uno detrás del otro; por ejemplo, un texto se guarda como 4 bytes de largo y sus bytes. Es la más simple y el **recurso de último momento** cuando ninguna otra conviene.\n- **Diccionario (RLE_DICTIONARY)**: cada trozo de columna lleva una **página de diccionario** con los valores distintos (en PLAIN), y las páginas de datos guardan solo el **número de entrada** de cada valor, con el ancho de bits justo y codificado con el esquema híbrido de corridas y empaquetado de bits. Si el diccionario crece demasiado (por tamaño o por cantidad de valores distintos), el escritor **vuelve a PLAIN**.\n- **RLE con empaquetado de bits**: mezcla **corridas** (un valor y cuántas veces se repite) con grupos de 8 valores **empaquetados** con un ancho fijo de bits. Es lo que se usa para los índices del diccionario, los booleanos y los niveles que describen nulos y anidamiento.\n- **DELTA_BINARY_PACKED**, para enteros: guarda el primer valor y las diferencias, les resta la diferencia mínima del bloque y empaqueta lo que queda. Una columna de fechas o de identificadores crecientes queda en muy pocos bits.\n\nLa consecuencia práctica: **ordenar** los datos por una columna antes de escribir puede achicar mucho el archivo, porque crea corridas largas en esa columna y estadísticas mínimo-máximo que no se solapan entre grupos."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Diccionario y corridas a mano, sobre una columna de provincias",
+      "codigo": "# Diccionario + RLE/empaquetado de bits, a mano, sobre una columna de provincias\nimport math\n\ncolumna = ([\"Buenos Aires\"] * 6 + [\"Córdoba\"] * 3 + [\"Santa Fe\"] * 2 + [\"Buenos Aires\"] * 4\n           + [\"Mendoza\"] + [\"Córdoba\"] * 4)\n\n# 1) PLAIN: cada valor como 4 bytes de largo + sus bytes en UTF-8\nplain = sum(4 + len(v.encode(\"utf-8\")) for v in columna)\n\n# 2) Diccionario: valores distintos (en PLAIN) + un índice por fila\ndic = list(dict.fromkeys(columna))           # orden de aparición\nidx = [dic.index(v) for v in columna]\npagina_dic = sum(4 + len(v.encode(\"utf-8\")) for v in dic)\nancho = max(1, math.ceil(math.log2(len(dic))))  # bits por índice\n\n# 3) Corridas (RLE) de los índices: (valor, repeticiones)\ncorridas = []\nfor i in idx:\n    if corridas and corridas[-1][0] == i:\n        corridas[-1][1] += 1\n    else:\n        corridas.append([i, 1])\n# cada corrida: un encabezado de 1 byte (cuenta) + el valor en ceil(ancho/8) bytes\nrle = len(corridas) * (1 + math.ceil(ancho / 8))\n# alternativa sin corridas: empaquetar todos los índices con 'ancho' bits\nempaquetado = math.ceil(len(idx) * ancho / 8)\n\nprint(\"filas:\", len(columna), \"| distintos:\", len(dic), \"| bits por índice:\", ancho)\nprint(\"índices:\", idx)\nprint(\"corridas (índice, veces):\", [tuple(c) for c in corridas])\nprint(f\"PLAIN: {plain} bytes\")\nprint(f\"diccionario {pagina_dic} B + índices empaquetados {empaquetado} B = {pagina_dic + empaquetado} bytes\")\nprint(f\"diccionario {pagina_dic} B + índices en corridas {rle} B = {pagina_dic + rle} bytes\")",
+      "salida": "filas: 20 | distintos: 4 | bits por índice: 2\níndices: [0, 0, 0, 0, 0, 0, 1, 1, 1, 2, 2, 0, 0, 0, 0, 3, 1, 1, 1, 1]\ncorridas (índice, veces): [(0, 6), (1, 3), (2, 2), (0, 4), (3, 1), (1, 4)]\nPLAIN: 279 bytes\ndiccionario 51 B + índices empaquetados 5 B = 56 bytes\ndiccionario 51 B + índices en corridas 12 B = 63 bytes",
+      "pie": "Versión simplificada para ver la idea: el formato real escribe los encabezados de corrida como enteros de largo variable (ULEB128) y empaqueta de a grupos de 8 valores. Corre solo con la biblioteca estándar."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: cuánto ocupa la columna",
+      "md": "Los mismos 20 valores del código, con la cuenta hecha con lápiz.",
+      "pasos": [
+        "**PLAIN.** \"Buenos Aires\" tiene 12 bytes, \"Córdoba\" 8 (la ó ocupa 2 bytes en UTF-8), \"Santa Fe\" 8 y \"Mendoza\" 7. Hay 10 veces Buenos Aires, 7 Córdoba, 2 Santa Fe y 1 Mendoza. Cada valor suma 4 bytes de largo: 10 × 16 + 7 × 12 + 2 × 12 + 1 × 11 = 160 + 84 + 24 + 11 = **279 bytes**.",
+        "**Página de diccionario.** Los 4 valores distintos una sola vez: 16 + 12 + 12 + 11 = **51 bytes**.",
+        "**Ancho de los índices.** Con 4 valores distintos alcanzan ⌈log₂ 4⌉ = **2 bits** por fila.",
+        "**Índices empaquetados.** 20 filas × 2 bits = 40 bits = **5 bytes**. Total: 51 + 5 = **56 bytes**, un 20 % de PLAIN.",
+        "**Índices en corridas.** Hay 6 corridas: (0, 6), (1, 3), (2, 2), (0, 4), (3, 1), (1, 4). Con 1 byte de cuenta y 1 byte de valor por corrida son 12 bytes, total **63**. Acá las corridas pierden contra el empaquetado porque son cortas; con un millón de filas ordenadas por provincia, serían 5 corridas para todo el grupo de filas. Por eso el formato real **mezcla** las dos y elige en cada tramo."
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Leer menos: poda de columnas y de grupos de filas",
+      "md": "Dos optimizaciones que todo motor moderno (pandas con pyarrow, Spark con Catalyst en [L-772](#/leccion/L-772), Dask, DuckDB) hace al leer Parquet:\n\n- **Poda de columnas** (*projection pushdown*): si la consulta usa `fecha` y `monto`, solo se leen esos trozos de columna.\n- **Poda de grupos de filas** con estadísticas: el pie guarda, para cada trozo de columna, el **mínimo** y el **máximo**. Si el filtro es `fecha >= 334` y un grupo tiene máximo 146, ese grupo no puede tener ninguna fila útil y se saltea sin leerlo. Es el mismo **empuje de predicados** que viste en bases de datos, ahora sobre un archivo.\n\nLa poda por estadísticas solo funciona bien si los valores están **agrupados**: con las fechas mezcladas al azar, cada grupo tendría mínimo 0 y máximo 364 y no se podría saltear ninguno. El código siguiente escribe un millón de ventas ordenadas por fecha, en 10 grupos de filas, y mide cuántos bytes hay que leer en cada caso."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Un archivo Parquet real: grupos de filas, estadísticas y lectura selectiva",
+      "codigo": "# Un archivo Parquet real con pyarrow: grupos de filas, estadísticas y lectura selectiva\nimport os, tempfile\nimport numpy as np\nimport pyarrow as pa\nimport pyarrow.compute as pc\nimport pyarrow.parquet as pq\n\nrng = np.random.default_rng(0)\nn = 1_000_000\nprovincias = np.array([\"Buenos Aires\", \"Córdoba\", \"Santa Fe\", \"Mendoza\", \"Tucumán\"])\ntabla = pa.table({\n    \"fecha\": np.sort(rng.integers(0, 365, n)).astype(\"int32\"),       # día del año, ordenado\n    \"provincia\": provincias[rng.integers(0, 5, n)],\n    \"monto\": rng.gamma(2.0, 5000.0, n).round(2),\n    \"id_cliente\": rng.integers(0, 200_000, n).astype(\"int64\"),\n    \"nota\": np.full(n, \"sin observaciones\"),\n})\n\nruta = os.path.join(tempfile.mkdtemp(), \"ventas.parquet\")\npq.write_table(tabla, ruta, row_group_size=100_000, compression=\"snappy\")\nmd = pq.ParquetFile(ruta).metadata\nprint(\"filas:\", md.num_rows, \"| grupos de filas:\", md.num_row_groups,\n      \"| archivo:\", round(os.path.getsize(ruta) / 2**20, 1), \"MiB\",\n      \"| la misma tabla en memoria:\", round(tabla.nbytes / 2**20, 1), \"MiB\")\n\n# Tamaño por columna (comprimido) y codificaciones del primer grupo\nrg = md.row_group(0)\nfor j in range(rg.num_columns):\n    c = rg.column(j)\n    print(f\"  {c.path_in_schema:<11} {c.total_compressed_size/1024:8.1f} KiB  {c.encodings}\")\n\n# Estadísticas mínimo-máximo de 'fecha' en cada grupo de filas\nstats = [(md.row_group(i).column(0).statistics.min, md.row_group(i).column(0).statistics.max)\n         for i in range(md.num_row_groups)]\nprint(\"fecha (mín, máx) por grupo:\", stats[:4], \"...\")\n\n# Consulta: total de montos de diciembre (día >= 334)\nutiles = [i for i, (lo, hi) in enumerate(stats) if hi >= 334]\nprint(\"grupos que pueden tener diciembre:\", utiles)\n\ndef bytes_leidos(columnas, grupos):\n    return sum(md.row_group(i).column(j).total_compressed_size\n               for i in grupos for j in range(md.num_columns)\n               if md.schema.column(j).name in columnas)\n\ntodo = bytes_leidos(tabla.column_names, range(md.num_row_groups))\ndos_cols = bytes_leidos([\"fecha\", \"monto\"], range(md.num_row_groups))\ncon_poda = bytes_leidos([\"fecha\", \"monto\"], utiles)\nprint(f\"leer todo: {todo/2**20:.2f} MiB | solo 2 columnas: {dos_cols/2**20:.2f} MiB | \"\n      f\"2 columnas y poda de grupos: {con_poda/2**20:.2f} MiB\")\n\nt = pq.read_table(ruta, columns=[\"fecha\", \"monto\"], filters=[(\"fecha\", \">=\", 334)])\nprint(\"filas de diciembre:\", t.num_rows, \"| total:\", round(float(pc.sum(t[\"monto\"]).as_py()), 2))",
+      "salida": "filas: 1000000 | grupos de filas: 10 | archivo: 13.1 MiB | la misma tabla en memoria: 51.1 MiB\n  fecha            0.6 KiB  ('PLAIN', 'RLE', 'RLE_DICTIONARY')\n  provincia       37.2 KiB  ('PLAIN', 'RLE', 'RLE_DICTIONARY')\n  monto          743.3 KiB  ('PLAIN', 'RLE', 'RLE_DICTIONARY')\n  id_cliente     561.2 KiB  ('PLAIN', 'RLE', 'RLE_DICTIONARY')\n  nota             0.4 KiB  ('PLAIN', 'RLE', 'RLE_DICTIONARY')\nfecha (mín, máx) por grupo: [(0, 36), (36, 73), (73, 109), (109, 146)] ...\ngrupos que pueden tener diciembre: [9]\nleer todo: 13.11 MiB | solo 2 columnas: 7.27 MiB | 2 columnas y poda de grupos: 0.73 MiB\nfilas de diciembre: 85151 | total: 852003522.62",
+      "pie": "Corre sin internet con numpy y pyarrow. Los tamaños son los que reporta el pie del archivo (bytes comprimidos por trozo de columna). Los grupos de filas son chicos (100.000 filas) para que haya varios en un ejemplo de escritorio; en producción conviene el tamaño que recomienda la documentación."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "MiB que hay que leer para el total de diciembre",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "Todo el archivo",
+            "Solo fecha y monto",
+            "Fecha y monto con poda de grupos"
+          ],
+          "datasets": [
+            {
+              "label": "MiB leídos (comprimidos)",
+              "data": [
+                13.11,
+                7.27,
+                0.73
+              ]
+            }
+          ]
+        },
+        "options": {
+          "plugins": {
+            "legend": {
+              "display": false
+            }
+          },
+          "scales": {
+            "y": {
+              "title": {
+                "display": true,
+                "text": "MiB"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Calculado con el código anterior a partir de los metadatos del archivo. Leer dos columnas baja a algo más de la mitad (monto e id_cliente son las columnas pesadas); sumar la poda por estadísticas baja 18 veces respecto del archivo completo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Lo que muestra la salida, columna por columna",
+      "md": "- **fecha** ocupa 0,6 KiB por grupo de 100.000 filas: está ordenada, así que el diccionario más las corridas la reducen a casi nada.\n- **provincia** ocupa 37,2 KiB: 5 valores distintos necesitan ⌈log₂ 5⌉ = 3 bits por fila, y 100.000 × 3 / 8 = 37.500 bytes ≈ 36,6 KiB. Lo que mide pyarrow coincide con la cuenta del empaquetado de bits más un diccionario chiquito.\n- **nota** tiene el mismo texto en todas las filas y ocupa 0,4 KiB: una sola corrida.\n- **monto** e **id_cliente** son casi todos distintos: el diccionario no sirve y la columna queda cerca de su tamaño plano comprimido. Son las que dominan el archivo.\n- La tabla entera ocupa 51,1 MiB en memoria (formato Arrow) y 13,1 MiB en disco: el formato de archivo y el formato en memoria no son lo mismo. Al leer, se **decodifica**; planificá la memoria con el tamaño descomprimido, no con el del archivo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Calcular por bloques: resúmenes que se pueden unir",
+      "md": "Cuando los datos no entran en memoria, la estrategia general es un **algoritmo por bloques**: partir los datos en pedazos que sí entran, calcular un **resumen** de cada pedazo y **combinar** resúmenes. Funciona cuando el resumen tiene tamaño fijo y la combinación es **asociativa** (no importa en qué orden ni con qué agrupación se combine), porque entonces se puede combinar en árbol y en paralelo.\n\n- **Suma, cuenta, mínimo, máximo**: el resumen es el número mismo.\n- **Media**: el resumen es (n, suma) o, mejor, (n, media).\n- **Varianza**: el resumen es (n, media, M₂), con M₂ la suma de cuadrados de los desvíos a la media del bloque. Sumar cuadrados crudos (Σx² − n·media²) funciona en teoría pero pierde precisión cuando la media es grande respecto del desvío; la fórmula de abajo, de Chan, Golub y LeVeque (1979), no tiene ese problema.\n- **Mediana o cuantiles exactos**: no tienen resumen chico que se pueda unir; se usan bocetos aproximados (como los de [L-164](#/leccion/L-164)) o un ordenamiento distribuido, que es caro.\n\nEsta es la misma idea que el combinador de MapReduce y que la agregación parcial antes del shuffle en Spark."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "Unir los resúmenes de dos bloques A y B",
+      "tex": "n = n_A + n_B,\\quad \\delta = \\bar{x}_B - \\bar{x}_A,\\quad \\bar{x} = \\bar{x}_A + \\delta\\,\\frac{n_B}{n},\\quad M_2 = M_{2,A} + M_{2,B} + \\delta^2\\,\\frac{n_A\\,n_B}{n},\\quad s^2 = \\frac{M_2}{n-1}",
+      "pie": "Fórmula de Chan, Golub y LeVeque (1979) para combinar medias y sumas de cuadrados de desvíos. La media se actualiza con δ·n_B/n en lugar de promediar las dos medias ponderadas, que es la forma más estable."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Grafos de tareas: el cálculo como un diccionario",
+      "md": "**Dask** es una biblioteca de Python que paraleliza y escala código de NumPy y pandas. Su idea central, según su documentación, es representar cualquier algoritmo como un **grafo de tareas** expresado como un **diccionario**: cada clave guarda un dato o una **tarea** (una función con sus argumentos), y los argumentos que son claves del grafo son **dependencias**. En el formato clásico, una tarea es una tupla cuyo primer elemento es una función: `'z': (add, 'y', 'x')`. Un **planificador** recorre el grafo respetando las dependencias y corre en paralelo las tareas independientes.\n\nLas colecciones de Dask arman esos grafos por vos:\n\n- **Dask Array** es una versión por bloques del arreglo de NumPy: muchos arreglos chicos de NumPy en una grilla, coordinados por un grafo de tareas. Permite trabajar con arreglos más grandes que la memoria y usar todos los núcleos; por defecto usa un planificador con hilos y también corre en un cluster con dask.distributed.\n- **Dask DataFrame** es una colección de muchos DataFrames de pandas, partidos por filas según el índice. `read_parquet` acepta un patrón de archivos y los trata como una sola tabla.\n- Todo es **perezoso**: las operaciones solo agregan nodos al grafo; `.compute()` lo ejecuta y devuelve un resultado en memoria, y `.persist()` lo deja materializado en la memoria del cluster.\n\nLa documentación también marca límites: Dask Array no implementa toda la interfaz de NumPy, ordenar en paralelo es difícil (por eso ofrece alternativas como `topk`), y recorrer un arreglo elemento por elemento es lento. Y aconseja **no usar Dask DataFrame** si los datos son chicos, si el cálculo tarda menos de un segundo o si alcanza con arreglos simples como reemplazar un `.apply` por métodos vectorizados de pandas."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Por qué el orden de ejecución decide la memoria",
+      "md": "Un mismo grafo admite muchos órdenes válidos (cualquier orden topológico, como en [L-820](#/leccion/L-820)). En paralelo eso da libertad, pero también un riesgo: un planificador que ejecuta **en anchura** (primero todas las lecturas, después todos los resúmenes) tiene **todos los bloques en memoria a la vez**, que es justo lo que se quería evitar. Un planificador que **prefiere las tareas que liberan memoria** (terminar la rama de un bloque, resumirlo, combinarlo y soltarlo antes de leer el siguiente) mantiene en memoria un solo bloque por trabajador.\n\nPor eso un buen planificador lleva la cuenta de cuántas tareas todavía necesitan cada resultado y **libera** un resultado cuando esa cuenta llega a cero. El código siguiente arma el grafo de la media y la varianza de 2 millones de números guardados en disco, en 8 bloques con reducción en árbol, y lo ejecuta con un planificador de juguete con las dos políticas."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Un planificador de juguete con el formato de grafo de Dask",
+      "codigo": "# Un planificador de grafos de tareas de juguete, con el formato de grafo de Dask\n# (diccionario clave -> dato o tarea; tarea = tupla cuyo primer elemento es una función)\nimport os, tempfile\nimport numpy as np\n\ndef es_tarea(v):\n    return isinstance(v, tuple) and v and callable(v[0])\n\ndef dependencias(v, grafo):\n    if es_tarea(v):\n        return {a for a in v[1:] if isinstance(a, str) and a in grafo}\n    return set()\n\ndef ejecutar(grafo, objetivo, liberar_primero=True):\n    deps = {k: dependencias(v, grafo) for k, v in grafo.items()}\n    usos = {k: 0 for k in grafo}                   # cuántas tareas todavía necesitan cada resultado\n    for k in deps:\n        for d in deps[k]:\n            usos[d] += 1\n    hechos, memoria, pico, orden = {}, set(), 0, []\n    pico_datos = 0\n    pendientes = set(grafo)\n    while pendientes:\n        # elegir una tarea lista; entre las listas, preferir la que libera más memoria\n        listas = [k for k in pendientes if deps[k] <= hechos.keys()]\n        if liberar_primero:\n            k = max(listas, key=lambda t: (sum(usos[d] == 1 for d in deps[t]), -len(deps[t]), t))\n        else:                                       # en anchura: la primera lista en el orden del grafo\n            k = min(listas, key=list(grafo).index)\n        v = grafo[k]\n        hechos[k] = v[0](*[hechos[a] if isinstance(a, str) and a in grafo else a for a in v[1:]]) if es_tarea(v) else v\n        orden.append(k); pendientes.remove(k); memoria.add(k)\n        for d in deps[k]:\n            usos[d] -= 1\n            if usos[d] == 0 and d != objetivo:      # nadie más lo necesita: se libera\n                memoria.discard(d); hechos.pop(d)\n        pico = max(pico, len(memoria))\n        pico_datos = max(pico_datos, sum(m.startswith('leer') for m in memoria))\n    return hechos[objetivo], orden, pico, pico_datos\n\n# Datos \"grandes\" en disco: 8 bloques de 250.000 valores cada uno, leídos con memmap\nruta = os.path.join(tempfile.mkdtemp(), \"x.f64\")\nrng = np.random.default_rng(1)\nx = rng.normal(50, 10, 2_000_000)\nx.tofile(ruta)\nB, tam = 8, 250_000\n\ndef leer(i):\n    return np.memmap(ruta, dtype=\"float64\", mode=\"r\", offset=i * tam * 8, shape=(tam,))\n\ndef resumen(b):                 # (n, media, M2) de un bloque\n    m = float(b.mean())\n    return (b.size, m, float(((b - m) ** 2).sum()))\n\ndef combinar(a, b):             # fórmula de Chan y otros (1979) para unir dos resúmenes\n    na, ma, Ma = a; nb, mb, Mb = b\n    n = na + nb; d = mb - ma\n    return (n, ma + d * nb / n, Ma + Mb + d * d * na * nb / n)\n\ng = {}\nfor i in range(B):\n    g[f\"leer-{i}\"] = (leer, i)\nfor i in range(B):\n    g[f\"resumen-{i}\"] = (resumen, f\"leer-{i}\")\nnivel = [f\"resumen-{i}\" for i in range(B)]\npaso = 0\nwhile len(nivel) > 1:           # reducción en árbol: 8 -> 4 -> 2 -> 1\n    nuevo = []\n    for j in range(0, len(nivel), 2):\n        k = f\"combinar-{paso}-{j // 2}\"\n        g[k] = (combinar, nivel[j], nivel[j + 1]); nuevo.append(k)\n    nivel, paso = nuevo, paso + 1\ng[\"varianza\"] = (lambda r: (r[1], r[2] / (r[0] - 1)), nivel[0])\n\n(media, var), orden, pico, pico_datos = ejecutar(g, \"varianza\")\nprint(\"tareas en el grafo:\", len(g))\nprint(\"primeras 8 en el orden elegido:\", orden[:8])\nprint(f\"media por bloques: {media:.6f} | varianza: {var:.6f}\")\nprint(f\"numpy de una vez:  {x.mean():.6f} | varianza: {x.var(ddof=1):.6f}\")\nprint(f\"resultados vivos a la vez (pico): {pico} de {len(g)} | bloques de datos vivos a la vez (pico): {pico_datos}\")\n\n_, orden2, pico2, datos2 = ejecutar(g, \"varianza\", liberar_primero=False)\nprint(\"en anchura, primeras 4:\", orden2[:4], \"| bloques de datos vivos a la vez (pico):\", datos2)",
+      "salida": "tareas en el grafo: 24\nprimeras 8 en el orden elegido: ['leer-7', 'resumen-7', 'leer-6', 'resumen-6', 'combinar-0-3', 'leer-5', 'resumen-5', 'leer-4']\nmedia por bloques: 50.007588 | varianza: 99.807094\nnumpy de una vez:  50.007588 | varianza: 99.807094\nresultados vivos a la vez (pico): 4 de 24 | bloques de datos vivos a la vez (pico): 1\nen anchura, primeras 4: ['leer-0', 'leer-1', 'leer-2', 'leer-3'] | bloques de datos vivos a la vez (pico): 8",
+      "pie": "Corre sin internet con numpy. Lee los bloques del disco con np.memmap; el conteo de bloques vivos es el que tendría un lector que carga cada bloque en memoria. La media y la varianza por bloques coinciden con las de numpy en todos los decimales impresos."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "El grafo de la varianza por bloques",
+      "mermaid": "flowchart LR\n  L0[\"leer bloque 0\"] --> R0[\"resumen 0: n, media, M2\"]\n  L1[\"leer bloque 1\"] --> R1[\"resumen 1\"]\n  L2[\"leer bloque 2\"] --> R2[\"resumen 2\"]\n  L3[\"leer bloque 3\"] --> R3[\"resumen 3\"]\n  R0 --> C01[\"combinar 0 y 1\"]\n  R1 --> C01\n  R2 --> C23[\"combinar 2 y 3\"]\n  R3 --> C23\n  C01 --> C[\"combinar todo\"]\n  C23 --> C\n  C --> V[\"varianza = M2 / (n − 1)\"]",
+      "pie": "Mitad del grafo del código (4 de los 8 bloques). Las ramas de distintos bloques son independientes y pueden correr en paralelo; la reducción en árbol tiene profundidad log₂ de la cantidad de bloques."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Lo difícil a escala: lo que obliga a mover datos",
+      "md": "Las operaciones por bloques (filtrar, transformar fila a fila, sumar, promediar) escalan casi lineal. Las que necesitan **juntar filas que están en bloques distintos** obligan a un shuffle, que es caro en cualquier sistema:\n\n- **Agrupar por una clave con muchos valores distintos**: si los grupos caben como resumen, se agrega parcial por bloque y se combina (como la varianza); si no, hay que repartir por clave.\n- **Unir dos tablas grandes**: se reparten las dos por la clave de unión; si una es chica, conviene **difundirla** a todos los bloques, como viste con el join por difusión en [L-772](#/leccion/L-772).\n- **Ordenar**: necesita estimar los cortes de la distribución, repartir y ordenar cada parte; por eso Dask lo evita cuando puede.\n- **Claves sesgadas**: si una clave concentra la mitad de las filas, un trabajador recibe la mitad del trabajo y todos lo esperan.\n\nUna regla útil: antes de distribuir, **reducí** (filtrá, proyectá, agregá) todo lo que puedas cerca de los datos. Es la misma idea de la poda en Parquet aplicada a todo el cálculo."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Qué herramienta usar",
+      "columnas": [
+        "Situación",
+        "Herramienta razonable",
+        "Por qué"
+      ],
+      "filas": [
+        [
+          "Entra en memoria y el cálculo tarda segundos",
+          "pandas (con pyarrow para leer Parquet)",
+          "Lo más simple; la documentación de Dask misma recomienda no complicarse"
+        ],
+        [
+          "No entra en memoria pero sí en un disco local",
+          "Dask en una máquina, o una base columnar embebida",
+          "Procesa por bloques con todos los núcleos y la interfaz de NumPy o pandas"
+        ],
+        [
+          "Varios TB repartidos en un cluster o en almacenamiento de objetos",
+          "Spark o Dask distribuido",
+          "Planificador distribuido, tolerancia a fallas, shuffle por la red"
+        ],
+        [
+          "Consultas analíticas repetidas por muchos usuarios",
+          "Almacén columnar (L-173, L-980)",
+          "Particiones, estadísticas y vistas materializadas administradas"
+        ],
+        [
+          "Arreglos científicos grandes (imágenes, clima, simulaciones)",
+          "Dask Array",
+          "Bloques de NumPy en una grilla, algoritmos por bloques"
+        ]
+      ],
+      "pie": "Criterios basados en la documentación de Dask y en las lecciones de Spark y almacenes de datos de Learn; no es una regla fija: medí con tus datos."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes",
+      "md": "- **Planificar la memoria con el tamaño del archivo.** Un Parquet de 13 MiB fue 51 MiB en memoria en el ejemplo; un CSV, al revés, suele ocupar más en disco que en memoria.\n- **Escribir datos sin ordenar** y esperar que la poda por estadísticas funcione: sin agrupamiento, todos los grupos tienen el mismo rango.\n- **Archivos y grupos de filas diminutos**: miles de archivos de pocos KB hacen que el costo sea abrir archivos y leer pies, no leer datos.\n- **Llamar a `.compute()` dentro de un bucle**: cada llamada ejecuta el grafo desde el principio; armá todo el cálculo y ejecutalo una vez.\n- **Usar una operación que no se combina** (mediana exacta, `apply` con estado) sobre bloques y suponer que el resultado es el de toda la tabla.\n- **Modificar datos en el lugar dentro de una tarea**: la documentación de Dask lo desaconseja, porque otra tarea puede estar usando ese mismo arreglo o la tarea puede re-ejecutarse tras una falla.\n- **Distribuir antes de reducir**: mover por la red columnas o filas que después se descartan."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: dimensionar, codificar y planificar",
+      "md": "Resolvelo con lápiz y verificalo cambiando los números del código.",
+      "pasos": [
+        "Una columna tiene 1.000.000 de filas con 20 valores distintos de texto, de 10 bytes cada uno. ¿Cuántos bytes ocupa en PLAIN (4 bytes de largo más el texto) y cuántos con diccionario e índices empaquetados?",
+        "En el código de pyarrow, ¿cuántos grupos de filas se podrían saltear para el filtro `fecha < 40`? ¿Y si las fechas estuvieran desordenadas?",
+        "Tenés dos bloques: A con n = 3, media 2 y M₂ = 2; B con n = 2, media 5 y M₂ = 2. Combinalos con la fórmula y da la varianza muestral. Verificá con los datos A = (1, 2, 3) y B = (4, 6).",
+        "En el planificador de juguete con 8 bloques, ¿cuántos bloques de datos hay en memoria a la vez con la política en anchura y cuántos con la que libera primero? Si cada bloque ocupa 2 GB y tenés 8 GB de memoria, ¿cuál de las dos termina?",
+        "Querés la mediana exacta de una columna de 10⁹ valores repartida en 100 archivos. Explicá por qué no alcanza con la mediana de cada archivo y proponé una alternativa."
+      ]
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Solución del ejercicio",
+      "md": "Cuentas redondeadas.",
+      "pasos": [
+        "PLAIN: 1.000.000 × (4 + 10) = **14.000.000 bytes**. Diccionario: 20 × 14 = 280 bytes; índices: ⌈log₂ 20⌉ = 5 bits por fila → 5.000.000 bits = **625.000 bytes**. Total ≈ 625.280 bytes, unas 22 veces menos.",
+        "Los grupos tienen rangos (0, 36), (36, 73), ...: solo el primero y el segundo pueden tener fecha < 40 (el segundo empieza en 36), así que se saltean **8 de 10**. Desordenadas, cada grupo tendría mínimo cercano a 0 y no se saltearía **ninguno**.",
+        "n = 5, δ = 5 − 2 = 3, media = 2 + 3 · 2/5 = **3,2**. M₂ = 2 + 2 + 9 · (3 · 2)/5 = 4 + 10,8 = **14,8**; s² = 14,8/4 = **3,7**. Con los datos: media (1 + 2 + 3 + 4 + 6)/5 = 3,2 y suma de cuadrados de desvíos 4,84 + 1,44 + 0,04 + 0,64 + 7,84 = 14,8. Coincide.",
+        "En anchura: **8 bloques** (16 GB), no termina. Liberando primero: **1 bloque** por trabajador (2 GB), termina aunque sea secuencial. Con 4 trabajadores en paralelo serían 4 bloques, 8 GB: justo en el límite, sin margen para los intermedios.",
+        "La mediana de las medianas no es la mediana: los archivos pueden tener tamaños y distribuciones distintas. Alternativas: un **boceto de cuantiles** con error acotado combinable entre archivos, o una búsqueda por intervalos: contar cuántos valores caen debajo de un umbral (es una suma, que sí se combina) y ajustar el umbral por bisección con varias pasadas sobre los datos."
+      ]
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Escalar datos es, sobre todo, **no tocar lo que no hace falta**: un formato columnar con estadísticas deja leer solo las columnas y los bloques útiles, un algoritmo por bloques con resúmenes asociativos deja calcular sin cargar todo, y un planificador que libera memoria apenas puede deja ejecutar ese cálculo con poca memoria. Dask, Spark y las bases columnares son implementaciones distintas de estas mismas tres ideas."
+    }
+  ],
+  "resumen": [
+    "Memoria, disco y red tienen velocidades muy distintas: escalar es leer, cargar y mover lo menos posible.",
+    "Parquet guarda la tabla en grupos de filas con un trozo por columna, y pone al final un pie con la ubicación y las estadísticas de cada trozo.",
+    "El diccionario reemplaza cada valor por un índice de pocos bits; las corridas comprimen valores repetidos; si el diccionario crece demasiado, el escritor vuelve a PLAIN.",
+    "La poda de columnas lee solo las columnas que se usan y la poda de grupos saltea los que las estadísticas descartan; en el ejemplo, de 13,1 MiB a 0,73 MiB.",
+    "Un algoritmo por bloques necesita un resumen de tamaño fijo con combinación asociativa; la varianza se combina con (n, media, M₂).",
+    "Dask representa el cálculo como un diccionario de tareas, lo arma en forma perezosa y lo ejecuta con un planificador; liberar primero mantiene un bloque en memoria en lugar de todos.",
+    "Agrupar por muchas claves, unir tablas grandes y ordenar obligan a mover datos: hay que reducir antes de distribuir."
+  ],
+  "glosario": [
+    {
+      "es": "Parquet",
+      "en": "Apache Parquet",
+      "def": "Formato de archivo abierto que guarda una tabla por columnas, en grupos de filas, con un pie de metadatos al final."
+    },
+    {
+      "es": "Almacenamiento columnar",
+      "en": "columnar storage",
+      "def": "Guardar juntos todos los valores de cada columna, para leer solo las columnas que una consulta usa y comprimir mejor."
+    },
+    {
+      "es": "Grupo de filas",
+      "en": "row group",
+      "def": "Partición horizontal de un archivo Parquet; contiene un trozo de cada columna y es la unidad que se puede saltear con las estadísticas."
+    },
+    {
+      "es": "Empuje de predicados",
+      "en": "predicate pushdown",
+      "def": "Aplicar los filtros al leer, usando las estadísticas del archivo, para no traer filas que no cumplen."
+    },
+    {
+      "es": "Grafo de tareas",
+      "en": "task graph",
+      "def": "Representación de un cálculo como tareas (función y argumentos) unidas por sus dependencias, que un planificador ejecuta en un orden válido."
+    },
+    {
+      "es": "Evaluación perezosa",
+      "en": "lazy evaluation",
+      "def": "Armar el cálculo sin ejecutarlo hasta que se pide el resultado, como hace Dask hasta llamar a compute."
+    },
+    {
+      "es": "Shuffle",
+      "en": "shuffle",
+      "def": "Redistribución de datos entre trabajadores para juntar las filas de una misma clave; suele ser el paso más caro."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "¿Por qué Parquet escribe los metadatos al final del archivo?",
+      "opciones": [
+        "Para que el compresor trabaje mejor con los datos",
+        "Para poder escribirlo en una sola pasada y leer el pie primero",
+        "Porque los metadatos ocupan más que los datos",
+        "Para que los lectores tengan que recorrer todo el archivo"
+      ],
+      "correcta": 1,
+      "explicacion": "Según la documentación, los metadatos van después de los datos para permitir la escritura en una sola pasada; el lector lee primero el pie y salta a los trozos que necesita."
+    },
+    {
+      "pregunta": "Una columna con 5 valores distintos en 100.000 filas, codificada con diccionario y empaquetado de bits, ocupa unos:",
+      "opciones": [
+        "100.000 bytes, uno por fila",
+        "12.500 bytes, un bit por fila",
+        "37.500 bytes, tres bits por fila",
+        "500.000 bytes, cinco por fila"
+      ],
+      "correcta": 2,
+      "explicacion": "Hacen falta ⌈log₂ 5⌉ = 3 bits por índice: 100.000 × 3 / 8 = 37.500 bytes, lo que midió pyarrow para la columna provincia."
+    },
+    {
+      "pregunta": "¿Cuándo no sirve la poda de grupos de filas por estadísticas mínimo-máximo?",
+      "opciones": [
+        "Cuando la columna del filtro está ordenada",
+        "Cuando el archivo está comprimido con Snappy",
+        "Cuando los grupos de filas son grandes",
+        "Cuando los valores del filtro están mezclados en todos los grupos"
+      ],
+      "correcta": 3,
+      "explicacion": "Si los valores están desordenados, cada grupo tiene casi el mismo rango y ninguno puede descartarse."
+    },
+    {
+      "pregunta": "¿Qué resumen de bloque permite combinar varianzas en forma exacta y estable?",
+      "opciones": [
+        "La cantidad, la media y la suma de cuadrados de desvíos",
+        "La media y la mediana de cada bloque",
+        "La varianza de cada bloque, promediada",
+        "El mínimo y el máximo de cada bloque"
+      ],
+      "correcta": 0,
+      "explicacion": "Con (n, media, M₂) la fórmula de Chan, Golub y LeVeque combina dos bloques exactamente; promediar varianzas ignora la diferencia entre las medias."
+    },
+    {
+      "pregunta": "Un planificador ejecuta primero todas las lecturas de 8 bloques y después los resúmenes. ¿Qué pasa?",
+      "opciones": [
+        "Termina antes porque lee en orden",
+        "Tiene los 8 bloques en memoria a la vez",
+        "Calcula una varianza distinta",
+        "No respeta las dependencias del grafo"
+      ],
+      "correcta": 1,
+      "explicacion": "El orden en anchura es válido, pero mantiene todos los bloques vivos; el que libera primero resume y suelta cada bloque antes de leer el siguiente."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "NYU Bulletins: cursos DS-GA del Center for Data Science (DS-GA 1004 Big Data)",
+      "url": "https://bulletins.nyu.edu/graduate/arts-science/courses/ds-ga/"
+    },
+    {
+      "nombre": "Apache Parquet: File Format",
+      "url": "https://parquet.apache.org/docs/file-format/"
+    },
+    {
+      "nombre": "Apache Parquet: Encodings",
+      "url": "https://parquet.apache.org/docs/file-format/data-pages/encodings/"
+    },
+    {
+      "nombre": "Apache Parquet: Configurations (tamaño de grupos de filas y páginas)",
+      "url": "https://parquet.apache.org/docs/file-format/configurations/"
+    },
+    {
+      "nombre": "Dask: Task Graphs",
+      "url": "https://dask.pydata.org/en/latest/graphs.html"
+    },
+    {
+      "nombre": "Dask: Graph Specification",
+      "url": "https://dask.pydata.org/en/stable/spec.html"
+    },
+    {
+      "nombre": "Dask Array",
+      "url": "https://docs.dask.org/en/latest/array.html"
+    },
+    {
+      "nombre": "Dask DataFrame",
+      "url": "https://docs.dask.org/en/latest/dataframe.html"
+    },
+    {
+      "nombre": "Algorithms for calculating variance (algoritmo en paralelo de Chan, Golub y LeVeque)",
+      "url": "https://en.wikipedia.org/wiki/Algorithms_for_calculating_variance"
+    }
+  ],
+  "verificado": "2026-12-25"
+}

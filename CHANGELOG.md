@@ -10,6 +10,13 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.94.0] - 2026-12-25
+
+### Agregado
+- **Revisión del Programa de Estudio Learn: doctorado terminado.** Revisados los 104 temas que faltaban (Tsinghua, PKU, NYU, Tokio, Kioto y UBA): los 237 temas de los 12 doctorados quedaron revisados.
+- **11 lecciones nuevas del Programa de Estudio Learn**: dónde se publica la investigación en IA (L-566), Parquet y cómputo por bloques (L-583), inferencia en lenguaje natural y artefactos de anotación (L-584), aprendizaje autosupervisado sin colapso: BYOL, SimSiam, Barlow Twins y VICReg (L-585), seguridad de AGI (L-605), redes conexionistas clásicas: Kohonen, Hopfield, Boltzmann y RBF (L-606), evaluación y calibración de clasificadores (L-607), audio con deep learning: separación de fuentes y x-vectors (L-608), series temporales biomédicas: ECG y Pan-Tompkins (L-609), procesamiento de imágenes (L-610) y lakehouse (L-611).
+- **Lecciones ampliadas**: L-029 (las dos culturas y la ciencia de datos) y L-033 (legibilidad y palabras distintivas). 24 preguntas nuevas en el examen final y 13 términos nuevos en el diccionario. Los trámites de NYU quedan esperando decisión del responsable.
+
 ## [1.93.0] - 2026-12-25
 
 ### Agregado

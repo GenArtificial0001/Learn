@@ -1,0 +1,334 @@
+{
+ "id": "L-608",
+ "titulo": "Audio con redes neuronales más allá del reconocimiento del habla: máscaras tiempo-frecuencia, SI-SDR, Conv-TasNet, verificación de hablante con x-vectors y detección de eventos sonoros",
+ "subtitulo": "Cómo una red limpia el ruido de una llamada, separa dos voces, reconoce quién habla y encuentra cuándo suena una sirena, y cómo se mide cada cosa sin engañarse.",
+ "modulo": "Visión y lenguaje avanzados",
+ "minutos": 50,
+ "nivel": "avanzado",
+ "objetivos": [
+  "Explicar el realce y la separación con **máscaras tiempo-frecuencia** y calcular las máscaras ideales",
+  "Calcular **SI-SDR** a mano y explicar por qué reemplazó al SDR",
+  "Describir **Conv-TasNet** y el **entrenamiento invariante a la permutación**",
+  "Explicar los **x-vectors**, el pooling de estadísticas y la verificación con coseno y EER",
+  "Posprocesar y evaluar una **detección de eventos sonoros** por evento",
+  "Ubicar el etiquetado general de audio, géneros y emociones con preentrenamiento"
+ ],
+ "bloques": [
+  {
+   "tipo": "texto",
+   "titulo": "Qué ves en esta lección",
+   "md": "El curso de doctorado **Procesamiento de Audio con Redes Neuronales** del Departamento de Computación de la UBA recorre el audio de punta a punta: señales y Fourier, procesamiento estadístico y filtro de Wiener, rasgos acústicos (cromagramas, MFCC), descubrimiento de unidades con agrupamiento y GMM, series con ARMA y HMM, reconocimiento de habla clásico y de extremo a extremo, aprendizaje profundo y autosupervisado en señales, modelos generativos para síntesis, compresión, supresión de ruido y separación de fuentes, y temas extra: eventos sonoros, géneros musicales, información del hablante y emociones.\n\nGran parte ya está desarrollada en Learn: señales, convolución, muestreo, DFT, FFT y filtros en L-545; procesamiento estadístico, Wiener y Kalman en L-561; espectrograma, log-mel, MFCC, HMM, CTC, transductor, wav2vec 2.0 y WER en L-564; síntesis, vocoders y códecs neuronales en L-682; mezclas de gaussianas y EM en L-112; ARMA en L-135; redes convolucionales, recurrentes y transformers en L-035, L-036 y L-037; autosupervisado en L-038.\n\nEsta lección cubre lo que faltaba: **realce del habla y separación de fuentes** con máscaras tiempo-frecuencia (ideales y aprendidas) y la métrica **SI-SDR**; los modelos que separan en el dominio del tiempo como **Conv-TasNet**; la **verificación de hablante** con embeddings tipo x-vector y su EER; la **detección de eventos sonoros** con su posprocesamiento y su evaluación por evento; y la clasificación general de audio (géneros, emociones, etiquetado de AudioSet)."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "Realce y separación: el problema y el truco de la máscara",
+   "md": "En **realce del habla** (supresión de ruido) la señal observada es x = s + n y queremos recuperar s. En **separación de fuentes** hay varias fuentes de interés (dos personas hablando a la vez, voz y música). Las dos se atacan igual en el dominio tiempo-frecuencia.\n\nSe calcula la **STFT** de la mezcla (L-564): una grilla de bins con magnitud y fase. El habla es **rala** en esa grilla: en cada bin suele dominar una sola fuente. Entonces alcanza con multiplicar cada bin por una **máscara** M(t, f) entre 0 y 1 que deje pasar los bins de la voz y atenúe los del ruido, y volver al tiempo con la STFT inversa usando la **fase de la mezcla**.\n\nTres máscaras **ideales** (calculadas conociendo s y n, solo para entrenar y para saber el techo):\n\n- **Binaria ideal (IBM)**: 1 si la voz domina el bin, 0 si no.\n- **De razón ideal (IRM)**: √(|S|²/(|S|² + |N|²)), una versión suave.\n- **De Wiener**: |S|²/(|S|² + |N|²), el estimador de mínimo error cuadrático de L-561 aplicado bin por bin.\n\nUn sistema real no conoce s ni n: una red **aprende a estimar la máscara** a partir de la mezcla, entrenada con pares (mezcla, máscara ideal) que se fabrican sumando voces limpias y ruidos. Ese es el esquema de casi todos los supresores de ruido de videollamadas."
+  },
+  {
+   "tipo": "formula",
+   "titulo": "Máscaras y la métrica SI-SDR",
+   "tex": "\\hat S(t,f) = M(t,f)\\,X(t,f),\\qquad \\alpha = \\frac{\\hat s^\\top s}{\\lVert s\\rVert^2},\\qquad \\text{SI-SDR} = 10\\log_{10}\\frac{\\lVert \\alpha s\\rVert^2}{\\lVert \\alpha s - \\hat s\\rVert^2}",
+   "pie": "SI-SDR (Le Roux et al., 2019) escala la referencia de forma óptima antes de medir, así que no premia ni castiga un cambio de volumen. Se reporta como mejora (SI-SDRi) respecto de la mezcla."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "Por qué SI-SDR y no SDR",
+   "md": "Le Roux, Wisdom, Erdogan y Hershey (2019) mostraron que el SDR de la herramienta BSS_eval se usaba mal, sobre todo en separación de un solo canal: permite filtrar la estimación y, con eso, hay casos donde el SDR mejora aunque la señal sea peor, y muchos trabajos afirmaban superioridad con diferencias de 0,1 dB. Propusieron **SI-SDR**: proyectar la estimación sobre la referencia para encontrar la escala α y medir la energía del resto como distorsión. Es más simple y no se deja engañar por esos casos. Como cualquier métrica objetiva, no reemplaza escuchar: en Conv-TasNet, los oyentes prefirieron una salida que una métrica perceptual (PESQ) puntuaba peor."
+  },
+  {
+   "tipo": "codigo",
+   "titulo": "mascaras.py: máscaras ideales y una máscara aprendida",
+   "codigo": "import numpy as np\n\n# Realce del habla con máscaras tiempo-frecuencia: una \"voz\" sintética (armónicos con vibrato) más ruido.\nfs = 16000\nrng = np.random.default_rng(0)\n\ndef voz(seg, f0=140):\n    t = np.arange(int(seg * fs)) / fs\n    f = f0 * (1 + 0.05 * np.sin(2 * np.pi * 3 * t))          # vibrato\n    fase = 2 * np.pi * np.cumsum(f) / fs\n    env = np.clip(np.sin(2 * np.pi * 1.5 * t), 0, None)       # sílabas: la voz aparece y desaparece\n    return env * sum(np.sin(k * fase) / k for k in range(1, 16))\n\ndef ruido(n):\n    r = rng.normal(0, 1, n)\n    return np.convolve(r, np.ones(4) / 4, mode=\"same\")        # ruido algo coloreado\n\ndef stft(x, n=512, h=128):\n    w = np.hanning(n)\n    marcos = [w * x[i:i + n] for i in range(0, len(x) - n, h)]\n    return np.array([np.fft.rfft(m) for m in marcos])\n\ndef istft(X, largo, n=512, h=128):\n    w = np.hanning(n); y = np.zeros(largo); norma = np.zeros(largo)\n    for k, fila in enumerate(X):\n        i = k * h\n        y[i:i + n] += w * np.fft.irfft(fila, n); norma[i:i + n] += w ** 2\n    return y / np.maximum(norma, 1e-8)\n\ndef si_sdr(est, ref):\n    a = est @ ref / (ref @ ref)                               # escala óptima del objetivo\n    s = a * ref\n    return 10 * np.log10((s @ s) / ((est - s) @ (est - s)))\n\ndef mezclar(seg, snr_db):\n    s = voz(seg); r = ruido(len(s))\n    r *= np.sqrt((s @ s) / (r @ r) / 10 ** (snr_db / 10))\n    return s, r, s + r\n\ns, r, x = mezclar(3.0, 0)\nS, N, X = stft(s), stft(r), stft(x)\nL = len(x)\nrecorte = slice(512, L - 512)                                 # ignoramos los bordes del solapamiento\nref = s[recorte]\nprint(f\"SI-SDR de la mezcla sin procesar: {si_sdr(x[recorte], ref):5.1f} dB\")\nmascaras = {\n    \"binaria ideal (IBM)\": (np.abs(S) > np.abs(N)).astype(float),\n    \"de razón ideal (IRM)\": np.sqrt(np.abs(S) ** 2 / (np.abs(S) ** 2 + np.abs(N) ** 2 + 1e-12)),\n    \"de Wiener ideal\": np.abs(S) ** 2 / (np.abs(S) ** 2 + np.abs(N) ** 2 + 1e-12),\n}\nfor nombre, M in mascaras.items():\n    print(f\"máscara {nombre:22s}: {si_sdr(istft(M * X, L)[recorte], ref):5.1f} dB\")\n\n# Una máscara APRENDIDA: regresión logística por bin con rasgos de la mezcla (log-magnitud del bin y vecinos).\ndef rasgos(X):\n    lm = np.log(np.abs(X) + 1e-6)\n    vec = [lm, np.roll(lm, 1, 0), np.roll(lm, -1, 0), np.roll(lm, 1, 1), np.roll(lm, -1, 1)]\n    media = lm.mean(axis=0, keepdims=True) * np.ones_like(lm)  # nivel típico de cada frecuencia\n    return np.stack(vec + [media, np.ones_like(lm)], axis=-1).reshape(-1, 7)\n\nXs, Ys = [], []\nfor f0 in (110, 180, 220):                                    # entrenamiento: otras voces y otro ruido\n    s2 = voz(3.0, f0); r2 = ruido(len(s2)); r2 *= np.sqrt((s2 @ s2) / (r2 @ r2))\n    S2, N2, X2 = stft(s2), stft(r2), stft(s2 + r2)\n    Xs.append(rasgos(X2)); Ys.append((np.abs(S2) > np.abs(N2)).ravel().astype(float))\nF, Y = np.vstack(Xs), np.concatenate(Ys)\nmu, sd = F[:, :-1].mean(0), F[:, :-1].std(0); F[:, :-1] = (F[:, :-1] - mu) / sd\nw = np.zeros(7)\nfor _ in range(300):\n    p = 1 / (1 + np.exp(-F @ w)); w -= 1.0 * F.T @ (p - Y) / len(Y)\nFt = rasgos(X); Ft[:, :-1] = (Ft[:, :-1] - mu) / sd\nM_est = (1 / (1 + np.exp(-Ft @ w))).reshape(X.shape)\nprint(f\"máscara aprendida (logística)   : {si_sdr(istft(M_est * X, L)[recorte], ref):5.1f} dB\")\n",
+   "pie": "Voz sintética (15 armónicos con vibrato y sílabas) con ruido a 0 dB. Las máscaras ideales son el techo de este enfoque (~10 dB de mejora); una regresión logística por bin con cinco rasgos, entrenada con otras voces, logra 7 dB. Una red profunda que mira contexto amplio cierra buena parte de esa brecha.",
+   "salida": "SI-SDR de la mezcla sin procesar:   0.2 dB\nmáscara binaria ideal (IBM)   :  10.4 dB\nmáscara de razón ideal (IRM)  :   9.8 dB\nmáscara de Wiener ideal       :  10.8 dB\nmáscara aprendida (logística)   :   7.1 dB\n"
+  },
+  {
+   "tipo": "grafico",
+   "titulo": "SI-SDR según la máscara (mezcla a 0 dB)",
+   "chart": {
+    "type": "bar",
+    "data": {
+     "labels": [
+      "Mezcla",
+      "IRM ideal",
+      "IBM ideal",
+      "Wiener ideal",
+      "Aprendida (logística)"
+     ],
+     "datasets": [
+      {
+       "label": "SI-SDR (dB)",
+       "data": [
+        0.2,
+        9.8,
+        10.4,
+        10.8,
+        7.1
+       ]
+      }
+     ]
+    },
+    "options": {
+     "plugins": {
+      "legend": {
+       "position": "bottom"
+      }
+     }
+    }
+   },
+   "pie": "Calculado con mascaras.py (semilla 0)."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "Separar sin máscara de STFT: Conv-TasNet y el problema de la permutación",
+   "md": "Las máscaras de STFT tienen dos límites: reusan la **fase de la mezcla** y la STFT es una representación fija que no fue pensada para separar. **Conv-TasNet** (Luo y Mesgarani, 2019) trabaja directo sobre la forma de onda:\n\n1. Un **codificador** lineal aprendido (una convolución 1D) parte la mezcla en segmentos cortos superpuestos y los lleva a una representación de N dimensiones.\n2. Un **módulo de separación**, una red convolucional temporal de bloques con convoluciones dilatadas y separables, estima **una máscara por fuente** sobre esa representación.\n3. Un **decodificador** lineal reconstruye cada forma de onda.\n\nSe entrena maximizando SI-SNR. Como la red no sabe cuál fuente es \"la primera\", se usa **entrenamiento invariante a la permutación** (PIT): se calcula la pérdida con todas las asignaciones de salidas a fuentes y se toma la mejor. En WSJ0-2mix (mezclas de dos hablantes) llegó a 15,3 dB de mejora de SI-SNR con unos 5,1 millones de parámetros, por encima de las tres máscaras ideales de STFT (12,2 dB la IRM, 13,0 la IBM y 13,4 la de Wiener). El mensaje: aprender la representación supera al mejor caso de una representación fija."
+  },
+  {
+   "tipo": "diagrama",
+   "titulo": "Dos caminos para separar fuentes",
+   "mermaid": "flowchart LR\n  A[\"Mezcla x\"] --> B[\"STFT fija\"]\n  B --> C[\"Red que estima la máscara por bin\"]\n  C --> D[\"Máscara por mezcla y fase de la mezcla\"]\n  D --> E[\"STFT inversa: voz estimada\"]\n  A --> F[\"Codificador aprendido (Conv-TasNet)\"]\n  F --> G[\"Red convolucional temporal: una máscara por fuente\"]\n  G --> H[\"Decodificador aprendido: cada forma de onda\"]\n  H --> I{\"Pérdida SI-SNR con la mejor permutación\"}",
+   "pie": "El de arriba es el esquema clásico de supresión de ruido; el de abajo, el de separación en el tiempo."
+  },
+  {
+   "tipo": "pasos",
+   "titulo": "Ejemplo resuelto a mano: SI-SDR de una estimación",
+   "md": "Referencia s = (1, 2, 0, −1) y estimación ŝ = (2, 3, 1, −2).",
+   "pasos": [
+    "**Escala óptima.** ŝ·s = 2 + 6 + 0 + 2 = 10; ‖s‖² = 1 + 4 + 0 + 1 = 6; α = 10/6 ≈ 1,667.",
+    "**Objetivo escalado.** αs = (1,667; 3,333; 0; −1,667). Energía: 1,667² · 6 ≈ 16,67.",
+    "**Distorsión.** ŝ − αs = (0,333; −0,333; 1; −0,333). Energía: 3 · 0,111 + 1 = 1,333.",
+    "**SI-SDR.** 10 log₁₀(16,67/1,333) = 10 log₁₀(12,5) ≈ **11,0 dB**.",
+    "**Invariancia.** Si duplicás ŝ, α se duplica y también la distorsión: el cociente no cambia y SI-SDR sigue en 11,0 dB."
+   ]
+  },
+  {
+   "tipo": "texto",
+   "titulo": "Información del hablante: embeddings y verificación",
+   "md": "Además de **qué** se dice, el audio dice **quién** lo dice (identidad, edad, género) y **cómo** (emoción). La tarea más estudiada es la **verificación de hablante**: dadas dos grabaciones, ¿son de la misma persona?\n\nLa solución estándar es un **embedding de hablante**: una red convierte una grabación de largo variable en un vector fijo donde las grabaciones de una misma persona quedan cerca. Los **x-vectors** (Snyder et al., 2018) lo hacen así: cinco capas a nivel de marco con poco contexto temporal (la más amplia ve 15 marcos), una capa de **pooling de estadísticas** que resume toda la grabación en la media y el desvío de esas salidas, y dos capas a nivel de segmento; se entrena como **clasificador** de los hablantes de entrenamiento (solo hacen falta etiquetas de hablante, no transcripciones) y el embedding se toma de la primera capa de segmento. Para comparar dos embeddings se centran, se reducen con LDA, se normaliza el largo y se puntúa con PLDA; la versión más simple es el **coseno**.\n\nUn resultado clave del paper: el **aumento de datos** (ruido, música, habla de fondo y reverberación simulada) mejora mucho más a los x-vectors que a los i-vectors anteriores, porque el entrenamiento supervisado aprovecha la variedad. Con VoxCeleb agregado llegaron a 4,16 % de EER en SITW. La métrica es el **EER** de L-607: el punto donde las falsas aceptaciones igualan los falsos rechazos."
+  },
+  {
+   "tipo": "codigo",
+   "titulo": "hablante.py: coseno, centrado y EER",
+   "codigo": "import numpy as np\n\n# Verificación de hablante con embeddings (al estilo x-vector, pero sintéticos): ¿las dos grabaciones son\n# de la misma persona? Puntaje = coseno entre embeddings. Métrica: EER.\nrng = np.random.default_rng(0)\nD, H, POR = 64, 200, 6\ncomun = 3.0 * rng.normal(size=D)                       # componente común a todos (canal, idioma)\ncentros = rng.normal(0, 1, (H, D))                     # lo propio de cada hablante\nE = np.array([comun + centros[h] + rng.normal(0, 1.2, D) for h in range(H) for _ in range(POR)])\nquien = np.repeat(np.arange(H), POR)\ndev, ev = quien < 100, quien >= 100                    # 100 hablantes para desarrollo, 100 para evaluar\n\ndef puntajes(E, q):\n    En = E / np.linalg.norm(E, axis=1, keepdims=True)  # normalizar el largo\n    S = En @ En.T\n    i, j = np.triu_indices(len(E), 1)\n    return S[i, j], q[i] == q[j]\n\ndef eer(s, mismo):\n    ts = np.quantile(s, np.linspace(0, 1, 2001))\n    fa = np.array([np.mean(s[~mismo] >= t) for t in ts])   # falsas aceptaciones\n    fr = np.array([np.mean(s[mismo] < t) for t in ts])     # falsos rechazos\n    k = np.argmin(np.abs(fa - fr))\n    return (fa[k] + fr[k]) / 2\n\ns1, m1 = puntajes(E[ev], quien[ev])\nprint(f\"coseno directo:       EER = {100 * eer(s1, m1):4.1f} %\")\ns2, m2 = puntajes(E[ev] - E[dev].mean(axis=0), quien[ev])  # centrar con la media de OTROS hablantes\nprint(f\"coseno tras centrar:  EER = {100 * eer(s2, m2):4.1f} %\")\nprint(f\"pares del mismo hablante: {m2.sum()}, de hablantes distintos: {(~m2).sum()}\")\nprint(f\"puntaje medio, mismo hablante: {s2[m2].mean():.2f}; distintos: {s2[~m2].mean():.2f}\")\n",
+   "pie": "Embeddings sintéticos con una componente común a todos (como el canal o el idioma). Centrar con la media de otros hablantes (de desarrollo) saca esa componente y baja el EER casi a la mitad, porque el coseno mide ángulos respecto del origen.",
+   "salida": "coseno directo:       EER =  7.9 %\ncoseno tras centrar:  EER =  4.3 %\npares del mismo hablante: 1500, de hablantes distintos: 178200\npuntaje medio, mismo hablante: 0.41; distintos: 0.01\n"
+  },
+  {
+   "tipo": "texto",
+   "titulo": "Eventos sonoros, música y emociones",
+   "md": "**Detección de eventos sonoros** (SED): encontrar **qué** sonidos aparecen (sirena, perro, vidrio roto) y **cuándo** empiezan y terminan. El modelo típico es una red convolucional o convolucional-recurrente sobre log-mel que da, para cada marco de 20 ms, la probabilidad de cada clase. Esas probabilidades son ruidosas: un umbral directo fragmenta cada evento en muchos pedacitos. Por eso se **posprocesa** con un filtro de mediana (o con umbrales con histéresis) antes de convertir los marcos activos en eventos con inicio y fin.\n\nLa evaluación tiene que ser **por evento**: un evento estimado cuenta como acierto si su inicio cae dentro de una tolerancia (por ejemplo, 200 ms) de un evento verdadero no usado. La F1 por marco puede ser alta y la F1 por evento, pésima, como muestra el código.\n\n**Etiquetado general de audio.** Las PANNs (Kong et al., 2020), redes preentrenadas en AudioSet (más de 500 clases de sonidos de videos), llegaron a una precisión promedio media (mAP) de 0,439, contra 0,392 del mejor sistema anterior, combinando log-mel y la forma de onda cruda. Como en visión, el preentrenamiento grande y el ajuste fino (L-038) son hoy la receta para géneros musicales, emociones en el habla o sonidos industriales.\n\n**Géneros y emociones** son clasificación de segmentos: rasgos (log-mel, cromagramas para la armonía) o embeddings preentrenados, y un clasificador. El desafío no es el modelo sino los **datos**: las etiquetas de emoción son subjetivas (bajo acuerdo entre anotadores) y los conjuntos de géneros suelen repetir artista entre entrenamiento y prueba, la misma fuga por grupo de L-607."
+  },
+  {
+   "tipo": "codigo",
+   "titulo": "eventos.py: de probabilidades por marco a eventos",
+   "codigo": "import numpy as np\n\n# Detección de eventos sonoros: de probabilidades por marco a eventos con inicio y fin, y F1 por evento.\nrng = np.random.default_rng(0)\nhop = 0.02                                                  # 20 ms por marco\nT = 1500                                                    # 30 segundos\nverdad = np.zeros(T, bool)\neventos_v = []\nt = 50\nwhile t < T - 100:\n    largo = rng.integers(25, 100)                           # eventos de 0,5 a 2 s\n    verdad[t:t + largo] = True; eventos_v.append((t, t + largo)); t += largo + rng.integers(40, 150)\nprob = np.clip(0.75 * verdad + 0.15 + rng.normal(0, 0.22, T), 0, 1)   # salida ruidosa de un clasificador\n\ndef a_eventos(activo):\n    ev, dentro = [], False\n    for i, a in enumerate(activo):\n        if a and not dentro: ini, dentro = i, True\n        if not a and dentro: ev.append((ini, i)); dentro = False\n    if dentro: ev.append((ini, len(activo)))\n    return ev\n\ndef mediana(x, k):\n    p = np.pad(x.astype(float), k // 2, mode=\"edge\")\n    return np.array([np.median(p[i:i + k]) for i in range(len(x))]) > 0.5\n\ndef f1_eventos(est, ver, collar=10):                        # tolerancia de 200 ms en el inicio\n    usados, tp = set(), 0\n    for a, _ in est:\n        for k, (b, _) in enumerate(ver):\n            if k not in usados and abs(a - b) <= collar:\n                usados.add(k); tp += 1; break\n    p = tp / max(len(est), 1); r = tp / len(ver)\n    return 2 * p * r / max(p + r, 1e-9), len(est)\n\ncrudo = prob > 0.5\nprint(f\"eventos verdaderos: {len(eventos_v)}\")\nprint(f\"F1 por marco (umbral 0,5): {2*np.sum(crudo & verdad)/(crudo.sum()+verdad.sum()):.2f}\")\nf, n = f1_eventos(a_eventos(crudo), eventos_v)\nprint(f\"sin suavizar:        {n:3d} eventos detectados, F1 por evento = {f:.2f}\")\nfor k in (5, 11, 21):\n    f, n = f1_eventos(a_eventos(mediana(crudo, k)), eventos_v)\n    print(f\"mediana de {k:2d} marcos: {n:3d} eventos detectados, F1 por evento = {f:.2f}\")\n",
+   "pie": "30 segundos sintéticos con 9 eventos. Con umbral directo la F1 por marco es 0,94 pero aparecen 71 eventos falsos y la F1 por evento cae a 0,22; una mediana de 11 marcos (220 ms) recupera los 9 eventos.",
+   "salida": "eventos verdaderos: 9\nF1 por marco (umbral 0,5): 0.94\nsin suavizar:         71 eventos detectados, F1 por evento = 0.22\nmediana de  5 marcos:  10 eventos detectados, F1 por evento = 0.95\nmediana de 11 marcos:   9 eventos detectados, F1 por evento = 1.00\nmediana de 21 marcos:  10 eventos detectados, F1 por evento = 0.95\n"
+  },
+  {
+   "tipo": "analogia",
+   "titulo": "El ecualizador que aprende",
+   "md": "Una máscara tiempo-frecuencia es un ecualizador gráfico con miles de perillas que cambia de posición cada 8 milésimas de segundo: sube las frecuencias donde en ese instante habla la persona y baja las demás. Las máscaras ideales son lo que haría alguien que puede escuchar por separado la voz y el ruido; la red aprende a mover las perillas escuchando solo la mezcla."
+  },
+  {
+   "tipo": "tabla",
+   "titulo": "Tareas de audio, salida y métrica",
+   "columnas": [
+    "Tarea",
+    "Salida",
+    "Métrica",
+    "Dónde en Learn"
+   ],
+   "filas": [
+    [
+     "Reconocimiento del habla",
+     "Texto",
+     "WER",
+     "L-564"
+    ],
+    [
+     "Síntesis",
+     "Forma de onda",
+     "MOS, métricas objetivas",
+     "L-682"
+    ],
+    [
+     "Realce o separación",
+     "Forma de onda por fuente",
+     "SI-SDR, PESQ, prueba de escucha",
+     "Esta lección"
+    ],
+    [
+     "Verificación de hablante",
+     "Puntaje de mismo o distinto",
+     "EER, costo de detección",
+     "Esta lección y L-607"
+    ],
+    [
+     "Eventos sonoros",
+     "Clase, inicio y fin",
+     "F1 por evento con tolerancia",
+     "Esta lección"
+    ],
+    [
+     "Etiquetado o géneros",
+     "Clases del segmento",
+     "mAP, acierto balanceado",
+     "Esta lección y L-038"
+    ]
+   ]
+  },
+  {
+   "tipo": "texto",
+   "titulo": "Errores comunes",
+   "md": "- **Medir separación con SDR sin escala invariante.** Una estimación filtrada o con otro volumen puede puntuar raro; usá SI-SDR y escuchá.\n- **Entrenar el supresor con ruidos que también están en la prueba.** Fabricá las mezclas de evaluación con voces **y** ruidos que el modelo nunca escuchó.\n- **Olvidar la permutación en separación.** Sin PIT, la red no sabe qué salida corresponde a cada fuente y el entrenamiento no converge.\n- **Usar el coseno sin centrar.** Una componente común (canal, idioma) acerca a todos los embeddings y sube el EER.\n- **Evaluar eventos por marco.** La F1 por marco esconde eventos partidos en pedacitos; reportá F1 por evento con una tolerancia explícita.\n- **Repetir hablante o artista entre conjuntos.** Es fuga por grupo: el modelo reconoce la voz o el estilo, no la clase."
+  },
+  {
+   "tipo": "ejercicio",
+   "titulo": "Ejercicio: separar, verificar y detectar",
+   "md": "Usá los códigos de la lección.",
+   "pasos": [
+    "Calculá a mano el SI-SDR de ŝ = (1, 1, 1, −1) con referencia s = (1, 2, 0, −1).",
+    "En mascaras.py, cambiá la mezcla a +5 dB y a −5 dB. ¿Cómo cambia la mejora (SI-SDR procesado menos SI-SDR de la mezcla) de cada máscara?",
+    "En hablante.py, ¿por qué hay que centrar con la media de los hablantes de desarrollo y no con la de evaluación? ¿Qué pasaría con el EER si centraras con la de evaluación?",
+    "En eventos.py, ¿qué esperás que pase con la F1 por evento si achicás la tolerancia a 2 marcos (40 ms)? Probalo."
+   ]
+  },
+  {
+   "tipo": "pasos",
+   "titulo": "Solución del ejercicio",
+   "md": "Valores redondeados.",
+   "pasos": [
+    "ŝ·s = 1 + 2 + 0 + 1 = 4; α = 4/6 = 0,667; αs = (0,667; 1,333; 0; −0,667), energía 0,444 · 6 = 2,667. ŝ − αs = (0,333; −0,333; 1; −0,333), energía 1,333. SI-SDR = 10 log₁₀(2,667/1,333) = 10 log₁₀ 2 ≈ **3,0 dB**.",
+    "Corriendo el código: a +5 dB las mejoras son 8,9 dB (IBM), 8,3 (IRM), 9,2 (Wiener) y 3,6 (aprendida); a −5 dB, 11,9, 11,3, 12,4 y 5,6. Con más ruido hay más para mejorar y las máscaras ideales ganan más. La aprendida mejora más cerca de 0 dB (6,9), el nivel con que se entrenó: fuera de ese nivel rinde menos, otra forma de desajuste de dominio.",
+    "Centrar con la media de evaluación usaría información de los datos de prueba (fuga, L-607). En este caso el EER casi no cambia (4,1 % contra 4,3 %) porque las dos medias se parecen, pero con pocos datos de prueba o con un canal distinto sí; además en producción no tenés \"la media de evaluación\".",
+    "Con 40 ms, la F1 por evento queda en 0,95 y 1,00 con medianas de 5 y 11 marcos, pero baja de 0,95 a 0,84 con la de 21: un filtro más largo corre los inicios y algunos quedan fuera de la tolerancia. Por eso la tolerancia siempre se reporta junto con la métrica."
+   ]
+  },
+  {
+   "tipo": "idea",
+   "titulo": "La idea clave",
+   "md": "Para separar o limpiar audio, se estima una máscara por bin de la STFT, o se aprende la representación entera (Conv-TasNet) con una pérdida SI-SNR invariante a la escala y a la permutación. Para saber quién habla, se resume la grabación en un embedding entrenado como clasificador y se compara con coseno o PLDA midiendo EER. Para eventos sonoros, se suaviza la salida por marco y se evalúa por evento. En todos los casos, mezclas, hablantes y artistas de evaluación tienen que ser nuevos."
+  }
+ ],
+ "resumen": [
+  "En la STFT el habla es rala: una máscara por bin (IBM, IRM, Wiener) separa la voz del ruido; una red aprende a estimarla desde la mezcla.",
+  "SI-SDR escala la referencia de forma óptima antes de medir la distorsión, y se reporta como mejora sobre la mezcla.",
+  "Conv-TasNet aprende codificador, máscaras y decodificador sobre la forma de onda y supera a las máscaras ideales de STFT; PIT resuelve la permutación.",
+  "Los x-vectors resumen una grabación con pooling de media y desvío, se entrenan como clasificador de hablantes y se comparan con coseno o PLDA; la métrica es el EER.",
+  "En eventos sonoros, la salida por marco se suaviza (mediana) y se evalúa por evento con tolerancia.",
+  "Preentrenamiento en AudioSet (PANNs) y ajuste fino son la base de géneros, emociones y sonidos."
+ ],
+ "glosario": [
+  {
+   "es": "Espectrograma",
+   "en": "spectrogram",
+   "def": "Magnitud de la transformada de Fourier de tiempo corto: energía por frecuencia en cada instante."
+  },
+  {
+   "es": "Filtro de Wiener",
+   "en": "Wiener filter",
+   "def": "Estimador lineal de mínimo error cuadrático; por bin, |S|²/(|S|² + |N|²)."
+  },
+  {
+   "es": "Embedding",
+   "en": "embedding",
+   "def": "Vector de dimensión fija que representa un objeto (una grabación, una palabra) para compararlo."
+  },
+  {
+   "es": "Similitud coseno",
+   "en": "cosine similarity",
+   "def": "Coseno del ángulo entre dos vectores; vale 1 si apuntan igual."
+  },
+  {
+   "es": "Aumento de datos",
+   "en": "data augmentation",
+   "def": "Generar variantes de los ejemplos de entrenamiento (ruido, reverberación) para que el modelo generalice."
+  },
+  {
+   "es": "Transformada de Fourier",
+   "en": "Fourier transform",
+   "def": "Descomposición de una señal en senoidales de distintas frecuencias."
+  }
+ ],
+ "quiz": [
+  {
+   "pregunta": "¿Qué hace la máscara binaria ideal en realce del habla?",
+   "opciones": [
+    "Deja pasar los bins donde la voz domina al ruido",
+    "Reemplaza la fase de la mezcla por la fase de la voz limpia",
+    "Multiplica la forma de onda por una ventana fija",
+    "Promedia la mezcla con una versión desplazada"
+   ],
+   "correcta": 0,
+   "explicacion": "La IBM vale 1 en los bins tiempo-frecuencia donde |S| > |N| y 0 en los demás; se reconstruye con la fase de la mezcla. En mascaras.py da unos 10 dB de mejora."
+  },
+  {
+   "pregunta": "¿Por qué se usa SI-SDR en lugar del SDR clásico?",
+   "opciones": [
+    "Porque se calcula sin conocer la señal limpia",
+    "Porque coincide siempre con la opinión de los oyentes en pruebas",
+    "Porque no lo afectan la escala ni ciertos filtrados",
+    "Porque mide la calidad de la fase por separado"
+   ],
+   "correcta": 2,
+   "explicacion": "SI-SDR proyecta la estimación sobre la referencia (α = ŝ·s/‖s‖²) y mide el resto como distorsión; Le Roux et al. mostraron casos donde el SDR mejoraba con señales peores."
+  },
+  {
+   "pregunta": "En Conv-TasNet, ¿para qué sirve el entrenamiento invariante a la permutación?",
+   "opciones": [
+    "Para que la red funcione con mezclas de cualquier largo y volumen",
+    "Para mezclar el orden de los ejemplos del lote",
+    "Para elegir la ventana de la STFT de entrada",
+    "Para no exigir un orden fijo entre salidas y fuentes"
+   ],
+   "correcta": 3,
+   "explicacion": "La red no puede saber cuál fuente es la primera: se calcula la pérdida con todas las asignaciones de salidas a fuentes y se usa la mejor."
+  },
+  {
+   "pregunta": "¿Cómo convierte un x-vector una grabación de largo variable en un vector fijo?",
+   "opciones": [
+    "Tomando solo el primer segundo de audio",
+    "Con pooling de la media y el desvío por marco",
+    "Promediando la forma de onda completa de la grabación original",
+    "Eligiendo el marco de mayor energía del audio"
+   ],
+   "correcta": 1,
+   "explicacion": "Las capas a nivel de marco producen un vector por marco; la capa de pooling de estadísticas los resume en su media y su desvío, y después vienen capas a nivel de segmento."
+  },
+  {
+   "pregunta": "Un detector de eventos tiene F1 por marco 0,94 y F1 por evento 0,22. ¿Qué pasa?",
+   "opciones": [
+    "El modelo confunde unas clases con otras",
+    "Cada evento quedó partido en muchos pedacitos",
+    "La tolerancia de inicio elegida es demasiado grande para el caso",
+    "Los eventos verdaderos están mal anotados"
+   ],
+   "correcta": 1,
+   "explicacion": "Sin suavizar, el ruido de la salida fragmenta los eventos (71 detectados para 9 reales en eventos.py); un filtro de mediana los une y la F1 por evento sube a 1."
+  }
+ ],
+ "fuentes": [
+  {
+   "nombre": "UBA, Departamento de Computación: Procesamiento de Audio con Redes Neuronales (programa y bibliografía)",
+   "url": "https://www.dc.uba.ar/wp-content/uploads/2024/12/Programa-Procesamiento-de-Audio-con-Redes-Neuronales.docx.pdf"
+  },
+  {
+   "nombre": "Le Roux, J., Wisdom, S., Erdogan, H. y Hershey, J. R. (2019). SDR – half-baked or well done? ICASSP",
+   "url": "https://arxiv.org/abs/1811.02508"
+  },
+  {
+   "nombre": "Luo, Y. y Mesgarani, N. (2019). Conv-TasNet: Surpassing Ideal Time-Frequency Magnitude Masking for Speech Separation. IEEE/ACM TASLP",
+   "url": "https://arxiv.org/abs/1809.07454"
+  },
+  {
+   "nombre": "Snyder, D. et al. (2018). X-Vectors: Robust DNN Embeddings for Speaker Recognition. ICASSP",
+   "url": "https://www.danielpovey.com/files/2018_icassp_xvectors.pdf"
+  },
+  {
+   "nombre": "Kong, Q. et al. (2020). PANNs: Large-Scale Pretrained Audio Neural Networks for Audio Pattern Recognition",
+   "url": "https://arxiv.org/abs/1912.10211"
+  }
+ ],
+ "verificado": "2026-12-25"
+}

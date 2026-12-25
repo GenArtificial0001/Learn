@@ -1,0 +1,362 @@
+{
+ "id": "L-607",
+ "titulo": "Evaluar sistemas de aprendizaje automático con teoría de la decisión: costo esperado, reglas de puntuación propias, pérdida de calibración, EER y particiones por grupo",
+ "subtitulo": "Cómo saber si un clasificador funciona de verdad y cuál elegir, con una métrica de decisiones que generaliza al acierto y una forma de separar discriminación de calibración.",
+ "modulo": "Aprendizaje automático avanzado",
+ "minutos": 55,
+ "nivel": "avanzado",
+ "objetivos": [
+  "Separar **selección** de **evaluación** y particionar los datos **por grupo**",
+  "Calcular el **costo esperado** y la **NEC**, y mostrar que la tasa de error es un caso particular",
+  "Derivar el **umbral de Bayes** a partir de costos y priors",
+  "Medir la calidad de probabilidades con **reglas de puntuación propias** normalizadas y la **pérdida de calibración**",
+  "Interpretar el **EER** y saber qué no mide",
+  "Poner **intervalos bootstrap** y hacer análisis de errores por condición"
+ ],
+ "bloques": [
+  {
+   "tipo": "texto",
+   "titulo": "Qué ves en esta lección",
+   "md": "Esta lección sigue el curso de doctorado **Tópicos avanzados sobre evaluación de sistemas de aprendizaje automático** del Departamento de Computación de la UBA (40 horas en 10 semanas, 2 puntos), que dicta Luciana Ferrer. El curso no enseña modelos: enseña a **decidir si un sistema funciona y cuál elegir**, con teoría de la decisión y buena práctica experimental.\n\nYa tenés las piezas básicas: validación cruzada, matriz de confusión, precisión, recall, F1 y ROC en L-025; sesgo y varianza en L-024; calibración con Platt, isotónica y temperatura, ECE y Brier en L-111; el umbral de Bayes y la elicitación de métricas en L-158; intervalos, bootstrap y semillas en C-3806. Acá vamos un paso más arriba, con el marco que propone el curso:\n\n- Cómo separar y usar los datos para que la evaluación no mienta (fuga por grupo, correlaciones espurias, desajuste de dominio).\n- El **costo esperado** como métrica general de decisiones, del que la tasa de error es un caso particular, y su versión **normalizada**.\n- Separar **discriminación** de **calibración** con **reglas de puntuación propias** y la **pérdida de calibración**.\n- El **EER**, la **significancia** con bootstrap y el **análisis de errores por condición**.\n\nTodo con códigos que corren y muestran, con números, cuánto puede engañar una evaluación mal hecha."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "Seleccionar no es evaluar",
+   "md": "Hay dos preguntas distintas:\n\n1. **Selección**: entre varios modelos, hiperparámetros o umbrales, ¿cuál me quedo?\n2. **Evaluación**: el elegido, ¿cuánto va a rendir con datos nuevos?\n\nSi usás los mismos datos para las dos, la respuesta a la segunda es **optimista**: elegiste lo que mejor anduvo justo en esos datos, incluido su ruido. Por eso se separan tres conjuntos: **entrenamiento** (ajustar parámetros), **desarrollo** (elegir hiperparámetros, umbrales y calibración) y **evaluación** (medir una sola vez, al final). Con pocos datos, la validación cruzada reemplaza a los dos primeros, y la anidada a los tres.\n\nMalas prácticas típicas que el curso muestra con sus consecuencias: elegir el umbral mirando la evaluación, normalizar con estadísticas de todos los datos, ajustar la arquitectura hasta que la evaluación mejore, informar el mejor de varios entrenamientos con distintas semillas. Cada una suma un poco de optimismo, y juntas pueden convertir una mejora nula en una publicable."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "Los datos: grupos, correlaciones espurias y dominio",
+   "md": "**Particionar por grupo.** Si los ejemplos vienen en grupos que comparten características ajenas a la clase (varias grabaciones del mismo hablante, varias imágenes del mismo paciente, varias fotos de la misma cámara), un mismo grupo no puede quedar en entrenamiento y en evaluación. Si queda, el modelo puede acertar **reconociendo el grupo** y no la clase. En producción vas a ver grupos nuevos.\n\n**Correlaciones espurias.** Un rasgo ajeno a la tarea que en tus datos acompaña a la clase: el hospital donde se tomó la radiografía, el micrófono, una marca de agua. El modelo lo aprende porque es fácil, y falla donde la correlación no existe.\n\n**Desajuste de dominio.** Los datos de evaluación tienen que parecerse a los de uso: mismo tipo de sensor, idioma, población y prior de clases. Si no se puede, conviene evaluar por condición (ver más abajo) y reportar el rendimiento fuera de dominio por separado.\n\n**Errores de anotación.** Con etiquetas ruidosas, la métrica de evaluación tiene un techo; si el modelo \"supera\" el acuerdo entre anotadores, sospechá. El código siguiente muestra el efecto de particionar mal: el mismo clasificador parece casi perfecto con validación cruzada al azar y no mejor que tirar una moneda con validación cruzada por hablante."
+  },
+  {
+   "tipo": "codigo",
+   "titulo": "particion.py: el mismo modelo con validación cruzada al azar y por hablante",
+   "codigo": "import numpy as np\n\n# Fuga por hablante: cada hablante tiene una \"huella\" propia en los rasgos. Si el mismo hablante aparece\n# en entrenamiento y en prueba, un clasificador de vecinos acierta por reconocer la voz, no la clase.\nrng = np.random.default_rng(0)\nH, POR_H, D = 30, 40, 10\nhuella = rng.normal(0, 2.0, (H, D))\nclase_h = rng.integers(0, 2, H)                    # cada hablante tiene una sola clase (por ejemplo, una patología)\ndireccion = rng.normal(0, 1, D); direccion /= np.linalg.norm(direccion)\nX, y, g = [], [], []\nfor h in range(H):\n    for _ in range(POR_H):\n        x = huella[h] + 0.6 * (2 * clase_h[h] - 1) * direccion + rng.normal(0, 1, D)\n        X.append(x); y.append(clase_h[h]); g.append(h)\nX, y, g = np.array(X), np.array(y), np.array(g)\n\ndef vecino(Xtr, ytr, Xte):\n    d = ((Xte[:, None, :] - Xtr[None]) ** 2).sum(axis=2)\n    return ytr[d.argmin(axis=1)]\n\ndef acierto_cv(grupos):\n    pliegues = np.unique(grupos)\n    acc = []\n    for f in pliegues:\n        te = grupos == f\n        acc.append(np.mean(vecino(X[~te], y[~te], X[te]) == y[te]))\n    return np.mean(acc)\n\nal_azar = rng.integers(0, 5, len(y))              # 5 pliegues al azar: el hablante cae en los dos lados\npor_hablante = g % 5                               # 5 pliegues por hablante: nadie repite\nprint(f\"validación cruzada al azar:       acierto = {acierto_cv(al_azar):.2f}\")\nprint(f\"validación cruzada por hablante:  acierto = {acierto_cv(por_hablante):.2f}\")\n",
+   "pie": "Datos sintéticos: 30 hablantes con una huella propia en los rasgos y una sola clase cada uno. Un vecino más cercano reconoce la huella. La cifra honesta es la de la partición por hablante.",
+   "salida": "validación cruzada al azar:       acierto = 0.98\nvalidación cruzada por hablante:  acierto = 0.52\n"
+  },
+  {
+   "tipo": "texto",
+   "titulo": "El costo esperado: una métrica de decisiones con fundamento",
+   "md": "Un clasificador que toma **decisiones** se evalúa por lo que cuestan sus errores. Si c_ij es el costo de decidir la clase j cuando la verdadera es i, P_i es el **prior** de la clase i y R_ij la proporción de ejemplos de la clase i que se decidieron como j, el **costo esperado** es EC = Σ_i Σ_j c_ij P_i R_ij.\n\nTres propiedades lo hacen la métrica por defecto que propone Ferrer (en *Analysis and Comparison of Classification Metrics*):\n\n- **Generaliza a las demás.** Con costos 0-1 y los priors de los datos, EC es la **tasa de error** (1 − acierto). Con costos 0-1 y priors iguales, es la **tasa de error balanceada**.\n- **Los priors se pueden cambiar.** P_i no tiene que ser la proporción de tu conjunto de evaluación: podés poner la del despliegue, porque R_ij se calcula por clase.\n- **Se interpreta.** Normalizado por el costo de la mejor decisión **fija** (siempre la misma clase), da la **NEC**: si NEC ≥ 1, tu sistema es peor que no usar sistema.\n\nEl artículo muestra los problemas de otras métricas populares: F_β favorece al sistema que detecta más ejemplos como positivos aunque no sean correctos, y el coeficiente de Matthews se comporta casi como 1 − NEC pero con preferencia por sistemas con decisiones desbalanceadas. Si querés que pese más un tipo de error, la forma con fundamento es ponerle **más costo**."
+  },
+  {
+   "tipo": "formula",
+   "titulo": "Costo esperado, NEC y la decisión de Bayes",
+   "tex": "\\mathrm{EC} = \\sum_{i}\\sum_{j} c_{ij}\\,P_i\\,R_{ij},\\qquad \\mathrm{NEC} = \\frac{\\mathrm{EC}}{\\min_{\\hat j}\\sum_i c_{i\\hat j}P_i},\\qquad \\text{decidir } H_2 \\iff P(H_2\\mid x) > \\frac{c_{12}}{c_{12}+c_{21}}",
+   "pie": "Ferrer (2025). En términos de la razón de verosimilitud: decidir H₂ si LR(x) = p(x|H₂)/p(x|H₁) > c₁₂P₁/(c₂₁P₂). La decisión de Bayes minimiza EC si las probabilidades a posteriori están bien calibradas."
+  },
+  {
+   "tipo": "pasos",
+   "titulo": "Ejemplo resuelto a mano: un detector de fraude",
+   "md": "H₂ = fraude, con prior P₂ = 0,1. Marcar como fraude una operación legítima cuesta c₁₂ = 1 (una llamada al cliente); dejar pasar un fraude cuesta c₂₁ = 10.",
+   "pasos": [
+    "**Umbral de Bayes.** Decidir fraude si P(fraude|x) > 1/(1 + 10) = **0,091**, no 0,5. Con 0,5 se dejarían pasar muchos fraudes caros.",
+    "**Mejor decisión fija.** Siempre legítima: costo c₂₁P₂ = 10 · 0,1 = 1. Siempre fraude: c₁₂P₁ = 1 · 0,9 = 0,9. La mejor fija es **marcar todo**, con EC = 0,9.",
+    "**Un sistema.** Marca el 20 % de las legítimas (R₁₂ = 0,2) y deja pasar el 15 % de los fraudes (R₂₁ = 0,15). EC = 1 · 0,9 · 0,2 + 10 · 0,1 · 0,15 = 0,18 + 0,15 = **0,33**.",
+    "**Normalizar.** NEC = 0,33/0,9 = **0,37**: el sistema cuesta el 37 % de lo que cuesta no tener sistema.",
+    "**Con la tasa de error.** El mismo sistema tiene error = 0,9 · 0,2 + 0,1 · 0,15 = 0,195, peor que el 0,1 de decir siempre legítima. La tasa de error elegiría no detectar nunca fraude: mide algo que no te importa."
+   ]
+  },
+  {
+   "tipo": "analogia",
+   "titulo": "El termómetro y la balanza",
+   "md": "Un sistema que da probabilidades tiene que hacer dos cosas, como un buen pronóstico del tiempo. **Discriminar**: los días que llueve tiene que decir números más altos que los días que no (ordenar bien). **Calibrar**: cuando dice 30 %, tiene que llover tres de cada diez veces (decir bien cuánto). Un termómetro que siempre marca cinco grados de más ordena perfecto los días calurosos y fríos, pero no sirve para decidir si salir con abrigo. El AUC mide solo lo primero; el ECE mide solo lo segundo; una regla de puntuación propia mide las dos cosas a la vez."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "Probabilidades: reglas de puntuación propias y pérdida de calibración",
+   "md": "Cuando el sistema entrega una **probabilidad a posteriori** q en lugar de una decisión, lo que querés evaluar es si esas probabilidades sirven para decidir con **cualquier** costo. La herramienta son las **reglas de puntuación propias** (PSR): funciones C*(h, q) que, en promedio, se minimizan informando las probabilidades verdaderas. Las dos más usadas son la **entropía cruzada** (−log q_h) y la **puntuación de Brier**; el **riesgo de Bayes** con un costo dado (el EC de las decisiones de Bayes) también es una PSR. Su promedio en el conjunto de evaluación es la EPSR.\n\nFerrer y Ramos (2025, *Evaluating Posterior Probabilities*) proponen:\n\n1. **Normalizar** la EPSR por la de un sistema ingenuo que siempre da los priors. Para la entropía cruzada se divide por −Σ P_i log P_i. Valores mayores que 1 dicen que el sistema es peor que no saber nada.\n2. Medir la calidad total con la EPSR normalizada, que combina discriminación y calibración.\n3. Medir la **pérdida de calibración** como cuánto mejora la EPSR si se agrega una etapa de calibración: CalLoss = EPSR_cruda − EPSR_calibrada, o en relativo, 100 · CalLoss/EPSR_cruda. La calibración se entrena en datos aparte o con validación cruzada, nunca en la evaluación. La transformación que usan es **afín en el espacio de log-probabilidades**: s = softmax(α log q + β), que con β = 0 es el escalado por temperatura de L-111.\n\nArgumentan que esto es mejor que el ECE: el ECE no mira la discriminación, depende de cómo se armen los intervalos y no se extiende bien a muchas clases. Un sistema que siempre dice el prior tiene ECE = 0 y no sirve para nada."
+  },
+  {
+   "tipo": "formula",
+   "titulo": "Entropía cruzada normalizada y pérdida de calibración",
+   "tex": "\\mathrm{NCE} = \\frac{-\\frac1N\\sum_t \\log q_{t,h_t}}{-\\sum_i P_i\\log P_i},\\qquad \\mathrm{RCL} = 100\\,\\frac{\\mathrm{EPSR}_{\\text{cruda}} - \\mathrm{EPSR}_{\\text{cal}}}{\\mathrm{EPSR}_{\\text{cruda}}}",
+   "pie": "Ferrer y Ramos (2025). h_t es la clase verdadera del ejemplo t; la calibración se entrena fuera del conjunto de evaluación."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "EER: una medida de discriminación de un solo número",
+   "md": "El **EER** (*equal error rate*) es la tasa de error en el umbral donde las dos tasas se igualan: falsas alarmas (R₁₂) = pérdidas (R₂₁). Es estándar en verificación de hablante y biometría. Solo depende del **orden** de los puntajes, como el AUC, así que no dice nada de la calibración ni del umbral que vas a usar. Ferrer muestra que, con probabilidades perfectamente calibradas, el riesgo de Bayes con costos 0-1 está acotado por min(EER, P₁, P₂); sin buena calibración, ese riesgo puede crecer sin límite aunque el EER sea bueno. En verificación se lo acompaña con la **curva DET**, que grafica pérdidas contra falsas alarmas en escalas de desvío normal para que las curvas se vean casi rectas y se comparen mejor. Para ir más allá del EER en verificación, la bibliografía del curso incluye la introducción de van Leeuwen y Brümmer a la evaluación de reconocimiento de hablante independiente de la aplicación."
+  },
+  {
+   "tipo": "codigo",
+   "titulo": "costo.py: discriminación, calibración y decisiones con costo",
+   "codigo": "import numpy as np\n\nrng = np.random.default_rng(0)\nsig = lambda z: 1 / (1 + np.exp(-z))\n\ndef datos(n, p2=0.1):\n    \"\"\"H2 (fraude) con prior p2. La razón de verosimilitud verdadera es la de dos normales separadas por 2.\"\"\"\n    y = (rng.random(n) < p2).astype(int)\n    x = rng.normal(2.0 * y, 1.0)\n    llr = 2.0 * x - 2.0                      # log p(x|H2) − log p(x|H1)\n    q = sig(3.0 * llr + 1.0)                 # el sistema: ordena bien pero está mal calibrado (sobreconfiado)\n    return y, q\n\ny_cal, q_cal = datos(5000)                    # conjunto aparte para calibrar\ny, q = datos(20000)                           # conjunto de evaluación\nP2 = y.mean(); P1 = 1 - P2\nc12, c21 = 1.0, 10.0                          # c12: decidir fraude sin serlo; c21: no detectar un fraude\n\ndef ec(y, dec):\n    R12 = np.mean(dec[y == 0] == 1); R21 = np.mean(dec[y == 1] == 0)\n    return c12 * P1 * R12 + c21 * P2 * R21\n\nec_naive = min(c21 * P2, c12 * P1)            # la mejor decisión fija: siempre H1 o siempre H2\numbral_bayes = c12 / (c12 + c21)              # decidir H2 si P(H2|x) > c12 / (c12 + c21)\n\ndef entropia_cruzada(y, p):\n    p = np.clip(p, 1e-12, 1 - 1e-12)\n    return -np.mean(y * np.log(p) + (1 - y) * np.log(1 - p))\n\ndef auc(y, s):\n    orden = np.argsort(s); r = np.empty(len(s)); r[orden] = np.arange(1, len(s) + 1)\n    n1 = y.sum(); n0 = len(y) - n1\n    return (r[y == 1].sum() - n1 * (n1 + 1) / 2) / (n1 * n0)\n\ndef eer(y, s):\n    ts = np.sort(s)\n    fa = np.array([np.mean(s[y == 0] > t) for t in ts]); fr = np.array([np.mean(s[y == 1] <= t) for t in ts])\n    k = np.argmin(np.abs(fa - fr)); return (fa[k] + fr[k]) / 2\n\ndef calibrar_afin(y, q, pasos=3000, lr=0.5):\n    \"\"\"Calibración afín en el espacio de log-odds: s = σ(a·logit(q) + b), entrenada con entropía cruzada.\"\"\"\n    z = np.log(q / (1 - q)); a, b = 1.0, 0.0\n    for _ in range(pasos):\n        p = sig(a * z + b); ga = np.mean((p - y) * z); gb = np.mean(p - y)\n        a -= lr * ga; b -= lr * gb\n    return a, b\n\na, b = calibrar_afin(y_cal, np.clip(q_cal, 1e-12, 1 - 1e-12))\ns = sig(a * np.log(np.clip(q, 1e-12, 1) / np.clip(1 - q, 1e-12, 1)) + b)\n\nce_naive = -(P1 * np.log(P1) + P2 * np.log(P2))\nce_raw, ce_cal = entropia_cruzada(y, q), entropia_cruzada(y, s)\nprint(f\"prior de fraude = {P2:.3f}; umbral de Bayes = {umbral_bayes:.3f}; EC de la mejor decisión fija = {ec_naive:.4f}\")\nprint(f\"AUC = {auc(y, q):.3f} (igual para q y para s: la calibración no cambia el orden), EER = {eer(y, q):.3f}\")\nprint(f\"entropía cruzada normalizada: cruda = {ce_raw/ce_naive:.3f}, calibrada = {ce_cal/ce_naive:.3f}\")\nprint(f\"pérdida de calibración relativa = {100*(ce_raw-ce_cal)/ce_raw:.1f} %   (calibración aprendida: a = {a:.2f}, b = {b:.2f})\")\nfor nombre, p in ((\"cruda\", q), (\"calibrada\", s)):\n    print(f\"NEC con umbral de Bayes, probabilidad {nombre:9s} = {ec(y, (p > umbral_bayes).astype(int)) / ec_naive:.3f}\")\nprint(f\"NEC con el umbral de 0,5 (el de 'acierto'), calibrada = {ec(y, (s > 0.5).astype(int)) / ec_naive:.3f}\")\n\n# Intervalo bootstrap del 95 % para la NEC del sistema calibrado\nnec = []\nfor _ in range(500):\n    i = rng.integers(0, len(y), len(y))\n    yy, dd = y[i], (s[i] > umbral_bayes).astype(int)\n    R12 = np.mean(dd[yy == 0] == 1); R21 = np.mean(dd[yy == 1] == 0)\n    nec.append((c12 * (1 - yy.mean()) * R12 + c21 * yy.mean() * R21) / min(c21 * yy.mean(), c12 * (1 - yy.mean())))\nprint(f\"intervalo bootstrap del 95 % de la NEC calibrada: [{np.percentile(nec, 2.5):.3f}, {np.percentile(nec, 97.5):.3f}]\")\n\nprint(\"\\numbral | NEC (calibrada)\")\nfor t in [0.02, 0.05, 0.091, 0.2, 0.5, 0.8]:\n    print(f\" {t:5.3f} | {ec(y, (s > t).astype(int)) / ec_naive:.3f}\")\n",
+   "pie": "Un sistema sintético que ordena bien (AUC 0,92) pero está sobreconfiado. La calibración afín, entrenada en un conjunto aparte, recupera casi exactamente la transformación verdadera (a = 1/3, b = −1/3 − log 9 ≈ −2,53), baja la entropía cruzada normalizada de 2,2 (¡peor que no saber nada!) a 0,57 y mejora el costo con el umbral de Bayes.",
+   "salida": "prior de fraude = 0.101; umbral de Bayes = 0.091; EC de la mejor decisión fija = 0.8994\nAUC = 0.922 (igual para q y para s: la calibración no cambia el orden), EER = 0.162\nentropía cruzada normalizada: cruda = 2.225, calibrada = 0.566\npérdida de calibración relativa = 74.6 %   (calibración aprendida: a = 0.33, b = -2.50)\nNEC con umbral de Bayes, probabilidad cruda     = 0.393\nNEC con umbral de Bayes, probabilidad calibrada = 0.340\nNEC con el umbral de 0,5 (el de 'acierto'), calibrada = 0.622\nintervalo bootstrap del 95 % de la NEC calibrada: [0.321, 0.360]\n\numbral | NEC (calibrada)\n 0.020 | 0.480\n 0.050 | 0.365\n 0.091 | 0.340\n 0.200 | 0.381\n 0.500 | 0.622\n 0.800 | 0.881\n"
+  },
+  {
+   "tipo": "grafico",
+   "titulo": "Costo esperado normalizado según el umbral (probabilidades calibradas)",
+   "chart": {
+    "type": "line",
+    "data": {
+     "labels": [
+      "0,02",
+      "0,05",
+      "0,091 (Bayes)",
+      "0,2",
+      "0,5",
+      "0,8"
+     ],
+     "datasets": [
+      {
+       "label": "NEC",
+       "data": [
+        0.48,
+        0.365,
+        0.34,
+        0.381,
+        0.622,
+        0.881
+       ]
+      }
+     ]
+    },
+    "options": {
+     "plugins": {
+      "legend": {
+       "position": "bottom"
+      }
+     },
+     "scales": {
+      "y": {
+       "title": {
+        "display": true,
+        "text": "NEC (menos es mejor)"
+       }
+      },
+      "x": {
+       "title": {
+        "display": true,
+        "text": "umbral sobre P(fraude | x)"
+       }
+      }
+     }
+    }
+   },
+   "pie": "Calculado con costo.py (c₁₂ = 1, c₂₁ = 10, P₂ ≈ 0,1). El mínimo cae en el umbral de Bayes porque las probabilidades están calibradas; el umbral de 0,5 casi duplica el costo."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "¿Alcanza con una métrica? Significancia y análisis por condición",
+   "md": "**Significancia.** Dos sistemas con NEC 0,34 y 0,36 en el mismo conjunto pueden no ser distintos. El bootstrap (C-3806) remuestrea el conjunto de evaluación con reposición y recalcula la métrica para obtener un intervalo; para comparar dos sistemas se remuestrea **la diferencia** en las mismas muestras (pareado), y si hay grupos (hablantes, pacientes), se remuestrean **grupos enteros**, no ejemplos sueltos, para no subestimar la variabilidad.\n\n**Una métrica o varias.** Una sola cifra global esconde dónde falla el sistema. El curso pide además:\n\n- **Análisis de errores**: mirar ejemplos mal clasificados, agrupar los errores por tipo y buscar su causa (etiqueta mal puesta, caso fuera de dominio, rasgo espurio).\n- **Rendimiento por condición**: la misma métrica por subgrupo (tipo de micrófono, edad, idioma, hospital). Un sistema con buena métrica global y mala en un subgrupo grande en producción es un mal sistema. Es también la base de las auditorías de equidad (L-681).\n- **Sobreajuste contra subajuste**: comparar entrenamiento y desarrollo según la complejidad del modelo para saber si conviene más datos, más regularización o un modelo más grande (L-024).\n\n**Qué métrica elegir.** Si el sistema toma decisiones con costos conocidos: EC o NEC con esos costos y los priors del despliegue. Si entrega probabilidades que otros van a usar con costos desconocidos: una EPSR normalizada (entropía cruzada) más la pérdida de calibración. Si solo vas a ordenar o elegir un umbral después: AUC o EER, sabiendo que no miden la calibración."
+  },
+  {
+   "tipo": "diagrama",
+   "titulo": "Un protocolo de evaluación completo",
+   "mermaid": "flowchart TD\n  A[\"Definir el uso: decisiones o probabilidades, costos y priors del despliegue\"] --> B[\"Particionar: entrenamiento, desarrollo y evaluación, por grupo\"]\n  B --> C[\"Elegir modelo, umbral y calibración solo con desarrollo\"]\n  C --> D{\"¿El sistema decide con costos conocidos?\"}\n  D -- sí --> E[\"Reportar EC o NEC con el umbral de Bayes\"]\n  D -- no --> F[\"Reportar entropía cruzada normalizada y pérdida de calibración\"]\n  E --> G[\"Intervalos bootstrap por grupo y comparación pareada\"]\n  F --> G\n  G --> H[\"Análisis de errores y métrica por condición\"]",
+   "pie": "La evaluación se corre una sola vez, al final, con todo lo anterior fijo."
+  },
+  {
+   "tipo": "tabla",
+   "titulo": "Qué mide cada métrica",
+   "columnas": [
+    "Métrica",
+    "Mide",
+    "Depende del umbral",
+    "Cuándo usarla"
+   ],
+   "filas": [
+    [
+     "Acierto o tasa de error",
+     "Decisiones con costos 0-1 y priors del conjunto",
+     "Sí",
+     "Solo si esos costos y priors son los del uso"
+    ],
+    [
+     "EC y NEC",
+     "Decisiones con costos y priors elegidos",
+     "Sí",
+     "Por defecto para decisiones"
+    ],
+    [
+     "F_β y MCC",
+     "Decisiones, con sesgos documentados",
+     "Sí",
+     "Evitarlas como métrica principal"
+    ],
+    [
+     "AUC y EER",
+     "Discriminación (orden)",
+     "No",
+     "Comparar puntajes antes de fijar umbral"
+    ],
+    [
+     "Entropía cruzada y Brier normalizadas",
+     "Discriminación y calibración juntas",
+     "No",
+     "Probabilidades para usos con costos desconocidos"
+    ],
+    [
+     "Pérdida de calibración",
+     "Cuánto mejora calibrar",
+     "No",
+     "Diagnóstico: ¿hace falta calibrar?"
+    ],
+    [
+     "ECE",
+     "Calibración por intervalos",
+     "No",
+     "Solo como diagnóstico, nunca como métrica de calidad"
+    ]
+   ]
+  },
+  {
+   "tipo": "texto",
+   "titulo": "Errores comunes",
+   "md": "- **Reportar acierto con clases desbalanceadas.** Con 1 % de positivos, decir siempre negativo da 99 %. Usá EC con los costos reales o, como mínimo, la tasa de error balanceada.\n- **Usar el umbral de 0,5 por costumbre.** El umbral óptimo es c₁₂/(c₁₂ + c₂₁) si las probabilidades están calibradas; si no lo están, calibrá primero o elegí el umbral en desarrollo.\n- **Calibrar y medir la calibración en el mismo conjunto.** La pérdida de calibración sale optimista; entrená la calibración con validación cruzada o en datos aparte.\n- **Partir al azar datos agrupados.** El mismo hablante o paciente a los dos lados infla todas las métricas (en particion.py, de 0,52 a 0,98).\n- **Comparar sistemas sin intervalo.** Una diferencia menor que el ancho del intervalo bootstrap no se puede afirmar.\n- **Celebrar un ECE bajo.** Un sistema que siempre devuelve el prior tiene ECE cero."
+  },
+  {
+   "tipo": "ejercicio",
+   "titulo": "Ejercicio: elegir métrica, umbral y partición",
+   "md": "Resolvé con lápiz y verificá con costo.py y particion.py.",
+   "pasos": [
+    "Un sistema de diagnóstico: H₂ = enfermedad, P₂ = 0,02, no detectar cuesta c₂₁ = 50 y una falsa alarma c₁₂ = 1. Calculá el umbral de Bayes y el costo de la mejor decisión fija.",
+    "Con ese escenario, un sistema tiene R₁₂ = 0,1 y R₂₁ = 0,2. Calculá EC y NEC. ¿Conviene usarlo?",
+    "Un sistema da probabilidades con entropía cruzada normalizada 1,3 y, después de calibrar con validación cruzada, 0,7. ¿Qué dice cada número y cuánto vale la pérdida de calibración relativa?",
+    "Tenés 50 pacientes con 20 imágenes cada uno. Describí cómo partirías los datos y cómo calcularías un intervalo del 95 % para la NEC."
+   ]
+  },
+  {
+   "tipo": "pasos",
+   "titulo": "Solución del ejercicio",
+   "md": "Cuentas redondeadas.",
+   "pasos": [
+    "Umbral = 1/(1 + 50) ≈ **0,0196**. Fijas: siempre sano cuesta 50 · 0,02 = 1; siempre enfermo cuesta 1 · 0,98 = 0,98. La mejor fija es marcar a todos, con **0,98**.",
+    "EC = 1 · 0,98 · 0,1 + 50 · 0,02 · 0,2 = 0,098 + 0,2 = **0,298**. NEC = 0,298/0,98 ≈ **0,30**: cuesta el 30 % de la mejor alternativa sin sistema. Conviene.",
+    "1,3 > 1: las probabilidades crudas son **peores que dar siempre el prior** (seguramente sobreconfiadas). 0,7 < 1: después de calibrar, el sistema aporta información. RCL = 100 · (1,3 − 0,7)/1,3 ≈ **46 %**: casi la mitad de la pérdida era calibración.",
+    "Partir **por paciente** (por ejemplo, validación cruzada de 5 pliegues de 10 pacientes, o 30 / 10 / 10 pacientes para entrenamiento, desarrollo y evaluación). Para el intervalo: bootstrap que remuestrea **pacientes enteros** con reposición, recalcula la NEC en cada réplica y toma los percentiles 2,5 y 97,5."
+   ]
+  },
+  {
+   "tipo": "idea",
+   "titulo": "La idea clave",
+   "md": "Evaluar bien es decidir primero para qué se usa el sistema. Si decide, medí el costo esperado con los costos y priors del uso y decidí con el umbral de Bayes. Si da probabilidades, medí una regla de puntuación propia normalizada y la pérdida de calibración. En los dos casos: partí los datos por grupo, elegí todo en desarrollo, evaluá una sola vez, poné intervalos y mirá los errores por condición."
+  }
+ ],
+ "resumen": [
+  "Seleccionar y evaluar con los mismos datos da cifras optimistas: entrenamiento, desarrollo y evaluación, particionados por grupo.",
+  "El costo esperado EC = Σ c_ij P_i R_ij generaliza a la tasa de error y a la balanceada; la NEC lo compara con la mejor decisión fija.",
+  "La decisión de Bayes con costos decide H₂ si P(H₂|x) > c₁₂/(c₁₂ + c₂₁).",
+  "Las reglas de puntuación propias (entropía cruzada, Brier) miden discriminación y calibración; la pérdida de calibración es cuánto mejoran al calibrar.",
+  "AUC y EER solo miden el orden; el ECE solo la calibración, y un sistema que da el prior tiene ECE cero.",
+  "Intervalos bootstrap por grupo, comparación pareada y métricas por condición completan la evaluación."
+ ],
+ "glosario": [
+  {
+   "es": "Matriz de confusión",
+   "en": "confusion matrix",
+   "def": "Tabla con la cantidad de ejemplos de cada clase verdadera decididos como cada clase."
+  },
+  {
+   "es": "Umbral de decisión",
+   "en": "decision threshold",
+   "def": "Valor de la probabilidad o del puntaje a partir del cual se decide una clase."
+  },
+  {
+   "es": "Entropía cruzada",
+   "en": "cross-entropy",
+   "def": "Promedio de −log de la probabilidad asignada a la clase verdadera; regla de puntuación propia."
+  },
+  {
+   "es": "Puntuación de Brier",
+   "en": "Brier score",
+   "def": "Error cuadrático medio entre las probabilidades y las etiquetas en 0 y 1; regla de puntuación propia."
+  },
+  {
+   "es": "Calibración de probabilidades",
+   "en": "probability calibration",
+   "def": "Que las probabilidades que da un sistema coincidan con las frecuencias observadas."
+  },
+  {
+   "es": "Fuga de datos",
+   "en": "data leakage",
+   "def": "Información de evaluación que se filtra al entrenamiento o la selección y hace optimista la medida."
+  },
+  {
+   "es": "Correlación espuria",
+   "en": "spurious correlation",
+   "def": "Relación entre un rasgo y la clase que existe en los datos pero no en el uso real."
+  },
+  {
+   "es": "Bootstrap",
+   "en": "bootstrap",
+   "def": "Remuestrear con reposición para estimar la variabilidad de una métrica."
+  }
+ ],
+ "quiz": [
+  {
+   "pregunta": "Con costos 0-1 y los priors del conjunto de evaluación, ¿a qué es igual el costo esperado?",
+   "opciones": [
+    "A la tasa de error, es decir 1 − acierto",
+    "Al F1 calculado con esos mismos priors",
+    "Al AUC del sistema en ese conjunto",
+    "A la tasa de error balanceada por clase"
+   ],
+   "correcta": 0,
+   "explicacion": "EC = Σ c_ij P_i R_ij con c = 0 en la diagonal y 1 fuera da la proporción de errores ponderada por los priors del conjunto, que es la tasa de error. Con priors iguales sería la balanceada."
+  },
+  {
+   "pregunta": "Falsa alarma cuesta 1 y no detectar cuesta 10. Con probabilidades calibradas, ¿desde qué P(H₂|x) conviene decidir H₂?",
+   "opciones": [
+    "Desde 0,5, el umbral natural",
+    "Desde 0,9, para evitar alarmas",
+    "Desde 1/11, o sea 0,091",
+    "Desde 10/11, o sea 0,909"
+   ],
+   "correcta": 2,
+   "explicacion": "La decisión de Bayes elige H₂ si P(H₂|x) > c₁₂/(c₁₂ + c₂₁) = 1/11. En costo.py ese umbral da la NEC mínima; el de 0,5 casi la duplica."
+  },
+  {
+   "pregunta": "Un sistema tiene entropía cruzada normalizada 2,2. ¿Qué indica?",
+   "opciones": [
+    "Que discrimina mejor que cualquier otro",
+    "Que tiene calibración perfecta",
+    "Que su AUC es necesariamente bajo",
+    "Que da probabilidades peores que el prior"
+   ],
+   "correcta": 3,
+   "explicacion": "La normalización divide por la entropía cruzada de un sistema que siempre da los priors: más de 1 es peor que no saber nada. En costo.py pasa con AUC 0,92, por sobreconfianza; calibrar la baja a 0,57."
+  },
+  {
+   "pregunta": "¿Por qué no alcanza con un ECE bajo para decir que las probabilidades son buenas?",
+   "opciones": [
+    "Porque el ECE castiga mucho la discriminación",
+    "Porque el ECE no mira la discriminación",
+    "Porque el ECE solo existe con dos clases",
+    "Porque el ECE depende del umbral elegido"
+   ],
+   "correcta": 1,
+   "explicacion": "El ECE solo mide calibración: un sistema que siempre devuelve el prior tiene ECE cero y no sirve. Ferrer y Ramos recomiendan reglas de puntuación propias normalizadas y la pérdida de calibración."
+  },
+  {
+   "pregunta": "Tenés varias grabaciones por hablante. ¿Cómo particionás para evaluar?",
+   "opciones": [
+    "Al azar por grabación, para equilibrar clases",
+    "Por hablante, sin repetirlos entre conjuntos",
+    "Por duración, las largas para entrenamiento",
+    "Con las mismas grabaciones en los dos lados"
+   ],
+   "correcta": 1,
+   "explicacion": "Si un hablante queda en los dos lados, el modelo acierta reconociendo su voz: en particion.py el acierto pasa de 0,52 (por hablante) a 0,98 (al azar)."
+  }
+ ],
+ "fuentes": [
+  {
+   "nombre": "UBA, Departamento de Computación: Tópicos Avanzados sobre Evaluación de Sistemas de Aprendizaje Automático, Resolución CD 2026-733 (programa y bibliografía)",
+   "url": "https://www.dc.uba.ar/wp-content/uploads/2026/07/CD-26-0733.pdf"
+  },
+  {
+   "nombre": "Ferrer, L. Analysis and Comparison of Classification Metrics (versión de arXiv del artículo de TMLR 2025 sobre el costo esperado)",
+   "url": "https://arxiv.org/abs/2209.05355"
+  },
+  {
+   "nombre": "Ferrer, L. y Ramos, D. (2025). Evaluating Posterior Probabilities: Decision Theory, Proper Scoring Rules, and Calibration. TMLR",
+   "url": "https://arxiv.org/abs/2408.02841"
+  }
+ ],
+ "verificado": "2026-12-25"
+}

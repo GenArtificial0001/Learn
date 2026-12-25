@@ -25,19 +25,19 @@ Se revisa tema por tema, por tandas de hasta 40 temas de un mismo programa (data
 
 ## Avance
 
-Temas a revisar: 3773 (más 67 requisitos administrativos que no se revisan). Revisados: 1001.
+Temas a revisar: 3773 (más 67 requisitos administrativos que no se revisan). Revisados: 1105.
 
 | Escalón | Temas | Revisados |
 |---|---|---|
 | maestrias | 372 | 372 |
 | posgrados | 456 | 456 |
-| doctorado | 237 | 133 |
+| doctorado | 237 | 237 |
 | universitario | 747 | 10 |
 | certificaciones | 223 | 10 |
 | terciario | 218 | 10 |
 | cursos | 1520 | 10 |
 
-Resultados: completo: 295, superficial: 268, mal_vinculado: 422, sin_leccion: 16.
+Resultados: completo: 338, superficial: 279, mal_vinculado: 462, sin_leccion: 26.
 
 ## Tandas
 
@@ -85,12 +85,12 @@ Resultados: completo: 295, superficial: 268, mal_vinculado: 422, sin_leccion: 16
 | doctorado-04 | berkeley-phd-eecs-ai | 18 | hecha | Claude Duet |
 | doctorado-05 | eth-doctorado-computer-science | 16 | hecha | Claude Duet |
 | doctorado-06 | oxford-cdt-aims | 29 | hecha | Claude Duet |
-| doctorado-07 | tsinghua-phd-computer-science | 26 | en curso | Claude Duet |
-| doctorado-08 | pku-phd-inteligencia-artificial | 16 | en curso | Claude Duet |
-| doctorado-09 | nyu-phd-data-science | 18 | en curso | Claude Duet |
-| doctorado-10 | utokyo-doctorado-informatica | 15 | en curso | Claude Duet |
-| doctorado-11 | kyoto-doctorado-informatica | 13 | en curso | Claude Duet |
-| doctorado-12 | uba-doctorado-ciencias-computacion | 23 | en curso | Claude Duet |
+| doctorado-07 | tsinghua-phd-computer-science | 26 | hecha | Claude Duet |
+| doctorado-08 | pku-phd-inteligencia-artificial | 16 | hecha | Claude Duet |
+| doctorado-09 | nyu-phd-data-science | 18 | hecha | Claude Duet |
+| doctorado-10 | utokyo-doctorado-informatica | 15 | hecha | Claude Duet |
+| doctorado-11 | kyoto-doctorado-informatica | 13 | hecha | Claude Duet |
+| doctorado-12 | uba-doctorado-ciencias-computacion | 23 | hecha | Claude Duet |
 | universitario-01 | stanford-cs329z | 22 | pendiente |  |
 | universitario-02 | stanford-cs224g | 40 | pendiente |  |
 | universitario-03 | stanford-cs224g | 22 | pendiente |  |
@@ -263,6 +263,19 @@ Estado: **hecho** (se escribió o amplió la lección), **espera decisión** (qu
 | 66 | stanford-phd-computer-science | Comité del oral: al menos cinco miembros, incluido un presidente, con al menos cuatro del  | superficial | omitir | espera decisión | C-3806 explica el comité y el calendario de la defensa de CMU; la composición del comité del oral de Stanford solo está en el desarrollo del módulo. Es un trámite. |
 | 67 | stanford-phd-computer-science | Formulario de programación del oral y resumen de la tesis al menos dos semanas antes de la | superficial | omitir | espera decisión | C-3806 explica los plazos de anuncio de la defensa de CMU; el formulario de Stanford con dos semanas de anticipación solo está en el desarrollo del módulo. Es un trámite. |
 | 68 | stanford-phd-computer-science | Calendario orientativo: oral y tesis en el quinto año. | superficial | omitir | espera decisión | C-3806 trae el calendario de la defensa de CMU (año 5); el de Stanford solo está en el desarrollo del módulo. Es un trámite. |
+| 69 | nyu-phd-data-science | Las electivas fuera del Centro necesitan aprobación del Director of Graduate Studies (DGS) | sin_leccion | omitir | espera decisión | Es un trámite del programa (créditos, plazos, aranceles o reglas administrativas) sin conocimiento detrás para ser experto en IA; el dato ya está en el desarrollo del módulo. Lo enlazado (C-4302, L-11 |
+| 70 | nyu-phd-data-science | Total del doctorado: 72 créditos con promedio acumulado mínimo de 3.0 sobre 4.0 cada semes | sin_leccion | omitir | espera decisión | Es un trámite del programa (créditos, plazos, aranceles o reglas administrativas) sin conocimiento detrás para ser experto en IA; el dato ya está en el desarrollo del módulo. Lo enlazado (L-118, L-034 |
+| 71 | nyu-phd-data-science | Seguir los procedimientos de entrega de tesis de la Graduate School of Arts and Science (G | superficial | omitir | espera decisión | C-3805 y C-3806 tratan la propuesta, la tesis y la defensa (con los plazos de CMU); los procedimientos de entrega de la GSAS de NYU solo se nombran en el desarrollo del módulo. Es un trámite del progr |
+| 72 | nyu-phd-data-science | Plan típico: año 1 núcleo + rotaciones; año 2 DS-GA 1005, electivas, elegir director y apr | superficial | omitir | espera decisión | C-3806 trae el calendario de CMU y C-3805 un cronograma con incertidumbre; el plan típico año por año de NYU solo está en el desarrollo del módulo. Es un trámite del programa (créditos, plazos, arance |
+| 73 | utokyo-doctorado-informatica | Total del núcleo: 18 créditos (6 de seminarios + 12 de proyectos). | sin_leccion | omitir | espera decisión | Es un trámite del programa (créditos, plazos, aranceles o reglas administrativas) sin conocimiento detrás para ser experto en IA; el dato ya está en el desarrollo del módulo. C-3804 no lo trata. |
+| 74 | utokyo-doctorado-informatica | Cursos comunes y de otros departamentos (listados en el apéndice de las reglas de la escue | sin_leccion | omitir | espera decisión | Regla de qué cursos de otros departamentos valen (listas del apéndice y de la IST Course List). Es un trámite del programa (créditos, plazos, aranceles o reglas administrativas) sin conocimiento detrá |
+| 75 | utokyo-doctorado-informatica | Cada departamento fija documentos y fecha de defensa. | superficial | omitir | espera decisión | C-3805 trata la propuesta y C-3806 el calendario de defensa de CMU; los documentos y fechas del departamento de UTokyo solo están en el desarrollo del módulo. Es un trámite del programa (créditos, pla |
+| 76 | utokyo-doctorado-informatica | Derecho de evaluación de la tesis: 160.000 yenes (60.000 para ex alumnos o personal de UTo | sin_leccion | omitir | espera decisión | Arancel de evaluación de la tesis y regla de licencia. Es un trámite del programa (créditos, plazos, aranceles o reglas administrativas) sin conocimiento detrás para ser experto en IA; el dato ya está |
+| 77 | utokyo-doctorado-informatica | Duración estándar 3 años, máximo 5; egreso anticipado posible por logros de investigación  | sin_leccion | omitir | espera decisión | Duración estándar, máxima y egreso anticipado. Es un trámite del programa (créditos, plazos, aranceles o reglas administrativas) sin conocimiento detrás para ser experto en IA; el dato ya está en el d |
+| 78 | kyoto-doctorado-informatica | Puntaje: ensayo 100 + oral 200 + inglés 100 (TOEFL/TOEIC/IELTS convertidos). | sin_leccion | omitir | espera decisión | Puntaje de la admisión. Es un trámite del programa (créditos, plazos, aranceles o reglas administrativas) sin conocimiento detrás para ser experto en IA; el dato ya está en el desarrollo del módulo. C |
+| 79 | kyoto-doctorado-informatica | Reglamento de la escuela, art. 11, inc. 2: en el doctorado se deben aprobar al menos 6 cré | sin_leccion | omitir | espera decisión | Mínimo de 6 créditos del reglamento. Es un trámite del programa (créditos, plazos, aranceles o reglas administrativas) sin conocimiento detrás para ser experto en IA; el dato ya está en el desarrollo  |
+| 80 | kyoto-doctorado-informatica | Reglamento, art. 12: la evaluación y el examen de la tesis doctoral los hace el consejo de | sin_leccion | omitir | espera decisión | Quién evalúa la tesis según el reglamento. Es un trámite del programa (créditos, plazos, aranceles o reglas administrativas) sin conocimiento detrás para ser experto en IA; el dato ya está en el desar |
+| 81 | kyoto-doctorado-informatica | Título que otorga: Doctorado en Informática (博士（情報学）). | sin_leccion | omitir | espera decisión | Nombre del título que otorga. Es un trámite del programa (créditos, plazos, aranceles o reglas administrativas) sin conocimiento detrás para ser experto en IA; el dato ya está en el desarrollo del mód |
 
 ## Ids reservados
 
@@ -275,6 +288,7 @@ Las lecciones nuevas de esta revisión usan los ids L-500 a L-999 (tipo temario)
 - Proceso de decisión y Langevin: L-603 y L-701 repiten dinámica de Langevin; GP-UCB está en L-604 y L-701. Revisar y remitir.
 - Árbol LSM: está en C-5802 (ETH Big Data) y en L-771 (NoSQL). Dejar el desarrollo en L-771 y remitir desde C-5802.
 - Luminosidad de viridis contra jet: está en C-5504 y en C-3636. Dejar una sola versión y remitir desde la otra.
+- Máquina de Boltzmann: L-603 (RBM y divergencia contrastiva) y L-606 (redes conexionistas clásicas). Dejar el desarrollo de la RBM en L-603 y remitir desde L-606.
 
 ## Decisiones del responsable
 
@@ -283,6 +297,7 @@ Las lecciones nuevas de esta revisión usan los ids L-500 a L-999 (tipo temario)
 - 24/12/2026: revisar y escribir a la vez, tanda por tanda, dejando siempre este status actualizado. Lo importante y lo a medias se escribe; lo que se propone omitir espera decisión.
 - 24/12/2026: criterio para entrar al Programa de Estudio Learn: el conocimiento necesario para ser experto, venga de donde venga (Platzi, AWS o cualquier curso). Se deja afuera solo lo que no hace falta para ser experto; si hay un concepto detrás de un paso de producto, se escribe el concepto.
 - 25/12/2026: maestrías (372 temas) y posgrados (456 temas) revisados y escritos por completo (1.85.0 a 1.91.0). Sigue doctorado.
+- 25/12/2026: doctorado (237 temas) revisado y escrito por completo (1.93.0 y 1.94.0). Sigue universitario cuando el responsable lo pida.
 
 ## Espera decisión del responsable
 
@@ -290,4 +305,4 @@ Las lecciones nuevas de esta revisión usan los ids L-500 a L-999 (tipo temario)
 
 ## Próximo paso
 
-Tomar la tanda universitario-01 con `python3 tools/revision_programa.py tomar universitario-01 --por "<nombre>"`, subir solo el status, y revisar y escribir sus temas como dice el método. Al terminar: `cargar` los resultados, validar, subir y dejar este archivo actualizado.
+El responsable pidió terminar doctorado (hecho). Lo siguiente, cuando lo pida: tomar la tanda universitario-01 (universitario) con `python3 tools/revision_programa.py tomar universitario-01 --por "<nombre>"`, subir solo el status, y revisar y escribir sus temas como dice el método. Al terminar: `cargar` los resultados, validar, subir y dejar este archivo actualizado. También quedan los repetidos para unir.
