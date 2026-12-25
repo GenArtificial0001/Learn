@@ -46,6 +46,7 @@ Resultados: completo: 158, superficial: 218, mal_vinculado: 364, sin_leccion: 6.
 | muestra-00 | varios (incompletos de la muestra del 23/12) | 33 | hecha | Claude Duet |
 | muestra-01 | varios (pendientes de la muestra y de maestrías) | 5 | hecha | Claude Duet |
 | muestra-02 | varios (pendientes a medias de maestrías) | 2 | hecha | Claude Duet |
+| muestra-03 | varios (pendientes de posgrados) | 1 | en curso | Claude Duet |
 | maestrias-01 | cmu-ms-aie | 26 | hecha | Claude Duet |
 | maestrias-02 | jhu-ms-ai | 39 | hecha | Claude Duet |
 | maestrias-03 | duke-aipi | 17 | hecha | Claude Duet |
@@ -73,11 +74,11 @@ Resultados: completo: 158, superficial: 218, mal_vinculado: 364, sin_leccion: 6.
 | posgrados-09 | fiuba-ceia | 24 | hecha | Claude Duet |
 | posgrados-10 | stanford-ai-graduate-certificate | 40 | hecha | Claude Duet |
 | posgrados-11 | stanford-ai-graduate-certificate | 40 | hecha | Claude Duet |
-| posgrados-12 | stanford-ai-graduate-certificate | 40 | pendiente |  |
+| posgrados-12 | stanford-ai-graduate-certificate | 40 | en curso | Claude Duet |
 | posgrados-13 | stanford-ai-graduate-certificate | 24 | hecha | Claude Duet |
-| posgrados-14 | itba-especializacion-ciencia-de-datos | 40 | pendiente |  |
-| posgrados-15 | itba-especializacion-ciencia-de-datos | 40 | pendiente |  |
-| posgrados-16 | itba-especializacion-ciencia-de-datos | 15 | pendiente |  |
+| posgrados-14 | itba-especializacion-ciencia-de-datos | 40 | en curso | Claude Duet |
+| posgrados-15 | itba-especializacion-ciencia-de-datos | 40 | en curso | Claude Duet |
+| posgrados-16 | itba-especializacion-ciencia-de-datos | 15 | en curso | Claude Duet |
 | doctorado-01 | cmu-phd-machine-learning | 22 | pendiente |  |
 | doctorado-02 | stanford-phd-computer-science | 21 | pendiente |  |
 | doctorado-03 | mit-phd-eecs-ai | 20 | pendiente |  |
@@ -271,4 +272,4 @@ Las lecciones nuevas de esta revisión usan los ids L-500 a L-999 (tipo temario)
 
 ## Próximo paso
 
-Tomar la tanda posgrados-12 con `python3 tools/revision_programa.py tomar posgrados-12 --por "<nombre>"`, subir solo el status, y revisar y escribir sus temas como dice el método. Al terminar: `cargar` los resultados, validar, subir y dejar este archivo actualizado.
+Tomar la tanda doctorado-01 con `python3 tools/revision_programa.py tomar doctorado-01 --por "<nombre>"`, subir solo el status, y revisar y escribir sus temas como dice el método. Al terminar: `cargar` los resultados, validar, subir y dejar este archivo actualizado.
