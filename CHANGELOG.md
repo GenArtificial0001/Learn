@@ -10,6 +10,16 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.92.0] - 2026-12-25
+
+### Agregado
+- **Un nombre para cada parte de la web (ids y clases).** Pedido del responsable de Learn, para poder señalar con exactitud qué corregir. El menú, las fichas de los programas, la página de cada programa y cada lección tienen ids y clases fijos con un esquema en español (por ejemplo `#ficha-cmu-phd-machine-learning .ficha-btn-oficial`); lo demás recibe un nombre automático a partir del título de su sección. La lista está en [docs/ids-y-clases.md](docs/ids-y-clases.md).
+- **Modo ids.** Con `?ids` al final de la dirección, al pasar el mouse o tocar cualquier parte se ve su id y sus clases, y con un clic se copian. `?ids=0` lo apaga.
+
+### Arreglado
+- **Sin "Página oficial" en los programas propios de Learn.** En las fichas del Doctorado Learn, la Maestría Learn y los demás programas síntesis el botón llevaba a la misma página en la que ya estabas. Ahora no aparece, ni en la ficha ni en la página del programa. En las fichas de las demás instituciones sigue y lleva a su web oficial.
+- **Fichas alineadas.** En la grilla de programas de cada escalón, las fichas de una misma fila miden lo mismo y la línea de módulos y los botones quedan abajo, a la misma altura en todas. Los botones van uno al lado del otro y, si la ficha es angosta, uno debajo del otro con el mismo ancho.
+
 ## [1.91.4] - 2026-12-25
 
 ### Arreglado

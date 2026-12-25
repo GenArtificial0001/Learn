@@ -149,7 +149,7 @@
       const lista = det.querySelector(".m-lista");
       const ps = progs.filter((p) => p.escalon === det.dataset.esc).sort((a, b) => (b.sintesis ? 1 : 0) - (a.sintesis ? 1 : 0));
       lista.insertAdjacentHTML("beforeend", ps.length
-        ? ps.map((p) => `<a href="#/programa/${esc(p.id)}" data-r="programa-${esc(p.id)}"${p.sintesis ? ' class="m-learn"' : ""}>${esc(p.nombre)} <span class="m-sub">${p.sintesis ? "Programa de Learn" : esc(String(p.institucion).split(",")[0])}</span><span class="m-pc" data-pc="prog-${esc(p.id)}" hidden></span></a>`).join("")
+        ? ps.map((p) => `<a href="#/programa/${esc(p.id)}" data-r="programa-${esc(p.id)}" id="menu-prog-${esc(p.id)}"${p.sintesis ? ' class="m-learn"' : ""}>${esc(p.nombre)} <span class="m-sub">${p.sintesis ? "Programa de Learn" : esc(String(p.institucion).split(",")[0])}</span><span class="m-pc" data-pc="prog-${esc(p.id)}" hidden></span></a>`).join("")
         : `<span class="m-vacio">Todavía sin programas</span>`);
     });
     setMenu(document.querySelector("#menu a.active")?.dataset.r || menuPendiente);
@@ -165,7 +165,7 @@
     if (menuEmpresasListo || !practica || !lista) return;
     menuEmpresasListo = true;
     const rs = practica.rutas || [];
-    const item = (r) => `<a href="#/practica/${esc(r.id)}" data-r="practica-${esc(r.id)}">${esc(r.titulo)} <span class="m-pc" data-pc="ruta-${esc(r.id)}" hidden></span></a>`;
+    const item = (r) => `<a href="#/practica/${esc(r.id)}" data-r="practica-${esc(r.id)}" id="menu-ruta-${esc(r.id)}">${esc(r.titulo)} <span class="m-pc" data-pc="ruta-${esc(r.id)}" hidden></span></a>`;
     const trans = rs.filter((r) => RUTAS_TRANSVERSALES.includes(r.id));
     lista.innerHTML = rs.filter((r) => !RUTAS_TRANSVERSALES.includes(r.id)).map(item).join("") + (trans.length ? `<p class="m-grupo">Temas transversales</p>${trans.map(item).join("")}` : "");
     setMenu(document.querySelector("#menu a.active")?.dataset.r || menuPendiente);
@@ -750,7 +750,7 @@
     const pct = total ? Math.round((pubTemario / total) * 100) : 0;
 
     app.innerHTML = `
-      <section class="hero">
+      <section class="hero" id="inicio-portada">
         <canvas class="helice" aria-hidden="true"></canvas>
         <span class="chip accent">Se actualiza todos los días a las 00:00 · próxima ${esc(proximaActualizacion())}</span>
         <h1>Aprendé Inteligencia Artificial, un paso por día</h1>
@@ -823,7 +823,7 @@
   }
 
   function tarjetaNoticia(n) {
-    return `<article class="card noticia" data-id="${esc(n.id)}">
+    return `<article class="card noticia" id="noticia-${esc(n.id)}" data-id="${esc(n.id)}">
       <div class="meta"><span>${esc(fechaLarga(n.fecha))}</span><span class="chip">${esc(n.categoria)}</span>${n.origen ? `<span>${esc(n.origen)}</span>` : ""}</div>
       <h3>${esc(n.titulo)}</h3>
       <div class="n-resumen">${esc(n.resumen)}</div>
@@ -860,7 +860,7 @@
         const ids = b.modulos.flatMap((m) => m.lecciones.map((l) => l.id));
         const np = ids.filter((id) => pub.has(id)).length;
         const cid = "temario-" + b.id.toLowerCase();
-        return `<section class="bloque">
+        return `<section class="bloque" id="temario-bloque-${esc(b.id.toLowerCase())}">
           <h2>Bloque ${esc(b.id)}: ${esc(b.titulo)} <span class="muted small">${np}/${ids.length}</span></h2>
           ${bloqueAvance(des.porId.get(cid), enlaceContinuar(d, av, cid))}
           ${b.modulos.map((m) => {
@@ -1170,6 +1170,8 @@
   // ---------- Un escalón de «Estudiá en Learn los programas de» ----------
   // Qué es el escalón (desarrollado en data/carreras.json → escalones) y sus programas, cada uno con la misma
   // etiqueta para comparar: duración, modalidad, país, precio y nivel, y el enlace para estudiarlo en Learn.
+  // "Qué da" → "que-da": para las clases que salen de un texto (ficha-fila-que-da)
+  const slugClase = (t) => String(t).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
   function precioFicha(k, cot) {
     if (!k) return "";
     if (k.sin_precio) return "No publica precio";
@@ -1190,43 +1192,48 @@
     const nombreDe = new Map((C.programas || []).map((p) => [p.id, p]));
     const i = (C.escalones || []).indexOf(e);
     const ant = C.escalones[i - 1], sig = C.escalones[i + 1];
-    const fila = (t, v) => (v ? `<div><dt>${esc(t)}</dt><dd>${esc(v)}</dd></div>` : "");
+    // cada fila de la etiqueta lleva la clase ficha-fila y una con su nombre (ficha-fila-duracion, ficha-fila-precio…)
+    const fila = (t, v) => (v ? `<div class="ficha-fila ficha-fila-${slugClase(t)}"><dt class="ficha-dato">${esc(t)}</dt><dd class="ficha-valor">${esc(v)}</dd></div>` : "");
     app.innerHTML = `
-      <p class="small muted no-voz migas"><a href="#/temario">Programa de Estudio Learn</a> › Programas que reúne › ${esc(e.n)}. ${esc(e.titulo)}</p>
-      <h1>${esc(e.n)}. ${esc(e.titulo)}</h1>
-      ${e.sub ? `<p class="lead">${esc(e.sub)}</p>` : ""}
-      <div class="card">${md(e.md || "")}</div>
+      <p class="small muted no-voz migas" id="escalon-migas"><a href="#/temario">Programa de Estudio Learn</a> › Programas que reúne › ${esc(e.n)}. ${esc(e.titulo)}</p>
+      <h1 id="escalon-titulo">${esc(e.n)}. ${esc(e.titulo)}</h1>
+      ${e.sub ? `<p class="lead" id="escalon-subtitulo">${esc(e.sub)}</p>` : ""}
+      <div class="card" id="escalon-explicacion">${md(e.md || "")}</div>
       ${id === "universitario" ? (() => {
         const T = d.temario || {};
         const uni = Object.values(T.fuentes || {});
         const deG = [...new Set((T.bloques || []).flatMap((b) => b.modulos.flatMap((m) => m.de || [])))].filter((x) => nombreDe.has(x));
         const nL = (T.bloques || []).filter((b) => b.id !== "N").reduce((a, b) => a + b.modulos.reduce((x, m) => x + m.lecciones.length, 0), 0);
-        return `<article class="card esc-ficha esc-learn" style="margin-top:16px">
-          <span class="p-inst"><span class="chip accent">Programa de Learn</span> Recopila ${uni.length + deG.length} programas</span>
-          <h3>${esc(T.titulo || "Programa de Estudio Learn")}</h3>
-          <p>${esc(T.descripcion || "")}</p>
-          <dl class="esc-etiqueta">${fila("Duración", `${nL} lecciones en ${(T.bloques || []).filter((b) => b.id !== "N").length} bloques, a tu ritmo`)}${fila("Modalidad", "Online, gratis")}${fila("Qué da", "Certificación de finalización de Learn por bloque. No es un título oficial.")}${fila("Sale de", uni.concat(deG.map((x) => String(nombreDe.get(x).institucion).split(",")[0])).join(" · "))}</dl>
-          <div class="btn-row no-voz"><a class="btn" href="#/temario">Estudiar el Programa de Estudio Learn</a></div>
+        return `<article class="card esc-ficha esc-learn ficha ficha-learn" id="ficha-programa-de-estudio" style="margin-top:16px">
+          <span class="p-inst ficha-institucion"><span class="chip accent">Programa de Learn</span> Recopila ${uni.length + deG.length} programas</span>
+          <h3 class="ficha-nombre">${esc(T.titulo || "Programa de Estudio Learn")}</h3>
+          <p class="ficha-descripcion">${esc(T.descripcion || "")}</p>
+          <dl class="esc-etiqueta ficha-etiqueta">${fila("Duración", `${nL} lecciones en ${(T.bloques || []).filter((b) => b.id !== "N").length} bloques, a tu ritmo`)}${fila("Modalidad", "Online, gratis")}${fila("Qué da", "Certificación de finalización de Learn por bloque. No es un título oficial.")}${fila("Sale de", uni.concat(deG.map((x) => String(nombreDe.get(x).institucion).split(",")[0])).join(" · "))}</dl>
+          <div class="ficha-pie"><div class="btn-row no-voz ficha-botones"><a class="btn ficha-btn-estudiar" id="ficha-programa-de-estudio-estudiar" href="#/temario">Estudiar el Programa de Estudio Learn</a></div></div>
         </article>`;
       })() : ""}
-      ${progs.length ? `<h2>${progs.length === 1 ? "El programa" : `Los ${progs.length} programas`} de este escalón</h2>
-        <p>Cada ficha tiene la misma etiqueta para comparar. Tocá <b>Estudialo en Learn</b> para ver sus módulos oficiales y la lección de Learn que desarrolla cada uno.</p>
-        <div class="esc-fichas">${progs.map((p) => {
+      ${progs.length ? `<h2 id="escalon-programas-titulo">${progs.length === 1 ? "El programa" : `Los ${progs.length} programas`} de este escalón</h2>
+        <p id="escalon-programas-ayuda">Cada ficha tiene la misma etiqueta para comparar. Tocá <b>Estudialo en Learn</b> para ver sus módulos oficiales y la lección de Learn que desarrolla cada uno.</p>
+        <div class="esc-fichas fichas" id="escalon-fichas">${progs.map((p) => {
           const n = (p.modulos || []).length, k = (p.modulos || []).filter((m) => leccionesMateria(m).length && leccionesMateria(m).every((x) => pubG.has(x))).length, fp = des.porId.get(p.id);
           const fuentesS = p.sintesis ? [...new Set((p.modulos || []).flatMap((m) => m.de || []))].filter((x) => nombreDe.has(x)) : [];
-          return `<article class="card esc-ficha${p.sintesis ? " esc-learn" : ""}">
-            <span class="p-inst">${p.sintesis ? `<span class="chip accent">Programa de Learn</span> Recopila ${fuentesS.length} programas de este escalón` : esc(p.institucion)}</span>
-            <h3>${esc(p.nombre)}</h3>
-            <dl class="esc-etiqueta">
+          // id de la ficha: ficha-<id del programa> (el mismo de data/carreras.json y de la dirección programa/?id=…)
+          const fid = "ficha-" + esc(p.id);
+          return `<article class="card esc-ficha ficha${p.sintesis ? " esc-learn ficha-learn" : ""}" id="${fid}" data-programa="${esc(p.id)}">
+            <span class="p-inst ficha-institucion">${p.sintesis ? `<span class="chip accent">Programa de Learn</span> Recopila ${fuentesS.length} programas de este escalón` : esc(p.institucion)}</span>
+            <h3 class="ficha-nombre">${esc(p.nombre)}</h3>
+            <dl class="esc-etiqueta ficha-etiqueta">
               ${fila("Duración", p.duracion)}${fila("Modalidad", p.modalidad)}${fila("Qué da", p.otorga)}${fila("Admisión", p.admision)}${fila("País", p.pais)}${fila("Precio", precioFicha(p.costo, C.cotizacion))}${fila("Nivel", p.nivel)}
             </dl>
-            ${(p.lineas || []).length ? `<details class="esc-lineas"><summary>Líneas de investigación (${p.lineas.length})</summary><ul>${p.lineas.map((x) => `<li>${mdInline(x)}</li>`).join("")}</ul></details>` : ""}
-            <p class="small">${n} módulos · ${k === n ? "todas las lecciones listas" : `${k} de ${n} lecciones listas`}${fp && fp.hechas ? ` · Tu avance: ${pctTexto(fp.pr)}` : ""}</p>
-            <div class="btn-row no-voz"><a class="btn" href="#/programa/${esc(p.id)}">Estudialo en Learn</a>${p.url ? `<a class="btn secondary" href="${esc(safeUrl(p.url))}" target="_blank" rel="noopener noreferrer">${Ico("externo")} Página oficial</a>` : ""}</div>
+            ${(p.lineas || []).length ? `<details class="esc-lineas ficha-lineas"><summary>Líneas de investigación (${p.lineas.length})</summary><ul>${p.lineas.map((x) => `<li>${mdInline(x)}</li>`).join("")}</ul></details>` : ""}
+            <div class="ficha-pie">
+              <p class="small ficha-modulos">${n} módulos · ${k === n ? "todas las lecciones listas" : `${k} de ${n} lecciones listas`}${fp && fp.hechas ? ` · Tu avance: ${pctTexto(fp.pr)}` : ""}</p>
+              <div class="btn-row no-voz ficha-botones"><a class="btn ficha-btn-estudiar" id="${fid}-estudiar" href="#/programa/${esc(p.id)}">Estudialo en Learn</a>${p.url && !p.sintesis ? `<a class="btn secondary ficha-btn-oficial" id="${fid}-oficial" href="${esc(safeUrl(p.url))}" target="_blank" rel="noopener noreferrer">${Ico("externo")} Página oficial</a>` : ""}</div>
+            </div>
           </article>`;
         }).join("")}</div>`
-      : `<p class="aviso">Todavía no sumamos programas a este escalón. Los vamos a ir agregando completos, como el resto de Learn: cada materia con su lección desarrollada, sus fuentes oficiales y su examen.</p>`}
-      <nav class="esc-nav btn-row no-voz" aria-label="Otros escalones">${ant ? `<a class="btn secondary" href="#/${esc(ant.id)}">← ${esc(ant.n)}. ${esc(ant.titulo)}</a>` : ""}${sig ? `<a class="btn secondary" href="#/${esc(sig.id)}">${esc(sig.n)}. ${esc(sig.titulo)} →</a>` : ""}</nav>`;
+      : `<p class="aviso" id="escalon-sin-programas">Todavía no sumamos programas a este escalón. Los vamos a ir agregando completos, como el resto de Learn: cada materia con su lección desarrollada, sus fuentes oficiales y su examen.</p>`}
+      <nav class="esc-nav btn-row no-voz" id="escalon-navegacion" aria-label="Otros escalones">${ant ? `<a class="btn secondary" id="escalon-anterior" href="#/${esc(ant.id)}">← ${esc(ant.n)}. ${esc(ant.titulo)}</a>` : ""}${sig ? `<a class="btn secondary" id="escalon-siguiente" href="#/${esc(sig.id)}">${esc(sig.n)}. ${esc(sig.titulo)} →</a>` : ""}</nav>`;
   }
 
   // ---------- Un programa de «Estudiá en Learn los programas de», módulo por módulo ----------
@@ -1252,34 +1259,34 @@
     const numero = (n) => Number(n).toLocaleString("es-AR");
     const av = avanceDe(d), contG = enlaceContinuar(d, av, p.id, true);
     app.innerHTML = `
-      <p class="small muted no-voz migas"><button type="button" class="btn-volver" data-padre="#/${esc(escP.id)}" aria-label="Volver a la página anterior">← Volver</button> ${enlaceEscalon(escP)} › ${esc(p.institucion)}</p>
-      <h1>${esc(p.nombre)}</h1>
-      <p class="lead">${esc(p.institucion)}</p>
-      <div class="car-datos">${[p.pais, p.modalidad, p.duracion, p.horas ? numero(p.horas) + " horas" : "", p.nivel ? "Nivel " + p.nivel : "", p.precio].filter(Boolean).map((x) => `<span>${esc(x)}</span>`).join("")}</div>
-      ${p.nota ? `<p class="car-nota">${mdInline(p.nota)}</p>` : ""}
-      ${[["Qué da", p.otorga], ["Admisión", p.admision]].filter((x) => x[1]).map((x) => `<p class="small"><b>${x[0]}:</b> ${mdInline(x[1])}</p>`).join("")}
-      ${(p.lineas || []).length ? `<div class="card prog-lineas"><h2 style="margin-top:0">Líneas de investigación</h2><ul>${p.lineas.map((x) => `<li>${mdInline(x)}</li>`).join("")}</ul></div>` : ""}
-      <div class="btn-row">
+      <p class="small muted no-voz migas" id="programa-migas"><button type="button" class="btn-volver" data-padre="#/${esc(escP.id)}" aria-label="Volver a la página anterior">← Volver</button> ${enlaceEscalon(escP)} › ${esc(p.institucion)}</p>
+      <h1 id="programa-titulo">${esc(p.nombre)}</h1>
+      <p class="lead" id="programa-institucion">${esc(p.institucion)}</p>
+      <div class="car-datos" id="programa-datos">${[p.pais, p.modalidad, p.duracion, p.horas ? numero(p.horas) + " horas" : "", p.nivel ? "Nivel " + p.nivel : "", p.precio].filter(Boolean).map((x) => `<span>${esc(x)}</span>`).join("")}</div>
+      ${p.nota ? `<p class="car-nota" id="programa-nota">${mdInline(p.nota)}</p>` : ""}
+      ${[["Qué da", p.otorga], ["Admisión", p.admision]].filter((x) => x[1]).map((x) => `<p class="small programa-${slugClase(x[0])}" id="programa-${slugClase(x[0])}"><b>${x[0]}:</b> ${mdInline(x[1])}</p>`).join("")}
+      ${(p.lineas || []).length ? `<div class="card prog-lineas" id="programa-lineas"><h2 style="margin-top:0">Líneas de investigación</h2><ul>${p.lineas.map((x) => `<li>${mdInline(x)}</li>`).join("")}</ul></div>` : ""}
+      <div class="btn-row" id="programa-botones">
         ${contG}
         ${primero ? `<a class="btn${contG ? " secondary" : ""}" href="#/leccion/${esc(primero.leccion)}">${hechos ? "Seguir con el módulo " + (ms.indexOf(primero) + 1) : "Empezar por el módulo " + (ms.indexOf(primero) + 1)}</a>` : ""}
         ${listos.length && hayVoz() ? botonVoz("voz-programa", `${Ico("auriculares")} Escuchar el programa módulo tras módulo`) : ""}
-        <a class="btn secondary no-voz" href="${esc(safeUrl(p.url))}" target="_blank" rel="noopener noreferrer">${Ico("externo")} Programa oficial</a>
+        ${p.sintesis ? "" /* el programa propio de Learn ya es esta página: no lleva enlace "oficial" */ : `<a class="btn secondary no-voz" id="programa-oficial" href="${esc(safeUrl(p.url))}" target="_blank" rel="noopener noreferrer">${Ico("externo")} Programa oficial</a>`}
       </div>
-      <div class="grid cols-4" style="margin-top:14px">
+      <div class="grid cols-4" id="programa-numeros" style="margin-top:14px">
         <div class="card stat"><div class="num">${ms.length}</div><div class="label">módulos</div></div>
         <div class="card stat"><div class="num">${listos.length + listasDes.length}/${ms.length}</div><div class="label">${conDes.length ? "materias listas" : "lecciones listas"}</div></div>
         <div class="card stat"><div class="num">${hechos + hechasDes}/${listos.length + listasDes.length}</div><div class="label">estudiadas por vos</div></div>
       </div>
       ${bloqueAvance(desgloseAvance(d).porId.get(p.id), enlaceContinuar(d, av, p.id))}
-      <h2>Los módulos</h2>
-      <p>Los temas de cada módulo son los que publica ${esc(p.institucion)}. La lección los desarrolla uno por uno, con ejemplos resueltos, código, errores comunes y un ejercicio.</p>
-      <ol class="prog-mods">
+      <h2 id="programa-modulos-titulo">Los módulos</h2>
+      <p id="programa-modulos-ayuda">Los temas de cada módulo son los que publica ${esc(p.institucion)}. La lección los desarrolla uno por uno, con ejemplos resueltos, código, errores comunes y un ejercicio.</p>
+      <ol class="prog-mods" id="programa-modulos">
         ${ms.map((m, i) => {
           if (!m.leccion && (m.estudialo || []).length) {
             // materia con desarrollo propio + "Estudialo en Learn" (las lecciones completas que ya están en Learn)
             const hecha = m.estudialo.every((x) => est[x]);
             const previa = ms[i - 1];
-            return `${m.area && (!previa || previa.area !== m.area) ? `<li class="pm-area"><h3>${esc(m.area)}</h3></li>` : ""}<li class="card prog-mod${hecha ? " hecha" : ""}">
+            return `${m.area && (!previa || previa.area !== m.area) ? `<li class="pm-area"><h3>${esc(m.area)}</h3></li>` : ""}<li class="card prog-mod${hecha ? " hecha" : ""}" id="modulo-${i + 1}">
             <div class="pm-cab"><span class="pm-n">Materia ${i + 1}</span>${hecha ? ` <span class="chip ok">${Ico("check")} estudiada</span>` : ""}</div>
             <h3>${esc(m.titulo)}</h3>
             <details class="pm-des" open><summary>Desarrollo de la materia</summary>${md(m.desarrollo || "")}</details>
@@ -1290,17 +1297,17 @@
           </li>`;
           }
           const ok = m.leccion && pub.has(m.leccion);
-          return `<li class="card prog-mod${ok && est[m.leccion] ? " hecha" : ""}">
+          return `<li class="card prog-mod${ok && est[m.leccion] ? " hecha" : ""}" id="modulo-${i + 1}">
             <div class="pm-cab"><span class="pm-n">Módulo ${i + 1}</span>${ok && est[m.leccion] ? ` <span class="chip ok">${Ico("check")} estudiado</span>` : ""}</div>
             <h3>${ok ? `<a href="#/leccion/${esc(m.leccion)}">${esc(m.titulo)}</a>` : esc(m.titulo)}</h3>
             ${(m.de || []).length ? `<p class="small muted pm-de">Sale de: ${m.de.map((x) => { const q = (C.programas || []).find((y) => y.id === x); return q ? `<a href="#/programa/${esc(q.id)}">${esc(String(q.institucion).split(",")[0])}</a>` : ""; }).filter(Boolean).join(" · ")}</p>` : ""}
             ${(m.temas || []).length ? `<b class="small">Temas</b><ul class="pm-temas">${m.temas.map((t) => `<li>${mdInline(t)}</li>`).join("")}</ul>` : ""}
-            ${ok ? `<a class="btn" href="#/leccion/${esc(m.leccion)}">Estudiar el módulo ${i + 1}</a>` : `<p class="small muted">La lección de este módulo se está escribiendo.</p>`}
+            ${ok ? `<a class="btn pm-btn-estudiar" href="#/leccion/${esc(m.leccion)}">Estudiar el módulo ${i + 1}</a>` : `<p class="small muted">La lección de este módulo se está escribiendo.</p>`}
           </li>`;
         }).join("")}
       </ol>
-      ${(p.lecciones || []).length ? `<div class="car-chips no-voz"><span class="small muted">Para repasar, en la carrera de esta web:</span> ${p.lecciones.filter((id) => tit.has(id)).map((id) => `<a href="#/leccion/${esc(id)}" title="${esc(tit.get(id))}">${esc(id)}</a>`).join("")}</div>` : ""}
-      ${p.verificado ? `<p class="small muted" style="margin-top:24px">Temario revisado el ${esc(fechaLarga(p.verificado))} en la página oficial.</p>` : ""}`;
+      ${(p.lecciones || []).length ? `<div class="car-chips no-voz" id="programa-repasar"><span class="small muted">Para repasar, en la carrera de esta web:</span> ${p.lecciones.filter((id) => tit.has(id)).map((id) => `<a href="#/leccion/${esc(id)}" title="${esc(tit.get(id))}">${esc(id)}</a>`).join("")}</div>` : ""}
+      ${p.verificado ? `<p class="small muted" id="programa-revisado" style="margin-top:24px">Temario revisado el ${esc(fechaLarga(p.verificado))} en la página oficial.</p>` : ""}`;
     app.querySelector(".voz-programa")?.addEventListener("click", () => escucharLecciones(indice, primero && primero.leccion, "programa"));
   }
 
@@ -1343,12 +1350,12 @@
     }
 
     app.innerHTML = `
-      <article class="leccion">
-        <div class="leccion-head">
-          <p class="small muted no-voz migas"><button type="button" class="btn-volver" data-padre="${infoG ? "#/programa/" + esc(infoG.programa.id) : infoC ? "#/carreras" : infoP ? "#/practica/" + esc(infoP.ruta.id) : "#/temario"}" aria-label="Volver a la página anterior">← Volver</button> ${infoG ? `${enlaceEscalon(escalonDe(carreras, infoG.programa))} › <a href="#/programa/${esc(infoG.programa.id)}">${esc(infoG.programa.institucion)} · ${esc(infoG.programa.nombre)}</a> › Módulo ${infoG.n}` : infoC ? `<a href="#/carreras">Carrera de AI Engineer</a> › <a href="#/carreras/${esc(infoC.modulo.id)}">${esc(infoC.modulo.titulo)}</a>` : infoP ? `<a href="#/practica">Programa de Empresas</a> › <a href="#/practica/${esc(infoP.ruta.id)}">${esc(infoP.ruta.titulo)}</a>` : `<a href="#/temario${info ? "/" + esc(info.modulo.id) : ""}">Programa de Estudio Learn</a> › ${esc(info ? info.modulo.titulo : (L.modulo || "Novedades"))}`}${info && (infoG || infoC || infoP) ? ` <a class="volver-learn" href="#/temario/${esc(info.modulo.id)}">${Ico("anterior")} Volver al Programa de Estudio Learn</a>` : ""}</p>
-          <h1>${esc(L.titulo)}</h1>
-          ${L.subtitulo ? `<p class="lead">${esc(L.subtitulo)}</p>` : ""}
-          <div>
+      <article class="leccion" id="leccion">
+        <div class="leccion-head" id="leccion-cabecera">
+          <p class="small muted no-voz migas" id="leccion-migas"><button type="button" class="btn-volver" data-padre="${infoG ? "#/programa/" + esc(infoG.programa.id) : infoC ? "#/carreras" : infoP ? "#/practica/" + esc(infoP.ruta.id) : "#/temario"}" aria-label="Volver a la página anterior">← Volver</button> ${infoG ? `${enlaceEscalon(escalonDe(carreras, infoG.programa))} › <a href="#/programa/${esc(infoG.programa.id)}">${esc(infoG.programa.institucion)} · ${esc(infoG.programa.nombre)}</a> › Módulo ${infoG.n}` : infoC ? `<a href="#/carreras">Carrera de AI Engineer</a> › <a href="#/carreras/${esc(infoC.modulo.id)}">${esc(infoC.modulo.titulo)}</a>` : infoP ? `<a href="#/practica">Programa de Empresas</a> › <a href="#/practica/${esc(infoP.ruta.id)}">${esc(infoP.ruta.titulo)}</a>` : `<a href="#/temario${info ? "/" + esc(info.modulo.id) : ""}">Programa de Estudio Learn</a> › ${esc(info ? info.modulo.titulo : (L.modulo || "Novedades"))}`}${info && (infoG || infoC || infoP) ? ` <a class="volver-learn" href="#/temario/${esc(info.modulo.id)}">${Ico("anterior")} Volver al Programa de Estudio Learn</a>` : ""}</p>
+          <h1 id="leccion-titulo">${esc(L.titulo)}</h1>
+          ${L.subtitulo ? `<p class="lead" id="leccion-subtitulo">${esc(L.subtitulo)}</p>` : ""}
+          <div id="leccion-datos" class="leccion-datos">
             <span class="chip">${esc(id)}</span>
             <span class="chip">${Ico("reloj")} ${esc(L.minutos || 5)} min</span>
             ${L.nivel ? `<span class="chip nivel-${esc(L.nivel)}">${infoP ? esc(nombreNivel(practica, L.nivel)) : "Nivel: " + esc(L.nivel)}</span>` : ""}
@@ -1356,26 +1363,27 @@
             ${L.verificado ? `<span class="chip ok" title="Las herramientas cambian rápido: si algo no coincide, mandá a la fuente oficial">${Ico("check")} Comparado con fuentes oficiales el ${esc(fechaLarga(L.verificado))}</span>` : ""}
             ${est[id] ? `<span class="chip ok">${Ico("check")} estudiada</span>` : ""}
           </div>
-          ${hayVoz() ? `<div class="btn-row voz-acciones no-voz">${botonVoz("voz-leccion", `${Ico("parlante")} Escuchar la lección`)}${botonVoz("voz-seguidas", `${Ico("auriculares")} Escuchar desde acá, lección tras lección`)}</div>` : ""}
+          ${hayVoz() ? `<div class="btn-row voz-acciones no-voz" id="leccion-escuchar">${botonVoz("voz-leccion", `${Ico("parlante")} Escuchar la lección`)}${botonVoz("voz-seguidas", `${Ico("auriculares")} Escuchar desde acá, lección tras lección`)}</div>` : ""}
         </div>
-        ${L.objetivos?.length ? `<div class="card"><b>Al terminar vas a poder:</b><ul class="objetivos" data-voz-antes="Al terminar vas a poder:">${L.objetivos.map((o) => `<li>${mdInline(o)}</li>`).join("")}</ul></div>` : ""}
+        ${L.objetivos?.length ? `<div class="card leccion-objetivos" id="leccion-objetivos"><b>Al terminar vas a poder:</b><ul class="objetivos" data-voz-antes="Al terminar vas a poder:">${L.objetivos.map((o) => `<li>${mdInline(o)}</li>`).join("")}</ul></div>` : ""}
         <div id="bloques-l"></div>
-        ${L.resumen?.length ? `<div class="bloque-l card"><h3 style="margin-top:0">En resumen</h3><ul>${L.resumen.map((r) => `<li>${mdInline(r)}</li>`).join("")}</ul></div>` : ""}
-        ${L.glosario?.length ? `<div class="bloque-l card"><h3 style="margin-top:0">Glosario (español · inglés)</h3><dl class="glosario">${L.glosario.map((g) => `<dt>${esc(g.es)} <span class="en">· ${esc(g.en)}</span></dt><dd>${mdInline(g.def)}</dd>`).join("")}</dl></div>` : ""}
+        ${L.resumen?.length ? `<div class="bloque-l card leccion-resumen" id="leccion-resumen"><h3 style="margin-top:0">En resumen</h3><ul>${L.resumen.map((r) => `<li>${mdInline(r)}</li>`).join("")}</ul></div>` : ""}
+        ${L.glosario?.length ? `<div class="bloque-l card leccion-glosario" id="leccion-glosario"><h3 style="margin-top:0">Glosario (español · inglés)</h3><dl class="glosario">${L.glosario.map((g) => `<dt>${esc(g.es)} <span class="en">· ${esc(g.en)}</span></dt><dd>${mdInline(g.def)}</dd>`).join("")}</dl></div>` : ""}
         ${L.quiz?.length ? `<div class="bloque-l card quiz" id="quiz" data-voz="Al final hay un cuestionario para responder en pantalla."><h3 style="margin-top:0">Ponete a prueba</h3></div>` : ""}
-        ${L.videos?.length ? `<div class="bloque-l card videos-l" data-voz="Hay videos de YouTube para entender mejor el tema, que están en pantalla."><h3 style="margin-top:0">${Ico("play")} Videos para entenderlo mejor</h3><p class="small muted no-voz">Cuando la teoría no alcanza, un video ayuda. Tocá uno para verlo acá mismo.</p><div class="videos-grid no-voz">${L.videos.map(fichaVideo).join("")}</div></div>` : ""}
-        ${L.fuentes?.length ? `<div class="bloque-l" data-voz="La lección termina con las fuentes para profundizar, que están en pantalla."><h3>Para profundizar (fuentes)</h3><ul>${L.fuentes.map((f) => `<li><a href="${esc(safeUrl(f.url))}" target="_blank" rel="noopener noreferrer">${esc(f.nombre)}</a>${f.nota ? ` · <span class="muted">${esc(f.nota)}</span>` : ""}</li>`).join("")}</ul></div>` : ""}
-        <div class="btn-row" style="margin-top:20px">
+        ${L.videos?.length ? `<div class="bloque-l card videos-l" id="leccion-videos" data-voz="Hay videos de YouTube para entender mejor el tema, que están en pantalla."><h3 style="margin-top:0">${Ico("play")} Videos para entenderlo mejor</h3><p class="small muted no-voz">Cuando la teoría no alcanza, un video ayuda. Tocá uno para verlo acá mismo.</p><div class="videos-grid no-voz">${L.videos.map(fichaVideo).join("")}</div></div>` : ""}
+        ${L.fuentes?.length ? `<div class="bloque-l leccion-fuentes" id="leccion-fuentes" data-voz="La lección termina con las fuentes para profundizar, que están en pantalla."><h3>Para profundizar (fuentes)</h3><ul>${L.fuentes.map((f) => `<li><a href="${esc(safeUrl(f.url))}" target="_blank" rel="noopener noreferrer">${esc(f.nombre)}</a>${f.nota ? ` · <span class="muted">${esc(f.nota)}</span>` : ""}</li>`).join("")}</ul></div>` : ""}
+        <div class="btn-row" id="leccion-marcar-fila" style="margin-top:20px">
           <button class="btn ${est[id] ? "secondary" : "ok"}" id="marcar">${est[id] ? "Desmarcar como estudiada" : `${Ico("check")} Marcar como estudiada`}</button>
         </div>
-        <div class="nav-lecciones">
-          ${prev ? `<a class="btn secondary" href="#/leccion/${esc(prev.id)}">← ${esc(prev.titulo)}</a>` : "<span></span>"}
-          ${next ? `<a class="btn secondary" href="#/leccion/${esc(next.id)}">${esc(next.titulo)} →</a>` : "<span></span>"}
+        <div class="nav-lecciones" id="leccion-navegacion">
+          ${prev ? `<a class="btn secondary" id="leccion-anterior" href="#/leccion/${esc(prev.id)}">← ${esc(prev.titulo)}</a>` : "<span></span>"}
+          ${next ? `<a class="btn secondary" id="leccion-siguiente" href="#/leccion/${esc(next.id)}">${esc(next.titulo)} →</a>` : "<span></span>"}
         </div>
       </article>`;
 
     const cont = document.getElementById("bloques-l");
-    for (const b of L.bloques || []) cont.appendChild(renderBloque(b));
+    // cada bloque de la lección: id bloque-1, bloque-2… en orden, y la clase de su tipo (texto, codigo, tabla…)
+    (L.bloques || []).forEach((b, k) => { const el = renderBloque(b); el.id = "bloque-" + (k + 1); cont.appendChild(el); });
     renderMermaid(cont);
     if (L.quiz?.length) renderQuiz(document.getElementById("quiz"), id, L.quiz);
     await diccionario();
@@ -2397,6 +2405,7 @@
     const h = rutaMostrada.replace(/^#\/?/, "");
     const [ruta, param] = h.split("/");
     const r = ruta || "inicio";
+    app.dataset.vista = r; // qué página es (docs/ids-y-clases.md)
     if (hayVoz()) Voz.alNavegar(r, param ? decodeURIComponent(param) : null);
     // si la voz va a leer (o ya está leyendo) esta lección, ella decide dónde se para la página
     const lid = r === "leccion" && param ? decodeURIComponent(param) : null;

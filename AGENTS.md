@@ -28,6 +28,7 @@ Este es el punto de entrada. Si sos una IA o una persona nueva, leé este archiv
 | Cursos certificables | tools/cursos.py (la web arma la misma lista en app.js) |
 | Bancos del examen final | data/examenes/<curso>.json |
 | Códigos de Certificación verificados | data/certificaciones.json |
+| Ids y clases de cada parte de la web (para señalar qué cambiar) | docs/ids-y-clases.md |
 
 Si un dato aparece en dos lugares y no coinciden, vale el de esta tabla y se corrige el otro.
 
@@ -65,6 +66,7 @@ Si un dato aparece en dos lugares y no coinciden, vale el de esta tabla y se cor
 - **Diccionario**: cada variante (en minúsculas) pertenece a un solo término.
 - **Versiones**: `MAYOR.MENOR.ARREGLO` (ver el encabezado de CHANGELOG.md). Cada subida que cambia la web lleva su entrada en CHANGELOG.md.
 - **Caché**: al cambiar CSS, JS o datos que la web cachea, subí el `?v=` en `index.html` a la versión nueva y corré `python3 tools/paginas.py`, que copia `index.html` a las páginas de cada sección.
+- **Ids y clases**: todo grupo nuevo de la web lleva id o clase con el esquema de [docs/ids-y-clases.md](docs/ids-y-clases.md) (en español, `zona-parte`) y se suma a esa lista. Con `?ids` en la dirección la web muestra el nombre de lo que señalás.
 - **Fechas y horas**: de Argentina (UTC-3).
 - **`tools/pendientes_programas.txt`** solo se achica: un módulo sale de ahí cuando su lección está publicada.
 
