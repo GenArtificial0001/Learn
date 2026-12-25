@@ -25,11 +25,11 @@ Se revisa tema por tema, por tandas de hasta 40 temas de un mismo programa (data
 
 ## Avance
 
-Temas a revisar: 3773 (más 67 requisitos administrativos que no se revisan). Revisados: 1105.
+Temas a revisar: 3897 (más 67 requisitos administrativos que no se revisan). Revisados: 1105.
 
 | Escalón | Temas | Revisados |
 |---|---|---|
-| maestrias | 372 | 372 |
+| maestrias | 496 | 372 |
 | posgrados | 456 | 456 |
 | doctorado | 237 | 237 |
 | universitario | 747 | 10 |
@@ -188,6 +188,10 @@ Resultados: completo: 338, superficial: 279, mal_vinculado: 462, sin_leccion: 26
 | cursos-52 | hugging-face-robotics-course | 35 | pendiente |  |
 | cursos-53 | upenn-robotics-specialization | 26 | pendiente |  |
 | cursos-54 | northwestern-modern-robotics | 25 | pendiente |  |
+| maestrias-17 | lidr-master-ai-engineering | 40 | en curso | Claude Duet |
+| maestrias-18 | lidr-master-ai-engineering | 40 | en curso | Claude Duet |
+| maestrias-19 | lidr-master-ai-engineering | 40 | en curso | Claude Duet |
+| maestrias-20 | lidr-master-ai-engineering | 4 | en curso | Claude Duet |
 
 ## Incompletos (numerados)
 
