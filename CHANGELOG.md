@@ -10,6 +10,11 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.91.3] - 2026-12-25
+
+### Arreglado
+- **Menú un poco más ancho (de 264 a 300 px).** Con el ícono en todos los escalones, palabras como "Especializaciones" o "Certificaciones" no entraban enteras y se cortaban por la mitad. Ahora entran completas, con el porcentaje y la flecha alineados a la derecha.
+
 ## [1.91.2] - 2026-12-25
 
 ### Arreglado
