@@ -91,17 +91,17 @@ Resultados: completo: 400, superficial: 298, mal_vinculado: 505, sin_leccion: 26
 | doctorado-10 | utokyo-doctorado-informatica | 15 | hecha | Claude Duet |
 | doctorado-11 | kyoto-doctorado-informatica | 13 | hecha | Claude Duet |
 | doctorado-12 | uba-doctorado-ciencias-computacion | 23 | hecha | Claude Duet |
-| universitario-01 | stanford-cs329z | 22 | pendiente |  |
-| universitario-02 | stanford-cs224g | 40 | pendiente |  |
-| universitario-03 | stanford-cs224g | 22 | pendiente |  |
+| universitario-01 | stanford-cs329z | 22 | en curso | Claude Duet |
+| universitario-02 | stanford-cs224g | 40 | en curso | Claude Duet |
+| universitario-03 | stanford-cs224g | 22 | en curso | Claude Duet |
 | universitario-04 | stanford-cs336 | 40 | pendiente |  |
 | universitario-05 | stanford-cs336 | 40 | pendiente |  |
 | universitario-06 | stanford-cs336 | 40 | pendiente |  |
 | universitario-07 | stanford-cs336 | 29 | pendiente |  |
 | universitario-08 | stanford-cme295 | 40 | pendiente |  |
-| universitario-09 | stanford-cme295 | 9 | pendiente |  |
-| universitario-10 | cmu-11-868-llm-systems | 36 | pendiente |  |
-| universitario-11 | berkeley-agentic-ai | 14 | pendiente |  |
+| universitario-09 | stanford-cme295 | 9 | en curso | Claude Duet |
+| universitario-10 | cmu-11-868-llm-systems | 36 | en curso | Claude Duet |
+| universitario-11 | berkeley-agentic-ai | 14 | en curso | Claude Duet |
 | universitario-12 | cmu-bs-ai | 40 | pendiente |  |
 | universitario-13 | cmu-bs-ai | 40 | pendiente |  |
 | universitario-14 | cmu-bs-ai | 14 | pendiente |  |
@@ -305,4 +305,4 @@ Las lecciones nuevas de esta revisión usan los ids L-500 a L-999 (tipo temario)
 
 ## Próximo paso
 
-Tomar la tanda universitario-01 con `python3 tools/revision_programa.py tomar universitario-01 --por "<nombre>"`, subir solo el status, y revisar y escribir sus temas como dice el método. Al terminar: `cargar` los resultados, validar, subir y dejar este archivo actualizado.
+Tomar la tanda universitario-04 con `python3 tools/revision_programa.py tomar universitario-04 --por "<nombre>"`, subir solo el status, y revisar y escribir sus temas como dice el método. Al terminar: `cargar` los resultados, validar, subir y dejar este archivo actualizado.
