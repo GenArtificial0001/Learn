@@ -1,0 +1,547 @@
+{
+  "id": "L-703",
+  "titulo": "Costo y latencia de una aplicación con LLM: anatomía de la latencia, caché de prompts, lotes, cascadas y enrutadores",
+  "subtitulo": "Vas a poder calcular cuánto cuesta y cuánto tarda cada llamada de tu producto, y elegir la palanca que de verdad mueve cada número.",
+  "modulo": "Evaluación, seguridad y producción de apps de IA",
+  "minutos": 50,
+  "nivel": "intermedio",
+  "objetivos": [
+    "Descomponer la latencia de una llamada en **TTFT** (red, cola y prefill) y **TPOT** por token de salida, y su costo en tokens de entrada, de caché y de salida",
+    "Calcular a mano y con código el costo y la latencia de una llamada y de mil llamadas",
+    "Diseñar un prompt para la **caché de prompts** y calcular su punto de equilibrio",
+    "Decidir cuándo usar el **procesamiento por lotes** y combinarlo con la caché",
+    "Comparar una **cascada de modelos** (FrugalGPT) con un **enrutador previo** (RouteLLM) en costo, acierto y latencia de cola",
+    "Medir con p50 y p95 y presupuestar la latencia por paso"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en esta lección",
+      "md": "En la clase 3 de CS 224G de Stanford (*LLMs, LMMs & Reasoning Models 2026*) aparece un tema con nombre corto y consecuencias largas: los **compromisos entre costo y latencia**. En [C-1103](#/leccion/C-1103) lo vimos para un caso puntual, cuánto cuestan y cuánto tardan los tokens de razonamiento. Acá lo desarrollamos completo, como lo necesita quien diseña y opera una aplicación con LLM: de dónde sale cada segundo de espera y cada dólar de la factura, y qué palancas los mueven.\n\nEl recorrido: primero un **modelo de latencia** (cola, procesamiento del prompt, primer token y generación token por token) y un **modelo de costo** (tokens de entrada, de salida, escritos y leídos de caché, y descuento por lotes). Con eso armamos una calculadora que corre y compara estrategias. Después vemos en detalle tres palancas que cambian el orden de magnitud: la **caché de prompts**, el **procesamiento por lotes** y la combinación de modelos con **cascadas y enrutadores** (FrugalGPT y RouteLLM). Cerramos con cómo medir (p50 y p95), los siete principios de latencia de la guía de OpenAI, errores comunes y un ejercicio con solución.\n\nConecta con varias lecciones: el muestreo y la temperatura de [L-044](#/leccion/L-044), los tokens de razonamiento de [L-052](#/leccion/L-052), el cómputo en tiempo de inferencia de [L-940](#/leccion/L-940), la latencia de cola y los percentiles de [L-067](#/leccion/L-067). Lo que pasa adentro del servidor (prefill, decode, caché KV, lotes continuos) está en las lecciones de sistemas para LLM, por ejemplo [C-1703](#/leccion/C-1703) y [C-1513](#/leccion/C-1513); acá miramos la aplicación desde afuera, como cliente de una API."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "La intuición: dos facturas que no se mueven juntas",
+      "md": "Toda llamada a un LLM te pasa dos facturas: una en **dinero** y otra en **tiempo**. La trampa es que no dependen de lo mismo.\n\n- El **dinero** depende de cuántos tokens mandás y cuántos recibís, cada uno con su precio. En casi todas las listas de precios el token de salida cuesta varias veces más que el de entrada, pero como los prompts de una aplicación real son largos (instrucciones, herramientas, documentos recuperados, historial), la entrada suele pesar mucho en la factura.\n- El **tiempo** depende sobre todo de cuántos tokens **genera** el modelo, porque los genera de a uno: cada token de salida necesita una pasada completa por la red. La entrada, en cambio, se procesa en paralelo y pesa poco por token.\n\nResultado: recortar el prompt baja mucho la factura y poco la espera; recortar la respuesta baja mucho la espera y algo la factura. Si no tenés en la cabeza este doble modelo, optimizás lo que no duele. Un ejemplo de todos los días: un asistente que manda 6.000 tokens de contexto y contesta 400. Con los números ilustrativos de esta lección, la salida es el 25 % del costo pero el **81 % de la latencia**."
+    },
+    {
+      "tipo": "analogia",
+      "titulo": "La cocina de un restaurante",
+      "md": "Pedís un menú de pasos. La cocina primero lee la comanda y prepara los ingredientes de todos los platos a la vez (eso es procesar el prompt: rápido y en paralelo). Después sirve los platos **de a uno**, y cada plato tarda lo mismo (eso es generar tokens). Si el restaurante está lleno, antes de todo esperás que te tomen el pedido (la cola). El primer plato que llega marca cuándo dejás de sentir hambre (el tiempo al primer token); el último, cuándo terminás de comer (la latencia total).\n\nLa *mise en place* es la caché de prompts: si la salsa base ya está hecha de la mañana, no se vuelve a preparar y es más barata. Pedir para llevar y retirarlo más tarde es el procesamiento por lotes: la cocina lo hace cuando tiene un hueco y te cobra la mitad. Y mandar primero los pedidos simples al ayudante y solo los complicados al chef es una cascada de modelos."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "El modelo de latencia y el modelo de costo de una llamada",
+      "tex": "T_{\\text{total}} \\approx \\underbrace{T_{\\text{red}} + T_{\\text{cola}} + \\frac{n_{\\text{in}}^{\\text{nuevos}}}{v_{\\text{prefill}}}}_{\\text{TTFT}} \\; + \\; (n_{\\text{out}} - 1)\\cdot \\text{TPOT} \\qquad\\quad C = \\frac{n_{\\text{in}}^{\\text{nuevos}}\\,p_{\\text{in}} \\cdot m_{\\text{escr}} + n_{\\text{cache}}\\,p_{\\text{in}}\\cdot m_{\\text{lect}} + n_{\\text{out}}\\,p_{\\text{out}}}{10^{6}} \\cdot m_{\\text{lote}}",
+      "pie": "TTFT: tiempo al primer token. TPOT: tiempo por token de salida. v_prefill: tokens de entrada procesados por segundo. Precios p en US$ por millón de tokens. Multiplicadores de la documentación de Anthropic: escritura en caché ×1,25 (5 minutos) o ×2 (1 hora), lectura ×0,1 por defecto, lote ×0,5. Es un modelo de primer orden: sirve para razonar y comparar, no reemplaza medir."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Cómo leer las dos fórmulas",
+      "md": "**La latencia tiene dos partes.** El **TTFT** (*time to first token*) es lo que esperás hasta ver la primera palabra: viaje por la red, espera en la cola del proveedor y procesamiento del prompt (*prefill*). El prefill crece con los tokens de entrada **nuevos**; lo que ya estaba en caché casi no se recalcula. Después viene la generación: cada token de salida suma un **TPOT** (*time per output token*), del orden de centésimas de segundo en un modelo grande. Por eso $(n_{out}-1)\\cdot$TPOT domina casi siempre: 400 tokens a 0,02 s son 8 segundos.\n\n**Con *streaming* cambia la latencia percibida, no la total.** Si mostrás los tokens a medida que llegan, el usuario empieza a leer en el TTFT. Para un chat, el TTFT es la métrica que se siente; para una tarea que necesita la respuesta entera (extraer un JSON, llamar una herramienta), manda la total.\n\n**Los modelos de razonamiento agregan tokens que no ves.** Los tokens de razonamiento son salida: suman TPOT y se cobran a precio de salida ([C-1103](#/leccion/C-1103), [L-052](#/leccion/L-052)). En la fórmula, $n_{out}$ incluye el razonamiento.\n\n**El costo tiene cuatro precios.** Tokens nuevos de entrada (con recargo si los escribís en caché), tokens leídos de caché (con descuento), tokens de salida y, si mandás la llamada en un lote asíncrono, un descuento sobre todo. En la API de Anthropic los ves por separado en el objeto `usage`: `input_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens` y `output_tokens`. Guardalos en cada llamada: sin ese registro no hay forma de saber de dónde sale la factura."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Una llamada a la API, de punta a punta",
+      "mermaid": "sequenceDiagram\n  participant U as Usuario\n  participant A as Tu aplicación\n  participant P as API del proveedor\n  U->>A: Pregunta\n  A->>A: Arma el contexto (caché, RAG, historial)\n  A->>P: Pedido con n_in tokens\n  Note over P: Cola + prefill de los tokens nuevos\n  P-->>A: Primer token (TTFT)\n  A-->>U: Empieza a mostrar (streaming)\n  loop Un token por vez, cada uno TPOT\n    P-->>A: Token siguiente\n    A-->>U: Token siguiente\n  end\n  P-->>A: Fin y usage (tokens de entrada, caché y salida)\n  A->>A: Registra costo y latencia",
+      "pie": "El usuario deja de esperar en el TTFT si hay streaming; la aplicación necesita la respuesta completa si tiene que validarla o pasarla a una herramienta."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: costo y latencia de un asistente",
+      "md": "Un asistente manda **6.000 tokens de entrada**, de los cuales **5.000 son un prefijo fijo** (instrucciones, definiciones de herramientas y manual del producto) y 1.000 cambian (historial y pregunta). Contesta **400 tokens**. Precios y velocidades **ilustrativos** de un modelo grande: US$ 3 por millón de entrada, US$ 15 por millón de salida, TTFT base de 0,40 s, prefill de 4.000 tokens por segundo y TPOT de 0,02 s.",
+      "pasos": [
+        "Costo base: 6.000 × 3 = 18.000 y 400 × 15 = 6.000. Suma 24.000; dividido un millón, US$ 0,024 por llamada, US$ 24 cada mil.",
+        "Qué parte es salida: 6.000 / 24.000 = 25 % del costo. La entrada pesa más aunque su token sea cinco veces más barato, porque hay quince veces más tokens de entrada.",
+        "Latencia base: TTFT = 0,40 + 6.000 / 4.000 = 1,90 s. Generación = 399 × 0,02 = 7,98 s. Total 9,88 s; la generación es 7,98 / 9,88 = 81 %.",
+        "Con caché del prefijo (ya escrito por una llamada anterior): 1.000 nuevos × 3 = 3.000; 5.000 leídos × 3 × 0,1 = 1.500; salida 6.000. Suma 10.500: US$ 10,50 cada mil, 56 % menos.",
+        "Latencia con caché: TTFT = 0,40 + 1.000 / 4.000 = 0,65 s. El total baja a 0,65 + 7,98 = 8,63 s: la caché casi no toca la generación.",
+        "Mitad de salida (200 tokens, sin caché): costo 18.000 + 3.000 = 21.000, US$ 21 cada mil (solo 12,5 % menos), pero la latencia baja a 1,90 + 199 × 0,02 = 5,88 s (40 % menos).",
+        "Conclusión: la caché es la palanca del **costo** y del TTFT; acortar la salida es la palanca de la **latencia total**. Se combinan, no compiten."
+      ]
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "costo_latencia.py: la calculadora con cinco estrategias",
+      "codigo": "# Calculadora de costo y latencia de una llamada a un LLM (precios y velocidades ILUSTRATIVOS)\nMODELOS = {\n    # US$ por millón de tokens y velocidades de juguete\n    \"grande\": {\"p_in\": 3.00, \"p_out\": 15.00, \"ttft_base\": 0.40, \"prefill_tps\": 4000, \"tpot\": 0.020},\n    \"chico\":  {\"p_in\": 0.25, \"p_out\": 1.25,  \"ttft_base\": 0.20, \"prefill_tps\": 12000, \"tpot\": 0.008},\n}\nESCRITURA, LECTURA, LOTE = 1.25, 0.10, 0.50   # multiplicadores de la documentación de Anthropic\n\ndef llamada(m, n_in, n_out, cacheados=0, escribe_cache=False, lote=False):\n    M = MODELOS[m]\n    nuevos = n_in - cacheados\n    costo_in = nuevos * M[\"p_in\"] * (ESCRITURA if escribe_cache else 1) + cacheados * M[\"p_in\"] * LECTURA\n    costo = (costo_in + n_out * M[\"p_out\"]) / 1e6\n    if lote:\n        costo *= LOTE\n    ttft = M[\"ttft_base\"] + nuevos / M[\"prefill_tps\"]        # lo cacheado casi no se recalcula\n    total = ttft + (n_out - 1) * M[\"tpot\"]\n    return costo, ttft, total\n\nN_IN, N_OUT, FIJO = 6000, 400, 5000   # 5.000 de los 6.000 tokens de entrada son prefijo fijo\ncasos = {\n    \"1. Base (grande)\":              llamada(\"grande\", N_IN, N_OUT),\n    \"2. Salida a la mitad\":          llamada(\"grande\", N_IN, N_OUT // 2),\n    \"3. Con caché del prefijo\":      llamada(\"grande\", N_IN, N_OUT, cacheados=FIJO),\n    \"4. Caché + lote (asíncrono)\":   llamada(\"grande\", N_IN, N_OUT, cacheados=FIJO, lote=True),\n    \"5. Modelo chico\":               llamada(\"chico\", N_IN, N_OUT),\n}\nprint(f\"{'Estrategia':30}{'US$/1000':>10}{'TTFT s':>8}{'total s':>9}\")\nfor k, (c, t1, t) in casos.items():\n    if \"lote\" in k:   # asíncrono: la respuesta llega en minutos u horas (hasta 24 h)\n        print(f\"{k:30}{1000*c:10.2f}{'asínc.':>8}{'asínc.':>9}\")\n    else:\n        print(f\"{k:30}{1000*c:10.2f}{t1:8.2f}{t:9.2f}\")\n\nc, t1, t = casos[\"1. Base (grande)\"]\nprint(f\"\\nEn la base, la salida es {N_OUT*15/(N_IN*3+N_OUT*15):.0%} del costo y {(t-t1)/t:.0%} de la latencia\")",
+      "salida": "Estrategia                      US$/1000  TTFT s  total s\n1. Base (grande)                   24.00    1.90     9.88\n2. Salida a la mitad               21.00    1.90     5.88\n3. Con caché del prefijo           10.50    0.65     8.63\n4. Caché + lote (asíncrono)         5.25  asínc.   asínc.\n5. Modelo chico                     2.00    0.70     3.89\n\nEn la base, la salida es 25% del costo y 81% de la latencia",
+      "pie": "Precios y velocidades ilustrativos (no son de un modelo en particular); los multiplicadores de caché y lote son los que documenta Anthropic. La fila con caché supone que el prefijo ya fue escrito por una llamada anterior (régimen estable). El lote no tiene latencia interactiva: la respuesta llega cuando termina el lote."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Costo de mil llamadas según la estrategia",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "Base (grande)",
+            "Salida a la mitad",
+            "Caché del prefijo",
+            "Caché + lote",
+            "Modelo chico"
+          ],
+          "datasets": [
+            {
+              "label": "US$ cada 1.000 llamadas",
+              "data": [
+                24.0,
+                21.0,
+                10.5,
+                5.25,
+                2.0
+              ]
+            }
+          ]
+        },
+        "options": {
+          "plugins": {
+            "legend": {
+              "position": "bottom"
+            }
+          }
+        }
+      },
+      "pie": "Calculado con costo_latencia.py (precios ilustrativos). Las palancas que más mueven el costo son la caché, el lote y el tamaño del modelo; acortar la salida mueve sobre todo la latencia."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Caché de prompts: cómo funciona y cuándo conviene",
+      "md": "Muchas llamadas de una aplicación empiezan igual: las mismas instrucciones, las mismas herramientas, el mismo manual. La **caché de prompts** guarda el resultado de procesar ese **prefijo** para no recalcularlo. Lo que documenta Anthropic, que conviene conocer porque las reglas son parecidas en otros proveedores:\n\n- **Es por prefijo exacto.** El prefijo se arma en el orden `tools` → `system` → `messages`; si cambia algo en un nivel, se invalida ese nivel y todo lo que viene después. Por eso lo fijo va adelante y lo variable (la pregunta, la fecha, el nombre del usuario) al final. Una fecha con segundos al principio del prompt de sistema rompe la caché en cada llamada.\n- **Escribir cuesta más, leer cuesta mucho menos.** Escribir en la caché de 5 minutos cuesta 1,25 veces el precio de entrada; la de 1 hora, 2 veces; leer, 0,1 veces por defecto (en algunos modelos nuevos, todavía menos).\n- **Dura poco.** La duración por defecto es 5 minutos y cada uso la renueva sin costo. Si tus pedidos llegan cada 20 minutos, la caché de 5 minutos expira siempre: o usás la de 1 hora o no cacheás.\n- **Tiene mínimos y topes.** Hay un largo mínimo cacheable que depende del modelo (de 512 a 4.096 tokens según la tabla de la documentación) y hasta 4 puntos de corte `cache_control` por pedido.\n- **Se verifica en `usage`.** Si `cache_read_input_tokens` da 0 en la segunda llamada, algo cambió en el prefijo.\n\nLa caché también baja la latencia: lo leído no pasa por el prefill completo, así que el TTFT de un prompt largo puede caer mucho. Ojo con una confusión frecuente: esta caché guarda el **procesamiento del prompt**, no la respuesta. La **caché semántica**, que devuelve una respuesta guardada para una pregunta parecida, es otra cosa, más riesgosa: puede contestar con datos viejos o de otro caso."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "Punto de equilibrio de la caché",
+      "tex": "\\underbrace{1 + k}_{\\text{sin caché}} \\;>\\; \\underbrace{m_{\\text{escr}} + 0{,}1\\,k}_{\\text{con caché}} \\iff k > \\frac{m_{\\text{escr}} - 1}{0{,}9} \\qquad m_{\\text{escr}} = 1{,}25 \\Rightarrow k > 0{,}28 \\qquad m_{\\text{escr}} = 2 \\Rightarrow k > 1{,}11",
+      "pie": "Costo del prefijo, en unidades de 'procesarlo una vez a precio normal', si se usa una vez para escribir y k veces más para leer dentro de la duración de la caché. Con la de 5 minutos alcanza con una sola reutilización; con la de 1 hora hacen falta dos."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "punto_de_equilibrio.py: cuánto ahorra la caché según las lecturas",
+      "codigo": "# ¿Cuándo conviene escribir en caché? Costo relativo de un prefijo de P tokens usado 1 + k veces\ndef sin_cache(k):           return 1 + k               # se paga entero cada vez\ndef con_cache(k, escr):     return escr + 0.10 * k     # una escritura y k lecturas al 10 %\n\nfor nombre, escr in [(\"caché de 5 min (x1,25)\", 1.25), (\"caché de 1 h (x2)\", 2.00)]:\n    fila = []\n    for k in [0, 1, 2, 5, 20]:\n        fila.append(f\"k={k}: {con_cache(k, escr) / sin_cache(k):.2f}\")\n    print(f\"{nombre:24}\", \" | \".join(fila))\nprint(\"Punto de equilibrio 5 min:\", round(0.25 / 0.90, 2), \"lecturas;  1 h:\", round(1.00 / 0.90, 2), \"lecturas\")",
+      "salida": "caché de 5 min (x1,25)   k=0: 1.25 | k=1: 0.68 | k=2: 0.48 | k=5: 0.29 | k=20: 0.15\ncaché de 1 h (x2)        k=0: 2.00 | k=1: 1.05 | k=2: 0.73 | k=5: 0.42 | k=20: 0.19\nPunto de equilibrio 5 min: 0.28 lecturas;  1 h: 1.11 lecturas",
+      "pie": "Cociente entre el costo con caché y sin caché del mismo prefijo. Con k = 0 (nadie lo vuelve a leer) la caché es un recargo: 25 % más con la de 5 minutos, el doble con la de 1 hora."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Procesamiento por lotes: la mitad del precio a cambio de esperar",
+      "md": "No todo tiene que contestarse ya. Clasificar diez mil reclamos de anoche, generar descripciones de un catálogo o correr una evaluación son trabajos **sin usuario esperando**. Para eso los proveedores ofrecen APIs de lotes. La Message Batches API de Anthropic documenta:\n\n- **50 % de descuento** sobre el precio normal.\n- Un lote puede tener hasta **100.000 pedidos o 256 MB**, lo que llegue primero.\n- La mayoría de los lotes termina en **menos de una hora**; los resultados se pueden bajar cuando terminan todos o a las 24 horas, y un lote que no terminó en **24 horas** expira.\n- Los resultados quedan disponibles **29 días**.\n- **Se combina con la caché**: los descuentos se suman, aunque los aciertos de caché son de mejor esfuerzo (la documentación habla de 30 % a 98 % según el tráfico) y conviene la caché de 1 hora, porque un lote puede tardar más de 5 minutos.\n\nLa decisión es de producto, no técnica: ¿alguien está mirando la pantalla? Si la respuesta es no, el lote divide la factura por dos (y con caché, bastante más: en la calculadora, de US$ 24 a US$ 5,25 cada mil). La guía de latencia de OpenAI dice lo mismo con otras palabras en su séptimo principio: **no uses un LLM por defecto**; y un corolario es no usar uno interactivo para un trabajo que puede esperar."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Cascadas y enrutadores: no mandar todo al modelo más caro",
+      "md": "Entre el modelo más chico y el más grande de un proveedor el precio puede variar más de diez veces, y la mayoría de las consultas de una aplicación real son fáciles. **FrugalGPT** (Chen, Zaharia y Zou, 2023) ordena las estrategias para aprovecharlo en tres familias:\n\n1. **Adaptar el prompt**: mandar menos tokens (menos ejemplos, solo los fragmentos necesarios, varias consultas en un solo pedido).\n2. **Aproximar el LLM**: reemplazar llamadas caras por algo más barato, como una caché de respuestas o un modelo chico ajustado con las respuestas del grande.\n3. **Cascada de modelos**: preguntar primero a un modelo barato; un **puntuador** estima si la respuesta es confiable; si no lo es, se escala al siguiente modelo, más caro.\n\nSegún el paper, una cascada aprendida igualó el rendimiento de GPT-4 con hasta **98 % menos costo**, o lo superó en 4 % de exactitud con el mismo costo. Lo segundo parece raro pero tiene explicación: el modelo chico acierta algunas consultas que el grande erra, y la cascada se queda con esas respuestas.\n\nLa alternativa es un **enrutador previo**: un clasificador mira la consulta **antes** de llamar a nadie y decide a qué modelo mandarla. **RouteLLM** (Ong y otros, 2024) entrena enrutadores con datos de preferencias humanas para elegir entre un modelo fuerte y uno débil, y reporta reducciones de costo de **más de dos veces** en algunos casos sin perder calidad.\n\nLa diferencia entre las dos ideas está en las fórmulas. En una cascada con tasa de aceptación $a$ en el primer modelo:\n\n$E[C] = c_1 + (1-a)\\,c_2 \\qquad E[T] = t_1 + (1-a)\\,t_2$\n\nLas consultas escaladas **pagan las dos llamadas y esperan las dos**. El enrutador paga y espera una sola, pero decide sin haber visto ninguna respuesta, así que se equivoca más al elegir. La cascada gana en calidad por dólar; el enrutador gana en latencia de cola. La simulación de abajo lo muestra con números."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "cascada_contra_enrutador.py: la frontera costo-calidad",
+      "codigo": "# Cascada (FrugalGPT) contra enrutador previo (RouteLLM), con consultas simuladas\nimport numpy as np\nrng = np.random.default_rng(7)\nN = 10_000\nd = rng.random(N)                                   # dificultad de cada consulta, de 0 a 1\nok_chico  = rng.random(N) < 0.95 - 0.80 * d         # el chico se cae con lo difícil\nok_grande = rng.random(N) < 0.97 - 0.30 * d\nC_CHICO, C_GRANDE = 2.00, 24.00                      # US$ por 1000 llamadas (de la calculadora)\nT_CHICO, T_GRANDE = 3.89, 9.88                       # segundos por llamada (de la calculadora)\n\n# Cascada: primero el chico; un puntaje de confianza ruidoso decide si se acepta\nconf = (0.95 - 0.80 * d) + rng.normal(0, 0.10, N) + 0.15 * (ok_chico - 0.5)\n\ndef cascada(tau):\n    acepta = conf >= tau\n    acierto = np.where(acepta, ok_chico, ok_grande).mean()\n    costo = C_CHICO + (~acepta).mean() * C_GRANDE\n    lat = np.where(acepta, T_CHICO, T_CHICO + T_GRANDE)\n    return acierto, costo, lat.mean(), np.percentile(lat, 95), acepta.mean()\n\n# Enrutador previo: estima la dificultad antes de llamar y manda a un solo modelo\nd_est = d + rng.normal(0, 0.10, N)\ndef enrutador(theta):\n    al_grande = d_est > theta\n    acierto = np.where(al_grande, ok_grande, ok_chico).mean()\n    costo = (~al_grande).mean() * C_CHICO + al_grande.mean() * C_GRANDE\n    lat = np.where(al_grande, T_GRANDE, T_CHICO)\n    return acierto, costo, lat.mean(), np.percentile(lat, 95), 1 - al_grande.mean()\n\nprint(f\"Solo chico : acierto {ok_chico.mean():.3f}  US$/1000 {C_CHICO:6.2f}\")\nprint(f\"Solo grande: acierto {ok_grande.mean():.3f}  US$/1000 {C_GRANDE:6.2f}\")\nprint(\"\\nCascada   tau  acierto  US$/1000  lat.media  p95   resuelve el chico\")\nfor tau in [0.3, 0.5, 0.6, 0.7, 0.8]:\n    a, c, m, p, f = cascada(tau)\n    print(f\"         {tau:4.1f}   {a:.3f}   {c:7.2f}   {m:7.2f}  {p:6.2f}   {f:.0%}\")\nprint(\"\\nEnrutador theta acierto  US$/1000  lat.media  p95   va al chico\")\nfor th in [0.2, 0.35, 0.5, 0.65]:\n    a, c, m, p, f = enrutador(th)\n    print(f\"         {th:4.2f}  {a:.3f}   {c:7.2f}   {m:7.2f}  {p:6.2f}   {f:.0%}\")",
+      "salida": "Solo chico : acierto 0.546  US$/1000   2.00\nSolo grande: acierto 0.813  US$/1000  24.00\n\nCascada   tau  acierto  US$/1000  lat.media  p95   resuelve el chico\n          0.3   0.687      7.66      6.22   13.77   76%\n          0.5   0.767     12.60      8.25   13.77   56%\n          0.6   0.790     15.09      9.28   13.77   45%\n          0.7   0.806     17.49     10.27   13.77   35%\n          0.8   0.816     20.21     11.39   13.77   24%\n\nEnrutador theta acierto  US$/1000  lat.media  p95   va al chico\n         0.20  0.795     19.50      8.66    9.88   20%\n         0.35  0.775     16.26      7.77    9.88   35%\n         0.50  0.742     13.03      6.89    9.88   50%\n         0.65  0.698      9.78      6.01    9.88   65%",
+      "pie": "Consultas, aciertos y puntajes simulados (datos ilustrativos, semilla fija); costos y latencias por llamada tomados de costo_latencia.py. τ es el umbral de confianza de la cascada; θ, el umbral de dificultad estimada del enrutador."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Acierto según el costo: cascada, enrutador y modelos solos",
+      "chart": {
+        "type": "scatter",
+        "data": {
+          "datasets": [
+            {
+              "label": "Cascada (τ de 0,3 a 0,8)",
+              "data": [
+                {
+                  "x": 7.66,
+                  "y": 0.687
+                },
+                {
+                  "x": 12.6,
+                  "y": 0.767
+                },
+                {
+                  "x": 15.09,
+                  "y": 0.79
+                },
+                {
+                  "x": 17.49,
+                  "y": 0.806
+                },
+                {
+                  "x": 20.21,
+                  "y": 0.816
+                }
+              ],
+              "showLine": true
+            },
+            {
+              "label": "Enrutador (θ de 0,65 a 0,2)",
+              "data": [
+                {
+                  "x": 9.78,
+                  "y": 0.698
+                },
+                {
+                  "x": 13.03,
+                  "y": 0.742
+                },
+                {
+                  "x": 16.26,
+                  "y": 0.775
+                },
+                {
+                  "x": 19.5,
+                  "y": 0.795
+                }
+              ],
+              "showLine": true
+            },
+            {
+              "label": "Un solo modelo",
+              "data": [
+                {
+                  "x": 2.0,
+                  "y": 0.546
+                },
+                {
+                  "x": 24.0,
+                  "y": 0.813
+                }
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "US$ cada 1.000 consultas"
+              }
+            },
+            "y": {
+              "title": {
+                "display": true,
+                "text": "Acierto"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Calculado con cascada_contra_enrutador.py (simulación ilustrativa). La cascada con τ = 0,8 supera al modelo grande solo (0,816 contra 0,813) con 16 % menos costo; con τ = 0,7 pierde menos de un punto y cuesta 27 % menos."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Qué muestra la simulación",
+      "md": "- **La cascada domina en calidad por dólar.** Con un costo parecido (US$ 15,09 contra 16,26 cada mil), la cascada acierta 0,790 y el enrutador 0,775: decidir después de ver una respuesta es más fácil que decidir antes.\n- **Pero castiga la cola de latencia.** El p95 de la cascada es 13,77 s (chico más grande), contra 9,88 s del enrutador y del modelo grande solo. En un chat, ese 5 % de consultas lentas son las que más se quejan.\n- **El puntuador es la pieza crítica.** Si el puntaje de confianza no separa bien aciertos de errores, la cascada acepta respuestas malas (τ bajo) o escala casi todo y paga doble (τ alto). En FrugalGPT el puntuador es un modelo chico entrenado; en tu producto puede ser una regla verificable (el JSON valida, el total cierra, el código pasa los tests), que es la mejor señal posible, como en [L-940](#/leccion/L-940).\n- **El umbral es una decisión de negocio.** La curva no te dice dónde pararte; te dice qué compras con cada dólar. Elegí el punto con un objetivo explícito: \"acierto de al menos 0,80 al menor costo\" da τ = 0,7.\n\nUna verificación a mano de la fórmula con τ = 0,5: el chico resuelve 56 %, así que $E[C] \\approx 2 + 0{,}44 \\times 24 = 12{,}56$, y la simulación da 12,60 (la diferencia es el redondeo del 56 %). $E[T] \\approx 3{,}89 + 0{,}44 \\times 9{,}88 = 8{,}24$ s, contra 8,25 s simulados."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Las palancas de un vistazo",
+      "columnas": [
+        "Palanca",
+        "Costo",
+        "TTFT",
+        "Latencia total",
+        "Cuándo usarla",
+        "Riesgo"
+      ],
+      "filas": [
+        [
+          "Acortar la salida (formato, máximo de tokens, menos razonamiento)",
+          "Baja algo",
+          "Igual",
+          "**Baja mucho**",
+          "Siempre que la respuesta larga no aporte",
+          "Cortar a mitad de un JSON"
+        ],
+        [
+          "Acortar la entrada (menos contexto, mejores fragmentos)",
+          "**Baja mucho**",
+          "Baja",
+          "Baja poco",
+          "Prompts con relleno o historial largo",
+          "Sacar el dato que hacía falta"
+        ],
+        [
+          "Caché de prompts",
+          "**Baja mucho** si se reutiliza",
+          "**Baja**",
+          "Baja poco",
+          "Prefijo fijo largo y tráfico frecuente",
+          "Recargo si nadie lo relee"
+        ],
+        [
+          "Procesamiento por lotes",
+          "**−50 %**",
+          "No aplica",
+          "Minutos a horas",
+          "Trabajos sin usuario esperando",
+          "Expira a las 24 h"
+        ],
+        [
+          "Modelo más chico",
+          "**Baja mucho**",
+          "Baja",
+          "**Baja**",
+          "Tareas simples y de un paso",
+          "Pierde calidad en lo difícil"
+        ],
+        [
+          "Cascada (FrugalGPT)",
+          "Baja",
+          "Igual",
+          "Sube la cola",
+          "Hay un puntuador confiable",
+          "Paga doble lo escalado"
+        ],
+        [
+          "Enrutador previo (RouteLLM)",
+          "Baja",
+          "Igual",
+          "Baja",
+          "Latencia de cola importante",
+          "Se equivoca al elegir"
+        ],
+        [
+          "Paralelizar llamadas independientes",
+          "Igual",
+          "Igual",
+          "**Baja**",
+          "Pasos que no dependen uno del otro",
+          "Más pedidos por minuto"
+        ],
+        [
+          "Streaming",
+          "Igual",
+          "Percibida menor",
+          "Igual",
+          "Chats y respuestas largas",
+          "No sirve si hay que validar todo antes"
+        ]
+      ],
+      "pie": "Resumen de esta lección y de los siete principios de la guía de latencia de OpenAI."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Los siete principios de latencia y cómo medir",
+      "md": "La guía de optimización de latencia de OpenAI resume el tema en siete principios: **procesar tokens más rápido** (modelo más chico o infraestructura optimizada), **generar menos tokens**, **usar menos tokens de entrada**, **hacer menos pedidos** (juntar pasos que hoy son llamadas en serie), **paralelizar**, **hacer esperar menos al usuario** (streaming, mostrar progreso, adelantar trabajo) y **no usar un LLM por defecto** (si una regla, una búsqueda o un cálculo resuelven, son más rápidos y más baratos). Con el modelo de esta lección se ve por qué el segundo suele ser el más rendidor: la generación es la mayor parte de la espera.\n\nEl cuarto y el quinto son de arquitectura. Un flujo de tres llamadas en serie suma tres TTFT y tres generaciones; si dos de ellas no dependen una de la otra, en paralelo el tiempo es el de la más lenta. La guía da un ejemplo así: en el camino de una consulta de devolución, sacar una de tres llamadas en serie y superponer dos consultas independientes.\n\n**Medí distribuciones, no promedios.** La guía pide comparar la mediana (p50) y el percentil 95 (p95) sobre tráfico representativo. El promedio esconde la cola: un 5 % de respuestas de 30 segundos arruina la experiencia aunque la media sea 4 ([L-067](#/leccion/L-067) explica por qué la cola manda cuando un pedido depende de varios servicios). Registrá por llamada: modelo, tokens de entrada, de caché y de salida, TTFT, latencia total, costo calculado y si la respuesta pasó tus controles. Con eso podés contestar las tres preguntas que importan: cuánto cuesta una conversación típica, cuánto espera el usuario en el peor 5 % y cuánta calidad perdés si bajás de modelo.\n\n**Presupuestá por paso.** Si tu producto promete contestar en 3 segundos y tiene recuperación (0,3 s), una llamada al modelo y una validación (0,1 s), al modelo le quedan 2,6 s: con TPOT de 0,02 s y TTFT de 0,6 s entran unos 100 tokens de salida. Esa cuenta te dice antes de escribir código si necesitás streaming, un modelo más rápido o una respuesta más corta."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Errores comunes",
+      "columnas": [
+        "Error",
+        "Por qué está mal",
+        "Qué hacer"
+      ],
+      "filas": [
+        [
+          "Optimizar el prompt para bajar la latencia",
+          "La entrada pesa poco en el tiempo; la generación es la mayor parte",
+          "Acortá la salida o usá streaming; el prompt corto ayuda al costo"
+        ],
+        [
+          "Poner datos variables al principio del prompt",
+          "Rompe el prefijo y la caché no acierta nunca",
+          "Lo fijo adelante (herramientas, sistema), lo variable al final"
+        ],
+        [
+          "Cachear un prompt que se usa una vez cada media hora",
+          "La caché de 5 minutos expira: pagás el recargo de escritura sin lecturas",
+          "Caché de 1 hora o ninguna; mirá cache_read_input_tokens"
+        ],
+        [
+          "Medir solo el promedio",
+          "Esconde la cola que sufre el usuario",
+          "Reportá p50 y p95, y el TTFT aparte"
+        ],
+        [
+          "Cascada sin puntuador confiable",
+          "Acepta errores o escala todo y paga doble",
+          "Usá una verificación objetiva o entrená el puntuador con datos propios"
+        ],
+        [
+          "Usar la API interactiva para un proceso nocturno",
+          "Pagás el doble por una inmediatez que nadie usa",
+          "API de lotes, combinada con caché"
+        ],
+        [
+          "Comparar modelos con un solo prompt",
+          "Costo y latencia dependen del largo real de entradas y salidas",
+          "Repetí las llamadas sobre una muestra de tráfico real"
+        ]
+      ],
+      "pie": "Armado a partir de las guías de Anthropic y OpenAI citadas y de las cuentas de esta lección."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: el asistente de una cadena de ferreterías",
+      "md": "Una cadena de ferreterías tiene un asistente que contesta consultas de stock y precios por chat y, de noche, genera las descripciones de los productos nuevos. Usá los precios ilustrativos de la lección (grande: US$ 3 y US$ 15 por millón; chico: US$ 0,25 y US$ 1,25) y las velocidades de costo_latencia.py.",
+      "pasos": [
+        "**Chat.** Cada consulta manda 8.000 tokens (7.000 de prefijo fijo) y contesta 150. Calculá a mano el costo por mil consultas con el modelo grande sin caché y con caché (prefijo ya escrito), y la latencia total en los dos casos.",
+        "**Caché.** Las consultas llegan, en promedio, una cada 2 minutos en horario comercial y una cada 40 minutos de noche. ¿Qué duración de caché conviene en cada franja? Justificá con el punto de equilibrio.",
+        "**Noche.** Son 5.000 descripciones por noche, de 1.500 tokens de entrada (1.200 fijos) y 300 de salida, con el modelo grande. Calculá el costo interactivo sin caché y en lote con caché, suponiendo que todas las lecturas aciertan.",
+        "**Cascada.** Para el chat probás una cascada: el chico resuelve 70 % de las consultas y el resto escala al grande. Con costos de US$ 2 y US$ 24 cada mil y latencias de 3,89 s y 9,88 s, calculá costo y latencia esperados, y la latencia de las consultas escaladas.",
+        "**Decisión.** Escribí en tres líneas qué configuración elegís para el chat y para la noche, y qué medirías la primera semana."
+      ],
+      "listo": "Está bien si: los costos del chat salen de sumar entrada nueva, lecturas de caché y salida por separado; la elección de caché se justifica con cuántas lecturas hay dentro de la duración; el lote aplica el 50 % sobre el costo con caché; la cascada usa E[C] = c1 + (1 − a)·c2; y la decisión nombra p50, p95, costo por consulta y acierto.",
+      "solucion": "**1.** Sin caché: 8.000 × 3 + 150 × 15 = 24.000 + 2.250 = 26.250 → US$ 26,25 cada mil. Con caché: 1.000 × 3 + 7.000 × 3 × 0,1 + 2.250 = 3.000 + 2.100 + 2.250 = 7.350 → US$ 7,35 cada mil (72 % menos). Latencia sin caché: TTFT 0,40 + 8.000 / 4.000 = 2,40 s; generación 149 × 0,02 = 2,98 s; total 5,38 s. Con caché: TTFT 0,40 + 1.000 / 4.000 = 0,65 s; total 3,63 s.\n\n**2.** De día, con una consulta cada 2 minutos, la caché de 5 minutos se renueva sola y hay muchas lecturas por escritura: conviene la de 5 minutos (con una sola lectura ya ahorra). De noche, una cada 40 minutos: la de 5 minutos expira siempre y sería puro recargo (k = 0); la de 1 hora tiene en promedio una lectura por escritura, por debajo de las 1,11 del equilibrio: no conviene cachear de noche, salvo que agrupes las consultas.\n\n**3.** Interactivo sin caché: 1.500 × 3 + 300 × 15 = 4.500 + 4.500 = 9.000 por descripción, US$ 0,009; por noche, 5.000 × 0,009 = US$ 45. En lote con caché: 300 × 3 + 1.200 × 3 × 0,1 + 4.500 = 900 + 360 + 4.500 = 5.760; por 0,5 = 2.880, US$ 0,00288; por noche, US$ 14,40 (68 % menos; la escritura de la primera vez es despreciable en 5.000 pedidos).\n\n**4.** E[C] = 2 + 0,30 × 24 = US$ 9,20 cada mil (62 % menos que el grande solo). E[T] = 3,89 + 0,30 × 9,88 = 6,85 s en promedio, pero las escaladas esperan 3,89 + 9,88 = 13,77 s, más que el grande solo.\n\n**5.** Una respuesta posible: chat con modelo grande, caché de 5 minutos y streaming (TTFT 0,65 s); cascada solo si el chico tiene una verificación objetiva, porque el 30 % escalado espera casi 14 s. Noche en lote con caché de 1 hora. La primera semana, medir p50 y p95 de TTFT y de latencia total, costo por consulta con los campos de usage y tasa de acierto sobre 100 consultas revisadas a mano."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Una llamada a un LLM cuesta **tokens por precio** y tarda **TTFT más un TPOT por cada token de salida**. Por eso la entrada domina la factura y la salida domina la espera. La **caché de prompts** baja costo y TTFT cuando un prefijo fijo se reutiliza dentro de su duración (con la de 5 minutos alcanza una sola lectura para ganar); el **lote** divide el precio por dos cuando nadie espera; y las **cascadas** y los **enrutadores** mandan cada consulta al modelo más barato que la resuelve, con la cascada mejor en calidad por dólar y el enrutador mejor en latencia de cola. Ninguna palanca reemplaza medir: p50, p95, costo por consulta y acierto, sobre tráfico real."
+    }
+  ],
+  "resumen": [
+    "La latencia de una llamada es el TTFT (red, cola y prefill de los tokens nuevos) más un TPOT por cada token de salida; la generación suele ser la mayor parte.",
+    "El costo suma tokens de entrada nuevos, tokens leídos de caché, tokens de salida y, si corresponde, el descuento del lote; la entrada suele dominar la factura porque los prompts son largos.",
+    "La caché de prompts es por prefijo exacto: lo fijo va adelante; escribir cuesta 1,25 veces (5 minutos) o 2 veces (1 hora) y leer 0,1 veces el precio de entrada.",
+    "Con la caché de 5 minutos alcanza una sola reutilización para ahorrar; con la de 1 hora hacen falta dos.",
+    "La API de lotes cobra la mitad a cambio de esperar (la mayoría termina en menos de una hora, expira a las 24 horas) y se combina con la caché.",
+    "Una cascada paga y espera dos llamadas en las consultas escaladas: gana en calidad por dólar; un enrutador previo decide antes y gana en latencia de cola.",
+    "Se mide con p50 y p95 sobre tráfico real, registrando los campos de usage de cada llamada."
+  ],
+  "glosario": [
+    {
+      "es": "Tiempo al primer token",
+      "en": "time to first token (TTFT)",
+      "def": "Tiempo desde que se manda el pedido hasta que llega el primer token de la respuesta: red, cola y procesamiento del prompt."
+    },
+    {
+      "es": "Caché de prompts",
+      "en": "prompt caching",
+      "def": "Mecanismo del proveedor que guarda el procesamiento de un prefijo de prompt para reutilizarlo más barato y más rápido."
+    },
+    {
+      "es": "Procesamiento por lotes",
+      "en": "batch processing",
+      "def": "Envío asíncrono de muchos pedidos juntos, con descuento, para trabajos que no necesitan respuesta inmediata."
+    },
+    {
+      "es": "Cascada de modelos",
+      "en": "model cascading",
+      "def": "Estrategia que consulta primero un modelo barato y escala a uno más caro solo si un puntuador desconfía de la respuesta."
+    },
+    {
+      "es": "Latencia de cola",
+      "en": "tail latency",
+      "def": "Latencia de los pedidos más lentos, medida con percentiles altos como p95 o p99."
+    },
+    {
+      "es": "Tokens de razonamiento",
+      "en": "reasoning tokens",
+      "def": "Tokens que un modelo de razonamiento genera antes de responder; no se ven pero se cobran y se esperan como salida."
+    },
+    {
+      "es": "Caché semántica",
+      "en": "semantic cache",
+      "def": "Caché que devuelve una respuesta guardada para una pregunta parecida; distinta de la caché de prompts."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Un asistente manda 6.000 tokens y contesta 400. ¿Qué cambio baja más la latencia total?",
+      "opciones": [
+        "Recortar el prompt de 6.000 a 3.000 tokens",
+        "Recortar la respuesta de 400 a 200 tokens",
+        "Cachear las instrucciones fijas del prompt",
+        "Subir el máximo de tokens permitido"
+      ],
+      "correcta": 1,
+      "explicacion": "La generación va de a un token y suma un TPOT por cada uno: en el ejemplo de la lección es el 81 % de la espera. La caché y el prompt corto bajan sobre todo el costo y el TTFT."
+    },
+    {
+      "pregunta": "¿Por qué una fecha con hora al principio del prompt de sistema arruina la caché de prompts?",
+      "opciones": [
+        "Porque la caché no admite números",
+        "Porque cambia el prefijo en cada llamada",
+        "Porque el sistema no se puede cachear",
+        "Porque las fechas ocupan demasiados tokens"
+      ],
+      "correcta": 1,
+      "explicacion": "La caché es por **prefijo exacto** en el orden herramientas, sistema y mensajes: si algo cambia al principio, se invalida todo lo que viene después. Lo variable va al final."
+    },
+    {
+      "pregunta": "Con escritura a 1,25 y lectura a 0,1 del precio de entrada, ¿cuántas reutilizaciones necesita un prefijo para que la caché de 5 minutos ahorre?",
+      "opciones": [
+        "Ninguna, siempre conviene",
+        "Al menos una",
+        "Al menos cinco",
+        "Al menos diez"
+      ],
+      "correcta": 1,
+      "explicacion": "1 + k > 1,25 + 0,1k da k > 0,28: con una sola lectura ya conviene. Sin ninguna, la caché es un recargo del 25 %."
+    },
+    {
+      "pregunta": "En una cascada, el modelo chico resuelve 60 % y cuesta 2; el grande cuesta 24. ¿Cuál es el costo esperado?",
+      "opciones": [
+        "9,6",
+        "11,6",
+        "14,4",
+        "26,0"
+      ],
+      "correcta": 1,
+      "explicacion": "E[C] = c1 + (1 − a)·c2 = 2 + 0,4 × 24 = 11,6. Todas las consultas pagan el chico; solo las escaladas pagan además el grande."
+    },
+    {
+      "pregunta": "Frente a una cascada, ¿cuál es la ventaja principal de un enrutador previo como RouteLLM?",
+      "opciones": [
+        "Siempre acierta más que la cascada",
+        "Ninguna consulta paga ni espera dos modelos",
+        "No necesita entrenar ningún clasificador",
+        "Elimina la necesidad de medir el p95"
+      ],
+      "correcta": 1,
+      "explicacion": "El enrutador decide antes de llamar, así que cada consulta va a un solo modelo y la cola de latencia no se duplica. A cambio decide sin ver ninguna respuesta y suele dar menos calidad por dólar que la cascada."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Stanford CS 224G: Building and Scaling LLM Applications, cronograma de invierno 2026 (clase del 13 de enero, cost/latency tradeoffs)",
+      "url": "https://web.stanford.edu/class/cs224g/schedule.html"
+    },
+    {
+      "nombre": "Chen, L., Zaharia, M. y Zou, J. (2023). FrugalGPT: How to Use Large Language Models While Reducing Cost and Improving Performance",
+      "url": "https://arxiv.org/abs/2305.05176"
+    },
+    {
+      "nombre": "Ong, I. y otros (2024). RouteLLM: Learning to Route LLMs with Preference Data",
+      "url": "https://arxiv.org/abs/2406.18665v4"
+    },
+    {
+      "nombre": "Anthropic: Prompt caching (documentación de la plataforma)",
+      "url": "https://platform.claude.com/docs/en/build-with-claude/prompt-caching"
+    },
+    {
+      "nombre": "Anthropic: Batch processing, Message Batches API (documentación de la plataforma)",
+      "url": "https://platform.claude.com/docs/en/build-with-claude/batch-processing"
+    },
+    {
+      "nombre": "OpenAI: Latency optimization (guía de la API)",
+      "url": "https://developers.openai.com/api/docs/guides/latency-optimization"
+    }
+  ],
+  "verificado": "2026-12-25",
+  "videos": [
+    {
+      "titulo": "FrugalGPT: Reduce Cost and Improve Performance of Large Language Models (James Zou, PhD)",
+      "url": "https://www.youtube.com/watch?v=pH7I32-VrZ0",
+      "idioma": "en",
+      "tema": "Cascadas de modelos contadas por uno de los autores",
+      "verificado": "2026-12-25"
+    },
+    {
+      "titulo": "FrugalGPT - How to Use LLMs While Reducing Cost and Improving Performance",
+      "url": "https://www.youtube.com/watch?v=U3p_f5NWWbU",
+      "idioma": "en",
+      "tema": "Las tres estrategias de FrugalGPT",
+      "verificado": "2026-12-25"
+    },
+    {
+      "titulo": "The Secret to Faster & Cheaper LLM Apps — Prompt Caching Explained",
+      "url": "https://www.youtube.com/watch?v=etYgu0Q50vI",
+      "idioma": "en",
+      "tema": "Caché de prompts",
+      "verificado": "2026-12-25"
+    }
+  ]
+}

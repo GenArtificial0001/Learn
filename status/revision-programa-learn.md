@@ -25,19 +25,19 @@ Se revisa tema por tema, por tandas de hasta 40 temas de un mismo programa (data
 
 ## Avance
 
-Temas a revisar: 3897 (más 67 requisitos administrativos que no se revisan). Revisados: 1229.
+Temas a revisar: 3897 (más 67 requisitos administrativos que no se revisan). Revisados: 1370.
 
 | Escalón | Temas | Revisados |
 |---|---|---|
 | maestrias | 496 | 496 |
 | posgrados | 456 | 456 |
 | doctorado | 237 | 237 |
-| universitario | 747 | 10 |
+| universitario | 747 | 151 |
 | certificaciones | 223 | 10 |
 | terciario | 218 | 10 |
 | cursos | 1520 | 10 |
 
-Resultados: completo: 400, superficial: 298, mal_vinculado: 505, sin_leccion: 26.
+Resultados: completo: 534, superficial: 300, mal_vinculado: 510, sin_leccion: 26.
 
 ## Tandas
 
@@ -91,17 +91,17 @@ Resultados: completo: 400, superficial: 298, mal_vinculado: 505, sin_leccion: 26
 | doctorado-10 | utokyo-doctorado-informatica | 15 | hecha | Claude Duet |
 | doctorado-11 | kyoto-doctorado-informatica | 13 | hecha | Claude Duet |
 | doctorado-12 | uba-doctorado-ciencias-computacion | 23 | hecha | Claude Duet |
-| universitario-01 | stanford-cs329z | 22 | en curso | Claude Duet |
-| universitario-02 | stanford-cs224g | 40 | en curso | Claude Duet |
-| universitario-03 | stanford-cs224g | 22 | en curso | Claude Duet |
+| universitario-01 | stanford-cs329z | 22 | hecha | Claude Duet |
+| universitario-02 | stanford-cs224g | 40 | hecha | Claude Duet |
+| universitario-03 | stanford-cs224g | 22 | hecha | Claude Duet |
 | universitario-04 | stanford-cs336 | 40 | pendiente |  |
 | universitario-05 | stanford-cs336 | 40 | pendiente |  |
 | universitario-06 | stanford-cs336 | 40 | pendiente |  |
 | universitario-07 | stanford-cs336 | 29 | pendiente |  |
 | universitario-08 | stanford-cme295 | 40 | pendiente |  |
-| universitario-09 | stanford-cme295 | 9 | en curso | Claude Duet |
-| universitario-10 | cmu-11-868-llm-systems | 36 | en curso | Claude Duet |
-| universitario-11 | berkeley-agentic-ai | 14 | en curso | Claude Duet |
+| universitario-09 | stanford-cme295 | 9 | hecha | Claude Duet |
+| universitario-10 | cmu-11-868-llm-systems | 36 | hecha | Claude Duet |
+| universitario-11 | berkeley-agentic-ai | 14 | hecha | Claude Duet |
 | universitario-12 | cmu-bs-ai | 40 | pendiente |  |
 | universitario-13 | cmu-bs-ai | 40 | pendiente |  |
 | universitario-14 | cmu-bs-ai | 14 | pendiente |  |

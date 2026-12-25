@@ -10,6 +10,13 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.97.0] - 2026-12-25
+
+### Agregado
+- **Revisión del Programa de Estudio Learn, grado (primera parte)**: revisados 141 temas de Stanford CS329Z y CS224G, Berkeley Agentic AI, CME295 y CMU 11-868 LLM Systems. Casi todos ya estaban completos en las lecciones de cada curso; 5 temas que apuntaban a lecciones incompletas ahora enlazan las que los desarrollan.
+- **Lección nueva L-703**: costo y latencia de una aplicación con LLM: TTFT y TPOT, caché de prompts, lotes, cascadas y enrutadores.
+- **C-1017 ampliada** con privacidad de agentes: integridad contextual, búsqueda atacante-defensor, reidentificación y defensa contextualizada. 3 preguntas nuevas en el examen final.
+
 ## [1.96.0] - 2026-12-25
 
 ### Cambiado
