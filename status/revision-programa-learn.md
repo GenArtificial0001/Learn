@@ -25,19 +25,19 @@ Se revisa tema por tema, por tandas de hasta 40 temas de un mismo programa (data
 
 ## Avance
 
-Temas a revisar: 3773 (más 67 requisitos administrativos que no se revisan). Revisados: 432.
+Temas a revisar: 3773 (más 67 requisitos administrativos que no se revisan). Revisados: 581.
 
 | Escalón | Temas | Revisados |
 |---|---|---|
 | maestrias | 372 | 372 |
-| posgrados | 456 | 10 |
+| posgrados | 456 | 159 |
 | doctorado | 237 | 10 |
 | universitario | 747 | 10 |
 | certificaciones | 223 | 10 |
 | terciario | 218 | 10 |
 | cursos | 1520 | 10 |
 
-Resultados: completo: 80, superficial: 145, mal_vinculado: 201, sin_leccion: 6.
+Resultados: completo: 102, superficial: 175, mal_vinculado: 298, sin_leccion: 6.
 
 ## Tandas
 
@@ -45,7 +45,7 @@ Resultados: completo: 80, superficial: 145, mal_vinculado: 201, sin_leccion: 6.
 |---|---|---|---|---|
 | muestra-00 | varios (incompletos de la muestra del 23/12) | 33 | hecha | Claude Duet |
 | muestra-01 | varios (pendientes de la muestra y de maestrías) | 5 | hecha | Claude Duet |
-| muestra-02 | varios (pendientes a medias de maestrías) | 2 | en curso | Claude Duet |
+| muestra-02 | varios (pendientes a medias de maestrías) | 2 | hecha | Claude Duet |
 | maestrias-01 | cmu-ms-aie | 26 | hecha | Claude Duet |
 | maestrias-02 | jhu-ms-ai | 39 | hecha | Claude Duet |
 | maestrias-03 | duke-aipi | 17 | hecha | Claude Duet |
@@ -62,13 +62,13 @@ Resultados: completo: 80, superficial: 145, mal_vinculado: 201, sin_leccion: 6.
 | maestrias-14 | imperial-msc-ai | 22 | hecha | Claude Duet |
 | maestrias-15 | uba-maestria-explotacion-datos | 18 | hecha | Claude Duet |
 | maestrias-16 | wharton-mba-ia | 39 | hecha | Claude Duet |
-| posgrados-01 | cmu-certificado-genai-llm | 22 | en curso | Claude Duet |
-| posgrados-02 | harvard-extension-ai-graduate-certificate | 4 | en curso | Claude Duet |
-| posgrados-03 | columbia-cpa-data-sciences | 15 | en curso | Claude Duet |
-| posgrados-04 | uw-modern-ai-methods | 22 | en curso | Claude Duet |
-| posgrados-05 | eth-cas-ai-data-ml | 22 | en curso | Claude Duet |
-| posgrados-06 | nus-iss-intelligent-reasoning-systems | 28 | en curso | Claude Duet |
-| posgrados-07 | fiuba-ceia | 40 | en curso | Claude Duet |
+| posgrados-01 | cmu-certificado-genai-llm | 22 | hecha | Claude Duet |
+| posgrados-02 | harvard-extension-ai-graduate-certificate | 4 | hecha | Claude Duet |
+| posgrados-03 | columbia-cpa-data-sciences | 15 | hecha | Claude Duet |
+| posgrados-04 | uw-modern-ai-methods | 22 | hecha | Claude Duet |
+| posgrados-05 | eth-cas-ai-data-ml | 22 | hecha | Claude Duet |
+| posgrados-06 | nus-iss-intelligent-reasoning-systems | 28 | hecha | Claude Duet |
+| posgrados-07 | fiuba-ceia | 40 | hecha | Claude Duet |
 | posgrados-08 | fiuba-ceia | 40 | pendiente |  |
 | posgrados-09 | fiuba-ceia | 24 | pendiente |  |
 | posgrados-10 | stanford-ai-graduate-certificate | 40 | pendiente |  |
@@ -231,10 +231,10 @@ Estado: **hecho** (se escribió o amplió la lección), **espera decisión** (qu
 | 35 | stanford-mscs-ia | Área C de amplitud: Sistemas (por ejemplo CS 143 Compiladores, CS 144 Introducción a las r | superficial | a_medias | hecho | Lección nueva L-760 (back-end de un compilador: código de tres direcciones y SSA, plegado, propagación, CSE, código muerto, vivacidad, asignación de registros por coloreo con derrames y generación de  |
 | 36 | tsinghua-advanced-computing | Idioma chino (Chinese Language) | superficial | omitir | espera decisión | C-5701 explica qué pide la materia y cómo funciona el idioma (tonos, caracteres, pinyin), pero no enseña chino a ningún nivel; es una materia de idioma ajena a la IA. |
 | 37 | tsinghua-advanced-computing | Cultura y sociedad chinas (Chinese Culture and Society) | superficial | omitir | espera decisión | C-5701 resume los temas que nombra la página y la forma de evaluación, sin desarrollar cultura ni sociedad china; es una materia ajena a la IA. |
-| 38 | imperial-msc-ai | COMP70007 Optimización computacional (Computational Optimisation), primavera | superficial | a_medias | pendiente | C-5903 da un párrafo y un juguete de gradiente contra Newton; convexidad, KKT, Lagrange, métodos de primer y segundo orden y su convergencia están en L-601 y L-078, pero faltan los métodos de orden ce |
+| 38 | imperial-msc-ai | COMP70007 Optimización computacional (Computational Optimisation), primavera | superficial | a_medias | hecho | Se amplió L-601 con orden cero (búsqueda por coordenadas y patrones, Nelder-Mead, gradiente por diferencias, con convergencia y juguete en Rosenbrock), PCA robusto por ADMM (teorema, λ, juguete y gráf |
 | 39 | imperial-msc-ai | COMP70006 Finanzas computacionales (Computational Finance), otoño | superficial | omitir | espera decisión | C-5904 da el valor del dinero en el tiempo, un árbol binomial y la cartera de mínima varianza; faltan Black-Scholes y la paridad put-call, bonos y duración, CAPM, medidas de riesgo (VaR y CVaR), simul |
 | 40 | imperial-msc-ai | COMP70017 Principios de los registros distribuidos (Principles of Distributed Ledgers), ot | superficial | omitir | espera decisión | C-5904 y L-146 cubren cadenas de bloques, prueba de trabajo y de participación, Merkle y consenso, y C-5904 un AMM; faltan la programación de contratos en Solidity y la EVM, el diseño de aplicaciones  |
-| 41 | imperial-msc-ai | COMP70021 Computación cuántica (Quantum Computing), otoño | superficial | a_medias | pendiente | C-5904 y L-140 cubren qubits, compuertas, entrelazamiento, Deutsch-Jozsa, Grover, Shor y el costo de un qubit lógico; faltan la simulación de sistemas físicos (simulación hamiltoniana y Trotter), el a |
+| 41 | imperial-msc-ai | COMP70021 Computación cuántica (Quantum Computing), otoño | superficial | a_medias | hecho | Se amplió L-140 con simulación hamiltoniana y fórmulas de Trotter de primer y segundo orden, tomografía y sombras clásicas, código de repetición de 3 qubits (síndromes, tabla, diagrama, error lógico)  |
 | 42 | wharton-mba-ia | Contabilidad: ACCT 6110 Fundamentos de contabilidad financiera, o ACCT 6130 Fundamentos de | superficial | omitir | espera decisión | C-6101 resume ACCT 6110/6130 en un bloque (los tres estados, partida doble, devengado y costo relevante con un ejemplo); falta la contabilidad financiera completa (asientos, análisis de estados y nota |
 | 43 | wharton-mba-ia | Finanzas corporativas: FNCE 6110 Finanzas corporativas, o FNCE 6210 Finanzas corporativas  | superficial | omitir | espera decisión | C-6101 desarrolla VPN, TIR y recupero con código y gráfico; CAPM, opciones, eficiencia de mercado, estructura y costo de capital y dividendos van en una línea cada uno. Son finanzas corporativas, ajen |
 | 44 | wharton-mba-ia | Macroeconomía: FNCE 6130 Macroeconomía y el entorno económico global, o FNCE 6230 (media C | superficial | omitir | espera decisión | C-6101 da la descripción de FNCE 6130, la relación de Fisher y por qué deflactar precios para un modelo de demanda; ingreso nacional, dinero, tipo de cambio y políticas de estabilización no se desarro |
@@ -250,6 +250,12 @@ Estado: **hecho** (se escribió o amplió la lección), **espera decisión** (qu
 ## Ids reservados
 
 Las lecciones nuevas de esta revisión usan los ids L-500 a L-999 (tipo temario), para no chocar con las L- que agregan otras tareas. Se toma el siguiente libre de ese rango.
+
+## Repetidos para unir (cada tema tiene que quedar escrito una sola vez)
+
+- Método de los momentos y sesgo, varianza y ECM: están en L-070 (ampliación de posgrados-03) y en L-862. Dejar el desarrollo en una y remitir desde la otra.
+- Componentes fuertemente conexas con Kosaraju: en C-5101 (Stanford CS 161) y en L-820. Dejar el desarrollo en L-820 y remitir desde C-5101.
+- Proceso de decisión y Langevin: L-603 y L-701 repiten dinámica de Langevin; GP-UCB está en L-604 y L-701. Revisar y remitir.
 
 ## Decisiones del responsable
 

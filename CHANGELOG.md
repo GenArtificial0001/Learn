@@ -10,6 +10,13 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.89.0] - 2026-12-25
+
+### Agregado
+- **Revisión del Programa de Estudio Learn, posgrados (primera parte)**: revisados 149 temas del certificado de IA generativa y LLM de CMU, el certificado de posgrado de Harvard Extension, Columbia CPA Data Sciences, Modern AI Methods de UW, el CAS de ETH, Intelligent Reasoning Systems de NUS ISS y la primera parte de la CEIA de FIUBA. Más de 90 temas que apuntaban a lecciones equivocadas o incompletas ahora enlazan las que los desarrollan.
+- **11 lecciones nuevas del Programa de Estudio Learn**: redes neuronales informadas por la física (L-800), algoritmos sobre grafos (L-820), métodos numéricos a gran escala (L-821), seguimiento de movimiento (L-822), proyecto de IA para un comercio minorista (L-840), representación del conocimiento: marcos, RDF, SPARQL y lógica descriptiva (L-841), arquitecturas de sistemas de razonamiento (L-842), pruebas estadísticas paramétricas, no paramétricas y multivariadas (L-860), optimización para deep learning (L-861), probabilidad y estadística para ML (L-862) y qué es la IA y su historia (L-863).
+- **Lecciones ampliadas**: L-601 (orden cero y PCA robusto), L-140 (simulación hamiltoniana, sombras clásicas y corrección de errores), C-1602, C-1603, L-002, L-012, L-017, L-023, L-028, L-039, L-061, L-066, L-070, L-075, L-084, L-085 y C-3615. Preguntas nuevas en el examen final y 25 términos nuevos en el diccionario.
+
 ## [1.88.1] - 2026-12-25
 
 ### Agregado

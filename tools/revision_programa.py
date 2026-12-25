@@ -211,6 +211,8 @@ def armar_md(d):
         txt = v.get("resuelto") or v.get("falta", "")
         L.append(f"| {n} | {t.get('programa', k.split('/')[0])} | {str(t.get('tema', '')).replace('|', '/')[:90]} | {v['calificacion']} | {v.get('importancia') or ''} | {est} | {str(txt).replace('|', '/').replace(chr(10), ' ')[:200]} |")
     L += ["", "## Ids reservados", "", d["ids"]]
+    if d.get("para_unir"):
+        L += ["", "## Repetidos para unir (cada tema tiene que quedar escrito una sola vez)", ""] + [f"- {x}" for x in d["para_unir"]]
     L += ["", "## Decisiones del responsable", ""] + [f"- {x}" for x in d["decisiones"]]
     L += ["", "## Espera decisión del responsable", ""] + [f"- {x}" for x in d["pendiente_responsable"]]
     sig = next((t["id"] for t in d["tandas"] if libre(t)), "ninguna")

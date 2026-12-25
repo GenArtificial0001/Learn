@@ -1,0 +1,415 @@
+{
+  "id": "L-800",
+  "titulo": "Redes neuronales informadas por la física (PINN): ecuaciones diferenciales dentro de la pérdida",
+  "subtitulo": "Cuando sabés qué ecuación sigue un sistema pero tenés pocos datos, podés meter la ecuación en la función de pérdida: la red aprende la solución, estima parámetros desconocidos y deja de inventar donde no hay mediciones.",
+  "modulo": "Aprendizaje profundo",
+  "minutos": 55,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Explicar qué es una **red informada por la física** y en qué se diferencia de ajustar una red solo con datos",
+    "Escribir la pérdida de una PINN con sus tres términos: **residuo** de la ecuación en puntos de colocación, **condición inicial o de borde** y **datos**",
+    "Calcular a mano el residuo de una red chica y su gradiente, y derivar la red respecto de su entrada",
+    "Resolver un **problema directo** y un **problema inverso** (estimar un parámetro físico) con una PINN escrita en NumPy",
+    "Comparar una PINN con un método numérico clásico (Euler, Runge-Kutta) y decidir cuándo conviene cada uno",
+    "Reconocer los límites: la física solo vale donde hay puntos de colocación, el balance de los términos y el costo de entrenar"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en esta lección",
+      "md": "Hasta acá, una red neuronal aprendía **solo de ejemplos**: le mostrabas entradas y salidas y ajustaba sus pesos por descenso por gradiente (L-034). En muchos problemas de ciencia e ingeniería pasa algo distinto: tenés **pocas mediciones**, caras o ruidosas, pero sabés **qué ecuación** sigue el sistema. La temperatura de una pieza obedece a la ecuación del calor, un tanque que se vacía obedece a una ecuación diferencial, una población que crece con un techo obedece a la ecuación logística. Tirar ese conocimiento a la basura y pedirle a la red que lo redescubra con diez puntos es un desperdicio.\n\nLas **redes neuronales informadas por la física** (*physics-informed neural networks*, PINN) usan las dos fuentes a la vez: la red representa la solución u(t) y la **ecuación entra en la función de pérdida**. El nombre y la formulación moderna vienen de Raissi, Perdikaris y Karniadakis (2017), que las presentan como redes entrenadas en tareas supervisadas respetando leyes físicas escritas como ecuaciones diferenciales, y distinguen dos usos: obtener la **solución** de la ecuación a partir de datos y **descubrir** la ecuación (o sus parámetros) a partir de datos. La idea de resolver ecuaciones diferenciales con redes es anterior: Lagaris, Likas y Fotiadis (1997) ya escribían la solución como una parte que cumple la condición inicial más una red entrenada para que la ecuación se cumpla.\n\nEn el Artificial Intelligence Graduate Certificate de Harvard Extension School, el curso **CSCI E-104 Advanced Deep Learning** (que la página lista entre los que pueden contar para el certificado) pide aprender a aprovechar la superposición entre sistemas dinámicos, ecuaciones diferenciales ordinarias, parciales y estocásticas, y redes basadas en la física, e imponer restricciones que reflejen leyes físicas o geométricas. Esta lección desarrolla ese tema de punta a punta con un ejemplo que podés correr sin GPU.\n\n**Qué necesitás.** Derivadas y regla de la cadena (L-078), retropropagación (L-034), y la idea de ecuación diferencial y de método numérico para resolverla (L-129 y L-120). Vas a ver la cuenta a mano, una PINN completa en NumPy con su gradiente verificado, el problema inverso, la comparación con Runge-Kutta y la misma PINN en PyTorch."
+    },
+    {
+      "tipo": "analogia",
+      "titulo": "El alumno que estudia con la fórmula",
+      "md": "Pensá en dos alumnos que tienen que predecir cuánto tarda en enfriarse un café. El primero solo tiene una tabla con cinco mediciones y une los puntos con una curva cualquiera: entre mediciones adivina, y después de la última no tiene idea. El segundo tiene las mismas cinco mediciones **y además** sabe que el café se enfría más rápido cuanto más caliente está respecto del ambiente. Con eso descarta todas las curvas que no cumplen la regla, aunque pasen por los puntos, y hasta puede estimar cuánto vale la constante de enfriamiento de esa taza. Una PINN es el segundo alumno: los datos dicen por dónde pasa la curva y la ecuación dice **cómo tiene que cambiar** en cada instante."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Cómo se arma la pérdida de una PINN",
+      "mermaid": "flowchart LR\n  T[\"Instante t: puntos de colocación, t = 0 y mediciones\"] --> N[\"Red neuronal: u(t; θ)\"]\n  N --> D[\"Derivada respecto de la entrada: du/dt por diferenciación automática\"]\n  N --> R[\"Residuo: du/dt − r·u·(1 − u)\"]\n  D --> R\n  N --> C[\"Condición inicial: u(0) − u₀\"]\n  N --> M[\"Datos: u(tᵢ) − yᵢ\"]\n  R --> L[\"Pérdida total: suma ponderada de los tres cuadrados\"]\n  C --> L\n  M --> L\n  L --> G{\"¿Bajó lo suficiente?\"}\n  G -- no --> A[\"Adam actualiza θ y, en el problema inverso, también r\"]\n  A --> N\n  G -- sí --> S[\"Solución continua y derivable, y parámetro estimado\"]",
+      "pie": "La red se evalúa en tres conjuntos de puntos. Los puntos de colocación no necesitan mediciones: ahí solo se pide que la ecuación se cumpla."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Formalmente: la pérdida de una PINN",
+      "md": "Tomemos una ecuación diferencial ordinaria con condición inicial, escrita como **residuo**: F(t, u, du/dt; λ) = 0 para t en [0, T], con u(0) = u₀. λ son parámetros físicos (una tasa, una constante de enfriamiento). Nuestro ejemplo es el **crecimiento logístico**, el de una población, una epidemia en sus comienzos o la adopción de un producto:\n\ndu/dt = r · u · (1 − u),  u(0) = 0,1\n\ncon r = 2. Crece casi exponencialmente al principio y se frena al acercarse al techo u = 1. Tiene solución exacta, u(t) = 1 / (1 + (1/u₀ − 1) e^(−rt)), y por eso sirve para medir errores.\n\n**La red.** Proponemos u(t; θ) = red(t), un perceptrón multicapa que recibe t y devuelve un número. θ son sus pesos.\n\n**Los tres términos.** Elegimos N_c **puntos de colocación** t₁, …, t_{N_c} en [0, T] (por ejemplo, 50 puntos equiespaciados) y armamos:\n\n- **Residuo:** el promedio de R(t_j)² con R(t) = du/dt − r·u·(1 − u), evaluado con la derivada **de la red** respecto de t. Si la red fuera la solución exacta, R sería cero en todos lados.\n- **Condición inicial:** (u(0; θ) − u₀)². Sin este término, cualquier curva logística desplazada en el tiempo cumple la ecuación: la ecuación sola no fija la solución.\n- **Datos** (si hay): el promedio de (u(t_i; θ) − y_i)² sobre las mediciones.\n\nLa pérdida total es una suma **ponderada**. Los pesos importan: si el residuo pesa mucho más que la condición inicial, la red aprende una curva que cumple la ecuación pero arranca en el lugar equivocado. En el juguete usamos 1 para el residuo y 10 para la condición inicial y los datos.\n\n**Problema directo e inverso.** Si r es conocido y no hay datos, la PINN **resuelve la ecuación** (problema directo). Si r es desconocido y hay mediciones, se agrega r a los parámetros que entrena Adam: la red y r se ajustan juntos para que la curva pase cerca de los datos **y** cumpla la ecuación con ese r (problema inverso). Es lo que Raissi y colegas llaman descubrimiento guiado por datos."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "La pérdida de una PINN para du/dt = r·u·(1 − u)",
+      "tex": "\\mathcal{L}(\\theta, r) = \\frac{w_R}{N_c}\\sum_{j=1}^{N_c}\\Big(\\frac{\\partial u}{\\partial t}(t_j;\\theta) - r\\,u(t_j;\\theta)\\,\\big(1-u(t_j;\\theta)\\big)\\Big)^2 + w_0\\,\\big(u(0;\\theta)-u_0\\big)^2 + \\frac{w_D}{N_d}\\sum_{i=1}^{N_d}\\big(u(t_i;\\theta)-y_i\\big)^2",
+      "pie": "θ son los pesos de la red y r el parámetro físico. t_j son puntos de colocación (sin mediciones) y (t_i, y_i) las mediciones. En el problema directo r está fijo y no hay término de datos; en el inverso, r se entrena junto con θ."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Derivar la red respecto de su entrada",
+      "md": "La pieza nueva es ∂u/∂t: la derivada de la **salida** de la red respecto de su **entrada**, no respecto de los pesos. Con una capa oculta de H neuronas tanh, la red es\n\nu(t) = Σ_k a_k · tanh(w_k t + b_k) + c\n\ny como la derivada de tanh(z) es 1 − tanh²(z), la derivada de la red tiene forma cerrada:\n\ndu/dt = Σ_k a_k · w_k · (1 − tanh²(w_k t + b_k)).\n\nEso ya es otra red (con los mismos pesos), así que el residuo R(t) es una función derivable de θ y se puede bajar por gradiente. Para entrenar hace falta derivar R respecto de cada peso, es decir, derivar **una derivada**. En el juguete esas derivadas están escritas a mano y se verifican con **diferencias centradas**, como en L-168; en PyTorch o JAX se pide la derivada respecto de la entrada con `torch.autograd.grad(..., create_graph=True)` y la retropropagación atraviesa también esa derivada (diferenciación automática de orden superior, la misma maquinaria de L-034 y del motor de C-1502).\n\n**Por qué tanh y no ReLU.** La ReLU tiene derivada constante a trozos y segunda derivada nula casi en todos lados: una red con ReLU no puede representar bien una ecuación que pida u'' (la del calor, la de un resorte). Por eso las PINN suelen usar activaciones suaves como tanh."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: el residuo de una red de una neurona",
+      "md": "Red con H = 1: u(t) = a·tanh(w t + b) + c con a = 1, w = 1, b = 0 y c = 0,1. Ecuación du/dt = r·u·(1 − u) con r = 2 y u₀ = 0,1.",
+      "pasos": [
+        "**Condición inicial.** u(0) = 1 · tanh(0) + 0,1 = 0,1. Se cumple: ese término de la pérdida vale 0.",
+        "**La red en t = 0,5.** tanh(0,5) = 0,4621, así que u(0,5) = 0,4621 + 0,1 = **0,5621**.",
+        "**Su derivada.** 1 − tanh²(0,5) = 1 − 0,2136 = 0,7864, y du/dt = a · w · 0,7864 = **0,7864**.",
+        "**Lo que pide la ecuación.** r · u · (1 − u) = 2 · 0,5621 · 0,4379 = **0,4923**.",
+        "**Residuo.** R(0,5) = 0,7864 − 0,4923 = **0,2942**; su cuadrado aporta 0,0865 a la pérdida. La red crece más rápido de lo que la ecuación permite en ese punto.",
+        "**Un gradiente.** ∂R/∂c = −r · (1 − 2u) = −2 · (1 − 1,1242) = 0,2485, porque c mueve u pero no du/dt. Entonces ∂(R²)/∂c = 2 · 0,2942 · 0,2485 = **0,1462**. Positivo: el descenso por gradiente baja c, lo que acerca u al centro de la logística, donde el crecimiento permitido es máximo, y achica el residuo. El juguete hace esta misma cuenta para los 61 parámetros de la red de 20 neuronas."
+      ]
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "pinn.py: una PINN en NumPy, problema directo, problema inverso y la física como regularizador",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nrng = np.random.default_rng(0)\n\n# Crecimiento logístico: du/dt = r·u·(1 − u), u(0) = 0,1. Solución exacta para comparar.\nr_real, u0, T = 2.0, 0.1, 5.0\nexacta = lambda t: 1 / (1 + (1 / u0 - 1) * np.exp(-r_real * t))\n\nH = 20                                    # red de una capa oculta con 20 neuronas tanh\ndef iniciar():\n    return {\"a\": rng.normal(0, 0.5, H), \"w\": rng.normal(0, 1, H), \"b\": rng.normal(0, 1, H), \"c\": np.zeros(1)}\n\ndef red(p, t):                            # u(t) y du/dt de la red, con sus derivadas exactas\n    h = np.tanh(np.outer(t, p[\"w\"]) + p[\"b\"]); s = 1 - h**2\n    return h, s, h @ p[\"a\"] + p[\"c\"][0], (s * p[\"w\"]) @ p[\"a\"]\n\ndef gradientes(p, r, tc, td=None, yd=None, pesos=(1.0, 10.0, 10.0)):\n    \"\"\"Pérdida = residuo de la EDO en los puntos tc + condición inicial + datos (si hay).\"\"\"\n    g = {k: np.zeros_like(v) for k, v in p.items()}; gr = 0.0; L = 0.0\n    # 1) residuo R = u' − r·u·(1 − u) en los puntos de colocación\n    h, s, u, du = red(p, tc); R = du - r * u * (1 - u); f = r * (1 - 2 * u)\n    a, w, n = p[\"a\"], p[\"w\"], len(tc)\n    dR = {\"a\": s * w - f[:, None] * h,\n          \"w\": a * (s - 2 * w * tc[:, None] * h * s) - f[:, None] * a * tc[:, None] * s,\n          \"b\": a * (-2 * w * h * s) - f[:, None] * a * s,\n          \"c\": -f[:, None]}\n    for k in g: g[k] += pesos[0] * 2 * (R[:, None] * dR[k]).sum(0) / n\n    gr += pesos[0] * 2 * (R * -(u * (1 - u))).sum() / n; L += pesos[0] * np.mean(R**2)\n    # 2) y 3) términos de ajuste: condición inicial y mediciones\n    for tt, yy, peso in ((np.zeros(1), np.array([u0]), pesos[1]), (td, yd, pesos[2])):\n        if tt is None: continue\n        h, s, u, _ = red(p, tt); e = u - yy; m = len(tt)\n        du = {\"a\": h, \"w\": a * s * tt[:, None], \"b\": a * s, \"c\": np.ones((m, 1))}\n        for k in g: g[k] += peso * 2 * (e[:, None] * du[k]).sum(0) / m\n        L += peso * np.mean(e**2)\n    return L, g, gr\n\ndef entrenar(pasos, tc, r0, aprender_r=False, td=None, yd=None, lr=0.01, pesos=(1.0, 10.0, 10.0)):\n    p, r, hist = iniciar(), r0, {0: r0}\n    m = {k: 0 * v for k, v in p.items()}; v = {k: 0 * x for k, x in p.items()}; mr = vr = 0.0\n    for i in range(1, pasos + 1):                  # Adam escrito a mano\n        L, g, gr = gradientes(p, r, tc, td, yd, pesos)\n        for k in p:\n            m[k] = 0.9 * m[k] + 0.1 * g[k]; v[k] = 0.999 * v[k] + 0.001 * g[k]**2\n            p[k] -= lr * (m[k] / (1 - 0.9**i)) / (np.sqrt(v[k] / (1 - 0.999**i)) + 1e-8)\n        if aprender_r:\n            mr = 0.9 * mr + 0.1 * gr; vr = 0.999 * vr + 0.001 * gr**2\n            r -= lr * (mr / (1 - 0.9**i)) / (np.sqrt(vr / (1 - 0.999**i)) + 1e-8)\n        if i in (250, 500, 1000, 2000, 4000, 8000): hist[i] = r\n    return p, r, L, hist\n\n# Verificación del gradiente por diferencias centradas (antes de confiar en el entrenamiento)\np, tc = iniciar(), np.linspace(0, T, 50)\n_, g, _ = gradientes(p, r_real, tc)\nq = {k: v.copy() for k, v in p.items()}; q[\"w\"][3] += 1e-6; Lmas = gradientes(q, r_real, tc)[0]\nq[\"w\"][3] -= 2e-6; Lmenos = gradientes(q, r_real, tc)[0]\nprint(f\"chequeo de gradiente: analítico {g['w'][3]:.6f}, numérico {(Lmas - Lmenos) / 2e-6:.6f}\")\n\n# Problema directo: conocemos r = 2 y no tenemos ningún dato de u salvo u(0)\np, _, L, _ = entrenar(8000, tc, r_real)\ntt = np.linspace(0, T, 201)\nerr = np.abs(red(p, tt)[2] - exacta(tt)).max()\nprint(f\"directo: pérdida final {L:.2e}, error máximo en [0, 5] = {err:.4f}\")\nfuera = np.linspace(5, 8, 61)\nprint(f\"fuera del intervalo entrenado, en [5, 8]: error máximo = {np.abs(red(p, fuera)[2] - exacta(fuera)).max():.3f}\")\nfor t0 in (0, 1, 2, 3, 5, 7):\n    print(f\"  t={t0}: exacta {exacta(t0):.3f}  PINN {red(p, np.array([float(t0)]))[2][0]:.3f}\")\n\n# Problema inverso: r desconocido, 8 mediciones con ruido; la red y r se ajustan juntos\ntd = np.sort(rng.uniform(0, T, 8)); yd = exacta(td) + rng.normal(0, 0.02, 8)\np, r_est, _, hist = entrenar(8000, tc, r0=0.5, aprender_r=True, td=td, yd=yd)\nprint(f\"inverso: r estimado = {r_est:.3f} (real {r_real}), partiendo de 0,5 con 8 mediciones\")\nprint(\"  r durante el entrenamiento:\", \", \".join(f\"paso {k}: {v:.2f}\" for k, v in hist.items()))\n\n# La física como regularizador: las mismas 8 mediciones, sin el término del residuo\np_sd, _, _, _ = entrenar(8000, tc, r0=r_real, td=td, yd=yd, pesos=(0.0, 10.0, 10.0))\n# Y la física con puntos de colocación también en [5, 8], donde no hay ninguna medición\np_ext, r_ext, _, _ = entrenar(8000, np.linspace(0, 8, 80), r0=0.5, aprender_r=True, td=td, yd=yd)\nfor nombre, q in ((\"solo datos, sin física\", p_sd), (\"con física en [0, 5]\", p), (\"con física en [0, 8]\", p_ext)):\n    print(f\"{nombre:23s}: error máximo en [0, 5] = {np.abs(red(q, tt)[2] - exacta(tt)).max():.3f}, \"\n          f\"en [5, 8] = {np.abs(red(q, fuera)[2] - exacta(fuera)).max():.3f}\")\nprint(\"instantes medidos:\", np.round(td, 2), f\"| r con colocación en [0, 8] = {r_ext:.3f}\")\n",
+      "salida": "chequeo de gradiente: analítico -0.047570, numérico -0.047570\ndirecto: pérdida final 2.46e-06, error máximo en [0, 5] = 0.0006\nfuera del intervalo entrenado, en [5, 8]: error máximo = 0.004\n  t=0: exacta 0.100  PINN 0.100\n  t=1: exacta 0.451  PINN 0.451\n  t=2: exacta 0.858  PINN 0.858\n  t=3: exacta 0.978  PINN 0.978\n  t=5: exacta 1.000  PINN 1.000\n  t=7: exacta 1.000  PINN 0.998\ninverso: r estimado = 2.009 (real 2.0), partiendo de 0,5 con 8 mediciones\n  r durante el entrenamiento: paso 0: 0.50, paso 250: 1.12, paso 500: 1.74, paso 1000: 1.97, paso 2000: 1.98, paso 4000: 2.00, paso 8000: 2.01\nsolo datos, sin física : error máximo en [0, 5] = 0.024, en [5, 8] = 0.055\ncon física en [0, 5]   : error máximo en [0, 5] = 0.013, en [5, 8] = 0.273\ncon física en [0, 8]   : error máximo en [0, 5] = 0.013, en [5, 8] = 0.007\ninstantes medidos: [0.62 1.13 1.21 1.29 1.44 2.81 4.44 4.83] | r con colocación en [0, 8] = 2.006",
+      "pie": "Solo NumPy; tarda unos segundos. Red de 20 neuronas tanh (61 parámetros más r), Adam escrito a mano y gradientes analíticos verificados con diferencias centradas. Las mediciones son sintéticas: la solución exacta más ruido normal de desvío 0,02."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Qué muestra el juguete",
+      "md": "**El gradiente está bien.** El analítico y el numérico coinciden en los seis decimales. Ese chequeo va antes de todo: un error de signo en una derivada de segundo orden no rompe el programa, solo hace que la red aprenda otra ecuación.\n\n**Problema directo.** Sin ninguna medición, solo con la ecuación en 50 puntos y u(0) = 0,1, la red aprende la logística con un error máximo de 0,0006 en [0, 5]. Aprendió la solución de una ecuación diferencial sin ver la solución. Que además extrapole bien hasta t = 8 (error 0,004) es suerte del ejemplo: la logística se aplana en 1 y una red de tanh también tiende a aplanarse; nada lo garantiza, como muestra la última comparación.\n\n**Problema inverso.** Con 8 mediciones ruidosas y r arrancando en 0,5, la red y r se ajustan juntos: r pasa por 1,12 a los 250 pasos y 1,74 a los 500, y termina en **2,009** (el real es 2). Con 8 puntos y ruido, no se puede pedir más precisión.\n\n**La física solo vale donde la pedís.** La comparación final es la lección más importante. Con los mismos 8 datos, la red sin física tiene un error máximo de 0,024 en [0, 5]; con física en [0, 5], 0,013. Pero en [5, 8], donde no hay datos, la PINN con colocación solo en [0, 5] **se equivoca más** (0,273) que la red sin física (0,055, por suerte: nada la obliga a quedarse cerca). Cuando ponemos puntos de colocación también en [5, 8], **sin ninguna medición ahí**, el error en ese tramo baja a 0,007. Moraleja: los puntos de colocación son donde la red está obligada a respetar la ecuación; fuera de ellos es una red común y corriente, que extrapola mal. Y los puntos de colocación son gratis: no hace falta medir nada para agregarlos."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "El parámetro r durante el entrenamiento del problema inverso",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "0",
+            "250",
+            "500",
+            "1.000",
+            "2.000",
+            "4.000",
+            "8.000"
+          ],
+          "datasets": [
+            {
+              "label": "r estimado",
+              "data": [
+                0.5,
+                1.12,
+                1.74,
+                1.97,
+                1.98,
+                2.0,
+                2.01
+              ]
+            },
+            {
+              "label": "r real",
+              "data": [
+                2,
+                2,
+                2,
+                2,
+                2,
+                2,
+                2
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "pasos de Adam"
+              }
+            },
+            "y": {
+              "min": 0,
+              "title": {
+                "display": true,
+                "text": "r"
+              }
+            }
+          },
+          "plugins": {
+            "legend": {
+              "position": "bottom"
+            }
+          }
+        }
+      },
+      "pie": "Valores calculados por pinn.py (línea «r durante el entrenamiento»). r arranca lejos (0,5) y en unos 1.000 pasos ya está cerca de 2; el resto del entrenamiento afina la red."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Error máximo en [5, 8], donde no hay mediciones",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "Solo datos, sin física",
+            "Física en [0, 5]",
+            "Física en [0, 8]"
+          ],
+          "datasets": [
+            {
+              "label": "Error máximo contra la solución exacta",
+              "data": [
+                0.055,
+                0.273,
+                0.007
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "min": 0
+            }
+          },
+          "plugins": {
+            "legend": {
+              "display": false
+            }
+          }
+        }
+      },
+      "pie": "Calculado por pinn.py con las mismas 8 mediciones en los tres casos. Agregar puntos de colocación en [5, 8] no requiere medir nada y baja el error de 0,273 a 0,007."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "clasico.py: el mismo problema con Euler y Runge-Kutta",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nrng = np.random.default_rng(1)\nr_real, u0, T = 2.0, 0.1, 5.0\nexacta = lambda t: 1 / (1 + (1 / u0 - 1) * np.exp(-r_real * t))\nf = lambda u, r: r * u * (1 - u)\n\ndef rk4(r, n, T=T):                       # Runge-Kutta de orden 4 con n pasos\n    h, u, us = T / n, u0, [u0]\n    for _ in range(n):\n        k1 = f(u, r); k2 = f(u + h/2 * k1, r); k3 = f(u + h/2 * k2, r); k4 = f(u + h * k3, r)\n        u += h / 6 * (k1 + 2*k2 + 2*k3 + k4); us.append(u)\n    return np.array(us)\n\ndef euler(r, n, T=T):\n    h, u, us = T / n, u0, [u0]\n    for _ in range(n):\n        u += h * f(u, r); us.append(u)\n    return np.array(us)\n\nfor n in (10, 50, 200):\n    t = np.linspace(0, T, n + 1)\n    print(f\"n={n:3d} pasos: error máx. Euler {np.abs(euler(r_real, n) - exacta(t)).max():.5f}, \"\n          f\"RK4 {np.abs(rk4(r_real, n) - exacta(t)).max():.2e}\")\n\n# Problema inverso clásico: simular para cada r candidato y quedarse con el que mejor ajusta\nn = 500; t = np.linspace(0, T, n + 1)\nidx = np.sort(rng.choice(np.arange(1, n + 1), 8, replace=False))   # 8 instantes de medición\ny = exacta(t[idx]) + rng.normal(0, 0.02, 8)\ncands = np.linspace(0.5, 4, 351)\necm = [np.mean((rk4(r, n)[idx] - y) ** 2) for r in cands]\nprint(f\"inverso con RK4 y búsqueda en grilla: r = {cands[int(np.argmin(ecm))]:.2f} \"\n      f\"({len(cands)} simulaciones de {n} pasos)\")\n",
+      "salida": "n= 10 pasos: error máx. Euler 0.12104, RK4 9.57e-04\nn= 50 pasos: error máx. Euler 0.02557, RK4 1.83e-06\nn=200 pasos: error máx. Euler 0.00639, RK4 7.62e-09\ninverso con RK4 y búsqueda en grilla: r = 2.03 (351 simulaciones de 500 pasos)",
+      "pie": "Solo NumPy. Euler y Runge-Kutta de orden 4 (L-129) sobre la misma ecuación. El problema inverso clásico simula la ecuación para cada r candidato y se queda con el que mejor ajusta las 8 mediciones (generadas con otra semilla)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "¿Para qué una PINN si Runge-Kutta anda tan bien?",
+      "md": "La salida de clasico.py es una cura de humildad. Runge-Kutta de orden 4 con 50 pasos tiene un error de 1,8 × 10⁻⁶, **unas 300 veces menor** que la PINN después de 8.000 pasos de Adam, en una fracción del tiempo. Y su error baja de forma predecible: al multiplicar por 4 los pasos, el de Euler se divide por 4 (orden 1) y el de RK4 por unos 240, cerca de 4⁴ = 256 (orden 4). Para un **problema directo**, bien planteado y de baja dimensión, el método clásico gana siempre.\n\nEl problema inverso también se resuelve a la manera clásica: se simula para cada r candidato y se elige el que mejor ajusta (da 2,03). Pero cuesta **una simulación completa por candidato**: 351 en la grilla. Con diez parámetros desconocidos una grilla es imposible, y hay que derivar la simulación respecto de los parámetros o usar optimización sin gradiente.\n\n**Dónde rinde una PINN:**\n\n- **Problemas inversos y mixtos:** la solución y los parámetros salen de **una sola optimización**, que usa datos y ecuación a la vez.\n- **Datos dispersos e irregulares:** sensores en lugares cualquiera, sin una grilla. La red es continua: se evalúa en cualquier t (o x, y, t) y sus derivadas salen exactas.\n- **Física incompleta:** si conocés la ecuación salvo un término, ese término puede ser otra red.\n- **Modelos sustitutos:** una red que ya aprendió la solución se evalúa en microsegundos; Raissi y colegas destacan que las PINN dan modelos sustitutos derivables respecto de todas sus entradas y parámetros.\n\n**Dónde no:** problemas directos estándar (ahí hay décadas de solvers con garantías), soluciones con frentes muy abruptos o muy oscilantes, y cuando necesitás una cota de error certificada."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Tres maneras de modelar un sistema con una ecuación conocida",
+      "columnas": [
+        "",
+        "Solver clásico (Euler, RK4, elementos finitos)",
+        "Red solo con datos",
+        "PINN"
+      ],
+      "filas": [
+        [
+          "Qué usa",
+          "La ecuación y las condiciones iniciales o de borde",
+          "Solo mediciones",
+          "Ecuación, condiciones y mediciones"
+        ],
+        [
+          "Problema directo",
+          "Excelente, con error controlado",
+          "No sirve sin datos",
+          "Funciona, pero más lento y menos preciso"
+        ],
+        [
+          "Parámetros desconocidos",
+          "Una simulación por candidato o derivar el solver",
+          "No los estima",
+          "Se entrenan junto con la red"
+        ],
+        [
+          "Entre mediciones",
+          "Exacto si la ecuación es correcta",
+          "Interpola sin garantías",
+          "Obligada a cumplir la ecuación donde hay colocación"
+        ],
+        [
+          "Fuera del rango",
+          "Exacto si la ecuación vale ahí",
+          "Extrapola mal",
+          "Extrapola mal salvo que pongas colocación ahí"
+        ],
+        [
+          "Costo típico",
+          "Bajo",
+          "Bajo a medio",
+          "Alto: miles de pasos de optimización con derivadas de orden superior"
+        ]
+      ],
+      "pie": "Resumen de lo que muestran los dos juguetes de la lección y de las ventajas que describen Raissi y colegas; no es un benchmark."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "De una EDO a ecuaciones en derivadas parciales y restricciones exactas",
+      "md": "**Ecuaciones en derivadas parciales.** Con más variables, la red recibe (x, t) y devuelve u(x, t). La ecuación del calor, ∂u/∂t = α ∂²u/∂x², da el residuo R = ∂u/∂t − α ∂²u/∂x², que necesita la **segunda** derivada respecto de x: por eso las activaciones suaves. A la condición inicial u(x, 0) se le suman **condiciones de borde** (la temperatura en los extremos de una barra), cada una con su término. Los puntos de colocación ya no están en una recta sino en un dominio de dos o más dimensiones, y se sortean (al azar o con secuencias que cubren mejor el espacio). Esa es la gran ventaja práctica sobre una grilla: el dominio puede tener cualquier forma.\n\n**Restricciones exactas en vez de penalizaciones.** El término (u(0) − u₀)² es una restricción **blanda**: se cumple solo aproximadamente y compite con los otros términos. Lagaris y colegas proponían una restricción **dura**: escribir la solución como u(t) = u₀ + t · red(t). En t = 0 vale u₀ **para cualquier peso**, así que la condición inicial se cumple sola y desaparece de la pérdida. Lo mismo se hace con bordes, multiplicando la red por una función que se anula en el borde. Es lo que la página de CSCI E-104 llama imponer restricciones que reflejan leyes físicas o geométricas, y vale también para otras leyes: simetrías, conservación de energía o de masa.\n\n**Ecuaciones estocásticas y operadores.** La misma página nombra las ecuaciones diferenciales estocásticas, que suman ruido a la dinámica; ahí la red puede representar la deriva y la difusión, y su relación con los modelos de difusión generativos está en L-040. Un paso más allá están los **operadores neuronales**, que en vez de aprender una solución aprenden el mapa que lleva de los datos del problema (la condición inicial, un coeficiente) a la solución, para resolver muchos casos sin reentrenar."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "La misma PINN del problema inverso en PyTorch (sin ejecutar acá)",
+      "lenguaje": "python",
+      "codigo": "import torch  # mismo PINN del problema inverso, con diferenciación automática\n\nred = torch.nn.Sequential(torch.nn.Linear(1, 20), torch.nn.Tanh(), torch.nn.Linear(20, 1))\nr = torch.nn.Parameter(torch.tensor(0.5))                 # parámetro físico desconocido\nopt = torch.optim.Adam(list(red.parameters()) + [r], lr=1e-2)\n\ntc = torch.linspace(0, 5, 50).reshape(-1, 1).requires_grad_(True)   # puntos de colocación\ntd = torch.tensor([[0.6], [1.1], [1.3], [2.8], [4.4]])              # instantes medidos\nyd = torch.tensor([[0.29], [0.47], [0.60], [0.97], [1.00]])         # mediciones (ejemplo)\n\nfor paso in range(8000):\n    u = red(tc)\n    du = torch.autograd.grad(u, tc, torch.ones_like(u), create_graph=True)[0]  # du/dt\n    residuo = du - r * u * (1 - u)\n    perdida = (residuo ** 2).mean() \\\n        + 10 * (red(torch.zeros(1, 1)) - 0.1).pow(2).mean() \\\n        + 10 * ((red(td) - yd) ** 2).mean()\n    opt.zero_grad()\n    perdida.backward()          # el gradiente atraviesa también la derivada du/dt\n    opt.step()\nprint(float(r))",
+      "pie": "No se ejecutó en esta lección (PyTorch no está instalado en el entorno donde se corrieron los otros códigos), por eso no tiene salida. Las mediciones son un ejemplo para que el código tenga forma completa. La clave es create_graph=True: hace que du/dt sea parte del grafo de cómputo y que perdida.backward() derive también a través de la derivada."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes, costos y límites",
+      "md": "**Errores comunes.**\n\n- **Pocos puntos de colocación.** Con 5 puntos en lugar de 50, el juguete llega a una pérdida de 10⁻¹⁰ y un error máximo de **0,31**: la red cumple la ecuación en esos 5 instantes y hace cualquier cosa entre ellos. Es sobreajuste, igual que con pocos datos; se diagnostica evaluando el residuo en puntos nuevos.\n- **Olvidar la condición inicial o de borde.** La ecuación sola admite infinitas soluciones; sin ese término la red elige una cualquiera.\n- **Pesos de la pérdida mal balanceados.** Si un término domina, los otros se ignoran. Hay que mirar cada término por separado durante el entrenamiento, no solo la suma.\n- **Escalas distintas.** Si t va de 0 a 10.000 segundos y u de 0 a 0,001, la red trabaja mal. Se adimensionaliza: se reescala t y u a rangos del orden de 1 antes de entrenar.\n- **Confiar en la extrapolación.** El juguete lo mostró: fuera de los puntos de colocación una PINN no sabe física.\n- **No verificar las derivadas.** Un signo mal en la derivada de la derivada da una red que resuelve otra ecuación. Diferencias centradas antes de entrenar.\n\n**Costos.** Cada paso evalúa la red y sus derivadas en todos los puntos de colocación, y derivar a través de derivadas encarece la retropropagación. En el juguete, la PINN necesitó 8.000 pasos para un error que RK4 mejora con 50 pasos; con ecuaciones en derivadas parciales, con más dimensiones y segundas derivadas, esa diferencia de costo frente a un solver clásico para el problema directo crece.\n\n**Límites.** No hay garantía de convergencia: la pérdida puede quedar en un mínimo donde la ecuación casi se cumple pero la solución está mal, sobre todo con soluciones abruptas. El error de una PINN no tiene una cota a priori como la de RK4. Y si la ecuación es incorrecta (le falta un término), la PINN obedece la ecuación equivocada y discute con los datos: un residuo que no baja es una pista de que el modelo físico está incompleto."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: residuo a mano, restricción exacta y experimentos con el juguete",
+      "md": "Hacé las cuentas a mano primero y después comprobalas cambiando el código.",
+      "pasos": [
+        "**Residuo a mano.** Con la red de una neurona del ejemplo (a = 1, w = 1, b = 0, c = 0,1) y r = 2, calculá u(1), du/dt en t = 1 y el residuo R(1). ¿La red crece más rápido o más lento de lo que pide la ecuación en t = 1?",
+        "**Restricción dura.** Escribí la solución como u(t) = 0,1 + t · N(t), con N una red. Calculá du/dt en función de N y N'. ¿Qué término de la pérdida desaparece y por qué?",
+        "**Otro r.** En pinn.py cambiá r_real a 3,0 y corré. ¿Qué error da el problema directo? ¿Qué r estima el inverso partiendo de 0,5?",
+        "**Pocos puntos.** Volvé a r_real = 2 y cambiá los puntos de colocación del chequeo y del problema directo de 50 a 5 (`np.linspace(0, T, 5)`). Anotá la pérdida final y el error máximo, y explicá la diferencia.",
+        "**Órdenes de convergencia.** Con la salida de clasico.py, calculá cuánto se divide el error de Euler y el de RK4 al pasar de 50 a 200 pasos, y deducí el orden de cada método."
+      ],
+      "listo": "Está listo si: tu residuo en t = 1 coincide con el de la solución a tres decimales; explicás por qué la restricción dura elimina un término sin depender de los pesos; tus números de los puntos 3 y 4 salen de correr el código; y en el punto 5 llegás a orden 1 y orden 4 con la cuenta de cocientes.",
+      "solucion": "**1.** tanh(1) = 0,7616, u(1) = 0,8616; 1 − tanh²(1) = 0,4200, así que du/dt = 0,4200. La ecuación pide 2 · 0,8616 · 0,1384 = 0,2385. R(1) = 0,4200 − 0,2385 = **0,1815**: la red sigue creciendo más rápido de lo que permite la ecuación (cerca del techo, la logística casi no crece).\n\n**2.** du/dt = N(t) + t · N'(t), por la regla del producto. La condición inicial desaparece de la pérdida porque u(0) = 0,1 + 0 · N(0) = 0,1 para cualquier peso de N: se cumple por construcción. Quedan el residuo y los datos.\n\n**3.** Con r = 3, el problema directo da un error máximo de **0,0009** y el inverso estima **r ≈ 2,91**. El inverso queda a un 3 % del real, menos preciso que con r = 2: con r = 3 la curva ya pasa de 0,77 en t ≈ 1,1, así que de los 8 instantes medidos solo el primero (t = 0,62, donde u ≈ 0,42) cae en la subida, que es la parte de la curva que más informa sobre r; el resto está arriba, donde un cambio de r casi no mueve u y el ruido de 0,02 pesa más.\n\n**4.** Con 5 puntos, la pérdida final baja a unos **9 × 10⁻¹¹** pero el error máximo sube a **0,31**: la red cumple la ecuación y la condición inicial exactamente en 5 instantes y hace cualquier cosa entre ellos. Pérdida casi cero no es solución correcta; con 50 puntos el error era 0,0006.\n\n**5.** Euler: 0,02557 / 0,00639 ≈ **4,0** al multiplicar los pasos por 4, es decir error ∝ h¹ (orden 1). RK4: 1,83 × 10⁻⁶ / 7,62 × 10⁻⁹ ≈ **240**, cerca de 4⁴ = 256, error ∝ h⁴ (orden 4)."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Una PINN es una red cuya pérdida suma tres cosas: que la ecuación diferencial se cumpla en puntos de colocación, que se cumplan las condiciones iniciales o de borde y que la curva pase cerca de los datos. Para eso se deriva la red respecto de su entrada y se retropropaga a través de esa derivada. Brilla en problemas inversos y con datos dispersos, porque estima parámetros físicos en una sola optimización; para un problema directo común, un solver clásico es más rápido y más preciso. Y la física solo vale donde ponés puntos de colocación."
+    }
+  ],
+  "resumen": [
+    "Una **PINN** representa la solución de una ecuación diferencial con una red y mete la ecuación en la pérdida: residuo en **puntos de colocación**, condición inicial o de borde y datos, con pesos.",
+    "El residuo usa la **derivada de la red respecto de su entrada**; entrenar exige derivar esa derivada respecto de los pesos (a mano y verificada, o con diferenciación automática de orden superior).",
+    "Sin datos, la PINN **resuelve** la ecuación (en el juguete, error máximo 0,0006); con datos y un parámetro desconocido, lo **estima** junto con la red (r = 2,009 con 8 mediciones ruidosas).",
+    "La física solo obliga donde hay puntos de colocación: fuera de ellos la red extrapola mal (0,273), y agregar colocación sin medir nada lo corrige (0,007).",
+    "Para un problema directo estándar, Runge-Kutta gana (300 veces menos error con 50 pasos); la PINN rinde en problemas inversos, datos dispersos, dominios irregulares y física incompleta.",
+    "Las condiciones se pueden imponer de forma **dura**, u = u₀ + t · N(t) como en Lagaris y colegas, y la idea se extiende a ecuaciones en derivadas parciales con segundas derivadas y bordes."
+  ],
+  "glosario": [
+    {
+      "es": "Red neuronal informada por la física",
+      "en": "physics-informed neural network (PINN)",
+      "def": "Red que representa la solución de una ecuación diferencial y se entrena con una pérdida que incluye el residuo de la ecuación, las condiciones iniciales o de borde y los datos."
+    },
+    {
+      "es": "Problema inverso",
+      "en": "inverse problem",
+      "def": "Estimar parámetros o causas desconocidas de un sistema a partir de mediciones de su comportamiento, por ejemplo la tasa r de una ecuación a partir de datos."
+    },
+    {
+      "es": "Ecuación diferencial ordinaria",
+      "en": "ordinary differential equation",
+      "def": "Ecuación que relaciona una función de una variable con sus derivadas; con una condición inicial determina la evolución del sistema."
+    },
+    {
+      "es": "Diferenciación automática",
+      "en": "automatic differentiation",
+      "def": "Cálculo exacto de derivadas de un programa aplicando la regla de la cadena operación por operación; en una PINN se usa también para derivar la red respecto de su entrada."
+    },
+    {
+      "es": "Método de Runge-Kutta",
+      "en": "Runge-Kutta method",
+      "def": "Familia de métodos numéricos para ecuaciones diferenciales que combina varias evaluaciones por paso; el de orden 4 tiene error proporcional a h⁴."
+    },
+    {
+      "es": "Función de pérdida",
+      "en": "loss function",
+      "def": "Número que mide cuánto se aleja el modelo de lo que se le pide y que el entrenamiento minimiza; en una PINN suma residuo, condiciones y datos."
+    },
+    {
+      "es": "Modelo sustituto",
+      "en": "surrogate model",
+      "def": "Modelo barato que imita un simulador o experimento caro; una PINN entrenada sirve como sustituto derivable."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "¿Qué término de la pérdida de una PINN no necesita ninguna medición?",
+      "opciones": [
+        "El ajuste de la curva a los valores medidos en el sistema",
+        "El residuo de la ecuación en los puntos de colocación",
+        "El error cuadrático contra una simulación de referencia",
+        "La validación cruzada sobre las mediciones disponibles"
+      ],
+      "correcta": 1,
+      "explicacion": "En los puntos de colocación solo se pide que du/dt − r·u·(1 − u) sea cero, usando la derivada de la red; no hace falta saber cuánto vale u ahí. Por eso agregar colocación es gratis."
+    },
+    {
+      "pregunta": "En el juguete, ¿por qué la PINN con colocación en [0, 5] se equivoca tanto en [5, 8]?",
+      "opciones": [
+        "Porque Adam no converge cuando hay mediciones con ruido",
+        "Porque la tangente hiperbólica no puede representar curvas planas",
+        "Porque fuera de la colocación nada obliga a la red a cumplir la ecuación",
+        "Porque el parámetro r estimado quedó muy lejos del valor real"
+      ],
+      "correcta": 2,
+      "explicacion": "La ecuación solo entra en la pérdida en los puntos de colocación. Con colocación también en [5, 8], sin medir nada ahí, el error en ese tramo baja de 0,273 a 0,007."
+    },
+    {
+      "pregunta": "Para resolver du/dt = r·u·(1 − u) con r conocido y u(0) dado, sin datos extra, ¿qué conviene en la práctica?",
+      "opciones": [
+        "Un Runge-Kutta de orden 4, más rápido y más preciso",
+        "Una PINN, porque una red siempre generaliza mejor",
+        "Una red entrenada solo con la condición inicial",
+        "Un ajuste por mínimos cuadrados sobre la condición inicial"
+      ],
+      "correcta": 0,
+      "explicacion": "Es un problema directo bien planteado: RK4 con 50 pasos da error de 1,8 × 10⁻⁶, unas 300 veces menos que la PINN tras 8.000 pasos. La PINN rinde en problemas inversos y con datos dispersos."
+    },
+    {
+      "pregunta": "Si escribís la solución como u(t) = u₀ + t·N(t), ¿qué pasa con la condición inicial?",
+      "opciones": [
+        "Hay que darle más peso para que la red la respete",
+        "Se cumple para cualquier peso y sale de la pérdida",
+        "Deja de importar porque la ecuación ya la determina",
+        "Pasa a ser un dato más dentro del término de mediciones"
+      ],
+      "correcta": 1,
+      "explicacion": "En t = 0 el producto t·N(t) vale 0, así que u(0) = u₀ por construcción. Es la restricción dura de Lagaris y colegas, en lugar de la penalización blanda (u(0) − u₀)²."
+    },
+    {
+      "pregunta": "Con 5 puntos de colocación, el juguete llega a una pérdida de 10⁻¹⁰ y a un error máximo de 0,31. ¿Qué indica eso?",
+      "opciones": [
+        "Que el gradiente analítico está mal calculado en la red",
+        "Que la red cumple la ecuación solo en esos puntos y no entre ellos",
+        "Que la ecuación logística no tiene solución en ese intervalo",
+        "Que hace falta bajar la tasa de aprendizaje de Adam a la mitad"
+      ],
+      "correcta": 1,
+      "explicacion": "Es sobreajuste a los puntos de colocación: pérdida casi cero en 5 instantes no garantiza la solución entre ellos. Se detecta evaluando el residuo en puntos nuevos; con 50 puntos el error era 0,0006."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Harvard Extension School: CSCI E-104 Advanced Deep Learning (descripción del curso)",
+      "url": "https://coursebrowser.dce.harvard.edu/course/advanced-deep-learning"
+    },
+    {
+      "nombre": "Harvard Extension School: Artificial Intelligence Graduate Certificate",
+      "url": "https://extension.harvard.edu/academics/programs/artificial-intelligence-graduate-certificate/"
+    },
+    {
+      "nombre": "Raissi, Perdikaris y Karniadakis (2017), Physics Informed Deep Learning (Part I): Data-driven Solutions of Nonlinear Partial Differential Equations, arXiv",
+      "url": "https://arxiv.org/abs/1711.10561"
+    },
+    {
+      "nombre": "Lagaris, Likas y Fotiadis (1997), Artificial Neural Networks for Solving Ordinary and Partial Differential Equations, arXiv",
+      "url": "https://arxiv.org/abs/physics/9705023"
+    }
+  ],
+  "verificado": "2026-12-25",
+  "videos": [
+    {
+      "titulo": "Physics Informed Neural Networks (PINNs) [Physics Informed Machine Learning]",
+      "url": "https://www.youtube.com/watch?v=-zrY7P2dVC4",
+      "idioma": "en",
+      "tema": "Qué es una PINN y cómo entra la física en la pérdida",
+      "verificado": "2026-12-25"
+    },
+    {
+      "titulo": "Implementing a PINN",
+      "url": "https://www.youtube.com/watch?v=9WLBnIg16DY",
+      "idioma": "en",
+      "tema": "Implementar una PINN en código",
+      "verificado": "2026-12-25"
+    }
+  ]
+}

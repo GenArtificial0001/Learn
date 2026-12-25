@@ -1,0 +1,366 @@
+{
+  "id": "L-822",
+  "titulo": "Seguimiento de movimiento en video: flujo óptico de Lucas-Kanade, filtro de Kalman, seguimiento por detección (SORT) y la métrica MOTA",
+  "subtitulo": "Detectar objetos en una foto no alcanza: en un video hay que saber que la persona del cuadro 12 es la misma del cuadro 11. Estas son las piezas para lograrlo y para medir si salió bien.",
+  "modulo": "Visión y lenguaje avanzados",
+  "minutos": 55,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Derivar la **ecuación del flujo óptico** desde la constancia del brillo y resolverla con **Lucas-Kanade** por mínimos cuadrados",
+    "Explicar el **problema de apertura** con los autovalores de la matriz de estructura",
+    "Armar un **filtro de Kalman de velocidad constante** para el centro de un objeto y leer qué hacen la predicción y la corrección",
+    "Implementar **seguimiento por detección**: costo 1 − IoU, **asignación húngara**, nacimiento y muerte de pistas, como en SORT",
+    "Calcular **MOTA** a partir de falsos negativos, falsos positivos y cambios de identidad, y saber qué no mide"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en esta lección",
+      "md": "La materia de visión del Graduate Certificate in Modern AI Methods de la University of Washington (CSE D 502) nombra cuatro temas: segmentación, reconocimiento de objetos, **seguimiento de movimiento** y redes convolucionales. Los otros tres están en Learn: segmentación en L-057 y L-724, detección con cajas, IoU y supresión de no máximos en L-043 y L-063, y CNN en L-035. El flujo óptico aprendido con redes (RAFT y el flujo de escena) está en L-170, y el filtro de Kalman como estimador óptimo, con su derivación, en L-561.\n\nEsta lección arma el seguimiento completo con tres piezas y una métrica:\n\n1. **Flujo óptico** clásico: cuánto se movió cada zona de la imagen entre dos cuadros (Lucas-Kanade).\n2. **Filtro de Kalman** de velocidad constante: predecir dónde va a estar un objeto y suavizar detecciones ruidosas.\n3. **Seguimiento por detección** (*tracking by detection*): un detector propone cajas en cada cuadro y el seguidor decide qué caja es de qué objeto, como hace SORT (Bewley y colegas, 2016).\n4. **MOTA**, la métrica estándar de seguimiento de múltiples objetos, y sus límites.\n\nTodo el código usa solo NumPy y corre sin internet; la salida está debajo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Flujo óptico: la constancia del brillo",
+      "md": "El **flujo óptico** es el campo de desplazamientos (u, v) de cada píxel entre dos cuadros. La suposición de base es la **constancia del brillo**: un punto de la escena conserva su intensidad aunque se mueva, I(x, y, t) = I(x + dx, y + dy, t + dt). Desarrollando por Taylor a primer orden y dividiendo por dt queda la **ecuación del flujo óptico**:\n\nIₓ u + I_y v + I_t = 0,\n\ndonde Iₓ e I_y son las derivadas espaciales de la imagen e I_t la temporal (la diferencia entre cuadros). Es **una** ecuación con **dos** incógnitas por píxel: no alcanza.\n\n**Lucas-Kanade** agrega una suposición: todos los píxeles de una ventana chica (por ejemplo 3 × 3, o 15 × 15 en el código) se mueven igual. Cada píxel aporta una ecuación y queda un sistema sobredeterminado que se resuelve por **mínimos cuadrados** (L-017): (AᵀA)(u, v)ᵀ = −Aᵀ I_t, donde cada fila de A es (Iₓ, I_y) de un píxel. La matriz 2 × 2 G = AᵀA se llama **matriz de estructura**.\n\n**El problema de apertura.** Si la ventana cae en una zona plana, G es casi nula y no hay información; si cae sobre un borde recto, G tiene un autovalor grande y otro casi cero: solo se puede medir el movimiento perpendicular al borde. El flujo es confiable donde **los dos autovalores son grandes**: en esquinas. Por eso se siguen puntos elegidos con el criterio de Shi-Tomasi (el menor autovalor por encima de un umbral), que es lo que hace `goodFeaturesToTrack` en OpenCV.\n\n**Movimientos grandes.** Taylor de primer orden vale para desplazamientos de uno o dos píxeles. Para movimientos mayores se usa una **pirámide de imágenes**: se estima en la versión achicada, donde el movimiento es chico, y se refina hacia la resolución completa (`calcOpticalFlowPyrLK`). Para flujo denso, en cada píxel, OpenCV ofrece el método de Farnebäck."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "Lucas-Kanade en una ventana",
+      "tex": "\\begin{pmatrix} \\sum I_x^2 & \\sum I_x I_y \\\\ \\sum I_x I_y & \\sum I_y^2 \\end{pmatrix} \\begin{pmatrix} u \\\\ v \\end{pmatrix} = -\\begin{pmatrix} \\sum I_x I_t \\\\ \\sum I_y I_t \\end{pmatrix}",
+      "pie": "Las sumas recorren los píxeles de la ventana. La matriz de la izquierda es la de estructura G: el flujo es confiable cuando sus dos autovalores son grandes. Según el tutorial de flujo óptico de OpenCV."
+    },
+    {
+      "tipo": "analogia",
+      "titulo": "Seguir a un amigo en la cancha",
+      "md": "En la tribuna de un partido, buscás a tu amigo de camiseta roja entre miles. No lo encontrás de cero en cada segundo: sabés más o menos dónde estaba y para dónde iba, así que mirás ahí (eso es la **predicción** del filtro de Kalman). Si ves dos camisetas rojas cerca, elegís la que mejor coincide con donde esperabas (eso es la **asignación**). Si un poste te lo tapa un par de segundos, no lo das por perdido: seguís esperando que aparezca del otro lado (eso es la **tolerancia a pérdidas**). Y si se cruza con otro de rojo, la dirección en la que venía cada uno te ayuda a no confundirlos."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "El filtro de Kalman de velocidad constante",
+      "md": "Para seguir el centro (x, y) de un objeto se usa un estado con posición y velocidad, s = (x, y, vₓ, v_y), y un modelo de **velocidad constante**: en cada cuadro la posición avanza lo que dice la velocidad, s′ = F s, con un ruido de proceso Q que admite que la velocidad cambie un poco. El detector mide solo la posición, z = H s más un ruido de medición R.\n\nEl filtro alterna dos pasos (la derivación completa, como estimador de mínimo error cuadrático, está en L-561):\n\n- **Predecir**: s ← F s y P ← F P Fᵀ + Q. La incertidumbre P **crece**.\n- **Corregir** con la medición z: la **ganancia de Kalman** K = P Hᵀ (H P Hᵀ + R)⁻¹ decide cuánto creerle a la medición frente a la predicción; s ← s + K (z − H s) y P ← (I − K H) P. La incertidumbre **baja**.\n\nSi R es grande (detector ruidoso), K es chica y el filtro suaviza; si P es grande (pista nueva, velocidad desconocida), K es grande y el filtro le cree a la medición. En el código, con detecciones de desvío 2 píxeles, el filtro baja el error medio de 2,27 a 0,94 píxeles y aprende la velocidad (3,01; 1,47) sin que nadie se la diga.\n\nSORT usa exactamente esta idea, con un estado de siete componentes: centro (u, v), área s y relación de aspecto r de la caja, más las velocidades de u, v y s (la relación de aspecto se supone constante)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Seguimiento por detección: asociar, crear y borrar",
+      "md": "En cada cuadro hay un conjunto de **pistas** (objetos que se vienen siguiendo, cada uno con su identidad y su filtro) y un conjunto de **detecciones** nuevas. El seguidor hace cuatro cosas:\n\n1. **Predecir** la caja de cada pista con su filtro de Kalman.\n2. **Asociar**: armar una matriz de costos con 1 − IoU entre cada caja predicha y cada detección (IoU es la intersección sobre la unión, L-043) y resolver la **asignación de costo mínimo** con el **algoritmo húngaro**, que la encuentra en O(n³). Las parejas con IoU menor que un umbral (IOU_min) se descartan: es más seguro decir \"no sé\" que pegar dos objetos distintos.\n3. **Actualizar**: cada pista asociada corrige su filtro con su detección.\n4. **Administrar pistas**: una detección sin pareja crea una pista nueva (con velocidad cero y mucha incertidumbre); una pista sin detección envejece y se borra después de unos cuadros sin aparecer.\n\nAsí funciona **SORT** (*Simple Online and Realtime Tracking*): detecciones de un detector Faster R-CNN, Kalman de velocidad constante, costo por IoU y asignación húngara. Sus autores reportan que el componente de seguimiento corre a 260 cuadros por segundo en un núcleo de CPU (sin contar el detector) y que cambiar de detector mejoró el seguimiento hasta 18,9 %: la calidad de las detecciones es lo que más pesa. Con un parámetro de borrado de un solo cuadro (T_lost = 1 en sus experimentos), SORT pierde la identidad cuando algo tapa a un objeto; para reconectarlo hace falta algo más que la posición, como un descriptor de cómo se ve el objeto.\n\n¿Por qué la asignación y no \"cada pista toma la detección más cercana\"? Porque dos pistas pueden querer la misma detección; la asignación global elige el conjunto de parejas de menor costo total y cada detección queda para una sola pista."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Un cuadro del seguimiento por detección",
+      "mermaid": "flowchart LR\n  D[\"Detector: cajas del cuadro t\"] --> C[\"Costos: 1 − IoU contra las predicciones\"]\n  P[\"Pistas: Kalman predice la caja\"] --> C\n  C --> H[\"Asignación húngara\"]\n  H --> U{\"¿IoU ≥ IOU_min?\"}\n  U -- sí --> A[\"Corregir el filtro de la pista\"]\n  U -- no --> N[\"Detección libre: nace una pista\"]\n  H --> V[\"Pista sin detección: envejece\"]\n  V --> B{\"¿Supera MAX_EDAD?\"}\n  B -- sí --> X[\"Borrar la pista\"]\n  B -- no --> P",
+      "pie": "Es el bucle de la función `seguir` del código, inspirado en SORT (Bewley y colegas, 2016)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "MOTA: cómo se mide un seguidor",
+      "md": "La métrica clásica es **MOTA** (*multiple object tracking accuracy*, de las métricas CLEAR MOT de Bernardin y Stiefelhagen, 2008), que usa el benchmark MOTChallenge. Suma tres tipos de error en todos los cuadros y los divide por la cantidad de objetos reales:\n\n- **FN** (falsos negativos): objetos reales que el seguidor no reporta.\n- **FP** (falsos positivos): salidas que no corresponden a ningún objeto real.\n- **IDSW** (cambios de identidad): veces que la trayectoria de un objeto real pasa a otra identidad.\n\nMOTA = 1 − Σ(FN + FP + IDSW)/Σ GT. Vale 1 si todo está perfecto y puede ser **negativa** si hay más errores que objetos. Su compañera **MOTP** mide la precisión de la localización: el solapamiento promedio entre las cajas asociadas y las reales.\n\n**Lo que MOTA no ve bien.** Los FN y FP suelen ser muchos más que los IDSW, así que MOTA mide sobre todo la **detección**: un seguidor que confunde identidades seguido puede tener buena MOTA. El mismo artículo de MOTChallenge lo reconoce: MOTA pone más énfasis en la detección que en la continuidad temporal. Por eso se reporta también **IDF1**, una medida centrada en cuánto se preserva la identidad de cada pista a lo largo de toda la secuencia. En la tabla de resultados de SORT en MOT 2015, por ejemplo, hay 7318 FP y 32.615 FN contra 1001 cambios de identidad, con MOTA 33,4."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "MOTA y MOTP",
+      "tex": "\\mathrm{MOTA} = 1 - \\frac{\\sum_t \\left(\\mathrm{FN}_t + \\mathrm{FP}_t + \\mathrm{IDSW}_t\\right)}{\\sum_t \\mathrm{GT}_t} \\qquad \\mathrm{MOTP} = \\frac{\\sum_{t,i} d_{t,i}}{\\sum_t c_t}",
+      "pie": "GTₜ es la cantidad de objetos reales en el cuadro t, cₜ la cantidad de parejas y d_{t,i} el solapamiento de la pareja i. Definiciones según el artículo de MOTChallenge (Dendorfer y colegas)."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: una asociación y una MOTA",
+      "md": "Dos pistas predichas y tres detecciones en un cuadro, con cajas de 20 × 20. Las IoU calculadas son: pista 1 con detecciones (0,70; 0,05; 0), pista 2 con (0,10; 0,60; 0).",
+      "pasos": [
+        "**Costos** 1 − IoU: pista 1 → (0,30; 0,95; 1); pista 2 → (0,90; 0,40; 1).",
+        "**Asignaciones posibles** de las dos pistas a dos detecciones distintas: (1→a, 2→b) cuesta 0,30 + 0,40 = 0,70; (1→b, 2→a) cuesta 0,95 + 0,90 = 1,85; las que usan la detección c cuestan al menos 1,30. Gana **1→a, 2→b**.",
+        "**Umbral.** Las dos parejas tienen IoU 0,70 y 0,60, por encima de IOU_min = 0,3: se aceptan.",
+        "**Detección c** queda libre: nace la pista 3. Si c era un reflejo en un vidrio, es un **FP** en este cuadro.",
+        "**MOTA de un video corto**: 3 personas durante 20 cuadros dan GT = 60. Si una persona no se detecta en 2 cuadros (FN = 2), hay 1 falso positivo y ningún cambio de identidad, MOTA = 1 − (2 + 1 + 0)/60 = **0,95**. Es lo que mide el código para el seguidor completo."
+      ]
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "seguimiento.py",
+      "lenguaje": "python",
+      "codigo": "# Seguimiento de movimiento con NumPy: flujo óptico de Lucas-Kanade, filtro de Kalman y seguimiento por detección\nimport itertools\nimport numpy as np\nrng = np.random.default_rng(1)\n\n# 1) Lucas-Kanade: estimar el desplazamiento de una ventana suponiendo que el brillo se conserva\ndef imagen(dx=0.0, dy=0.0, n=64):\n    y, x = np.mgrid[0:n, 0:n].astype(float)\n    x, y = x - dx, y - dy                         # la escena entera se corre (dx, dy) píxeles\n    return (np.exp(-((x - 30) ** 2 + (y - 28) ** 2) / 60) + 0.6 * np.exp(-((x - 40) ** 2 + (y - 38) ** 2) / 30))\nI1, I2 = imagen(), imagen(dx=0.8, dy=-0.5)\nIy, Ix = np.gradient(I1)                          # derivadas espaciales (filas = y, columnas = x)\nIt = I2 - I1                                      # derivada temporal\ndef lucas_kanade(cx, cy, r=7):\n    v = (slice(cy - r, cy + r + 1), slice(cx - r, cx + r + 1))\n    A = np.stack([Ix[v].ravel(), Iy[v].ravel()], axis=1)   # una ecuación Ix u + Iy v = -It por píxel\n    G = A.T @ A                                   # matriz 2 × 2 de estructura: debe ser invertible\n    u, w = np.linalg.solve(G, -A.T @ It[v].ravel())\n    return u, w, np.linalg.eigvalsh(G)\nu, w, ev = lucas_kanade(32, 30)\nprint(f\"Lucas-Kanade: flujo estimado ({u:.2f}, {w:.2f}) | real (0.80, -0.50) | autovalores de G {ev.round(3)}\")\n_, _, ev_plano = lucas_kanade(8, 8)\nprint(f\"En una zona plana los autovalores de G son {ev_plano.round(6)}: no hay información para estimar el flujo\")\n\n# 2) Filtro de Kalman de velocidad constante para el centro de un objeto\nF = np.array([[1, 0, 1, 0], [0, 1, 0, 1], [0, 0, 1, 0], [0, 0, 0, 1]], float)   # estado (x, y, vx, vy), dt = 1\nH = np.array([[1, 0, 0, 0], [0, 1, 0, 0]], float)                                # se mide solo la posición\nQ, R = 0.01 * np.eye(4), 4.0 * np.eye(2)                                         # ruido de proceso y de medición\nclass Kalman:\n    def __init__(self, z):\n        self.x = np.array([z[0], z[1], 0.0, 0.0])\n        self.P = np.diag([4.0, 4.0, 100.0, 100.0])  # velocidad desconocida: mucha incertidumbre\n    def predecir(self):\n        self.x = F @ self.x\n        self.P = F @ self.P @ F.T + Q\n        return self.x[:2]\n    def corregir(self, z):\n        S = H @ self.P @ H.T + R\n        K = self.P @ H.T @ np.linalg.inv(S)          # ganancia de Kalman\n        self.x = self.x + K @ (z - H @ self.x)\n        self.P = (np.eye(4) - K @ H) @ self.P\nverdad = np.array([[10 + 3 * t, 50 + 1.5 * t] for t in range(30)])\nmedido = verdad + rng.normal(0, 2, verdad.shape)\nkf, err_med, err_kf = Kalman(medido[0]), [], []\nfor t in range(1, 30):\n    kf.predecir()\n    kf.corregir(medido[t])\n    err_med.append(np.linalg.norm(medido[t] - verdad[t]))\n    err_kf.append(np.linalg.norm(kf.x[:2] - verdad[t]))\nprint(f\"Kalman: error medio de la detección {np.mean(err_med[9:]):.2f} px, del filtro {np.mean(err_kf[9:]):.2f} px \"\n      f\"(cuadros 10 a 29); velocidad estimada ({kf.x[2]:.2f}, {kf.x[3]:.2f}), real (3.00, 1.50)\")\n\n# 3) Seguimiento por detección al estilo SORT: Kalman + IoU + asignación húngara\ndef iou(a, b):                                    # cajas (x1, y1, x2, y2)\n    ix = max(0, min(a[2], b[2]) - max(a[0], b[0])); iy = max(0, min(a[3], b[3]) - max(a[1], b[1]))\n    inter = ix * iy\n    return inter / ((a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter)\ndef caja(c, lado=20):\n    return (c[0] - lado / 2, c[1] - lado / 2, c[0] + lado / 2, c[1] + lado / 2)\ndef asignar(costo):                               # asignación de costo mínimo por fuerza bruta (n chico);\n    n, m = costo.shape                            # scipy.optimize.linear_sum_assignment lo hace en O(n³)\n    mejor, par = np.inf, []\n    if n <= m:\n        for perm in itertools.permutations(range(m), n):\n            c = sum(costo[i, j] for i, j in enumerate(perm))\n            if c < mejor:\n                mejor, par = c, list(enumerate(perm))\n    else:\n        for perm in itertools.permutations(range(n), m):\n            c = sum(costo[i, j] for j, i in enumerate(perm))\n            if c < mejor:\n                mejor, par = c, [(i, j) for j, i in enumerate(perm)]\n    return par\n# tres personas: dos se cruzan en el cuadro 10; detecciones con ruido, pérdidas y un falso positivo\nT = 20\ngt = {1: [(10 + 4 * t, 40.0) for t in range(T)], 2: [(90 - 4 * t, 46.0) for t in range(T)],\n      3: [(50.0, 90 - 2 * t) for t in range(T)]}\ndetecciones = []\nfor t in range(T):\n    d = [(np.array(gt[k][t]) + rng.normal(0, 1.0, 2), k) for k in gt if not (k == 3 and t in (6, 7))]\n    if t == 12:\n        d.append((np.array([5.0, 5.0]), None))   # falso positivo\n    detecciones.append(d)\ndef seguir(detecciones, IOU_MIN=0.3, MAX_EDAD=2, con_velocidad=True):\n    pistas, proximo_id, historia = {}, 1, []\n    for t in range(len(detecciones)):\n        ids = list(pistas)\n        pred = {i: (pistas[i][\"kf\"].predecir() if con_velocidad else pistas[i][\"kf\"].x[:2]) for i in ids}\n        dets = detecciones[t]\n        costo = (np.array([[1 - iou(caja(pred[i]), caja(z)) for z, _ in dets] for i in ids])\n                 if ids and dets else np.zeros((0, 0)))\n        pares = [(a, b) for a, b in (asignar(costo) if costo.size else []) if 1 - costo[a, b] >= IOU_MIN]\n        usados_p, usados_d = {a for a, _ in pares}, {b for _, b in pares}\n        salida = []\n        for a, b in pares:\n            i = ids[a]\n            pistas[i][\"kf\"].corregir(dets[b][0]); pistas[i][\"edad\"] = 0\n            salida.append((i, dets[b][1]))\n        for a, i in enumerate(ids):\n            if a not in usados_p:\n                pistas[i][\"edad\"] += 1\n                if pistas[i][\"edad\"] > MAX_EDAD:      # se borra después de MAX_EDAD cuadros sin detección\n                    del pistas[i]\n        for b, (z, k) in enumerate(dets):\n            if b not in usados_d:                     # detección sin pista: nace una pista nueva\n                pistas[proximo_id] = {\"kf\": Kalman(z), \"edad\": 0}\n                salida.append((proximo_id, k)); proximo_id += 1\n        historia.append(salida)\n    return historia, proximo_id - 1\n\ndef mota(historia, gt):                           # MOTA = 1 - (FN + FP + IDSW) / GT\n    fn = fp = idsw = total = 0\n    ultimo = {}\n    for t, salida in enumerate(historia):\n        total += len(gt)\n        vistos = {k for _, k in salida if k is not None}\n        fn += len(gt) - len(vistos)\n        fp += sum(1 for _, k in salida if k is None)\n        for pista, k in salida:\n            if k is not None:\n                if k in ultimo and ultimo[k] != pista:\n                    idsw += 1                     # la persona k cambió de identidad\n                ultimo[k] = pista\n    return fn, fp, idsw, total, 1 - (fn + fp + idsw) / total\n\nfor nombre, kw in [(\"SORT de juguete\", {}), (\"sin tolerancia a pérdidas (MAX_EDAD = 0)\", {\"MAX_EDAD\": 0}),\n                   (\"sin predicción de velocidad\", {\"con_velocidad\": False})]:\n    historia, creadas = seguir(detecciones, **kw)\n    fn, fp, idsw, total, m = mota(historia, gt)\n    print(f\"{nombre}: {creadas} pistas | FN = {fn}, FP = {fp}, IDSW = {idsw}, GT = {total} -> MOTA = {m:.3f}\")\n",
+      "salida": "Lucas-Kanade: flujo estimado (0.81, -0.49) | real (0.80, -0.50) | autovalores de G [0.642 1.012]\nEn una zona plana los autovalores de G son [0.e+00 2.e-06]: no hay información para estimar el flujo\nKalman: error medio de la detección 2.27 px, del filtro 0.94 px (cuadros 10 a 29); velocidad estimada (3.01, 1.47), real (3.00, 1.50)\nSORT de juguete: 4 pistas | FN = 2, FP = 1, IDSW = 0, GT = 60 -> MOTA = 0.950\nsin tolerancia a pérdidas (MAX_EDAD = 0): 5 pistas | FN = 2, FP = 1, IDSW = 1, GT = 60 -> MOTA = 0.933\nsin predicción de velocidad: 12 pistas | FN = 2, FP = 1, IDSW = 9, GT = 60 -> MOTA = 0.800",
+      "pie": "Escena, trayectorias y ruido sintéticos. La asignación se hace por fuerza bruta porque hay a lo sumo cuatro pistas; con muchas se usa el algoritmo húngaro (en SciPy, `linear_sum_assignment`)."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Qué aporta cada pieza del seguidor",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "SORT de juguete",
+            "Sin tolerancia a pérdidas",
+            "Sin predicción de velocidad"
+          ],
+          "datasets": [
+            {
+              "label": "MOTA",
+              "data": [
+                0.95,
+                0.933,
+                0.8
+              ]
+            },
+            {
+              "label": "Cambios de identidad ÷ 10",
+              "data": [
+                0.0,
+                0.1,
+                0.9
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "min": 0,
+              "max": 1
+            }
+          },
+          "plugins": {
+            "legend": {
+              "position": "bottom"
+            }
+          }
+        }
+      },
+      "pie": "Calculado con el código de la lección (3 personas, 20 cuadros, una oculta 2 cuadros y un falso positivo). Borrar las pistas en cuanto fallan cuesta un cambio de identidad; sin el paso de predicción, la incertidumbre del filtro nunca crece, la pista se queda atrás de la persona y aparecen 9 cambios de identidad."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Las piezas y sus límites",
+      "columnas": [
+        "Pieza",
+        "Qué supone",
+        "Cuándo falla",
+        "Qué se usa entonces"
+      ],
+      "filas": [
+        [
+          "Lucas-Kanade",
+          "brillo constante, movimiento chico, ventana rígida",
+          "cambios de iluminación, zonas sin textura, movimientos grandes",
+          "pirámides, flujo denso, redes como RAFT (L-170)"
+        ],
+        [
+          "Kalman de velocidad constante",
+          "movimiento casi lineal y ruido gaussiano",
+          "giros bruscos, cámara que se mueve",
+          "más ruido de proceso, modelos de aceleración, filtro de partículas (L-013)"
+        ],
+        [
+          "Costo por IoU",
+          "cajas que se solapan entre cuadros",
+          "objetos rápidos o video con pocos cuadros por segundo",
+          "distancia entre centros, descriptores de apariencia"
+        ],
+        [
+          "Borrado rápido de pistas",
+          "pocas oclusiones",
+          "objetos tapados por otros",
+          "mayor MAX_EDAD y reidentificación por apariencia"
+        ],
+        [
+          "MOTA",
+          "pesa por igual FN, FP e IDSW",
+          "esconde los errores de identidad",
+          "IDF1, además de MOTA"
+        ]
+      ],
+      "pie": "Resumen propio de Learn a partir de Bewley y colegas (2016) y del artículo de MOTChallenge."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Errores comunes",
+      "columnas": [
+        "Error",
+        "Qué pasa",
+        "Qué hacer"
+      ],
+      "filas": [
+        [
+          "Mezclar filas y columnas en los gradientes",
+          "el flujo sale con u y v cambiados",
+          "np.gradient devuelve primero la derivada en y (filas)"
+        ],
+        [
+          "Seguir puntos en zonas planas",
+          "G singular y flujo sin sentido",
+          "elegir esquinas: menor autovalor de G alto"
+        ],
+        [
+          "Asociar con la detección más cercana, pista por pista",
+          "dos pistas toman la misma detección",
+          "asignación global (húngaro) con umbral"
+        ],
+        [
+          "Inicializar la velocidad con poca incertidumbre",
+          "la pista nueva tarda en arrancar y se pierde",
+          "P grande en la velocidad, como en el código"
+        ],
+        [
+          "Comparar seguidores con detectores distintos",
+          "se atribuye al seguidor lo que hizo el detector",
+          "fijar las mismas detecciones para todos"
+        ],
+        [
+          "Reportar solo MOTA",
+          "un seguidor que cambia identidades parece bueno",
+          "sumar IDF1 y contar IDSW"
+        ]
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Dónde se usa y qué cuidar",
+      "md": "- **Conducción autónoma y robótica**: seguir peatones y vehículos para predecir hacia dónde van y planificar (L-121, L-063).\n- **Deporte y logística**: trayectorias de jugadores, conteo de personas o de cajas en una cinta.\n- **Video y realidad aumentada**: estabilizar, anclar objetos virtuales y comprimir video con compensación de movimiento (L-565).\n- **Ética y privacidad**: seguir personas a lo largo de cámaras es vigilancia. Las preguntas de L-062 y L-065 aplican de lleno: finalidad, consentimiento, minimización (¿hace falta identificar o alcanza con contar?) y desempeño parejo entre grupos de personas."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: apertura, Kalman y una MOTA",
+      "md": "Primero con lápiz, después con el código.",
+      "pasos": [
+        "Una ventana cae sobre un borde vertical: Iₓ es grande e I_y ≈ 0 en todos sus píxeles. Escribí G. ¿Qué componente del movimiento se puede estimar y cuál no?",
+        "En el filtro de Kalman, ¿qué pasa con la ganancia K si multiplicás R por 100? ¿Y la curva de la pista: se pega más a las detecciones o se suaviza?",
+        "Un seguidor procesa 100 cuadros con 5 personas siempre visibles. Comete 30 FN, 20 FP y 10 IDSW. Calculá MOTA. ¿Qué cambia si los mismos 60 errores fueran todos IDSW?",
+        "En el código, poné MAX_EDAD = 1 y ocultá a la persona 3 en los cuadros 6, 7 y 8. ¿Cuántos cambios de identidad esperás? Verificalo."
+      ]
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Solución del ejercicio",
+      "md": "Con las cuentas.",
+      "pasos": [
+        "G = [[ΣIₓ², 0], [0, 0]]: un autovalor grande y otro nulo. Se estima u (el movimiento horizontal, perpendicular al borde) y v queda indeterminado: es el problema de apertura.",
+        "Con R cien veces mayor, H P Hᵀ + R crece y **K se achica**: el filtro le cree menos a cada detección y la trayectoria sale más suave, pero reacciona más lento a un cambio real de dirección.",
+        "GT = 100 · 5 = 500. MOTA = 1 − (30 + 20 + 10)/500 = **0,88**. Si los 60 errores fueran todos IDSW, MOTA también sería 0,88: la métrica no distingue entre perder detecciones y confundir identidades. Por eso se reportan también métricas de identidad.",
+        "Con tres cuadros sin detección y MAX_EDAD = 1, la pista de la persona 3 se borra antes de que reaparezca: al volver nace una pista nueva y hay **1 cambio de identidad**, más 3 FN por los cuadros ocultos (el código da 5 pistas y MOTA = 1 − (3 + 1 + 1)/60 ≈ 0,917)."
+      ]
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Seguir es predecir y asociar. El flujo óptico mide cuánto se movió cada zona suponiendo brillo constante; el filtro de Kalman predice dónde va a estar cada objeto y suaviza al detector; la asignación húngara sobre 1 − IoU decide qué detección es de quién; y MOTA cuenta pérdidas, fantasmas y confusiones, aunque pesa sobre todo la calidad de la detección."
+    }
+  ],
+  "resumen": [
+    "La constancia del brillo da la ecuación del flujo óptico Iₓu + I_yv + I_t = 0: una ecuación con dos incógnitas por píxel.",
+    "Lucas-Kanade supone flujo constante en una ventana y resuelve por mínimos cuadrados; es confiable donde los dos autovalores de la matriz de estructura son grandes.",
+    "El filtro de Kalman de velocidad constante predice la posición y la corrige con la detección según la ganancia K; suaviza el ruido y estima la velocidad.",
+    "El seguimiento por detección asocia predicciones y detecciones con costo 1 − IoU y asignación húngara, crea pistas con las detecciones libres y borra las que no aparecen.",
+    "MOTA = 1 − Σ(FN + FP + IDSW)/Σ GT; mide sobre todo la detección, así que se complementa con métricas de identidad."
+  ],
+  "glosario": [
+    {
+      "es": "Flujo óptico",
+      "en": "optical flow",
+      "def": "Campo de desplazamientos aparentes de cada píxel entre dos cuadros de un video."
+    },
+    {
+      "es": "Filtro de Kalman",
+      "en": "Kalman filter",
+      "def": "Estimador recursivo que alterna predicción con un modelo dinámico y corrección con mediciones ruidosas."
+    },
+    {
+      "es": "Ganancia de Kalman",
+      "en": "Kalman gain",
+      "def": "Matriz que decide cuánto se corrige la predicción con la medición nueva."
+    },
+    {
+      "es": "IoU (intersección sobre unión)",
+      "en": "intersection over union",
+      "def": "Área común sobre área total de dos cajas o máscaras; mide cuánto se solapan."
+    },
+    {
+      "es": "Algoritmo húngaro",
+      "en": "Hungarian algorithm",
+      "def": "Algoritmo que resuelve en O(n³) la asignación de costo mínimo entre dos conjuntos."
+    },
+    {
+      "es": "MOTA",
+      "en": "multiple object tracking accuracy",
+      "def": "Métrica de seguimiento: uno menos la suma de falsos negativos, falsos positivos y cambios de identidad sobre la cantidad de objetos reales."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "¿Por qué Lucas-Kanade necesita una ventana de varios píxeles?",
+      "opciones": [
+        "Porque la ecuación del flujo da una sola ecuación para dos incógnitas",
+        "Porque la imagen tiene que estar en escala de grises",
+        "Porque el filtro de Kalman lo exige",
+        "Porque así evita calcular derivadas temporales"
+      ],
+      "correcta": 0,
+      "explicacion": "Iₓu + I_yv + I_t = 0 es una ecuación por píxel con dos incógnitas. Suponiendo el mismo (u, v) en la ventana se juntan muchas ecuaciones y se resuelve por mínimos cuadrados."
+    },
+    {
+      "pregunta": "En una ventana sobre un borde recto, la matriz de estructura G tiene…",
+      "opciones": [
+        "dos autovalores grandes",
+        "un autovalor grande y otro casi nulo",
+        "dos autovalores negativos",
+        "un solo autovalor repetido grande"
+      ],
+      "correcta": 1,
+      "explicacion": "Solo hay gradiente en una dirección, así que solo se mide el movimiento perpendicular al borde: es el problema de apertura. En las esquinas los dos autovalores son grandes."
+    },
+    {
+      "pregunta": "Si el detector se vuelve mucho más ruidoso (R grande), la ganancia de Kalman…",
+      "opciones": [
+        "crece y el filtro sigue cada detección",
+        "se achica y el filtro confía más en su predicción",
+        "no cambia, porque depende solo de Q",
+        "se vuelve negativa y el filtro diverge"
+      ],
+      "correcta": 1,
+      "explicacion": "K = P Hᵀ (H P Hᵀ + R)⁻¹: con R grande el denominador crece y K baja. El filtro suaviza más."
+    },
+    {
+      "pregunta": "¿Para qué sirve la asignación húngara en el seguimiento por detección?",
+      "opciones": [
+        "Para detectar los objetos en cada cuadro",
+        "Para elegir el conjunto de parejas pista-detección de menor costo total",
+        "Para estimar la velocidad de cada objeto",
+        "Para calcular la IoU entre dos cajas"
+      ],
+      "correcta": 1,
+      "explicacion": "Con la matriz de costos 1 − IoU, el húngaro encuentra la asignación global de menor costo, así cada detección queda para una sola pista."
+    },
+    {
+      "pregunta": "Un seguidor tiene 0 cambios de identidad pero muchos falsos negativos. Otro tiene pocos falsos negativos y muchos cambios de identidad. ¿Qué dice MOTA?",
+      "opciones": [
+        "Siempre favorece al que no confunde identidades",
+        "Puede darles el mismo valor si los errores suman igual",
+        "Siempre favorece al que detecta más objetos",
+        "No se puede calcular si hay cambios de identidad"
+      ],
+      "correcta": 1,
+      "explicacion": "MOTA suma FN, FP e IDSW con el mismo peso. Si los totales coinciden, empatan: por eso se complementa con métricas de identidad como IDF1."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "University of Washington, Paul G. Allen School: Graduate Certificate in Modern AI Methods, guía de materias (CSE D 502)",
+      "url": "https://www.cs.washington.edu/academics/graduate/certificate-modern-ai/course-guide/"
+    },
+    {
+      "nombre": "OpenCV: Optical Flow (tutorial de Lucas-Kanade y Farnebäck)",
+      "url": "https://docs.opencv.org/4.x/d4/dee/tutorial_optical_flow.html"
+    },
+    {
+      "nombre": "Bewley, A., Ge, Z., Ott, L., Ramos, F. y Upcroft, B. (2016). Simple Online and Realtime Tracking. ICIP 2016 (arXiv:1602.00763)",
+      "url": "https://ar5iv.labs.arxiv.org/html/1602.00763"
+    },
+    {
+      "nombre": "Dendorfer, P. y colegas. MOTChallenge: A Benchmark for Single-Camera Multiple Target Tracking (arXiv:2010.07548)",
+      "url": "https://arxiv.org/pdf/2010.07548"
+    },
+    {
+      "nombre": "Bernardin, K. y Stiefelhagen, R. (2008). Evaluating Multiple Object Tracking Performance: The CLEAR MOT Metrics. EURASIP Journal on Image and Video Processing",
+      "url": "https://link.springer.com/article/10.1155/2008/246309"
+    }
+  ],
+  "verificado": "2026-12-25"
+}
