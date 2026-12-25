@@ -94,17 +94,17 @@ Resultados: completo: 534, superficial: 300, mal_vinculado: 510, sin_leccion: 26
 | universitario-01 | stanford-cs329z | 22 | hecha | Claude Duet |
 | universitario-02 | stanford-cs224g | 40 | hecha | Claude Duet |
 | universitario-03 | stanford-cs224g | 22 | hecha | Claude Duet |
-| universitario-04 | stanford-cs336 | 40 | pendiente |  |
-| universitario-05 | stanford-cs336 | 40 | pendiente |  |
-| universitario-06 | stanford-cs336 | 40 | pendiente |  |
-| universitario-07 | stanford-cs336 | 29 | pendiente |  |
-| universitario-08 | stanford-cme295 | 40 | pendiente |  |
+| universitario-04 | stanford-cs336 | 40 | en curso | Claude Duet |
+| universitario-05 | stanford-cs336 | 40 | en curso | Claude Duet |
+| universitario-06 | stanford-cs336 | 40 | en curso | Claude Duet |
+| universitario-07 | stanford-cs336 | 29 | en curso | Claude Duet |
+| universitario-08 | stanford-cme295 | 40 | en curso | Claude Duet |
 | universitario-09 | stanford-cme295 | 9 | hecha | Claude Duet |
 | universitario-10 | cmu-11-868-llm-systems | 36 | hecha | Claude Duet |
 | universitario-11 | berkeley-agentic-ai | 14 | hecha | Claude Duet |
-| universitario-12 | cmu-bs-ai | 40 | pendiente |  |
-| universitario-13 | cmu-bs-ai | 40 | pendiente |  |
-| universitario-14 | cmu-bs-ai | 14 | pendiente |  |
+| universitario-12 | cmu-bs-ai | 40 | en curso | Claude Duet |
+| universitario-13 | cmu-bs-ai | 40 | en curso | Claude Duet |
+| universitario-14 | cmu-bs-ai | 14 | en curso | Claude Duet |
 | universitario-15 | mit-6-4-ai-decision-making | 35 | pendiente |  |
 | universitario-16 | tsinghua-clase-ia | 40 | pendiente |  |
 | universitario-17 | edinburgh-bsc-ai | 22 | pendiente |  |
@@ -305,4 +305,4 @@ Las lecciones nuevas de esta revisión usan los ids L-500 a L-999 (tipo temario)
 
 ## Próximo paso
 
-Tomar la tanda universitario-04 con `python3 tools/revision_programa.py tomar universitario-04 --por "<nombre>"`, subir solo el status, y revisar y escribir sus temas como dice el método. Al terminar: `cargar` los resultados, validar, subir y dejar este archivo actualizado.
+Tomar la tanda universitario-15 con `python3 tools/revision_programa.py tomar universitario-15 --por "<nombre>"`, subir solo el status, y revisar y escribir sus temas como dice el método. Al terminar: `cargar` los resultados, validar, subir y dejar este archivo actualizado.
