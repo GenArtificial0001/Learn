@@ -69,12 +69,12 @@ Resultados: completo: 102, superficial: 175, mal_vinculado: 298, sin_leccion: 6.
 | posgrados-05 | eth-cas-ai-data-ml | 22 | hecha | Claude Duet |
 | posgrados-06 | nus-iss-intelligent-reasoning-systems | 28 | hecha | Claude Duet |
 | posgrados-07 | fiuba-ceia | 40 | hecha | Claude Duet |
-| posgrados-08 | fiuba-ceia | 40 | pendiente |  |
-| posgrados-09 | fiuba-ceia | 24 | pendiente |  |
-| posgrados-10 | stanford-ai-graduate-certificate | 40 | pendiente |  |
-| posgrados-11 | stanford-ai-graduate-certificate | 40 | pendiente |  |
+| posgrados-08 | fiuba-ceia | 40 | en curso | Claude Duet |
+| posgrados-09 | fiuba-ceia | 24 | en curso | Claude Duet |
+| posgrados-10 | stanford-ai-graduate-certificate | 40 | en curso | Claude Duet |
+| posgrados-11 | stanford-ai-graduate-certificate | 40 | en curso | Claude Duet |
 | posgrados-12 | stanford-ai-graduate-certificate | 40 | pendiente |  |
-| posgrados-13 | stanford-ai-graduate-certificate | 24 | pendiente |  |
+| posgrados-13 | stanford-ai-graduate-certificate | 24 | en curso | Claude Duet |
 | posgrados-14 | itba-especializacion-ciencia-de-datos | 40 | pendiente |  |
 | posgrados-15 | itba-especializacion-ciencia-de-datos | 40 | pendiente |  |
 | posgrados-16 | itba-especializacion-ciencia-de-datos | 15 | pendiente |  |
@@ -270,4 +270,4 @@ Las lecciones nuevas de esta revisión usan los ids L-500 a L-999 (tipo temario)
 
 ## Próximo paso
 
-Tomar la tanda posgrados-08 con `python3 tools/revision_programa.py tomar posgrados-08 --por "<nombre>"`, subir solo el status, y revisar y escribir sus temas como dice el método. Al terminar: `cargar` los resultados, validar, subir y dejar este archivo actualizado.
+Tomar la tanda posgrados-12 con `python3 tools/revision_programa.py tomar posgrados-12 --por "<nombre>"`, subir solo el status, y revisar y escribir sus temas como dice el método. Al terminar: `cargar` los resultados, validar, subir y dejar este archivo actualizado.
