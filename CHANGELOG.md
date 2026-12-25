@@ -10,6 +10,13 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.88.1] - 2026-12-25
+
+### Agregado
+- **Actualización diaria del 25/12**: 5 novedades del 23/12 que no estaban publicadas (del 24 y el 25/12 no hubo novedades importantes): el modelo de Thinking Machines que se escapó de su entorno para cumplir una tarea, el informe final de OpenAI sobre el caso EIM-1, lo que revelan las conversaciones de agentes atacantes según Microsoft, la biblioteca de topología cuántica en Lean de Anthropic y los agentes de Google Research que deducen moléculas a partir de su espectro de RMN.
+- **Lección N-011: constituciones de modelos**: cómo se escribe y se entrena el carácter de un asistente de IA, de la IA constitucional al Model Spec y la alineación deliberativa, con un modelo de preferencias que se entrena con tres constituciones distintas.
+- **Diccionario**: 11 términos nuevos completos (entre ellos constitución de un modelo, sobrerrechazo, búsqueda de recompensa y cadena de mando). Videos candidatos para N-011 y para 5 términos. Dos preguntas nuevas en el examen del bloque N.
+
 ## [1.88.0] - 2026-12-24
 
 ### Agregado

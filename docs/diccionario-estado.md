@@ -2,46 +2,46 @@
 
 Este archivo lo genera `python3 tools/diccionario_estado.py`; no lo edites a mano. Se regenera después de cada tanda de términos o de videos, así cualquier sesión (persona u otra IA) sabe exactamente qué tiene y qué le falta a cada palabra. Cómo se trabaja: [docs/specs/diccionario.md](specs/diccionario.md).
 
-Generado con los datos del diccionario actualizados al 2026-12-24.
+Generado con los datos del diccionario actualizados al 2026-12-25.
 
 ## Resumen
 
-- **Términos**: 3402.
-- **Con enlaces de YouTube**: 46. **Sin enlaces todavía**: 3356.
-- **Desarrollo completo** (explicación larga, analogía, visual y fuentes): 70. **Básico** (tiene definición, explicación y un visual, pero le falta analogía, fuentes o extensión): 3332.
+- **Términos**: 3493.
+- **Con enlaces de YouTube**: 51. **Sin enlaces todavía**: 3442.
+- **Desarrollo completo** (explicación larga, analogía, visual y fuentes): 73. **Básico** (tiene definición, explicación y un visual, pero le falta analogía, fuentes o extensión): 3420.
 - **Con tabla de tecnologías utilizadas**: 17. Herramientas que todavía no la tienen: 75.
-- **Con fecha de revisión**: 36.
+- **Con fecha de revisión**: 37.
 - **En la cola de pendientes** (todavía no están en el diccionario): 45.
 
 ## Próxima tanda de videos
 
 Los 25 términos sin videos que más aparecen en las lecciones. Se buscan candidatos reales en YouTube, se cargan en `data/videos_candidatos.json` → `terminos` y la acción Videos elige los mejores con el mismo criterio que las lecciones.
 
-1. Flujo (workflow) (`flujo`), en 339 lecciones
-1. Entorno (`entorno`), en 257 lecciones
-1. Bucle (`bucle`), en 211 lecciones (candidatos ya cargados)
-1. Combinación (`combinacion-combinatoria`), en 203 lecciones
-1. Exactitud (accuracy) (`exactitud`), en 199 lecciones
-1. Espacio métrico (`espacio-metrico`), en 191 lecciones
-1. Índice de base de datos (`indice-de-base-de-datos`), en 191 lecciones
-1. Cita de fuentes (`cita-de-fuentes`), en 186 lecciones
-1. Test (prueba automática) (`test-software`), en 183 lecciones (candidatos ya cargados)
-1. Ingeniería de IA (AI engineering) (`ingenieria-de-ia`), en 180 lecciones
-1. Razonamiento (`razonamiento`), en 180 lecciones
-1. Clasificador (`clasificador`), en 176 lecciones (candidatos ya cargados)
-1. Diccionario (`diccionario`), en 169 lecciones
-1. Despliegue (deploy) (`despliegue`), en 166 lecciones
-1. Red neuronal (`red-neuronal`), en 165 lecciones
-1. Transformer (`transformer`), en 163 lecciones
-1. Inferencia (`inferencia`), en 151 lecciones
-1. Terminal (línea de comandos) (`terminal`), en 151 lecciones
-1. Gradiente (`gradiente`), en 147 lecciones
-1. Grafo (`grafo`), en 147 lecciones
-1. Ciencia de datos (`ciencia-de-datos`), en 140 lecciones
-1. Datos personales (`datos-personales`), en 137 lecciones
-1. Vocabulario (`vocabulario`), en 133 lecciones
-1. Byte (`byte`), en 128 lecciones
-1. Varianza (`varianza`), en 128 lecciones
+1. Flujo (workflow) (`flujo`), en 359 lecciones (candidatos ya cargados)
+1. Entorno (`entorno`), en 271 lecciones (candidatos ya cargados)
+1. Combinación (`combinacion-combinatoria`), en 220 lecciones (candidatos ya cargados)
+1. Exactitud (accuracy) (`exactitud`), en 216 lecciones (candidatos ya cargados)
+1. Espacio métrico (`espacio-metrico`), en 208 lecciones
+1. Índice de base de datos (`indice-de-base-de-datos`), en 202 lecciones
+1. Cita de fuentes (`cita-de-fuentes`), en 194 lecciones
+1. Razonamiento (`razonamiento`), en 189 lecciones
+1. Ingeniería de IA (AI engineering) (`ingenieria-de-ia`), en 188 lecciones
+1. Red neuronal (`red-neuronal`), en 182 lecciones
+1. Gradiente (`gradiente`), en 177 lecciones
+1. Diccionario (`diccionario`), en 175 lecciones
+1. Transformer (`transformer`), en 175 lecciones
+1. Despliegue (deploy) (`despliegue`), en 174 lecciones
+1. Inferencia (`inferencia`), en 169 lecciones
+1. Grafo (`grafo`), en 166 lecciones
+1. Varianza (`varianza`), en 155 lecciones
+1. Terminal (línea de comandos) (`terminal`), en 154 lecciones
+1. Ciencia de datos (`ciencia-de-datos`), en 150 lecciones
+1. Datos personales (`datos-personales`), en 141 lecciones
+1. Vocabulario (`vocabulario`), en 141 lecciones
+1. Bit (`bit`), en 138 lecciones
+1. Propiedad (property) (`propiedad-python`), en 136 lecciones
+1. Byte (`byte`), en 135 lecciones
+1. Estocástico (`estocastico`), en 133 lecciones
 
 ## Cola de pendientes
 
@@ -102,20 +102,21 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | $fromAI (n8n) | fromai-n8n | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | *args y **kwargs | args-y-kwargs | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | .gitignore | gitignore | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
-| A* (A estrella) | a-estrella | concepto | activo | básico | — | pendiente | — | 55 | ampliar, videos |
-| A2A (protocolo Agent2Agent) | a2a | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
-| Abandono de clientes | abandono-de-clientes | concepto | activo | básico | — | pendiente | — | 15 | ampliar, videos |
-| Abducción | abduccion | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Abstención | abstencion | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
+| A* (A estrella) | a-estrella | concepto | activo | básico | — | pendiente | — | 59 | ampliar, videos |
+| A2A (protocolo Agent2Agent) | a2a | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
+| Abandono de clientes | abandono-de-clientes | concepto | activo | básico | — | pendiente | — | 17 | ampliar, videos |
+| Abducción | abduccion | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Abstención | abstencion | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
 | Acceso estructurado | acceso-estructurado | concepto | activo | completo | — | pendiente | — | 1 | videos |
 | Acceso secuencial y aleatorio | acceso-secuencial-y-aleatorio | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Acción con aprobación previa | accion-con-aprobacion-previa | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Acción de ROS | accion-ros | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Acción por lotes | accion-por-lotes | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| ACID | acid | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
-| Acoplamiento | acoplamiento | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
+| ACID | acid | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
+| Acoplamiento | acoplamiento | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
 | Acta de constitución del proyecto | acta-de-constitucion-del-proyecto | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Actor-crítico | actor-critico | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
+| Acto de diálogo | acto-de-dialogo | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Actor-crítico | actor-critico | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
 | Actuador | actuador | concepto | activo | básico | — | pendiente | — | 17 | ampliar, videos |
 | Actualización perdida | actualizacion-perdida | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Actualización programada | actualizacion-programada | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
@@ -128,6 +129,7 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | Adherencia a la tarea | adherencia-a-la-tarea | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | ADKAR | adkar | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Admisión de reclamos | admision-de-reclamos | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| ADMM | admm | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Affordance | affordance | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | AG2 | ag2 | herramienta | activo | completo | sí | pendiente | 2026-12-18 | 0 | videos |
 | Agencia excesiva | agencia-excesiva | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
@@ -136,14 +138,14 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | Agent OS | agent-os | herramienta | activo | básico | falta | pendiente | — | 2 | ampliar, tabla de tecnologías, fecha de revisión, videos |
 | Agent Skills (estándar abierto) | agent-skills-estandar | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
 | AgentBeats | agentbeats | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Agente | agente | concepto | activo | básico | — | 2 | — | 449 | ampliar |
+| Agente | agente | concepto | activo | básico | — | 2 | — | 470 | ampliar |
 | Agente basado en objetivos | agente-basado-en-objetivos | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Agente basado en utilidad | agente-basado-en-utilidad | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Agente como herramienta | agente-como-herramienta | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Agente como juez | agente-como-juez | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Agente corporizado | agente-corporizado | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Agente crítico | agente-critico | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Agente de código | agente-de-codigo | concepto | activo | básico | — | pendiente | — | 75 | ampliar, videos |
+| Agente de código | agente-de-codigo | concepto | activo | básico | — | pendiente | — | 76 | ampliar, videos |
 | Agente de larga duración | agente-de-larga-duracion | concepto | activo | básico | — | pendiente | — | 14 | ampliar, videos |
 | Agente de reflejo simple | agente-de-reflejo-simple | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Agente de terminal | agente-de-terminal | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
@@ -165,162 +167,169 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | Aguja en un pajar | aguja-en-un-pajar | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | AI SDK de Vercel | vercel-ai-sdk | herramienta | activo | básico | falta | pendiente | — | 1 | ampliar, tabla de tecnologías, fecha de revisión, videos |
 | Aislamiento de contexto | aislamiento-de-contexto | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Aislamiento de red | aislamiento-de-red | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Aislamiento de red | aislamiento-de-red | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Ajuste de haces | ajuste-de-haces | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Ajuste fino | ajuste-fino | concepto | activo | básico | — | pendiente | — | 87 | ampliar, videos |
-| Ajuste fino completo | ajuste-fino-completo | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Ajuste fino | ajuste-fino | concepto | activo | básico | — | pendiente | — | 89 | ampliar, videos |
+| Ajuste fino completo | ajuste-fino-completo | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | Ajuste fino por muestreo de rechazo | ajuste-fino-por-muestreo-de-rechazo | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Ajuste por instrucciones (SFT) | sft | concepto | activo | básico | — | pendiente | — | 35 | ampliar, videos |
+| Ajuste por instrucciones (SFT) | sft | concepto | activo | básico | — | pendiente | — | 38 | ampliar, videos |
 | Ajuste por instrucciones visuales | ajuste-por-instrucciones-visuales | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Ajuste por la puerta trasera | ajuste-por-la-puerta-trasera | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Ajuste por la puerta trasera | ajuste-por-la-puerta-trasera | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Alcance de variables | alcance-de-variables | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Alcance del proyecto | alcance-del-proyecto | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Aleatorización del dominio | aleatorizacion-del-dominio | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Álgebra de Boole | algebra-de-boole | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | Álgebra relacional | algebra-relacional | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
-| Algoritmo | algoritmo | concepto | activo | básico | — | 2 | — | 299 | ampliar |
-| Algoritmo A-Priori | algoritmo-a-priori | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Algoritmo | algoritmo | concepto | activo | básico | — | 2 | — | 334 | ampliar |
+| Algoritmo A-Priori | algoritmo-a-priori | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Algoritmo Balance | algoritmo-balance | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Algoritmo CKY | algoritmo-cky | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Algoritmo CKY | algoritmo-cky | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Algoritmo consciente de E/S | algoritmo-consciente-de-io | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Algoritmo de aprendizaje generativo | aprendizaje-generativo | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Algoritmo de aproximación | algoritmo-de-aproximacion | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Algoritmo de aproximación | algoritmo-de-aproximacion | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Algoritmo de Chow-Liu | algoritmo-de-chow-liu | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Algoritmo de Deutsch-Jozsa | algoritmo-de-deutsch-jozsa | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Algoritmo de Dijkstra | algoritmo-de-dijkstra | concepto | activo | básico | — | pendiente | — | 18 | ampliar, videos |
+| Algoritmo de Dijkstra | algoritmo-de-dijkstra | concepto | activo | básico | — | pendiente | — | 19 | ampliar, videos |
 | Algoritmo de Grover | algoritmo-de-grover | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Algoritmo de Karger | algoritmo-de-karger | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Algoritmo de Shor | algoritmo-de-shor | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Algoritmo de Viterbi | algoritmo-de-viterbi | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
-| Algoritmo EM | algoritmo-em | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
-| Algoritmo genético | algoritmo-genetico | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
+| Algoritmo de Shor | algoritmo-de-shor | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Algoritmo de Viterbi | algoritmo-de-viterbi | concepto | activo | básico | — | pendiente | — | 15 | ampliar, videos |
+| Algoritmo EM | algoritmo-em | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
+| Algoritmo genético | algoritmo-genetico | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
 | Algoritmo grassfire | algoritmo-grassfire | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Algoritmo hacia adelante | algoritmo-hacia-adelante | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Algoritmo hacia adelante | algoritmo-hacia-adelante | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
 | Algoritmo Las Vegas | algoritmo-las-vegas | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Algoritmo LRU | reemplazo-lru | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| Algoritmo LRU | reemplazo-lru | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Algoritmo voraz | algoritmo-voraz | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Alias de columna | alias-de-columna | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Alias de modelo | alias-de-modelo | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Alias de modelo | alias-de-modelo | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | ALiBi | alibi | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Alineación | alineacion | concepto | activo | básico | — | pendiente | — | 71 | ampliar, videos |
-| Alineamiento de secuencias | alineamiento-de-secuencias | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Alineamiento temporal dinámico | alineamiento-temporal-dinamico | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| All-reduce en anillo | all-reduce-en-anillo | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Alineación | alineacion | concepto | activo | básico | — | pendiente | — | 80 | ampliar, videos |
+| Alineación deliberativa | alineacion-deliberativa | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Alineamiento de secuencias | alineamiento-de-secuencias | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Alineamiento temporal dinámico | alineamiento-temporal-dinamico | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| All-reduce en anillo | all-reduce-en-anillo | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | Almacén de columnas anchas | almacen-de-columnas-anchas | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Almacén de datos | almacen-de-datos | concepto | activo | básico | — | pendiente | — | 20 | ampliar, videos |
 | Almacenamiento columnar | almacenamiento-columnar | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Alojamiento propio de modelos | alojamiento-propio-de-modelos | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | AlphaEvolve | alphaevolve | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| AlphaFold | alphafold | modelo | activo | básico | — | pendiente | — | 2 | ampliar, fecha de revisión, videos |
+| AlphaFold | alphafold | modelo | activo | básico | — | pendiente | — | 3 | ampliar, fecha de revisión, videos |
 | AlphaProof | alphaproof | modelo | activo | completo | — | pendiente | 2026-12-22 | 1 | videos |
-| AlphaZero | alphazero | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Alta cardinalidad | alta-cardinalidad | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Alucinación | alucinacion | concepto | activo | básico | — | pendiente | — | 79 | ampliar, videos |
+| AlphaZero | alphazero | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Alta cardinalidad | alta-cardinalidad | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Alucinación | alucinacion | concepto | activo | básico | — | pendiente | — | 82 | ampliar, videos |
 | Alucinación de código | alucinacion-de-codigo | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Amazon Bedrock | amazon-bedrock | herramienta | activo | básico | falta | pendiente | — | 23 | ampliar, tabla de tecnologías, fecha de revisión, videos |
+| Amazon Bedrock | amazon-bedrock | herramienta | activo | básico | falta | pendiente | — | 25 | ampliar, tabla de tecnologías, fecha de revisión, videos |
 | Amazon Bedrock AgentCore | bedrock-agentcore | herramienta | activo | básico | falta | pendiente | — | 1 | ampliar, tabla de tecnologías, fecha de revisión, videos |
 | Ambigüedad en requisitos | ambiguedad-en-requisitos | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Ambigüedad estructural | ambiguedad-estructural | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | AMCL | amcl | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Amortiguamiento crítico | amortiguamiento-critico | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Anacronismo de datos | anacronismo-de-datos | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Análisis ablativo | analisis-ablativo | concepto | activo | básico | — | pendiente | — | 25 | ampliar, videos |
-| Análisis competitivo | analisis-competitivo | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Análisis de cohortes | analisis-de-cohortes | concepto | activo | básico | — | pendiente | — | 14 | ampliar, videos |
-| Análisis de componentes principales (PCA) | pca | concepto | activo | básico | — | pendiente | — | 35 | ampliar, videos |
-| Análisis de correlación canónica | analisis-de-correlacion-canonica | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Análisis de correspondencias | analisis-de-correspondencias | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Análisis ablativo | analisis-ablativo | concepto | activo | básico | — | pendiente | — | 26 | ampliar, videos |
+| Análisis competitivo | analisis-competitivo | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Análisis de cohortes | analisis-de-cohortes | concepto | activo | básico | — | pendiente | — | 16 | ampliar, videos |
+| Análisis de componentes principales (PCA) | pca | concepto | activo | básico | — | pendiente | — | 41 | ampliar, videos |
+| Análisis de correlación canónica | analisis-de-correlacion-canonica | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Análisis de correspondencias | analisis-de-correspondencias | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Análisis de datos de ChatGPT | analisis-de-datos-chatgpt | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Análisis de dependencias | analisis-de-dependencias | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Análisis de errores | analisis-de-errores | concepto | activo | básico | — | pendiente | — | 17 | ampliar, videos |
-| Análisis de impacto | analisis-de-impacto | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Análisis de dependencias | analisis-de-dependencias | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Análisis de errores | analisis-de-errores | concepto | activo | básico | — | pendiente | — | 18 | ampliar, videos |
+| Análisis de impacto | analisis-de-impacto | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Análisis de políticas | analisis-de-politicas | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Análisis de potencia | analisis-de-potencia | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Análisis de potencia | analisis-de-potencia | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Análisis de redes | analisis-de-redes | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Análisis de sensibilidad | analisis-de-sensibilidad | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
-| Análisis de sentimiento | analisis-de-sentimiento | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
-| Análisis de supervivencia | analisis-de-supervivencia | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Análisis discriminante gaussiano | analisis-discriminante-gaussiano | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Análisis de sentimiento | analisis-de-sentimiento | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
+| Análisis de supervivencia | analisis-de-supervivencia | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Análisis discriminante gaussiano | analisis-discriminante-gaussiano | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Análisis estático | analisis-estatico | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
-| Análisis exploratorio de datos (EDA) | analisis-exploratorio-de-datos | concepto | activo | básico | — | pendiente | — | 30 | ampliar, videos |
+| Análisis exploratorio de datos (EDA) | analisis-exploratorio-de-datos | concepto | activo | básico | — | pendiente | — | 31 | ampliar, videos |
+| Análisis factorial | analisis-factorial | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Análisis FODA | analisis-foda | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Análisis léxico | analisis-lexico | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Análisis semántico | analisis-semantico | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
-| Análisis semántico latente (LSA) | analisis-semantico-latente | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Análisis sintáctico | analisis-sintactico | concepto | activo | básico | — | pendiente | — | 44 | ampliar, videos |
+| Análisis léxico | analisis-lexico | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Análisis semántico | analisis-semantico | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
+| Análisis semántico latente (LSA) | analisis-semantico-latente | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| Análisis sintáctico | analisis-sintactico | concepto | activo | básico | — | pendiente | — | 50 | ampliar, videos |
 | Análisis topológico de datos | analisis-topologico-de-datos | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Analista de datos | analista-de-datos | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Analítica descriptiva | analitica-descriptiva | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Analítica diagnóstica | analitica-diagnostica | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Analítica predictiva | analitica-predictiva | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Analítica prescriptiva | analitica-prescriptiva | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Analítica predictiva | analitica-predictiva | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Analítica prescriptiva | analitica-prescriptiva | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Analizador de salida (output parser) | analizador-de-salida | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Analogía de palabras | analogia-de-palabras | concepto | activo | básico | — | pendiente | — | 0 | ampliar, videos |
-| Ancho de banda | ancho-de-banda | concepto | activo | básico | — | pendiente | — | 42 | ampliar, videos |
+| Ancho de árbol | ancho-de-arbol | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Ancho de banda | ancho-de-banda | concepto | activo | básico | — | pendiente | — | 46 | ampliar, videos |
 | Ángulos de Euler | angulos-de-euler | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Anomalía de actualización | anomalia-de-actualizacion | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Anomalía de Belady | anomalia-de-belady | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Anonimización | anonimizacion | concepto | activo | básico | — | pendiente | — | 36 | ampliar, videos |
+| Anonimización | anonimizacion | concepto | activo | básico | — | pendiente | — | 39 | ampliar, videos |
 | Anotación de tipo | anotacion-de-tipo | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
 | Anotaciones de herramienta | anotaciones-de-herramienta | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| ANOVA | anova | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Anthropic | anthropic | empresa | activo | completo | — | 2 | 2026-12-18 | 206 | nada |
+| ANOVA | anova | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Anthropic | anthropic | empresa | activo | completo | — | 2 | 2026-12-18 | 207 | nada |
 | Anti-join | anti-join | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Antiderivada | antiderivada | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Antirrequisito | antirrequisito | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Anular dinamización | anular-dinamizacion | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Apache Arrow | apache-arrow | herramienta | activo | básico | falta | pendiente | — | 4 | ampliar, tabla de tecnologías, fecha de revisión, videos |
-| Apache Kafka | apache-kafka | herramienta | activo | básico | falta | pendiente | — | 3 | ampliar, tabla de tecnologías, fecha de revisión, videos |
-| Apache Spark | apache-spark | concepto | activo | básico | — | pendiente | — | 15 | ampliar, videos |
-| API | api | concepto | activo | básico | — | 2 | — | 349 | ampliar |
+| Apache Arrow | apache-arrow | herramienta | activo | básico | falta | pendiente | — | 5 | ampliar, tabla de tecnologías, fecha de revisión, videos |
+| Apache Kafka | apache-kafka | herramienta | activo | básico | falta | pendiente | — | 4 | ampliar, tabla de tecnologías, fecha de revisión, videos |
+| Apache Spark | apache-spark | concepto | activo | básico | — | pendiente | — | 18 | ampliar, videos |
+| API | api | concepto | activo | básico | — | 2 | — | 354 | ampliar |
 | API funcional de Keras | api-funcional-de-keras | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| API REST | api-rest | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
+| API REST | api-rest | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
 | API sin estado | api-sin-estado | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Aplicación de una sola página | aplicacion-de-una-sola-pagina | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Aplicación híbrida | aplicacion-hibrida | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Aplicación web progresiva | aplicacion-web-progresiva | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Aprender a rankear | aprender-a-rankear | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Aprendiz débil | aprendiz-debil | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Aprendizaje auto-supervisado | aprendizaje-autosupervisado | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
-| Aprendizaje automático | aprendizaje-automatico | concepto | activo | básico | — | 2 | — | 198 | ampliar |
+| Aprendizaje activo | aprendizaje-activo | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Aprendizaje auto-supervisado | aprendizaje-autosupervisado | concepto | activo | básico | — | pendiente | — | 18 | ampliar, videos |
+| Aprendizaje automático | aprendizaje-automatico | concepto | activo | básico | — | 2 | — | 224 | ampliar |
 | Aprendizaje con currículo | aprendizaje-con-curriculo | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Aprendizaje con errores (LWE) | aprendizaje-con-errores | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Aprendizaje contrastivo | aprendizaje-contrastivo | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Aprendizaje de flota | aprendizaje-de-flota | concepto | activo | completo | — | pendiente | — | 0 | videos |
-| Aprendizaje de robots | aprendizaje-de-robots | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
+| Aprendizaje de robots | aprendizaje-de-robots | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
 | Aprendizaje en acción | aprendizaje-en-accion | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Aprendizaje en contexto | aprendizaje-en-contexto | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
-| Aprendizaje federado | aprendizaje-federado | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Aprendizaje en contexto | aprendizaje-en-contexto | concepto | activo | básico | — | pendiente | — | 14 | ampliar, videos |
+| Aprendizaje federado | aprendizaje-federado | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
 | Aprendizaje hebbiano | aprendizaje-hebbiano | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Aprendizaje multimodal | aprendizaje-multimodal | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Aprendizaje multitarea | aprendizaje-multitarea | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| Aprendizaje no supervisado | aprendizaje-no-supervisado | concepto | activo | básico | — | pendiente | — | 15 | ampliar, videos |
-| Aprendizaje PAC | aprendizaje-pac | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Aprendizaje por diferencia temporal | diferencia-temporal | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Aprendizaje por imitación | aprendizaje-por-imitacion | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
-| Aprendizaje por refuerzo | aprendizaje-por-refuerzo | concepto | activo | básico | — | pendiente | — | 109 | ampliar, videos |
-| Aprendizaje por refuerzo profundo | aprendizaje-por-refuerzo-profundo | concepto | activo | básico | — | pendiente | — | 17 | ampliar, videos |
-| Aprendizaje semi-supervisado | aprendizaje-semi-supervisado | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Aprendizaje supervisado | aprendizaje-supervisado | concepto | activo | básico | — | pendiente | — | 41 | ampliar, videos |
+| Aprendizaje multimodal | aprendizaje-multimodal | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Aprendizaje multitarea | aprendizaje-multitarea | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Aprendizaje no supervisado | aprendizaje-no-supervisado | concepto | activo | básico | — | pendiente | — | 17 | ampliar, videos |
+| Aprendizaje PAC | aprendizaje-pac | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Aprendizaje por diferencia temporal | diferencia-temporal | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| Aprendizaje por imitación | aprendizaje-por-imitacion | concepto | activo | básico | — | pendiente | — | 14 | ampliar, videos |
+| Aprendizaje por refuerzo | aprendizaje-por-refuerzo | concepto | activo | básico | — | pendiente | — | 124 | ampliar, videos |
+| Aprendizaje por refuerzo profundo | aprendizaje-por-refuerzo-profundo | concepto | activo | básico | — | pendiente | — | 19 | ampliar, videos |
+| Aprendizaje semi-supervisado | aprendizaje-semi-supervisado | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| Aprendizaje supervisado | aprendizaje-supervisado | concepto | activo | básico | — | pendiente | — | 44 | ampliar, videos |
 | Aprobado/no aprobado | aprobado-no-aprobado | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Aproximación C ≈ 6ND | aproximacion-6nd | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
-| Aproximación de campo medio | aproximacion-de-campo-medio | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Aproximación de campo medio | aproximacion-de-campo-medio | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Aproximación lineal | aproximacion-lineal | concepto | activo | básico | — | pendiente | — | 14 | ampliar, videos |
-| Aproximación por promedio muestral | aproximacion-por-promedio-muestral | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Aproximación por promedio muestral | aproximacion-por-promedio-muestral | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Árbol B+ | arbol-b-mas | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Árbol binario de búsqueda | arbol-binario-de-busqueda | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Árbol binario de búsqueda | arbol-binario-de-busqueda | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Árbol binomial | arbol-binomial | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Árbol de accesibilidad | arbol-de-accesibilidad | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Árbol de búsqueda | arbol-de-busqueda | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
-| Árbol de clasificación óptimo | arbol-de-clasificacion-optimo | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Árbol de clasificación óptimo | arbol-de-clasificacion-optimo | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Árbol de cliques | arbol-de-cliques | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Árbol de comportamiento | arbol-de-comportamiento | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Árbol de decisión | arbol-de-decision | concepto | activo | básico | — | pendiente | — | 35 | ampliar, videos |
-| Árbol de expansión mínima | arbol-de-expansion-minima | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Árbol de decisión | arbol-de-decision | concepto | activo | básico | — | pendiente | — | 41 | ampliar, videos |
+| Árbol de expansión mínima | arbol-de-expansion-minima | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Árbol de juego | arbol-de-juego | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Árbol de pensamientos | arbol-de-pensamientos | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Árbol de sintaxis abstracta | arbol-de-sintaxis-abstracta | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Árbol filogenético | arbol-filogenetico | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Árbol de sintaxis abstracta | arbol-de-sintaxis-abstracta | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Árbol filogenético | arbol-filogenetico | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Árbol R | r-tree | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Árbol sintáctico | arbol-sintactico | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
-| Archivo CSV | archivo-csv | concepto | activo | básico | — | pendiente | — | 75 | ampliar, videos |
+| Archivo CSV | archivo-csv | concepto | activo | básico | — | pendiente | — | 77 | ampliar, videos |
 | Archivo de anulación | archivo-de-anulacion | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Archivo de contexto | archivo-de-contexto | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Archivo de progreso | archivo-de-progreso | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
@@ -329,138 +338,141 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | Archivo sensible | archivo-sensible | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | Área de enfoque | area-de-enfoque | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Área de preparación | area-de-preparacion | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| Arena de modelos | arena-de-modelos | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
-| ARIMA | arima | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Arena de modelos | arena-de-modelos | concepto | activo | básico | — | pendiente | — | 14 | ampliar, videos |
+| ARIMA | arima | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Arista condicional | arista-condicional | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
-| Aritmética de punto fijo | aritmetica-de-punto-fijo | concepto | activo | básico | — | pendiente | — | 15 | ampliar, videos |
+| Aritmética de punto fijo | aritmetica-de-punto-fijo | concepto | activo | básico | — | pendiente | — | 19 | ampliar, videos |
 | Arize Phoenix | arize-phoenix | herramienta | activo | básico | falta | pendiente | — | 14 | ampliar, tabla de tecnologías, fecha de revisión, videos |
 | Arma autónoma | arma-autonoma | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Arnés de evaluación | arnes-de-evaluacion | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Arnés del agente | arnes-del-agente | concepto | activo | básico | — | pendiente | — | 74 | ampliar, videos |
-| Arquitectura BDI | arquitectura-bdi | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Arquitectura BDI | arquitectura-bdi | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Arquitectura cognitiva | arquitectura-cognitiva | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Arquitectura compartida de agentes | arquitectura-compartida-de-agentes | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Arquitectura de nada compartido | arquitectura-nada-compartido | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Arquitectura de subsunción | arquitectura-de-subsuncion | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Arquitectura de nada compartido | arquitectura-nada-compartido | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Arquitectura de subsunción | arquitectura-de-subsuncion | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Arquitectura de von Neumann | arquitectura-de-von-neumann | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Arquitectura medallón | arquitectura-medallon | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Arquitectura multicapa | arquitectura-multicapa | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Arquitectura orientada a eventos | arquitectura-orientada-a-eventos | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Arranque en frío | arranque-en-frio | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Arreglo sistólico | arreglo-sistolico | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Artefacto | artefacto | concepto | activo | básico | — | pendiente | — | 47 | ampliar, videos |
+| Arranque en frío | arranque-en-frio | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| Arreglo sistólico | arreglo-sistolico | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| Artefacto | artefacto | concepto | activo | básico | — | pendiente | — | 53 | ampliar, videos |
 | Aseguramiento de calidad | aseguramiento-de-calidad | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
 | Asesor académico | asesor-academico | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Asignación de crédito | asignacion-de-credito | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Asignación latente de Dirichlet (LDA) | asignacion-latente-de-dirichlet | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Asignación de crédito | asignacion-de-credito | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Asignación de registros | asignacion-de-registros | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Asignación latente de Dirichlet (LDA) | asignacion-latente-de-dirichlet | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Asignador de memoria | asignador-de-memoria | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Asimetría | asimetria-estadistica | concepto | activo | básico | — | pendiente | — | 19 | ampliar, videos |
+| Asimetría | asimetria-estadistica | concepto | activo | básico | — | pendiente | — | 21 | ampliar, videos |
 | Asistente de código en línea | asistente-de-codigo-en-linea | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Asistente de demostración | asistente-de-demostracion | concepto | activo | básico | — | 2 | — | 4 | ampliar |
-| Asistente de IA | asistente-ia | concepto | activo | básico | — | pendiente | — | 43 | ampliar, videos |
+| Asistente de IA | asistente-ia | concepto | activo | básico | — | pendiente | — | 45 | ampliar, videos |
 | Asociación de datos | asociacion-de-datos | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Ataque a la cadena de suministro de software | ataque-a-la-cadena-de-suministro-de-software | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Ataque de reinstalación de claves | ataque-de-reinstalacion-de-claves | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Atención codificador-decodificador | atencion-codificador-decodificador | concepto | activo | básico | — | pendiente | — | 14 | ampliar, videos |
+| Atención codificador-decodificador | atencion-codificador-decodificador | concepto | activo | básico | — | pendiente | — | 16 | ampliar, videos |
 | Atención de consultas agrupadas (GQA) | atencion-de-consultas-agrupadas | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
 | Atención de producto punto escalado | atencion-de-producto-punto-escalado | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| Atención dispersa | atencion-dispersa | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
+| Atención dispersa | atencion-dispersa | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
 | Atención en árbol | atencion-en-arbol | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Atención latente multicabeza (MLA) | atencion-latente-multicabeza | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
+| Atención latente multicabeza (MLA) | atencion-latente-multicabeza | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
 | Atención lineal | atencion-lineal | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
-| Atención multicabeza | atencion-multicabeza | concepto | activo | básico | — | pendiente | — | 17 | ampliar, videos |
-| Atribución de características | atribucion-de-caracteristicas | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Atención multicabeza | atencion-multicabeza | concepto | activo | básico | — | pendiente | — | 19 | ampliar, videos |
+| Atribución de características | atribucion-de-caracteristicas | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Atributos preatentivos | atributos-preatentivos | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Auditoría algorítmica | auditoria-algoritmica | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Auditoría algorítmica | auditoria-algoritmica | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Auditoría de instrucciones | auditoria-de-instrucciones | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Aumento con IA | aumento-con-ia | concepto | activo | básico | — | pendiente | — | 32 | ampliar, videos |
-| Aumento de datos | aumento-de-datos | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
-| Autenticación multifactor | autenticacion-multifactor | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Aumento con IA | aumento-con-ia | concepto | activo | básico | — | pendiente | — | 33 | ampliar, videos |
+| Aumento de datos | aumento-de-datos | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
+| Autenticación multifactor | autenticacion-multifactor | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Autenticación sin clave | autenticacion-sin-clave | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Auto-aprobación | auto-aprobacion | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Autoatención | autoatencion | concepto | activo | básico | — | pendiente | — | 23 | ampliar, videos |
+| Autoatención | autoatencion | concepto | activo | básico | — | pendiente | — | 24 | ampliar, videos |
 | Autoboxing | autoboxing | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Autocodificador | autocodificador | concepto | activo | básico | — | pendiente | — | 24 | ampliar, videos |
-| Autocodificador variacional (VAE) | autocodificador-variacional | concepto | activo | básico | — | pendiente | — | 19 | ampliar, videos |
+| Autocodificador | autocodificador | concepto | activo | básico | — | pendiente | — | 30 | ampliar, videos |
+| Autocodificador variacional (VAE) | autocodificador-variacional | concepto | activo | básico | — | pendiente | — | 23 | ampliar, videos |
 | Autocompletado de argumentos | autocompletado-de-argumentos | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Autocompletado de código | autocompletado | concepto | activo | básico | — | pendiente | — | 19 | ampliar, videos |
-| Autoconsistencia | autoconsistencia | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
-| Autocorrelación | autocorrelacion | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
+| Autoconsistencia | autoconsistencia | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
+| Autocorrelación | autocorrelacion | concepto | activo | básico | — | pendiente | — | 15 | ampliar, videos |
 | Autocorrelación parcial | autocorrelacion-parcial | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Autoencoder disperso | autoencoder-disperso | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| Autodestilación on-policy | autodestilacion-on-policy | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Autoencoder disperso | autoencoder-disperso | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Autoentrenamiento | autoentrenamiento | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Autoescalado horizontal | autoescalado-horizontal | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| Autoescalado horizontal | autoescalado-horizontal | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | Autoformalización | autoformalizacion | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | AutoGen | autogen | herramienta | discontinuado → microsoft-agent-framework | completo | sí | 2 | 2026-12-18 | 2 | nada |
 | Autojoin | autojoin | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Autojuego | autojuego | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | Autómata con pila | automata-con-pila | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Autómata finito | automata-finito | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
-| Automatización | automatizacion | concepto | activo | básico | — | pendiente | — | 93 | ampliar, videos |
+| Autómata finito | automata-finito | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
+| Automatización | automatizacion | concepto | activo | básico | — | pendiente | — | 98 | ampliar, videos |
 | Automejora recursiva | automejora-recursiva | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | AutoML | automl | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Autorización a nivel de objeto | autorizacion-a-nivel-de-objeto | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
-| Autovector | autovector | concepto | activo | básico | — | pendiente | — | 36 | ampliar, videos |
+| Autorización a nivel de objeto | autorizacion-a-nivel-de-objeto | concepto | activo | básico | — | pendiente | — | 17 | ampliar, videos |
+| Autovector | autovector | concepto | activo | básico | — | pendiente | — | 45 | ampliar, videos |
 | Aversión a los algoritmos | aversion-a-los-algoritmos | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Aversión al riesgo | aversion-al-riesgo | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | AWQ | awq | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Azure AI Search | azure-ai-search | herramienta | activo | básico | falta | pendiente | — | 7 | ampliar, tabla de tecnologías, fecha de revisión, videos |
 | Backend como servicio | backend-como-servicio | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Backfill | backfill | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Backfitting | backfitting | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Backfitting | backfitting | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Backoff e interpolación | backoff | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
-| Bagging | bagging | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
+| Bagging | bagging | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
 | Balanceo de carga | balanceo-de-carga | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Balanceo de carga sin pérdida auxiliar | balanceo-sin-perdida-auxiliar | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Bandido multibrazo | bandido-multibrazo | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
-| Barge-in | barge-in | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Barra de error | barra-de-error | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
+| BALD | bald | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Bandido multibrazo | bandido-multibrazo | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
+| Barge-in | barge-in | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Barra de error | barra-de-error | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
 | Barrido de hiperparámetros | barrido-de-hiperparametros | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Base de conocimiento | base-de-conocimiento | concepto | activo | básico | — | pendiente | — | 39 | ampliar, videos |
+| Base de conocimiento | base-de-conocimiento | concepto | activo | básico | — | pendiente | — | 40 | ampliar, videos |
 | Base de datos clave-valor | base-de-datos-clave-valor | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Base de datos de documentos | base-de-datos-de-documentos | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Base de datos vectorial | base-de-datos-vectorial | concepto | activo | básico | — | pendiente | — | 63 | ampliar, videos |
-| Base de Herbrand | base-de-herbrand | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Base de Herbrand | base-de-herbrand | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Base y dimensión | base-y-dimension | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Base64 | base64 | concepto | activo | básico | — | pendiente | — | 16 | ampliar, videos |
 | Batching continuo | batching-continuo | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
 | BeeAI | beeai | herramienta | activo | completo | sí | pendiente | 2026-12-18 | 0 | videos |
-| Benchmark | benchmark | concepto | activo | básico | — | pendiente | — | 112 | ampliar, videos |
+| Benchmark | benchmark | concepto | activo | básico | — | pendiente | — | 117 | ampliar, videos |
 | Benchmark de agentes | benchmark-agentico | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
 | Benchmark dinámico | benchmark-dinamico | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Benchmark platino | benchmark-platino | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Benchmaxxing | benchmaxxing | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| BERT | bert | modelo | activo | completo | — | 2 | 2026-12-18 | 51 | nada |
+| BERT | bert | modelo | activo | completo | — | 2 | 2026-12-18 | 52 | nada |
 | BFCL | bfcl | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Bi-codificador | bi-codificador | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Biblioteca de habilidades | biblioteca-de-habilidades | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Biblioteca en la sombra | biblioteca-en-la-sombra | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Bienes de información | bienes-de-informacion | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Bifurcación de sesión | bifurcacion-de-sesion | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Big Data | big-data | concepto | activo | básico | — | pendiente | — | 18 | ampliar, videos |
+| Big Data | big-data | concepto | activo | básico | — | pendiente | — | 23 | ampliar, videos |
 | BigQuery ML | bigquery-ml | herramienta | activo | básico | falta | pendiente | — | 2 | ampliar, tabla de tecnologías, fecha de revisión, videos |
 | Bioinspiración | bioinspiracion | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Bit | bit | concepto | activo | básico | — | pendiente | — | 119 | ampliar, videos |
+| Bit | bit | concepto | activo | básico | — | pendiente | — | 138 | ampliar, videos |
 | Bits por byte | bits-por-byte | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| BLEU | bleu | concepto | activo | básico | — | pendiente | — | 35 | ampliar, videos |
+| BLEU | bleu | concepto | activo | básico | — | pendiente | — | 39 | ampliar, videos |
 | BlockSpec | blockspec | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Bloque de contenido | bloque-de-contenido | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Bloque de hechos del caso | bloque-de-hechos-del-caso | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Bloque de hilos | bloque-de-hilos | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| Bloque de hilos | bloque-de-hilos | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Bloque tool_use | bloque-tool-use | concepto | activo | básico | — | pendiente | — | 15 | ampliar, videos |
-| Bloqueo en dos fases (2PL) | bloqueo-en-dos-fases | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Blueprint de célula híbrida | blueprint-de-celula-hibrida | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Bloqueo en dos fases (2PL) | bloqueo-en-dos-fases | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Blueprint de célula híbrida | blueprint-de-celula-hibrida | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | BM25F | bm25f | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Bolsa de embeddings | bolsa-de-embeddings | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Bolsa de palabras | bolsa-de-palabras | concepto | activo | básico | — | pendiente | — | 22 | ampliar, videos |
-| Boosting | boosting | concepto | activo | básico | — | pendiente | — | 22 | ampliar, videos |
+| Bolsa de palabras | bolsa-de-palabras | concepto | activo | básico | — | pendiente | — | 25 | ampliar, videos |
+| Boosting | boosting | concepto | activo | básico | — | pendiente | — | 25 | ampliar, videos |
 | Bootcamp | bootcamp | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
-| Bootstrap | bootstrap | concepto | activo | básico | — | pendiente | — | 38 | ampliar, videos |
+| Bootstrap | bootstrap | concepto | activo | básico | — | pendiente | — | 45 | ampliar, videos |
 | Bootstrap pareado | bootstrap-pareado | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| Bosque aleatorio | bosque-aleatorio | concepto | activo | básico | — | pendiente | — | 28 | ampliar, videos |
+| Bosque aleatorio | bosque-aleatorio | concepto | activo | básico | — | pendiente | — | 33 | ampliar, videos |
 | Bosque de aislamiento | bosque-de-aislamiento | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Bóveda de Obsidian | boveda-obsidian | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
-| BPE (codificación por pares de bytes) | bpe | concepto | activo | básico | — | pendiente | — | 21 | ampliar, videos |
+| BPE (codificación por pares de bytes) | bpe | concepto | activo | básico | — | pendiente | — | 23 | ampliar, videos |
 | BPE a nivel de bytes | bpe-a-nivel-de-bytes | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | BPMN | bpmn | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | BPP | bpp | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
@@ -471,10 +483,10 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | Brecha de responsabilidad | brecha-de-responsabilidad | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Brecha entre generar y verificar | brecha-generador-verificador | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Brecha entre simulación y realidad | brecha-entre-simulacion-y-realidad | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Brief de tarea | brief-de-tarea | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Broadcasting | broadcasting | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
+| Brief de tarea | brief-de-tarea | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Broadcasting | broadcasting | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
 | Brownfield | brownfield | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Bucle | bucle | concepto | activo | básico | — | pendiente | — | 211 | ampliar, videos (candidatos cargados) |
+| Bucle | bucle | concepto | activo | básico | — | 2 | — | 215 | ampliar |
 | Bucle de autocrítica | bucle-de-autocritica | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Bucle de eventos (event loop) | bucle-de-eventos | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Bucle del agente | bucle-del-agente | concepto | activo | básico | — | pendiente | — | 33 | ampliar, videos |
@@ -484,200 +496,205 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | Buscador con IA | buscador-con-ia | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Búsqueda adversarial | busqueda-adversarial | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Búsqueda agéntica | busqueda-agentica | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Búsqueda aproximada de vecinos (ANN) | busqueda-aproximada-de-vecinos | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
-| Búsqueda binaria | busqueda-binaria | concepto | activo | básico | — | pendiente | — | 17 | ampliar, videos |
+| Búsqueda aproximada de vecinos (ANN) | busqueda-aproximada-de-vecinos | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
+| Búsqueda binaria | busqueda-binaria | concepto | activo | básico | — | pendiente | — | 19 | ampliar, videos |
 | Búsqueda bola de nieve | busqueda-bola-de-nieve | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Búsqueda con vuelta atrás (backtracking) | backtracking | concepto | activo | básico | — | pendiente | — | 22 | ampliar, videos |
-| Búsqueda de árbol de Monte Carlo | busqueda-de-arbol-de-monte-carlo | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| Búsqueda de costo uniforme | ucs | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
+| Búsqueda con vuelta atrás (backtracking) | backtracking | concepto | activo | básico | — | pendiente | — | 25 | ampliar, videos |
+| Búsqueda de árbol de Monte Carlo | busqueda-de-arbol-de-monte-carlo | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
+| Búsqueda de costo uniforme | ucs | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
 | Búsqueda de herramientas | busqueda-de-herramientas | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Búsqueda de novedad | busqueda-de-novedad | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Búsqueda en anchura (BFS) | bfs | concepto | activo | básico | — | pendiente | — | 22 | ampliar, videos |
-| Búsqueda en grilla | busqueda-en-grilla | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
-| Búsqueda en haz | busqueda-en-haz | concepto | activo | básico | — | pendiente | — | 15 | ampliar, videos |
-| Búsqueda en profundidad (DFS) | dfs | concepto | activo | básico | — | pendiente | — | 17 | ampliar, videos |
-| Búsqueda híbrida | busqueda-hibrida | concepto | activo | básico | — | pendiente | — | 34 | ampliar, videos |
-| Búsqueda lineal | busqueda-lineal | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
-| Búsqueda local | busqueda-local | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
-| Búsqueda voraz | voraz | concepto | activo | básico | — | pendiente | — | 33 | ampliar, videos |
-| Búsqueda web | busqueda-web | concepto | activo | básico | — | pendiente | — | 38 | ampliar, videos |
-| Byte | byte | concepto | activo | básico | — | pendiente | — | 128 | ampliar, videos |
+| Búsqueda de recompensa | busqueda-de-recompensa | concepto | activo | completo | — | pendiente | — | 1 | videos |
+| Búsqueda en anchura (BFS) | bfs | concepto | activo | básico | — | pendiente | — | 23 | ampliar, videos |
+| Búsqueda en grilla | busqueda-en-grilla | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
+| Búsqueda en haz | busqueda-en-haz | concepto | activo | básico | — | pendiente | — | 19 | ampliar, videos |
+| Búsqueda en profundidad (DFS) | dfs | concepto | activo | básico | — | pendiente | — | 19 | ampliar, videos |
+| Búsqueda híbrida | busqueda-hibrida | concepto | activo | básico | — | pendiente | — | 36 | ampliar, videos |
+| Búsqueda lineal | busqueda-lineal | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
+| Búsqueda local | busqueda-local | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
+| Búsqueda voraz | voraz | concepto | activo | básico | — | pendiente | — | 39 | ampliar, videos |
+| Búsqueda web | busqueda-web | concepto | activo | básico | — | pendiente | — | 39 | ampliar, videos |
+| Byte | byte | concepto | activo | básico | — | pendiente | — | 135 | ampliar, videos |
 | Cabeza de clasificación | cabeza-de-clasificacion | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
 | Caché automático | cache-automatico | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Caché de ejecución | cache-de-ejecucion | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Caché de prompts | cache-de-prompts | concepto | activo | básico | — | pendiente | — | 44 | ampliar, videos |
-| Caché KV | cache-kv | concepto | activo | básico | — | pendiente | — | 31 | ampliar, videos |
+| Caché KV | cache-kv | concepto | activo | básico | — | pendiente | — | 32 | ampliar, videos |
 | Caché semántica | cache-semantica | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Cadena de instrucciones | cadena-de-instrucciones | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Cadena de Markov | cadena-de-markov | concepto | activo | básico | — | pendiente | — | 15 | ampliar, videos |
-| Cadena de pensamiento | cadena-de-pensamiento | concepto | activo | básico | — | pendiente | — | 35 | ampliar, videos |
+| Cadena de mando | cadena-de-mando | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Cadena de Markov | cadena-de-markov | concepto | activo | básico | — | pendiente | — | 22 | ampliar, videos |
+| Cadena de pensamiento | cadena-de-pensamiento | concepto | activo | básico | — | pendiente | — | 36 | ampliar, videos |
 | Cadena de valor | cadena-de-valor | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Caja de tiempo | caja-de-tiempo | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Caja delimitadora | caja-delimitadora | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Cálculo matricial | calculo-matricial | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Cálculo matricial | calculo-matricial | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Calendario de ruido | calendario-de-ruido | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Calentamiento de la tasa de aprendizaje | calentamiento-de-la-tasa-de-aprendizaje | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
-| Calibración de probabilidades | calibracion-de-probabilidades | concepto | activo | básico | — | pendiente | — | 40 | ampliar, videos |
+| Calibración de probabilidades | calibracion-de-probabilidades | concepto | activo | básico | — | pendiente | — | 45 | ampliar, videos |
 | Calibración mano-ojo | calibracion-mano-ojo | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Calidad de servicio (QoS) | calidad-de-servicio | concepto | activo | básico | — | pendiente | — | 23 | ampliar, videos |
+| Calidad de servicio (QoS) | calidad-de-servicio | concepto | activo | básico | — | pendiente | — | 25 | ampliar, videos |
 | Callback de aprobación de herramientas | callback-de-aprobacion-de-herramientas | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Cambio de contexto | cambio-de-contexto | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Cambio de distribución | cambio-de-distribucion | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Cambio de distribución | cambio-de-distribucion | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | CaMeL | camel | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Caminata aleatoria | caminata-aleatoria | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Camino crítico | camino-critico | concepto | activo | básico | — | pendiente | — | 16 | ampliar, videos |
-| Camino de aumento | camino-de-aumento | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Camino crítico | camino-critico | concepto | activo | básico | — | pendiente | — | 17 | ampliar, videos |
+| Camino de aumento | camino-de-aumento | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Camino euleriano | camino-euleriano | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Campo aleatorio condicional (CRF) | crf | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Campo aleatorio de Markov | campo-aleatorio-de-markov | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Campo de distancia con signo | campo-de-distancia-con-signo | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Campo aleatorio condicional (CRF) | crf | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Campo aleatorio de Markov | campo-aleatorio-de-markov | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| Campo de distancia con signo | campo-de-distancia-con-signo | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Campo de luz | campo-de-luz | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Campo de potencial artificial | campo-de-potencial-artificial | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Campo receptivo | campo-receptivo | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Campo receptivo | campo-receptivo | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Campo semántico | campo-semantico | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Canal de lanzamiento | canal-de-lanzamiento | concepto | activo | básico | — | pendiente | — | 0 | ampliar, videos |
 | Cancelación catastrófica | cancelacion-catastrofica | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Canvas de Gemini | canvas-de-gemini | herramienta | activo | básico | falta | pendiente | — | 1 | ampliar, tabla de tecnologías, fecha de revisión, videos |
 | Capa de embedding | capa-de-embedding | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Capa de memoria | capa-de-memoria | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Capa densa | capa-densa | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
-| Capa oculta | capa-oculta | concepto | activo | básico | — | pendiente | — | 17 | ampliar, videos |
+| Capa densa | capa-densa | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
+| Capa oculta | capa-oculta | concepto | activo | básico | — | pendiente | — | 22 | ampliar, videos |
 | Capa personalizada | capa-personalizada | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Capacidad de canal | capacidad-de-canal | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Capacidad de canal | capacidad-de-canal | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Captura de cambios de datos (CDC) | captura-de-cambios-de-datos | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Captura de errores de ejecución | captura-de-errores-de-ejecucion | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Cardinalidad | cardinalidad | concepto | activo | básico | — | pendiente | — | 15 | ampliar, videos |
+| Cardinalidad | cardinalidad | concepto | activo | básico | — | pendiente | — | 16 | ampliar, videos |
 | Carga incremental | carga-incremental | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Carga por generador | carga-por-generador | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Cargador de datos | cargador-de-datos | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
 | Cargador de documentos | cargador-de-documentos | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Carpeta de confianza | carpeta-de-confianza | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Cascada de modelos | cascada-de-modelos | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Casi duplicado | casi-duplicado | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
-| Caso base | caso-base | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
-| Caso borde | caso-borde | concepto | activo | básico | — | pendiente | — | 47 | ampliar, videos |
-| Caso de negocio | caso-de-negocio | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
+| Casi duplicado | casi-duplicado | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
+| Caso base | caso-base | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
+| Caso borde | caso-borde | concepto | activo | básico | — | pendiente | — | 48 | ampliar, videos |
+| Caso de negocio | caso-de-negocio | concepto | activo | básico | — | pendiente | — | 14 | ampliar, videos |
 | Caso de seguridad | caso-de-seguridad | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Caso de uso | caso-de-uso | concepto | activo | básico | — | pendiente | — | 45 | ampliar, videos |
+| Caso de uso | caso-de-uso | concepto | activo | básico | — | pendiente | — | 47 | ampliar, videos |
 | Catecismo de Heilmeier | catecismo-de-heilmeier | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Categoría infrecuente | categoria-infrecuente | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| CAVI | cavi | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| CAVI | cavi | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Censura | censura | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Centro de datos | centro-de-datos | concepto | activo | básico | — | pendiente | — | 0 | ampliar, videos |
 | Centro de Formación Doctoral | centro-de-formacion-doctoral | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
-| Centroide | centroide | concepto | activo | básico | — | pendiente | — | 18 | ampliar, videos |
+| Centroide | centroide | concepto | activo | básico | — | pendiente | — | 20 | ampliar, videos |
 | Ceros a la izquierda | ceros-a-la-izquierda | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | Certificación profesional | certificacion-profesional | concepto | activo | básico | — | pendiente | — | 15 | ampliar, videos |
 | Certificado digital | certificado-digital | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Chat Completions | chat-completions | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | Chat temporal | chat-temporal | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| ChatGPT | chatgpt | herramienta | activo | completo | sí | 2 | 2026-12-18 | 64 | nada |
+| ChatGPT | chatgpt | herramienta | activo | completo | sí | 2 | 2026-12-18 | 65 | nada |
 | ChatGPT Work | chatgpt-work | herramienta | activo | básico | falta | pendiente | — | 3 | ampliar, tabla de tecnologías, fecha de revisión, videos |
 | Checkpoint de entrenamiento | checkpoint-de-entrenamiento | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Checkpointing de activaciones | checkpointing-de-activaciones | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
 | Chequeo de gradiente | chequeo-de-gradiente | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| Chequeo de modelos | chequeo-de-modelos | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| Chequeo de modelos | chequeo-de-modelos | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Chequeo de salud (health check) | chequeo-de-salud | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
 | Chinchilla (entrenamiento óptimo en cómputo) | chinchilla | concepto | activo | básico | — | pendiente | — | 16 | ampliar, videos |
 | chrF | chrf | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Chroma (ChromaDB) | chroma | herramienta | activo | básico | falta | pendiente | — | 18 | ampliar, tabla de tecnologías, fecha de revisión, videos |
-| Chunking (fragmentación de documentos) | chunking | concepto | activo | básico | — | pendiente | — | 34 | ampliar, videos |
+| Chunking (fragmentación de documentos) | chunking | concepto | activo | básico | — | pendiente | — | 35 | ampliar, videos |
 | Chunking jerárquico | chunking-jerarquico | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Chunking semántico | chunking-semantico | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Ciberseguridad | ciberseguridad | concepto | activo | completo | — | 2 | — | 20 | nada |
 | Ciclo de instrucción | ciclo-de-instruccion | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Ciclo de optimización del harness | ciclo-de-optimizacion-del-harness | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Ciclo de vida de desarrollo de IA | ciclo-de-vida-de-ia | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Ciclo de vida de la ciencia de datos | ciclo-de-vida-ciencia-de-datos | concepto | activo | básico | — | pendiente | — | 15 | ampliar, videos |
+| Ciclo de vida de la ciencia de datos | ciclo-de-vida-ciencia-de-datos | concepto | activo | básico | — | pendiente | — | 16 | ampliar, videos |
 | Ciclo de vida del dato | ciclo-de-vida-del-dato | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Ciclo de vida del modelo | ciclo-de-vida-del-modelo | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Ciclo pensamiento, acción y observación | ciclo-pensamiento-accion-observacion | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| CIDEr | cider | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Ciencia cognitiva computacional | ciencia-cognitiva-computacional | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Ciencia de datos | ciencia-de-datos | concepto | activo | básico | — | pendiente | — | 140 | ampliar, videos |
+| Ciencia de datos | ciencia-de-datos | concepto | activo | básico | — | pendiente | — | 150 | ampliar, videos |
 | Cierre de forma | cierre-de-forma | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Cierre de fuerza | cierre-de-fuerza | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Cifrado simétrico | cifrado-simetrico | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Cifrado simétrico | cifrado-simetrico | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Cinco pasos de enfoque | cinco-pasos-de-enfoque | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Cinemática directa | cinematica-directa | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
 | Cinemática inversa | cinematica-inversa | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Circuito asíncrono | circuito-asincrono | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Circuito combinacional | circuito-combinacional | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Circunloquio | circunloquio | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Cita de fuentes | cita-de-fuentes | concepto | activo | básico | — | pendiente | — | 186 | ampliar, videos |
+| Cita de fuentes | cita-de-fuentes | concepto | activo | básico | — | pendiente | — | 194 | ampliar, videos |
 | Clarificación de la spec | clarificacion-de-la-spec | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Clase abstracta | clase-abstracta | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
-| Clase de hipótesis | clase-de-hipotesis | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Clase P | clase-p | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
+| Clase abstracta | clase-abstracta | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
+| Clase de hipótesis | clase-de-hipotesis | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Clase P | clase-p | concepto | activo | básico | — | pendiente | — | 17 | ampliar, videos |
 | Clasificación de cobertura del suelo | clasificacion-de-cobertura-del-suelo | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Clasificación de imágenes | clasificacion-de-imagenes | concepto | activo | básico | — | pendiente | — | 16 | ampliar, videos |
-| Clasificación sensible al costo | clasificacion-sensible-al-costo | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Clasificación temporal conexionista | clasificacion-temporal-conexionista | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Clasificación de imágenes | clasificacion-de-imagenes | concepto | activo | básico | — | pendiente | — | 17 | ampliar, videos |
+| Clasificación sensible al costo | clasificacion-sensible-al-costo | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Clasificación temporal conexionista | clasificacion-temporal-conexionista | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Clasificación zero-shot | clasificacion-zero-shot | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| Clasificador | clasificador | concepto | activo | básico | — | pendiente | — | 176 | ampliar, videos (candidatos cargados) |
+| Clasificador | clasificador | concepto | activo | básico | — | 2 | — | 194 | ampliar |
 | Clasificador de calidad | clasificador-de-calidad | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Clasificador de intención | clasificador-de-intencion | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Clasificador de recompensa | clasificador-de-recompensa | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Clasificador de seguridad | clasificador-de-seguridad | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Clasificador de texto | clasificador-de-texto | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
-| Clasificador lineal | clasificador-lineal | concepto | activo | básico | — | pendiente | — | 14 | ampliar, videos |
-| Claude | claude | modelo | activo | completo | — | 2 | 2026-12-18 | 174 | nada |
+| Clasificador de texto | clasificador-de-texto | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
+| Clasificador lineal | clasificador-lineal | concepto | activo | básico | — | pendiente | — | 18 | ampliar, videos |
+| Claude | claude | modelo | activo | completo | — | 2 | 2026-12-18 | 176 | nada |
 | Claude Code | claude-code | herramienta | activo | básico | falta | pendiente | — | 111 | ampliar, tabla de tecnologías, fecha de revisión, videos |
 | Claude Console | consola-de-claude | herramienta | activo | básico | falta | pendiente | — | 8 | ampliar, tabla de tecnologías, fecha de revisión, videos |
 | Claude Cowork | claude-cowork | herramienta | activo | básico | falta | pendiente | — | 8 | ampliar, tabla de tecnologías, fecha de revisión, videos |
 | Claude Duet | claude-duet | herramienta | activo | básico | falta | pendiente | — | 6 | ampliar, tabla de tecnologías, fecha de revisión, videos |
 | Claude in Chrome | claude-in-chrome | herramienta | activo | básico | falta | pendiente | — | 1 | ampliar, tabla de tecnologías, fecha de revisión, videos |
-| Cláusula de Horn | clausula-de-horn | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Cláusula de Horn | clausula-de-horn | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Cláusula HAVING | clausula-having | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
 | Clave candidata | clave-candidata | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Clave compuesta | clave-compuesta | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
 | Clave de API | clave-de-api | concepto | activo | básico | — | pendiente | — | 89 | ampliar, videos |
 | Clave de cifrado | clave-de-cifrado | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Clave natural | clave-natural | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Clave primaria | clave-primaria | concepto | activo | básico | — | pendiente | — | 18 | ampliar, videos |
+| Clave primaria | clave-primaria | concepto | activo | básico | — | pendiente | — | 21 | ampliar, videos |
 | Clave SSH | clave-ssh | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Clave sustituta | clave-sustituta | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Cliente MCP | cliente-mcp | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
 | Cliente-servidor | cliente-servidor | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
-| CLIP | clip | modelo | activo | básico | — | pendiente | — | 23 | ampliar, fecha de revisión, videos |
-| Clonación de comportamiento | clonacion-de-comportamiento | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
+| CLIP | clip | modelo | activo | básico | — | pendiente | — | 25 | ampliar, fecha de revisión, videos |
+| Clonación de comportamiento | clonacion-de-comportamiento | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
 | Cloud Build | cloud-build | herramienta | activo | básico | falta | pendiente | — | 1 | ampliar, tabla de tecnologías, fecha de revisión, videos |
 | Cloud Run | cloud-run | herramienta | activo | básico | falta | pendiente | — | 4 | ampliar, tabla de tecnologías, fecha de revisión, videos |
-| Clustering (agrupamiento) | clustering | concepto | activo | básico | — | pendiente | — | 60 | ampliar, videos |
-| Clustering jerárquico | clustering-jerarquico | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
+| Clustering (agrupamiento) | clustering | concepto | activo | básico | — | pendiente | — | 68 | ampliar, videos |
+| Clustering jerárquico | clustering-jerarquico | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
 | Co-aprendizaje | co-aprendizaje | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Co-científico de IA | co-cientifico-de-ia | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Coalescencia de memoria | coalescencia-de-memoria | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Cobertura de código | cobertura-de-codigo | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Cobertura del contexto | cobertura-del-contexto | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Cobertura secuencial | cobertura-secuencial | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Cobertura secuencial | cobertura-secuencial | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| COCOMO | cocomo | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | CodeAct | codeact | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Códec neuronal de audio | codec-neuronal-de-audio | concepto | activo | completo | — | pendiente | — | 1 | videos |
+| Códec neuronal de audio | codec-neuronal-de-audio | concepto | activo | completo | — | pendiente | — | 3 | videos |
 | Codificación abierta | codificacion-abierta | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Codificación axial | codificacion-axial | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Codificación de caracteres | codificacion-de-caracteres | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Codificación dispersa | codificacion-dispersa | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Codificación one-hot | codificacion-one-hot | concepto | activo | básico | — | pendiente | — | 23 | ampliar, videos |
-| Codificación por objetivo | codificacion-por-objetivo | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Codificación posicional | codificacion-posicional | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
-| Codificación posicional sinusoidal | codificacion-posicional-sinusoidal | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Codificación one-hot | codificacion-one-hot | concepto | activo | básico | — | pendiente | — | 24 | ampliar, videos |
+| Codificación por objetivo | codificacion-por-objetivo | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Codificación posicional | codificacion-posicional | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
+| Codificación posicional sinusoidal | codificacion-posicional-sinusoidal | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Codificación visual | codificacion-visual | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Codificador de preguntas | codificador-de-preguntas | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Código de estado HTTP | codigo-de-estado-http | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Código de Hamming | codigo-de-hamming | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Código de Huffman | codigo-de-huffman | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Código de Hamming | codigo-de-hamming | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Código de Huffman | codigo-de-huffman | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Código de salida | codigo-de-salida | concepto | activo | básico | — | pendiente | — | 14 | ampliar, videos |
 | Código heredado | codigo-heredado | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Código muerto | codigo-muerto | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| Código muerto | codigo-muerto | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Coeficiente binomial | coeficiente-binomial | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Coeficiente de agrupamiento | coeficiente-de-agrupamiento | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Coeficiente de correlación de Pearson | correlacion-de-pearson | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
-| Coeficiente de determinación (R²) | coeficiente-de-determinacion | concepto | activo | básico | — | pendiente | — | 19 | ampliar, videos |
-| Coeficiente de silueta | coeficiente-de-silueta | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Coeficiente de determinación (R²) | coeficiente-de-determinacion | concepto | activo | básico | — | pendiente | — | 25 | ampliar, videos |
+| Coeficiente de silueta | coeficiente-de-silueta | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Coeficiente de variación | coeficiente-de-variacion | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Coerción de tipos | coercion-de-tipos | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Cognado | cognado | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Cohesión | cohesion | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Cohesión | cohesion | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | Coincidencia exacta | coincidencia-exacta | concepto | activo | básico | — | pendiente | — | 21 | ampliar, videos |
-| Cola (FIFO) y pila (LIFO) | fifo-lifo | concepto | activo | básico | — | pendiente | — | 14 | ampliar, videos |
+| Cola (FIFO) y pila (LIFO) | fifo-lifo | concepto | activo | básico | — | pendiente | — | 15 | ampliar, videos |
 | Cola de anotación (annotation queue) | cola-de-anotacion | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Cola de mensajes muertos (DLQ) | dead-letter-queue | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Cola de prioridad | cola-de-prioridad | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
@@ -690,79 +707,80 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | ColumnTransformer | column-transformer | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Comando compuesto | comando-compuesto | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | Comando de barra (/comando) | comando-de-barra | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
-| Combinación | combinacion-combinatoria | concepto | activo | básico | — | pendiente | — | 203 | ampliar, videos |
-| Combinación lineal | combinacion-lineal | concepto | activo | básico | — | pendiente | — | 15 | ampliar, videos |
+| Combinación | combinacion-combinatoria | concepto | activo | básico | — | pendiente | — | 220 | ampliar, videos (candidatos cargados) |
+| Combinación lineal | combinacion-lineal | concepto | activo | básico | — | pendiente | — | 17 | ampliar, videos |
 | Comité de tesis | comite-de-tesis | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Commit | commit | concepto | activo | básico | — | pendiente | — | 90 | ampliar, videos |
-| Commit en dos fases | commit-en-dos-fases | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Commit | commit | concepto | activo | básico | — | pendiente | — | 91 | ampliar, videos |
+| Commit en dos fases | commit-en-dos-fases | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Common Crawl | common-crawl | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
 | Comodín | comodin | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
 | Compacidad | compacidad | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Compactación | compactacion | concepto | activo | básico | — | pendiente | — | 38 | ampliar, videos |
+| Compactación | compactacion | concepto | activo | básico | — | pendiente | — | 41 | ampliar, videos |
 | Compactación por umbral | compactacion-por-umbral | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Comparación de salidas | comparacion-de-salidas | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Comparación pareada | comparacion-pareada | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| Compilador | compilador | concepto | activo | básico | — | pendiente | — | 47 | ampliar, videos |
+| Comparación pareada | comparacion-pareada | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Compilador | compilador | concepto | activo | básico | — | pendiente | — | 49 | ampliar, videos |
 | Complacencia (sycophancy) | sycophancy | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Complejidad ciclomática | complejidad-ciclomatica | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Complejidad computacional | complejidad-computacional | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| Complejidad de Rademacher | complejidad-de-rademacher | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Complejidad muestral | complejidad-muestral | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Complejidad de Rademacher | complejidad-de-rademacher | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
+| Complejidad muestral | complejidad-muestral | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Complejo de Vietoris-Rips | complejo-de-vietoris-rips | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Complemento a dos | complemento-a-dos | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
 | Completitud probabilística | completitud-probabilistica | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Componentes conexas | componentes-conexas | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
+| Componentes conexas | componentes-conexas | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
 | Composabilidad | composabilidad | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Composición | composicion-de-objetos | concepto | activo | básico | — | pendiente | — | 40 | ampliar, videos |
+| Composición | composicion-de-objetos | concepto | activo | básico | — | pendiente | — | 45 | ampliar, videos |
 | Comprensión de listas | comprension-de-listas | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Compresión de caché KV | compresion-de-cache-kv | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Compresión de contexto | compresion-de-contexto | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Compresión de gradientes | compresion-de-gradientes | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Compresión de gradientes | compresion-de-gradientes | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Comprobación hacia adelante | comprobacion-hacia-adelante | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Compromiso sesgo-varianza | compromiso-sesgo-varianza | concepto | activo | básico | — | pendiente | — | 15 | ampliar, videos |
+| Compromiso sesgo-varianza | compromiso-sesgo-varianza | concepto | activo | básico | — | pendiente | — | 17 | ampliar, videos |
 | Compuerta de calidad | compuerta-de-calidad | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Compuerta de etapa | compuerta-de-etapa | concepto | activo | básico | — | pendiente | — | 65 | ampliar, videos |
 | Compuerta de Hadamard | compuerta-de-hadamard | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Compuerta de interrupción | compuerta-de-interrupcion | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Compuerta de olvido | compuerta-de-olvido | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Compuerta lógica | compuerta-logica | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Computación en la nube | computacion-en-la-nube | concepto | activo | básico | — | pendiente | — | 127 | ampliar, videos |
+| Computación en la nube | computacion-en-la-nube | concepto | activo | básico | — | pendiente | — | 132 | ampliar, videos |
 | Computación heterogénea | computacion-heterogenea | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Computación urbana | computacion-urbana | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Computadora cuántica | computadora-cuantica | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| Cómputo elástico | computo-elastico | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Cómputo elástico | computo-elastico | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Cómputo en tiempo de inferencia | computo-en-tiempo-de-inferencia | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Comunicación all-to-all | comunicacion-all-to-all | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Comunicación asincrónica | comunicacion-asincronica | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Concentración de la medida | concentracion-de-la-medida | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Concentración de la medida | concentracion-de-la-medida | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Condición de carrera | condicion-de-carrera | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
-| Condiciones KKT | condiciones-kkt | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| Conector | conector | concepto | activo | básico | — | pendiente | — | 46 | ampliar, videos |
+| Condiciones KKT | condiciones-kkt | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Conector | conector | concepto | activo | básico | — | pendiente | — | 48 | ampliar, videos |
 | Conector personalizado | conector-personalizado | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Conexión preferencial | conexion-preferencial | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Conexión residual | conexion-residual | concepto | activo | básico | — | pendiente | — | 27 | ampliar, videos |
+| Conexión residual | conexion-residual | concepto | activo | básico | — | pendiente | — | 28 | ampliar, videos |
 | Conexión sideband | conexion-sideband | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Confianza calibrada | confianza-calibrada | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Configuración administrada | configuracion-administrada | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
 | Conflicto de bancos | conflicto-de-bancos | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Conflicto de fusión | conflicto-de-merge | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Congelar capas | congelar-capas | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Conjunto de prueba | conjunto-de-prueba | concepto | activo | básico | — | pendiente | — | 112 | ampliar, videos |
-| Conjunto de validación | conjunto-de-validacion | concepto | activo | básico | — | pendiente | — | 39 | ampliar, videos |
+| Conjunto de prueba | conjunto-de-prueba | concepto | activo | básico | — | pendiente | — | 115 | ampliar, videos |
+| Conjunto de validación | conjunto-de-validacion | concepto | activo | básico | — | pendiente | — | 45 | ampliar, videos |
 | Conjunto frecuente de ítems | conjunto-frecuente-de-items | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Conjunto potencia | conjunto-potencia | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Conjunto retenido | conjunto-retenido | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Conjunto potencia | conjunto-potencia | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Conjunto retenido | conjunto-retenido | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Conjunto train-dev | conjunto-train-dev | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Cono de fricción | cono-de-friccion | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Conocimiento inyectado | conocimiento-inyectado | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Cons@k | cons-k | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Consecuencia lógica | consecuencia-logica | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Consecuencia lógica | consecuencia-logica | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Consistencia de arcos (AC-3) | consistencia-de-arcos | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Consistencia eventual | consistencia-eventual | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Consistencia eventual | consistencia-eventual | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Consolidación de memoria | consolidacion-de-memoria | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Constelación de hechos | constelacion-de-hechos | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Constitución del proyecto | constitucion-del-proyecto | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
-| Construir o comprar | construir-o-comprar | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Constitución de un modelo | constitucion-de-un-modelo | concepto | activo | completo | — | pendiente | — | 1 | videos (candidatos cargados) |
+| Constitución del proyecto | constitucion-del-proyecto | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
+| Construir o comprar | construir-o-comprar | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Consulta al final | consulta-al-final | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
 | Consulta parametrizada | consulta-parametrizada | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
 | Consultas, claves y valores | consultas-claves-valores | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
@@ -770,13 +788,13 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | Consumo sin límites | consumo-sin-limites | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Contaminación de datos | contaminacion-de-datos | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Contaminación entre entrenamiento y prueba | contaminacion-entrenamiento-prueba | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Contenedor (Docker) | contenedor-de-software | concepto | activo | básico | — | pendiente | — | 59 | ampliar, videos |
+| Contenedor (Docker) | contenedor-de-software | concepto | activo | básico | — | pendiente | — | 60 | ampliar, videos |
 | Contenedor prediseñado | contenedor-predisenado | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Contenido no confiable | contenido-no-confiable | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
 | Content Understanding | content-understanding | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Conteo de tokens | conteo-de-tokens | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
 | Context rot (degradación del contexto) | context-rot | concepto | activo | básico | — | pendiente | — | 14 | ampliar, videos |
-| Contexto | contexto-ia | concepto | activo | básico | — | 2 | — | 418 | ampliar |
+| Contexto | contexto-ia | concepto | activo | básico | — | 2 | — | 437 | ampliar |
 | Contexto de fila | contexto-de-fila | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Contexto de filtro | contexto-de-filtro | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Contexto delimitado | contexto-delimitado | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
@@ -786,8 +804,8 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | Control anticipativo | control-anticipativo | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Control de acceso basado en roles | control-de-acceso-basado-en-roles | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Control de acceso roto | control-de-acceso-roto | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Control de concurrencia multiversión (MVCC) | mvcc | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Control de congestión | control-de-congestion | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Control de concurrencia multiversión (MVCC) | mvcc | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Control de congestión | control-de-congestion | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Control de IA | control-de-ia | concepto | activo | completo | — | 2 | — | 1 | nada |
 | Control de tres vías | control-de-tres-vias | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Control de versiones | control-de-versiones | concepto | activo | básico | — | pendiente | — | 25 | ampliar, videos |
@@ -795,16 +813,16 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | Control híbrido de movimiento y fuerza | control-hibrido-de-movimiento-y-fuerza | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Control interno | control-interno | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Control por par calculado | control-por-par-calculado | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Control predictivo por modelo (MPC) | control-predictivo-por-modelo | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
+| Control predictivo por modelo (MPC) | control-predictivo-por-modelo | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
 | Controlabilidad | controlabilidad | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Controlador PID | controlador-pid | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Controlador Stanley | controlador-stanley | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Convención de llamada | convencion-de-llamada | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Conventional Commits | conventional-commits | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Convergencia uniforme | convergencia-uniforme | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Convergencia uniforme | convergencia-uniforme | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Conversación multiturno | conversacion-multiturno | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
-| Convolución | convolucion | concepto | activo | básico | — | pendiente | — | 44 | ampliar, videos |
-| Convolución larga | convolucion-larga | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Convolución | convolucion | concepto | activo | básico | — | pendiente | — | 55 | ampliar, videos |
+| Convolución larga | convolucion-larga | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Convolución transpuesta | convolucion-transpuesta | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Coordenadas exponenciales | coordenadas-exponenciales | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Coordenadas homogéneas | coordenadas-homogeneas | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
@@ -814,37 +832,38 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | Copyleft | copyleft | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Corchete de Lie | corchete-de-lie | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Corporación de beneficio público | corporacion-de-beneficio-publico | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Corpus | corpus | concepto | activo | básico | — | pendiente | — | 79 | ampliar, videos |
+| Corpus | corpus | concepto | activo | básico | — | pendiente | — | 84 | ampliar, videos |
 | Correlación de Spearman | correlacion-de-spearman | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
 | Correlación espuria | correlacion-espuria | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Correlación vs causalidad | correlacion-vs-causalidad | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Corrigibilidad | corrigibilidad | concepto | activo | completo | — | pendiente | — | 0 | videos |
+| Corrigibilidad | corrigibilidad | concepto | activo | completo | — | pendiente | — | 1 | videos |
 | Corrupción de tramos | corrupcion-de-tramos | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Corrutina | corrutina | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | CORS | cors | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| Cortafuegos (firewall) | cortafuegos | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Cortafuegos (firewall) | cortafuegos | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | Cosechar ahora, descifrar después | cosechar-ahora-descifrar-despues | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Costo amortizado | costo-amortizado | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
-| Costo por consulta | costo-por-consulta | concepto | activo | básico | — | pendiente | — | 16 | ampliar, videos |
+| Costo amortizado | costo-amortizado | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
+| Costo por consulta | costo-por-consulta | concepto | activo | básico | — | pendiente | — | 17 | ampliar, videos |
 | Costo por tarea | costo-por-tarea | concepto | activo | básico | — | pendiente | — | 18 | ampliar, videos |
 | Costo total de propiedad (TCO) | costo-total-de-propiedad | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Cota inferior de la evidencia (ELBO) | cota-inferior-de-la-evidencia | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
-| Count-Min Sketch | count-min-sketch | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Covarianza | covarianza | concepto | activo | básico | — | pendiente | — | 24 | ampliar, videos |
-| CPU (microprocesador) | cpu | concepto | activo | básico | — | pendiente | — | 67 | ampliar, videos |
+| Cota de Cramér-Rao | cota-de-cramer-rao | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Cota inferior de la evidencia (ELBO) | cota-inferior-de-la-evidencia | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
+| Count-Min Sketch | count-min-sketch | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Covarianza | covarianza | concepto | activo | básico | — | pendiente | — | 38 | ampliar, videos |
+| CPU (microprocesador) | cpu | concepto | activo | básico | — | pendiente | — | 72 | ampliar, videos |
 | Credencial | credencial | concepto | activo | básico | — | pendiente | — | 28 | ampliar, videos |
 | Credenciales de contenido (C2PA) | c2pa | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | CrewAI | crewai | herramienta | activo | básico | sí | pendiente | — | 18 | ampliar, fecha de revisión, videos |
 | Criptoanálisis | criptoanalisis | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Criptografía basada en retículos | criptografia-basada-en-reticulos | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Criptografía basada en retículos | criptografia-basada-en-reticulos | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Criptografía de clave pública | criptografia-de-clave-publica | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
-| Criptografía post-cuántica | post-cuantica | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| CRISP-DM | crisp-dm | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
-| Criterio BIC | criterio-bic | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| Criptografía post-cuántica | post-cuantica | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| CRISP-DM | crisp-dm | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
+| Criterio BIC | criterio-bic | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
 | Criterio de abandono | criterio-de-abandono | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Criterio de éxito | criterio-de-exito | concepto | activo | básico | — | pendiente | — | 32 | ampliar, videos |
-| Criterio de información de Akaike | criterio-de-akaike | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| Criterio de parada | criterio-de-parada | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Criterio de información de Akaike | criterio-de-akaike | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Criterio de parada | criterio-de-parada | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
 | Criterios de aceptación | criterios-de-aceptacion | concepto | activo | básico | — | pendiente | — | 17 | ampliar, videos |
 | Cron | cron | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Cronograma 1F1B | cronograma-1f1b | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
@@ -856,10 +875,10 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | Cuadricóptero | cuadricoptero | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Cuadro de mando integral | cuadro-de-mando-integral | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Cuantificador | cuantificador | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
-| Cuantil | cuantil | concepto | activo | básico | — | pendiente | — | 74 | ampliar, videos |
-| Cuantización | cuantizacion | concepto | activo | básico | — | pendiente | — | 58 | ampliar, videos |
+| Cuantil | cuantil | concepto | activo | básico | — | pendiente | — | 80 | ampliar, videos |
+| Cuantización | cuantizacion | concepto | activo | básico | — | pendiente | — | 65 | ampliar, videos |
 | Cuantización absmax | cuantizacion-absmax | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| Cuantización binaria | cuantizacion-binaria | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Cuantización binaria | cuantizacion-binaria | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Cuantización con punto cero | cuantizacion-con-punto-cero | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Cuantización consciente del entrenamiento | cuantizacion-consciente-del-entrenamiento | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Cuantización de ondas | cuantizacion-de-ondas | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
@@ -867,50 +886,52 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | Cuantización por grupos | cuantizacion-por-grupos | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Cuantización por vector | cuantizacion-por-vector | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Cuantización posterior al entrenamiento (PTQ) | cuantizacion-posterior-al-entrenamiento | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Cuantización vectorial residual | cuantizacion-vectorial-residual | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Cuarentena de datos | cuarentena-de-datos | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Cuarteto de Anscombe | cuarteto-de-anscombe | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
 | Cubeta de tokens (token bucket) | cubeta-de-tokens | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | cuBLAS | cublas | herramienta | activo | básico | falta | pendiente | — | 5 | ampliar, tabla de tecnologías, fecha de revisión, videos |
 | Cuboide | cuboide | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| CUDA | cuda | concepto | activo | básico | — | pendiente | — | 26 | ampliar, videos |
-| Cuello de botella | cuello-de-botella | concepto | activo | básico | — | pendiente | — | 104 | ampliar, videos |
+| CUDA | cuda | concepto | activo | básico | — | pendiente | — | 27 | ampliar, videos |
+| Cuello de botella | cuello-de-botella | concepto | activo | básico | — | pendiente | — | 111 | ampliar, videos |
 | Curso puente | curso-puente | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Curva de aprendizaje | curva-de-aprendizaje | concepto | activo | básico | — | pendiente | — | 14 | ampliar, videos |
+| Curva de aprendizaje | curva-de-aprendizaje | concepto | activo | básico | — | pendiente | — | 16 | ampliar, videos |
 | Curva de ganancia | curva-de-ganancia | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Curva de nivel | curva-de-nivel | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Curva de nivel | curva-de-nivel | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Curva de validación | curva-de-validacion | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Curva límite de velocidad | curva-limite-de-velocidad | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Curva ROC | curva-roc | concepto | activo | básico | — | pendiente | — | 32 | ampliar, videos |
-| CUSUM | cusum | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Curva ROC | curva-roc | concepto | activo | básico | — | pendiente | — | 38 | ampliar, videos |
+| CUSUM | cusum | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Cypher | cypher | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| DAgger | dagger | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
+| DAgger | dagger | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
 | DAPO | dapo | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Darwin Gödel Machine | darwin-godel-machine | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| DataFrame | dataframe | concepto | activo | básico | — | pendiente | — | 18 | ampliar, videos |
+| DataFrame | dataframe | concepto | activo | básico | — | pendiente | — | 19 | ampliar, videos |
 | Dataset de preferencias | dataset-de-preferencias | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Datos abiertos | datos-abiertos | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
-| Datos de entrenamiento | datos-de-entrenamiento | concepto | activo | básico | — | 2 | — | 236 | ampliar |
-| Datos etiquetados | datos-etiquetados | concepto | activo | básico | — | pendiente | — | 42 | ampliar, videos |
-| Datos no IID | datos-no-iid | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Datos de entrenamiento | datos-de-entrenamiento | concepto | activo | básico | — | 2 | — | 253 | ampliar |
+| Datos de panel | datos-de-panel | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Datos etiquetados | datos-etiquetados | concepto | activo | básico | — | pendiente | — | 46 | ampliar, videos |
+| Datos no IID | datos-no-iid | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Datos no tabulares | datos-no-tabulares | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Datos ordenados | datos-ordenados | concepto | activo | básico | — | pendiente | — | 19 | ampliar, videos |
-| Datos personales | datos-personales | concepto | activo | básico | — | pendiente | — | 137 | ampliar, videos |
+| Datos ordenados | datos-ordenados | concepto | activo | básico | — | pendiente | — | 20 | ampliar, videos |
+| Datos personales | datos-personales | concepto | activo | básico | — | pendiente | — | 141 | ampliar, videos |
 | Datos secundarios | datos-secundarios | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Datos semiestructurados | datos-semiestructurados | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| Datos sensibles | datos-sensibles | concepto | activo | básico | — | pendiente | — | 53 | ampliar, videos |
-| Datos sintéticos | datos-sinteticos | concepto | activo | básico | — | pendiente | — | 54 | ampliar, videos |
+| Datos semiestructurados | datos-semiestructurados | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Datos sensibles | datos-sensibles | concepto | activo | básico | — | pendiente | — | 56 | ampliar, videos |
+| Datos sintéticos | datos-sinteticos | concepto | activo | básico | — | pendiente | — | 59 | ampliar, videos |
 | DAX | dax | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
-| DBSCAN | dbscan | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| DBSCAN | dbscan | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | DE-9IM | de-9im | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Debate multiagente | debate-multiagente | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Decaimiento coseno | decaimiento-coseno | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Decaimiento de pesos | decaimiento-de-pesos | concepto | activo | básico | — | pendiente | — | 14 | ampliar, videos |
-| Decil | decil | concepto | activo | básico | — | pendiente | — | 16 | ampliar, videos |
+| Decaimiento de pesos | decaimiento-de-pesos | concepto | activo | básico | — | pendiente | — | 15 | ampliar, videos |
+| Decil | decil | concepto | activo | básico | — | pendiente | — | 17 | ampliar, videos |
 | Decisión automatizada | decision-automatizada | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Declaración de autoría | declaracion-de-autoria | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Declaración de autoría | declaracion-de-autoria | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Declaración de uso de IA | declaracion-de-uso-de-ia | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Decodificación | decodificacion | concepto | activo | básico | — | pendiente | — | 40 | ampliar, videos |
-| Decodificación autorregresiva | decodificacion-autorregresiva | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Decodificación | decodificacion | concepto | activo | básico | — | pendiente | — | 47 | ampliar, videos |
+| Decodificación autorregresiva | decodificacion-autorregresiva | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Decodificación con salto hacia adelante | decodificacion-con-salto-hacia-adelante | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Decodificación restringida | decodificacion-restringida | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Decoherencia | decoherencia | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
@@ -919,14 +940,14 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | Deduplicación | deduplicacion | concepto | activo | básico | — | pendiente | — | 34 | ampliar, videos |
 | Deduplicación exacta por líneas | deduplicacion-exacta-por-lineas | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Deep agent (agente de largo plazo) | deep-agent | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
-| Deepfake | deepfake | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| DeepSeek | deepseek | modelo | activo | completo | — | pendiente | 2026-12-19 | 36 | videos |
+| Deepfake | deepfake | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| DeepSeek | deepseek | modelo | activo | completo | — | pendiente | 2026-12-19 | 37 | videos |
 | DeepWiki | deepwiki | herramienta | activo | básico | falta | pendiente | — | 1 | ampliar, tabla de tecnologías, fecha de revisión, videos |
 | Defensa de tesis | defensa-de-tesis | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Defensa en profundidad | defensa-en-profundidad | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
-| Defensa oral | defensa-oral | concepto | activo | básico | — | pendiente | — | 22 | ampliar, videos |
+| Defensa oral | defensa-oral | concepto | activo | básico | — | pendiente | — | 25 | ampliar, videos |
 | Definición de herramienta | definicion-de-herramienta | concepto | activo | básico | — | pendiente | — | 38 | ampliar, videos |
-| Definición de terminado | definicion-de-terminado | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
+| Definición de terminado | definicion-de-terminado | concepto | activo | básico | — | pendiente | — | 14 | ampliar, videos |
 | Deflactar | deflactar | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
 | Degeneración del texto | degeneracion-del-texto | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Degradación elegante | degradacion-elegante | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
@@ -939,26 +960,28 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | Demostración humana | demostracion-humana | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
 | Dendrograma | dendrograma | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Denegación de servicio (DoS) | denegacion-de-servicio | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| Densidad espectral de potencia | densidad-espectral-de-potencia | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Dependencia funcional | dependencia-funcional | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Dependencia transitiva | dependencia-transitiva | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Depuración | depuracion | concepto | activo | básico | — | pendiente | — | 90 | ampliar, videos |
+| Depuración | depuracion | concepto | activo | básico | — | pendiente | — | 95 | ampliar, videos |
 | Depurador | depurador | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
 | Deriva de atribuciones | deriva-de-atribuciones | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Deriva de criterios | deriva-de-criterios | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Deriva de datos | deriva-de-datos | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
-| Deriva de objetivos | deriva-de-objetivos | concepto | activo | completo | — | pendiente | — | 2 | videos |
+| Deriva de objetivos | deriva-de-objetivos | concepto | activo | completo | — | pendiente | — | 3 | videos |
 | Derivación de clave a partir de contraseña | derivacion-de-clave-a-partir-de-contrasena | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Derivación simbólica | derivacion-simbolica | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Derivada | derivada | concepto | activo | básico | — | pendiente | — | 86 | ampliar, videos |
+| Derivada | derivada | concepto | activo | básico | — | pendiente | — | 97 | ampliar, videos |
 | Derivada direccional | derivada-direccional | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Derivada parcial | derivada-parcial | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
+| Derivada parcial | derivada-parcial | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
 | Desagregación de prefill y decode | desagregacion-prefill-decode | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Desambiguación del sentido de las palabras | desambiguacion-del-sentido | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Desarrollo guiado por comportamiento (BDD) | desarrollo-guiado-por-comportamiento | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| Desaprendizaje automático | desaprendizaje-automatico | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Desarrollo guiado por comportamiento (BDD) | desarrollo-guiado-por-comportamiento | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Desarrollo guiado por evals | desarrollo-guiado-por-evals | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
 | Desarrollo guiado por pruebas (TDD) | desarrollo-guiado-por-pruebas | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
 | Desarrollo seguro | desarrollo-seguro | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
-| Desbalance de clases | desbalance-de-clases | concepto | activo | básico | — | pendiente | — | 19 | ampliar, videos |
+| Desbalance de clases | desbalance-de-clases | concepto | activo | básico | — | pendiente | — | 21 | ampliar, videos |
 | Desbordamiento de búfer | desbordamiento-de-bufer | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Desbordamiento de enteros | desbordamiento-de-enteros | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Desborde de la ventana de contexto | desborde-de-la-ventana-de-contexto | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
@@ -967,48 +990,48 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | Descarga de resultados de herramientas | descarga-de-resultados-de-herramientas | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Descarte de tokens | descarte-de-tokens | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Descenso con momento | descenso-con-momento | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Descenso por gradiente | descenso-por-gradiente | concepto | activo | básico | — | pendiente | — | 85 | ampliar, videos |
-| Descenso por gradiente con minilotes | descenso-por-gradiente-con-minilotes | concepto | activo | básico | — | pendiente | — | 21 | ampliar, videos |
+| Descenso por gradiente | descenso-por-gradiente | concepto | activo | básico | — | pendiente | — | 103 | ampliar, videos |
+| Descenso por gradiente con minilotes | descenso-por-gradiente-con-minilotes | concepto | activo | básico | — | pendiente | — | 26 | ampliar, videos |
 | Descenso recursivo | descenso-recursivo | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Descomposición de consultas | descomposicion-de-consultas | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | Descomposición de tareas | descomposicion-de-tareas | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Descomposición en valores singulares | descomposicion-en-valores-singulares | concepto | activo | básico | — | pendiente | — | 20 | ampliar, videos |
-| Descubrimiento causal | descubrimiento-causal | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Descomposición en valores singulares | descomposicion-en-valores-singulares | concepto | activo | básico | — | pendiente | — | 25 | ampliar, videos |
+| Descubrimiento causal | descubrimiento-causal | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Descubrimiento de skills | descubrimiento-de-skills | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Descubrimiento del servidor | descubrimiento-del-servidor | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Descubrimiento no supervisado de habilidades | descubrimiento-no-supervisado-de-habilidades | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Desempeño complementario | desempeno-complementario | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Desempleo tecnológico | desempleo-tecnologico | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Desfase entre entrenamiento y servicio | desfase-entrenamiento-servicio | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
+| Desempleo tecnológico | desempleo-tecnologico | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Desfase entre entrenamiento y servicio | desfase-entrenamiento-servicio | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
 | Desfusificación | desfusificacion | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Design sprint | design-sprint | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Desigualdad de concentración | desigualdad-de-concentracion | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Desigualdad de Hoeffding | desigualdad-de-hoeffding | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Desigualdad de Jensen | desigualdad-de-jensen | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Desplazamiento de covariables | desplazamiento-de-covariables | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Despliegue (deploy) | despliegue | concepto | activo | básico | — | pendiente | — | 166 | ampliar, videos |
+| Desigualdad de concentración | desigualdad-de-concentracion | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Desigualdad de Hoeffding | desigualdad-de-hoeffding | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Desigualdad de Jensen | desigualdad-de-jensen | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Desplazamiento de covariables | desplazamiento-de-covariables | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| Despliegue (deploy) | despliegue | concepto | activo | básico | — | pendiente | — | 174 | ampliar, videos |
 | Despliegue arcoíris | despliegue-arcoiris | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Despliegue canario | despliegue-canario | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Despliegue de vista previa | despliegue-de-vista-previa | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
-| Destilación de conocimiento | destilacion-de-conocimiento | concepto | activo | básico | — | pendiente | — | 28 | ampliar, videos |
+| Destilación de conocimiento | destilacion-de-conocimiento | concepto | activo | básico | — | pendiente | — | 29 | ampliar, videos |
 | Destilación on-policy | destilacion-on-policy | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Desvanecimiento y explosión del gradiente | desvanecimiento-del-gradiente | concepto | activo | básico | — | pendiente | — | 16 | ampliar, videos |
-| Desviación estándar | desviacion-estandar | concepto | activo | básico | — | pendiente | — | 28 | ampliar, videos |
+| Desviación estándar | desviacion-estandar | concepto | activo | básico | — | pendiente | — | 29 | ampliar, videos |
 | Detección de actividad de voz | deteccion-de-actividad-de-voz | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Detección de anomalías | deteccion-de-anomalias | concepto | activo | básico | — | pendiente | — | 17 | ampliar, videos |
+| Detección de anomalías | deteccion-de-anomalias | concepto | activo | básico | — | pendiente | — | 20 | ampliar, videos |
 | Detección de bordes | deteccion-de-bordes | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
 | Detección de objetos | deteccion-de-objetos | concepto | activo | básico | — | pendiente | — | 19 | ampliar, videos |
-| Detección de puntos de cambio | deteccion-de-puntos-de-cambio | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Detección de puntos de cambio | deteccion-de-puntos-de-cambio | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Detección de relevancia | deteccion-de-relevancia | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Detección y corrección de errores | deteccion-de-errores | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
+| Detección y corrección de errores | deteccion-de-errores | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
 | Detector de atascos | detector-de-atascos | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Detector de Canny | detector-de-canny | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Detector de esquinas de Harris | detector-de-esquinas-de-harris | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Detector de Neyman-Pearson | detector-de-neyman-pearson | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Detector de esquinas de Harris | detector-de-esquinas-de-harris | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Detector de Neyman-Pearson | detector-de-neyman-pearson | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Determinante de una matriz | determinante | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Deuda técnica | deuda-tecnica | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
 | Devin | devin | herramienta | activo | básico | falta | pendiente | — | 9 | ampliar, tabla de tecnologías, fecha de revisión, videos |
-| Diagonalización | diagonalizacion | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Diagonalización | diagonalizacion | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Diagrama de actividad | diagrama-de-actividad | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Diagrama de arquitectura | diagrama-de-arquitectura | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | Diagrama de caja | diagrama-de-caja | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
@@ -1020,16 +1043,16 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | Diagrama de secuencia | diagrama-de-secuencia | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Diagrama entidad-relación | diagrama-entidad-relacion | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Diagrama nodo-enlace | diagrama-nodo-enlace | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Diapositiva de respaldo | diapositiva-de-respaldo | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Diapositiva de respaldo | diapositiva-de-respaldo | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Diarización | diarizacion | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Diccionario | diccionario | concepto | activo | básico | — | pendiente | — | 169 | ampliar, videos |
+| Diccionario | diccionario | concepto | activo | básico | — | pendiente | — | 175 | ampliar, videos |
 | Diccionario de datos | diccionario-de-datos | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Diccionario de Python | diccionario-de-python | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Diferencia simétrica | diferencia-simetrica | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Diferenciación automática | diferenciacion-automatica | concepto | activo | básico | — | pendiente | — | 15 | ampliar, videos |
+| Diferencia simétrica | diferencia-simetrica | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Diferenciación automática | diferenciacion-automatica | concepto | activo | básico | — | pendiente | — | 16 | ampliar, videos |
 | Diferenciación automática en modo reverso | autodiferenciacion-en-modo-reverso | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Diferencias en diferencias | diferencias-en-diferencias | concepto | activo | básico | — | pendiente | — | 18 | ampliar, videos |
-| Diferencias finitas | diferencias-finitas | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
+| Diferencias en diferencias | diferencias-en-diferencias | concepto | activo | básico | — | pendiente | — | 23 | ampliar, videos |
+| Diferencias finitas | diferencias-finitas | concepto | activo | básico | — | pendiente | — | 15 | ampliar, videos |
 | Diff | diff | concepto | activo | básico | — | pendiente | — | 44 | ampliar, videos |
 | Diffusion Policy | diffusion-policy | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Difusión enmascarada | difusion-enmascarada | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
@@ -1042,49 +1065,56 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | Dimensión degenerada | dimension-degenerada | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Dimensión espacial | dimension-espacial | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Dimensión lentamente cambiante (SCD) | dimension-lentamente-cambiante | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Dimensión VC | dimension-vc | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| Dimensión VC | dimension-vc | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
+| Dinámica de Langevin | dinamica-de-langevin | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Dinámica de sistemas | dinamica-de-sistemas | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Dinámica directa | dinamica-directa | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Dirección del filtro cruzado | direccion-de-filtro-cruzado | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Dirección IP | direccion-ip | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
-| Direccionamiento de activaciones | direccionamiento-de-activaciones | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Direccionamiento de activaciones | direccionamiento-de-activaciones | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Directorio adicional | directorio-adicional | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Discontinuidad | discontinuidad | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Discriminador | discriminador | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
-| Diseño de experimentos | diseno-de-experimentos | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
+| Discriminación indirecta | discriminacion-indirecta | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Discriminador | discriminador | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
+| Diseño de experimentos | diseno-de-experimentos | concepto | activo | básico | — | pendiente | — | 15 | ampliar, videos |
 | Diseño de mecanismos | diseno-de-mecanismos | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Diseño responsivo | diseno-responsivo | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Disparador | disparador | concepto | activo | básico | — | pendiente | — | 41 | ampliar, videos |
+| Disparador | disparador | concepto | activo | básico | — | pendiente | — | 43 | ampliar, videos |
 | Disparador de escritura de memoria | disparador-de-escritura-de-memoria | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Disparidad | disparidad | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Disparidad | disparidad | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | Dispositivo de prominencia textual | dispositivo-de-prominencia | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Distancia de Chamfer | distancia-de-chamfer | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Distancia de edición | distancia-de-edicion | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | Distancia de Fréchet Inception | distancia-de-frechet-inception | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Distancia de Mahalanobis | distancia-de-mahalanobis | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Distancia euclídea | distancia-euclidea | concepto | activo | básico | — | pendiente | — | 17 | ampliar, videos |
+| Distancia de Mahalanobis | distancia-de-mahalanobis | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Distancia euclídea | distancia-euclidea | concepto | activo | básico | — | pendiente | — | 19 | ampliar, videos |
 | Distancia L-infinito | distancia-l-infinito | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Distancia Manhattan | distancia-manhattan | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
-| Distinción académica | distincion-academica | concepto | activo | básico | — | pendiente | — | 29 | ampliar, videos |
+| Distinción académica | distincion-academica | concepto | activo | básico | — | pendiente | — | 30 | ampliar, videos |
 | Distorsión radial | distorsion-radial | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Distractor | distractor | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
-| Distribución beta | distribucion-beta | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Distractor | distractor | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
+| Distribución beta | distribucion-beta | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | Distribución binomial | distribucion-binomial | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Distribución conjunta | distribucion-conjunta | concepto | activo | básico | — | pendiente | — | 15 | ampliar, videos |
+| Distribución conjunta | distribucion-conjunta | concepto | activo | básico | — | pendiente | — | 19 | ampliar, videos |
 | Distribución de Bernoulli | distribucion-de-bernoulli | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Distribución de cola larga | distribucion-de-cola-larga | concepto | activo | básico | — | pendiente | — | 16 | ampliar, videos |
-| Distribución de Poisson | distribucion-de-poisson | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| Distribución estacionaria | distribucion-estacionaria | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
-| Distribución normal | distribucion-normal | concepto | activo | básico | — | pendiente | — | 14 | ampliar, videos |
+| Distribución de cola larga | distribucion-de-cola-larga | concepto | activo | básico | — | pendiente | — | 18 | ampliar, videos |
+| Distribución de Dirichlet | distribucion-de-dirichlet | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
+| Distribución de Poisson | distribucion-de-poisson | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Distribución estacionaria | distribucion-estacionaria | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
+| Distribución normal | distribucion-normal | concepto | activo | básico | — | pendiente | — | 19 | ampliar, videos |
 | Distribución predictiva posterior | distribucion-predictiva-posterior | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| DistributedDataParallel (DDP) | distributed-data-parallel | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
-| Divergencia de Jensen-Shannon | divergencia-de-jensen-shannon | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Divergencia KL | divergencia-kl | concepto | activo | básico | — | pendiente | — | 19 | ampliar, videos |
+| DistributedDataParallel (DDP) | distributed-data-parallel | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
+| Divergencia contrastiva | divergencia-contrastiva | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Divergencia de Jensen-Shannon | divergencia-de-jensen-shannon | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Divergencia KL | divergencia-kl | concepto | activo | básico | — | pendiente | — | 21 | ampliar, videos |
 | Divergencia KL inversa | divergencia-kl-inversa | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Divide y vencerás | divide-y-venceras | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
 | Dividir, aplicar, combinar | split-apply-combine | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | División de tráfico | division-de-trafico | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | División temporal | division-temporal | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Divisor de texto | divisor-de-texto | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
 | Divulgación progresiva | divulgacion-progresiva | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
-| Divulgación responsable | divulgacion-responsable | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Divulgación responsable | divulgacion-responsable | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Django | django | herramienta | activo | básico | falta | pendiente | — | 4 | ampliar, tabla de tecnologías, fecha de revisión, videos |
 | DMA (acceso directo a memoria) | dma | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | DNS | dns | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
@@ -1100,41 +1130,41 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | DoRA | dora | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Dosis variable | dosis-variable | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Downcasting | downcasting | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| DPO | dpo | concepto | activo | básico | — | pendiente | — | 24 | ampliar, videos |
-| DQN (deep Q-network) | dqn | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
+| DPO | dpo | concepto | activo | básico | — | pendiente | — | 28 | ampliar, videos |
+| DQN (deep Q-network) | dqn | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
 | Dr. GRPO | dr-grpo | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Dropout | dropout | concepto | activo | básico | — | pendiente | — | 28 | ampliar, videos |
+| Dropout | dropout | concepto | activo | básico | — | pendiente | — | 32 | ampliar, videos |
 | DSPy | dspy | herramienta | activo | básico | falta | pendiente | — | 6 | ampliar, tabla de tecnologías, fecha de revisión, videos |
-| Dualidad lagrangiana | dualidad-lagrangiana | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
-| Dyna-Q | dyna-q | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Dualidad lagrangiana | dualidad-lagrangiana | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
+| Dyna-Q | dyna-q | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | E-valor | e-valor | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | EARS | ears | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
-| Ecuación de Bellman | ecuacion-de-bellman | concepto | activo | básico | — | pendiente | — | 19 | ampliar, videos |
+| Ecuación de Bellman | ecuacion-de-bellman | concepto | activo | básico | — | pendiente | — | 22 | ampliar, videos |
 | Ecuación de renderizado | ecuacion-de-renderizado | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Ecuación de Riccati | ecuacion-de-riccati | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| Ecuación diferencial ordinaria | ecuacion-diferencial-ordinaria | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Ecuación de Riccati | ecuacion-de-riccati | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
+| Ecuación diferencial ordinaria | ecuacion-diferencial-ordinaria | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | Ecuación rígida | ecuacion-rigida | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
-| Ecuaciones normales | ecuaciones-normales | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
+| Ecuaciones normales | ecuaciones-normales | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
 | Ecualización de histograma | ecualizacion-de-histograma | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Edición de conocimiento | edicion-de-conocimiento | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Edición de contexto | edicion-de-contexto | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| Edición en el dominio del gradiente | edicion-en-el-dominio-del-gradiente | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Edición en el dominio del gradiente | edicion-en-el-dominio-del-gradiente | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Edmonds-Karp | edmonds-karp | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Efecto condicional del tratamiento | efecto-condicional-del-tratamiento | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Efecto de diseño | efecto-de-diseno | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Efecto de la asignación | efecto-de-la-asignacion | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Efecto de diseño | efecto-de-diseno | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Efecto de la asignación | efecto-de-la-asignacion | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Efecto de red | efecto-de-red | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Efecto de red de datos | efecto-de-red-de-datos | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Efecto en quienes cumplen | efecto-en-quienes-cumplen | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
+| Efecto en quienes cumplen | efecto-en-quienes-cumplen | concepto | activo | básico | — | pendiente | — | 14 | ampliar, videos |
 | Efecto látigo | efecto-latigo | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Efecto local promedio del tratamiento | efecto-local-promedio-del-tratamiento | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Efecto mínimo detectable | efecto-minimo-detectable | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Efecto mínimo detectable | efecto-minimo-detectable | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Efecto precio-volumen-mezcla | efecto-precio-volumen-mezcla | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Efector final | efector-final | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
-| Efectos fijos | efectos-fijos | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Eficiencia de escalado | eficiencia-de-escalado | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Efectos fijos | efectos-fijos | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Eficiencia de escalado | eficiencia-de-escalado | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Eficiencia de navegación de tareas | eficiencia-de-navegacion | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| einops | einops | herramienta | activo | básico | falta | pendiente | — | 2 | ampliar, tabla de tecnologías, fecha de revisión, videos |
+| einops | einops | herramienta | activo | básico | falta | pendiente | — | 3 | ampliar, tabla de tecnologías, fecha de revisión, videos |
 | Eje (axis) | eje-numpy | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Eje de tornillo | eje-de-tornillo | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Eje truncado | eje-truncado | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
@@ -1144,20 +1174,21 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | Ejecución imperativa | ejecucion-imperativa | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Ejecución paralela de herramientas | ejecucion-paralela-de-herramientas | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
 | Ejecución vectorizada | ejecucion-vectorizada | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Ejemplo adversarial | ejemplo-adversarial | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Ejemplo adversarial | ejemplo-adversarial | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Ejemplo mínimo reproducible | ejemplo-minimo-reproducible | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Electiva general | electiva-general | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| Elicitación de métricas | elicitacion-de-metricas | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Elicitación de métricas | elicitacion-de-metricas | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Elicitación de requerimientos | elicitacion-de-requerimientos | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
-| Eliminación de variables | eliminacion-de-variables | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Eliminación de código muerto | eliminacion-de-codigo-muerto | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Eliminación de variables | eliminacion-de-variables | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Eliminación gaussiana | eliminacion-gaussiana | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Elipsoide de manipulabilidad | elipsoide-de-manipulabilidad | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | ELT (extraer, cargar, transformar) | elt | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| Embedding | embedding | concepto | activo | básico | — | 2 | — | 177 | ampliar |
+| Embedding | embedding | concepto | activo | básico | — | 2 | — | 184 | ampliar |
 | Empaquetado de secuencias | empaquetado-de-secuencias | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Emparejamiento bipartito en línea | emparejamiento-bipartito-en-linea | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Emparejamiento de flujo | emparejamiento-de-flujo | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
-| Emparejamiento de puntaje | emparejamiento-de-puntaje | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| Emparejamiento bipartito en línea | emparejamiento-bipartito-en-linea | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Emparejamiento de flujo | emparejamiento-de-flujo | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
+| Emparejamiento de puntaje | emparejamiento-de-puntaje | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Emparejamiento estable | emparejamiento-estable | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Empresa nativa de IA | empresa-nativa-de-ia | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Empuje de predicados | empuje-de-predicados | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
@@ -1166,9 +1197,9 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | Encadenamiento hacia adelante | encadenamiento-hacia-adelante | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Encadenamiento hacia atrás | encadenamiento-hacia-atras | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Encapsulamiento | encapsulamiento | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
-| Endpoint | endpoint | concepto | activo | básico | — | pendiente | — | 73 | ampliar, videos |
-| Endpoint de VPC | endpoint-de-vpc | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Endpoint privado | endpoint-privado | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Endpoint | endpoint | concepto | activo | básico | — | pendiente | — | 76 | ampliar, videos |
+| Endpoint de VPC | endpoint-de-vpc | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Endpoint privado | endpoint-privado | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Enfoque sistémico | enfoque-sistemico | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Enjambre de agentes | enjambre-de-agentes | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Enlace mágico | enlace-magico | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
@@ -1177,54 +1208,58 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | Enmascaramiento de observaciones | enmascaramiento-de-observaciones | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Enmascaramiento de PII | enmascaramiento-de-pii | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Enrutador semántico | enrutador-semantico | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Enrutamiento | enrutamiento | concepto | activo | básico | — | pendiente | — | 36 | ampliar, videos |
+| Enrutamiento | enrutamiento | concepto | activo | básico | — | pendiente | — | 37 | ampliar, videos |
 | Ensamblado de contexto | ensamblado-de-contexto | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Ensamble profundo | ensamble-profundo | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Ensamble temporal | ensamble-temporal | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Entorno | entorno | concepto | activo | básico | — | pendiente | — | 257 | ampliar, videos |
+| Entorno | entorno | concepto | activo | básico | — | pendiente | — | 271 | ampliar, videos (candidatos cargados) |
 | Entorno de desarrollo agéntico | entorno-de-desarrollo-agentico | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Entorno virtual | entorno-virtual | concepto | activo | básico | — | pendiente | — | 31 | ampliar, videos |
-| Entregable | entregable | concepto | activo | básico | — | pendiente | — | 60 | ampliar, videos |
+| Entregable | entregable | concepto | activo | básico | — | pendiente | — | 61 | ampliar, videos |
 | Entrelazamiento cuántico | entrelazamiento | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Entrenamiento | entrenamiento | concepto | activo | básico | — | 2 | — | 423 | ampliar |
+| Entrenamiento | entrenamiento | concepto | activo | básico | — | 2 | — | 462 | ampliar |
+| Entrenamiento adversarial | entrenamiento-adversarial | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | Entrenamiento con escenarios mezclados | entrenamiento-con-escenarios-mezclados | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Entrenamiento con lotes grandes | entrenamiento-con-lotes-grandes | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
 | Entrenamiento con precisión mixta | precision-mixta | concepto | activo | básico | — | pendiente | — | 25 | ampliar, videos |
 | Entrenamiento continuo | entrenamiento-continuo | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Entrenamiento distribuido | entrenamiento-distribuido | concepto | activo | básico | — | pendiente | — | 22 | ampliar, videos |
+| Entrenamiento de carácter | entrenamiento-de-caracter | concepto | activo | completo | — | pendiente | — | 1 | videos |
+| Entrenamiento distribuido | entrenamiento-distribuido | concepto | activo | básico | — | pendiente | — | 25 | ampliar, videos |
 | Entrenamiento por liga | entrenamiento-por-liga | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Entropía | entropia | concepto | activo | básico | — | pendiente | — | 36 | ampliar, videos |
-| Entropía cruzada | entropia-cruzada | concepto | activo | básico | — | pendiente | — | 65 | ampliar, videos |
+| Entropía | entropia | concepto | activo | básico | — | pendiente | — | 46 | ampliar, videos |
+| Entropía cruzada | entropia-cruzada | concepto | activo | básico | — | pendiente | — | 71 | ampliar, videos |
 | Enum (lista cerrada de valores) | enum | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
 | Enunciado formal | enunciado-formal | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Envenenamiento de datos | envenenamiento-de-datos | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
+| Envenenamiento de datos | envenenamiento-de-datos | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
 | Envenenamiento de herramientas | envenenamiento-de-herramientas | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Envenenamiento de memoria | envenenamiento-de-memoria | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Envoltorio de LLM | envoltorio-de-llm | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Épica | epica | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Época de entrenamiento | epoca-de-entrenamiento | concepto | activo | básico | — | pendiente | — | 70 | ampliar, videos |
+| Época de entrenamiento | epoca-de-entrenamiento | concepto | activo | básico | — | pendiente | — | 74 | ampliar, videos |
 | Epoch AI | epoch-ai | empresa | activo | completo | — | pendiente | 2026-12-24 | 1 | videos |
 | Epoch Capabilities Index (ECI) | indice-de-capacidades-de-epoch | concepto | activo | completo | — | pendiente | — | 0 | videos |
 | Épsilon de máquina | epsilon-de-maquina | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Equilibrio de Nash | equilibrio-de-nash | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Equilibrio de Nash | equilibrio-de-nash | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | Equilibrio minimax | equilibrio-minimax | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Equipo de agentes | equipo-de-agentes | concepto | activo | básico | — | pendiente | — | 23 | ampliar, videos |
 | Equipo híbrido (personas y agentes) | equipo-hibrido | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | ERP | erp | concepto | activo | básico | — | pendiente | — | 19 | ampliar, videos |
 | Error absoluto medio | error-absoluto-medio | concepto | activo | básico | — | pendiente | — | 19 | ampliar, videos |
-| Error compuesto | error-compuesto | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Error de calibración esperado (ECE) | error-de-calibracion-esperado | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
+| Error compuesto | error-compuesto | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Error de calibración esperado (ECE) | error-de-calibracion-esperado | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
 | Error de estado estacionario | error-de-estado-estacionario | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Error de generalización | error-de-generalizacion | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Error de modo común | error-de-modo-comun | concepto | activo | completo | — | pendiente | — | 2 | videos |
 | Error de reconstrucción | error-de-reconstruccion | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
-| Error de redondeo | error-de-redondeo | concepto | activo | básico | — | pendiente | — | 31 | ampliar, videos |
+| Error de redondeo | error-de-redondeo | concepto | activo | básico | — | pendiente | — | 33 | ampliar, videos |
 | Error de reproyección | error-de-reproyeccion | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Error de truncamiento | error-de-truncamiento | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Error estándar | error-estandar | concepto | activo | básico | — | pendiente | — | 37 | ampliar, videos |
-| Error estándar agrupado | error-estandar-agrupado | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Error estándar | error-estandar | concepto | activo | básico | — | pendiente | — | 46 | ampliar, videos |
+| Error estándar agrupado | error-estandar-agrupado | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Error estándar robusto | error-estandar-robusto | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Error por uno | error-por-uno | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Errores de tipo I y II | error-de-tipo-i | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Escala de usabilidad del sistema (SUS) | escala-sus | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Escala de usabilidad del sistema (SUS) | escala-sus | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Escala Likert | escala-likert | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Escala ordinal | escala-ordinal | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Escalada de privilegios | escalada-de-privilegios | concepto | activo | completo | — | pendiente | — | 1 | videos |
@@ -1234,7 +1269,7 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | Escalado min-max | escalado-min-max | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Escalado robusto | escalado-robusto | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Escalamiento a una persona | escalamiento-a-una-persona | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Escalera causal de Pearl | escalera-causal-de-pearl | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Escalera causal de Pearl | escalera-causal-de-pearl | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Escaneo de secretos | escaneo-de-secretos | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Escena de planificación | escena-de-planificacion | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Escritura atómica | escritura-atomica | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
@@ -1243,72 +1278,73 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | Espacio de acciones latente | espacio-de-acciones-latente | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Espacio de color HSV | espacio-de-color-hsv | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Espacio de configuraciones | espacio-de-configuraciones | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
-| Espacio de estados | espacio-de-estados | concepto | activo | básico | — | pendiente | — | 17 | ampliar, videos |
+| Espacio de estados | espacio-de-estados | concepto | activo | básico | — | pendiente | — | 20 | ampliar, videos |
 | Espacio de trabajo de ROS | espacio-de-trabajo-de-ros | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Espacio de trabajo del agente | espacio-de-trabajo-del-agente | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Espacio de versiones | espacio-de-versiones | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Espacio latente | espacio-latente | concepto | activo | básico | — | pendiente | — | 25 | ampliar, videos |
-| Espacio métrico | espacio-metrico | concepto | activo | básico | — | pendiente | — | 191 | ampliar, videos |
+| Espacio de versiones | espacio-de-versiones | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Espacio latente | espacio-latente | concepto | activo | básico | — | pendiente | — | 33 | ampliar, videos |
+| Espacio métrico | espacio-metrico | concepto | activo | básico | — | pendiente | — | 208 | ampliar, videos |
 | Espacio muestral | espacio-muestral | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Espacio nulo | espacio-nulo | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Espacio vectorial | espacio-vectorial | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| Espacio-escala | espacio-escala | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Especificación | especificacion | concepto | activo | básico | — | pendiente | — | 125 | ampliar, videos |
+| Espacio nulo | espacio-nulo | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Espacio vectorial | espacio-vectorial | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
+| Espacio-escala | espacio-escala | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Especificación | especificacion | concepto | activo | básico | — | pendiente | — | 131 | ampliar, videos |
 | Especificación de funcionalidad | especificacion-de-funcionalidad | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| Espectrograma | espectrograma | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
+| Espectrograma | espectrograma | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
 | Espera exponencial (exponential backoff) | espera-exponencial | concepto | activo | básico | — | pendiente | — | 23 | ampliar, videos |
 | Esqueleto andante | esqueleto-andante | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Esquema BIO | esquema-bio | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Esquema copo de nieve | esquema-copo-de-nieve | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Esquema de base de datos | esquema-de-base-de-datos | concepto | activo | básico | — | pendiente | — | 0 | ampliar, videos |
 | Esquema estrella | esquema-estrella | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
-| Estacionalidad | estacionalidad | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
-| Estacionariedad | estacionariedad | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
+| Estacionalidad | estacionalidad | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
+| Estacionariedad | estacionariedad | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
 | Estadístico KS | estadistico-ks | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Estadístico suficiente | estadistico-suficiente | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Estado absorbente | estado-absorbente | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Estado de creencia | estado-de-creencia | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Estado de enlace | estado-de-enlace | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Estado del arte | estado-del-arte | concepto | activo | básico | — | pendiente | — | 35 | ampliar, videos |
-| Estado oculto | estado-oculto | concepto | activo | básico | — | pendiente | — | 29 | ampliar, videos |
+| Estado de creencia | estado-de-creencia | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Estado de enlace | estado-de-enlace | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Estado del arte | estado-del-arte | concepto | activo | básico | — | pendiente | — | 38 | ampliar, videos |
+| Estado oculto | estado-oculto | concepto | activo | básico | — | pendiente | — | 30 | ampliar, videos |
 | Estado por niveles | estado-por-niveles | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Estados del optimizador | estados-del-optimizador | concepto | activo | básico | — | pendiente | — | 24 | ampliar, videos |
-| Estandarización | estandarizacion | concepto | activo | básico | — | pendiente | — | 44 | ampliar, videos |
+| Estandarización | estandarizacion | concepto | activo | básico | — | pendiente | — | 47 | ampliar, videos |
 | Estandarizar el stack | estandarizar-el-stack | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Estilo arquitectónico | estilo-arquitectonico | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Estilo de citas | estilo-de-citas | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Estimación de densidad por núcleo | estimacion-de-densidad-kernel | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Estimación de densidad por núcleo | estimacion-de-densidad-kernel | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Estimación de pose | estimacion-de-pose | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Estimación PERT | estimacion-pert | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| Estimador | estimador | concepto | activo | básico | — | pendiente | — | 63 | ampliar, videos |
-| Estocástico | estocastico | concepto | activo | básico | — | pendiente | — | 116 | ampliar, videos |
+| Estimación PERT | estimacion-pert | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Estimador | estimador | concepto | activo | básico | — | pendiente | — | 82 | ampliar, videos |
+| Estocástico | estocastico | concepto | activo | básico | — | pendiente | — | 133 | ampliar, videos |
 | Estrategia de salida al mercado | estrategia-de-salida-al-mercado | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Estrategia del océano azul | estrategia-del-oceano-azul | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Estrategia simple de referencia | estrategia-simple-de-referencia | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Estratificación | estratificacion | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
+| Estratificación | estratificacion | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
 | Estratificación de riesgo | estratificacion-de-riesgo | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Estratos de instrucciones | estratos-de-instrucciones | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Estrella de Kleene | estrella-de-kleene | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Estructura a partir del movimiento (SfM) | structure-from-motion | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Estructura a partir del movimiento (SfM) | structure-from-motion | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | Estructura algebraica | estructura-algebraica | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Estructura condicional | estructura-condicional | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
-| Estructura de datos | estructura-de-datos | concepto | activo | básico | — | pendiente | — | 20 | ampliar, videos |
-| Estructura de desglose del trabajo (EDT) | estructura-de-desglose-del-trabajo | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Estructura de Kripke | estructura-de-kripke | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Estructura de datos | estructura-de-datos | concepto | activo | básico | — | pendiente | — | 23 | ampliar, videos |
+| Estructura de desglose del trabajo (EDT) | estructura-de-desglose-del-trabajo | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Estructura de Kripke | estructura-de-kripke | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Estructura matricial | estructura-matricial | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Estudio con usuarios | estudio-con-usuarios | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Estudio con usuarios | estudio-con-usuarios | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Estudio longitudinal | estudio-longitudinal | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Etiquetado de datos | etiquetado-de-datos | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| Etiquetado gramatical (POS) | etiquetado-gramatical | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
+| Etiquetado gramatical (POS) | etiquetado-gramatical | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
 | Etiquetas XML en prompts | etiquetas-xml | concepto | activo | básico | — | pendiente | — | 15 | ampliar, videos |
 | ETL (extraer, transformar, cargar) | etl | concepto | activo | básico | — | pendiente | — | 20 | ampliar, videos |
-| Eval (evaluación de un sistema de IA) | eval | concepto | activo | básico | — | pendiente | — | 100 | ampliar, videos |
+| Eval (evaluación de un sistema de IA) | eval | concepto | activo | básico | — | pendiente | — | 102 | ampliar, videos |
 | Eval de regresión | eval-de-regresion | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Evaluación basada en ejecución | evaluacion-basada-en-ejecucion | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Evaluación binaria | evaluacion-binaria | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Evaluación de capacidad | eval-de-capacidad | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Evaluación de impacto algorítmico | evaluacion-de-impacto-algoritmico | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Evaluación de seguridad | evaluacion-de-seguridad | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
-| Evaluación fuera de línea | evaluacion-fuera-de-linea | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Evaluación fuera de línea | evaluacion-fuera-de-linea | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Evaluación perezosa | evaluacion-perezosa | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Evaluación por componentes | evaluacion-por-componentes | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Evaluación por pares | evaluacion-por-pares | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
@@ -1320,33 +1356,33 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | Event sourcing | event-sourcing | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Eventos enviados por el servidor (SSE) | eventos-enviados-por-el-servidor | concepto | activo | básico | — | pendiente | — | 15 | ampliar, videos |
 | Evolución abierta | evolucion-abierta | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Exactitud (accuracy) | exactitud | concepto | activo | básico | — | pendiente | — | 199 | ampliar, videos |
+| Exactitud (accuracy) | exactitud | concepto | activo | básico | — | pendiente | — | 216 | ampliar, videos (candidatos cargados) |
 | Exactitud balanceada | exactitud-balanceada | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| Examen de calificación | examen-de-calificacion | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Examen de calificación | examen-de-calificacion | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Examen de exención | examen-de-exencion | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Excepción | excepcion | concepto | activo | básico | — | pendiente | — | 122 | ampliar, videos |
+| Excepción | excepcion | concepto | activo | básico | — | pendiente | — | 125 | ampliar, videos |
 | Excepción personalizada | excepcion-personalizada | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| Exclusión mutua | exclusion-mutua | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
+| Exclusión mutua | exclusion-mutua | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
 | ExecPlan (PLANS.md) | execplan | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Exfiltración de datos | exfiltracion-de-datos | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Expandir un nodo | expandir-nodo | concepto | activo | básico | — | pendiente | — | 40 | ampliar, videos |
+| Expandir un nodo | expandir-nodo | concepto | activo | básico | — | pendiente | — | 43 | ampliar, videos |
 | Expansión del alcance | expansion-del-alcance | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Expectimax | expectimax | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
-| Experiencia de desarrollador (DX) | experiencia-de-desarrollador | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
+| Experiencia de desarrollador (DX) | experiencia-de-desarrollador | concepto | activo | básico | — | pendiente | — | 18 | ampliar, videos |
 | Experiencia de usuario (UX) | experiencia-de-usuario | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Experto de acciones | experto-de-acciones | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Experto del dominio | experto-del-dominio | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Expertos compartidos | expertos-compartidos | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Expertos de grano fino | expertos-de-grano-fino | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Explicabilidad | explicabilidad | concepto | activo | básico | — | pendiente | — | 15 | ampliar, videos |
-| Explicar por otra causa | explicar-por-otra-causa | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| Explicabilidad | explicabilidad | concepto | activo | básico | — | pendiente | — | 18 | ampliar, videos |
+| Explicar por otra causa | explicar-por-otra-causa | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Exploit | exploit | concepto | activo | básico | — | pendiente | — | 0 | ampliar, videos |
-| Exploración segura | exploracion-segura | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Exploración y explotación | exploracion-explotacion | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Exploración segura | exploracion-segura | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Exploración y explotación | exploracion-explotacion | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Explotabilidad | explotabilidad | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Expresión de n8n | expresion-de-n8n | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Expresión de tabla común (CTE) | expresion-de-tabla-comun | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
-| Expresión lambda | expresion-lambda | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Expresión lambda | expresion-lambda | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | Expresión regular | expresion-regular | concepto | activo | básico | — | pendiente | — | 56 | ampliar, videos |
 | Extensión de CLI | extension-de-cli | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Extracción de información | extraccion-de-informacion | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
@@ -1354,82 +1390,83 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | Extracción del contenido principal | extraccion-del-contenido-principal | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Extractor de características | extractor-de-caracteristicas | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Extranjerización | extranjerizacion | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Extrapolación | extrapolacion | concepto | activo | básico | — | pendiente | — | 17 | ampliar, videos |
+| Extrapolación | extrapolacion | concepto | activo | básico | — | pendiente | — | 19 | ampliar, videos |
 | f-string | f-string | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | F1 macro | f1-macro | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Fabricación aditiva | fabricacion-aditiva | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Facetas (small multiples) | facetado | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Facetas (small multiples) | facetado | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Factor de amortiguamiento | factor-de-amortiguamiento | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Factor de capacidad | factor-de-capacidad | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Factor de carga | factor-de-carga | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Factor de descuento | factor-de-descuento | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
+| Factor de descuento | factor-de-descuento | concepto | activo | básico | — | pendiente | — | 14 | ampliar, videos |
 | Factor de mentira | factor-de-mentira | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Factor de ramificación | factor-ramificacion | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| Factorización de matrices | factorizacion-de-matrices | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
-| Factorización de matrices no negativas (NMF) | nmf | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Factorización de matrices | factorizacion-de-matrices | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
+| Factorización de matrices no negativas (NMF) | nmf | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Factorización QR | factorizacion-qr | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Factura electrónica | factura-electronica | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
-| Fairwashing | fairwashing | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Fairwashing | fairwashing | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | FAISS | faiss | herramienta | activo | básico | falta | pendiente | — | 11 | ampliar, tabla de tecnologías, fecha de revisión, videos |
-| Falacia de la tasa base | falacia-de-la-tasa-base | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Falacia de la tasa base | falacia-de-la-tasa-base | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Falla de especificación | falla-de-especificacion | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Falla de generalización | falla-de-generalizacion | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Fallback (respaldo entre modelos) | fallback | concepto | activo | básico | — | pendiente | — | 16 | ampliar, videos |
 | Fallo de página | fallo-de-pagina | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Falsabilidad | falsabilidad | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Falso amigo | falso-amigo | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
-| FastAPI | fastapi | herramienta | activo | básico | falta | pendiente | — | 28 | ampliar, tabla de tecnologías, fecha de revisión, videos |
+| FastAPI | fastapi | herramienta | activo | básico | falta | pendiente | — | 29 | ampliar, tabla de tecnologías, fecha de revisión, videos |
 | FastMCP | fastmcp | herramienta | activo | básico | falta | pendiente | — | 4 | ampliar, tabla de tecnologías, fecha de revisión, videos |
 | fastText | fasttext | herramienta | activo | básico | falta | pendiente | — | 4 | ampliar, tabla de tecnologías, fecha de revisión, videos |
 | Fatiga de aprobación | fatiga-de-aprobacion | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Feature flag | feature-flag | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Feature Store | feature-store | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
+| Feature Store | feature-store | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
 | Fecha de corte de conocimiento | fecha-de-corte-de-conocimiento | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Federación de identidad | federacion-de-identidad | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Fenómeno de Runge | fenomeno-de-runge | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Fertilidad del tokenizador | fertilidad-del-tokenizador | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Fictitious play | fictitious-play | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Fideicomiso de Beneficio a Largo Plazo | fideicomiso-de-beneficio-a-largo-plazo | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Fidelidad (faithfulness) | fidelidad | concepto | activo | básico | — | pendiente | — | 31 | ampliar, videos |
+| Fidelidad (faithfulness) | fidelidad | concepto | activo | básico | — | pendiente | — | 37 | ampliar, videos |
 | Figure AI | figure-ai | empresa | activo | completo | — | pendiente | 2026-12-24 | 1 | videos |
 | Fijar versiones | fijar-versiones | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
 | Files API | files-api | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Filtrado colaborativo | filtrado-colaborativo | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Filtrado colaborativo | filtrado-colaborativo | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Filtrado de datos | filtrado-de-datos | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Filtrado por dificultad | filtrado-por-dificultad | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Filtro adaptativo | filtro-adaptativo | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Filtro bayesiano | filtro-bayesiano | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Filtro de Bloom | filtro-de-bloom | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Filtro de Kalman | filtro-de-kalman | concepto | activo | básico | — | pendiente | — | 15 | ampliar, videos |
-| Filtro de Kalman extendido | filtro-de-kalman-extendido | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| Filtro de Kalman unscented | filtro-de-kalman-unscented | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Filtro adaptativo | filtro-adaptativo | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Filtro bayesiano | filtro-bayesiano | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| Filtro de Bloom | filtro-de-bloom | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| Filtro de Kalman | filtro-de-kalman | concepto | activo | básico | — | pendiente | — | 20 | ampliar, videos |
+| Filtro de Kalman extendido | filtro-de-kalman-extendido | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Filtro de Kalman unscented | filtro-de-kalman-unscented | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Filtro de mediana | filtro-de-mediana | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Filtro de partículas | filtro-de-particulas | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
-| Filtro gaussiano | filtro-gaussiano | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Filtro por metadatos | filtro-por-metadatos | concepto | activo | básico | — | pendiente | — | 15 | ampliar, videos |
+| Filtro de partículas | filtro-de-particulas | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
+| Filtro de Wiener | filtro-de-wiener | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Filtro gaussiano | filtro-gaussiano | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Filtro por metadatos | filtro-por-metadatos | concepto | activo | básico | — | pendiente | — | 16 | ampliar, videos |
 | Filtros de calidad de Gopher | filtros-de-calidad-gopher | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Filtros de seguridad | filtros-de-seguridad | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Firma de DSPy | firma-dspy | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Firma de pensamiento | firma-de-pensamiento | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Firma digital | firma-digital | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Firma digital | firma-digital | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | Firma espectral | firma-espectral | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | fixture de prueba | fixture-de-prueba | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | FlashAttention | flashattention | concepto | activo | básico | — | pendiente | — | 21 | ampliar, videos |
 | Flip-flop | flip-flop | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| FLOPs (cómputo de entrenamiento) | flops | concepto | activo | básico | — | pendiente | — | 34 | ampliar, videos |
+| FLOPs (cómputo de entrenamiento) | flops | concepto | activo | básico | — | pendiente | — | 36 | ampliar, videos |
 | Fluidez con IA | fluidez-ia | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Flujo (workflow) | flujo | concepto | activo | básico | — | pendiente | — | 339 | ampliar, videos |
+| Flujo (workflow) | flujo | concepto | activo | básico | — | pendiente | — | 359 | ampliar, videos (candidatos cargados) |
 | Flujo de documentos con agentes | flujo-de-documentos-con-agentes | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Flujo de errores | flujo-de-errores | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Flujo de escena | flujo-de-escena | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Flujo de escritorio | flujo-de-escritorio | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Flujo de escritorio | flujo-de-escritorio | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Flujo de fondos descontado | flujo-de-fondos-descontado | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Flujo de memoria | flujo-de-memoria | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Flujo del gradiente | flujo-del-gradiente | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Flujo normalizante | flujo-normalizante | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| Flujo óptico | flujo-optico | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Flujo del gradiente | flujo-del-gradiente | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| Flujo normalizante | flujo-normalizante | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
+| Flujo óptico | flujo-optico | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Fork | fork | concepto | activo | básico | — | pendiente | — | 14 | ampliar, videos |
-| Forma cuadrática | forma-cuadratica | concepto | activo | básico | — | pendiente | — | 18 | ampliar, videos |
+| Forma cuadrática | forma-cuadratica | concepto | activo | básico | — | pendiente | — | 20 | ampliar, videos |
 | Forma normal de Chomsky | forma-normal-de-chomsky | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Formación de palabras | formacion-de-palabras | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Formateador de código | formateador-de-codigo | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
@@ -1440,35 +1477,36 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | Fórmula de Grübler | formula-de-grubler | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Fórmula del haversine | formula-del-haversine | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Forward Deployed Engineer (FDE) | forward-deployed-engineer | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Forzado del maestro | forzado-del-maestro | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Forzado del maestro | forzado-del-maestro | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
 | Foso competitivo | foso-competitivo | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Foso de datos | foso-de-datos | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Foto de memoria | snapshot-de-memoria | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Fotograma clave | fotograma-clave | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| FPGA | fpga | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| FPGA | fpga | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Fragmentación de acciones | fragmentacion-de-acciones | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Fragmentación de memoria | fragmentacion-de-memoria | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Fragmentación horizontal | fragmentacion-horizontal | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Framework de agentes | framework-de-agentes | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
 | Framework de deep learning | framework-de-deep-learning | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Frase memorable | frase-memorable | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Frecuencia relativa | frecuencia-relativa | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Frontera | frontera | concepto | activo | básico | — | pendiente | — | 77 | ampliar, videos |
-| Frontera de decisión | frontera-de-decision | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
-| Frontera de Pareto | frontera-de-pareto | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
+| Frontera | frontera | concepto | activo | básico | — | pendiente | — | 84 | ampliar, videos |
+| Frontera de decisión | frontera-de-decision | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
+| Frontera de Pareto | frontera-de-pareto | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
 | Frontmatter | frontmatter | concepto | activo | básico | — | pendiente | — | 20 | ampliar, videos |
-| FSDP (Fully Sharded Data Parallel) | fsdp | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
-| Fuga de datos | fuga-de-datos | concepto | activo | básico | — | pendiente | — | 34 | ampliar, videos |
+| FSDP (Fully Sharded Data Parallel) | fsdp | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
+| Fuga de datos | fuga-de-datos | concepto | activo | básico | — | pendiente | — | 35 | ampliar, videos |
 | Fuga de memoria | fuga-de-memoria | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Fuga del objetivo | fuga-del-objetivo | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Fuga por grupos | fuga-por-grupos | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Función continua | funcion-continua | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Función convexa | funcion-convexa | concepto | activo | básico | — | pendiente | — | 15 | ampliar, videos |
-| Función de activación | funcion-de-activacion | concepto | activo | básico | — | pendiente | — | 15 | ampliar, videos |
-| Función de agregación | funcion-de-agregacion | concepto | activo | básico | — | pendiente | — | 19 | ampliar, videos |
+| Función continua | funcion-continua | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Función convexa | funcion-convexa | concepto | activo | básico | — | pendiente | — | 26 | ampliar, videos |
+| Función de activación | funcion-de-activacion | concepto | activo | básico | — | pendiente | — | 16 | ampliar, videos |
+| Función de agregación | funcion-de-agregacion | concepto | activo | básico | — | pendiente | — | 20 | ampliar, videos |
 | Función de aptitud | funcion-de-aptitud | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Función de aptitud de arquitectura | funcion-de-aptitud-de-arquitectura | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Función de collate | funcion-de-collate | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Función de costo | funcion-de-costo | concepto | activo | básico | — | pendiente | — | 25 | ampliar, videos |
+| Función de costo | funcion-de-costo | concepto | activo | básico | — | pendiente | — | 28 | ampliar, videos |
 | Función de densidad | funcion-de-densidad | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Función de distorsión | funcion-de-distorsion | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Función de distribución acumulada (CDF) | funcion-de-distribucion-acumulada | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
@@ -1476,42 +1514,43 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | Función de Lyapunov | funcion-de-lyapunov | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Función de masa de probabilidad (PMF) | funcion-de-masa-de-probabilidad | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Función de orden superior | funcion-de-orden-superior | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Función de partición | funcion-de-particion | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Función de pertenencia | funcion-de-pertenencia | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Función de partición | funcion-de-particion | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| Función de pertenencia | funcion-de-pertenencia | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Función de recompensa | funcion-de-recompensa | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Función de riesgo | funcion-de-riesgo | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Función de utilidad | funcion-de-utilidad | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Función de valor | funcion-de-valor | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
+| Función de valor | funcion-de-valor | concepto | activo | básico | — | pendiente | — | 14 | ampliar, videos |
 | Función de ventaja | funcion-de-ventaja | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Función de ventana | funcion-de-ventana | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
 | Función generatriz | funcion-generatriz | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Función iteradora | funcion-iteradora | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Función pura | funcion-pura | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
-| Función sigmoide | funcion-sigmoide | concepto | activo | básico | — | pendiente | — | 36 | ampliar, videos |
-| Función submodular | funcion-submodular | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
+| Función sigmoide | funcion-sigmoide | concepto | activo | básico | — | pendiente | — | 37 | ampliar, videos |
+| Función submodular | funcion-submodular | concepto | activo | básico | — | pendiente | — | 14 | ampliar, videos |
 | FunctionTransformer | function-transformer | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Fundamentación en fuentes (grounding) | fundamentacion-en-fuentes | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
+| Fundamentación en fuentes (grounding) | fundamentacion-en-fuentes | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
 | Fusión de adaptadores | fusion-de-adaptadores | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Fusión de kernels | fusion-de-kernels | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
 | Fusión de rangos recíprocos (RRF) | fusion-de-rangos-reciprocos | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Fusión de sensores | fusion-de-sensores | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Fusión por puntaje relativo | fusion-por-puntaje-relativo | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Fusión por rango recíproco (RRF) | fusion-por-rango-reciproco | concepto | activo | básico | — | pendiente | — | 16 | ampliar, videos |
-| Fusión tardía | fusion-tardia | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Fusión tardía | fusion-tardia | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Fusión temprana | fusion-temprana | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | G-code | g-code | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | GAIA | gaia | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Ganadería de precisión | ganaderia-de-precision | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Ganancia de información | ganancia-de-informacion | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Ganancia de Kalman | ganancia-de-kalman | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Ganancia FOIL | ganancia-foil | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Ganancia de información | ganancia-de-informacion | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| Ganancia de Kalman | ganancia-de-kalman | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| Ganancia FOIL | ganancia-foil | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Gated DeltaNet | gated-deltanet | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Gateway de IA | gateway-de-ia | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Gazebo | gazebo | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
-| Gem | gem | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Gem | gem | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Gemelo digital | gemelo-digital | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Gemelo malvado | gemelo-malvado | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Gemini | gemini | modelo | activo | completo | — | 2 | 2026-12-18 | 85 | nada |
-| Gemini Enterprise Agent Platform | gemini-enterprise-agent-platform | herramienta | activo | básico | falta | pendiente | — | 13 | ampliar, tabla de tecnologías, fecha de revisión, videos |
+| Gemini | gemini | modelo | activo | completo | — | 2 | 2026-12-18 | 86 | nada |
+| Gemini Enterprise Agent Platform | gemini-enterprise-agent-platform | herramienta | activo | básico | falta | pendiente | — | 15 | ampliar, tabla de tecnologías, fecha de revisión, videos |
 | Gemini Helium | gemini-helium | modelo | activo | completo | — | pendiente | 2026-12-21 | 0 | videos |
 | Gemini Titanium | gemini-titanium | modelo | activo | completo | — | pendiente | 2026-12-23 | 1 | videos |
 | GEMINI.md | gemini-md | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
@@ -1535,63 +1574,65 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | GMapping | gmapping | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Gobernanza de agentes | gobernanza-de-agentes | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Gobernanza de IA | gobernanza-de-ia | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
-| Golden set (conjunto dorado) | golden-set | concepto | activo | básico | — | pendiente | — | 47 | ampliar, videos |
+| Golden set (conjunto dorado) | golden-set | concepto | activo | básico | — | pendiente | — | 48 | ampliar, videos |
 | Goodput | goodput | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Google Colab | google-colab | concepto | activo | básico | — | pendiente | — | 25 | ampliar, videos |
-| Google DeepMind | google-deepmind | empresa | activo | completo | — | 2 | 2026-12-18 | 29 | nada |
+| Google DeepMind | google-deepmind | empresa | activo | completo | — | 2 | 2026-12-18 | 30 | nada |
 | Gorilla | gorilla | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | GPipe | gpipe | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
-| GPT | gpt | modelo | activo | completo | — | 2 | 2026-12-18 | 164 | nada |
+| GPT | gpt | modelo | activo | completo | — | 2 | 2026-12-18 | 167 | nada |
 | GPT personalizado | gpt-personalizado | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | GPT-6.2 Cyber | gpt-6-2-cyber | modelo | activo | completo | — | pendiente | 2026-12-23 | 1 | videos |
 | GPT-Ada | gpt-ada | modelo | activo | completo | — | pendiente | 2026-12-22 | 2 | videos |
 | GPTQ | gptq | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| GPU | gpu | concepto | activo | básico | — | 2 | — | 187 | ampliar |
-| Gradiente | gradiente | concepto | activo | básico | — | pendiente | — | 147 | ampliar, videos |
-| Gradiente de política | gradiente-de-politica | concepto | activo | básico | — | pendiente | — | 20 | ampliar, videos |
-| Gradientes integrados | gradientes-integrados | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| GPU | gpu | concepto | activo | básico | — | 2 | — | 197 | ampliar |
+| Gradiente | gradiente | concepto | activo | básico | — | pendiente | — | 177 | ampliar, videos |
+| Gradiente de política | gradiente-de-politica | concepto | activo | básico | — | pendiente | — | 24 | ampliar, videos |
+| Gradientes integrados | gradientes-integrados | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Gradio | gradio | herramienta | activo | básico | falta | pendiente | — | 3 | ampliar, tabla de tecnologías, fecha de revisión, videos |
 | Grado de autonomía | grado-de-autonomia | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Grado de un vértice | grado-de-un-vertice | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Grados de libertad | grados-de-libertad | concepto | activo | básico | — | pendiente | — | 38 | ampliar, videos |
+| Grado de un vértice | grado-de-un-vertice | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Grados de libertad | grados-de-libertad | concepto | activo | básico | — | pendiente | — | 44 | ampliar, videos |
 | Gráfico burndown | grafico-burndown | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Gráfico de cascada | grafico-de-cascada | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Gráfico de mosaico | grafico-de-mosaico | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Gráfico de violín | grafico-de-violin | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Grafo | grafo | concepto | activo | básico | — | pendiente | — | 147 | ampliar, videos |
-| Grafo acíclico dirigido (DAG) | dag | concepto | activo | básico | — | pendiente | — | 14 | ampliar, videos |
+| Grafo | grafo | concepto | activo | básico | — | pendiente | — | 166 | ampliar, videos |
+| Grafo acíclico dirigido (DAG) | dag | concepto | activo | básico | — | pendiente | — | 17 | ampliar, videos |
 | Grafo de cómputo | grafo-de-computo | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
 | Grafo de conocimiento | grafo-de-conocimiento | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
-| Grafo de factores | grafo-de-factores | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Grafo de factores | grafo-de-factores | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Grafo de restricciones | grafo-de-restricciones | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Grafo estático | grafo-estatico | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Gramática categorial combinatoria | gramatica-categorial-combinatoria | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Gramática libre de contexto | gramatica-libre-de-contexto | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | Gran idea | gran-idea | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Granularidad | granularidad | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
 | GraphRAG | graphrag | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Greenfield | greenfield | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Grilla de bloques | grilla-cuda | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Grilla de bloques | grilla-cuda | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Grilla de ocupación | grilla-de-ocupacion | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Grounding (anclaje en fuentes) | grounding | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Grounding (anclaje en fuentes) | grounding | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Grounding contextual | grounding-contextual | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | GRPO | grpo | concepto | activo | básico | — | pendiente | — | 17 | ampliar, videos |
 | GRU | gru | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
 | Grupo de control | grupo-de-control | concepto | activo | básico | — | pendiente | — | 15 | ampliar, videos |
 | Grupo nominal | grupo-nominal | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | Guardrail (baranda de seguridad) | guardrail | concepto | activo | básico | — | pendiente | — | 46 | ampliar, videos |
-| Guía de inicio rápido | guia-de-inicio-rapido | concepto | activo | básico | — | pendiente | — | 44 | ampliar, videos |
+| Guía de inicio rápido | guia-de-inicio-rapido | concepto | activo | básico | — | pendiente | — | 45 | ampliar, videos |
 | Gusano informático | gusano-informatico | concepto | activo | básico | — | pendiente | — | 0 | ampliar, videos |
-| Hackeo de recompensa | hackeo-de-recompensa | concepto | activo | básico | — | pendiente | — | 23 | ampliar, videos |
+| Hackeo de recompensa | hackeo-de-recompensa | concepto | activo | básico | — | pendiente | — | 26 | ampliar, videos |
 | Half-duplex | half-duplex | concepto | activo | completo | — | pendiente | — | 1 | videos |
 | Handshake de cuatro vías | handshake-de-cuatro-vias | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Harbor | harbor-framework | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Harness mínimo | harness-minimo | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | HARS (búsqueda autorregresiva jerárquica) | hars | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Hash join | hash-join | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Hashing sensible a la localidad | hashing-sensible-a-la-localidad | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Hashing consistente | hashing-consistente | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Hashing sensible a la localidad | hashing-sensible-a-la-localidad | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
 | HDBSCAN | hdbscan | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Hedging (atenuación) | hedging | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
-| Herencia | herencia | concepto | activo | básico | — | pendiente | — | 80 | ampliar, videos |
+| Herencia | herencia | concepto | activo | básico | — | pendiente | — | 85 | ampliar, videos |
 | Herramienta alojada | herramienta-alojada | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Herramienta alucinada | herramienta-alucinada | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Herramienta bash | herramienta-bash | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
@@ -1602,55 +1643,55 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | Herramienta por lotes | herramienta-por-lotes | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Herramientas preaprobadas | herramientas-preaprobadas | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Heterocedasticidad condicional | heterocedasticidad-condicional | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Heurística | heuristica | concepto | activo | básico | — | pendiente | — | 63 | ampliar, videos |
+| Heurística | heuristica | concepto | activo | básico | — | pendiente | — | 68 | ampliar, videos |
 | Heurística admisible | heuristica-admisible | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | Heurística consistente | heuristica-consistente | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Heurísticas de Nielsen | heuristicas-de-nielsen | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Heurísticas de Nielsen | heuristicas-de-nielsen | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | HIL-SERL | hil-serl | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Hill climbing (ascenso de colinas) | hill-climbing | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Hilo de ejecución | hilo-de-ejecucion | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
+| Hilo de ejecución | hilo-de-ejecucion | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
 | Hiperautomatización | hiperautomatizacion | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Hiperparámetro | hiperparametro | concepto | activo | básico | — | pendiente | — | 88 | ampliar, videos |
-| Hiperplano | hiperplano | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
+| Hiperparámetro | hiperparametro | concepto | activo | básico | — | pendiente | — | 100 | ampliar, videos |
+| Hiperplano | hiperplano | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
 | Hipótesis auxiliar | hipotesis-auxiliar | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Hipótesis de Riemann | hipotesis-de-riemann | concepto | activo | básico | — | pendiente | — | 0 | ampliar, videos |
 | Hipótesis distribucional | hipotesis-distribucional | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Hipótesis nula | hipotesis-nula | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
-| Histograma | histograma | concepto | activo | básico | — | pendiente | — | 37 | ampliar, videos |
+| Hipótesis nula | hipotesis-nula | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
+| Histograma | histograma | concepto | activo | básico | — | pendiente | — | 42 | ampliar, videos |
 | Histograma de una imagen | histograma-de-imagen | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Historia de usuario | historia-de-usuario | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
 | Historial de conversación | historial-de-conversacion | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
-| HiveQL | hiveql | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| HMAC | hmac | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| HiveQL | hiveql | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| HMAC | hmac | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | HNSW | hnsw | concepto | activo | básico | — | pendiente | — | 16 | ampliar, videos |
 | Hoja de datos del dataset | hoja-de-datos-del-dataset | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Holgura complementaria | holgura-complementaria | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Holgura complementaria | holgura-complementaria | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Holgura de una tarea | holgura-de-una-tarea | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Homocedasticidad | homocedasticidad | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Homocedasticidad | homocedasticidad | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Homografía | homografia | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Homología persistente | homologia-persistente | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Hook (guarda) | hook | concepto | activo | básico | — | pendiente | — | 63 | ampliar, videos |
 | Horizonte temporal de tareas | horizonte-temporal-de-tareas | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Host MCP | host-mcp | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| HTTP | http | concepto | activo | básico | — | pendiente | — | 101 | ampliar, videos |
+| HTTP | http | concepto | activo | básico | — | pendiente | — | 102 | ampliar, videos |
 | Huella de carbono | huella-de-carbono | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Huella de configuración | huella-de-configuracion | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Huella de pedido | huella-de-pedido | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Hugging Face | hugging-face | herramienta | activo | básico | falta | pendiente | — | 66 | ampliar, tabla de tecnologías, fecha de revisión, videos |
-| HumanEval | humaneval | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
-| Humano en el circuito | humano-en-el-circuito | concepto | activo | básico | — | pendiente | — | 71 | ampliar, videos |
+| Hugging Face | hugging-face | herramienta | activo | básico | falta | pendiente | — | 68 | ampliar, tabla de tecnologías, fecha de revisión, videos |
+| HumanEval | humaneval | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
+| Humano en el circuito | humano-en-el-circuito | concepto | activo | básico | — | pendiente | — | 72 | ampliar, videos |
 | Humano sobre el circuito | humano-sobre-el-circuito | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | HyDE (embeddings de documentos hipotéticos) | hyde | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | I+D automatizada | id-automatizada | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | IA asegurada | ia-asegurada | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| IA constitucional | ia-constitucional | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| IA constitucional | ia-constitucional | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | IA cooperativa | ia-cooperativa | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| IA en el borde | ia-en-el-borde | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| IA generativa | modelo-generativo | concepto | activo | básico | — | pendiente | — | 113 | ampliar, videos |
+| IA en el borde | ia-en-el-borde | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| IA generativa | modelo-generativo | concepto | activo | básico | — | pendiente | — | 122 | ampliar, videos |
 | IA híbrida | ia-hibrida | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| IA neurosimbólica | ia-neurosimbolica | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| IA neurosimbólica | ia-neurosimbolica | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | IA responsable | ia-responsable | concepto | activo | básico | — | pendiente | — | 16 | ampliar, videos |
-| IA simbólica | ia-simbolica | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
+| IA simbólica | ia-simbolica | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
 | ICP (punto más cercano iterativo) | iterative-closest-point | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | ID de modelo | id-de-modelo | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | Idempotencia | idempotencia | concepto | activo | básico | — | pendiente | — | 34 | ampliar, videos |
@@ -1658,74 +1699,77 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | Identificación cruzada | identificacion-cruzada | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Identificación de idioma | identificacion-de-idioma | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Identificación de sistemas | identificacion-de-sistemas | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Igualdad de oportunidades | igualdad-de-oportunidades | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
-| Imagen de contenedor | imagen-de-contenedor | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
-| ImageNet | imagenet | concepto | activo | básico | — | pendiente | — | 33 | ampliar, videos |
+| Igualdad de oportunidades | igualdad-de-oportunidades | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
+| Imagen de contenedor | imagen-de-contenedor | concepto | activo | básico | — | pendiente | — | 14 | ampliar, videos |
+| ImageNet | imagenet | concepto | activo | básico | — | pendiente | — | 38 | ampliar, videos |
 | Imaginación latente | imaginacion-latente | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Impacto dispar | impacto-dispar | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| Impacto dispar | impacto-dispar | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Implicación material | implicacion-material | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Importación en CLAUDE.md | importacion-en-claude-md | concepto | activo | básico | — | pendiente | — | 0 | ampliar, videos |
 | Importancia por permutación | importancia-por-permutacion | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Impuesto de alineación | impuesto-de-alineacion | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Impureza de Gini | impureza-de-gini | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Imputación de faltantes | imputacion-de-faltantes | concepto | activo | básico | — | pendiente | — | 35 | ampliar, videos |
-| Incertidumbre epistémica | incertidumbre-epistemica | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Imputación de faltantes | imputacion-de-faltantes | concepto | activo | básico | — | pendiente | — | 39 | ampliar, videos |
+| Incertidumbre aleatoria | incertidumbre-aleatoria | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Incertidumbre epistémica | incertidumbre-epistemica | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Indentación | indentacion | concepto | activo | básico | — | pendiente | — | 21 | ampliar, videos |
-| Independencia condicional | independencia-condicional | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Independencia condicional | independencia-condicional | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Independencia lineal | independencia-lineal | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Indexación booleana | indexacion-booleana | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | indexación incremental | indexacion-incremental | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | indexador | indexador-de-busqueda | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
-| Indicador clave de desempeño (KPI) | kpi | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
-| Indicador de faltante | indicador-de-faltante | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Indicador clave de desempeño (KPI) | kpi | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
+| Indicador de faltante | indicador-de-faltante | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Indicador de formato XML | indicador-de-formato-xml | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Índice bitmap | indice-bitmap | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Índice de agua NDWI | indice-de-agua-ndwi | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Índice de base de datos | indice-de-base-de-datos | concepto | activo | básico | — | pendiente | — | 191 | ampliar, videos |
-| Índice de estabilidad de la población | indice-de-estabilidad-de-la-poblacion | concepto | activo | básico | — | pendiente | — | 16 | ampliar, videos |
+| Índice de base de datos | indice-de-base-de-datos | concepto | activo | básico | — | pendiente | — | 202 | ampliar, videos |
+| Índice de estabilidad de la población | indice-de-estabilidad-de-la-poblacion | concepto | activo | básico | — | pendiente | — | 18 | ampliar, videos |
 | Índice de estabilidad poblacional | indice-de-estabilidad-poblacional | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Índice de Jaccard | indice-de-jaccard | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
+| Índice de Jaccard | indice-de-jaccard | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
 | Índice de pandas | indice-pandas | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Índice de Rand ajustado | indice-de-rand-ajustado | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Índice invertido | indice-invertido | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Índice de Rand ajustado | indice-de-rand-ajustado | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Índice invertido | indice-invertido | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | Índice plano | indice-plano | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Inducción matemática | induccion-matematica | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Inducción matemática | induccion-matematica | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | Industria 4.0 | industria-4-0 | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Inercia (k-means) | inercia-kmeans | concepto | activo | básico | — | pendiente | — | 23 | ampliar, videos |
+| Inercia (k-means) | inercia-kmeans | concepto | activo | básico | — | pendiente | — | 24 | ampliar, videos |
 | Inercia reflejada | inercia-reflejada | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Inferencia | inferencia | concepto | activo | básico | — | pendiente | — | 151 | ampliar, videos |
-| Inferencia asíncrona | inferencia-asincrona | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Inferencia bayesiana | inferencia-bayesiana | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
+| Inferencia | inferencia | concepto | activo | básico | — | pendiente | — | 169 | ampliar, videos |
+| Inferencia asíncrona | inferencia-asincrona | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Inferencia bayesiana | inferencia-bayesiana | concepto | activo | básico | — | pendiente | — | 21 | ampliar, videos |
 | Inferencia de intención | inferencia-de-intencion | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Inferencia de pertenencia | inferencia-de-pertenencia | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Inferencia de pertenencia | inferencia-de-pertenencia | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Inferencia entre regiones | inferencia-entre-regiones | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Inferencia lógica | inferencia-logica | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Inferencia optimizada para latencia | inferencia-optimizada-para-latencia | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Inferencia por aleatorización | inferencia-por-aleatorizacion | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Inferencia por enumeración | inferencia-por-enumeracion | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Inferencia potenciada por predicción | inferencia-potenciada-por-prediccion | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Inferencia probabilística | inferencia-probabilistica | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Inferencia variacional | inferencia-variacional | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
-| Información imperfecta | informacion-imperfecta | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Información mutua | informacion-mutua | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
+| Inferencia variacional | inferencia-variacional | concepto | activo | básico | — | pendiente | — | 22 | ampliar, videos |
+| Información de Fisher | informacion-de-fisher | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
+| Información imperfecta | informacion-imperfecta | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Información mutua | informacion-mutua | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
 | Informe de reflexión | informe-de-reflexion | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | infoType | infotype | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Ingeniería de características | ingenieria-de-caracteristicas | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
+| Ingeniería de características | ingenieria-de-caracteristicas | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
 | Ingeniería de contexto | ingenieria-de-contexto | concepto | activo | básico | — | pendiente | — | 30 | ampliar, videos |
 | Ingeniería de datos | ingenieria-de-datos | concepto | activo | básico | — | pendiente | — | 36 | ampliar, videos |
 | Ingeniería de entornos | ingenieria-de-entornos | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Ingeniería de IA (AI engineering) | ingenieria-de-ia | concepto | activo | básico | — | pendiente | — | 180 | ampliar, videos |
-| Ingeniería de prompts | ingenieria-de-prompts | concepto | activo | básico | — | pendiente | — | 63 | ampliar, videos |
+| Ingeniería de IA (AI engineering) | ingenieria-de-ia | concepto | activo | básico | — | pendiente | — | 188 | ampliar, videos |
+| Ingeniería de prompts | ingenieria-de-prompts | concepto | activo | básico | — | pendiente | — | 64 | ampliar, videos |
 | Ingeniería de requerimientos | ingenieria-de-requerimientos | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Ingeniería del arnés | ingenieria-del-arnes | concepto | activo | básico | — | pendiente | — | 31 | ampliar, videos |
 | Ingeniería del conocimiento | ingenieria-del-conocimiento | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Ingeniero de machine learning (ML Engineer) | ingeniero-de-ml | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
-| Ingesta de documentos | ingesta-de-documentos | concepto | activo | básico | — | pendiente | — | 26 | ampliar, videos |
+| Ingeniero de machine learning (ML Engineer) | ingeniero-de-ml | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
+| Ingesta de documentos | ingesta-de-documentos | concepto | activo | básico | — | pendiente | — | 29 | ampliar, videos |
 | Inicialización de pesos | inicializacion-de-pesos | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Iniciativa mixta | iniciativa-mixta | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Inmersión | inmersion | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Inmutabilidad | inmutabilidad | concepto | activo | básico | — | pendiente | — | 18 | ampliar, videos |
+| Inmutabilidad | inmutabilidad | concepto | activo | básico | — | pendiente | — | 20 | ampliar, videos |
 | Innovación disruptiva | innovacion-disruptiva | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Inpainting | inpainting | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Inpainting | inpainting | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Insight único | insight-unico | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Inspección del entorno | inspeccion-del-entorno | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Instrucción determinística | instruccion-deterministica | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
@@ -1740,33 +1784,33 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | Integral definida | integral-definida | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Integral múltiple | integral-multiple | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Integrar y disparar con fuga | integrar-y-disparar-con-fuga | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Integridad académica | integridad-academica | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Integridad contextual | integridad-contextual | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Integridad académica | integridad-academica | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Integridad contextual | integridad-contextual | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Integridad referencial | integridad-referencial | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
-| Inteligencia artificial | inteligencia-artificial | concepto | activo | básico | — | pendiente | — | 84 | ampliar, videos |
+| Inteligencia artificial | inteligencia-artificial | concepto | activo | básico | — | pendiente | — | 93 | ampliar, videos |
 | Inteligencia artificial general (AGI) | agi | concepto | activo | completo | — | 2 | — | 4 | nada |
 | Inteligencia de tiempo | inteligencia-de-tiempo | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Intensidad aritmética | intensidad-aritmetica | concepto | activo | básico | — | pendiente | — | 27 | ampliar, videos |
+| Intensidad aritmética | intensidad-aritmetica | concepto | activo | básico | — | pendiente | — | 28 | ampliar, videos |
 | Interacción tardía | interaccion-tardia | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Intercalación | intercalacion | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Intercambio de claves híbrido | intercambio-de-claves-hibrido | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Interconexión entre chips (ICI) | interconexion-entre-chips | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Interés compuesto | interes-compuesto | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Interfaz agente-computadora (ACI) | interfaz-agente-computadora | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
-| Interfaz cerebro-máquina | interfaz-cerebro-maquina | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Interfaz cerebro-máquina | interfaz-cerebro-maquina | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Interfaz generativa | interfaz-generativa | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Interferencia prefill-decode | interferencia-prefill-decode | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Intermediación | intermediacion | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Internet industrial de las cosas | iiot | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Interpretabilidad | interpretabilidad | concepto | activo | básico | — | pendiente | — | 23 | ampliar, videos |
+| Interpretabilidad | interpretabilidad | concepto | activo | básico | — | pendiente | — | 28 | ampliar, videos |
 | Interrupción | interrupcion | concepto | activo | básico | — | pendiente | — | 32 | ampliar, videos |
 | Interruptor de apagado | interruptor-de-apagado | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Interruptor de circuito | interruptor-de-circuito | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Intervalo creíble | intervalo-creible | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Intervalo de confianza | intervalo-de-confianza | concepto | activo | básico | — | pendiente | — | 63 | ampliar, videos |
+| Intervalo de confianza | intervalo-de-confianza | concepto | activo | básico | — | pendiente | — | 70 | ampliar, videos |
 | Intervalo de confianza bootstrap | intervalo-de-confianza-bootstrap | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Invariante de ciclo | invariante-de-ciclo | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Invariante de clase | invariante-de-clase | concepto | activo | básico | — | pendiente | — | 19 | ampliar, videos |
+| Invariante de clase | invariante-de-clase | concepto | activo | básico | — | pendiente | — | 25 | ampliar, videos |
 | Investigación correlacional | investigacion-correlacional | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Investigación profunda | investigacion-profunda | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
 | Investigación reproducible | investigacion-reproducible | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
@@ -1776,54 +1820,55 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | Inyección de prompts | inyeccion-de-prompts | concepto | activo | básico | — | pendiente | — | 64 | ampliar, videos |
 | Inyección dinámica de contexto | inyeccion-dinamica-de-contexto | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Inyección SQL | inyeccion-sql | concepto | activo | básico | — | pendiente | — | 17 | ampliar, videos |
-| IoU (intersección sobre unión) | iou | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
+| IoU (intersección sobre unión) | iou | concepto | activo | básico | — | pendiente | — | 15 | ampliar, videos |
 | Issue subespecificado | issue-subespecificado | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Item de n8n | item-de-n8n | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Iteración de Newton-Schulz | iteracion-de-newton-schulz | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Iteración de políticas | iteracion-de-politicas | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Iteración de valores | iteracion-de-valores | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
+| Iteración de valores | iteracion-de-valores | concepto | activo | básico | — | pendiente | — | 14 | ampliar, videos |
+| Iteración de valores por puntos | iteracion-de-valores-por-puntos | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Iteración experta | iteracion-experta | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Iterador fail-fast | iterador-fail-fast | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | IVF (índice de archivo invertido) | ivf | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
-| Jacobiano | jacobiano | concepto | activo | básico | — | pendiente | — | 15 | ampliar, videos |
+| Jacobiano | jacobiano | concepto | activo | básico | — | pendiente | — | 17 | ampliar, videos |
 | Jacobiano del cuerpo | jacobiano-del-cuerpo | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Jacobiano del robot | jacobiano-del-robot | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Jacobiano espacial | jacobiano-espacial | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Jailbreak | jailbreak | concepto | activo | básico | — | pendiente | — | 19 | ampliar, videos |
+| Jailbreak | jailbreak | concepto | activo | básico | — | pendiente | — | 20 | ampliar, videos |
 | JAX | jax | herramienta | activo | básico | falta | pendiente | — | 21 | ampliar, tabla de tecnologías, fecha de revisión, videos |
 | Jerarquía de Chomsky | jerarquia-de-chomsky | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Jerarquía de memoria | jerarquia-de-memoria | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
+| Jerarquía de memoria | jerarquia-de-memoria | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
 | joblib | joblib | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| Join (unión de tablas) | join-de-tablas | concepto | activo | básico | — | pendiente | — | 37 | ampliar, videos |
-| JSON | json | concepto | activo | básico | — | 2 | — | 243 | ampliar |
+| Join (unión de tablas) | join-de-tablas | concepto | activo | básico | — | pendiente | — | 40 | ampliar, videos |
+| JSON | json | concepto | activo | básico | — | 2 | — | 245 | ampliar |
 | JSON Lines | json-lines | concepto | activo | básico | — | pendiente | — | 26 | ampliar, videos |
 | JSON-RPC | json-rpc | concepto | activo | básico | — | pendiente | — | 15 | ampliar, videos |
 | JSX | jsx | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Juego de especificación | juego-de-especificacion | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Juego de suma cero | juego-de-suma-cero | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| Juego de suma cero | juego-de-suma-cero | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | JuMP | jump | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Jupyter Notebook | jupyter-notebook | concepto | activo | básico | — | pendiente | — | 17 | ampliar, videos |
-| k vecinos más cercanos (k-NN) | k-vecinos | concepto | activo | básico | — | pendiente | — | 45 | ampliar, videos |
-| k-anonimato | k-anonimato | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| k-means | k-means | concepto | activo | básico | — | pendiente | — | 35 | ampliar, videos |
-| Kanban | kanban | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| k vecinos más cercanos (k-NN) | k-vecinos | concepto | activo | básico | — | pendiente | — | 50 | ampliar, videos |
+| k-anonimato | k-anonimato | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| k-means | k-means | concepto | activo | básico | — | pendiente | — | 43 | ampliar, videos |
+| Kanban | kanban | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | Kappa de Cohen | kappa-de-cohen | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
-| Keras | keras | herramienta | activo | básico | falta | pendiente | — | 7 | ampliar, tabla de tecnologías, fecha de revisión, videos |
-| Kernel de GPU | kernel-de-gpu | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| Kernel gaussiano (RBF) | kernel-gaussiano | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| Keras | keras | herramienta | activo | básico | falta | pendiente | — | 8 | ampliar, tabla de tecnologías, fecha de revisión, videos |
+| Kernel de GPU | kernel-de-gpu | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Kernel gaussiano (RBF) | kernel-gaussiano | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Kimi | kimi | modelo | activo | completo | — | pendiente | 2026-12-21 | 10 | videos |
 | Kiro | kiro | herramienta | activo | básico | falta | pendiente | — | 8 | ampliar, tabla de tecnologías, fecha de revisión, videos |
 | Kubeflow Pipelines | kubeflow-pipelines | herramienta | activo | básico | falta | pendiente | — | 3 | ampliar, tabla de tecnologías, fecha de revisión, videos |
-| Kubernetes | kubernetes | herramienta | activo | básico | falta | pendiente | — | 19 | ampliar, tabla de tecnologías, fecha de revisión, videos |
+| Kubernetes | kubernetes | herramienta | activo | básico | falta | pendiente | — | 20 | ampliar, tabla de tecnologías, fecha de revisión, videos |
 | La lección amarga | leccion-amarga | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Lago de datos | lago-de-datos | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | LAMB | lamb | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| LangChain | langchain | herramienta | activo | completo | sí | 2 | 2026-12-18 | 44 | nada |
+| LangChain | langchain | herramienta | activo | completo | sí | 2 | 2026-12-18 | 45 | nada |
 | Langfuse | langfuse | herramienta | activo | básico | falta | pendiente | — | 6 | ampliar, tabla de tecnologías, fecha de revisión, videos |
 | LangGraph | langgraph | herramienta | activo | básico | sí | pendiente | — | 42 | ampliar, fecha de revisión, videos |
 | LangSmith | langsmith | herramienta | activo | básico | falta | pendiente | — | 27 | ampliar, tabla de tecnologías, fecha de revisión, videos |
 | Lanzamiento de kernel | lanzamiento-de-kernel | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Laplaciano del grafo | laplaciano-del-grafo | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Laplaciano del grafo | laplaciano-del-grafo | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | LARS | lars | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Latencia de cola | latencia-de-cola | concepto | activo | básico | — | pendiente | — | 30 | ampliar, videos |
 | LATS | lats | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
@@ -1836,35 +1881,36 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | Lectura lateral | lectura-lateral | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Legibilidad del movimiento | legibilidad-del-movimiento | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Lema de Burnside | lema-de-burnside | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Lema de Johnson-Lindenstrauss | lema-de-johnson-lindenstrauss | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Lema de Johnson-Lindenstrauss | lema-de-johnson-lindenstrauss | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Lematización | lematizacion | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Lengua común del equipo (lingua franca) | lengua-comun-del-equipo | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Lenguaje de definición de datos (DDL) | lenguaje-de-definicion-de-datos | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Lenguaje de descripción de hardware | lenguaje-de-descripcion-de-hardware | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Lenguaje formal | lenguaje-formal | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Lenguaje M | lenguaje-m | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Lenguaje natural | lenguaje-natural | concepto | activo | básico | — | pendiente | — | 119 | ampliar, videos |
+| Lenguaje natural | lenguaje-natural | concepto | activo | básico | — | pendiente | — | 125 | ampliar, videos |
 | Lenguaje regular | lenguaje-regular | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Lente de logits | lente-de-logits | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | LeRobotDataset | lerobotdataset | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Léxico de sentimiento | lexico-de-sentimiento | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Ley 25.326 (Protección de los Datos Personales) | ley-25326 | concepto | activo | básico | — | pendiente | — | 36 | ampliar, videos |
+| Ley 25.326 (Protección de los Datos Personales) | ley-25326 | concepto | activo | básico | — | pendiente | — | 37 | ampliar, videos |
 | Ley de Amdahl | ley-de-amdahl | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Ley de Conway | ley-de-conway | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Ley de escalado | ley-de-escalado | concepto | activo | básico | — | pendiente | — | 25 | ampliar, videos |
-| Ley de Fitts | ley-de-fitts | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Ley de Goodhart | ley-de-goodhart | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
+| Ley de Fitts | ley-de-fitts | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Ley de Goodhart | ley-de-goodhart | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
 | Ley de Heaps | ley-de-heaps | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Ley de IA de la UE | ley-de-ia-de-la-ue | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Ley de Little | ley-de-little | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Ley de los grandes números | ley-de-los-grandes-numeros | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Ley de potencias | ley-de-potencias | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
+| Ley de Little | ley-de-little | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| Ley de los grandes números | ley-de-los-grandes-numeros | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| Ley de Marchenko-Pastur | ley-de-marchenko-pastur | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Ley de potencias | ley-de-potencias | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
 | Ley de Zipf | ley-de-zipf | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Leyes de De Morgan | leyes-de-de-morgan | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Licencia Apache 2.0 | licencia-apache | concepto | activo | básico | — | pendiente | — | 14 | ampliar, videos |
 | Licencia permisiva | licencia-permisiva | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| LiDAR | lidar | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
-| Lift | lift | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
+| LiDAR | lidar | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
+| Lift | lift | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
 | LightSeq | lightseq | herramienta | activo | básico | falta | pendiente | — | 5 | ampliar, tabla de tecnologías, fecha de revisión, videos |
 | Limitación de la finalidad | limitacion-de-la-finalidad | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Límite de pasos | limite-de-pasos | concepto | activo | básico | — | pendiente | — | 29 | ampliar, videos |
@@ -1876,8 +1922,8 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | Límites en tres niveles | limites-en-tres-niveles | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Limpieza de datos | limpieza-de-datos | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Limpieza de resultados de herramientas | limpieza-de-resultados-de-herramientas | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Línea de base | linea-de-base | concepto | activo | básico | — | pendiente | — | 104 | ampliar, videos |
-| Línea de base de clase mayoritaria | linea-de-base-de-clase-mayoritaria | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
+| Línea de base | linea-de-base | concepto | activo | básico | — | pendiente | — | 113 | ampliar, videos |
+| Línea de base de clase mayoritaria | linea-de-base-de-clase-mayoritaria | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
 | Línea de fuga | linea-de-fuga | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Linealmente separable | linealmente-separable | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Linter | linter | concepto | activo | básico | — | pendiente | — | 23 | ampliar, videos |
@@ -1892,7 +1938,7 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | Lista enlazada | lista-enlazada | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Lista N-mejores | lista-n-mejores | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Listado cruzado | listado-cruzado | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Listo cuando | listo-cuando | concepto | activo | básico | — | pendiente | — | 61 | ampliar, videos |
+| Listo cuando | listo-cuando | concepto | activo | básico | — | pendiente | — | 62 | ampliar, videos |
 | llama.cpp | llama-cpp | herramienta | activo | completo | sí | 2 | 2026-12-18 | 4 | nada |
 | Llamada al sistema | llamada-al-sistema | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | LlamaIndex | llamaindex | herramienta | activo | básico | falta | pendiente | — | 10 | ampliar, tabla de tecnologías, fecha de revisión, videos |
@@ -1904,280 +1950,287 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | llms.txt | llms-txt | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Lluvia de ideas | lluvia-de-ideas | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
 | LMCache | lmcache | herramienta | activo | básico | falta | pendiente | — | 2 | ampliar, tabla de tecnologías, fecha de revisión, videos |
-| Log-odds | log-odds | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
+| Log-odds | log-odds | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
 | Logging estructurado | logging-estructurado | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Lógica de Herbrand | logica-de-herbrand | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Lógica de primer orden | logica-de-primer-orden | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
+| Lógica de Herbrand | logica-de-herbrand | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Lógica de primer orden | logica-de-primer-orden | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
 | Lógica de tres valores | logica-de-tres-valores | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| Lógica difusa | logica-difusa | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Lógica proposicional | logica-proposicional | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
-| Lógica temporal lineal (LTL) | logica-temporal-lineal | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Lógica difusa | logica-difusa | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Lógica proposicional | logica-proposicional | concepto | activo | básico | — | pendiente | — | 14 | ampliar, videos |
+| Lógica temporal lineal (LTL) | logica-temporal-lineal | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Lógica temporal ramificada | logica-temporal-ramificada | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Logit | logit | concepto | activo | básico | — | pendiente | — | 53 | ampliar, videos |
-| Logprob | logprob | concepto | activo | completo | — | pendiente | — | 12 | videos |
-| Logsumexp | logsumexp | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
-| Longitud máxima de secuencia | longitud-maxima-de-secuencia | concepto | activo | básico | — | pendiente | — | 18 | ampliar, videos |
-| LoRA | lora | concepto | activo | básico | — | pendiente | — | 32 | ampliar, videos |
-| LSTM | lstm | concepto | activo | básico | — | pendiente | — | 26 | ampliar, videos |
+| Logit | logit | concepto | activo | básico | — | pendiente | — | 57 | ampliar, videos |
+| Logprob | logprob | concepto | activo | completo | — | pendiente | — | 13 | videos |
+| Logsumexp | logsumexp | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
+| Longitud máxima de secuencia | longitud-maxima-de-secuencia | concepto | activo | básico | — | pendiente | — | 19 | ampliar, videos |
+| LoRA | lora | concepto | activo | básico | — | pendiente | — | 34 | ampliar, videos |
+| LSTM | lstm | concepto | activo | básico | — | pendiente | — | 30 | ampliar, videos |
 | LSTM bidireccional | lstm-bidireccional | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | M-RoPE | m-rope | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | MAAN | maan | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Mala conducta científica | mala-conducta-cientifica | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Maldición de la dimensionalidad | maldicion-dimensionalidad | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
 | Maldición del conocimiento | maldicion-del-conocimiento | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Maldición del multilingüismo | maldicion-del-multilinguismo | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Malla de dispositivos | malla-de-dispositivos | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Mamba | mamba | concepto | activo | completo | — | 2 | 2026-12-18 | 2 | nada |
 | Mamba-2 | mamba-2 | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| MAML | maml | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| MAML | maml | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Manejo inadecuado de salidas | manejo-inadecuado-de-salidas | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Manipulación no prensil | manipulacion-no-prensil | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Manipulador móvil | manipulador-movil | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
-| Mantenimiento predictivo | mantenimiento-predictivo | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Mantenimiento predictivo | mantenimiento-predictivo | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Mantra de Shneiderman | mantra-de-shneiderman | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| mAP (precisión media promedio) | map-deteccion | concepto | activo | básico | — | pendiente | — | 31 | ampliar, videos |
+| mAP (precisión media promedio) | map-deteccion | concepto | activo | básico | — | pendiente | — | 40 | ampliar, videos |
 | Mapa autoorganizado | mapa-autoorganizado | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Mapa coroplético | mapa-coropletico | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Mapa de calor | mapa-de-calor | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| Mapa de calor | mapa-de-calor | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Mapa de características | mapa-de-caracteristicas | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
-| Mapa de colores | mapa-de-colores | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Mapa de colores | mapa-de-colores | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Mapa de contenido | mapa-de-contenido | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Mapa de costos | mapa-de-costos | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Mapa de Karnaugh | mapa-de-karnaugh | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | MAPE | mape | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Mapeo de tonos | mapeo-de-tonos | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| MapReduce | mapreduce | concepto | activo | básico | — | pendiente | — | 15 | ampliar, videos |
-| Máquina de Boltzmann | maquina-de-boltzmann | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Máquina de Boltzmann restringida | maquina-de-boltzmann-restringida | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Máquina de estados | maquina-de-estados | concepto | activo | básico | — | pendiente | — | 17 | ampliar, videos |
+| MapReduce | mapreduce | concepto | activo | básico | — | pendiente | — | 20 | ampliar, videos |
+| Máquina de Boltzmann | maquina-de-boltzmann | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| Máquina de Boltzmann restringida | maquina-de-boltzmann-restringida | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Máquina de estados | maquina-de-estados | concepto | activo | básico | — | pendiente | — | 18 | ampliar, videos |
 | Máquina de Turing | maquina-de-turing | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| Máquina de vectores de soporte | maquina-de-vectores-de-soporte | concepto | activo | básico | — | pendiente | — | 32 | ampliar, videos |
-| Máquina virtual | maquina-virtual | concepto | activo | básico | — | pendiente | — | 28 | ampliar, videos |
+| Máquina de vectores de soporte | maquina-de-vectores-de-soporte | concepto | activo | básico | — | pendiente | — | 38 | ampliar, videos |
+| Máquina virtual | maquina-virtual | concepto | activo | básico | — | pendiente | — | 30 | ampliar, videos |
 | Máquina virtual de Java (JVM) | maquina-virtual-de-java | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Marca de agua (SynthID) | marca-de-agua | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
+| Marca de agua (SynthID) | marca-de-agua | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
 | Marca personal | marca-personal | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Marcador ArUco | marcador-aruco | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Marcha de compás | marcha-de-compas | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Marco de ataque agéntico | marco-de-ataque-agentico | concepto | activo | básico | — | pendiente | — | 0 | ampliar, videos |
 | Marco de ciberseguridad del NIST | marco-de-ciberseguridad-del-nist | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Marco de diálogo | marco-de-dialogo | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Marco de las 4 D's | marco-de-las-4d | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Marco de pila | marco-de-pila | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Marco de ventana | marco-de-ventana | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Margen blando | margen-blando | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Margen bruto | margen-bruto | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Margen de clasificación | margen-de-clasificacion | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Margen de clasificación | margen-de-clasificacion | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Margen de contribución | margen-de-contribucion | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Marketplace de plugins | marketplace-de-plugins | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
 | Máscara causal | mascara-causal | concepto | activo | básico | — | pendiente | — | 23 | ampliar, videos |
 | Máscara de atención | mascara-de-atencion | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Máscara de edición | mascara-de-edicion | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | MASE | mase | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| matplotlib | matplotlib | herramienta | activo | básico | falta | pendiente | — | 20 | ampliar, tabla de tecnologías, fecha de revisión, videos |
+| matplotlib | matplotlib | herramienta | activo | básico | falta | pendiente | — | 21 | ampliar, tabla de tecnologías, fecha de revisión, videos |
 | Matriz de adyacencia | matriz-de-adyacencia | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
 | Matriz de calibración de la cámara | matriz-de-calibracion | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Matriz de colisiones permitidas | matriz-de-colisiones-permitidas | concepto | activo | básico | — | pendiente | — | 28 | ampliar, videos |
-| Matriz de confusión | matriz-de-confusion | concepto | activo | básico | — | pendiente | — | 74 | ampliar, videos |
+| Matriz de colisiones permitidas | matriz-de-colisiones-permitidas | concepto | activo | básico | — | pendiente | — | 29 | ampliar, videos |
+| Matriz de confusión | matriz-de-confusion | concepto | activo | básico | — | pendiente | — | 82 | ampliar, videos |
 | Matriz de costos | matriz-de-costos | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Matriz de covarianza | matriz-de-covarianza | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
+| Matriz de covarianza | matriz-de-covarianza | concepto | activo | básico | — | pendiente | — | 16 | ampliar, videos |
 | Matriz de decisión ponderada | matriz-de-decision-ponderada | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Matriz de Gram | matriz-de-gram | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Matriz de masa | matriz-de-masa | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Matriz de riesgos | matriz-de-riesgos | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Matriz de rotación | matriz-de-rotacion | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
+| Matriz de rotación | matriz-de-rotacion | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
 | Matriz de sustitución | matriz-de-sustitucion | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Matriz dispersa | matriz-dispersa | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Matriz esencial | matriz-esencial | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Matriz fundamental | matriz-fundamental | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Matriz Hessiana | matriz-hessiana | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
+| Matriz Hessiana | matriz-hessiana | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
 | Matriz inversa | matriz-inversa | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Matriz Monarch | matriz-monarch | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Matriz simétrica | matriz-simetrica | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | Matriz singular | matriz-singular | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Matriz término-documento | matriz-termino-documento | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Matriz término-documento | matriz-termino-documento | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Matriz valor-factibilidad | matriz-valor-factibilidad | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Máxima utilidad esperada (MEU) | maxima-utilidad-esperada | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Máxima verosimilitud | maxima-verosimilitud | concepto | activo | básico | — | pendiente | — | 36 | ampliar, videos |
+| Máxima verosimilitud | maxima-verosimilitud | concepto | activo | básico | — | pendiente | — | 52 | ampliar, videos |
 | Maximización de influencia | maximizacion-de-influencia | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Máximo a posteriori | maximo-a-posteriori | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| Máximo de tokens (max_tokens) | max-tokens | concepto | activo | básico | — | pendiente | — | 39 | ampliar, videos |
-| MCMC (Monte Carlo por cadenas de Markov) | mcmc | concepto | activo | básico | — | pendiente | — | 20 | ampliar, videos |
+| Máximo a posteriori | maximo-a-posteriori | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
+| Máximo de tokens (max_tokens) | max-tokens | concepto | activo | básico | — | pendiente | — | 40 | ampliar, videos |
+| MCMC (Monte Carlo por cadenas de Markov) | mcmc | concepto | activo | básico | — | pendiente | — | 27 | ampliar, videos |
 | MCP (Model Context Protocol) | mcp | concepto | activo | básico | — | pendiente | — | 89 | ampliar, videos |
 | MCP Inspector | mcp-inspector | herramienta | activo | básico | falta | pendiente | — | 6 | ampliar, tabla de tecnologías, fecha de revisión, videos |
 | MDN-RNN | mdn-rnn | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Mecanismo de encapsulamiento de claves (KEM) | kem | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Mecanismo paralelo | mecanismo-paralelo | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Media aritmética | media-aritmetica | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Media aritmética | media-aritmetica | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
 | Media intercuartil | media-intercuartil | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Media móvil | media-movil | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
+| Media móvil | media-movil | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
 | Media recortada | media-recortada | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Mediana | mediana | concepto | activo | básico | — | pendiente | — | 78 | ampliar, videos |
+| Mediana | mediana | concepto | activo | básico | — | pendiente | — | 85 | ampliar, videos |
 | Medida de desempeño | medida-desempeno | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Medida espacial | medida-espacial | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Megakernel | megakernel | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Megatron-LM | megatron-lm | herramienta | activo | básico | falta | pendiente | — | 10 | ampliar, tabla de tecnologías, fecha de revisión, videos |
-| Mejor subconjunto | mejor-subconjunto | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Mejor subconjunto | mejor-subconjunto | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | MemGPT | memgpt | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Memoización | memoizacion | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Memoización | memoizacion | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Memoria agéntica | memoria-agentica | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Memoria caché | memoria-cache | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
-| Memoria compartida (GPU) | memoria-compartida-gpu | concepto | activo | básico | — | pendiente | — | 16 | ampliar, videos |
+| Memoria compartida (GPU) | memoria-compartida-gpu | concepto | activo | básico | — | pendiente | — | 19 | ampliar, videos |
 | Memoria de corto plazo (agentes) | memoria-de-corto-plazo | concepto | activo | básico | — | pendiente | — | 15 | ampliar, videos |
 | Memoria de equipo | memoria-de-equipo | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Memoria de largo plazo (agentes) | memoria-de-largo-plazo | concepto | activo | básico | — | pendiente | — | 22 | ampliar, videos |
 | Memoria de preferencias | memoria-de-preferencias | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Memoria de repositorio | memoria-de-repositorio | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Memoria de trabajo | memoria-de-trabajo | concepto | activo | básico | — | pendiente | — | 19 | ampliar, videos |
+| Memoria de trabajo | memoria-de-trabajo | concepto | activo | básico | — | pendiente | — | 20 | ampliar, videos |
 | Memoria del asistente | memoria-asistente | concepto | activo | básico | — | pendiente | — | 27 | ampliar, videos |
 | Memoria duradera de sesión | memoria-duradera-de-sesion | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Memoria episódica | memoria-episodica | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Memoria HBM | memoria-hbm | concepto | activo | básico | — | pendiente | — | 14 | ampliar, videos |
 | Memoria indexada con vectores | memoria-indexada-con-vectores | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Memoria paramétrica | memoria-parametrica | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
-| Memoria procedimental | memoria-procedimental | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Memoria procedimental | memoria-procedimental | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Memoria semántica | memoria-semantica | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Memoria virtual | memoria-virtual | concepto | activo | básico | — | pendiente | — | 17 | ampliar, videos |
+| Memoria virtual | memoria-virtual | concepto | activo | básico | — | pendiente | — | 18 | ampliar, videos |
 | Memorización de datos de entrenamiento | memorizacion-de-datos | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Mensaje de commit | mensaje-de-commit | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | Mensaje de resultado | mensaje-de-resultado | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Mensaje interactivo | mensaje-interactivo | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Mercado de abajo hacia arriba | mercado-de-abajo-hacia-arriba | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Merge (fusión de ramas) | merge-git | concepto | activo | básico | — | pendiente | — | 38 | ampliar, videos |
+| Merge (fusión de ramas) | merge-git | concepto | activo | básico | — | pendiente | — | 39 | ampliar, videos |
 | Messages API | api-de-mensajes | concepto | activo | básico | — | pendiente | — | 22 | ampliar, videos |
-| Meta Llama | meta-llama | modelo | activo | completo | — | pendiente | 2026-12-19 | 28 | videos |
+| Meta Llama | meta-llama | modelo | activo | completo | — | pendiente | 2026-12-19 | 30 | videos |
 | Meta-herramienta | meta-herramienta | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Metaaprendizaje | metaaprendizaje | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Metaaprendizaje | metaaprendizaje | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Metadatos de una skill | metadatos-de-una-skill | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Metaheurística | metaheuristica | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
-| Método de bisección | metodo-de-biseccion | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
+| Método de bisección | metodo-de-biseccion | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
 | Método de clase | metodo-de-clase | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Método de elementos finitos | metodo-de-elementos-finitos | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Método de Euler | metodo-de-euler | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
-| Método de kernel | metodo-de-kernel | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
+| Método de Euler | metodo-de-euler | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
+| Método de kernel | metodo-de-kernel | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
 | Método de la potencia | metodo-de-la-potencia | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Método de Lucas-Kanade | metodo-de-lucas-kanade | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Método de Newton | metodo-de-newton | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
+| Método de Newton | metodo-de-newton | concepto | activo | básico | — | pendiente | — | 18 | ampliar, videos |
 | Método de Otsu | metodo-de-otsu | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Método de punto interior | metodo-de-punto-interior | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Método de Runge-Kutta | runge-kutta | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | Método de soluciones manufacturadas | metodo-de-soluciones-manufacturadas | concepto | activo | completo | — | pendiente | — | 1 | videos |
 | Método de Ward | metodo-de-ward | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Método del codo | metodo-del-codo | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Método del potencial | metodo-del-potencial | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Método del signo del gradiente | metodo-del-signo-del-gradiente | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Método del signo del gradiente | metodo-del-signo-del-gradiente | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Método HTTP | metodo-http | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Método no paramétrico | metodo-no-parametrico | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
-| Método PARA | metodo-para | concepto | activo | básico | — | pendiente | — | 25 | ampliar, videos |
-| Método símplex | metodo-simplex | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
+| Método no paramétrico | metodo-no-parametrico | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
+| Método PARA | metodo-para | concepto | activo | básico | — | pendiente | — | 28 | ampliar, videos |
+| Método símplex | metodo-simplex | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
 | Método STAR | metodo-star | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Metodología en cascada | metodologia-en-cascada | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Metodología en cascada | metodologia-en-cascada | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Métrica ADD | metrica-add | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Métrica de satisfacción | metrica-de-satisfaccion | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Métrica lineal-fraccional | metrica-lineal-fraccional | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Métricas de DORA | metricas-de-dora | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Metropolis-Hastings | metropolis-hastings | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Metropolis-Hastings | metropolis-hastings | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
 | Mezcla de datos | mezcla-de-datos | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| Mezcla de Expertos | mezcla-de-expertos | concepto | activo | básico | — | pendiente | — | 30 | ampliar, videos |
-| Mezcla de gaussianas | mezcla-de-gaussianas | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Mezcla de Expertos | mezcla-de-expertos | concepto | activo | básico | — | pendiente | — | 31 | ampliar, videos |
+| Mezcla de gaussianas | mezcla-de-gaussianas | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
 | Mezcla de recursiones | mezcla-de-recursiones | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Micro-lote | micro-lote | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Microcontrolador | microcontrolador | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Microservicios | microservicios | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
+| Microservicios | microservicios | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
 | Microsoft Agent Framework | microsoft-agent-framework | herramienta | activo | completo | sí | 2 | 2026-12-18 | 3 | nada |
 | Microsoft Foundry | microsoft-foundry | herramienta | activo | básico | falta | pendiente | — | 17 | ampliar, tabla de tecnologías, fecha de revisión, videos |
 | Mid-training | mid-training | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Middleware de agentes | middleware-de-agentes | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
-| Migración de base de datos | migracion-de-base-de-datos | concepto | activo | básico | — | pendiente | — | 54 | ampliar, videos |
+| Migración de base de datos | migracion-de-base-de-datos | concepto | activo | básico | — | pendiente | — | 56 | ampliar, videos |
 | Minado de soluciones | minado-de-soluciones | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Minería de texto | mineria-de-texto | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
-| MinHash | minhash | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
+| Minería de texto | mineria-de-texto | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
+| MinHash | minhash | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
 | Mini-proyecto de investigación | mini-proyecto-de-investigacion | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | miniF2F | minif2f | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Minimax | minimax | concepto | activo | básico | — | pendiente | — | 23 | ampliar, videos |
-| Minimización de datos | minimizacion-de-datos | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Minimización del riesgo empírico | minimizacion-riesgo-empirico | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Minimax | minimax | concepto | activo | básico | — | pendiente | — | 24 | ampliar, videos |
+| Minimización de datos | minimizacion-de-datos | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Minimización del riesgo empírico | minimizacion-riesgo-empirico | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Mínimo cacheable | minimo-cacheable | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Mínimo privilegio | minimo-privilegio | concepto | activo | básico | — | pendiente | — | 38 | ampliar, videos |
 | Mínimos conflictos | minimos-conflictos | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Mínimos cuadrados | minimos-cuadrados | concepto | activo | básico | — | pendiente | — | 51 | ampliar, videos |
-| Mínimos cuadrados ordinarios | minimos-cuadrados-ordinarios | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Mínimos cuadrados | minimos-cuadrados | concepto | activo | básico | — | pendiente | — | 63 | ampliar, videos |
+| Mínimos cuadrados ordinarios | minimos-cuadrados-ordinarios | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Mínimos valores restantes (MRV) | mrv | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | MiniTorch | minitorch | herramienta | activo | básico | falta | pendiente | — | 6 | ampliar, tabla de tecnologías, fecha de revisión, videos |
 | MIPROv2 | miprov2 | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Mistral AI | mistral | modelo | activo | completo | — | pendiente | 2026-12-21 | 17 | videos |
+| Mistral AI | mistral | modelo | activo | completo | — | pendiente | 2026-12-21 | 18 | videos |
 | ML Metadata | ml-metadata | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | ML-DSA | ml-dsa | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | ML-KEM | ml-kem | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| MLflow | mlflow | herramienta | activo | completo | sí | 2 | 2026-12-18 | 4 | nada |
-| MLOps | mlops | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
-| MMLU | mmlu | concepto | activo | básico | — | pendiente | — | 20 | ampliar, videos |
+| MLflow | mlflow | herramienta | activo | completo | sí | 2 | 2026-12-18 | 6 | nada |
+| MLOps | mlops | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
+| MMLU | mmlu | concepto | activo | básico | — | pendiente | — | 21 | ampliar, videos |
 | mock (objeto simulado) | mock-objeto-simulado | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
-| Moda | moda | concepto | activo | básico | — | pendiente | — | 60 | ampliar, videos |
+| Moda | moda | concepto | activo | básico | — | pendiente | — | 66 | ampliar, videos |
 | Model Armor | model-armor | herramienta | activo | básico | falta | pendiente | — | 3 | ampliar, tabla de tecnologías, fecha de revisión, videos |
 | Model checking acotado | model-checking-acotado | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Model Garden | model-garden | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| Model Spec | model-spec | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Modelado causal del lenguaje | modelado-causal-del-lenguaje | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Modelado de amenazas | modelado-de-amenazas | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Modelado de lenguaje enmascarado | modelado-de-lenguaje-enmascarado | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Modelado de negocio | modelado-de-negocio | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Modelado de tópicos | modelado-de-topicos | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Modelado de tópicos | modelado-de-topicos | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Modelfile (Ollama) | modelfile | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Modelo aditivo generalizado | modelo-aditivo-generalizado | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Modelo aditivo generalizado | modelo-aditivo-generalizado | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Modelo ARMA | modelo-arma | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
-| Modelo autorregresivo | modelo-autorregresivo | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
-| Modelo base | modelo-base | concepto | activo | básico | — | pendiente | — | 57 | ampliar, videos |
+| Modelo autorregresivo | modelo-autorregresivo | concepto | activo | básico | — | pendiente | — | 16 | ampliar, videos |
+| Modelo base | modelo-base | concepto | activo | básico | — | pendiente | — | 59 | ampliar, videos |
 | Modelo C4 | modelo-c4 | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Modelo causal estructural | modelo-causal-estructural | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Modelo causal estructural | modelo-causal-estructural | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Modelo crudo | modelo-crudo | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Modelo dar para recibir | modelo-dar-para-recibir | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Modelo de bicicleta | modelo-de-bicicleta | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Modelo de Bradley-Terry | modelo-de-bradley-terry | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
+| Modelo de Bradley-Terry | modelo-de-bradley-terry | concepto | activo | básico | — | pendiente | — | 15 | ampliar, videos |
 | Modelo de calidad ISO/IEC 25010 | modelo-de-calidad-iso-25010 | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Modelo de cascada independiente | modelo-de-cascada-independiente | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Modelo de chat | modelo-de-chat | concepto | activo | básico | — | pendiente | — | 25 | ampliar, videos |
-| Modelo de consistencia | modelo-de-consistencia | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Modelo de decisión | modelo-de-decision | concepto | activo | completo | — | pendiente | — | 2 | videos |
-| Modelo de difusión | modelo-de-difusion | concepto | activo | básico | — | pendiente | — | 30 | ampliar, videos |
+| Modelo de consistencia | modelo-de-consistencia | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Modelo de Cox | modelo-de-cox | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Modelo de decisión | modelo-de-decision | concepto | activo | completo | — | pendiente | — | 3 | videos |
+| Modelo de difusión | modelo-de-difusion | concepto | activo | básico | — | pendiente | — | 34 | ampliar, videos |
 | Modelo de dinámica inversa | modelo-de-dinamica-inversa | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Modelo de dominio | modelo-de-dominio | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Modelo de ejemplares | modelo-de-ejemplares | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Modelo de embeddings | modelo-de-embeddings | concepto | activo | básico | — | pendiente | — | 50 | ampliar, videos |
-| Modelo de espacio de estados | modelo-de-espacio-de-estados | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
+| Modelo de embeddings | modelo-de-embeddings | concepto | activo | básico | — | pendiente | — | 52 | ampliar, videos |
+| Modelo de espacio de estados | modelo-de-espacio-de-estados | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
 | Modelo de factores latentes | modelo-de-factores-latentes | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Modelo de frontera | modelo-de-frontera | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
 | Modelo de Hodgkin-Huxley | modelo-de-hodgkin-huxley | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Modelo de Jukes-Cantor | modelo-de-jukes-cantor | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Modelo de lenguaje | modelo-de-lenguaje | concepto | activo | básico | — | 2 | — | 454 | ampliar |
+| Modelo de lenguaje | modelo-de-lenguaje | concepto | activo | básico | — | 2 | — | 484 | ampliar |
 | Modelo de lenguaje de proteínas | modelo-de-lenguaje-de-proteinas | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Modelo de lenguaje hablado | modelo-de-lenguaje-hablado | concepto | activo | completo | — | pendiente | — | 1 | videos |
 | Modelo de lenguaje neuronal | modelo-de-lenguaje-neuronal | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Modelo de lenguaje y visión (VLM) | modelo-de-lenguaje-y-vision | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Modelo de nivel de pulsaciones | modelo-de-nivel-de-pulsaciones | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Modelo de Plackett-Luce | modelo-de-plackett-luce | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Modelo de razonamiento | modelo-de-razonamiento | concepto | activo | básico | — | pendiente | — | 15 | ampliar, videos |
-| Modelo de recompensa | modelo-de-recompensa | concepto | activo | básico | — | pendiente | — | 23 | ampliar, videos |
-| Modelo de recompensa de proceso | modelo-de-recompensa-de-proceso | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| Modelo de sensor | modelo-de-sensor | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Modelo de razonamiento | modelo-de-razonamiento | concepto | activo | básico | — | pendiente | — | 16 | ampliar, videos |
+| Modelo de recompensa | modelo-de-recompensa | concepto | activo | básico | — | pendiente | — | 25 | ampliar, videos |
+| Modelo de recompensa de proceso | modelo-de-recompensa-de-proceso | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Modelo de sensor | modelo-de-sensor | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Modelo de Thurstone | modelo-de-thurstone | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Modelo de transición | modelo-de-transicion | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
-| Modelo del mundo | modelo-del-mundo | concepto | activo | básico | — | pendiente | — | 17 | ampliar, videos |
-| Modelo denso | modelo-denso | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
-| Modelo discriminativo | modelo-discriminativo | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| Modelo estenopeico | modelo-estenopeico | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
+| Modelo del mundo | modelo-del-mundo | concepto | activo | básico | — | pendiente | — | 19 | ampliar, videos |
+| Modelo denso | modelo-denso | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
+| Modelo discriminativo | modelo-discriminativo | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
+| Modelo estenopeico | modelo-estenopeico | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
 | Modelo full-duplex | modelo-full-duplex | concepto | activo | básico | — | pendiente | — | 0 | ampliar, videos |
-| Modelo fundacional | modelo-fundacional | concepto | activo | básico | — | pendiente | — | 27 | ampliar, videos |
+| Modelo fundacional | modelo-fundacional | concepto | activo | básico | — | pendiente | — | 29 | ampliar, videos |
 | Modelo general de usuario (GUM) | modelo-general-de-usuario | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Modelo gráfico probabilístico | modelo-grafico-probabilistico | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Modelo gráfico probabilístico | modelo-grafico-probabilistico | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Modelo híbrido CNN-Transformer | modelo-hibrido-cnn-transformer | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Modelo inverso del sensor | modelo-inverso-del-sensor | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Modelo local | modelo-local | concepto | activo | básico | — | pendiente | — | 20 | ampliar, videos |
-| Modelo no paramétrico | modelo-no-parametrico | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Modelo oculto de Markov (HMM) | modelo-oculto-de-markov | concepto | activo | básico | — | pendiente | — | 25 | ampliar, videos |
+| Modelo local | modelo-local | concepto | activo | básico | — | pendiente | — | 21 | ampliar, videos |
+| Modelo no paramétrico | modelo-no-parametrico | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Modelo oculto de Markov (HMM) | modelo-oculto-de-markov | concepto | activo | básico | — | pendiente | — | 34 | ampliar, videos |
 | Modelo omni | modelo-omni | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Modelo paramétrico | modelo-parametrico | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Modelo preentrenado | modelo-preentrenado | concepto | activo | básico | — | pendiente | — | 33 | ampliar, videos |
+| Modelo paramétrico | modelo-parametrico | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| Modelo preentrenado | modelo-preentrenado | concepto | activo | básico | — | pendiente | — | 34 | ampliar, videos |
 | Modelo propietario (cerrado) | modelo-propietario | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
-| Modelo relacional | modelo-relacional | concepto | activo | básico | — | pendiente | — | 28 | ampliar, videos |
+| Modelo relacional | modelo-relacional | concepto | activo | básico | — | pendiente | — | 30 | ampliar, videos |
 | Modelo remoto | modelo-remoto | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Modelo semántico | modelo-semantico | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Modelo solo codificador | modelo-solo-codificador | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Modelo solo decodificador | modelo-solo-decodificador | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
-| Modelo sustituto | modelo-sustituto | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Modelo sustituto | modelo-sustituto | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Modelo uniciclo | modelo-uniciclo | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Modelo visión-lenguaje-acción | modelo-vision-lenguaje-accion | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | ModelRetry | model-retry | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
@@ -2200,12 +2253,13 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | Módulo electivo | modulo-electivo | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Modus ponens | modus-ponens | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Momento ajá | momento-aja | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Momento de Nesterov | momento-de-nesterov | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Momento de predicción | momento-de-prediccion | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Momento de Nesterov | momento-de-nesterov | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Momento de predicción | momento-de-prediccion | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Monitoreo de ejecución | monitoreo-de-ejecucion | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Monitoreo de modelos | monitoreo-de-modelos | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Monólogo interno | monologo-interno | concepto | activo | completo | — | pendiente | — | 1 | videos |
 | Monotributo | monotributo | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
+| Monte Carlo hamiltoniano | monte-carlo-hamiltoniano | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Montículo | monticulo | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
 | MOOC (curso online masivo y abierto) | mooc | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
 | Moralización | moralizacion | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
@@ -2213,81 +2267,85 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | Motor de inferencia | motor-de-inferencia | concepto | activo | básico | — | pendiente | — | 14 | ampliar, videos |
 | Motor de reglas | motor-de-reglas | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | MoveIt | moveit | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
-| MPhil | mphil | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
-| MQTT | mqtt | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| MPhil | mphil | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
+| MQTT | mqtt | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | MRR (rango recíproco medio) | mrr | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
 | Muestreo a priori | muestreo-a-priori | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Muestreo de Gibbs | muestreo-de-gibbs | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| Muestreo de Gibbs | muestreo-de-gibbs | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
+| Muestreo de Gibbs colapsado | muestreo-de-gibbs-colapsado | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Muestreo de reservorio | muestreo-de-reservorio | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Muestreo de Thompson | muestreo-de-thompson | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Muestreo de Thompson | muestreo-de-thompson | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Muestreo dinámico | muestreo-dinamico | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Muestreo especulativo | muestreo-especulativo | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
+| Muestreo especulativo | muestreo-especulativo | concepto | activo | básico | — | pendiente | — | 14 | ampliar, videos |
 | Muestreo negativo | muestreo-negativo | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Muestreo por conglomerados | muestreo-por-conglomerados | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Muestreo por importancia | muestreo-por-importancia | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| Muestreo por rechazo | muestreo-por-rechazo | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| Muestreo top-p | muestreo-top-p | concepto | activo | básico | — | pendiente | — | 34 | ampliar, videos |
-| Multicolinealidad | multicolinealidad | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Muestreo por importancia | muestreo-por-importancia | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
+| Muestreo por rechazo | muestreo-por-rechazo | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Muestreo top-p | muestreo-top-p | concepto | activo | básico | — | pendiente | — | 36 | ampliar, videos |
+| Multicolinealidad | multicolinealidad | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
 | MultiIndex | multiindex | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Multimodal | multimodal | concepto | activo | básico | — | pendiente | — | 49 | ampliar, videos |
+| Multimodal | multimodal | concepto | activo | básico | — | pendiente | — | 56 | ampliar, videos |
 | Multiplicación de filas en un join | multiplicacion-de-filas-en-join | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Multiplicador de cómputo | multiplicador-de-computo | concepto | activo | completo | — | pendiente | — | 0 | videos |
-| Multiplicador de Lagrange | multiplicador-de-lagrange | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
+| Multiplicador de Lagrange | multiplicador-de-lagrange | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
 | Multiplicar y acumular | multiplicar-y-acumular | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Multiprocesador de streaming (SM) | multiprocesador-de-streaming | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Multitenencia | multitenencia | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Multitenencia | multitenencia | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Mundo de bloques | mundo-de-bloques | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Muon | muon | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Mutabilidad | mutabilidad | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | MVVM | mvvm | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| N-grama | n-grama | concepto | activo | básico | — | pendiente | — | 47 | ampliar, videos |
+| N-grama | n-grama | concepto | activo | básico | — | pendiente | — | 53 | ampliar, videos |
 | N-gramas de caracteres | n-gramas-de-caracteres | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | n8n | n8n | herramienta | activo | completo | sí | 2 | 2026-12-18 | 20 | nada |
-| Naive Bayes | naive-bayes | concepto | activo | básico | — | pendiente | — | 17 | ampliar, videos |
+| Naive Bayes | naive-bayes | concepto | activo | básico | — | pendiente | — | 19 | ampliar, videos |
 | Name mangling | name-mangling | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Namespace (de un índice vectorial) | namespace-vectorial | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| NASA-TLX | nasa-tlx | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Nav2 | nav2 | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Navegador en la nube | navegador-en-la-nube | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | NCCL | nccl | herramienta | activo | básico | falta | pendiente | — | 4 | ampliar, tabla de tecnologías, fecha de revisión, videos |
-| nDCG | ndcg | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| nDCG | ndcg | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | NDVI | ndvi | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Negación por falla | negacion-por-falla | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Negación por falla | negacion-por-falla | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Neo4j | neo4j | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | NetworkX | networkx | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Neuroevolución | neuroevolucion | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Neurona artificial | neurona-artificial | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
-| Neurona polisemántica | neurona-polisemantica | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Neurona polisemántica | neurona-polisemantica | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Newton-Euler recursivo | newton-euler-recursivo | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | NIST AI RMF (marco de riesgos de IA) | nist-ai-rmf | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
-| Nivel de aislamiento | nivel-de-aislamiento | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Nivel de aislamiento | nivel-de-aislamiento | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Nivel de autonomía (de un agente) | nivel-de-autonomia | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Nivel de esfuerzo | nivel-de-esfuerzo | concepto | activo | básico | — | pendiente | — | 24 | ampliar, videos |
-| Nivel de significación | nivel-de-significacion | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| Nivel de significación | nivel-de-significacion | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
 | Niveles de análisis de Marr | niveles-de-marr | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | nn.Module | nn-module | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Nodo con ciclo de vida | nodo-con-ciclo-de-vida | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Nodo de decisión | nodo-de-decision | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Nodo de n8n | nodo-n8n | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | Nodo de ROS | nodo-ros | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Norma de un vector | norma-de-un-vector | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| Norma de un vector | norma-de-un-vector | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
+| Norma nuclear | norma-nuclear | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Normalización de bases de datos | normalizacion-bd | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
 | Normalización de capa | normalizacion-de-capa | concepto | activo | básico | — | pendiente | — | 14 | ampliar, videos |
-| Normalización por largo de documento | normalizacion-por-largo-de-documento | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Normalización de texto | normalizacion-de-texto | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Normalización por largo de documento | normalizacion-por-largo-de-documento | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Normalización por lotes | normalizacion-por-lotes | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
 | Normalización Unicode NFKC | normalizacion-unicode-nfkc | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| NoSQL (bases de datos no relacionales) | nosql | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
-| Nota diaria | nota-diaria | concepto | activo | básico | — | pendiente | — | 60 | ampliar, videos |
-| Notación O grande | notacion-o-grande | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
-| NP-completo | np-completo | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
-| NP-difícil | np-dificil | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
-| Nube de puntos | nube-de-puntos | concepto | activo | básico | — | pendiente | — | 19 | ampliar, videos |
+| NoSQL (bases de datos no relacionales) | nosql | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
+| Nota diaria | nota-diaria | concepto | activo | básico | — | pendiente | — | 64 | ampliar, videos |
+| Notación O grande | notacion-o-grande | concepto | activo | básico | — | pendiente | — | 14 | ampliar, videos |
+| NP-completo | np-completo | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
+| NP-difícil | np-dificil | concepto | activo | básico | — | pendiente | — | 15 | ampliar, videos |
+| Nube de puntos | nube-de-puntos | concepto | activo | básico | — | pendiente | — | 20 | ampliar, videos |
 | Núcleo de confianza | nucleo-de-confianza | concepto | activo | completo | — | pendiente | — | 1 | videos |
 | Núcleo de Jupyter | nucleo-de-jupyter | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Numericalización | numericalizacion | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Número de condición | numero-de-condicion | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
+| Número de condición | numero-de-condicion | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
 | Número de Froude | numero-de-froude | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Número mágico | numero-magico | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| NumPy | numpy | herramienta | activo | básico | falta | 2 | — | 371 | ampliar, tabla de tecnologías, fecha de revisión |
+| NumPy | numpy | herramienta | activo | básico | falta | 2 | — | 396 | ampliar, tabla de tecnologías, fecha de revisión |
 | OAuth 2.0 | oauth-2 | concepto | activo | básico | — | pendiente | — | 17 | ampliar, videos |
 | OBIA | obia | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Objetivo de nivel de servicio (SLO) | slo | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
@@ -2305,39 +2363,39 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | Odometría visual | odometria-visual | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | OEE | oee | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Ojo por ojo | ojo-por-ojo | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| OLAP | olap | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| OLAP | olap | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Ollama | ollama | herramienta | activo | básico | falta | pendiente | — | 12 | ampliar, tabla de tecnologías, fecha de revisión, videos |
 | Olor de código | olor-de-codigo | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | OLTP | oltp | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
 | Olvido catastrófico | olvido-catastrofico | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | ONNX | onnx | herramienta | activo | básico | falta | pendiente | — | 6 | ampliar, tabla de tecnologías, fecha de revisión, videos |
-| Ontología | ontologia | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
-| OpenAI | openai | empresa | activo | completo | — | 2 | 2026-12-18 | 181 | nada |
+| Ontología | ontologia | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
+| OpenAI | openai | empresa | activo | completo | — | 2 | 2026-12-18 | 184 | nada |
 | OpenAPI | openapi | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
 | OpenTelemetry | opentelemetry | herramienta | activo | básico | falta | pendiente | — | 12 | ampliar, tabla de tecnologías, fecha de revisión, videos |
-| Operación colectiva | operacion-colectiva | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
+| Operación colectiva | operacion-colectiva | concepto | activo | básico | — | pendiente | — | 16 | ampliar, videos |
 | Operación elemento a elemento | operacion-elemento-a-elemento | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
 | Operador de Sobel | operador-de-sobel | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Operador morsa | operador-morsa | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Operador proximal | operador-proximal | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Operador proximal | operador-proximal | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | OPRO | opro | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Optimización bayesiana | optimizacion-bayesiana | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
+| Optimización bayesiana | optimizacion-bayesiana | concepto | activo | básico | — | pendiente | — | 17 | ampliar, videos |
 | Optimización de calidad-diversidad | calidad-diversidad | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Optimización de prompts | optimizacion-de-prompts | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Optimización multiobjetivo | optimizacion-multiobjetivo | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Optimización robusta | optimizacion-robusta | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Optimización robusta | optimizacion-robusta | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Optimización topológica | optimizacion-topologica | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Optimizador Adam | optimizador-adam | concepto | activo | básico | — | pendiente | — | 47 | ampliar, videos |
-| Optimizador de consultas | optimizador-de-consultas | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
+| Optimizador Adam | optimizador-adam | concepto | activo | básico | — | pendiente | — | 49 | ampliar, videos |
+| Optimizador de consultas | optimizador-de-consultas | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
 | Optimizador de DSPy | optimizador-dspy | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Optimizador paginado | optimizador-paginado | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Óptimo de Pareto | optimo-de-pareto | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Óptimo local | optimo-local | concepto | activo | básico | — | pendiente | — | 41 | ampliar, videos |
+| Óptimo local | optimo-local | concepto | activo | básico | — | pendiente | — | 45 | ampliar, videos |
 | Oración de relativo | oracion-de-relativo | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Oráculo de tests | oraculo-de-tests | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Orden de resolución de métodos | orden-de-resolucion-de-metodos | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
 | Orden lógico de ejecución | orden-logico-de-ejecucion | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Orden parcial | orden-parcial | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Orden parcial | orden-parcial | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Ordenamiento de burbuja | ordenamiento-de-burbuja | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Ordenamiento estable | ordenamiento-estable | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Ordenamiento por inserción | ordenamiento-por-insercion | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
@@ -2351,48 +2409,48 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | Ortogonalización | ortogonalizacion | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | OSS Scanner | oss-scanner | herramienta | activo | completo | sí | pendiente | 2026-12-24 | 1 | videos |
 | OWASP Top 10 | owasp-top-10 | concepto | activo | básico | — | pendiente | — | 25 | ampliar, videos |
-| P-hacking | p-hacking | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
-| PageRank | pagerank | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
-| Paginación | paginacion | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
+| P-hacking | p-hacking | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
+| PageRank | pagerank | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
+| Paginación | paginacion | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
 | Paginación de memoria | paginacion-de-memoria | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Palabra fuera de vocabulario | palabra-fuera-de-vocabulario | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Palabras clave de requisitos (RFC 2119) | palabras-clave-de-requisitos | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Palabras vacías | palabras-vacias | concepto | activo | básico | — | pendiente | — | 17 | ampliar, videos |
+| Palabras vacías | palabras-vacias | concepto | activo | básico | — | pendiente | — | 20 | ampliar, videos |
 | Pallas | pallas | herramienta | activo | básico | falta | pendiente | — | 3 | ampliar, tabla de tecnologías, fecha de revisión, videos |
-| pandas | pandas | herramienta | activo | básico | falta | pendiente | — | 73 | ampliar, tabla de tecnologías, fecha de revisión, videos |
+| pandas | pandas | herramienta | activo | básico | falta | pendiente | — | 75 | ampliar, tabla de tecnologías, fecha de revisión, videos |
 | Paper MCP | paper-mcp | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Paper y arXiv | paper-arxiv | concepto | activo | básico | — | 2 | — | 263 | ampliar |
+| Paper y arXiv | paper-arxiv | concepto | activo | básico | — | 2 | — | 289 | ampliar |
 | Paper2Agent | paper2agent | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | paquete alucinado | paquete-alucinado | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Paquete de ROS | paquete-de-ros | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Paquete de SSIS | paquete-ssis | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Parada prematura del agente | parada-prematura-del-agente | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Parada temprana | parada-temprana | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
+| Parada temprana | parada-temprana | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
 | Paradigma de programación | paradigma-de-programacion | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Paradoja de Braess | paradoja-de-braess | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Paradoja de la exactitud | paradoja-de-la-exactitud | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Paradoja de Simpson | paradoja-de-simpson | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| Paráfrasis | parafrasis | concepto | activo | básico | — | pendiente | — | 29 | ampliar, videos |
+| Paradoja de Simpson | paradoja-de-simpson | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Paráfrasis | parafrasis | concepto | activo | básico | — | pendiente | — | 30 | ampliar, videos |
 | Paralelismo de contexto | paralelismo-de-contexto | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Paralelismo de datos | paralelismo-de-datos | concepto | activo | básico | — | pendiente | — | 27 | ampliar, videos |
+| Paralelismo de datos | paralelismo-de-datos | concepto | activo | básico | — | pendiente | — | 28 | ampliar, videos |
 | Paralelismo de expertos | paralelismo-de-expertos | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | Paralelismo de modelo | paralelismo-de-modelo | concepto | activo | básico | — | pendiente | — | 20 | ampliar, videos |
 | Paralelización por votación | paralelizacion-por-votacion | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Parametrización estándar | parametrizacion-estandar | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Parametrización temporal | parametrizacion-temporal | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Parámetro tool_choice | parametro-tool-choice | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
-| Parámetros | parametros | concepto | activo | básico | — | 2 | — | 522 | ampliar |
+| Parámetros | parametros | concepto | activo | básico | — | 2 | — | 574 | ampliar |
 | Parámetros activos | parametros-activos | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
-| Parámetros compartidos | parametros-compartidos | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
+| Parámetros compartidos | parametros-compartidos | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
 | Parámetros de consulta | parametros-de-consulta | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Parámetros sin embeddings | parametros-sin-embeddings | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Paratexto | paratexto | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Parche de imagen | parche-de-imagen | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Parche de seguridad | parche-de-seguridad | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Parche dorado | parche-dorado | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Parcheo de activaciones | parcheo-de-activaciones | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Parcialmente observable | parcialmente-observable | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
-| Paridad demográfica | paridad-demografica | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
+| Parcheo de activaciones | parcheo-de-activaciones | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Parcialmente observable | parcialmente-observable | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
+| Paridad demográfica | paridad-demografica | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
 | Paridad entre implementaciones | paridad-entre-implementaciones | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Parquet | parquet | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
 | Parte interesada (stakeholder) | parte-interesada | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
@@ -2415,29 +2473,29 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | Patrón Repository | patron-repository | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Patrón Strangler Fig | patron-strangler-fig | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Patrón Strategy | patron-strategy | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Patrón supervisor (multiagente) | patron-supervisor | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Patrón supervisor (multiagente) | patron-supervisor | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Patrones de diseño agénticos | patrones-de-diseno-agenticos | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Patrones de Hearst | patrones-de-hearst | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | PDDL | pddl | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | PEAS | peas | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Pedido de aclaración | pedido-de-aclaracion | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Pedido de evidencia | pedido-de-evidencia | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| PEFT (ajuste fino eficiente en parámetros) | peft | concepto | activo | básico | — | pendiente | — | 14 | ampliar, videos |
-| Penalización por longitud | penalizacion-por-longitud | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| PEFT (ajuste fino eficiente en parámetros) | peft | concepto | activo | básico | — | pendiente | — | 15 | ampliar, videos |
+| Penalización por longitud | penalizacion-por-longitud | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Péndulo invertido con resorte (SLIP) | pendulo-invertido-con-resorte | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Péndulo invertido móvil | pendulo-invertido-movil | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Pensamiento adaptativo | pensamiento-adaptativo | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Pensamiento de diseño | pensamiento-de-diseno | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Pensamiento extendido | pensamiento-extendido | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
-| Percepción | percepcion | concepto | activo | básico | — | pendiente | — | 115 | ampliar, videos |
-| Perceptrón | perceptron | concepto | activo | básico | — | pendiente | — | 16 | ampliar, videos |
-| Perceptrón multicapa (MLP) | perceptron-multicapa | concepto | activo | básico | — | pendiente | — | 30 | ampliar, videos |
+| Percepción | percepcion | concepto | activo | básico | — | pendiente | — | 126 | ampliar, videos |
+| Perceptrón | perceptron | concepto | activo | básico | — | pendiente | — | 17 | ampliar, videos |
+| Perceptrón multicapa (MLP) | perceptron-multicapa | concepto | activo | básico | — | pendiente | — | 31 | ampliar, videos |
 | Perceptrón multiclase | perceptron-multiclase | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Perceptrón promediado | perceptron-promediado | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Pérdida bisagra | perdida-bisagra | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Pérdida bisagra | perdida-bisagra | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Pérdida de balanceo (MoE) | perdida-de-balanceo-moe | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Pérdida de tripletes | perdida-de-tripletes | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Pérdida de validación | perdida-de-validacion | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
+| Pérdida de validación | perdida-de-validacion | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
 | Pérdida irreducible | perdida-irreducible | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Pérdida solo en la respuesta | perdida-solo-respuesta | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Perdido en el medio | perdido-en-el-medio | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
@@ -2449,21 +2507,21 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | Perfilado de datos | perfilado-de-datos | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Período de recuperación | periodo-de-recuperacion | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Permanencia de objetos | permanencia-de-objetos | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Permutación | permutacion | concepto | activo | básico | — | pendiente | — | 24 | ampliar, videos |
-| Perplejidad | perplejidad | concepto | activo | básico | — | pendiente | — | 31 | ampliar, videos |
+| Permutación | permutacion | concepto | activo | básico | — | pendiente | — | 29 | ampliar, videos |
+| Perplejidad | perplejidad | concepto | activo | básico | — | pendiente | — | 35 | ampliar, videos |
 | Persecución pura | persecucion-pura | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Persistencia de modelos | persistencia-de-modelos | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Persistencia del índice | persistencia-del-indice | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Persona-Tarea-Contexto (ficha de un agente) | persona-tarea-contexto | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Peso de importancia | peso-de-importancia | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Peso de importancia | peso-de-importancia | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Peso muestral | peso-muestral | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Pesos abiertos | pesos-abiertos | concepto | activo | básico | — | pendiente | — | 64 | ampliar, videos |
-| Pesos multiplicativos | pesos-multiplicativos | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Pesos multiplicativos | pesos-multiplicativos | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | pgvector | pgvector | herramienta | activo | completo | sí | 2 | 2026-12-18 | 17 | nada |
-| Pig Latin | pig-latin | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Pig Latin | pig-latin | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Pila de contexto | pila-de-contexto | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Pila de llamadas | pila-de-llamadas | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
-| Pila TCP/IP | pila-tcp-ip | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Pila de llamadas | pila-de-llamadas | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
+| Pila TCP/IP | pila-tcp-ip | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Piloto en sombra | piloto-en-sombra | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Pinecone | pinecone | herramienta | activo | completo | sí | 2 | 2026-12-18 | 17 | nada |
 | Pipeline de ML | pipeline-de-ml | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
@@ -2474,8 +2532,8 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | Pipeline multi-índice | pipeline-multi-indice | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Pirámide de Minto | piramide-de-minto | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Pirámide de pruebas | piramide-de-pruebas | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Pitch | pitch | concepto | activo | básico | — | pendiente | — | 16 | ampliar, videos |
-| Píxel | pixel | concepto | activo | básico | — | pendiente | — | 88 | ampliar, videos |
+| Pitch | pitch | concepto | activo | básico | — | pendiente | — | 18 | ampliar, videos |
+| Píxel | pixel | concepto | activo | básico | — | pendiente | — | 96 | ampliar, videos |
 | PKCE | pkce | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Plagio en mosaico | plagio-en-mosaico | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Plan B de demo | plan-b-de-demo | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
@@ -2499,12 +2557,13 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | Plataforma de Stewart-Gough | plataforma-de-stewart-gough | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Playwright MCP | playwright-mcp | herramienta | activo | básico | falta | pendiente | — | 3 | ampliar, tabla de tecnologías, fecha de revisión, videos |
 | pLDDT | plddt | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Plegado de consultas | plegado-de-consultas | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| Plegado de constantes | plegado-de-constantes | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Plegado de consultas | plegado-de-consultas | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Plugin | plugin | concepto | activo | básico | — | pendiente | — | 40 | ampliar, videos |
 | PnP (Perspective-n-Point) | perspective-n-point | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Pod | pod | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| Pod | pod | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Poda alfa-beta | poda-alfa-beta | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Poda de modelos | poda-de-modelos | concepto | activo | básico | — | pendiente | — | 26 | ampliar, videos |
+| Poda de modelos | poda-de-modelos | concepto | activo | básico | — | pendiente | — | 30 | ampliar, videos |
 | Poda de particiones | poda-de-particiones | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Poda de salidas de herramientas | poda-de-salidas-de-herramientas | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Poda estructurada | poda-estructurada | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
@@ -2515,54 +2574,54 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | Política de observación | politica-de-observacion | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Política de reentrenamiento | politica-de-reentrenamiento | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Política de referencia | politica-de-referencia | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Política del agente | politica-del-agente | concepto | activo | básico | — | pendiente | — | 25 | ampliar, videos |
+| Política del agente | politica-del-agente | concepto | activo | básico | — | pendiente | — | 26 | ampliar, videos |
 | Política del mismo origen | politica-del-mismo-origen | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Política generalista | politica-generalista | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Política óptima | politica-optima | concepto | activo | básico | — | pendiente | — | 16 | ampliar, videos |
-| POMDP | pomdp | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
+| Política óptima | politica-optima | concepto | activo | básico | — | pendiente | — | 20 | ampliar, videos |
+| POMDP | pomdp | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
 | Ponderación por verosimilitud | ponderacion-por-verosimilitud | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Pooling | pooling | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
+| Pooling | pooling | concepto | activo | básico | — | pendiente | — | 18 | ampliar, videos |
 | Pooling promedio | pooling-promedio | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Por qué ahora | por-que-ahora | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
+| Por qué ahora | por-que-ahora | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
 | Portfolio | portfolio | concepto | activo | básico | — | pendiente | — | 21 | ampliar, videos |
-| Post-entrenamiento | post-entrenamiento | concepto | activo | básico | — | pendiente | — | 35 | ampliar, videos |
+| Post-entrenamiento | post-entrenamiento | concepto | activo | básico | — | pendiente | — | 37 | ampliar, videos |
 | Póster académico | poster-academico | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Póster científico | poster-cientifico | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Potencia estadística | potencia-estadistica | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Potencia estadística | potencia-estadistica | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Potenciación del gradiente | potenciacion-del-gradiente | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
 | Power BI Service | power-bi-service | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Power Query | power-query | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
-| PPO | ppo | concepto | activo | básico | — | pendiente | — | 24 | ampliar, videos |
+| PPO | ppo | concepto | activo | básico | — | pendiente | — | 25 | ampliar, videos |
 | Pre-norm | pre-norm | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Pre-tokenización | pre-tokenizacion | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Prealimentación | prealimentacion | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Precedencia de configuración | precedencia-de-configuracion | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Precedencia de reglas de permiso | precedencia-de-reglas-de-permiso | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Precio por tramos de largo de prompt | precio-por-tramos-de-largo-de-prompt | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Precisión (precision) | precision-metrica | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
+| Precisión (precision) | precision-metrica | concepto | activo | básico | — | pendiente | — | 14 | ampliar, videos |
 | Precisión de citas | precision-de-citas | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Precisión de contexto | precision-de-contexto | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Precisión de llamadas a herramientas | precision-de-llamadas-a-herramientas | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Precisión en k | precision-at-k | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Precisión promedio | precision-promedio | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| Precisión en k | precision-at-k | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Precisión promedio | precision-promedio | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Precondición | precondicion | concepto | activo | básico | — | pendiente | — | 14 | ampliar, videos |
-| Predecir y optimizar | predecir-y-optimizar | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Predecir y optimizar | predecir-y-optimizar | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Predicción de la próxima acción | prediccion-de-la-proxima-accion | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Predicción de la siguiente oración | prediccion-de-la-siguiente-oracion | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Predicción de la siguiente oración | prediccion-de-la-siguiente-oracion | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Predicción de saltos | prediccion-de-saltos | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Predicción de trayectorias | prediccion-de-trayectorias | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Predicción multitoken | prediccion-multitoken | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Preentrenamiento | preentrenamiento | concepto | activo | básico | — | pendiente | — | 76 | ampliar, videos |
+| Preentrenamiento | preentrenamiento | concepto | activo | básico | — | pendiente | — | 83 | ampliar, videos |
 | Prefill | prefill | concepto | activo | básico | — | pendiente | — | 15 | ampliar, videos |
 | Prefill por partes | prefill-por-partes | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Pregunta de doble cañón | pregunta-de-doble-canon | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Pregunta de investigación | pregunta-de-investigacion | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
+| Pregunta de investigación | pregunta-de-investigacion | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
 | Pregunta de negocio | pregunta-de-negocio | concepto | activo | básico | — | pendiente | — | 16 | ampliar, videos |
 | Presencia informativa | presencia-informativa | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Presupuesto de atención | presupuesto-de-atencion | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Presupuesto de contexto | presupuesto-de-contexto | concepto | activo | básico | — | pendiente | — | 22 | ampliar, videos |
 | Primitivas de MCP | primitiva-mcp | concepto | activo | básico | — | pendiente | — | 22 | ampliar, videos |
-| Principio de inclusión y exclusión | principio-de-inclusion-exclusion | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Principio de inclusión y exclusión | principio-de-inclusion-exclusion | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Principio de localidad | principio-de-localidad | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Principio del palomar | principio-del-palomar | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Principio del tamaño | principio-del-tamano | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
@@ -2571,256 +2630,266 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | Prior conjugado | prior-conjugado | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Priorización de contexto | priorizacion-de-contexto | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Priorización MoSCoW | priorizacion-moscow | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Privacidad al usar IA | privacidad-ia | concepto | activo | básico | — | pendiente | — | 116 | ampliar, videos |
-| Privacidad diferencial | privacidad-diferencial | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
+| Privacidad al usar IA | privacidad-ia | concepto | activo | básico | — | pendiente | — | 125 | ampliar, videos |
+| Privacidad diferencial | privacidad-diferencial | concepto | activo | básico | — | pendiente | — | 16 | ampliar, videos |
 | Private Service Connect | private-service-connect | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Probabilidad a posteriori | probabilidad-a-posteriori | concepto | activo | básico | — | pendiente | — | 86 | ampliar, videos |
-| Probabilidad a priori | probabilidad-a-priori | concepto | activo | básico | — | pendiente | — | 31 | ampliar, videos |
-| Probabilidad condicional | probabilidad-condicional | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
+| Probabilidad a posteriori | probabilidad-a-posteriori | concepto | activo | básico | — | pendiente | — | 99 | ampliar, videos |
+| Probabilidad a priori | probabilidad-a-priori | concepto | activo | básico | — | pendiente | — | 44 | ampliar, videos |
+| Probabilidad condicional | probabilidad-condicional | concepto | activo | básico | — | pendiente | — | 19 | ampliar, videos |
 | Probabilidad neutral al riesgo | probabilidad-neutral-al-riesgo | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Problema AdWords | problema-adwords | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Problema AdWords | problema-adwords | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Problema de apertura | problema-de-apertura | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Problema de la parada | problema-de-la-parada | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Problema de la parada | problema-de-la-parada | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Problema de satisfacción de restricciones (CSP) | csp | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
 | Problema del marco | problema-del-marco | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Problema relajado | problema-relajado | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Problema SAT | problema-sat | concepto | activo | básico | — | pendiente | — | 15 | ampliar, videos |
-| Problema XOR | problema-xor | concepto | activo | básico | — | pendiente | — | 18 | ampliar, videos |
+| Problema SAT | problema-sat | concepto | activo | básico | — | pendiente | — | 16 | ampliar, videos |
+| Problema XOR | problema-xor | concepto | activo | básico | — | pendiente | — | 21 | ampliar, videos |
 | Procedencia de datos | procedencia-de-datos | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Procesamiento incremental | procesamiento-incremental | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Procesamiento masivamente paralelo | procesamiento-masivamente-paralelo | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Procesamiento por lotes (batch) | procesamiento-por-lotes | concepto | activo | básico | — | pendiente | — | 27 | ampliar, videos |
+| Procesamiento masivamente paralelo | procesamiento-masivamente-paralelo | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Procesamiento por lotes (batch) | procesamiento-por-lotes | concepto | activo | básico | — | pendiente | — | 29 | ampliar, videos |
 | Procesamiento Privado (WhatsApp) | procesamiento-privado | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Proceso (sistema operativo) | proceso-so | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Proceso candidato | proceso-candidato | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Proceso de decisión de Markov (MDP) | proceso-de-decision-de-markov | concepto | activo | básico | — | pendiente | — | 34 | ampliar, videos |
+| Proceso de decisión de Markov (MDP) | proceso-de-decision-de-markov | concepto | activo | básico | — | pendiente | — | 42 | ampliar, videos |
+| Proceso de Dirichlet | proceso-de-dirichlet | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
 | Proceso de negocio | proceso-de-negocio | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
-| Proceso gaussiano | proceso-gaussiano | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
+| Proceso del restaurante chino | proceso-del-restaurante-chino | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Proceso estocástico | proceso-estocastico | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Proceso gaussiano | proceso-gaussiano | concepto | activo | básico | — | pendiente | — | 23 | ampliar, videos |
 | Proceso KDD | proceso-kdd | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
 | Product backlog | product-backlog | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Producto cartesiano | producto-cartesiano | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | Producto de exponenciales (PoE) | producto-de-exponenciales | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
-| Producto de matrices | producto-de-matrices | concepto | activo | básico | — | pendiente | — | 39 | ampliar, videos |
-| Producto escalar | producto-escalar | concepto | activo | básico | — | pendiente | — | 58 | ampliar, videos |
+| Producto de matrices | producto-de-matrices | concepto | activo | básico | — | pendiente | — | 41 | ampliar, videos |
+| Producto escalar | producto-escalar | concepto | activo | básico | — | pendiente | — | 60 | ampliar, videos |
 | Producto mínimo viable | producto-minimo-viable | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
 | Producto vector-Jacobiano | producto-vector-jacobiano | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Producto vectorial | producto-vectorial | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
-| Profundización iterativa | profundizacion-iterativa | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Profundización iterativa | profundizacion-iterativa | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Profundización técnica | profundizacion-tecnica | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Programa estocástico en dos etapas | programa-estocastico-en-dos-etapas | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Programación asíncrona (async/await) | programacion-asincrona | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
-| Programación de conjuntos de respuestas | programacion-de-conjuntos-de-respuestas | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Programación dinámica | programacion-dinamica | concepto | activo | básico | — | pendiente | — | 32 | ampliar, videos |
+| Programación de conjuntos de respuestas | programacion-de-conjuntos-de-respuestas | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Programación dinámica | programacion-dinamica | concepto | activo | básico | — | pendiente | — | 39 | ampliar, videos |
 | Programación extrema | programacion-extrema | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Programación funcional | programacion-funcional | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Programación lineal | programacion-lineal | concepto | activo | básico | — | pendiente | — | 15 | ampliar, videos |
-| Programación lineal entera | programacion-lineal-entera | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
-| Programación lógica | programacion-logica | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Programación funcional | programacion-funcional | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| Programación lineal | programacion-lineal | concepto | activo | básico | — | pendiente | — | 20 | ampliar, videos |
+| Programación lineal entera | programacion-lineal-entera | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
+| Programación lógica | programacion-logica | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Programación N-versión | programacion-n-version | concepto | activo | completo | — | pendiente | — | 1 | videos |
 | Programación no determinista | programacion-no-determinista | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Programación orientada a objetos | programacion-orientada-a-objetos | concepto | activo | básico | — | pendiente | — | 17 | ampliar, videos |
-| Prolog | prolog | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Promedio ponderado | promedio-ponderado | concepto | activo | básico | — | pendiente | — | 41 | ampliar, videos |
-| Promesa | promesa | concepto | activo | básico | — | pendiente | — | 50 | ampliar, videos |
-| Prompt (pedido) | prompt | concepto | activo | básico | — | 2 | — | 314 | ampliar |
+| Prolog | prolog | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Promedio ponderado | promedio-ponderado | concepto | activo | básico | — | pendiente | — | 45 | ampliar, videos |
+| Promesa | promesa | concepto | activo | básico | — | pendiente | — | 51 | ampliar, videos |
+| Prompt (pedido) | prompt | concepto | activo | básico | — | 2 | — | 323 | ampliar |
 | Prompt aumentado | prompt-aumentado | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Prompt de rol | prompt-de-rol | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Prompt de sistema | prompt-de-sistema | concepto | activo | básico | — | pendiente | — | 117 | ampliar, videos |
+| Prompt de sistema | prompt-de-sistema | concepto | activo | básico | — | pendiente | — | 119 | ampliar, videos |
 | Prompt dinámico | prompt-dinamico | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| Prompt tuning | prompt-tuning | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| Prompt tuning | prompt-tuning | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | Prompts como código | prompts-como-codigo | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Pronóstico de series de tiempo | pronostico-de-series-de-tiempo | concepto | activo | básico | — | pendiente | — | 42 | ampliar, videos |
+| Pronóstico de series de tiempo | pronostico-de-series-de-tiempo | concepto | activo | básico | — | pendiente | — | 45 | ampliar, videos |
 | Pronóstico ingenuo | pronostico-ingenuo | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Propagación de creencias | propagacion-de-creencias | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Propagación de creencias | propagacion-de-creencias | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Propagación de errores | propagacion-de-errores | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
-| Propagación de intervalos | propagacion-de-intervalos | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Propagación hacia adelante | propagacion-hacia-adelante | concepto | activo | básico | — | pendiente | — | 23 | ampliar, videos |
-| Propensión y eficacia | propension-y-eficacia | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Propiedad (property) | propiedad-python | concepto | activo | básico | — | pendiente | — | 116 | ampliar, videos |
+| Propagación de expectativas | propagacion-de-expectativas | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Propagación de intervalos | propagacion-de-intervalos | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Propagación hacia adelante | propagacion-hacia-adelante | concepto | activo | básico | — | pendiente | — | 26 | ampliar, videos |
+| Propensión y eficacia | propension-y-eficacia | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Propiedad (property) | propiedad-python | concepto | activo | básico | — | pendiente | — | 136 | ampliar, videos |
 | Propiedad de Markov | propiedad-de-markov | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Propiedad de vivacidad | propiedad-de-vivacidad | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Propiedad de vivacidad | propiedad-de-vivacidad | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Propiocepción | propiocepcion | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Proposiciones como tipos | curry-howard | concepto | activo | completo | — | pendiente | — | 1 | videos |
 | Propuesta de proyecto | propuesta-de-proyecto | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | Propuesta de tesis | propuesta-de-tesis | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Propuesta de valor | propuesta-de-valor | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Prosodia | prosodia | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Prosodia | prosodia | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Protección de push | proteccion-de-push | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Protocolo (typing.Protocol) | protocolo-python | concepto | activo | básico | — | pendiente | — | 77 | ampliar, videos |
-| Protocolo de evaluación | protocolo-de-evaluacion | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Prototipo | prototipo | concepto | activo | básico | — | pendiente | — | 87 | ampliar, videos |
+| Protocolo (typing.Protocol) | protocolo-python | concepto | activo | básico | — | pendiente | — | 85 | ampliar, videos |
+| Protocolo de evaluación | protocolo-de-evaluacion | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Prototipo | prototipo | concepto | activo | básico | — | pendiente | — | 91 | ampliar, videos |
 | Proveedor de modelos | proveedor-de-modelos | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
 | Proxémica | proxemica | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Proyección perspectiva | proyeccion-perspectiva | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Proyecciones de índice | proyecciones-de-indice | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Proyecto integrador | proyecto-integrador | concepto | activo | básico | — | pendiente | — | 30 | ampliar, videos |
+| Proyecto integrador | proyecto-integrador | concepto | activo | básico | — | pendiente | — | 31 | ampliar, videos |
 | Proyector visual | proyector-visual | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Proyectos (Claude y ChatGPT) | proyecto-asistente | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
-| Prueba A/B | prueba-a-b | concepto | activo | básico | — | pendiente | — | 30 | ampliar, videos |
+| Prueba A/B | prueba-a-b | concepto | activo | básico | — | pendiente | — | 34 | ampliar, videos |
 | Prueba de aceptación | prueba-de-aceptacion | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
-| Prueba de carga | prueba-de-carga | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Prueba de carga | prueba-de-carga | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | Prueba de concepto | prueba-de-concepto | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
 | Prueba de escritorio | prueba-de-escritorio | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Prueba de extremo a extremo | prueba-de-extremo-a-extremo | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Prueba de hipótesis | prueba-de-hipotesis | concepto | activo | básico | — | pendiente | — | 22 | ampliar, videos |
+| Prueba de hipótesis | prueba-de-hipotesis | concepto | activo | básico | — | pendiente | — | 25 | ampliar, videos |
 | Prueba de humo | prueba-de-humo | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Prueba de integración | prueba-de-integracion | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
-| Prueba de McNemar | prueba-de-mcnemar | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Prueba de mutación | prueba-de-mutacion | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos (candidatos cargados) |
+| Prueba de McNemar | prueba-de-mcnemar | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| Prueba de mutación | prueba-de-mutacion | concepto | activo | básico | — | 2 | — | 5 | ampliar |
 | Prueba de participación | prueba-de-participacion | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Prueba de penetración | prueba-de-penetracion | concepto | activo | básico | — | 2 | — | 2 | ampliar |
 | Prueba de permutación | prueba-de-permutacion | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
+| Prueba de razón de verosimilitudes | prueba-de-razon-de-verosimilitudes | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
 | Prueba de regresión | prueba-de-regresion | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
-| Prueba de signos | prueba-de-signos | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Prueba de trabajo | prueba-de-trabajo | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Prueba de usabilidad | prueba-de-usabilidad | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Prueba de signos | prueba-de-signos | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Prueba de trabajo | prueba-de-trabajo | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Prueba de usabilidad | prueba-de-usabilidad | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Prueba del colega | prueba-del-colega | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Prueba del email | prueba-del-email | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Prueba diferencial | prueba-diferencial | concepto | activo | completo | — | pendiente | — | 2 | videos |
 | Prueba formal | prueba-formal | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | Prueba HSD de Tukey | prueba-de-tukey | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Prueba inestable | prueba-inestable | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Prueba t de Student | prueba-t | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
-| Prueba t de Welch | prueba-t-de-welch | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Prueba log-rank | prueba-log-rank | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Prueba t de Student | prueba-t | concepto | activo | básico | — | pendiente | — | 14 | ampliar, videos |
+| Prueba t de Welch | prueba-t-de-welch | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Prueba unitaria | prueba-unitaria | concepto | activo | básico | — | pendiente | — | 44 | ampliar, videos |
 | Prueba z de dos proporciones | prueba-z-de-dos-proporciones | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Pruebas basadas en propiedades | pruebas-basadas-en-propiedades | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| Pruebas metamórficas | pruebas-metamorficas | concepto | activo | completo | — | pendiente | — | 1 | videos (candidatos cargados) |
-| Pseudocódigo | pseudocodigo | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
-| Pseudoinversa de Moore-Penrose | pseudoinversa-de-moore-penrose | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
+| Pruebas metamórficas | pruebas-metamorficas | concepto | activo | completo | — | 2 | — | 1 | nada |
+| Pseudocódigo | pseudocodigo | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
+| Pseudoinversa de Moore-Penrose | pseudoinversa-de-moore-penrose | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
 | Pseudoverosimilitud | pseudoverosimilitud | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | PUCT | puct | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Puerta de enlace de datos local | puerta-de-enlace-de-datos | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Puerta trasera | puerta-trasera | concepto | activo | completo | — | pendiente | — | 10 | videos |
+| Puerta trasera | puerta-trasera | concepto | activo | completo | — | pendiente | — | 13 | videos |
 | Pull request | pull-request | concepto | activo | básico | — | pendiente | — | 70 | ampliar, videos |
+| Puntaje de opinión media (MOS) | puntaje-de-opinion-media | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Puntaje de similitud | puntaje-de-similitud | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Puntaje Elo | puntaje-elo | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Puntaje F1 | puntaje-f1 | concepto | activo | básico | — | pendiente | — | 45 | ampliar, videos |
+| Puntaje F1 | puntaje-f1 | concepto | activo | básico | — | pendiente | — | 50 | ampliar, videos |
 | Puntaje por lotes | puntaje-por-lotes | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Puntero | puntero | concepto | activo | básico | — | pendiente | — | 29 | ampliar, videos |
+| Puntero | puntero | concepto | activo | básico | — | pendiente | — | 33 | ampliar, videos |
 | Puntero inteligente | puntero-inteligente | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Punto crítico | punto-critico | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Punto crítico | punto-critico | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
 | Punto de caché | punto-de-cache | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Punto de control (checkpoint) | punto-de-control | concepto | activo | básico | — | pendiente | — | 77 | ampliar, videos |
+| Punto de control (checkpoint) | punto-de-control | concepto | activo | básico | — | pendiente | — | 79 | ampliar, videos |
 | Punto de cresta | punto-de-cresta | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Punto de enganche del bucle | punto-de-enganche-del-bucle | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Punto de equilibrio | punto-de-equilibrio | concepto | activo | básico | — | pendiente | — | 17 | ampliar, videos |
+| Punto de equilibrio | punto-de-equilibrio | concepto | activo | básico | — | pendiente | — | 18 | ampliar, videos |
 | Punto de fuga | punto-de-fuga | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Punto de interrupción | punto-de-interrupcion | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Punto de silla | punto-de-silla | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Punto de silla | punto-de-silla | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Punto en polígono | punto-en-poligono | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Punto flotante | punto-flotante | concepto | activo | básico | — | pendiente | — | 56 | ampliar, videos |
+| Punto flotante | punto-flotante | concepto | activo | básico | — | pendiente | — | 61 | ampliar, videos |
 | Punto núcleo | punto-nucleo | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Puntos de historia | puntos-de-historia | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Puntos porcentuales | puntos-porcentuales | concepto | activo | básico | — | pendiente | — | 16 | ampliar, videos |
+| Puntos de historia | puntos-de-historia | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| Puntos porcentuales | puntos-porcentuales | concepto | activo | básico | — | pendiente | — | 17 | ampliar, videos |
 | Puntuación de Brier | puntuacion-de-brier | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Puntuación z | puntuacion-z | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Pydantic | pydantic | herramienta | activo | básico | falta | pendiente | — | 32 | ampliar, tabla de tecnologías, fecha de revisión, videos |
 | PydanticAI | pydantic-ai | herramienta | activo | básico | falta | pendiente | — | 4 | ampliar, tabla de tecnologías, fecha de revisión, videos |
 | pytest | pytest | herramienta | activo | básico | falta | pendiente | — | 31 | ampliar, tabla de tecnologías, fecha de revisión, videos |
-| PyTorch | pytorch | herramienta | activo | básico | falta | pendiente | — | 104 | ampliar, tabla de tecnologías, fecha de revisión, videos |
-| Q-learning | q-learning | concepto | activo | básico | — | pendiente | — | 24 | ampliar, videos |
+| PyTorch | pytorch | herramienta | activo | básico | falta | pendiente | — | 109 | ampliar, tabla de tecnologías, fecha de revisión, videos |
+| Q-learning | q-learning | concepto | activo | básico | — | pendiente | — | 28 | ampliar, videos |
 | Qdrant | qdrant | herramienta | activo | completo | sí | 2 | 2026-12-18 | 11 | nada |
 | QK-Clip | qk-clip | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | QK-norm | qk-norm | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | QLoRA | qlora | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
 | Query fan-out (dividir la búsqueda) | query-fan-out | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Quicksort | quicksort | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
-| Qwen | qwen | modelo | activo | completo | — | pendiente | 2026-12-19 | 26 | videos |
+| Quicksort | quicksort | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
+| Qwen | qwen | modelo | activo | completo | — | pendiente | 2026-12-19 | 28 | videos |
 | Racionalidad | racionalidad | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | RadixAttention | radixattention | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Raft | raft | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| RAG (generación aumentada por recuperación) | rag | concepto | activo | básico | — | 2 | — | 166 | ampliar |
+| Raft | raft | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| RAG (generación aumentada por recuperación) | rag | concepto | activo | básico | — | 2 | — | 173 | ampliar |
 | RAG agéntico | rag-agentico | concepto | activo | básico | — | pendiente | — | 17 | ampliar, videos |
 | RAG multisalto | rag-multisalto | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| RAGAS | ragas | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| RAGAS | ragas | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | Ragged Paged Attention | ragged-paged-attention | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Raíces escribibles | raices-escribibles | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | RAII | raii | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Raíz del error cuadrático medio | raiz-del-error-cuadratico-medio | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
+| Raíz del error cuadrático medio | raiz-del-error-cuadratico-medio | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
 | Ralph Loop | ralph-loop | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Rama de Git | rama-git | concepto | activo | básico | — | pendiente | — | 28 | ampliar, videos |
 | Rama protegida | rama-protegida | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Ramificación y acotamiento | ramificacion-y-acotamiento | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Rango bajo | rango-bajo | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
-| Rango de LoRA | rango-de-lora | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Rango de una matriz | rango-de-una-matriz | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Ramificación y acotamiento | ramificacion-y-acotamiento | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| Rango bajo | rango-bajo | concepto | activo | básico | — | pendiente | — | 14 | ampliar, videos |
+| Rango de LoRA | rango-de-lora | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Rango de una matriz | rango-de-una-matriz | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Rango dinámico alto (HDR) | rango-dinamico-alto | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Rango intercuartílico (IQR) | rango-intercuartilico | concepto | activo | básico | — | pendiente | — | 15 | ampliar, videos |
 | Rango intrínseco | rango-intrinseco | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Rango NVTX | nvtx | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Ranking de menciones | ranking-de-menciones | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | RANSAC | ransac | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Ranura | ranura | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | RAPTOR | raptor | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Rasterización | rasterizacion | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Razón actualización/peso | relacion-actualizacion-peso | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Razón de odds | razon-de-odds | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Razonamiento | razonamiento | concepto | activo | básico | — | pendiente | — | 180 | ampliar, videos |
+| Razón de odds | razon-de-odds | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Razonamiento | razonamiento | concepto | activo | básico | — | pendiente | — | 189 | ampliar, videos |
 | Razonamiento automatizado | razonamiento-automatizado | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Re-enmascarado | re-enmascarado | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | ReAct | react | concepto | activo | básico | — | pendiente | — | 41 | ampliar, videos |
 | README | readme | concepto | activo | básico | — | pendiente | — | 98 | ampliar, videos |
 | Reasignación de parámetros | reasignacion-de-parametros | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Rebanada vertical | rebanada-vertical | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Recall (exhaustividad) | recall | concepto | activo | básico | — | pendiente | — | 92 | ampliar, videos |
+| Recall (exhaustividad) | recall | concepto | activo | básico | — | pendiente | — | 100 | ampliar, videos |
 | Recall de contexto | recall-de-contexto | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Recall@k | recall-at-k | concepto | activo | básico | — | pendiente | — | 18 | ampliar, videos |
+| Recall@k | recall-at-k | concepto | activo | básico | — | pendiente | — | 21 | ampliar, videos |
 | Receptor IMSI | receptor-imsi | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Rechazo sin revisión | rechazo-sin-revision | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Recocido de la tasa de aprendizaje | recocido-de-la-tasa-de-aprendizaje | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Recocido simulado | recocido-simulado | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Recompensa | recompensa | concepto | activo | básico | — | pendiente | — | 77 | ampliar, videos |
+| Recompensa | recompensa | concepto | activo | básico | — | pendiente | — | 90 | ampliar, videos |
 | Recompensa de formato | recompensa-de-formato | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Recompensa implícita | recompensa-implicita | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Recompensas verificables | recompensas-verificables | concepto | activo | básico | — | pendiente | — | 17 | ampliar, videos |
+| Recompensas verificables | recompensas-verificables | concepto | activo | básico | — | pendiente | — | 18 | ampliar, videos |
 | Recómputo selectivo de KV | recomputo-selectivo-de-kv | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Reconocimiento de entidades nombradas (NER) | ner | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
-| Reconocimiento de voz | reconocimiento-voz | concepto | activo | básico | — | pendiente | — | 70 | ampliar, videos |
+| Reconocimiento de entidades nombradas (NER) | ner | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
+| Reconocimiento de voz | reconocimiento-voz | concepto | activo | básico | — | pendiente | — | 77 | ampliar, videos |
 | Reconocimiento óptico de caracteres (OCR) | ocr | concepto | activo | básico | — | pendiente | — | 16 | ampliar, videos |
 | Recorte de gradiente | recorte-de-gradiente | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Recuperación ante caídas | recuperacion-ante-caidas | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Recuperación contextual (contextual retrieval) | recuperacion-contextual | concepto | activo | básico | — | pendiente | — | 19 | ampliar, videos |
-| Recuperación densa | recuperacion-densa | concepto | activo | básico | — | pendiente | — | 35 | ampliar, videos |
-| Recuperación dispersa (léxica) | recuperacion-dispersa | concepto | activo | básico | — | pendiente | — | 27 | ampliar, videos |
+| Recuperación densa | recuperacion-densa | concepto | activo | básico | — | pendiente | — | 37 | ampliar, videos |
+| Recuperación dispersa (léxica) | recuperacion-dispersa | concepto | activo | básico | — | pendiente | — | 32 | ampliar, videos |
 | Recuperación en dos etapas | recuperacion-en-dos-etapas | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Recuperación entre modalidades | recuperacion-entre-modalidades | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Recuperación entre modalidades | recuperacion-entre-modalidades | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Recuperación jerárquica | recuperacion-jerarquica | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Recuperación justo a tiempo | recuperacion-justo-a-tiempo | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Recuperación multiconsulta (multi-query) | recuperacion-multiconsulta | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Recuperador (retriever) | recuperador | concepto | activo | básico | — | pendiente | — | 33 | ampliar, videos |
+| Recuperador (retriever) | recuperador | concepto | activo | básico | — | pendiente | — | 34 | ampliar, videos |
 | Recuperador de autoconsulta | recuperador-de-autoconsulta | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Recursión | recursion | concepto | activo | básico | — | pendiente | — | 47 | ampliar, videos |
-| Red bayesiana | red-bayesiana | concepto | activo | básico | — | pendiente | — | 26 | ampliar, videos |
+| Recursión | recursion | concepto | activo | básico | — | pendiente | — | 57 | ampliar, videos |
+| Red bayesiana | red-bayesiana | concepto | activo | básico | — | pendiente | — | 32 | ampliar, videos |
 | Red bayesiana dinámica | red-bayesiana-dinamica | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Red convolucional (CNN) | red-convolucional | concepto | activo | básico | — | pendiente | — | 63 | ampliar, videos |
-| Red convolucional de grafos | red-convolucional-de-grafos | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Red convolucional (CNN) | red-convolucional | concepto | activo | básico | — | pendiente | — | 69 | ampliar, videos |
+| Red convolucional de grafos | red-convolucional-de-grafos | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Red de contratos | red-de-contratos | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Red de decisión | red-de-decision | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Red de decisión | red-de-decision | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Red de mundo pequeño | red-de-mundo-pequeno | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Red de paso de mensajes | red-de-paso-de-mensajes | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
+| Red de paso de mensajes | red-de-paso-de-mensajes | concepto | activo | básico | — | pendiente | — | 14 | ampliar, videos |
 | Red de política | red-de-politica | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Red de valor | red-de-valor | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Red generativa adversarial (GAN) | red-generativa-adversarial | concepto | activo | básico | — | pendiente | — | 17 | ampliar, videos |
+| Red generativa adversarial (GAN) | red-generativa-adversarial | concepto | activo | básico | — | pendiente | — | 25 | ampliar, videos |
 | Red libre de escala | red-libre-de-escala | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Red neuronal | red-neuronal | concepto | activo | básico | — | pendiente | — | 165 | ampliar, videos |
+| Red neuronal | red-neuronal | concepto | activo | básico | — | pendiente | — | 182 | ampliar, videos |
 | Red neuronal de grafos (GNN) | red-neuronal-de-grafos | concepto | activo | completo | — | pendiente | — | 10 | videos |
-| Red objetivo | red-objetivo | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| Red recurrente (RNN) | red-recurrente | concepto | activo | básico | — | pendiente | — | 43 | ampliar, videos |
-| Red residual | red-residual | concepto | activo | básico | — | pendiente | — | 22 | ampliar, videos |
+| Red objetivo | red-objetivo | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Red prototípica | red-prototipica | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Red recurrente (RNN) | red-recurrente | concepto | activo | básico | — | pendiente | — | 50 | ampliar, videos |
+| Red residual | red-residual | concepto | activo | básico | — | pendiente | — | 25 | ampliar, videos |
 | Red semántica | red-semantica | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Red siamesa | red-siamesa | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Red teaming | red-teaming | concepto | activo | básico | — | pendiente | — | 23 | ampliar, videos |
 | Redacción de secretos | redaccion-de-secretos | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Redes definidas por software | redes-definidas-por-software | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Redirección en curso | redireccion-en-curso | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Redis | redis | concepto | activo | básico | — | pendiente | — | 17 | ampliar, videos |
 | Reducción absoluta del riesgo | reduccion-absoluta-del-riesgo | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Reducción de dimensionalidad | reduccion-de-dimensionalidad | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
+| Reducción de dimensionalidad | reduccion-de-dimensionalidad | concepto | activo | básico | — | pendiente | — | 14 | ampliar, videos |
 | Reducción entre problemas | reduccion-de-problemas | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Reducción sucesiva a la mitad | reduccion-sucesiva-a-la-mitad | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Reductor (reducer) | reductor | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
 | reductor de estado (reducer) | reductor-de-estado | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Reescritura de consultas | reescritura-de-consultas | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Reetiquetado retrospectivo | reetiquetado-retrospectivo | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| Reetiquetado retrospectivo | reetiquetado-retrospectivo | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Refactorización | refactorizacion | concepto | activo | básico | — | pendiente | — | 17 | ampliar, videos |
 | Referencia anafórica | referencia-anaforica | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | Reflection AI | reflection-ai | empresa | activo | completo | — | pendiente | 2026-12-23 | 1 | videos |
@@ -2831,44 +2900,44 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | Registro de decisiones éticas | registro-de-decisiones-eticas | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Registro de escritura anticipada | registro-de-escritura-anticipada | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Registro de herramientas | registro-de-herramientas | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
-| Registro de imágenes | registro-de-imagenes | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Registro de invocaciones | registro-de-invocaciones | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Registro de modelos | registro-de-modelos | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Registro de imágenes | registro-de-imagenes | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Registro de invocaciones | registro-de-invocaciones | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Registro de modelos | registro-de-modelos | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Registro de recuperación | registro-de-recuperacion | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Registro de riesgos | registro-de-riesgos | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Registro de riesgos | registro-de-riesgos | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Registro de tareas | registro-de-tareas | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Registro MCP | registro-mcp | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Regla de Bayes | regla-de-bayes | concepto | activo | básico | — | pendiente | — | 27 | ampliar, videos |
+| Regla de Bayes | regla-de-bayes | concepto | activo | básico | — | pendiente | — | 33 | ampliar, videos |
 | Regla de denegación | regla-de-denegacion | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Regla de escalado lineal | regla-de-escalado-lineal | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Regla de Freedman-Diaconis | regla-de-freedman-diaconis | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Regla de la cadena | regla-de-la-cadena | concepto | activo | básico | — | pendiente | — | 38 | ampliar, videos |
+| Regla de la cadena | regla-de-la-cadena | concepto | activo | básico | — | pendiente | — | 43 | ampliar, videos |
 | Regla de Mosca | regla-de-mosca | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Regla de negocio | regla-de-negocio | concepto | activo | básico | — | pendiente | — | 32 | ampliar, videos |
 | Regla de permiso | regla-de-permiso | concepto | activo | básico | — | pendiente | — | 14 | ampliar, videos |
-| Regla de producción | regla-de-produccion | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Regla de producción | regla-de-produccion | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | Regla de Simpson | regla-de-simpson | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Regla de Tukey | regla-de-tukey | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Regla por ruta | regla-por-ruta | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
-| Reglas de asociación | reglas-de-asociacion | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
+| Reglas de asociación | reglas-de-asociacion | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
 | Reglas de Cursor | reglas-de-cursor | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| Regresión de Nadaraya-Watson | regresion-de-nadaraya-watson | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Regresión discontinua | regresion-discontinua | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Regresión de Nadaraya-Watson | regresion-de-nadaraya-watson | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Regresión discontinua | regresion-discontinua | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Regresión isotónica | regresion-isotonica | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Regresión lineal | regresion-lineal | concepto | activo | básico | — | pendiente | — | 47 | ampliar, videos |
+| Regresión lineal | regresion-lineal | concepto | activo | básico | — | pendiente | — | 59 | ampliar, videos |
 | Regresión localmente ponderada | regresion-localmente-ponderada | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Regresión logística | regresion-logistica | concepto | activo | básico | — | pendiente | — | 87 | ampliar, videos |
+| Regresión logística | regresion-logistica | concepto | activo | básico | — | pendiente | — | 99 | ampliar, videos |
 | Regresión polinómica | regresion-polinomica | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Regresión ridge con kernel | regresion-ridge-con-kernel | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Regresión ridge con kernel | regresion-ridge-con-kernel | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Regret matching | regret-matching | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Regulador lineal cuadrático | regulador-lineal-cuadratico | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
-| Regularización | regularizacion | concepto | activo | básico | — | pendiente | — | 65 | ampliar, videos |
-| Reidentificación | reidentificacion | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
+| Regulador lineal cuadrático | regulador-lineal-cuadratico | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
+| Regularización | regularizacion | concepto | activo | básico | — | pendiente | — | 78 | ampliar, videos |
+| Reidentificación | reidentificacion | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
 | Reinicio por velocidad | reinicio-por-velocidad | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Relación binaria | relacion-binaria | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Relación datos-tinta | relacion-datos-tinta | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Relación de equivalencia | relacion-de-equivalencia | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Relación señal-ruido | relacion-senal-ruido | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Relación de equivalencia | relacion-de-equivalencia | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Relación señal-ruido | relacion-senal-ruido | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
 | Relajación de borrados | relajacion-de-borrados | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Relajación lineal | relajacion-lineal | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Relativa reducida | relativa-reducida | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
@@ -2877,103 +2946,107 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | Relevancia marginal máxima (MMR) | relevancia-marginal-maxima | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Relleno dinámico | relleno-dinamico | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Reloj de Lamport | reloj-de-lamport | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Reloj vectorial | reloj-vectorial | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| ReLU (unidad lineal rectificada) | relu | concepto | activo | básico | — | pendiente | — | 37 | ampliar, videos |
+| Reloj vectorial | reloj-vectorial | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| ReLU (unidad lineal rectificada) | relu | concepto | activo | básico | — | pendiente | — | 41 | ampliar, videos |
 | Remuestreo de baja varianza | remuestreo-de-baja-varianza | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Remuestreo temporal | remuestreo-temporal | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Renderizado volumétrico | renderizado-volumetrico | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Renderizado volumétrico | renderizado-volumetrico | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Rendición de cuentas | rendicion-de-cuentas | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
 | Rendición de cuentas algorítmica | rendicion-de-cuentas-algoritmica | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Rendimiento aprovisionado | rendimiento-aprovisionado | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
+| Rendimiento aprovisionado | rendimiento-aprovisionado | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
 | Renta básica universal | renta-basica-universal | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Repetición de experiencia | repeticion-de-experiencia | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Repetición de experiencia | repeticion-de-experiencia | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Replanificación | replanificacion | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
-| Replicación de bases de datos | replicacion-de-bases-de-datos | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Replicación de bases de datos | replicacion-de-bases-de-datos | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Reporte de clasificación | reporte-de-clasificacion | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Repositorio | repositorio | concepto | activo | básico | — | 2 | — | 267 | ampliar |
+| Repositorio | repositorio | concepto | activo | básico | — | 2 | — | 270 | ampliar |
 | Repositorio sombra | repositorio-sombra | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Representación coordinada | representacion-coordinada | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Representación del conocimiento | representacion-del-conocimiento | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
-| Reproducibilidad | reproducibilidad | concepto | activo | básico | — | pendiente | — | 28 | ampliar, videos |
+| Representación del conocimiento | representacion-del-conocimiento | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
+| Representación intermedia | representacion-intermedia | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| Reproducibilidad | reproducibilidad | concepto | activo | básico | — | pendiente | — | 31 | ampliar, videos |
 | Requerimiento funcional | requerimiento-funcional | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
 | Requerimiento no funcional | requerimiento-no-funcional | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
 | Reranker semántico | reranker-semantico | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Reranking (reordenamiento) | reranking | concepto | activo | básico | — | pendiente | — | 41 | ampliar, videos |
-| Residuo de la regresión | residuo-de-regresion | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Reranking (reordenamiento) | reranking | concepto | activo | básico | — | pendiente | — | 42 | ampliar, videos |
+| Residuo de la regresión | residuo-de-regresion | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Resolución de conflictos (reglas) | resolucion-de-conflictos | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Resolución de correferencias | resolucion-de-correferencias | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Resolución de correferencias | resolucion-de-correferencias | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Resolución de la intención | resolucion-de-la-intencion | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Resolución dinámica | resolucion-dinamica | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Resolvedor SMT | resolvedor-smt | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Responsabilidad | responsabilidad | concepto | activo | básico | — | pendiente | — | 77 | ampliar, videos |
+| Responsabilidad | responsabilidad | concepto | activo | básico | — | pendiente | — | 86 | ampliar, videos |
 | Responses API | api-de-respuestas | concepto | activo | básico | — | pendiente | — | 14 | ampliar, videos |
 | Respuesta a los revisores | respuesta-a-revisores | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Respuesta a preguntas extractiva | respuesta-a-preguntas-extractiva | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Respuesta visual a preguntas | respuesta-visual-a-preguntas | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Respuesta visual a preguntas | respuesta-visual-a-preguntas | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Restricción blanda | restriccion-blanda | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Restricción de precedencia | restriccion-de-precedencia | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Restricción holonómica | restriccion-holonomica | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Restricción no holonómica | restriccion-no-holonomica | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Restricciones duras | restricciones-duras | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Restricciones naturales y artificiales | restricciones-naturales | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Resultado de herramienta | resultado-de-herramienta | concepto | activo | básico | — | pendiente | — | 47 | ampliar, videos |
 | Resultado de herramienta con error | resultado-de-herramienta-con-error | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
+| Resultados potenciales | resultados-potenciales | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Resumen de audio | resumen-de-audio | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Resumen de cinco números | resumen-de-cinco-numeros | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Resumen ejecutivo | resumen-ejecutivo | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Retención de datos del proveedor | retencion-de-datos-del-proveedor | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Retorno de la inversión (ROI) | retorno-de-la-inversion | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
 | Retorno descontado | retorno-descontado | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Retroalimentación | retroalimentacion | concepto | activo | básico | — | pendiente | — | 40 | ampliar, videos |
+| Retroalimentación | retroalimentacion | concepto | activo | básico | — | pendiente | — | 41 | ampliar, videos |
 | Retroalimentación externa | retroalimentacion-externa | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Retroalimentación implícita | retroalimentacion-implicita | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Retroalimentación implícita | retroalimentacion-implicita | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Retroceso catastrófico | retroceso-catastrofico | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Retropropagación | retropropagacion | concepto | activo | básico | — | pendiente | — | 53 | ampliar, videos |
+| Retropropagación | retropropagacion | concepto | activo | básico | — | pendiente | — | 59 | ampliar, videos |
 | Retropropagación en el tiempo | retropropagacion-en-el-tiempo | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Retrospectiva del sprint | retrospectiva-del-sprint | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
+| Retrospectiva del sprint | retrospectiva-del-sprint | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
 | Retrotraducción | retrotraduccion | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Reunir, actuar y verificar | ciclo-reunir-actuar-verificar | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Revisión adversarial | revision-adversarial | concepto | activo | completo | — | pendiente | — | 1 | videos |
 | Revisión cruzada | revision-cruzada | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
-| Revisión de código | revision-de-codigo | concepto | activo | básico | — | pendiente | — | 26 | ampliar, videos |
+| Revisión de código | revision-de-codigo | concepto | activo | básico | — | pendiente | — | 27 | ampliar, videos |
 | Revisión de código con IA | revision-de-codigo-con-ia | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Revisión de literatura | revision-de-literatura | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Revisión de literatura | revision-de-literatura | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | Revisión de seguridad | revision-de-seguridad | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | Revisión del sprint | revision-del-sprint | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | Revisión doble ciego | revision-doble-ciego | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Revisión por pares | revision-por-pares | concepto | activo | básico | — | pendiente | — | 14 | ampliar, videos |
+| Revisión por pares | revision-por-pares | concepto | activo | básico | — | pendiente | — | 15 | ampliar, videos |
 | ReWOO | rewoo | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Riesgo moral | riesgo-moral | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Riesgo residual | riesgo-residual | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Riesgo moral | riesgo-moral | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Riesgo residual | riesgo-residual | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | RIPPER | ripper | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | RL asíncrono | rl-asincrono | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | RL basado en modelos | rl-basado-en-modelos | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | RL condicionado a metas | rl-condicionado-a-metas | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| RL fuera de política | rl-fuera-de-politica | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
-| RL sin modelo | rl-sin-modelo | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| RLAIF | rlaif | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| RLHF | rlhf | concepto | activo | básico | — | pendiente | — | 28 | ampliar, videos |
+| RL fuera de política | rl-fuera-de-politica | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
+| RL sin modelo | rl-sin-modelo | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| RLAIF | rlaif | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| RLHF | rlhf | concepto | activo | básico | — | pendiente | — | 34 | ampliar, videos |
 | RMSNorm | rmsnorm | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
 | Roadmap de adopción | roadmap-de-adopcion | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | robot_state_publisher | robot-state-publisher | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Robótica blanda | robotica-blanda | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| robots.txt | robots-txt | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| robots.txt | robots-txt | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Rollback | rollback | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
-| Rollout | rollout | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
-| Ronda de preguntas | ronda-de-preguntas | concepto | activo | básico | — | pendiente | — | 27 | ampliar, videos |
+| Rollout | rollout | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
+| Ronda de preguntas | ronda-de-preguntas | concepto | activo | básico | — | pendiente | — | 28 | ampliar, videos |
 | RoPE (codificación posicional rotatoria) | rope | concepto | activo | básico | — | pendiente | — | 15 | ampliar, videos |
 | ROS | ros | concepto | activo | básico | — | pendiente | — | 16 | ampliar, videos |
-| ROUGE | rouge | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
+| ROUGE | rouge | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
 | Round robin | round-robin | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Router (red de compuertas) | router | concepto | activo | básico | — | pendiente | — | 22 | ampliar, videos |
+| Router (red de compuertas) | router | concepto | activo | básico | — | pendiente | — | 23 | ampliar, videos |
 | Routing de modelos | routing-de-modelos | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | RPA | rpa | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | RRT | rrt | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
-| RTT (tiempo de ida y vuelta) | rtt | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| Rúbrica de evaluación | rubrica-de-evaluacion | concepto | activo | básico | — | pendiente | — | 59 | ampliar, videos |
+| RTT (tiempo de ida y vuelta) | rtt | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Rúbrica de evaluación | rubrica-de-evaluacion | concepto | activo | básico | — | pendiente | — | 60 | ampliar, videos |
 | Rueda mecanum | rueda-mecanum | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Rueda omni | rueda-omni | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Ruido blanco | ruido-blanco | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| Ruido blanco | ruido-blanco | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
 | RunContext | runcontext | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Ruptura del palo | ruptura-del-palo | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Rutina de servicio de interrupción | rutina-de-servicio-de-interrupcion | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | SAFE (acuerdo de inversión) | safe | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Sal criptográfica | sal-criptografica | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
@@ -2988,109 +3061,112 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | Saturación de un benchmark | saturacion-de-benchmark | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Saturación teórica | saturacion-teorica | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | SCAMPER | scamper | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| scikit-learn | scikit-learn | herramienta | activo | básico | falta | pendiente | — | 84 | ampliar, tabla de tecnologías, fecha de revisión, videos |
+| scikit-learn | scikit-learn | herramienta | activo | básico | falta | pendiente | — | 88 | ampliar, tabla de tecnologías, fecha de revisión, videos |
 | Scratchpad | scratchpad | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Scrum | scrum | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
-| SDK | sdk | concepto | activo | básico | — | pendiente | — | 104 | ampliar, videos |
+| Scrum | scrum | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
+| SDK | sdk | concepto | activo | básico | — | pendiente | — | 106 | ampliar, videos |
 | SDK de agentes | sdk-de-agentes | concepto | activo | básico | — | pendiente | — | 22 | ampliar, videos |
-| Secreto (credencial) | secreto-credencial | concepto | activo | básico | — | pendiente | — | 94 | ampliar, videos |
+| Secreto (credencial) | secreto-credencial | concepto | activo | básico | — | pendiente | — | 97 | ampliar, videos |
 | Secreto de red | secreto-de-red | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Secreto del repositorio | secreto-del-repositorio | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
 | Secuencia de parada | secuencia-de-parada | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Segmentación de clientes | segmentacion-de-clientes | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| Segmentación de imágenes | segmentacion-de-imagenes | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
+| Segmentación de imágenes | segmentacion-de-imagenes | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
 | Segmentación de oraciones | segmentacion-de-oraciones | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Segregación de funciones | segregacion-de-funciones | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Seguimiento de experimentos | seguimiento-de-experimentos | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | Seguimiento de flujo de información | seguimiento-de-flujo-de-informacion | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Seguimiento del estado del diálogo | seguimiento-del-estado-del-dialogo | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Seguimiento del estado del diálogo | seguimiento-del-estado-del-dialogo | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Segundo cerebro | segundo-cerebro | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Seguridad a nivel de fila | seguridad-a-nivel-de-fila | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Seguridad a nivel de fila | seguridad-a-nivel-de-fila | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Seguridad desde el diseño | seguridad-desde-el-diseno | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Seguridad en IA | seguridad-ia | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
+| Seguridad en IA | seguridad-ia | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
 | Seis componentes del harness | seis-componentes-del-harness | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Selección de modelo | seleccion-de-modelo | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
+| Selección de modelo | seleccion-de-modelo | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
 | Selección generativa (GenSelect) | seleccion-generativa | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Selector de ejemplos | selector-de-ejemplos | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Semántica de modelos estables | semantica-de-modelos-estables | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Semi-join | semi-join | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Semántica de modelos estables | semantica-de-modelos-estables | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Semi-join | semi-join | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Semianillo | semianillo | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Semilla aleatoria | semilla-aleatoria | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
-| Señal de escucha (backchannel) | senal-de-escucha | concepto | activo | completo | — | pendiente | — | 1 | videos |
+| Señal de escucha (backchannel) | senal-de-escucha | concepto | activo | completo | — | pendiente | — | 2 | videos |
 | Señalización discursiva | senalizacion-discursiva | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Sensado comprimido | sensado-comprimido | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Sensado comprimido | sensado-comprimido | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
 | Sensibilidad de una consulta | sensibilidad-de-una-consulta | concepto | activo | básico | — | pendiente | — | 0 | ampliar, videos |
 | SentencePiece | sentencepiece | herramienta | activo | básico | falta | pendiente | — | 4 | ampliar, tabla de tecnologías, fecha de revisión, videos |
 | Sentencia match | sentencia-match | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Sentir-planificar-actuar | sentir-planificar-actuar | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Separabilidad de un benchmark | separabilidad-de-benchmark | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Separación de privilegios | separacion-de-privilegios | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Separador decimal | separador-decimal | concepto | activo | básico | — | pendiente | — | 18 | ampliar, videos |
-| Seq2seq | seq2seq | concepto | activo | básico | — | pendiente | — | 18 | ampliar, videos |
-| Serializabilidad | serializabilidad | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Separador decimal | separador-decimal | concepto | activo | básico | — | pendiente | — | 19 | ampliar, videos |
+| Seq2seq | seq2seq | concepto | activo | básico | — | pendiente | — | 21 | ampliar, videos |
+| Serializabilidad | serializabilidad | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Serialización | serializacion | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Serie convergente | serie-convergente | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Serie de pandas | serie-pandas | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Serie de Taylor | serie-de-taylor | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| Serie geométrica | serie-geometrica | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| Serie geométrica | serie-geometrica | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Servicio de ROS | servicio-ros | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Servidor de parámetros | servidor-de-parametros | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Servidor de parámetros | servidor-de-parametros | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
 | Servidor de parámetros de ROS | servidor-de-parametros-ros | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Servidor de referencia de MCP | servidor-de-referencia-mcp | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Servidor MCP | servidor-mcp | concepto | activo | básico | — | pendiente | — | 63 | ampliar, videos |
-| Sesgo algorítmico | sesgo-algoritmico | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Sesgo algorítmico | sesgo-algoritmico | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
 | Sesgo de automatización | sesgo-de-automatizacion | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Sesgo de deseabilidad social | sesgo-de-deseabilidad-social | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Sesgo de fusión | sesgo-de-fusion | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Sesgo de logits | sesgo-de-logits | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Sesgo de popularidad | sesgo-de-popularidad | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Sesgo de reloj | sesgo-de-reloj | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Sesgo de selección | sesgo-de-seleccion | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| Sesgo de selección | sesgo-de-seleccion | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
 | Sesgo del giróscopo | sesgo-del-giroscopo | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Sesgo evitable | sesgo-evitable | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Sesgos del LLM juez | sesgos-del-juez | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
+| Sesgos del LLM juez | sesgos-del-juez | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
 | Seudonimización | seudonimizacion | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| SGD local | sgd-local | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| SGD local | sgd-local | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | SGLang | sglang | herramienta | activo | básico | falta | pendiente | — | 7 | ampliar, tabla de tecnologías, fecha de revisión, videos |
-| Shapley muestreado | shapley-muestreado | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Shuffle | shuffle | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
+| Shapley muestreado | shapley-muestreado | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Shuffle | shuffle | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
 | SigLIP | siglip | modelo | activo | básico | — | pendiente | — | 3 | ampliar, fecha de revisión, videos |
 | Símbolos de Christoffel | simbolos-de-christoffel | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | SIMD | simd | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | SimHash | simhash | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Similitud coseno | similitud-coseno | concepto | activo | básico | — | pendiente | — | 44 | ampliar, videos |
+| Similitud coseno | similitud-coseno | concepto | activo | básico | — | pendiente | — | 46 | ampliar, videos |
 | Similitud semántica | similitud-semantica | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Simulación de eventos discretos | simulacion-de-eventos-discretos | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Simulación de Monte Carlo | simulacion-de-monte-carlo | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Simulación de Monte Carlo | simulacion-de-monte-carlo | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Simulación de voz | simulacion-de-voz | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Sincronización CUDA | sincronizacion-cuda | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Sincronización de hilos | sincronizacion-de-hilos | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Singularidad cinemática | singularidad-cinematica | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Síntesis de datos agénticos | sintesis-de-datos-agenticos | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Síntesis de programas | sintesis-de-programas | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Síntesis de voz | sintesis-de-voz | concepto | activo | básico | — | pendiente | — | 19 | ampliar, videos |
+| Síntesis de programas | sintesis-de-programas | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Síntesis de voz | sintesis-de-voz | concepto | activo | básico | — | pendiente | — | 21 | ampliar, videos |
 | Síntesis lógica | sintesis-logica | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Sintonía coseno | sintonia-coseno | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Sintonía coseno | sintonia-coseno | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Sistema agéntico | sistema-agentico | concepto | activo | básico | — | pendiente | — | 27 | ampliar, videos |
-| Sistema basado en reglas | sistema-basado-en-reglas | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
-| Sistema binario | sistema-binario | concepto | activo | básico | — | pendiente | — | 62 | ampliar, videos |
+| Sistema basado en reglas | sistema-basado-en-reglas | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
+| Sistema binario | sistema-binario | concepto | activo | básico | — | pendiente | — | 68 | ampliar, videos |
 | Sistema ciberfísico | sistema-ciberfisico | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Sistema cognitivo | sistema-cognitivo | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Sistema con estado | sistema-con-estado | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Sistema de archivos | sistema-de-archivos | concepto | activo | básico | — | pendiente | — | 28 | ampliar, videos |
-| Sistema de archivos distribuido | sistema-de-archivos-distribuido | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Sistema de diálogo orientado a tareas | sistema-de-dialogo-orientado-a-tareas | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Sistema de ecuaciones lineales | sistema-de-ecuaciones-lineales | concepto | activo | básico | — | pendiente | — | 21 | ampliar, videos |
+| Sistema de archivos | sistema-de-archivos | concepto | activo | básico | — | pendiente | — | 29 | ampliar, videos |
+| Sistema de archivos distribuido | sistema-de-archivos-distribuido | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| Sistema de diálogo orientado a tareas | sistema-de-dialogo-orientado-a-tareas | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Sistema de ecuaciones lineales | sistema-de-ecuaciones-lineales | concepto | activo | básico | — | pendiente | — | 24 | ampliar, videos |
 | Sistema de gestión de bases de datos (SGBD) | sgbd | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
 | Sistema de IA compuesto | sistema-de-ia-compuesto | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Sistema de IA de alto riesgo | sistema-de-ia-de-alto-riesgo | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Sistema de información | sistema-de-informacion | concepto | activo | básico | — | pendiente | — | 15 | ampliar, videos |
+| Sistema de recomendación | sistema-de-recomendacion | concepto | activo | básico | — | pendiente | — | 21 | ampliar, videos |
 | Sistema de referencia de coordenadas | sistema-de-referencia-de-coordenadas | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Sistema de segundo orden | sistema-de-segundo-orden | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Sistema de un solo agente | sistema-de-un-solo-agente | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
-| Sistema distribuido | sistema-distribuido | concepto | activo | básico | — | pendiente | — | 16 | ampliar, videos |
-| Sistema experto | sistema-experto | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
+| Sistema distribuido | sistema-distribuido | concepto | activo | básico | — | pendiente | — | 19 | ampliar, videos |
+| Sistema experto | sistema-experto | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
 | Sistema hexadecimal | sistema-hexadecimal | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
-| Sistema multiagente | multiagente | concepto | activo | básico | — | pendiente | — | 74 | ampliar, videos |
-| Sistema operativo | sistema-operativo | concepto | activo | básico | — | pendiente | — | 66 | ampliar, videos |
+| Sistema multiagente | multiagente | concepto | activo | básico | — | pendiente | — | 77 | ampliar, videos |
+| Sistema operativo | sistema-operativo | concepto | activo | básico | — | pendiente | — | 68 | ampliar, videos |
 | Sistema operativo de tiempo real | sistema-operativo-de-tiempo-real | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Sistema subactuado | sistema-subactuado | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Sitio estático | sitio-estatico | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
@@ -3109,77 +3185,81 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | SmolVLA | smolvla | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | SMTP | smtp | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Snapshot de modelo | snapshot-de-modelo | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Sobreajuste | sobreajuste | concepto | activo | básico | — | pendiente | — | 93 | ampliar, videos |
+| SNMP | snmp | concepto | activo | básico | — | pendiente | — | 18 | ampliar, videos |
+| Sobreajuste | sobreajuste | concepto | activo | básico | — | pendiente | — | 99 | ampliar, videos |
 | Sobreajuste al arnés | sobreajuste-al-arnes | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Sobredependencia | sobredependencia | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Sobremuestreo | sobremuestreo | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Sobrepico | sobrepico | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
+| Sobrerrechazo | sobrerrechazo | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Sobrescritura de métodos | sobrescritura-de-metodos | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Sobresuavizado | sobresuavizado | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Sobretokenización | sobretokenizacion | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Sobretrazado | sobretrazado | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Soft Actor-Critic (SAC) | soft-actor-critic | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Softmax | softmax | concepto | activo | básico | — | pendiente | — | 92 | ampliar, videos |
+| Soft Actor-Critic (SAC) | soft-actor-critic | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Softmax | softmax | concepto | activo | básico | — | pendiente | — | 100 | ampliar, videos |
 | Softmax en línea | softmax-en-linea | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
-| Software como dispositivo médico | software-como-dispositivo-medico | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Software como dispositivo médico | software-como-dispositivo-medico | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Software efímero | software-efimero | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | SOLAP | solap | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Solapamiento entre chunks | solapamiento-entre-chunks | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
 | Solicitud compilada | solicitud-compilada | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Solución oráculo | solucion-oraculo | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Solver de optimización | solver-de-optimizacion | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Sonda lineal | sonda-lineal | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Sonda lineal | sonda-lineal | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Span | span | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
 | SparseCore | sparsecore | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Spec drift | spec-drift | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
-| Spike sorting | spike-sorting | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Spike sorting | spike-sorting | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Splash Attention | splash-attention | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Spline cúbico | spline-cubico | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
-| Spline de suavizado | spline-de-suavizado | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Spline cúbico | spline-cubico | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
+| Spline de suavizado | spline-de-suavizado | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Spotlighting | spotlighting | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Sprint | sprint | concepto | activo | básico | — | pendiente | — | 32 | ampliar, videos |
-| SQL | sql | concepto | activo | básico | — | pendiente | — | 97 | ampliar, videos |
+| Sprint | sprint | concepto | activo | básico | — | pendiente | — | 33 | ampliar, videos |
+| SQL | sql | concepto | activo | básico | — | pendiente | — | 101 | ampliar, videos |
 | SRAM en chip | sram-en-chip | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | SRDF | srdf | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | SSML | ssml | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Stack de aplicaciones LLM | stack-de-aplicaciones-llm | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Stack de datos moderno | stack-de-datos-moderno | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Stemming | stemming | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| Storytelling con datos | storytelling-con-datos | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Streaming (tiempo real) | streaming | concepto | activo | básico | — | pendiente | — | 101 | ampliar, videos |
+| Stemming | stemming | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Storytelling con datos | storytelling-con-datos | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Streaming (tiempo real) | streaming | concepto | activo | básico | — | pendiente | — | 110 | ampliar, videos |
 | Streaming fino de herramientas | streaming-fino-de-herramientas | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Streamlit | streamlit | herramienta | activo | básico | falta | pendiente | — | 4 | ampliar, tabla de tecnologías, fecha de revisión, videos |
-| Stride y padding | stride-y-padding | concepto | activo | básico | — | pendiente | — | 19 | ampliar, videos |
+| Stride y padding | stride-y-padding | concepto | activo | básico | — | pendiente | — | 20 | ampliar, videos |
 | STRIPS | strips | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Student Project Tracker | student-project-tracker | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Suavizado aleatorizado | suavizado-aleatorizado | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Suavizado de etiquetas | suavizado-de-etiquetas | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Suavizado de Laplace | suavizado-de-laplace | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
-| Suavizado exponencial | suavizado-exponencial | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Suavizado exponencial | suavizado-exponencial | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Suavizador lineal | suavizador-lineal | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Subagente | subagente | concepto | activo | básico | — | pendiente | — | 78 | ampliar, videos |
+| Subagente | subagente | concepto | activo | básico | — | pendiente | — | 79 | ampliar, videos |
 | Subagente Explore | subagente-explore | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Subagente personalizado | subagente-personalizado | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Subajuste | subajuste | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
-| Subasta generalizada de segundo precio | subasta-de-segundo-precio-generalizada | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Subespacio | subespacio | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Subajuste | subajuste | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
+| Subasta generalizada de segundo precio | subasta-de-segundo-precio-generalizada | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Subespacio | subespacio | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
 | Submuestreo de palabras frecuentes | submuestreo-de-palabras-frecuentes | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Subpalabra | subpalabra | concepto | activo | básico | — | pendiente | — | 22 | ampliar, videos |
-| Subtitulado de imágenes | subtitulado-de-imagenes | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Subtitulado de imágenes | subtitulado-de-imagenes | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| Subtitulado denso | subtitulado-denso | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | SUCI | suci | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Sufijo adversarial | sufijo-adversarial | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Suite de evaluación | suite-de-evaluacion | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Suma de Minkowski | suma-de-minkowski | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Suma de Riemann | suma-de-riemann | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Sumador completo | sumador-completo | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Suma de Riemann | suma-de-riemann | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Sumador completo | sumador-completo | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Sumador de acarreo anticipado | sumador-de-acarreo-anticipado | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Sumador de acarreo en cascada | sumador-de-acarreo-en-cascada | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Superficie de costo | superficie-de-costo | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Superpoblación | superpoblacion-de-preguntas | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Superposición (de características) | superposicion | concepto | activo | básico | — | pendiente | — | 21 | ampliar, videos |
-| Superresolución | superresolucion | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Superposición (de características) | superposicion | concepto | activo | básico | — | pendiente | — | 24 | ampliar, videos |
+| Superresolución | superresolucion | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Supervisión de resultados | supervision-de-resultados | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Supervisión distante | supervision-distante | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Supervisión escalable | supervision-escalable | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Supervisión escalable | supervision-escalable | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Supresión de no máximos | supresion-de-no-maximos | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | Supuesto sobre el entorno | supuesto-sobre-el-entorno | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Sustantivo compuesto | sustantivo-compuesto | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
@@ -3190,127 +3270,130 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | Tabla de calendario | tabla-de-calendario | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Tabla de clasificación | tabla-de-clasificacion | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
 | Tabla de consulta (LUT) | tabla-de-consulta-lut | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Tabla de contingencia | tabla-de-contingencia | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
+| Tabla de contingencia | tabla-de-contingencia | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
 | Tabla de decisión | tabla-de-decision | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | Tabla de dimensión | tabla-de-dimension | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Tabla de probabilidad condicional (CPT) | tabla-de-probabilidad-condicional | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
-| Tabla de símbolos | tabla-de-simbolos | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Tabla de probabilidad condicional (CPT) | tabla-de-probabilidad-condicional | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
+| Tabla de símbolos | tabla-de-simbolos | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Tabla de verdad | tabla-de-verdad | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
 | Tabla dinámica | tabla-dinamica | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | Tabla hash | tabla-hash | concepto | activo | básico | — | pendiente | — | 17 | ampliar, videos |
 | Tabla intermedia | tabla-intermedia | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| Tablero de control | tablero-de-control | concepto | activo | básico | — | pendiente | — | 87 | ampliar, videos |
+| Tablero de control | tablero-de-control | concepto | activo | básico | — | pendiente | — | 93 | ampliar, videos |
 | Táctica de demostración | tactica-de-demostracion | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Tamaño de lote crítico | tamano-de-lote-critico | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Tamaño de muestra | tamano-de-muestra | concepto | activo | básico | — | pendiente | — | 14 | ampliar, videos |
-| Tamaño del efecto | tamano-del-efecto | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
-| Tangente hiperbólica | tangente-hiperbolica | concepto | activo | básico | — | pendiente | — | 22 | ampliar, videos |
+| Tamaño de lote crítico | tamano-de-lote-critico | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Tamaño de muestra | tamano-de-muestra | concepto | activo | básico | — | pendiente | — | 17 | ampliar, videos |
+| Tamaño del efecto | tamano-del-efecto | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
+| Tangente hiperbólica | tangente-hiperbolica | concepto | activo | básico | — | pendiente | — | 28 | ampliar, videos |
 | Tarea pretexto | tarea-pretexto | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Tarea programada | tarea-programada | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
 | Tarjeta de agente (Agent Card) | tarjeta-de-agente | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Tarjeta de modelo | tarjeta-de-modelo | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
-| Tasa base | tasa-base | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
+| Tarjeta de modelo | tarjeta-de-modelo | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
+| Tasa base | tasa-base | concepto | activo | básico | — | pendiente | — | 15 | ampliar, videos |
 | Tasa de aceptación | tasa-de-aceptacion | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
-| Tasa de acierto | hit-rate | concepto | activo | básico | — | pendiente | — | 30 | ampliar, videos |
+| Tasa de acierto | hit-rate | concepto | activo | básico | — | pendiente | — | 31 | ampliar, videos |
 | Tasa de alucinación | tasa-de-alucinacion | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Tasa de aprendizaje | tasa-de-aprendizaje | concepto | activo | básico | — | pendiente | — | 76 | ampliar, videos |
+| Tasa de aprendizaje | tasa-de-aprendizaje | concepto | activo | básico | — | pendiente | — | 84 | ampliar, videos |
 | Tasa de aprendizaje WSD | tasa-de-aprendizaje-wsd | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Tasa de clics (CTR) | tasa-de-clics | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Tasa de clics (CTR) | tasa-de-clics | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Tasa de compresión del tokenizador | tasa-de-compresion-del-tokenizador | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
 | Tasa de contención | tasa-de-contencion | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Tasa de conversión | tasa-de-conversion | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Tasa de crecimiento semanal | tasa-de-crecimiento-semanal | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Tasa de error por palabra | wer | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
+| Tasa de error de ranuras | tasa-de-error-de-ranuras | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Tasa de error por palabra | wer | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
 | Tasa de escalamiento | tasa-de-escalamiento | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | Tasa de éxito de ataque | tasa-de-exito-de-ataque | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Tasa de fallas de recuperación | tasa-de-fallas-de-recuperacion | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
 | Tasa de finalización de tareas | tasa-de-finalizacion-de-tareas | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Tasa de resolución | tasa-de-resolucion | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
-| Tasa de respuesta | tasa-de-respuesta | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Tasa de respuesta | tasa-de-respuesta | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | Tasa de reversión | tasa-de-reversion | concepto | activo | completo | — | pendiente | — | 1 | videos |
-| Tasa de verdaderos negativos (TNR) | tasa-de-verdaderos-negativos | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
+| Tasa de verdaderos negativos (TNR) | tasa-de-verdaderos-negativos | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
 | Tasa interna de retorno | tasa-interna-de-retorno | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Tau de Kendall | tau-de-kendall | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | tau-bench (τ-bench) | tau-bench | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
 | Tautología | tautologia | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Taxonomía MAST | taxonomia-mast | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| TCP | tcp | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
+| TCP | tcp | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
 | Teledetección | teledeteccion | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Teleoperación | teleoperacion | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Temperatura de muestreo | temperatura-de-muestreo | concepto | activo | básico | — | pendiente | — | 24 | ampliar, videos |
 | Tendencias paralelas | tendencias-paralelas | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Tensor | tensor | concepto | activo | básico | — | pendiente | — | 53 | ampliar, videos |
-| Tensor Core | tensor-core | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
-| TensorFlow | tensorflow | herramienta | activo | básico | falta | pendiente | — | 25 | ampliar, tabla de tecnologías, fecha de revisión, videos |
+| Tensor | tensor | concepto | activo | básico | — | pendiente | — | 55 | ampliar, videos |
+| Tensor Core | tensor-core | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
+| TensorFlow | tensorflow | herramienta | activo | básico | falta | pendiente | — | 26 | ampliar, tabla de tecnologías, fecha de revisión, videos |
 | TensorRT | tensorrt | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Teorema CAP | teorema-cap | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| Teorema central del límite | teorema-central-del-limite | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
+| Teorema CAP | teorema-cap | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Teorema central del límite | teorema-central-del-limite | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
 | Teorema de aproximación universal | teorema-de-aproximacion-universal | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Teorema de Bolzano | teorema-de-bolzano | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Teorema de Cook-Levin | teorema-de-cook-levin | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Teorema de Eckart-Young | teorema-de-eckart-young | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Teorema de flujo máximo y corte mínimo | teorema-de-flujo-maximo-y-corte-minimo | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Teorema de Green | teorema-de-green | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Teorema de muestreo | teorema-de-muestreo | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Teorema de muestreo | teorema-de-muestreo | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Teorema del punto fijo de Banach | teorema-del-punto-fijo-de-banach | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Teorema del representante | teorema-del-representante | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Teorema fundamental del cálculo | teorema-fundamental-del-calculo | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Teorema maestro | teorema-maestro | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Teoría de conjuntos | teoria-de-conjuntos | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Teoría de juegos | teoria-de-juegos | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
-| Teoría de respuesta al ítem | teoria-de-respuesta-al-item | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Teorema del representante | teorema-del-representante | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Teorema fundamental del cálculo | teorema-fundamental-del-calculo | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Teorema maestro | teorema-maestro | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Teorema matriz-árbol | teorema-matriz-arbol | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Teoría de conjuntos | teoria-de-conjuntos | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Teoría de juegos | teoria-de-juegos | concepto | activo | básico | — | pendiente | — | 14 | ampliar, videos |
+| Teoría de respuesta al ítem | teoria-de-respuesta-al-item | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Teoría de restricciones | teoria-de-restricciones | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Teoría del aprendizaje | teoria-del-aprendizaje | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
-| Terminal (línea de comandos) | terminal | concepto | activo | básico | — | pendiente | — | 151 | ampliar, videos |
+| Teoría del aprendizaje | teoria-del-aprendizaje | concepto | activo | básico | — | pendiente | — | 16 | ampliar, videos |
+| Terminal (línea de comandos) | terminal | concepto | activo | básico | — | pendiente | — | 154 | ampliar, videos |
 | Terminal-Bench | terminal-bench | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
 | Tesis de Church-Turing | tesis-de-church-turing | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Tesis de maestría | tesis-de-maestria | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
 | Tesis por compilación de artículos | tesis-por-compilacion | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Test (prueba automática) | test-software | concepto | activo | básico | — | pendiente | — | 183 | ampliar, videos (candidatos cargados) |
+| Test (prueba automática) | test-software | concepto | activo | básico | — | 2 | — | 185 | ampliar |
 | Test adaptativo computarizado | test-adaptativo-computarizado | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Test de intercambiabilidad | test-de-intercambiabilidad | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | TestModel | testmodel | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Tests FAIL_TO_PASS y PASS_TO_PASS | fail-to-pass-y-pass-to-pass | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Texto a SQL | texto-a-sql | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
 | Texto alternativo | texto-alternativo | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| TF-IDF | tf-idf | concepto | activo | básico | — | pendiente | — | 36 | ampliar, videos |
-| Throughput | throughput | concepto | activo | básico | — | pendiente | — | 36 | ampliar, videos |
+| TF-IDF | tf-idf | concepto | activo | básico | — | pendiente | — | 39 | ampliar, videos |
+| Thinking Machines Lab | thinking-machines-lab | empresa | activo | básico | — | pendiente | 2026-12-25 | 5 | ampliar, videos |
+| Throughput | throughput | concepto | activo | básico | — | pendiente | — | 38 | ampliar, videos |
 | Tiempo al primer token (TTFT) | tiempo-al-primer-token | concepto | activo | básico | — | pendiente | — | 18 | ampliar, videos |
-| Tiempo de ciclo | tiempo-de-ciclo | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
+| Tiempo de ciclo | tiempo-de-ciclo | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
 | Tiempo de establecimiento | tiempo-de-establecimiento | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Tiempo límite de ejecución | tiempo-limite-de-ejecucion | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Tikún olam | tikun-olam | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Tiling | tiling | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
+| Tiling | tiling | concepto | activo | básico | — | pendiente | — | 14 | ampliar, videos |
 | TinyML | tinyml | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | TinyStories | tinystories | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Tipado dinámico | tipado-dinamico | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Tipado pato | tipado-pato | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Tipo abstracto de datos | tad | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
 | Tipo categórico | tipo-categorico | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Tipo de dato | tipo-de-dato | concepto | activo | básico | — | pendiente | — | 59 | ampliar, videos |
+| Tipo de dato | tipo-de-dato | concepto | activo | básico | — | pendiente | — | 63 | ampliar, videos |
 | Título de acción | titulo-de-accion | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | TLB | tlb | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| TLS | tls | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
+| TLS | tls | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
 | tMap | tmap | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Token | token | concepto | activo | básico | — | 2 | — | 444 | ampliar |
+| Token | token | concepto | activo | básico | — | 2 | — | 454 | ampliar |
 | Token bearer | token-bearer | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Token de acceso | token-de-acceso | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
-| Token de audio | token-de-audio | concepto | activo | completo | — | pendiente | — | 3 | videos |
+| Token de audio | token-de-audio | concepto | activo | completo | — | pendiente | — | 5 | videos |
 | Token de clase | token-de-clase | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Token de tarea | token-de-tarea | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Token de verificación | token-de-verificacion | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Token desconocido | token-desconocido | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Token efímero | token-efimero | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Token especial | token-especial | concepto | activo | básico | — | pendiente | — | 15 | ampliar, videos |
+| Token especial | token-especial | concepto | activo | básico | — | pendiente | — | 16 | ampliar, videos |
 | Token visual | token-visual | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
-| Tokenización | tokenizacion | concepto | activo | básico | — | pendiente | — | 85 | ampliar, videos |
+| Tokenización | tokenizacion | concepto | activo | básico | — | pendiente | — | 89 | ampliar, videos |
 | Tokenización Unigram | tokenizacion-unigram | concepto | activo | básico | — | pendiente | — | 0 | ampliar, videos |
 | Tokens de diseño | tokens-de-diseno | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Tokens de razonamiento | tokens-de-razonamiento | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| tokens por minuto | tokens-por-minuto | concepto | activo | básico | — | pendiente | — | 20 | ampliar, videos |
+| tokens por minuto | tokens-por-minuto | concepto | activo | básico | — | pendiente | — | 21 | ampliar, videos |
 | Tokens por parámetro | tokens-por-parametro | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | Tolerancia a fallas | tolerancia-a-fallas | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
-| Tolerancia a fallas bizantinas | tolerancia-a-fallas-bizantinas | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Tolerancia a fallas bizantinas | tolerancia-a-fallas-bizantinas | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Toma de notas estructurada | notas-estructuradas | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Toma de turnos | toma-de-turnos | concepto | activo | completo | — | pendiente | — | 2 | videos |
 | Tonotopía | tonotopia | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
@@ -3320,17 +3403,18 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | Tope de gasto | tope-de-gasto | concepto | activo | básico | — | pendiente | — | 15 | ampliar, videos |
 | Tópico de ROS | topico-ros | concepto | activo | básico | — | pendiente | — | 0 | ampliar, videos |
 | torchvision | torchvision | herramienta | activo | básico | falta | pendiente | — | 6 | ampliar, tabla de tecnologías, fecha de revisión, videos |
-| TPU (unidad de procesamiento tensorial) | unidad-de-procesamiento-tensorial | concepto | activo | básico | — | pendiente | — | 33 | ampliar, videos |
+| TPU (unidad de procesamiento tensorial) | unidad-de-procesamiento-tensorial | concepto | activo | básico | — | pendiente | — | 36 | ampliar, videos |
 | Trabajo de campo | trabajo-de-campo | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Trabajo en equipo humano-máquina | equipo-humano-maquina | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Traceback | traceback | concepto | activo | básico | — | pendiente | — | 16 | ampliar, videos |
-| Traducción automática | traduccion-automatica | concepto | activo | básico | — | pendiente | — | 26 | ampliar, videos |
+| Traducción automática | traduccion-automatica | concepto | activo | básico | — | pendiente | — | 29 | ampliar, videos |
 | Traducción de voz | traduccion-de-voz | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Tramo de control | tramo-de-control | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Transacción (bases de datos) | transaccion-bd | concepto | activo | básico | — | pendiente | — | 52 | ampliar, videos |
+| Transacción (bases de datos) | transaccion-bd | concepto | activo | básico | — | pendiente | — | 57 | ampliar, videos |
 | Transact-SQL | transact-sql | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
+| Transductor finito ponderado | transductor-finito-ponderado | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | TransE | transe | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Transfer learning | transfer-learning | concepto | activo | básico | — | pendiente | — | 20 | ampliar, videos |
+| Transfer learning | transfer-learning | concepto | activo | básico | — | pendiente | — | 25 | ampliar, videos |
 | Transferencia de estilo neuronal | transferencia-de-estilo-neuronal | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Transferencia del caché KV | transferencia-de-cache-kv | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Transferencia translingüe | transferencia-translingue | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
@@ -3339,9 +3423,10 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | Transformación lineal | transformacion-lineal | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
 | Transformación lineal directa (DLT) | transformacion-lineal-directa | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Transformada cuántica de Fourier | transformada-cuantica-de-fourier | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Transformada de Fourier | transformada-de-fourier | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
+| Transformada de Fourier | transformada-de-fourier | concepto | activo | básico | — | pendiente | — | 14 | ampliar, videos |
 | Transformada de Hough | transformada-de-hough | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Transformer | transformer | concepto | activo | básico | — | pendiente | — | 163 | ampliar, videos |
+| Transformada discreta del coseno | transformada-discreta-del-coseno | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Transformer | transformer | concepto | activo | básico | — | pendiente | — | 175 | ampliar, videos |
 | Transformer en bucle | transformer-en-bucle | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Transición de contexto | transicion-de-contexto | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Transporte MCP | transporte-mcp | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
@@ -3349,51 +3434,52 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | Traspaso entre agentes (handoff) | traspaso-entre-agentes | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | Trayectoria de mínimo snap | trayectoria-de-minimo-snap | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Trayectoria de referencia | trayectoria-de-referencia | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| Trayectoria de un agente | trayectoria-de-agente | concepto | activo | básico | — | pendiente | — | 79 | ampliar, videos |
-| Traza | traza | concepto | activo | básico | — | pendiente | — | 115 | ampliar, videos |
-| Trazabilidad | trazabilidad | concepto | activo | básico | — | pendiente | — | 25 | ampliar, videos |
+| Trayectoria de un agente | trayectoria-de-agente | concepto | activo | básico | — | pendiente | — | 91 | ampliar, videos |
+| Traza | traza | concepto | activo | básico | — | pendiente | — | 120 | ampliar, videos |
+| Trazabilidad | trazabilidad | concepto | activo | básico | — | pendiente | — | 26 | ampliar, videos |
 | Trazado de rayos | trazado-de-rayos | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Treemap | treemap | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Tríada CIA | triada-cia | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Tríada letal | triada-letal | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Triangulación | triangulacion | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| Triton | triton | herramienta | activo | básico | falta | pendiente | — | 10 | ampliar, tabla de tecnologías, fecha de revisión, videos |
+| Triangulación | triangulacion | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Triton | triton | herramienta | activo | básico | falta | pendiente | — | 12 | ampliar, tabla de tecnologías, fecha de revisión, videos |
 | Truco de Gumbel-max | truco-gumbel-max | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Truco de la derivada logarítmica | truco-de-la-derivada-logaritmica | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Truco de reparametrización | truco-de-reparametrizacion | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Truco del hashing | truco-del-hashing | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Truncamiento de dimensiones | truncamiento-de-dimensiones | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Tupla | tupla | concepto | activo | básico | — | pendiente | — | 36 | ampliar, videos |
+| Tupla | tupla | concepto | activo | básico | — | pendiente | — | 38 | ampliar, videos |
 | Tupla de tarea | tupla-de-tarea | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Turno del agente | turno-del-agente | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Turno pausado | turno-pausado | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Twist | twist | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| U-Net | u-net | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
 | UCT | uct | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | UDP | udp | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | UMAP | umap | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Umbral de compactación | umbral-de-compactacion | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Umbral de confianza | umbral-de-confianza | concepto | activo | completo | — | pendiente | — | 7 | videos |
-| Umbral de decisión | umbral-de-decision | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
-| Umbral de similitud | umbral-de-similitud | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
-| Umbral suave | umbral-suave | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Umbral de decisión | umbral-de-decision | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
+| Umbral de similitud | umbral-de-similitud | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
+| Umbral suave | umbral-suave | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
 | UML | uml | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Unidad de análisis | unidad-de-analisis | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
 | Unidad de Carnegie Mellon | unidad-carnegie-mellon | concepto | activo | básico | — | pendiente | — | 0 | ampliar, videos |
 | Unidad de medición inercial | unidad-de-medicion-inercial | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
-| Unificación | unificacion | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
+| Unificación | unificacion | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
 | Unión a un punto en el tiempo | union-a-un-punto-en-el-tiempo | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | UNION ALL | union-all | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
-| Union-find | union-find | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Universo de Herbrand | universo-de-herbrand | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Union-find | union-find | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Universo de Herbrand | universo-de-herbrand | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Uno contra el resto | uno-contra-el-resto | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Upcycling de MoE | upcycling-moe | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Upsert | upsert | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
 | URDF | urdf | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
-| Usabilidad | usabilidad | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
-| Uso de herramientas | llamadas-herramientas | concepto | activo | básico | — | pendiente | — | 107 | ampliar, videos |
+| Usabilidad | usabilidad | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
+| Uso de herramientas | llamadas-herramientas | concepto | activo | básico | — | pendiente | — | 111 | ampliar, videos |
 | Uso de la computadora | uso-de-la-computadora | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
 | Uso después de liberar | uso-despues-de-liberar | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Uso dual | uso-dual | concepto | activo | básico | — | 2 | — | 4 | ampliar |
+| Uso dual | uso-dual | concepto | activo | básico | — | 2 | — | 6 | ampliar |
 | Uso justo | uso-justo | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Usuario simulado | usuario-simulado | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
 | UTF-8 | utf-8 | concepto | activo | básico | — | pendiente | — | 17 | ampliar, videos |
@@ -3402,14 +3488,14 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | Uvicorn | uvicorn | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | V de Cramér | v-de-cramer | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Validación con ventana que avanza | validacion-con-ventana-que-avanza | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Validación cruzada | validacion-cruzada | concepto | activo | básico | — | pendiente | — | 47 | ampliar, videos |
+| Validación cruzada | validacion-cruzada | concepto | activo | básico | — | pendiente | — | 52 | ampliar, videos |
 | Validación cruzada anidada | validacion-cruzada-anidada | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Validación de datos | validacion-de-datos | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
 | Validación de esquema | validacion-de-esquema | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
 | Validación de modelo | validacion-de-modelo | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Validación externa | validacion-externa | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Validación externa | validacion-externa | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Validación por ejecución | validacion-por-ejecucion | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Validador | validador | concepto | activo | básico | — | pendiente | — | 53 | ampliar, videos |
+| Validador | validador | concepto | activo | básico | — | pendiente | — | 54 | ampliar, videos |
 | Validez consecuencial | validez-consecuencial | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Validez de constructo | validez-de-constructo | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Validez del resultado | validez-del-resultado | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
@@ -3417,74 +3503,79 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | Validez externa | validez-externa | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Validez interna | validez-interna | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Valor actual neto | valor-actual-neto | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
-| Valor atípico | valor-atipico | concepto | activo | básico | — | pendiente | — | 26 | ampliar, videos |
-| Valor de la información perfecta (VPI) | valor-de-la-informacion | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Valor esperado | valor-esperado | concepto | activo | básico | — | pendiente | — | 33 | ampliar, videos |
-| Valor p | valor-p | concepto | activo | básico | — | pendiente | — | 26 | ampliar, videos |
-| Valor Q | valor-q | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
+| Valor atípico | valor-atipico | concepto | activo | básico | — | pendiente | — | 27 | ampliar, videos |
+| Valor de la información perfecta (VPI) | valor-de-la-informacion | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| Valor esperado | valor-esperado | concepto | activo | básico | — | pendiente | — | 38 | ampliar, videos |
+| Valor ganado | valor-ganado | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
+| Valor p | valor-p | concepto | activo | básico | — | pendiente | — | 30 | ampliar, videos |
+| Valor Q | valor-q | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
 | Variabilidad en producción | variabilidad-en-produccion | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Variable aleatoria | variable-aleatoria | concepto | activo | básico | — | pendiente | — | 22 | ampliar, videos |
+| Variable aleatoria | variable-aleatoria | concepto | activo | básico | — | pendiente | — | 27 | ampliar, videos |
 | Variable cualitativa | variable-cualitativa | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
-| Variable de confusión | variable-de-confusion | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
-| Variable de entorno | variable-de-entorno | concepto | activo | básico | — | pendiente | — | 102 | ampliar, videos |
-| Variable instrumental | variable-instrumental | concepto | activo | básico | — | pendiente | — | 17 | ampliar, videos |
-| Variable objetivo | variable-objetivo | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
+| Variable de confusión | variable-de-confusion | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
+| Variable de entorno | variable-de-entorno | concepto | activo | básico | — | pendiente | — | 103 | ampliar, videos |
+| Variable instrumental | variable-instrumental | concepto | activo | básico | — | pendiente | — | 22 | ampliar, videos |
+| Variable objetivo | variable-objetivo | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
 | Variable ordinal | variable-ordinal | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Variable sustituta | variable-sustituta | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Variable sustituta | variable-sustituta | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Variación porcentual | variacion-porcentual | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| Varianza | varianza | concepto | activo | básico | — | pendiente | — | 128 | ampliar, videos |
-| Varianza explicada | varianza-explicada | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
-| Vector de características | vector-de-caracteristicas | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| Vector de contexto | vector-de-contexto | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Vector de distancias | vector-de-distancias | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
-| Vector de población | vector-de-poblacion | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Variación total | variacion-total | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
+| Varianza | varianza | concepto | activo | básico | — | pendiente | — | 155 | ampliar, videos |
+| Varianza explicada | varianza-explicada | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
+| Variedad intrínseca | variedad-intrinseca | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Vector alfa | vector-alfa | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Vector autorregresivo | vector-autorregresivo | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Vector de características | vector-de-caracteristicas | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| Vector de contexto | vector-de-contexto | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Vector de distancias | vector-de-distancias | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
+| Vector de población | vector-de-poblacion | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Vector normal | vector-normal | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Vectores de palabras | vectores-de-palabras | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
-| Vectorización | vectorizacion | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
+| Vectores de palabras | vectores-de-palabras | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
+| Vectorización | vectorizacion | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
 | Vectorizador | vectorizador | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Ventaja relativa de grupo | ventaja-relativa-de-grupo | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | Ventana de atención | ventana-de-atencion | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| Ventana de contexto | ventana-de-contexto | concepto | activo | básico | — | pendiente | — | 107 | ampliar, videos |
+| Ventana de contexto | ventana-de-contexto | concepto | activo | básico | — | pendiente | — | 109 | ampliar, videos |
 | Ventana de exposición | ventana-de-exposicion | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Ventana deslizante de mensajes | ventana-deslizante | concepto | activo | básico | — | pendiente | — | 17 | ampliar, videos |
 | Verbo frasal | verbo-frasal | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
-| Verbo modal | verbo-modal | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
+| Verbo modal | verbo-modal | concepto | activo | básico | — | pendiente | — | 13 | ampliar, videos |
 | Verdad de terreno | verdad-de-terreno | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Verificación del resultado de la tarea | verificacion-del-resultado-de-la-tarea | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Verificación determinística | verificacion-deterministica | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Verificación facial | verificacion-facial | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Verificación y validación (V&V) | verificacion-y-validacion | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
-| Verificador | verificador | concepto | activo | básico | — | pendiente | — | 66 | ampliar, videos |
-| Verosimilitud | verosimilitud | concepto | activo | básico | — | pendiente | — | 47 | ampliar, videos |
+| Verificador | verificador | concepto | activo | básico | — | pendiente | — | 68 | ampliar, videos |
+| Verosimilitud | verosimilitud | concepto | activo | básico | — | pendiente | — | 68 | ampliar, videos |
 | Versionado de prompts | versionado-de-prompts | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Versionado semántico | versionado-semantico | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Vibe coding | vibe-coding | concepto | activo | básico | — | pendiente | — | 18 | ampliar, videos |
 | Vibe eval | vibe-eval | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Visión por computadora | vision-computadora | concepto | activo | básico | — | pendiente | — | 57 | ampliar, videos |
-| Vision Transformer (ViT) | vision-transformer | concepto | activo | básico | — | pendiente | — | 15 | ampliar, videos |
+| Visión por computadora | vision-computadora | concepto | activo | básico | — | pendiente | — | 62 | ampliar, videos |
+| Vision Transformer (ViT) | vision-transformer | concepto | activo | básico | — | pendiente | — | 16 | ampliar, videos |
 | Vista materializada | vista-materializada | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | vLLM | vllm | herramienta | activo | básico | falta | pendiente | — | 19 | ampliar, tabla de tecnologías, fecha de revisión, videos |
-| Vocabulario | vocabulario | concepto | activo | básico | — | pendiente | — | 133 | ampliar, videos |
-| Vocoder | vocoder | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| Vocabulario | vocabulario | concepto | activo | básico | — | pendiente | — | 141 | ampliar, videos |
+| Vocoder | vocoder | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | Volante de datos | volante-de-datos | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
 | VOLT | volt | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Voto filtrado por confianza (DeepConf) | voto-filtrado-por-confianza | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
-| Voto por mayoría en self-consistency | autoconsistencia-voto | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
-| Vóxel | voxel | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| Voto por mayoría en self-consistency | autoconsistencia-voto | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
+| Vóxel | voxel | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Voz pasiva | voz-pasiva | concepto | activo | básico | — | pendiente | — | 16 | ampliar, videos |
 | VPN (red privada virtual) | vpn | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
-| VQ-VAE | vq-vae | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
+| VQ-VAE | vq-vae | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
 | VRAM | vram | concepto | activo | básico | — | pendiente | — | 25 | ampliar, videos |
-| Vuelo estacionario | vuelo-estacionario | concepto | activo | básico | — | pendiente | — | 2 | ampliar, videos |
+| Vuelo estacionario | vuelo-estacionario | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | Vulnerabilidad de día cero | vulnerabilidad-de-dia-cero | concepto | activo | básico | — | pendiente | — | 0 | ampliar, videos |
-| Warp | warp | concepto | activo | básico | — | pendiente | — | 9 | ampliar, videos |
+| Warp | warp | concepto | activo | básico | — | pendiente | — | 10 | ampliar, videos |
 | Web scraping | web-scraping | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| WebArena | webarena | concepto | activo | básico | — | pendiente | — | 7 | ampliar, videos |
+| WebArena | webarena | concepto | activo | básico | — | pendiente | — | 8 | ampliar, videos |
 | Webhook | webhook | concepto | activo | básico | — | pendiente | — | 17 | ampliar, videos |
 | WebRTC | webrtc | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | Weights & Biases | weights-and-biases | herramienta | activo | completo | sí | 2 | 2026-12-18 | 3 | nada |
-| Whisper | whisper | modelo | activo | completo | sí | 2 | 2026-12-18 | 5 | nada |
-| Word2vec | word2vec | modelo | activo | básico | — | pendiente | — | 7 | ampliar, fecha de revisión, videos |
+| Whisper | whisper | modelo | activo | completo | sí | 2 | 2026-12-18 | 7 | nada |
+| Word2vec | word2vec | modelo | activo | básico | — | pendiente | — | 8 | ampliar, fecha de revisión, videos |
 | WordPiece | wordpiece | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Workflow agéntico | workflow-agentico | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
 | Workflow con LLM | workflow-llm | concepto | activo | básico | — | pendiente | — | 0 | ampliar, videos |
@@ -3492,12 +3583,12 @@ Columnas: tipo (concepto, modelo, herramienta o empresa), estado (activo, renomb
 | Wrench | wrench | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
 | Xacro | xacro | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | XLA | xla | herramienta | activo | básico | falta | pendiente | — | 6 | ampliar, tabla de tecnologías, fecha de revisión, videos |
-| YaRN | yarn | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| YOLO | yolo | modelo | activo | básico | — | pendiente | — | 7 | ampliar, fecha de revisión, videos |
+| YaRN | yarn | concepto | activo | básico | — | pendiente | — | 6 | ampliar, videos |
+| YOLO | yolo | modelo | activo | básico | — | pendiente | — | 8 | ampliar, fecha de revisión, videos |
 | Z-buffer | z-buffer | concepto | activo | básico | — | pendiente | — | 1 | ampliar, videos |
 | z-loss del router | z-loss-del-router | concepto | activo | básico | — | pendiente | — | 3 | ampliar, videos |
 | ZeRO (Zero Redundancy Optimizer) | zero-redundancy-optimizer | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| Zero-shot y few-shot | zero-shot-few-shot | concepto | activo | básico | — | pendiente | — | 44 | ampliar, videos |
-| ε-greedy | epsilon-greedy | concepto | activo | básico | — | pendiente | — | 11 | ampliar, videos |
+| Zero-shot y few-shot | zero-shot-few-shot | concepto | activo | básico | — | pendiente | — | 46 | ampliar, videos |
+| ε-greedy | epsilon-greedy | concepto | activo | básico | — | pendiente | — | 12 | ampliar, videos |
 | μP (Maximal Update Parametrization) | mup | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
-| π0 | pi0 | concepto | activo | básico | — | pendiente | — | 4 | ampliar, videos |
+| π0 | pi0 | concepto | activo | básico | — | pendiente | — | 5 | ampliar, videos |
