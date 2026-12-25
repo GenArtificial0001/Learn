@@ -25,19 +25,19 @@ Se revisa tema por tema, por tandas de hasta 40 temas de un mismo programa (data
 
 ## Avance
 
-Temas a revisar: 3773 (más 67 requisitos administrativos que no se revisan). Revisados: 746.
+Temas a revisar: 3773 (más 67 requisitos administrativos que no se revisan). Revisados: 878.
 
 | Escalón | Temas | Revisados |
 |---|---|---|
 | maestrias | 372 | 372 |
-| posgrados | 456 | 324 |
+| posgrados | 456 | 456 |
 | doctorado | 237 | 10 |
 | universitario | 747 | 10 |
 | certificaciones | 223 | 10 |
 | terciario | 218 | 10 |
 | cursos | 1520 | 10 |
 
-Resultados: completo: 158, superficial: 218, mal_vinculado: 364, sin_leccion: 6.
+Resultados: completo: 213, superficial: 258, mal_vinculado: 401, sin_leccion: 6.
 
 ## Tandas
 
@@ -46,7 +46,7 @@ Resultados: completo: 158, superficial: 218, mal_vinculado: 364, sin_leccion: 6.
 | muestra-00 | varios (incompletos de la muestra del 23/12) | 33 | hecha | Claude Duet |
 | muestra-01 | varios (pendientes de la muestra y de maestrías) | 5 | hecha | Claude Duet |
 | muestra-02 | varios (pendientes a medias de maestrías) | 2 | hecha | Claude Duet |
-| muestra-03 | varios (pendientes de posgrados) | 1 | en curso | Claude Duet |
+| muestra-03 | varios (pendientes de posgrados) | 1 | hecha | Claude Duet |
 | maestrias-01 | cmu-ms-aie | 26 | hecha | Claude Duet |
 | maestrias-02 | jhu-ms-ai | 39 | hecha | Claude Duet |
 | maestrias-03 | duke-aipi | 17 | hecha | Claude Duet |
@@ -74,11 +74,11 @@ Resultados: completo: 158, superficial: 218, mal_vinculado: 364, sin_leccion: 6.
 | posgrados-09 | fiuba-ceia | 24 | hecha | Claude Duet |
 | posgrados-10 | stanford-ai-graduate-certificate | 40 | hecha | Claude Duet |
 | posgrados-11 | stanford-ai-graduate-certificate | 40 | hecha | Claude Duet |
-| posgrados-12 | stanford-ai-graduate-certificate | 40 | en curso | Claude Duet |
+| posgrados-12 | stanford-ai-graduate-certificate | 40 | hecha | Claude Duet |
 | posgrados-13 | stanford-ai-graduate-certificate | 24 | hecha | Claude Duet |
-| posgrados-14 | itba-especializacion-ciencia-de-datos | 40 | en curso | Claude Duet |
-| posgrados-15 | itba-especializacion-ciencia-de-datos | 40 | en curso | Claude Duet |
-| posgrados-16 | itba-especializacion-ciencia-de-datos | 15 | en curso | Claude Duet |
+| posgrados-14 | itba-especializacion-ciencia-de-datos | 40 | hecha | Claude Duet |
+| posgrados-15 | itba-especializacion-ciencia-de-datos | 40 | hecha | Claude Duet |
+| posgrados-16 | itba-especializacion-ciencia-de-datos | 15 | hecha | Claude Duet |
 | doctorado-01 | cmu-phd-machine-learning | 22 | pendiente |  |
 | doctorado-02 | stanford-phd-computer-science | 21 | pendiente |  |
 | doctorado-03 | mit-phd-eecs-ai | 20 | pendiente |  |
@@ -247,7 +247,7 @@ Estado: **hecho** (se escribió o amplió la lección), **espera decisión** (qu
 | 50 | wharton-mba-ia | MKTG 7680 Contagioso: cómo prenden las cosas | superficial | omitir | espera decisión | C-6102 describe MKTG 7680 y la cuenta de R mayor o menor que 1; la psicología y sociología de por qué las ideas se difunden no se desarrolla. Es marketing, ajeno a la IA; la difusión en redes con mode |
 | 51 | wharton-mba-ia | MGMT 7310 Estrategia tecnológica | superficial | omitir | espera decisión | C-6103 da la idea de crear y capturar valor en ecosistemas y la aplica al mercado de IA; complementos, apropiabilidad, estándares, disrupción y simulación de estrategia no se desarrollan. Es estrategi |
 | 52 | wharton-mba-ia | MGMT 8020 Cambio, innovación y emprendimiento | superficial | omitir | espera decisión | C-6103 describe MGMT 8020 y la diferencia entre riesgo y ambigüedad; la gestión de startups y equipos emprendedores con simulaciones no se desarrolla. Es emprendimiento, ajeno a la IA; los proyectos d |
-| 53 | fiuba-ceia | Fundamentos de medicina y aplicaciones de IA | superficial | a_medias | pendiente | Apunta a L-065, que no trata medicina. El paradigma clínico, los datos médicos y sus estándares (FHIR/HL7, SNOMED, OMOP), las métricas según la prevalencia, la validación clínica y la causalidad están |
+| 53 | fiuba-ceia | Fundamentos de medicina y aplicaciones de IA | superficial | a_medias | hecho | Se amplió L-123 con IA en la intervención quirúrgica (Cholec80, EndoNet, EndoVis 2017), código que corre de fases con filtrado en línea y Viterbi, un ejemplo a mano, simulación para entrenar (ensayo M |
 
 ## Ids reservados
 
@@ -258,6 +258,8 @@ Las lecciones nuevas de esta revisión usan los ids L-500 a L-999 (tipo temario)
 - Método de los momentos y sesgo, varianza y ECM: están en L-070 (ampliación de posgrados-03) y en L-862. Dejar el desarrollo en una y remitir desde la otra.
 - Componentes fuertemente conexas con Kosaraju: en C-5101 (Stanford CS 161) y en L-820. Dejar el desarrollo en L-820 y remitir desde C-5101.
 - Proceso de decisión y Langevin: L-603 y L-701 repiten dinámica de Langevin; GP-UCB está en L-604 y L-701. Revisar y remitir.
+- Árbol LSM: está en C-5802 (ETH Big Data) y en L-771 (NoSQL). Dejar el desarrollo en L-771 y remitir desde C-5802.
+- Luminosidad de viridis contra jet: está en C-5504 y en C-3636. Dejar una sola versión y remitir desde la otra.
 
 ## Decisiones del responsable
 
@@ -265,6 +267,7 @@ Las lecciones nuevas de esta revisión usan los ids L-500 a L-999 (tipo temario)
 - 24/12/2026: primero el listado completo y este status para que cualquier IA siga desde donde quedó.
 - 24/12/2026: revisar y escribir a la vez, tanda por tanda, dejando siempre este status actualizado. Lo importante y lo a medias se escribe; lo que se propone omitir espera decisión.
 - 24/12/2026: criterio para entrar al Programa de Estudio Learn: el conocimiento necesario para ser experto, venga de donde venga (Platzi, AWS o cualquier curso). Se deja afuera solo lo que no hace falta para ser experto; si hay un concepto detrás de un paso de producto, se escribe el concepto.
+- 25/12/2026: maestrías (372 temas) y posgrados (456 temas) revisados y escritos por completo (1.85.0 a 1.91.0). Sigue doctorado.
 
 ## Espera decisión del responsable
 

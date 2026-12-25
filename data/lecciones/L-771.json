@@ -1,0 +1,489 @@
+{
+  "id": "L-771",
+  "titulo": "Bases NoSQL por dentro: datos estructurados y no estructurados, documentos (MongoDB), familias de columnas (Cassandra y HBase) y clave-valor (DynamoDB y Redis)",
+  "subtitulo": "Qué guarda cada familia, cómo reparte los datos entre máquinas, qué garantiza al leer y al escribir, y por qué el diseño empieza por las consultas y no por las tablas.",
+  "modulo": "Datos: almacenes, big data y visualización",
+  "minutos": 60,
+  "nivel": "intermedio",
+  "objetivos": [
+    "Distinguir datos **estructurados**, **semiestructurados** y **no estructurados**, y esquema **al escribir** contra esquema **al leer**",
+    "Modelar con **documentos** en MongoDB: embebido o referenciado, atomicidad por documento, **pipeline de agregación**, conjuntos de réplicas y **sharding** por rango o por hash",
+    "Explicar el modelo de **familias de columnas** de Bigtable y cómo lo implementan **HBase** (regiones sobre HDFS, consistencia fuerte por fila) y **Cassandra** (anillo sin maestro, consistencia ajustable)",
+    "Calcular cuándo un **quórum** R + W > N garantiza leer lo último escrito y conciliar versiones con **relojes vectoriales**",
+    "Entender el camino de escritura de un **árbol LSM** (registro, memtable, SSTables, compactación y filtros de Bloom)",
+    "Diseñar claves de partición sin **puntos calientes** en DynamoDB, Cassandra o HBase, y usar Redis como **caché** y estructura de datos en memoria"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en esta lección",
+      "md": "La materia **Herramientas de Procesamiento para Grandes Volúmenes de Datos** (módulo 5) de la **Especialización en Ciencia de Datos del ITBA** pide cuatro temas de almacenamiento que en Learn estaban solo nombrados: **datos estructurados y no estructurados**, **bases NoSQL: MongoDB**, **bases columnares: Apache Cassandra y HBase** y **key-value stores: Amazon DynamoDB y Redis**.\n\nEn [L-093](#/leccion/L-093) viste el modelo relacional, la tabla de modelos NoSQL y el teorema CAP; en [L-662](#/leccion/L-662), fragmentación, hashing consistente, commit en dos fases y replicación en bases distribuidas; en [L-146](#/leccion/L-146), consenso con Paxos y Raft y relojes lógicos; y en [L-174](#/leccion/L-174), HDFS y las cuatro V. Acá no repetimos eso: entramos en **cómo funciona por dentro** cada familia, con los productos que nombra el programa, y con código que corre sin instalar ninguna base."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Estructurados, semiestructurados y no estructurados",
+      "md": "La diferencia no es el formato del archivo sino **quién define la forma de los datos y cuándo**.\n\n- **Estructurados**: cada registro tiene los mismos campos con el mismo tipo, definidos **antes** de guardar (un esquema). Las ventas en una tabla relacional, con `fecha`, `sucursal` e `importe`. La base rechaza lo que no encaja: es **esquema al escribir** (*schema on write*).\n- **Semiestructurados**: cada registro trae su propia estructura en forma de etiquetas o claves (JSON, XML, registros de un servidor web, eventos de una app). Dos pedidos pueden tener campos distintos, listas anidadas o campos que faltan. Se pueden consultar por campo, pero nadie garantiza que el campo esté.\n- **No estructurados**: texto libre, audio, imágenes, video, PDF escaneados. No hay campos: hay que **extraerlos** (con OCR, con un modelo de lenguaje, con embeddings) para poder consultarlos.\n\nEn un lago de datos se guarda todo crudo y la estructura se aplica al **leer**: es **esquema al leer** (*schema on read*), la columna de Hadoop de la tabla MPP contra Hadoop de [L-174](#/leccion/L-174). La contracara es que cada consulta tiene que saber interpretar lo crudo, y los errores de forma aparecen tarde.\n\nPara la IA esto es central: un modelo de lenguaje se entrena casi solo con datos no estructurados, un sistema de RAG ([L-050](#/leccion/L-050)) los convierte en fragmentos y vectores, y los registros de un agente (cada llamada, sus herramientas, sus costos) son semiestructurados por naturaleza. Las bases **NoSQL** nacieron justamente para guardar datos semiestructurados a una escala en la que un solo servidor relacional no alcanzaba."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Cuatro familias NoSQL y los productos del programa",
+      "columnas": [
+        "Familia",
+        "Unidad que guarda",
+        "Cómo se consulta",
+        "Productos",
+        "Uso típico"
+      ],
+      "filas": [
+        [
+          "Documentos",
+          "documento JSON/BSON con campos anidados",
+          "por cualquier campo, con índices secundarios y agregaciones",
+          "MongoDB",
+          "catálogos, perfiles, pedidos con sus ítems, registros de apps"
+        ],
+        [
+          "Familias de columnas",
+          "fila con clave, columnas agrupadas en familias, versiones por marca de tiempo",
+          "por clave de fila o rango de claves",
+          "HBase, Cassandra (y Bigtable, el original)",
+          "series de tiempo, mensajería, eventos a escala de petabytes"
+        ],
+        [
+          "Clave-valor",
+          "valor opaco (o estructurado) bajo una clave",
+          "por clave exacta (y por clave de orden en DynamoDB)",
+          "DynamoDB, Redis",
+          "carritos, sesiones, cachés, contadores, rankings"
+        ],
+        [
+          "Grafos",
+          "nodos y aristas con propiedades",
+          "recorridos",
+          "Neo4j y otros",
+          "redes de relaciones (no lo pide este módulo)"
+        ]
+      ],
+      "pie": "Elaboración propia a partir de la documentación de cada producto y de los papers de Bigtable (OSDI 2006) y Dynamo (SOSP 2007)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Modelar NoSQL: primero las consultas",
+      "md": "En una base relacional normalizás ([L-093](#/leccion/L-093)) y después escribís cualquier consulta con `JOIN`. En NoSQL el camino es al revés: **listás las consultas que la aplicación va a hacer y diseñás los datos para que cada una se responda leyendo un solo lugar** (un documento, una partición). Las uniones entre colecciones son caras o directamente no existen cuando los datos están repartidos en cien máquinas.\n\nDos consecuencias que sorprenden al principio:\n\n- **Duplicar está bien** si se lee mucho y se escribe poco. Guardar el nombre del cliente dentro de cada pedido ahorra una lectura por pedido, a cambio de tener que actualizarlo en varios lugares si cambia.\n- **La clave lo decide todo.** La clave de partición define en qué máquina vive cada dato, qué consultas son baratas (las que dan la clave) y si la carga se reparte o se concentra en un nodo. Cambiarla después suele implicar copiar toda la base."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "MongoDB: documentos, agregaciones, réplicas y sharding",
+      "md": "**El modelo.** MongoDB guarda **documentos** (en BSON, un JSON binario con más tipos) agrupados en **colecciones**. No hay esquema fijo: dos documentos de la misma colección pueden tener campos distintos. Se consulta por cualquier campo, incluso anidado (`cliente.zona`), y se crean **índices secundarios** sobre los campos que se filtran seguido.\n\n**Embebido o referenciado.** La guía de modelado de MongoDB recomienda **embeber** cuando los datos se leen juntos, se actualizan juntos o tienen una relación de \"contiene\" (un pedido y sus ítems), y **referenciar** cuando el lado hijo tiene **muchísimos** elementos, cuando los datos embebidos **crecerían sin límite** (todos los comentarios de un producto popular) o cuando el hijo existe por su cuenta. La razón de fondo es la **atomicidad**: según la documentación, una escritura es **atómica a nivel de un solo documento**; si el pedido y sus ítems están en el mismo documento, actualizarlos juntos es todo o nada sin transacciones. Las transacciones entre varios documentos existen, pero la misma guía advierte que cuestan más.\n\n**Agregaciones.** Las consultas analíticas se escriben como un **pipeline** de etapas: `$match` filtra, `$unwind` abre una lista en un documento por elemento, `$group` agrupa y acumula, `$sort` ordena, `$lookup` une con otra colección. Cada etapa recibe los documentos de la anterior, como los transformadores de Spark que vas a ver en [L-772](#/leccion/L-772).\n\n**Réplicas.** Un **conjunto de réplicas** (*replica set*) tiene un nodo **primario**, que recibe las escrituras, y **secundarios** que copian su registro de operaciones. Si el primario cae, los demás **eligen** uno nuevo: es el mismo problema de consenso de [L-146](#/leccion/L-146).\n\n**Sharding.** Para crecer horizontalmente, una colección se reparte en **shards**, cada uno de los cuales tiene que ser un conjunto de réplicas. Los clientes hablan con un enrutador, **mongos**, que sabe dónde está cada dato gracias a los **servidores de configuración**. El reparto lo define la **clave de shard** (uno o más campos): los datos se cortan en **rangos** (*chunks*) con límite inferior incluido y superior excluido, y un balanceador mueve rangos entre shards. Hay dos formas:\n\n- **Por rango**: valores cercanos de la clave caen en el mismo rango, así que una consulta por rango va a pocos shards. Con una clave que solo crece (una fecha, un contador), todas las inserciones nuevas van al último rango: un **punto caliente**.\n- **Por hash**: se hashea la clave; la carga se reparte pareja aun con claves crecientes, pero una consulta por rango tiene que preguntarle a **todos** los shards."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Un pipeline de agregación y la atomicidad por documento, sin instalar MongoDB",
+      "lenguaje": "python",
+      "codigo": "import copy\nfrom collections import defaultdict\n\n# Una colección de pedidos modelada como documentos (embebido: los ítems viven adentro del pedido)\npedidos = [\n    {\"_id\": 1, \"cliente\": {\"id\": \"c1\", \"zona\": \"AMBA\"}, \"estado\": \"entregado\",\n     \"items\": [{\"sku\": \"yerba\", \"cant\": 2, \"precio\": 3500}, {\"sku\": \"azucar\", \"cant\": 1, \"precio\": 1800}]},\n    {\"_id\": 2, \"cliente\": {\"id\": \"c2\", \"zona\": \"Córdoba\"}, \"estado\": \"entregado\",\n     \"items\": [{\"sku\": \"yerba\", \"cant\": 1, \"precio\": 3500}]},\n    {\"_id\": 3, \"cliente\": {\"id\": \"c1\", \"zona\": \"AMBA\"}, \"estado\": \"cancelado\",\n     \"items\": [{\"sku\": \"harina\", \"cant\": 5, \"precio\": 1200}]},\n    {\"_id\": 4, \"cliente\": {\"id\": \"c3\", \"zona\": \"Córdoba\"}, \"estado\": \"entregado\",\n     \"items\": [{\"sku\": \"azucar\", \"cant\": 3, \"precio\": 1800}, {\"sku\": \"yerba\", \"cant\": 1, \"precio\": 3500}]},\n]\n\n# Un pipeline de agregación al estilo de MongoDB, escrito a mano: $match -> $unwind -> $group -> $sort\ndef match(docs, cond):  return [d for d in docs if all(d.get(k) == v for k, v in cond.items())]\ndef unwind(docs, campo):\n    return [{**d, campo: x} for d in docs for x in d[campo]]\ndef group(docs, clave, suma):\n    acc = defaultdict(float)\n    for d in docs:\n        acc[clave(d)] += suma(d)\n    return [{\"_id\": k, \"total\": v} for k, v in acc.items()]\n\netapas = match(pedidos, {\"estado\": \"entregado\"})\netapas = unwind(etapas, \"items\")\netapas = group(etapas, lambda d: d[\"cliente\"][\"zona\"], lambda d: d[\"items\"][\"cant\"] * d[\"items\"][\"precio\"])\nprint(\"Ventas entregadas por zona:\", sorted(etapas, key=lambda d: -d[\"total\"]))\n# El mismo pedido como consulta: {\"$match\": {\"estado\": \"entregado\"}}, {\"$unwind\": \"$items\"},\n# {\"$group\": {\"_id\": \"$cliente.zona\", \"total\": {\"$sum\": {\"$multiply\": [\"$items.cant\", \"$items.precio\"]}}}}\n\n# Escritura atómica a nivel de documento: o cambian el estado Y el ítem, o nada\ndef actualizar(doc, cambios, falla=False):\n    nuevo = copy.deepcopy(doc)\n    for ruta, valor in cambios:\n        destino = nuevo\n        for paso in ruta[:-1]:\n            destino = destino[paso]\n        destino[ruta[-1]] = valor\n        if falla:\n            raise RuntimeError(\"se cortó la conexión a mitad de camino\")\n    return nuevo          # recién acá se reemplaza el documento entero\n\ntry:\n    pedidos[1] = actualizar(pedidos[1], [([\"estado\"], \"devuelto\"), ([\"items\", 0, \"cant\"], 0)], falla=True)\nexcept RuntimeError as e:\n    print(\"Falló:\", e, \"-> el documento quedó intacto:\", pedidos[1][\"estado\"], pedidos[1][\"items\"][0][\"cant\"])\n\n# Embebido o referenciado: cuántas lecturas hacen falta para mostrar un pedido con sus ítems\nprint(\"Lecturas para mostrar el pedido 4: embebido = 1, referenciado con una lectura por ítem =\", 1 + len(pedidos[3][\"items\"]))",
+      "pie": "Las tres etapas imitan $match, $unwind y $group sobre una lista de diccionarios; el comentario muestra el pipeline equivalente en la sintaxis de MongoDB (no se ejecutó contra un servidor). La actualización trabaja sobre una copia y recién reemplaza el documento al final: así se ve, de juguete, qué significa que la escritura sea atómica por documento.",
+      "salida": "Ventas entregadas por zona: [{'_id': 'Córdoba', 'total': 12400.0}, {'_id': 'AMBA', 'total': 8800.0}]\nFalló: se cortó la conexión a mitad de camino -> el documento quedó intacto: entregado 1\nLecturas para mostrar el pedido 4: embebido = 1, referenciado con una lectura por ítem = 3"
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Familias de columnas: el modelo de Bigtable",
+      "md": "En 2006 Google publicó **Bigtable** (OSDI 2006), y casi todas las bases de esta familia descienden de él. Su definición es precisa: una Bigtable es un **mapa ordenado, multidimensional, disperso, distribuido y persistente**, indexado por **clave de fila**, **clave de columna** y **marca de tiempo**, cuyos valores son arreglos de bytes sin interpretar.\n\n- **Filas ordenadas**: Bigtable mantiene los datos en **orden lexicográfico por clave de fila**, y las lecturas y escrituras de una fila son atómicas. Por eso el diseño de la clave importa tanto: en el ejemplo del paper, las páginas web se guardan con la **URL invertida** (`com.google.maps/index.html`) para que las páginas de un mismo dominio queden juntas.\n- **Familias de columnas**: las columnas se agrupan en familias, que se declaran de antemano y son la unidad de control de acceso; adentro de una familia se pueden agregar columnas sin aviso. \"Disperso\" quiere decir que una fila sin valor en una columna no ocupa nada.\n- **Versiones**: cada celda puede tener varias versiones con su marca de tiempo (enteros de 64 bits), y se configura cuántas conservar.\n- **Tabletas**: cada rango de filas es una **tableta**, la unidad de reparto y de balanceo de carga.\n\n**HBase** es la versión libre de Bigtable sobre **HDFS** ([L-174](#/leccion/L-174)): las tabletas se llaman **regiones**, las sirven los **RegionServers** y un **HMaster** las asigna. Como cada región la sirve un único servidor, HBase da **consistencia fuerte por fila**. Su guía de diseño recomienda **entre 1 y 3 familias de columnas** por tabla, nombres de familia cortos (se guardan con cada valor), regiones de **10 a 50 GB** y alrededor de **50 a 100 regiones** para una tabla con una o dos familias; y advierte que las tablas de HBase **no** deben imitar tablas relacionales.\n\n**Cassandra** toma el modelo de datos de Bigtable pero la distribución de **Dynamo**: no hay maestro, los nodos forman un **anillo** de tokens, cada clave de partición se hashea y sus réplicas son los nodos siguientes en el anillo (con **nodos virtuales** para repartir parejo). Una tabla de Cassandra tiene una **clave de partición** (decide el nodo) y **columnas de agrupamiento** (*clustering columns*, deciden el orden adentro de la partición)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Consistencia ajustable: quórums, relojes vectoriales y reparaciones",
+      "md": "Dynamo (DeCandia y otros, SOSP 2007), el sistema de Amazon que inspiró a Cassandra, a Riak y en parte a DynamoDB, guarda cada clave en **N** réplicas y deja elegir dos números: **W**, cuántas réplicas tienen que confirmar una escritura, y **R**, cuántas tienen que responder una lectura. Si **R + W > N**, el conjunto que leés y el que escribió se **solapan** en al menos una réplica, así que la lectura ve la última escritura confirmada. La configuración común del paper es **(N, R, W) = (3, 2, 2)**.\n\nCassandra expone lo mismo como **niveles de consistencia** por consulta: `ONE`, `TWO`, `THREE`, `QUORUM` (mayoría), `ALL`, `LOCAL_QUORUM` (mayoría en el centro de datos local) y otros. Su documentación aclara que las escrituras siempre se mandan a **todas** las réplicas: el nivel solo decide **a cuántas se espera**. Para consistencia fuerte recomienda elegir niveles con **W + R > RF** (con factor de replicación 3, `QUORUM` para leer y para escribir). `ONE` cambia consistencia por latencia y disponibilidad: es el lado A del teorema CAP de [L-093](#/leccion/L-093).\n\n¿Qué pasa con las réplicas que quedaron atrasadas o caídas?\n\n- **Entrega diferida** (*hinted handoff*): si una réplica no responde, otro nodo guarda la escritura con una nota y se la pasa cuando vuelve. En Dynamo esto forma un **quórum flexible** (*sloppy quorum*).\n- **Reparación al leer** (*read repair*): si una lectura ve versiones distintas, actualiza a las atrasadas.\n- **Antientropía con árboles de Merkle**: dos réplicas comparan hashes de sus rangos de claves de arriba hacia abajo y solo intercambian las ramas que difieren. Según la documentación de Cassandra, este es el mecanismo que **garantiza** la consistencia eventual; los otros dos son de mejor esfuerzo.\n- **Rumores** (*gossip*): cada segundo cada nodo intercambia estado con otro al azar; así se sabe quién está vivo sin un registro central.\n\nCuando dos escrituras concurrentes llegan a réplicas distintas, ¿cuál gana? Cassandra usa **la última marca de tiempo**. Dynamo guarda las dos y usa **relojes vectoriales** ([L-146](#/leccion/L-146)): si ninguna versión desciende de la otra, hay un **conflicto** y la aplicación lo concilia (el ejemplo clásico es juntar dos carritos de compras)."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "Cuándo una lectura puede no ver la última escritura",
+      "tex": "R + W > N \\;\\Rightarrow\\; \\text{siempre se solapan}, \\qquad P(\\text{lectura vieja}) = \\frac{\\binom{N-W}{R}}{\\binom{N}{R}} \\;\\; \\text{si las R réplicas se eligen al azar}",
+      "pie": "Justo después de confirmar la escritura, solo W réplicas la tienen. La lectura es vieja si las R consultadas salen todas de las N − W atrasadas. Con R + W > N el numerador es cero."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Quórums simulados y el conflicto de relojes vectoriales del paper de Dynamo",
+      "lenguaje": "python",
+      "codigo": "import random\nrandom.seed(3)\n\n# N réplicas; una escritura se confirma cuando W réplicas la guardaron; las demás la reciben tarde.\n# Una lectura consulta R réplicas al azar y devuelve la versión más nueva que encuentra.\ndef lectura_vieja(N, R, W, pruebas=20000):\n    viejas = 0\n    for _ in range(pruebas):\n        al_dia = set(random.sample(range(N), W))      # réplicas que ya tienen la versión nueva\n        consultadas = random.sample(range(N), R)\n        if not al_dia & set(consultadas):\n            viejas += 1\n    return viejas / pruebas\n\nprint(\" N  R  W  R+W>N  lecturas viejas justo después de confirmar\")\nfor N, R, W in [(3, 1, 1), (3, 1, 2), (3, 2, 1), (3, 2, 2), (3, 1, 3), (5, 2, 2), (5, 3, 3)]:\n    print(f\"{N:2d} {R:2d} {W:2d}  {'sí' if R + W > N else 'no':>5}  {lectura_vieja(N, R, W):8.1%}\")\n\n# Relojes vectoriales: el ejemplo del paper de Dynamo (DeCandia y otros, SOSP 2007)\ndef desciende(a, b):          # ¿la versión a ya incluye todo lo de b?\n    return all(a.get(n, 0) >= c for n, c in b.items())\nD3 = {\"Sx\": 2, \"Sy\": 1}       # escrita por Sy a partir de D2\nD4 = {\"Sx\": 2, \"Sz\": 1}       # escrita por Sz a partir de D2, en paralelo\nprint(\"¿D3 desciende de D4?\", desciende(D3, D4), \"| ¿D4 de D3?\", desciende(D4, D3), \"-> conflicto\")\nD5 = {n: max(D3.get(n, 0), D4.get(n, 0)) for n in D3.keys() | D4.keys()}\nD5[\"Sx\"] += 1                 # Sx concilia las dos y escribe\nprint(\"D5 =\", dict(sorted(D5.items())), \"| desciende de las dos:\", desciende(D5, D3) and desciende(D5, D4))",
+      "pie": "La simulación sortea qué réplicas tienen la versión nueva y cuáles se consultan; coincide con la fórmula (2/3, 1/3, 1/3, 0, 3/10). El ejemplo de relojes vectoriales es el de D3, D4 y D5 del paper de Dynamo.",
+      "salida": " N  R  W  R+W>N  lecturas viejas justo después de confirmar\n 3  1  1     no     66.6%\n 3  1  2     no     33.3%\n 3  2  1     no     33.1%\n 3  2  2     sí      0.0%\n 3  1  3     sí      0.0%\n 5  2  2     no     29.7%\n 5  3  3     sí      0.0%\n¿D3 desciende de D4? False | ¿D4 de D3? False -> conflicto\nD5 = {'Sx': 3, 'Sy': 1, 'Sz': 1} | desciende de las dos: True"
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Probabilidad de leer un valor viejo con N = 3 réplicas",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "R=1, W=1",
+            "R=1, W=2",
+            "R=2, W=1",
+            "R=2, W=2",
+            "R=1, W=3",
+            "R=3, W=1"
+          ],
+          "datasets": [
+            {
+              "label": "Lecturas viejas justo después de confirmar (%)",
+              "data": [
+                66.7,
+                33.3,
+                33.3,
+                0,
+                0,
+                0
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "min": 0,
+              "max": 100
+            }
+          }
+        }
+      },
+      "pie": "Calculado con la fórmula de arriba; el código lo confirma por simulación con 20.000 pruebas por fila. Las tres configuraciones con R + W > 3 nunca leen un valor viejo; elegir entre ellas es elegir dónde poner la latencia (en la lectura o en la escritura)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Cómo escriben tan rápido: el árbol LSM",
+      "md": "Cassandra, HBase y Bigtable comparten un motor de almacenamiento de la familia **LSM** (*log-structured merge tree*). La idea es nunca escribir \"en el lugar\" en disco, porque las escrituras aleatorias son lentas; todo se escribe **en orden y al final**:\n\n1. **Registro de commits**: cada escritura se agrega primero a un registro en disco. Si el proceso se cae, al arrancar se vuelve a aplicar.\n2. **Memtable**: la escritura también va a una estructura **ordenada en memoria**, que además sirve lecturas sin tocar el disco.\n3. **Volcado a SSTable**: cuando la memtable llega a un límite, se escribe en disco como una **SSTable** (tabla ordenada de cadenas), y según la documentación de Cassandra queda **inmutable**: nunca se vuelve a escribir. Por eso una misma partición suele estar repartida en varias SSTables.\n4. **Compactación**: en segundo plano, varias SSTables se fusionan en una, quedándose con la versión más nueva de cada clave. Bigtable llama **compactación mayor** a la que deja exactamente una. Tiene un costo: la **amplificación de escritura**, porque el mismo dato se reescribe varias veces.\n5. **Filtros de Bloom**: cada SSTable tiene un filtro que responde \"seguro que no está\" o \"quizás está\". Una lectura saltea las SSTables cuyo filtro dice que no, así que buscar una clave que no existe casi nunca toca el disco.\n\nEl trato es claro: escrituras baratísimas a cambio de lecturas que pueden tener que mirar varias SSTables, hasta que la compactación las junta. Es el mismo filtro de Bloom que viste para flujos en [L-164](#/leccion/L-164)."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "El camino de una escritura y de una lectura en un árbol LSM",
+      "mermaid": "flowchart LR\n  W[\"Escritura\"] --> CL[\"Registro de commits en disco\"]\n  W --> MT[\"Memtable ordenada en memoria\"]\n  MT --> F{\"¿Llegó al límite?\"}\n  F -- sí --> SS[\"Nueva SSTable inmutable con su filtro de Bloom\"]\n  F -- no --> MT\n  SS --> CP[\"Compactación: fusiona SSTables y deja la versión más nueva\"]\n  L[\"Lectura\"] --> MT\n  L --> BF{\"¿El filtro de Bloom dice que quizás está?\"}\n  BF -- sí --> SS\n  BF -- no --> SK[\"Saltea esa SSTable\"]",
+      "pie": "Basado en la documentación del motor de almacenamiento de Cassandra y en el paper de Bigtable."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Un árbol LSM de juguete: memtable, SSTables, Bloom y compactación",
+      "lenguaje": "python",
+      "codigo": "import hashlib, random\nrandom.seed(5)\n\nclass Bloom:\n    def __init__(self, m=512, k=3):\n        self.m, self.k, self.bits = m, k, 0\n    def _pos(self, clave):\n        return [int(hashlib.md5(f\"{i}:{clave}\".encode()).hexdigest(), 16) % self.m for i in range(self.k)]\n    def agregar(self, clave):\n        for p in self._pos(clave):\n            self.bits |= 1 << p\n    def quizas(self, clave):\n        return all(self.bits >> p & 1 for p in self._pos(clave))\n\nclass LSM:\n    \"\"\"Árbol LSM de juguete: memtable en memoria, SSTables inmutables en 'disco', compactación.\"\"\"\n    def __init__(self, limite=100):\n        self.memtable, self.sstables, self.limite = {}, [], limite\n        self.escritas_disco = 0\n    def put(self, clave, valor):                 # (el registro de commits se omite)\n        self.memtable[clave] = valor\n        if len(self.memtable) >= self.limite:\n            self.flush()\n    def flush(self):\n        tabla = dict(sorted(self.memtable.items()))   # se escribe ordenada y nunca más se modifica\n        filtro = Bloom(); [filtro.agregar(c) for c in tabla]\n        self.sstables.insert(0, (tabla, filtro))       # la más nueva primero\n        self.escritas_disco += len(tabla); self.memtable = {}\n    def get(self, clave):\n        if clave in self.memtable:\n            return self.memtable[clave], 0\n        leidas = 0\n        for tabla, filtro in self.sstables:\n            if not filtro.quizas(clave):\n                continue                               # el filtro de Bloom evita leer esta SSTable\n            leidas += 1\n            if clave in tabla:\n                return tabla[clave], leidas\n        return None, leidas\n    def compactar(self):\n        junta = {}\n        for tabla, _ in reversed(self.sstables):       # de la más vieja a la más nueva: gana la última\n            junta.update(tabla)\n        filtro = Bloom(m=8192); [filtro.agregar(c) for c in junta]\n        self.sstables = [(dict(sorted(junta.items())), filtro)]\n        self.escritas_disco += len(junta)\n\ndb = LSM()\nfor i in range(1000):                                  # 1.000 escrituras sobre 300 claves (hay actualizaciones)\n    db.put(f\"sensor-{random.randrange(300):03d}\", i)\nprint(\"SSTables en disco:\", len(db.sstables), \"| claves en la memtable:\", len(db.memtable))\nconsultas = [f\"sensor-{random.randrange(300):03d}\" for _ in range(500)] + [f\"otro-{i}\" for i in range(500)]\nantes = sum(db.get(c)[1] for c in consultas) / len(consultas)\ndb.compactar()\ndespues = sum(db.get(c)[1] for c in consultas) / len(consultas)\nprint(f\"SSTables leídas por consulta: antes de compactar {antes:.2f}, después {despues:.2f}\")\nprint(\"Filas escritas en disco:\", db.escritas_disco, \"para 1.000 escrituras (amplificación de escritura)\")\nprint(\"Valor más nuevo de sensor-007:\", db.get(\"sensor-007\")[0])",
+      "pie": "Sin instalar nada: 1.000 escrituras sobre 300 claves de sensores. Las consultas por claves inexistentes casi nunca leen una SSTable gracias al filtro; compactar baja las SSTables leídas por consulta y cuesta reescribir filas que ya estaban en disco.",
+      "salida": "SSTables en disco: 8 | claves en la memtable: 32\nSSTables leídas por consulta: antes de compactar 0.82, después 0.44\nFilas escritas en disco: 1088 para 1.000 escrituras (amplificación de escritura)\nValor más nuevo de sensor-007: 829"
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Clave-valor a escala: DynamoDB",
+      "md": "**DynamoDB** es el servicio administrado de AWS que heredó las ideas de Dynamo. Su documentación describe tres piezas:\n\n- Una **tabla** es una colección de **ítems** y cada ítem es una colección de **atributos**. Fuera de la clave primaria no hay esquema, y los atributos pueden anidarse hasta 32 niveles.\n- La **clave primaria** es simple (solo **clave de partición**) o compuesta (**clave de partición** y **clave de orden**). DynamoDB usa el valor de la clave de partición como entrada de una **función de hash interna**, cuyo resultado decide en qué partición física se guarda el ítem. Con clave compuesta, todos los ítems de una misma clave de partición quedan **juntos y ordenados** por la clave de orden: ideal para \"los pedidos de este cliente entre dos fechas\".\n- Los **índices secundarios** permiten consultar por otra clave: el **global** (GSI) puede tener otra clave de partición y otra de orden; el **local** (LSI) comparte la clave de partición y cambia la de orden. La documentación fija una cuota de 20 GSI y 5 LSI por tabla y aclara que DynamoDB los mantiene solo.\n\nAdemás, **DynamoDB Streams** registra cada cambio de un ítem (con la imagen anterior y la nueva) y lo conserva 24 horas: es una forma de **captura de cambios** que vas a usar en el ETL de [L-773](#/leccion/L-773).\n\nComo el hash reparte las claves, la regla de diseño es elegir una clave de partición con **muchos valores distintos y tráfico parejo**. Si todo el tráfico va a pocas claves (la fecha de hoy, un único cliente gigante), esa partición se satura aunque la tabla tenga capacidad de sobra."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Puntos calientes: la misma carga con tres claves distintas",
+      "lenguaje": "python",
+      "codigo": "import hashlib\nfrom collections import Counter\n\nNODOS = 4\ndef h(s):\n    return int(hashlib.md5(s.encode()).hexdigest(), 16)\n\n# Lecturas de 50 sensores, una por minuto durante la última hora: la clave lleva la hora adelante\nclaves = [f\"2026-12-25T10:{m:02d}#sensor-{s:02d}\" for m in range(60) for s in range(50)]\nultimos_5 = [c for c in claves if c >= \"2026-12-25T10:55\"]          # lo que se está escribiendo ahora\n\n# 1) Rangos de claves (como las regiones de HBase o los rangos de MongoDB): cuatro tramos por orden\ncortes = sorted(claves)[::len(claves) // NODOS][1:]\ndef por_rango(c):\n    return sum(c >= k for k in cortes)\n# 2) Hash de la clave (como Cassandra, DynamoDB o el sharding hasheado de MongoDB)\ndef por_hash(c):\n    return h(c) % NODOS\n# 3) Rango, pero con la clave invertida: sensor primero y la hora después\ndef por_rango_sensor_primero(c):\n    hora, sensor = c.split(\"#\")\n    k = f\"{sensor}#{hora}\"\n    cortes_s = sorted(f\"{x.split('#')[1]}#{x.split('#')[0]}\" for x in claves)[::len(claves) // NODOS][1:]\n    return sum(k >= x for x in cortes_s)\n\nfor nombre, f in [(\"rango por hora\", por_rango), (\"hash\", por_hash), (\"rango sensor#hora\", por_rango_sensor_primero)]:\n    carga = Counter(f(c) for c in ultimos_5)\n    print(f\"{nombre:>18}: escrituras de los últimos 5 min por nodo = {[carga.get(n, 0) for n in range(NODOS)]}\")\n\n# Clave de partición + clave de orden (DynamoDB, Cassandra): todo un sensor junto y ordenado por hora\ntabla = {}\nfor c in claves:\n    hora, sensor = c.split(\"#\")\n    tabla.setdefault(sensor, []).append(hora)          # partición = sensor, orden = hora\nconsulta = [t for t in sorted(tabla[\"sensor-07\"]) if \"10:10\" <= t[11:] < \"10:15\"]\nprint(\"sensor-07 entre 10:10 y 10:15 (una sola partición, lectura por rango):\", [t[11:] for t in consulta])",
+      "pie": "50 sensores escriben una lectura por minuto. Con la hora al principio de la clave y reparto por rangos, las 250 escrituras de los últimos 5 minutos caen en un solo nodo (es el caso de series de tiempo que describe la guía de HBase); con hash o con el sensor adelante, se reparten. La última consulta muestra el patrón clave de partición + clave de orden.",
+      "salida": "    rango por hora: escrituras de los últimos 5 min por nodo = [0, 0, 0, 250]\n              hash: escrituras de los últimos 5 min por nodo = [49, 50, 72, 79]\n rango sensor#hora: escrituras de los últimos 5 min por nodo = [60, 65, 60, 65]\nsensor-07 entre 10:10 y 10:15 (una sola partición, lectura por rango): ['10:10', '10:11', '10:12', '10:13', '10:14']"
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Redis: estructuras de datos en memoria",
+      "md": "**Redis** se define como un **servidor de estructuras de datos**: todo vive en memoria (con persistencia opcional en disco) y responde en microsegundos. No guarda solo cadenas: su documentación lista **cadenas**, **listas** ordenadas por inserción, **conjuntos** de elementos únicos con pertenencia en O(1), **hashes** (registros con campos), **conjuntos ordenados** por puntaje, **streams** (un registro de eventos al que solo se agrega), **HyperLogLog** para contar distintos de forma aproximada, filtros de Bloom, índices geoespaciales y, en versiones recientes, **conjuntos de vectores** para búsqueda por similitud.\n\nLos usos típicos salen de esas estructuras:\n\n- **Caché** delante de una base lenta, con **vencimiento** (TTL) y desalojo del menos usado cuando se llena la memoria. El patrón más común es **cache-aside**: la aplicación busca en Redis; si no está, consulta la base y guarda el resultado con un TTL.\n- **Contadores** atómicos (`INCR`) para límites de uso de una API, por ejemplo cuántas llamadas a un modelo hizo cada usuario en el último minuto.\n- **Rankings** con conjuntos ordenados (`ZADD`, `ZREVRANGE`).\n- **Colas y eventos** con listas o streams.\n- **Sesiones** y estado de corta vida de una aplicación web o de un agente.\n\nLa contracara: la memoria es cara y limitada, así que Redis es un complemento de la base principal, casi nunca su reemplazo."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Un Redis de juguete: caché con TTL y LRU, contadores y ranking",
+      "lenguaje": "python",
+      "codigo": "import bisect, random\nfrom collections import OrderedDict\nrandom.seed(8)\n\n# Un Redis de juguete: cadenas con vencimiento (TTL), contadores y un conjunto ordenado por puntaje\nclass MiniRedis:\n    def __init__(self, maximo=50):\n        self.datos, self.vence, self.maximo = OrderedDict(), {}, maximo\n        self.ranking = []                                   # lista ordenada de (-puntaje, miembro)\n    def set(self, k, v, ex=None, ahora=0):\n        self.datos[k] = v; self.datos.move_to_end(k)\n        if ex: self.vence[k] = ahora + ex\n        if len(self.datos) > self.maximo:                   # desalojo del menos usado (LRU)\n            viejo, _ = self.datos.popitem(last=False); self.vence.pop(viejo, None)\n    def get(self, k, ahora=0):\n        if k in self.vence and ahora >= self.vence[k]:\n            del self.datos[k]; del self.vence[k]\n        if k not in self.datos:\n            return None\n        self.datos.move_to_end(k); return self.datos[k]\n    def incr(self, k):\n        self.datos[k] = int(self.datos.get(k, 0)) + 1; return self.datos[k]\n    def zadd(self, miembro, puntaje):\n        self.ranking = [x for x in self.ranking if x[1] != miembro]\n        bisect.insort(self.ranking, (-puntaje, miembro))\n    def zrevrange(self, n):\n        return [(m, -p) for p, m in self.ranking[:n]]\n\nr = MiniRedis()\nstats = MiniRedis(maximo=10)                                # contadores en otra instancia, sin desalojo\n# Patrón cache-aside: primero el caché; si falla, la base lenta y se guarda con TTL de 60 s\ndef precio(producto, ahora):\n    v = r.get(f\"precio:{producto}\", ahora)\n    if v is None:\n        stats.incr(\"fallos\"); v = 1000 + 10 * producto        # \"consulta a la base\" (lenta)\n        r.set(f\"precio:{producto}\", v, ex=60, ahora=ahora)\n    else:\n        stats.incr(\"aciertos\")\n    return v\nfor t in range(2000):                                       # 2.000 pedidos en 200 s; pocos productos muy pedidos\n    precio(min(int(random.paretovariate(1.2)), 300), ahora=t / 10)\na, f = stats.get(\"aciertos\"), stats.get(\"fallos\")\nprint(f\"Caché de {r.maximo} claves: {a} aciertos, {f} fallos -> tasa de acierto {a / (a + f):.1%}\")\nfor jugador, pts in [(\"ana\", 120), (\"beto\", 95), (\"caro\", 140), (\"ana\", 150), (\"dani\", 60)]:\n    r.zadd(jugador, pts)\nprint(\"Ranking (ZREVRANGE 0 2):\", r.zrevrange(3))",
+      "pie": "Implementación propia en Python para ver la mecánica, no el protocolo de Redis. Los pedidos siguen una distribución de Pareto (pocos productos muy pedidos), por eso un caché de solo 50 claves acierta el 95 %.",
+      "salida": "Caché de 50 claves: 1900 aciertos, 100 fallos -> tasa de acierto 95.0%\nRanking (ZREVRANGE 0 2): [('ana', 150), ('caro', 140), ('beto', 95)]"
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Los cinco productos del programa, lado a lado",
+      "columnas": [
+        "",
+        "MongoDB",
+        "Cassandra",
+        "HBase",
+        "DynamoDB",
+        "Redis"
+      ],
+      "filas": [
+        [
+          "Modelo",
+          "documentos",
+          "familias de columnas (filas anchas)",
+          "familias de columnas",
+          "clave-valor y documentos",
+          "estructuras en memoria"
+        ],
+        [
+          "Reparto",
+          "sharding por rango o hash de la clave de shard",
+          "anillo de hash con nodos virtuales",
+          "rangos de clave de fila (regiones)",
+          "hash de la clave de partición",
+          "en un nodo, o repartido por hash en modo clúster"
+        ],
+        [
+          "Coordinación",
+          "primario por conjunto de réplicas",
+          "sin maestro",
+          "HMaster que asigna regiones",
+          "administrado por AWS",
+          "primario y réplicas"
+        ],
+        [
+          "Consistencia",
+          "fuerte si se lee del primario",
+          "ajustable por consulta (ONE, QUORUM, ALL)",
+          "fuerte por fila",
+          "eventual por defecto; fuerte si se pide",
+          "fuerte en un nodo"
+        ],
+        [
+          "Lado del CAP ante una partición",
+          "consistencia (sin primario no se escribe)",
+          "disponibilidad con ONE, consistencia con QUORUM",
+          "consistencia",
+          "configurable",
+          "depende del despliegue"
+        ]
+      ],
+      "pie": "Resumen propio de la documentación de cada producto y de los papers de Bigtable y Dynamo. La columna de Redis describe el uso típico; la consistencia fuerte de DynamoDB se pide por lectura."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: tres decisiones de diseño",
+      "md": "Una app de entregas guarda la posición de 5.000 repartidores cada 10 segundos y muestra el recorrido de un repartidor en un día.",
+      "pasos": [
+        "**Cuántas escrituras.** 5.000 / 10 = **500 escrituras por segundo**, todas inserciones nuevas y casi ninguna actualización: un motor LSM (Cassandra o HBase) o DynamoDB encaja mejor que un documento por repartidor que crece sin límite (la guía de MongoDB desaconseja embeber listas que crecen sin fin).",
+        "**La clave.** Si la clave de partición fuera la fecha y hora, todo el tráfico del momento iría a un único rango: punto caliente. Con **partición = (repartidor, día)** y **orden = hora**, las 500 escrituras se reparten entre miles de particiones y la consulta del recorrido lee una sola partición, ya ordenada.",
+        "**Tamaño de la partición.** Un día tiene 86.400 / 10 = **8.640** posiciones por repartidor. Con unos 100 bytes cada una, unos 0,86 MB por partición: chico y acotado, porque el día está en la clave.",
+        "**Consistencia.** Con N = 3 y `QUORUM` para leer y escribir, R = W = 2 y R + W = 4 > 3: el panel siempre ve la última posición confirmada. Si alcanza con ver la posición de hace unos segundos, `ONE` para leer baja la latencia: con W = 2, la probabilidad de leer algo viejo justo después de escribir es C(1, 1) / C(3, 1) = 1/3, y desaparece en cuanto la tercera réplica se pone al día.",
+        "**Caché.** La pantalla \"dónde está mi pedido\" se pide mucho más que lo que cambia la posición: un Redis con TTL de 10 segundos delante de la base absorbe casi todas esas lecturas."
+      ]
+    },
+    {
+      "tipo": "analogia",
+      "titulo": "Archivos de oficina",
+      "md": "Una base de **documentos** es un fichero de carpetas: cada cliente tiene su carpeta con todo adentro, y cada carpeta puede traer papeles distintos. Una de **familias de columnas** es un libro de actas gigante, ordenado por un código, donde cada renglón tiene casilleros agrupados por tema y casi todos vacíos. Una **clave-valor** es el guardarropa de un boliche: das el ticket y te devuelven la campera, sin preguntas. Y **Redis** es el mostrador: lo que se pide todo el tiempo está a mano, pero no entra todo."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Errores comunes",
+      "columnas": [
+        "Error",
+        "Por qué pasa",
+        "Cómo evitarlo"
+      ],
+      "filas": [
+        [
+          "Modelar las colecciones como tablas normalizadas y unirlas",
+          "costumbre relacional",
+          "diseñar por consultas: cada consulta frecuente lee un documento o una partición"
+        ],
+        [
+          "Clave de partición o de shard que solo crece (fecha, contador)",
+          "es la clave natural del dato",
+          "hash, o anteponer una clave de alta cardinalidad (sensor, cliente) a la fecha"
+        ],
+        [
+          "Embeber una lista que crece sin límite",
+          "al principio son pocos elementos",
+          "referenciar o partir por período (cliente y mes)"
+        ],
+        [
+          "Leer con ONE y esperar ver lo último escrito",
+          "\"la base es consistente\"",
+          "R + W > N, o aceptar consistencia eventual a conciencia"
+        ],
+        [
+          "Usar Redis como única copia de datos importantes",
+          "es rapidísimo y tiene persistencia",
+          "es memoria: tratarlo como caché o configurar y probar la persistencia"
+        ],
+        [
+          "Elegir NoSQL porque escala sin tener el problema",
+          "moda",
+          "si un servidor relacional alcanza (L-093), da transacciones y joins gratis"
+        ]
+      ]
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: diseñá la base de un marketplace",
+      "md": "Un marketplace necesita: (1) la página de un producto con sus 20 fotos y sus atributos, que cambian según la categoría; (2) el carrito de cada usuario; (3) las reseñas de cada producto (algunos tienen 200.000); (4) los productos más vistos de la última hora.",
+      "pasos": [
+        "Para cada necesidad, elegí familia y producto del programa y justificá en una línea.",
+        "¿Embebés las reseñas en el documento del producto? ¿Por qué?",
+        "Proponé clave de partición y de orden para las reseñas, de modo que \"las 20 más nuevas de un producto\" lea una sola partición.",
+        "Con N = 3, ¿qué combinaciones de R y W garantizan que el carrito muestre lo último agregado? ¿Cuál elegirías si las lecturas son 10 veces más que las escrituras?",
+        "Calculá la probabilidad de ver un carrito viejo con N = 3, R = 1 y W = 1 justo después de agregar algo."
+      ]
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Solución del ejercicio",
+      "md": "Una resolución razonable (hay otras).",
+      "pasos": [
+        "**Producto**: documentos (MongoDB), porque los atributos cambian por categoría y la página se lee entera de una vez. **Carrito**: clave-valor (DynamoDB, o Redis con persistencia si se acepta perderlo), una lectura por usuario. **Reseñas**: familias de columnas (Cassandra) o DynamoDB con clave compuesta. **Más vistos**: conjunto ordenado de Redis con un contador por producto que vence en una hora.",
+        "**No** se embeben: 200.000 reseñas hacen crecer el documento sin límite, que es justo el caso en que la guía de MongoDB recomienda referenciar.",
+        "Partición = id del producto (si un producto es enorme, id del producto y mes); orden = fecha de la reseña, descendente. Las 20 más nuevas son las primeras 20 filas de una partición.",
+        "R + W > 3: (2, 2), (1, 3), (3, 1). Con muchas más lecturas que escrituras conviene que la lectura sea barata: R = 1, W = 3 (escribir en todas y leer de cualquiera), aunque si una réplica cae no se puede escribir; (2, 2) es el equilibrio más común.",
+        "C(3 − 1, 1) / C(3, 1) = 2/3: dos de cada tres lecturas inmediatas podrían mostrar el carrito sin el último producto."
+      ]
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "NoSQL no es una base: son **cuatro familias** que guardan datos **semiestructurados** a una escala en que un servidor no alcanza, y que se diseñan **empezando por las consultas**. **MongoDB** guarda documentos con atomicidad por documento, agregaciones en pipeline, réplicas con elección y sharding por rango o por hash. **HBase** y **Cassandra** heredan de Bigtable el mapa ordenado de filas y familias de columnas; HBase reparte por rangos con consistencia fuerte por fila, Cassandra por un anillo de hash sin maestro con **consistencia ajustable**: si **R + W > N**, leés lo último. Debajo, un **árbol LSM** escribe en memoria y en orden, y paga después con compactación. **DynamoDB** hashea la clave de partición y ordena por la de orden; **Redis** pone estructuras de datos en memoria para cachés, contadores y rankings. En todas, la **clave** decide si la carga se reparte o se concentra."
+    }
+  ],
+  "resumen": [
+    "Los datos estructurados tienen esquema al escribir; los semiestructurados traen su estructura (JSON, logs); los no estructurados (texto, audio, imagen) necesitan extraer campos. Un lago aplica el esquema al leer.",
+    "En NoSQL se diseña por consultas: cada consulta frecuente debería leer un solo documento o una sola partición, aunque haya que duplicar datos.",
+    "MongoDB: documentos BSON, embebido si se lee y actualiza junto, referencia si crece sin límite; escritura atómica por documento; agregaciones en pipeline; sharding por rango o por hash con mongos y servidores de configuración.",
+    "Bigtable define el modelo de familias de columnas: mapa ordenado por clave de fila, columna y marca de tiempo. HBase lo implementa sobre HDFS con regiones y consistencia fuerte por fila; Cassandra lo reparte en un anillo de hash sin maestro.",
+    "Con N réplicas, R + W > N garantiza que la lectura vea la última escritura; Cassandra lo expone como niveles de consistencia y converge con entrega diferida, reparación al leer y árboles de Merkle.",
+    "Un árbol LSM escribe en un registro y una memtable, vuelca SSTables inmutables y las compacta; los filtros de Bloom evitan leer SSTables que no tienen la clave.",
+    "DynamoDB hashea la clave de partición y ordena por la clave de orden, con índices GSI y LSI y Streams; Redis ofrece estructuras en memoria para caché con TTL, contadores, rankings y colas."
+  ],
+  "glosario": [
+    {
+      "es": "Datos semiestructurados",
+      "en": "semi-structured data",
+      "def": "Datos que traen su propia estructura con etiquetas o claves, como JSON o XML, sin un esquema fijo común."
+    },
+    {
+      "es": "Base de datos de documentos",
+      "en": "document database",
+      "def": "Base que guarda documentos con campos anidados y estructura flexible, como MongoDB."
+    },
+    {
+      "es": "Base de datos clave-valor",
+      "en": "key-value store",
+      "def": "Base que guarda valores bajo una clave y los recupera por esa clave, como DynamoDB o Redis."
+    },
+    {
+      "es": "Hashing consistente",
+      "en": "consistent hashing",
+      "def": "Reparto de claves en un anillo de hash que mueve pocas claves cuando entra o sale un nodo."
+    },
+    {
+      "es": "Consistencia eventual",
+      "en": "eventual consistency",
+      "def": "Garantía de que, si dejan de llegar escrituras, todas las réplicas terminan con el mismo valor."
+    },
+    {
+      "es": "Reloj vectorial",
+      "en": "vector clock",
+      "def": "Lista de contadores por nodo que permite saber si una versión desciende de otra o si son concurrentes."
+    },
+    {
+      "es": "Árbol LSM",
+      "en": "log-structured merge tree",
+      "def": "Estructura de almacenamiento que escribe en memoria y en orden, vuelca archivos inmutables y los fusiona después."
+    },
+    {
+      "es": "Filtro de Bloom",
+      "en": "Bloom filter",
+      "def": "Estructura probabilística que responde si un elemento seguro no está o quizás está en un conjunto."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Según la guía de MongoDB, ¿cuándo conviene referenciar en vez de embeber?",
+      "opciones": [
+        "Cuando los datos se leen siempre juntos",
+        "Cuando lo embebido crecería sin límite",
+        "Cuando la relación es de tipo contiene",
+        "Cuando hay que actualizar todo junto"
+      ],
+      "correcta": 1,
+      "explicacion": "La guía recomienda embeber lo que se lee, actualiza o archiva junto, y referenciar cuando el lado hijo es enorme o crecería sin límite, como todas las reseñas de un producto popular."
+    },
+    {
+      "pregunta": "Con N = 3 réplicas, ¿qué configuración garantiza leer lo último escrito?",
+      "opciones": [
+        "R = 1 y W = 1",
+        "R = 1 y W = 2",
+        "R = 2 y W = 2",
+        "R = 2 y W = 1"
+      ],
+      "correcta": 2,
+      "explicacion": "Hace falta R + W > N para que el conjunto leído y el escrito se solapen: 2 + 2 = 4 > 3. Las otras dan lecturas viejas con probabilidad 2/3 o 1/3."
+    },
+    {
+      "pregunta": "¿Por qué un árbol LSM escribe tan rápido?",
+      "opciones": [
+        "Porque comprime cada fila antes de escribirla",
+        "Porque escribe en memoria y vuelca en orden",
+        "Porque replica de forma asincrónica siempre",
+        "Porque guarda solo la última versión"
+      ],
+      "correcta": 1,
+      "explicacion": "Cada escritura va a un registro secuencial y a una memtable ordenada en memoria; al llenarse, se vuelca como una SSTable inmutable. Nunca se escribe en el lugar; el costo se paga después con la compactación."
+    },
+    {
+      "pregunta": "Una tabla de lecturas de sensores tiene la fecha y hora al principio de la clave y se reparte por rangos. ¿Qué pasa?",
+      "opciones": [
+        "La carga se reparte pareja entre los nodos",
+        "Las consultas por sensor van a un solo nodo",
+        "Las escrituras nuevas van todas a un nodo",
+        "La base rechaza las claves que solo crecen"
+      ],
+      "correcta": 2,
+      "explicacion": "Con reparto por rangos, las claves nuevas son siempre las más grandes y caen en el último rango: en el código, las 250 escrituras de los últimos 5 minutos van a un solo nodo."
+    },
+    {
+      "pregunta": "¿Qué diferencia a HBase de Cassandra en cómo reparte y coordina?",
+      "opciones": [
+        "HBase usa rangos y HMaster; Cassandra, un anillo",
+        "HBase es clave-valor y Cassandra es documental",
+        "HBase no tiene familias de columnas ni versiones",
+        "Cassandra exige HDFS y HBase no lo necesita"
+      ],
+      "correcta": 0,
+      "explicacion": "HBase reparte por rangos de clave de fila en regiones que asigna un HMaster, sobre HDFS, con consistencia fuerte por fila; Cassandra reparte con un anillo de hash sin maestro y consistencia ajustable."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "ITBA, Especialización en Ciencia de Datos (página oficial del posgrado)",
+      "url": "https://www.itba.edu.ar/posgrado/especializacion-en-ciencia-de-datos/"
+    },
+    {
+      "nombre": "F. Chang y otros (2006), Bigtable: A Distributed Storage System for Structured Data, OSDI",
+      "url": "https://www.usenix.org/legacy/event/osdi06/tech/chang/chang_html/index.html"
+    },
+    {
+      "nombre": "G. DeCandia y otros (2007), Dynamo: Amazon's Highly Available Key-value Store, SOSP",
+      "url": "https://www.cs.princeton.edu/courses/archive/fall15/cos518/papers/dynamo.pdf"
+    },
+    {
+      "nombre": "Apache Cassandra: arquitectura Dynamo (particionado, replicación y consistencia ajustable)",
+      "url": "https://cassandra.apache.org/doc/latest/cassandra/architecture/dynamo"
+    },
+    {
+      "nombre": "Apache Cassandra: motor de almacenamiento (commit log, memtable, SSTables, compactación)",
+      "url": "https://cassandra.apache.org/doc/latest/cassandra/architecture/storage-engine.html"
+    },
+    {
+      "nombre": "Apache HBase: diseño de esquemas",
+      "url": "https://hbase.apache.org/docs/schema-design/"
+    },
+    {
+      "nombre": "MongoDB: introducción al sharding",
+      "url": "https://www.mongodb.com/docs/manual/core/sharding-introduction/"
+    },
+    {
+      "nombre": "MongoDB: embeber o referenciar",
+      "url": "https://mongodb.com/docs/manual/data-modeling/concepts/embedding-vs-references/"
+    },
+    {
+      "nombre": "Amazon DynamoDB: componentes principales",
+      "url": "https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/HowItWorks.CoreComponents.html"
+    },
+    {
+      "nombre": "Redis: tipos de datos",
+      "url": "https://redis.io/docs/latest/develop/data-types/"
+    }
+  ],
+  "verificado": "2026-12-25"
+}

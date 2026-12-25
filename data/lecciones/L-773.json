@@ -1,0 +1,385 @@
+{
+  "id": "L-773",
+  "titulo": "ETL a escala: diseño conceptual con BPMN, ETL casi en tiempo real (micro-lotes y captura de cambios por registro) y ETL sobre Hadoop/MapReduce",
+  "subtitulo": "Cómo dibujar un proceso de carga independiente de la herramienta y traducirlo después, cómo acercar el almacén al tiempo real sin perder borrados ni cambios intermedios, y cómo repartir las transformaciones en un clúster.",
+  "modulo": "Datos: almacenes, big data y visualización",
+  "minutos": 50,
+  "nivel": "intermedio",
+  "objetivos": [
+    "Explicar por qué conviene un **modelo conceptual** del ETL y usar **BPMN** para dibujarlo: eventos, tareas, compuertas, subprocesos y eventos de error",
+    "Separar el **proceso de control** (qué tareas y en qué orden) del **proceso de datos** (qué le pasa a cada fila) y traducir el modelo a una herramienta",
+    "Comparar carga nocturna, **micro-lotes**, extracción incremental por consulta y **captura de cambios por registro** según frescura, borrados y cambios intermedios",
+    "Diseñar transformaciones como trabajos **MapReduce**: limpieza y búsquedas en el map, uniones, deduplicación y **dimensiones lentamente cambiantes** en el reduce",
+    "Elegir entre **join del lado del map** y **join del lado del reduce** con las cuentas de red de Blanas y otros (SIGMOD 2010)"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en esta lección",
+      "md": "La materia **Diseño e Implementación de Procesos de Extracción, Transformación y Carga de Grandes Volúmenes de Datos** (módulo 8) de la **Especialización en Ciencia de Datos del ITBA** pide, además de lo básico, tres temas que en Learn estaban apenas nombrados: **diseño conceptual con BPMN**, **ETL para soporte de OLAP y almacenes de datos en tiempo real** y **uso de Hadoop/MapReduce en el proceso de ETL**.\n\nLo básico ya está: qué es ETL y ELT, cargas incrementales, idempotencia y faltantes en [L-031](#/leccion/L-031); SQL Server Integration Services, Talend y las dimensiones lentamente cambiantes en [L-178](#/leccion/L-178); pipelines programados y optimización en [C-3630](#/leccion/C-3630); los elementos de BPMN en [L-102](#/leccion/L-102); HDFS, YARN, Hive y Pig en [L-174](#/leccion/L-174); Sqoop, Flume y Oozie en [L-187](#/leccion/L-187); MapReduce en [L-164](#/leccion/L-164); y el procesamiento de flujos con Spark en [L-772](#/leccion/L-772). Esta lección los junta en el diseño de un ETL real."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Por qué dibujar el ETL antes de programarlo",
+      "md": "El capítulo *Extraction, Transformation, and Loading* del libro de Alejandro Vaisman (ITBA) y Esteban Zimányi (Université Libre de Bruxelles) parte de un diagnóstico: los procesos de ETL son **complejos y caros** de construir y de mantener, cada herramienta (Integration Services, Pentaho Data Integration o Kettle, Talend) tiene **su propio lenguaje**, y no hay un modelo conceptual acordado. Su propuesta es modelar el ETL **conceptualmente** con **BPMN** (*Business Process Model and Notation*), el estándar del OMG para procesos de negocio, cuya versión 2.0 se publicó en diciembre de 2010.\n\nLas razones que dan los autores:\n\n- BPMN es un **estándar de hecho** y mucha gente de negocio ya lo lee, así que no hay que aprender un lenguaje nuevo para discutir el proceso.\n- Es **independiente de la implementación**: el diseño se concentra en qué pasos hay, en qué orden y qué pasa si algo falla, no en los menús de una herramienta.\n- Un proceso escrito en BPMN se puede **traducir** a especificaciones ejecutables de las herramientas de ETL.\n\nEl propio estándar dice que BPMN está pensado para que lo usen directamente quienes diseñan, gestionan y llevan adelante los procesos, y que es lo bastante preciso como para traducirse a componentes de software. Es la misma idea que separar el modelo entidad-relación del esquema físico de una base."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "BPMN para ETL: control y datos",
+      "md": "Conviene dibujar **dos niveles**.\n\n**El proceso de control** dice qué tareas hay y en qué orden. Usa los elementos de BPMN que viste en [L-102](#/leccion/L-102):\n\n- **Eventos de inicio y fin** (círculos): \"todos los días a las 2:00\", \"llegó el archivo del banco\".\n- **Tareas** (rectángulos redondeados): extraer ventas, cargar la dimensión de clientes, actualizar el cubo.\n- **Compuertas paralelas** (rombo con +): extraer de varias fuentes a la vez y **esperar a todas** antes de seguir. El orden típico de un almacén sale de acá: primero las **dimensiones**, después los **hechos**, porque cada hecho necesita la clave sustituta de sus dimensiones.\n- **Compuertas exclusivas** (rombo con ×): \"si hay rechazos, mandarlos a cuarentena\"; \"si más del 20 % falló, avisar y no publicar\".\n- **Subprocesos** (rectángulo con +): un bloque reutilizable que se abre en otro diagrama.\n- **Eventos de error de borde** (en el contorno de una tarea): el camino que se sigue si esa tarea falla, en vez de que todo el proceso se caiga.\n- **Carriles** (*lanes*): quién o qué sistema hace cada parte.\n\n**El proceso de datos** describe qué le pasa a cada fila dentro de una tarea: entrada, búsqueda de la clave sustituta, filtro, conversión de tipos, agregación, salida. En Integration Services esa es exactamente la división entre **flujo de control** y **flujo de datos** de [L-178](#/leccion/L-178).\n\nOliveira y Belo (ICEIS 2013) dan un paso más: extienden BPMN 2.0 con **patrones de ETL** como subprocesos reutilizables, cada uno una caja negra con entrada y salida: **captura de cambios**, **cadena de claves sustitutas**, **dimensión lentamente cambiante** (tipo 4, con tabla actual e histórica), **calidad de datos** y **carga**. En su ejemplo, una compuerta paralela lanza la captura de cambios de cada fuente y otra compuerta espera a que terminen todas antes de controlar la calidad.\n\nDe ese diagrama se pasa a la herramienta: un paquete de Integration Services, un *job* de Kettle o de Talend, o un DAG de un orquestador. Si el diagrama está bien hecho, la traducción es casi mecánica, y cuando cambia la herramienta, el diseño sobrevive."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "El ETL nocturno de ventas, dibujado al estilo BPMN",
+      "mermaid": "flowchart LR\n  I((\"Inicio: 2:00\")) --> P1{\"+ paralela\"}\n  P1 --> E1[\"Extraer ventas de los puntos de venta\"]\n  P1 --> E2[\"Extraer la dimensión de sucursales\"]\n  E1 --> P2{\"+ esperar a las dos\"}\n  E2 --> P2\n  P2 --> T[\"Transformar: tipos, clave sustituta de sucursal\"]\n  T --> X{\"× ¿hubo rechazos?\"}\n  X -- sí --> Q[\"Cuarentena con el motivo\"]\n  Q --> X2{\"× ¿más del 20 %?\"}\n  X2 -- sí --> A[\"Avisar al equipo\"]\n  X2 -- no --> C[\"Cargar hechos: upsert por ticket\"]\n  A --> C\n  X -- no --> C\n  C --> F((\"Fin\"))",
+      "pie": "Mermaid no dibuja BPMN, así que las compuertas se escriben con su símbolo: + para la paralela y × para la exclusiva. Es el mismo proceso que ejecuta el código de abajo."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Un motor mínimo que ejecuta el proceso BPMN del ETL",
+      "lenguaje": "python",
+      "codigo": "# Un ETL modelado como proceso BPMN y ejecutado por un motor mínimo.\n# Elementos: evento de inicio y fin, tareas, compuerta paralela (AND), compuerta exclusiva (XOR)\n# y un evento de error de borde que desvía a una tarea de cuarentena.\nventas_pos = [{\"ticket\": 1, \"suc\": \"CBA\", \"monto\": \"1200,50\"}, {\"ticket\": 2, \"suc\": \"ROS\", \"monto\": \"980\"},\n              {\"ticket\": 3, \"suc\": \"XXX\", \"monto\": \"15\"}, {\"ticket\": 4, \"suc\": \"CBA\", \"monto\": \"abc\"}]\nsucursales = {\"CBA\": 1, \"ROS\": 2, \"MZA\": 3}                      # dimensión: código -> clave sustituta\ncontexto = {}\nVER = True\nalmacen = {}                                                      # hechos ya cargados, por ticket\n\ndef extraer_ventas(c):      c[\"ventas\"] = list(ventas_pos); c[\"leidas\"] = len(ventas_pos)\ndef extraer_sucursales(c):  c[\"dim\"] = dict(sucursales)\ndef transformar(c):\n    limpias = []\n    for v in c[\"ventas\"]:\n        try:\n            limpias.append({\"ticket\": v[\"ticket\"], \"id_suc\": c[\"dim\"][v[\"suc\"]],\n                            \"monto\": float(v[\"monto\"].replace(\",\", \".\"))})\n        except (KeyError, ValueError) as e:                         # el \"error de borde\" por fila\n            c[\"rechazadas\"].append((v[\"ticket\"], type(e).__name__))\n    c[\"limpias\"] = limpias\ndef cargar(c):                                                    # upsert por ticket: idempotente\n    for f in c[\"limpias\"]:\n        almacen[f[\"ticket\"]] = f\n    c[\"cargadas\"] = len(c[\"limpias\"])\ndef cuarentena(c):          VER and print(\"   cuarentena:\", c[\"rechazadas\"])\ndef avisar(c):              VER and print(\"   aviso: rechazos por encima del 20 %\")\n\nproceso = {\n    \"inicio\":      (\"evento\", [\"AND_abre\"]),\n    \"AND_abre\":    (\"paralela\", [\"ext_ventas\", \"ext_suc\"]),\n    \"ext_ventas\":  (\"tarea\", extraer_ventas, [\"AND_cierra\"]),\n    \"ext_suc\":     (\"tarea\", extraer_sucursales, [\"AND_cierra\"]),\n    \"AND_cierra\":  (\"union\", [\"transformar\"]),\n    \"transformar\": (\"tarea\", transformar, [\"XOR\"]),\n    \"XOR\":         (\"exclusiva\", lambda c: \"cuarentena\" if c[\"rechazadas\"] else \"cargar\"),\n    \"cuarentena\":  (\"tarea\", cuarentena, [\"XOR_aviso\"]),\n    \"XOR_aviso\":   (\"exclusiva\", lambda c: \"avisar\" if len(c[\"rechazadas\"]) / c[\"leidas\"] > 0.2 else \"cargar\"),\n    \"avisar\":      (\"tarea\", avisar, [\"cargar\"]),\n    \"cargar\":      (\"tarea\", cargar, [\"fin\"]),\n    \"fin\":         (\"evento\", []),\n}\n\ndef correr(nodo=\"inicio\", llegadas=None):\n    llegadas = {} if llegadas is None else llegadas\n    tipo, *resto = proceso[nodo]\n    if tipo == \"union\":                                             # espera a todas las ramas\n        llegadas[nodo] = llegadas.get(nodo, 0) + 1\n        if llegadas[nodo] < 2:\n            return\n    VER and print(f\"-> {nodo}\")\n    if tipo == \"tarea\":\n        resto[0](contexto); siguientes = resto[1]\n    elif tipo == \"exclusiva\":\n        siguientes = [resto[0](contexto)]\n    else:\n        siguientes = resto[0]\n    for s in siguientes:\n        correr(s, llegadas)\n\ndef ejecutar():\n    contexto.clear(); contexto.update(leidas=0, cargadas=0, rechazadas=[])\n    correr()\n\nejecutar()\nprint(f\"Leídas {contexto['leidas']}, cargadas {contexto['cargadas']}, rechazadas {len(contexto['rechazadas'])}\")\nVER = False; ejecutar(); print(\"Después de correr dos veces, filas en el almacén:\", len(almacen))",
+      "pie": "Implementación propia: el proceso es un diccionario de nodos con su tipo, y el motor lo recorre. La compuerta de unión espera a las dos ramas paralelas; las filas con sucursal desconocida o monto ilegible van a cuarentena; la carga es un upsert por ticket, así que correr el proceso dos veces deja las mismas 2 filas (idempotencia, como en L-031).",
+      "salida": "-> inicio\n-> AND_abre\n-> ext_ventas\n-> ext_suc\n-> AND_cierra\n-> transformar\n-> XOR\n-> cuarentena\n   cuarentena: [(3, 'KeyError'), (4, 'ValueError')]\n-> XOR_aviso\n-> avisar\n   aviso: rechazos por encima del 20 %\n-> cargar\n-> fin\nLeídas 4, cargadas 2, rechazadas 2\nDespués de correr dos veces, filas en el almacén: 2"
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Acercar el almacén al tiempo real",
+      "md": "El ETL clásico corre de noche: el almacén muestra los datos de ayer. Para un tablero de fraude, de stock o de operaciones, eso no alcanza. Hay cuatro escalones de frescura, cada uno con su costo.\n\n1. **Carga nocturna completa o incremental.** Simple y barata. La frescura es de horas.\n2. **Micro-lotes.** El mismo proceso incremental, cada pocos minutos. La frescura baja a minutos, pero el sistema de origen recibe consultas todo el tiempo.\n3. **Extracción incremental por consulta.** `WHERE actualizado > última_marca`, la carga incremental de [L-031](#/leccion/L-031). Tiene dos agujeros: **no ve los borrados** (la fila ya no está para consultarla) y **no ve los cambios intermedios** (si un pedido pasó de nuevo a pagado y a enviado entre dos corridas, solo ves \"enviado\"). Además exige que el origen tenga una columna de última modificación confiable.\n4. **Captura de cambios por registro** (*log-based CDC*). Se lee el **registro de transacciones** de la base de origen, el mismo que usa para replicarse. La documentación de Debezium, una herramienta libre que lo hace, resume las ventajas: captura **todos** los cambios, con demoras del orden de **milisegundos** en MySQL y PostgreSQL, **sin la carga extra de consultar** seguido, **sin cambiar el modelo de datos** (no hace falta una columna de última modificación), **captura los borrados** y puede traer el **estado anterior** de la fila y metadatos como el identificador de la transacción. Debezium corre como conectores de Kafka Connect: lee el binlog de MySQL o el flujo de replicación lógica de PostgreSQL y publica cada cambio en un tema de Kafka por tabla, en orden; si el registro ya no tiene toda la historia, empieza con una **instantánea** del estado actual.\n\nDel lado del almacén, los cambios que llegan se aplican con **upsert** o con **merge** (y con la lógica de dimensiones lentamente cambiantes de [L-178](#/leccion/L-178)), en micro-lotes o con un motor de flujos como Structured Streaming ([L-772](#/leccion/L-772)). DynamoDB Streams, de [L-771](#/leccion/L-771), es la misma idea en una base administrada.\n\nDos problemas aparecen apenas se acerca el tiempo real:\n\n- **Hechos que llegan antes que su dimensión**: la venta de un cliente que todavía no se cargó. Se crea un **miembro provisorio** de la dimensión con la clave natural y se completa cuando llega el dato, en vez de rechazar el hecho.\n- **Consultas que leen una carga a medias**: hay que publicar cada lote de forma atómica (una partición nueva que se intercambia, o una transacción) para que un tablero no vea la mitad de los pedidos de un minuto."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Un día de cambios: qué ve cada forma de extraer",
+      "lenguaje": "python",
+      "codigo": "import random\nrandom.seed(11)\n\n# Un día de cambios en la tabla de pedidos del sistema de origen: (minuto, operación, pedido, estado)\nlog, vivos, prox = [], {}, 1\nfor minuto in sorted(random.uniform(0, 1440) for _ in range(3000)):\n    r = random.random()\n    if r < 0.5 or not vivos:\n        log.append((minuto, \"insert\", prox, \"nuevo\")); vivos[prox] = \"nuevo\"; prox += 1\n    elif r < 0.9:\n        p = random.choice(list(vivos)); nuevo = {\"nuevo\": \"pagado\", \"pagado\": \"enviado\"}.get(vivos[p], \"enviado\")\n        log.append((minuto, \"update\", p, nuevo)); vivos[p] = nuevo\n    else:\n        p = random.choice(list(vivos)); log.append((minuto, \"delete\", p, None)); del vivos[p]\n\ndef consulta_incremental(cada):\n    \"\"\"Extrae con WHERE actualizado > última marca cada `cada` minutos: ve el estado, no los cambios.\"\"\"\n    vistos, demoras, ultimo, tabla = 0, [], {}, {}\n    for corte in range(cada, 1441, cada):\n        for minuto, op, p, estado in log:\n            if corte - cada <= minuto < corte:\n                if op == \"delete\": tabla.pop(p, None)                  # el origen borró la fila\n                else: tabla[p] = (estado, minuto)\n        for p, (estado, minuto) in tabla.items():                     # filas con marca reciente\n            if minuto >= corte - cada and ultimo.get(p) != estado:\n                ultimo[p] = estado; vistos += 1; demoras.append(corte - minuto)\n    return vistos, sum(demoras) / len(demoras)\n\ncambios = len(log)\nborrados = sum(op == \"delete\" for _, op, _, _ in log)\nprint(f\"Cambios en el origen: {cambios} (de ellos {borrados} borrados)\")\nfor cada in (1440, 60, 15):\n    vistos, demora = consulta_incremental(cada)\n    print(f\"Consulta cada {cada:>4} min: captura {vistos:>4} cambios ({vistos / cambios:.0%}), \"\n          f\"0 borrados, demora media {demora:6.1f} min\")\nprint(f\"CDC por registro: captura {cambios} cambios (100 %), {borrados} borrados, demora de milisegundos a segundos \"\n      f\"(lo que tarda en leer el registro de transacciones)\")",
+      "pie": "Simulación propia: 3.000 cambios aleatorios (altas, cambios de estado y borrados) en la tabla de pedidos de un día. La extracción por consulta, aun cada 15 minutos, pierde todos los borrados y los estados intermedios; la demora es desde el último cambio hasta que la corrida lo ve. La fila del CDC resume lo que garantiza la lectura del registro, según la documentación de Debezium, no una medición.",
+      "salida": "Cambios en el origen: 3000 (de ellos 299 borrados)\nConsulta cada 1440 min: captura 1200 cambios (40%), 0 borrados, demora media  446.8 min\nConsulta cada   60 min: captura 2231 cambios (74%), 0 borrados, demora media   28.3 min\nConsulta cada   15 min: captura 2371 cambios (79%), 0 borrados, demora media    7.2 min\nCDC por registro: captura 3000 cambios (100 %), 299 borrados, demora de milisegundos a segundos (lo que tarda en leer el registro de transacciones)"
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Cambios capturados según cómo se extrae",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "Consulta diaria",
+            "Consulta cada 60 min",
+            "Consulta cada 15 min",
+            "CDC por registro"
+          ],
+          "datasets": [
+            {
+              "label": "Cambios capturados (%)",
+              "data": [
+                40,
+                74,
+                79,
+                100
+              ]
+            },
+            {
+              "label": "Borrados capturados (%)",
+              "data": [
+                0,
+                0,
+                0,
+                100
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "min": 0,
+              "max": 100
+            }
+          }
+        }
+      },
+      "pie": "Calculado con el código de arriba (semilla 11). Ninguna frecuencia de consulta recupera los borrados; achicar el intervalo solo recupera parte de los estados intermedios."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "ETL sobre Hadoop: transformar en el clúster",
+      "md": "Cuando el volumen pasa lo que procesa una máquina, la transformación se reparte. El patrón con Hadoop es así:\n\n1. **Aterrizar los datos crudos en HDFS**: con Sqoop desde bases relacionales, con Flume desde registros de servidores ([L-187](#/leccion/L-187)), o copiando archivos. Guardarlos tal cual es lo que permite reprocesar si una regla estaba mal; es la idea de ELT de [L-031](#/leccion/L-031).\n2. **Transformar con trabajos MapReduce**, escritos a mano o generados por Hive y Pig ([L-174](#/leccion/L-174)).\n3. **Publicar** el resultado como tablas de Hive o exportarlo al almacén.\n4. **Orquestar** las etapas con Oozie (o el orquestador que se use) siguiendo el diseño de control que dibujaste en BPMN.\n\n¿Qué va en cada fase de MapReduce?\n\n- **En el map** va todo lo que se hace **fila por fila**: parsear, convertir tipos, filtrar basura, enmascarar datos personales y **buscar claves sustitutas** si la dimensión es chica. Para eso Hadoop tiene el **DistributedCache**, que según su tutorial distribuye de forma eficiente archivos grandes, de solo lectura, propios de la aplicación: cada nodo recibe una copia de la dimensión y la busca en memoria. Si el trabajo no necesita agrupar, se pone **cero reductores**: la salida del map va directo al sistema de archivos y no hay ordenamiento ni shuffle.\n- **En el reduce** va lo que necesita **juntar** filas por clave: uniones entre tablas grandes, deduplicación, agregaciones y la comparación de la versión vigente de una dimensión con la extracción del día para una **dimensión lentamente cambiante de tipo 2** (cerrar la versión vieja y abrir una nueva).\n- Los **contadores** de Hadoop (filas leídas, cargadas, rechazadas por motivo) son el registro de calidad de cada corrida.\n\nLa elección del join es la decisión que más pesa. Blanas y otros (SIGMOD 2010) compararon los algoritmos en un clúster de 100 nodos con una tabla de registros de 500 GB y una tabla de referencia de entre 100 mil y mil millones de filas:\n\n- **Join del lado del reduce** (por reparticionado): las dos tablas se etiquetan y se barajan por la clave. Su versión mejorada ordena para que en cada clave lleguen primero las filas de referencia y solo esas se guarden en memoria.\n- **Join por difusión** (del lado del map): la tabla de referencia se copia a todos los nodos y la de registros **no se baraja**. Sin preprocesar, ganó cuando la tabla de referencia tenía **alrededor de un millón de filas o menos**. Con 300 mil filas movió unos **6 GB** por la red contra **145 GB** del reparticionado mejorado; con 300 millones, **6.240 GB** contra **151 GB**.\n- La regla que sacan: difundir conviene mientras copiar la tabla chica a cada nodo cueste menos tráfico que barajar las dos. Es la misma cuenta que hace Spark con su umbral de difusión en [L-772](#/leccion/L-772)."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Búsqueda de claves en el map, join en el reduce y una dimensión tipo 2",
+      "lenguaje": "python",
+      "codigo": "from collections import defaultdict, Counter\n\ndef mapreduce(entradas, mapear, reducir=None):\n    \"\"\"Motor de juguete: map -> shuffle (agrupar por clave) -> reduce. Sin reduce, es un trabajo solo de map.\"\"\"\n    contadores, intermedio = Counter(), []\n    for e in entradas:\n        intermedio.extend(mapear(e, contadores))\n    if reducir is None:\n        return [v for _, v in intermedio], contadores, 0\n    grupos = defaultdict(list)\n    for k, v in intermedio:\n        grupos[k].append(v)                      # todo lo de una clave va al mismo reductor\n    salida = [x for k in sorted(grupos) for x in reducir(k, grupos[k], contadores)]\n    return salida, contadores, len(intermedio)   # registros que cruzaron el shuffle\n\n# Hechos crudos (logs de ventas) y la dimensión de productos con claves sustitutas\nventas = [f\"2026-12-24,{sku},{cant}\" for sku, cant in\n          [(\"YER1\", 2), (\"AZU5\", 1), (\"YER1\", 3), (\"HAR2\", 4), (\"XXX9\", 1), (\"AZU5\", 2)] * 1000]\ndim_producto = {\"YER1\": 101, \"AZU5\": 102, \"HAR2\": 103}     # chica: se reparte a todos los nodos\n\n# 1) Join del lado del map: la dimensión viaja a cada nodo (como el DistributedCache de Hadoop)\ndef map_busqueda(linea, cont):\n    fecha, sku, cant = linea.split(\",\")\n    if sku not in dim_producto:\n        cont[\"rechazadas_sin_producto\"] += 1; return []\n    cont[\"cargadas\"] += 1\n    return [(None, (fecha, dim_producto[sku], int(cant)))]\nhechos, cont, baraja = mapreduce(ventas, map_busqueda)\nprint(\"Join en el map:\", len(hechos), \"hechos,\", dict(cont), \"| registros barajados:\", baraja)\n\n# 2) Join del lado del reduce: las dos tablas se etiquetan y se barajan por la clave\ndef map_etiquetar(registro, cont):\n    origen, linea = registro\n    if origen == \"dim\":\n        sku, clave = linea; return [(sku, (\"D\", clave))]\n    fecha, sku, cant = linea.split(\",\"); return [(sku, (\"V\", (fecha, int(cant))))]\ndef red_unir(sku, valores, cont):\n    claves = [c for t, c in valores if t == \"D\"]\n    filas = [v for t, v in valores if t == \"V\"]\n    if not claves:\n        cont[\"rechazadas_sin_producto\"] += len(filas); return []\n    return [(f, claves[0], c) for f, c in filas]\nentradas = [(\"dim\", kv) for kv in dim_producto.items()] + [(\"ventas\", v) for v in ventas]\nhechos2, cont2, baraja2 = mapreduce(entradas, map_etiquetar, red_unir)\nprint(\"Join en el reduce:\", len(hechos2), \"hechos,\", dict(cont2), \"| registros barajados:\", baraja2)\n\n# 3) Dimensión lentamente cambiante tipo 2 con un reduce por clave natural\nactual = [(\"C1\", \"Córdoba\", \"2025-01-01\"), (\"C2\", \"Rosario\", \"2025-03-10\")]   # cliente, ciudad, desde\nnuevo = [(\"C1\", \"Mendoza\"), (\"C2\", \"Rosario\"), (\"C3\", \"Salta\")]              # extracción de hoy\ndef map_scd(r, cont):\n    return [(r[1][0], (r[0], r[1]))]\ndef red_scd(cliente, valores, cont):\n    viejo = [v for o, v in valores if o == \"actual\"]; hoy = [v for o, v in valores if o == \"nuevo\"]\n    if viejo and hoy and viejo[0][1] != hoy[0][1]:\n        cont[\"cambios\"] += 1\n        return [(cliente, viejo[0][1], viejo[0][2], \"2026-12-24\"), (cliente, hoy[0][1], \"2026-12-25\", \"vigente\")]\n    if hoy and not viejo:\n        cont[\"altas\"] += 1; return [(cliente, hoy[0][1], \"2026-12-25\", \"vigente\")]\n    return [(cliente, viejo[0][1], viejo[0][2], \"vigente\")]\ndim, cont3, _ = mapreduce([(\"actual\", r) for r in actual] + [(\"nuevo\", r) for r in nuevo], map_scd, red_scd)\nfor fila in dim: print(\"  \", fila)\nprint(\"  \", dict(cont3))",
+      "pie": "Motor MapReduce de juguete (sin Hadoop). Los dos joins dan los mismos 5.000 hechos y rechazan las mismas 1.000 filas de un producto desconocido, pero el del map no baraja nada y el del reduce baraja 6.003 registros (las 6.000 ventas y las 3 filas de la dimensión). El último trabajo cierra la versión de Córdoba de C1 y abre la de Mendoza.",
+      "salida": "Join en el map: 5000 hechos, {'cargadas': 5000, 'rechazadas_sin_producto': 1000} | registros barajados: 0\nJoin en el reduce: 5000 hechos, {'rechazadas_sin_producto': 1000} | registros barajados: 6003\n   ('C1', 'Córdoba', '2025-01-01', '2026-12-24')\n   ('C1', 'Mendoza', '2026-12-25', 'vigente')\n   ('C2', 'Rosario', '2025-03-10', 'vigente')\n   ('C3', 'Salta', '2026-12-25', 'vigente')\n   {'cambios': 1, 'altas': 1}"
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Qué estrategia de carga para qué necesidad",
+      "columnas": [
+        "Necesidad",
+        "Estrategia",
+        "Frescura",
+        "Qué cuidar"
+      ],
+      "filas": [
+        [
+          "Informes de gestión del día anterior",
+          "carga nocturna incremental",
+          "horas",
+          "idempotencia y control de filas"
+        ],
+        [
+          "Tablero operativo cada pocos minutos",
+          "micro-lotes",
+          "minutos",
+          "carga sobre el origen; borrados"
+        ],
+        [
+          "Auditoría o historial de estados",
+          "CDC por registro",
+          "segundos",
+          "orden de los eventos, esquema que cambia en el origen"
+        ],
+        [
+          "Volumen que no entra en un servidor",
+          "ETL o ELT sobre Hadoop o Spark",
+          "según el lote",
+          "join por difusión o por reparticionado; archivos chicos"
+        ],
+        [
+          "Hechos que llegan antes que la dimensión",
+          "miembro provisorio",
+          "inmediata",
+          "completarlo cuando llega el dato"
+        ]
+      ],
+      "pie": "Resumen propio de las secciones anteriores."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: ¿difundir o reparticionar?",
+      "md": "Una cadena carga 2.000 millones de líneas de ticket por mes (200 bytes cada una) y las une con el maestro de productos (50.000 productos de 500 bytes) en un clúster de 40 nodos.",
+      "pasos": [
+        "**Tamaño de las tablas.** Líneas: 2 × 10⁹ × 200 B = **400 GB**. Productos: 5 × 10⁴ × 500 B = **25 MB**.",
+        "**Difusión.** Cada uno de los otros 39 nodos recibe una copia: 39 × 25 MB ≈ **0,98 GB** por la red, y la tabla grande no se mueve.",
+        "**Reparticionado.** Se barajan las dos tablas: casi todo cambia de nodo, unos 400 GB × 39/40 ≈ **390 GB**.",
+        "**Decisión.** Difusión, por casi 400 veces menos tráfico; además 25 MB entran cómodos en la memoria de cada tarea. Coincide con lo que mide Blanas y otros: con tablas de referencia de hasta un millón de filas, la difusión gana.",
+        "**¿Y si el maestro fuera de clientes, con 80 millones de filas de 1 KB?** Serían 80 GB: difundirlos costaría 39 × 80 ≈ 3.120 GB, mucho más que los 390 GB del reparticionado. Ahí conviene el join del lado del reduce."
+      ]
+    },
+    {
+      "tipo": "analogia",
+      "titulo": "La planilla de obra",
+      "md": "Antes de construir, un arquitecto dibuja el plano y el maestro mayor de obra arma la planilla de tareas: qué se hace en paralelo (la instalación eléctrica y la sanitaria), qué espera a qué (no se pinta antes de revocar) y qué pasa si llueve (un camino alternativo). Ese plano no dice con qué marca de herramientas se trabaja: sirve igual si cambia la cuadrilla. Eso es BPMN para un ETL. Y el tiempo real es como tener un capataz que avisa cada cambio por radio en lugar de pasar a mirar la obra una vez por día: se entera de todo, incluso de lo que se desarmó."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Errores comunes",
+      "columnas": [
+        "Error",
+        "Por qué pasa",
+        "Cómo evitarlo"
+      ],
+      "filas": [
+        [
+          "Diseñar directamente en la herramienta",
+          "es más rápido para empezar",
+          "un diagrama BPMN de control y de datos, revisado con negocio, antes de programar"
+        ],
+        [
+          "Cargar hechos antes que sus dimensiones",
+          "las tareas corren en paralelo sin compuerta",
+          "compuerta que espera a las dimensiones; o miembros provisorios"
+        ],
+        [
+          "Creer que la extracción por marca de tiempo trae todo",
+          "en las pruebas no hubo borrados",
+          "borrado lógico en el origen, conciliación periódica o CDC por registro"
+        ],
+        [
+          "Un tablero que lee una carga a medias",
+          "el lote se publica fila por fila",
+          "publicar cada lote de forma atómica"
+        ],
+        [
+          "Join del lado del reduce con una dimensión chica",
+          "es el join genérico",
+          "difusión o DistributedCache: no se baraja la tabla grande"
+        ],
+        [
+          "Llenar HDFS de archivos chicos en los micro-lotes",
+          "cada lote escribe archivos nuevos",
+          "compactar periódicamente en archivos grandes"
+        ]
+      ]
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: el ETL de una cadena de farmacias",
+      "md": "Una cadena con 300 farmacias quiere ver el stock casi en tiempo real y conservar la historia de precios.",
+      "pasos": [
+        "Dibujá (en papel o en Mermaid) el proceso de control en BPMN: extracción de productos, de sucursales y de movimientos de stock, con las compuertas que hagan falta y un evento de error para cuando una farmacia no responde.",
+        "¿Por qué la extracción por consulta con `actualizado > marca` no sirve para el stock si en el origen se borran movimientos anulados? ¿Qué proponés?",
+        "La lista de precios tiene 40.000 productos; los movimientos son 30 millones por día. En un clúster de 20 nodos, ¿unís en el map o en el reduce? Hacé la cuenta con 300 bytes por producto y 150 por movimiento.",
+        "Cambiá el código de la dimensión tipo 2 para que C2 se mude a Paraná. ¿Qué filas salen?",
+        "En el motor BPMN del código, agregá una tarea 'actualizar cubo' que corra solo si la carga terminó sin aviso."
+      ]
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Solución del ejercicio",
+      "md": "Una resolución posible.",
+      "pasos": [
+        "Inicio (temporizador o mensaje) → compuerta paralela → extraer productos, extraer sucursales (con un evento de error de borde que registra la farmacia que no respondió y sigue) → compuerta que espera a las dos dimensiones → extraer y transformar movimientos → compuerta exclusiva por rechazos → carga → fin.",
+        "Porque un movimiento anulado desaparece del origen y la consulta nunca lo ve: el stock del almacén queda inflado. CDC por registro (captura el borrado) o, si no se puede, borrado lógico en el origen más una conciliación diaria de saldos.",
+        "Precios: 40.000 × 300 B = 12 MB; difundirlos a 19 nodos ≈ 228 MB. Movimientos: 30 × 10⁶ × 150 B = 4,5 GB; barajarlos ≈ 4,5 × 19/20 ≈ 4,3 GB. **En el map** (difusión): unas 19 veces menos tráfico.",
+        "Sale ('C2', 'Rosario', '2025-03-10', '2026-12-24') cerrando la versión vieja y ('C2', 'Paraná', '2026-12-25', 'vigente'); el contador de cambios pasa a 2.",
+        "Una compuerta exclusiva después de 'cargar' que mire si se ejecutó 'avisar' (por ejemplo, una marca en el contexto): si no hubo aviso, va a 'actualizar cubo'; si hubo, directo al fin."
+      ]
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Un ETL se **diseña** antes de programarse: con **BPMN** se dibuja el **proceso de control** (eventos, tareas, compuertas paralelas y exclusivas, subprocesos y caminos de error) y el **proceso de datos** de cada tarea, independiente de la herramienta y legible para negocio. Para acercarse al **tiempo real** hay escalones: micro-lotes, extracción incremental por consulta (que **no ve borrados ni estados intermedios**) y **captura de cambios por registro**, que lee el registro de transacciones y trae todo con demoras de milisegundos a segundos. Con volúmenes de clúster, los datos crudos aterrizan en HDFS y las transformaciones se reparten: lo que es **fila por fila** va en el **map** (con búsquedas en una dimensión difundida) y lo que necesita **juntar por clave** va en el **reduce**; difundir conviene mientras la tabla chica copiada a cada nodo mueva menos bytes que barajar las dos."
+    }
+  ],
+  "resumen": [
+    "Vaisman y Zimányi proponen modelar el ETL conceptualmente con BPMN: estándar conocido por negocio, independiente de la herramienta y traducible a especificaciones ejecutables.",
+    "El proceso de control ordena las tareas con eventos, compuertas paralelas y exclusivas, subprocesos y eventos de error; el proceso de datos describe qué le pasa a cada fila dentro de una tarea.",
+    "Los patrones de ETL (captura de cambios, claves sustitutas, dimensiones lentamente cambiantes, calidad, carga) se pueden modelar como subprocesos reutilizables.",
+    "La extracción incremental por consulta no ve borrados ni cambios intermedios; la captura de cambios por registro lee el registro de transacciones, trae todo y llega en milisegundos o segundos.",
+    "Con tiempo real aparecen hechos que llegan antes que su dimensión (miembros provisorios) y la necesidad de publicar cada lote de forma atómica.",
+    "En Hadoop, lo que es fila por fila va en el map (con el DistributedCache para las búsquedas) y lo que junta por clave va en el reduce: uniones grandes, deduplicación y dimensiones tipo 2.",
+    "Blanas y otros mostraron que el join por difusión gana con tablas de referencia de hasta alrededor de un millón de filas; la regla es comparar la copia a cada nodo contra barajar las dos tablas."
+  ],
+  "glosario": [
+    {
+      "es": "BPMN",
+      "en": "Business Process Model and Notation",
+      "def": "Notación estándar del OMG para dibujar procesos con eventos, tareas, compuertas y flujos."
+    },
+    {
+      "es": "ETL",
+      "en": "extract, transform, load",
+      "def": "Proceso que extrae datos de las fuentes, los transforma y los carga en un destino."
+    },
+    {
+      "es": "ELT",
+      "en": "extract, load, transform",
+      "def": "Variante que carga los datos crudos en el destino y los transforma ahí."
+    },
+    {
+      "es": "Captura de cambios de datos",
+      "en": "change data capture",
+      "def": "Técnica que detecta y mueve solo los datos que cambiaron en el origen; por registro, lee el registro de transacciones."
+    },
+    {
+      "es": "Micro-lote",
+      "en": "micro-batch",
+      "def": "Porción chica de datos que se procesa como un lote cada pocos minutos o segundos."
+    },
+    {
+      "es": "Dimensión lentamente cambiante",
+      "en": "slowly changing dimension",
+      "def": "Dimensión cuyos atributos cambian de vez en cuando y forma de guardar esa historia."
+    },
+    {
+      "es": "Clave sustituta",
+      "en": "surrogate key",
+      "def": "Identificador propio del almacén que reemplaza a la clave del sistema de origen."
+    },
+    {
+      "es": "MapReduce",
+      "en": "MapReduce",
+      "def": "Modelo de cómputo distribuido con una etapa map por registro y una etapa reduce por clave."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "¿Por qué Vaisman y Zimányi proponen modelar el ETL con BPMN?",
+      "opciones": [
+        "Porque BPMN ejecuta los procesos más rápido",
+        "Porque es un estándar independiente de la herramienta",
+        "Porque reemplaza al modelo dimensional del almacén",
+        "Porque solo así se pueden programar las cargas"
+      ],
+      "correcta": 1,
+      "explicacion": "Cada herramienta tiene su propio lenguaje y no hay un modelo conceptual acordado; BPMN es un estándar de hecho, legible para negocio, independiente de la implementación y traducible a especificaciones ejecutables."
+    },
+    {
+      "pregunta": "En el diagrama de control de un almacén, ¿para qué va una compuerta paralela de unión antes de cargar los hechos?",
+      "opciones": [
+        "Para elegir una sola fuente de las dos",
+        "Para esperar a que terminen las dimensiones",
+        "Para repetir la carga si algo falla",
+        "Para mandar los rechazos a cuarentena"
+      ],
+      "correcta": 1,
+      "explicacion": "Cada hecho necesita la clave sustituta de sus dimensiones: la compuerta de unión espera a que terminen todas las ramas paralelas antes de seguir."
+    },
+    {
+      "pregunta": "¿Qué pierde siempre la extracción con WHERE actualizado > última_marca?",
+      "opciones": [
+        "Las filas insertadas durante la corrida",
+        "Los borrados y los estados intermedios",
+        "Las filas con valores faltantes",
+        "Los cambios hechos en horario laboral"
+      ],
+      "correcta": 1,
+      "explicacion": "Una fila borrada ya no está para consultarla, y entre dos corridas solo se ve el último estado. En la simulación, ni cada 15 minutos captura un borrado; la captura de cambios por registro trae todo."
+    },
+    {
+      "pregunta": "En un trabajo MapReduce de ETL, ¿dónde conviene buscar la clave sustituta de una dimensión de 20 MB?",
+      "opciones": [
+        "En el reduce, barajando las dos tablas",
+        "En el map, con la dimensión en cada nodo",
+        "En un segundo trabajo que lea la salida",
+        "En el almacén, después de cargar todo"
+      ],
+      "correcta": 1,
+      "explicacion": "Una dimensión chica se distribuye a cada nodo (DistributedCache) y se busca en memoria en el map: la tabla grande no se baraja, que es lo caro."
+    },
+    {
+      "pregunta": "Según Blanas y otros, ¿cuándo dejó de convenir el join por difusión sin preprocesar?",
+      "opciones": [
+        "Con tablas de referencia de más de un millón de filas",
+        "Con tablas de registros de más de 500 GB",
+        "Con más de 100 nodos en el clúster",
+        "Con claves de unión que no son números"
+      ],
+      "correcta": 0,
+      "explicacion": "Ganó con tablas de referencia de alrededor de un millón de filas o menos; con 300 millones movió 6.240 GB contra 151 GB del reparticionado mejorado."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "ITBA, Especialización en Ciencia de Datos (página oficial del posgrado)",
+      "url": "https://www.itba.edu.ar/posgrado/especializacion-en-ciencia-de-datos/"
+    },
+    {
+      "nombre": "A. Vaisman y E. Zimányi, Extraction, Transformation, and Loading, en Data Warehouse Systems (Springer, 2014)",
+      "url": "https://rd.springer.com/chapter/10.1007/978-3-642-54655-6_8"
+    },
+    {
+      "nombre": "OMG, Business Process Model and Notation (BPMN) 2.0",
+      "url": "https://www.omg.org/spec/BPMN/2.0/About-BPMN/"
+    },
+    {
+      "nombre": "B. Oliveira y O. Belo (2013), ETL Standard Processes Modelling: A Novel BPMN Approach, ICEIS",
+      "url": "https://www.scitepress.org/Papers/2013/44183/44183.pdf"
+    },
+    {
+      "nombre": "Debezium (Red Hat): panorama de la captura de cambios por registro",
+      "url": "https://docs.redhat.com/en/documentation/red_hat_build_of_debezium/2.1.4/html/debezium_user_guide/high-level-overview-of-debezium"
+    },
+    {
+      "nombre": "Apache Hadoop: tutorial de MapReduce (DistributedCache, combinador, particionador, contadores)",
+      "url": "https://hadoop.apache.org/docs/stable/hadoop-mapreduce-client/hadoop-mapreduce-client-core/MapReduceTutorial.html"
+    },
+    {
+      "nombre": "S. Blanas y otros (2010), A Comparison of Join Algorithms for Log Processing in MapReduce, SIGMOD",
+      "url": "https://www.cs.albany.edu/~jhh/courses/readings/blanas.sigmod10.join.pdf"
+    }
+  ],
+  "verificado": "2026-12-25"
+}

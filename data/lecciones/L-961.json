@@ -1,0 +1,394 @@
+{
+ "id": "L-961",
+ "titulo": "RL profundo basado en modelos: aprender la dinámica, planificar con MPC y entropía cruzada, ensambles (PETS), exploración con el desacuerdo y ramas cortas (MBPO)",
+ "subtitulo": "Si cada interacción con el mundo es cara, conviene aprender cómo funciona y ensayar en la cabeza: acá ves cómo hacerlo sin que los errores del modelo te engañen.",
+ "modulo": "Aprendizaje por refuerzo avanzado",
+ "minutos": 50,
+ "nivel": "avanzado",
+ "objetivos": [
+  "Explicar qué aprende un modelo de dinámica, por qué se entrena con aprendizaje supervisado y qué conviene predecir",
+  "Planificar con un modelo aprendido usando **MPC** y el método de **entropía cruzada**, y hacer una vuelta de CEM a mano",
+  "Reconocer el **desajuste de distribución** y corregirlo reentrenando con los datos de la propia política",
+  "Usar un **ensamble** para medir la incertidumbre epistémica, evitar explotar errores del modelo y explorar a propósito",
+  "Explicar por qué el error se acumula al encadenar predicciones y por qué **MBPO** usa ramas cortas desde estados reales"
+ ],
+ "bloques": [
+  {
+   "tipo": "texto",
+   "titulo": "Qué ves en esta lección",
+   "md": "El certificado de posgrado en IA de Stanford tiene como optativa **CS224R Deep Reinforcement Learning**, y uno de sus temas oficiales son los métodos de RL profundo **con y sin modelo**. Lo sin modelo ya lo tenés en Learn: DQN, REINFORCE y PPO en L-041, y Monte Carlo, TD, Double DQN, DDPG, TD3 y SAC en L-726. Esos métodos aprenden una política o una función de valor **directamente** de la recompensa, y pagan con hambre de experiencia: millones de pasos.\n\nEl RL **basado en modelos** (*model-based RL*) hace otra cosa: aprende **cómo funciona el mundo**, un modelo p_θ(s_{t+1} | s_t, a_t) que la clase de CS224R llama directamente un «simulador», y lo usa para planificar o para fabricar experiencia barata. En L-042 viste la idea con Dyna-Q, World Models y Dreamer, y en L-701 la importancia de la incertidumbre. Acá armás el bucle completo que enseña la clase de *Model-Based RL* de CS224R, con números:\n\n1. Qué aprende el modelo y cómo se entrena.\n2. Planificar con el modelo: muestrear secuencias de acciones, el método de **entropía cruzada** (CEM) y el horizonte que retrocede (**MPC**), con y sin valor terminal.\n3. El problema del **desajuste de distribución**: el modelo es bueno donde hubo datos y la política quiere ir a otro lado.\n4. **Ensambles** para medir la incertidumbre (PETS) y para explorar a propósito.\n5. El **error que se acumula** al encadenar predicciones, y por qué **MBPO** usa ramas cortas.\n6. Cuándo conviene y cuándo no.\n\nEs también el puente con el control óptimo: si el modelo es lineal y el costo cuadrático, planificar es Riccati (L-921, C-7017); si no, se planifica muestreando."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "1. Qué aprende el modelo",
+   "md": "El modelo principal predice el **estado siguiente** dado el estado y la acción, p_θ(s_{t+1} | s_t, a_t), y casi siempre hace falta también un modelo de la **recompensa** si no la conocés. Es **aprendizaje supervisado puro** (L-017, L-034): juntás transiciones (s, a, s′, r) y entrenás una regresión cuya etiqueta es lo que efectivamente pasó, sin que nadie tenga que etiquetar nada. Por eso los modelos se pueden entrenar **sin recompensas**, y un mismo modelo sirve para varias tareas en el mismo entorno: son, dice la clase, algo independientes de la tarea.\n\nTres decisiones prácticas:\n\n- **Predecir el cambio**, Δs = s′ − s, en lugar de s′: con pasos de tiempo chicos el cambio es chico y la red no tiene que aprender a copiar la entrada.\n- **Determinista o probabilístico**: un modelo determinista da un s′; uno probabilístico da una distribución (por ejemplo, media y varianza de una gaussiana), que captura el ruido del mundo (incertidumbre **aleatoria**).\n- **Qué espacio**: con estados chicos (posiciones, velocidades) se modela directo; con imágenes conviene aprender primero una representación de pocas dimensiones y modelar ahí (World Models y Dreamer, L-042). La clase menciona también variantes como modelos inversos p(a_t | s_t, s_{t+1}) o que predicen varios pasos.\n\nEl **bucle básico** de RL basado en modelos tiene cuatro pasos: (1) juntar datos con alguna política, al principio al azar; (2) ajustar el modelo; (3) usarlo para elegir acciones (planificando o entrenando una política con datos imaginados); (4) ejecutar, agregar las transiciones nuevas a los datos y volver a (2)."
+  },
+  {
+   "tipo": "diagrama",
+   "titulo": "El bucle del RL basado en modelos",
+   "mermaid": "flowchart LR\n  D[\"Datos reales: transiciones s, a, s'\"] --> M[\"Ajustar el modelo o el ensamble\"]\n  M --> Q{\"¿Cómo se usa?\"}\n  Q -- \"planificar\" --> P[\"MPC con CEM: muestrear secuencias en el modelo\"]\n  Q -- \"datos imaginados\" --> R[\"Ramas cortas desde estados reales: Dyna, MBPO\"]\n  R --> A[\"Actualizar política y crítico sin modelo\"]\n  P --> E[\"Ejecutar la primera acción en el mundo real\"]\n  A --> E\n  E --> D",
+   "pie": "Esquema propio de Learn a partir de la clase de Model-Based RL de CS224R (2026)."
+  },
+  {
+   "tipo": "analogia",
+   "titulo": "Practicar el tiro libre en la cabeza",
+   "md": "Un basquetbolista que se lesionó puede seguir mejorando su tiro libre **imaginándolo**, si tiene un buen modelo de cómo vuela la pelota. Pero ese modelo lo armó con los tiros que hizo: si nunca tiró desde la esquina, su imaginación de la esquina es un invento. Imaginar desde lo que ya conoce (ramas cortas desde tiros reales) funciona; imaginar una jugada entera en una cancha que nunca pisó, no. Y cuando no sabe, lo que conviene es **ir a la esquina a tirar** para aprender."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "2. Planificar con el modelo: muestrear, CEM y MPC",
+   "md": "Con un modelo en la mano, la forma más directa de actuar es **planificar**, sin entrenar ninguna red de política. La clase lo llama «Planning V1»: sorteá N secuencias de H acciones, simulá cada una con el modelo, sumá su recompensa predicha y **ejecutá la primera acción** de la mejor. En el paso siguiente, medí el estado real y repetí todo: es **planificar con horizonte que retrocede** (*receding horizon*), lo que en control se llama control predictivo por modelo, **MPC**. Replanificar en cada paso es lo que corrige los errores del modelo: nunca confiás en él más de H pasos y siempre arrancás desde lo que mide el sensor.\n\nSortear al azar desperdicia muestras. La mejora estándar, el **método de entropía cruzada** (CEM), refina el muestreo de forma iterativa:\n\n1. Sorteá N secuencias de una gaussiana con media μ y desvío σ (una por paso del horizonte).\n2. Simulá cada una con el modelo y calculá su costo.\n3. Quedate con las K mejores, la **élite**.\n4. Reajustá μ y σ a la élite y volvé a 1. Con tres a cinco vueltas la gaussiana se concentra en una buena secuencia.\n\nNo necesita derivadas, se paraleliza trivialmente (todas las secuencias se simulan a la vez) y respeta los límites de las acciones recortando las muestras. Un ejemplo de la clase: el trabajo de Nagabandi y coautores (2019) usa un **ensamble de tres redes**, planificación de horizonte corto con CEM y alterna 30 trayectorias juntadas con el planificador con actualizaciones del modelo.\n\n**Horizontes largos.** Si la tarea se decide más allá de H pasos (una recompensa muy demorada), el planificador miope no la ve. La clase lo resuelve con «Planning V2»: sumar al final un **valor terminal aprendido** V̂(s_{t+H+1}), que resume todo lo que viene después. Es la combinación de AlphaGo y AlphaGo Zero: búsqueda con el modelo (las reglas del juego, conocidas) hasta cierta profundidad y una red de valor en las hojas (L-161).\n\n**Con gradientes.** Si el modelo es diferenciable, también se puede optimizar la secuencia con gradientes a través del modelo, o con iLQR y DDP, que lo linealizan alrededor de una trayectoria (L-921); Dreamer propaga gradientes del valor a través de trayectorias imaginadas (L-042)."
+  },
+  {
+   "tipo": "pasos",
+   "titulo": "Ejemplo resuelto a mano: una vuelta del método de entropía cruzada",
+   "md": "Horizonte H = 1, una sola acción u ∈ [−2, 2] y costo según el modelo J(u) = (u − 1)². Gaussiana inicial con media 0 y desvío 1,5; sorteamos N = 5 acciones y la élite son las 2 mejores.",
+   "pasos": [
+    "Supongamos que salieron u = −1,8; −0,4; 0,6; 1,3 y 2,0 (este último, recortado). Sus costos: 7,84; 1,96; 0,16; 0,09 y 1,00.",
+    "Élite: u = 1,3 (costo 0,09) y u = 0,6 (costo 0,16).",
+    "Nueva media: (1,3 + 0,6) / 2 = **0,95**. Nuevo desvío: √(((1,3 − 0,95)² + (0,6 − 0,95)²) / 2) = **0,35**; el código le suma un piso de 0,05 para no colapsar demasiado rápido: 0,40.",
+    "En una vuelta la gaussiana pasó de (0; 1,5) a (0,95; 0,40): ya está cerca del óptimo u = 1. Con H acciones se hace lo mismo con una media y un desvío por paso.",
+    "MPC ejecuta solo la primera acción de la media final, mide el estado real y vuelve a empezar desde ahí, arrancando la gaussiana de la vuelta siguiente desde cero (o, en variantes, desde la media anterior corrida un paso)."
+   ]
+  },
+  {
+   "tipo": "texto",
+   "titulo": "3. El desajuste de distribución y para qué sirve el ensamble",
+   "md": "El modelo se entrena con los datos que juntó **una** política (al principio, la que actúa al azar) y después lo usa **otra** (la que planifica), que va a lugares distintos. La clase lo llama **desajuste de distribución** (*distribution mismatch*) y propone tres remedios, que vas a ver funcionar en el programa de abajo:\n\n- **Juntar datos con la política actualizada** en cada iteración y reentrenar. El modelo mejora justo donde la política quiere ir. Es la misma idea de agregar datos que DAgger usa en imitación (C-7017).\n- **Un ensamble de modelos.** Entrenás varios modelos con remuestreos distintos de los datos (*bootstrap*): donde hubo datos coinciden, donde no hubo cada uno extrapola a su manera. Promediarlos reduce los errores, y su **desacuerdo** mide la incertidumbre **epistémica**, la que viene de no haber visto (L-701 explica la diferencia con la aleatoria).\n- **Ramas cortas** desde estados reales (la sección 5).\n\n**Por qué no alcanza con promediar.** El planificador **busca** la secuencia de menor costo según el modelo. Si el modelo se equivoca a favor en alguna región, el planificador la encuentra y la explota: acciones geniales en el modelo, malas en el mundo. Y si se equivoca **en contra** (cree que algo es imposible), el planificador nunca va ahí, nunca junta datos de ahí y el error nunca se corrige: es el goloso de L-960 con un modelo adentro.\n\n**PETS** (*probabilistic ensembles with trajectory sampling*, Chua, Calandra, McAllister y Levine, 2018) junta las dos incertidumbres: un ensamble de redes probabilísticas (cada una predice media y varianza: lo aleatorio) cuyas discrepancias dan lo epistémico, y planifica con CEM propagando trayectorias muestreadas por distintos miembros. El paper reporta que iguala el rendimiento final de métodos sin modelo y que en el *half-cheetah* necesita unas **8 veces menos muestras que SAC** y unas **125 menos que PPO**.\n\n**Explorar con el desacuerdo.** El desacuerdo también sirve para lo contrario de evitar errores: para **ir a buscarlos**. Restar del costo κ veces el desacuerdo hace que el planificador prefiera lo que el modelo no sabe, como el bono β/√n de MBIE-EB en L-960. Si el bono queda prendido para siempre el agente explora de más, así que se apaga cuando el modelo ya cubre la tarea."
+  },
+  {
+   "tipo": "codigo",
+   "titulo": "rl_basado_en_modelos.py: modelo aprendido, ensamble, MPC con CEM y bono de exploración",
+   "lenguaje": "python",
+   "codigo": "import numpy as np\n\n# Un carro va de la posición 0 a la meta 3. En el camino hay una loma que lo frena.\n# Estado s = (posición, velocidad), acción u (fuerza) en [-2, 2]. El agente NO conoce la dinámica.\ndt, META = 0.1, 3.0\ndef real(s, u):\n    p, v = s[..., 0], s[..., 1]\n    loma = 1.5 * 2 * (p - 2.0) / 0.16 * np.exp(-((p - 2.0) / 0.4) ** 2)   # fuerza de la loma\n    v2 = v + dt * (u - 0.3 * v * np.abs(v) + loma)\n    return np.stack([p + dt * v2, v2], axis=-1)\n\ndef costo(s, u):\n    return (s[..., 0] - META) ** 2 + 0.01 * u ** 2\n\n# Modelo aprendido: regresión ridge que predice el cambio de estado con rasgos polinómicos.\n# Ensamble de 5 modelos, cada uno entrenado con un remuestreo distinto de los datos (bootstrap).\ndef rasgos(s, u):\n    p, v = np.clip(s[..., 0], -2, 6), np.clip(s[..., 1], -5, 5)   # recorte para no desbordar\n    return np.stack([np.ones_like(p), v, u, v * np.abs(v), p, p**2, p**3, p**4, p**5], axis=-1)\n\ndef ajustar(S, U, S2, rng, k=5, lam=1e-3):\n    X, Y = rasgos(S, U), S2 - S\n    W = []\n    for _ in range(k):\n        i = rng.integers(len(X), size=len(X))\n        W.append(np.linalg.solve(X[i].T @ X[i] + lam * np.eye(X.shape[1]), X[i].T @ Y[i]))\n    return np.array(W)\n\ndef miembros(W, s, u):\n    return np.array([rasgos(s, u) @ w for w in W])          # (k, ..., 2)\n\ndef cem_mpc(W, s, rng, kappa, H=25, N=100, elite=10, iters=5):\n    \"\"\"Método de entropía cruzada sobre el modelo: sortea secuencias, se queda con las mejores\n    y reajusta la gaussiana. kappa > 0 resta del costo el desacuerdo del ensamble (optimismo).\"\"\"\n    mu, sd = np.zeros(H), np.full(H, 1.5)\n    for _ in range(iters):\n        Useq = np.clip(mu + sd * rng.standard_normal((N, H)), -2, 2)\n        x = np.repeat(s[None], N, axis=0); J = np.zeros(N)\n        for h in range(H):\n            d = miembros(W, x, Useq[:, h])\n            J -= kappa * d.std(axis=0).sum(-1)             # bono de exploración\n            x = x + d.mean(axis=0)                          # predicción: promedio del ensamble\n            J += costo(x, Useq[:, h])\n        mejores = Useq[np.argsort(J)[:elite]]\n        mu, sd = mejores.mean(0), mejores.std(0) + 0.05\n    return mu[0]                                            # MPC: se ejecuta solo la primera acción\n\ndef episodio(W, rng, kappa, pasos=80):\n    s, tray = np.array([0.0, 0.0]), []\n    for _ in range(pasos):\n        u = cem_mpc(W, s, rng, kappa); s2 = real(s, u)\n        tray.append((s, u, s2)); s = s2\n    return s, tray\n\ndef duda(W, p):                                             # desacuerdo en Δv con v = 0 y u = 0\n    x = np.column_stack([p, np.zeros_like(p)])\n    return miembros(W, x, np.zeros_like(p)).std(axis=0)[:, 1]\n\nrng = np.random.default_rng(0)\nS0 = np.column_stack([rng.uniform(-1, 1, 300), rng.uniform(-1, 1, 300)])   # datos al azar cerca del inicio\nU0 = rng.uniform(-2, 2, 300); S20 = real(S0, U0)\nW0 = ajustar(S0, U0, S20, rng)\ngrilla = np.array([0.0, 1.0, 2.0, 3.0])\nprint(\"Desacuerdo del ensamble inicial en p = 0, 1, 2, 3:\", np.round(duda(W0, grilla), 4))\n\nfor nombre, plan in ((\"sin bono\", [0, 0, 0, 0, 0, 0]), (\"con bono que se apaga\", [300, 300, 300, 0, 0, 0])):\n    print(f\"--- bucle de RL basado en modelos, {nombre}: κ por iteración = {plan}\")\n    S, U, S2, W = S0, U0, S20, W0\n    for it, kappa in enumerate(plan):\n        fin, tray = episodio(W, rng, kappa)\n        Ss, Us, S2s = map(np.array, zip(*tray))\n        print(f\"Iteración {it}: {len(S):3d} datos | posición final {fin[0]:5.2f} | más lejos {Ss[:, 0].max():4.2f}\")\n        S, U, S2 = np.vstack([S, Ss]), np.concatenate([U, Us]), np.vstack([S2, S2s])\n        W = ajustar(S, U, S2, rng)                          # reentrenar con lo que se vio\n    print(\"Desacuerdo final en p = 0, 1, 2, 3:\", np.round(duda(W, grilla), 4))\n\n# Error que se acumula al encadenar predicciones del modelo inicial (por qué MBPO usa ramas cortas):\n# empujar con u = 1,5 desde el inicio y comparar la posición imaginada con la real\ns_r = s_m = np.array([0.0, 0.0])\nfor k in range(1, 31):\n    s_r, s_m = real(s_r, 1.5), s_m + miembros(W0, s_m, 1.5).mean(axis=0)\n    if k in (1, 5, 10, 20, 30):\n        print(f\"{k:2d} pasos encadenados: posición real {s_r[0]:5.2f}, imaginada {s_m[0]:5.2f}\")",
+   "salida": "Desacuerdo del ensamble inicial en p = 0, 1, 2, 3: [0.     0.0001 0.0093 0.0822]\n--- bucle de RL basado en modelos, sin bono: κ por iteración = [0, 0, 0, 0, 0, 0]\nIteración 0: 300 datos | posición final  1.48 | más lejos 1.70\nIteración 1: 380 datos | posición final  1.37 | más lejos 1.50\nIteración 2: 460 datos | posición final  1.39 | más lejos 1.49\nIteración 3: 540 datos | posición final  1.37 | más lejos 1.43\nIteración 4: 620 datos | posición final  1.41 | más lejos 1.44\nIteración 5: 700 datos | posición final  1.37 | más lejos 1.51\nDesacuerdo final en p = 0, 1, 2, 3: [3.000e-04 2.000e-04 2.400e-02 3.796e-01]\n--- bucle de RL basado en modelos, con bono que se apaga: κ por iteración = [300, 300, 300, 0, 0, 0]\nIteración 0: 300 datos | posición final 15.16 | más lejos 14.94\nIteración 1: 380 datos | posición final  3.16 | más lejos 3.26\nIteración 2: 460 datos | posición final  4.82 | más lejos 4.89\nIteración 3: 540 datos | posición final  3.01 | más lejos 3.25\nIteración 4: 620 datos | posición final  2.96 | más lejos 3.28\nIteración 5: 700 datos | posición final  3.01 | más lejos 3.25\nDesacuerdo final en p = 0, 1, 2, 3: [0.0014 0.0038 0.0047 0.0018]\n 1 pasos encadenados: posición real  0.01, imaginada  0.01\n 5 pasos encadenados: posición real  0.22, imaginada  0.22\n10 pasos encadenados: posición real  0.77, imaginada  0.77\n20 pasos encadenados: posición real  2.12, imaginada  2.36\n30 pasos encadenados: posición real  4.23, imaginada  2.00",
+   "pie": "Corre con NumPy en unos 18 segundos. La dinámica real solo se usa para simular el mundo; el agente planifica siempre con su modelo, un ensamble de 5 regresiones ridge polinómicas."
+  },
+  {
+   "tipo": "grafico",
+   "titulo": "Posición final del carro en cada iteración del bucle (meta en 3)",
+   "chart": {
+    "type": "line",
+    "data": {
+     "labels": [
+      "Iteración 0",
+      "1",
+      "2",
+      "3",
+      "4",
+      "5"
+     ],
+     "datasets": [
+      {
+       "label": "Sin bono",
+       "data": [
+        1.48,
+        1.37,
+        1.39,
+        1.37,
+        1.41,
+        1.37
+       ]
+      },
+      {
+       "label": "Con bono que se apaga (κ = 300, 300, 300, 0, 0, 0)",
+       "data": [
+        15.16,
+        3.16,
+        4.82,
+        3.01,
+        2.96,
+        3.01
+       ]
+      },
+      {
+       "label": "Meta",
+       "data": [
+        3,
+        3,
+        3,
+        3,
+        3,
+        3
+       ]
+      }
+     ]
+    },
+    "options": {
+     "plugins": {
+      "legend": {
+       "position": "bottom"
+      }
+     },
+     "scales": {
+      "y": {
+       "title": {
+        "display": true,
+        "text": "posición final"
+       }
+      }
+     }
+    }
+   },
+   "pie": "Calculado con el programa de arriba (semilla 0)."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "Qué muestra la salida",
+   "md": "- **El modelo inicial** se entrenó con 300 transiciones al azar cerca del origen. El desacuerdo del ensamble es prácticamente 0 en p = 0 y p = 1, sube a 0,009 en p = 2 y a 0,082 en p = 3: el ensamble **sabe que no sabe** lo que hay más adelante.\n- **Sin bono**, el agente se traba antes de la loma en todas las iteraciones (posición final entre 1,37 y 1,48). Su modelo extrapola mal la loma y la cree insalvable; como el planificador nunca pasa por ahí, nunca junta los datos que lo corregirían. El desacuerdo en p = 3 termina **más alto** que al principio (0,38): reentrenar con datos de la misma zona no enseña nada nuevo sobre la otra.\n- **Con bono que se apaga**, el agente primero se pasa de largo (posición final 15,2 en la primera iteración, 3,2 y 4,8 en las dos siguientes): está explorando a propósito lo desconocido. Cuando el bono se apaga, el modelo ya vio la loma y lo que hay después, y el planificador llega a la meta (3,01, 2,96 y 3,01). El desacuerdo final es chico en todo el camino.\n- **Encadenar el modelo inicial** es exacto mientras el carro está en la zona de datos (0,77 contra 0,77 a los 10 pasos) y se separa al entrar en la loma: a los 30 pasos imagina 2,00 cuando el carro real está en 4,23. Eso motiva la sección siguiente."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "4. Datos imaginados: Dyna, MBPO y por qué las ramas son cortas",
+   "md": "La otra forma de usar un modelo es no planificar en línea sino **fabricar experiencia** para un algoritmo sin modelo. Es la arquitectura **Dyna** de Sutton (L-042 la hace con una tabla), y la clase de CS224R la presenta como un bucle compatible con muchos métodos sin modelo: juntar datos reales, actualizar el modelo (o el ensamble), generar trayectorias sintéticas **cortas** y actualizar la política y el crítico con datos reales más imaginados.\n\n**Por qué cortas.** Encadenar el modelo acumula error (lo viste en la salida: exacto 10 pasos, inservible a los 30). Si generás trayectorias largas desde el estado inicial, el modelo tiene que ser bueno muy lejos de los datos. **MBPO** (*model-based policy optimization*, Janner, Fu, Zhang y Levine, 2019) genera **ramas cortas que arrancan en estados reales** del búfer de experiencia: el modelo solo tiene que acertar unos pocos pasos cerca de lo que ya vio, y aun así multiplica los datos. Con esos datos entrena SAC (L-726). El paper construye primero una garantía de mejora monótona que resulta demasiado pesimista (diría que los datos reales siempre son mejores que los del modelo) y la relaja con una estimación empírica de cuánto generaliza el modelo; reporta que MBPO mejora la eficiencia de los métodos basados en modelo anteriores, alcanza el rendimiento final de los mejores sin modelo y funciona en horizontes largos donde otros métodos basados en modelo fallan. La clase muestra cómo cambia la cantidad de datos aumentados según el largo de las ramas, de 1 a 25 pasos.\n\n**Planificar o imaginar.** Planificar en línea (PETS, MPC) no necesita entrenar una política, pero cuesta cómputo en cada paso. Imaginar (Dyna, MBPO, Dreamer) cuesta al entrenar y después la política responde rápido. Muchos sistemas combinan las dos cosas."
+  },
+  {
+   "tipo": "tabla",
+   "titulo": "Sin modelo y con modelo, lado a lado",
+   "columnas": [
+    "Método",
+    "Qué aprende",
+    "Cómo actúa",
+    "Datos que necesita",
+    "Riesgo principal"
+   ],
+   "filas": [
+    [
+     "DQN, SAC, PPO (L-041, L-726)",
+     "Valor o política",
+     "Directo de la red",
+     "Muchos",
+     "Hambre de experiencia"
+    ],
+    [
+     "MPC con CEM (PETS)",
+     "Modelo, en ensamble",
+     "Planifica en cada paso",
+     "Pocos",
+     "Cómputo en línea; horizonte miope sin valor terminal"
+    ],
+    [
+     "Dyna, MBPO",
+     "Modelo y política",
+     "Política entrenada con datos reales e imaginados",
+     "Pocos",
+     "Errores del modelo si las ramas son largas"
+    ],
+    [
+     "Dreamer (L-042)",
+     "Modelo latente y política",
+     "Política entrenada imaginando en el espacio latente",
+     "Pocos",
+     "Aprender bien la representación"
+    ],
+    [
+     "Búsqueda con modelo conocido (AlphaZero, L-161)",
+     "Valor y política",
+     "Búsqueda en árbol con las reglas",
+     "Partidas propias",
+     "Necesita un simulador perfecto"
+    ],
+    [
+     "LQR e iLQR (L-921)",
+     "Nada (modelo dado)",
+     "Control óptimo",
+     "Ninguno",
+     "Modelo equivocado"
+    ]
+   ],
+   "pie": "Resumen propio de Learn a partir de CS224R, Chua y otros (2018) y Janner y otros (2019)."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "5. Cuándo conviene un modelo",
+   "md": "La clase cierra con los pros y contras, que conviene tener a mano:\n\n- **A favor**: es eficiente en datos (cada transición entrena el modelo y el modelo genera muchas más), se puede entrenar sin etiquetas de recompensa y en parte sirve para varias tareas del mismo entorno.\n- **En contra**: el modelo no optimiza directamente lo que te importa (el rendimiento en la tarea), a veces es **más difícil de aprender que la política** (la física detallada de un líquido importa menos que la regla «inclinar despacio») y suma costo de entrenamiento e hiperparámetros.\n\nRegla práctica: si cada interacción es cara (robots reales, procesos industriales, pacientes) y el estado es de baja dimensión, empezá con un modelo; si tenés un simulador barato y rápido, los métodos sin modelo suelen ser más simples y llegan más alto con suficiente experiencia."
+  },
+  {
+   "tipo": "tabla",
+   "titulo": "Errores y confusiones comunes",
+   "columnas": [
+    "Error",
+    "Por qué engaña",
+    "Cómo pensarlo"
+   ],
+   "filas": [
+    [
+     "Evaluar el modelo solo con el error a un paso",
+     "un paso sale muy bien",
+     "lo que importa es el error encadenado en la zona donde va a planificar"
+    ],
+    [
+     "Entrenar el modelo una vez, con datos al azar",
+     "el error de validación es bajo",
+     "la política planificada va adonde no hubo datos: hay que reentrenar con sus propios datos"
+    ],
+    [
+     "Confiar en el promedio del ensamble y nada más",
+     "promediar reduce el error",
+     "el planificador explota los errores a favor y nunca corrige los en contra: usá el desacuerdo"
+    ],
+    [
+     "Dejar el bono de exploración prendido siempre",
+     "explorar es bueno",
+     "termina explorando de más; se apaga cuando el modelo cubre la tarea"
+    ],
+    [
+     "Generar trayectorias imaginadas largas",
+     "más datos parece mejor",
+     "el error se acumula: ramas cortas desde estados reales"
+    ],
+    [
+     "Planificar con H corto en una tarea de premio demorado",
+     "MPC replanifica",
+     "si el premio está más allá de H, sumá un valor terminal aprendido"
+    ]
+   ],
+   "pie": ""
+  },
+  {
+   "tipo": "ejercicio",
+   "titulo": "Ejercicio: el bucle, el bono y las ramas",
+   "md": "Resolvé con lápiz lo que se pueda y comprobá con el programa.",
+   "pasos": [
+    "Hacé a mano otra vuelta de CEM del ejemplo resuelto partiendo de media 0,95 y desvío 0,40, con las muestras u = 0,55; 0,85; 1,05; 1,25 y 1,60. ¿Cuál es la nueva media?",
+    "En el programa, cambiá el plan de κ a [300, 0, 0, 0, 0, 0] (una sola iteración de exploración). ¿Esperás que llegue a la meta? Explicá qué datos hacen falta.",
+    "Con el desacuerdo inicial impreso (0,009 en p = 2 y 0,082 en p = 3), si κ = 300 y el planificador compara dos secuencias de 25 pasos cuyo costo difiere en 10, ¿cuántos pasos en p ≈ 3 harían falta para que el bono compense esa diferencia?",
+    "Explicá por qué el desacuerdo en p = 3 sube entre el principio y el final del bucle sin bono.",
+    "¿Por qué MBPO arranca las ramas en estados del búfer y no en el estado inicial del episodio?"
+   ]
+  },
+  {
+   "tipo": "pasos",
+   "titulo": "Solución del ejercicio",
+   "md": "El punto 2 se verifica corriendo el programa.",
+   "pasos": [
+    "Costos (u − 1)²: 0,2025; 0,0225; 0,0025; 0,0625; 0,36. Élite: 1,05 y 0,85. Media **0,95** otra vez; desvío √((0,1² + 0,1²)/2) = 0,10 (más el piso, 0,15). La media ya estaba cerca del óptimo; ahora se angosta la gaussiana.",
+    "En este problema, sí. En la primera iteración el bono lleva al carro hasta la posición 15 y junta datos de todo el camino, loma incluida; con el bono ya apagado llega desde la iteración siguiente (2,92, 2,96, 2,99, 2,99 y 3,03). Lo que importa no es cuántas iteraciones explora sino que los datos cubran todo el camino hasta la meta; en un problema más grande, una sola salida no alcanzaría.",
+    "Cada paso en p ≈ 3 aporta un bono de 300 · 0,082 ≈ 24,6 (sumando las dos componentes del estado sería algo más). Para compensar 10 alcanza con **un solo paso** en esa zona: por eso, con κ = 300, el agente se va lejos a explorar.",
+    "Porque los datos nuevos se juntaron todos antes de la loma: el ajuste se vuelve más preciso ahí y cada miembro del ensamble, con sus propios remuestreos, extrapola con más libertad hacia donde no hay datos. Sin datos de p = 3, nada los obliga a coincidir.",
+    "Porque desde estados reales el modelo solo tiene que acertar unos pocos pasos en una zona que conoce. Desde el estado inicial, llegar a los mismos lugares exige encadenar muchas predicciones, y el error se acumula."
+   ]
+  },
+  {
+   "tipo": "idea",
+   "titulo": "La idea clave",
+   "md": "El RL basado en modelos aprende **cómo funciona el mundo** con aprendizaje supervisado y lo usa para **planificar** (MPC con muestreo y CEM, con un valor terminal si el horizonte es largo) o para **imaginar** experiencia (Dyna, MBPO, Dreamer). Su talón de Aquiles es el **desajuste de distribución**: el modelo solo sabe donde hubo datos. Las soluciones son reentrenar con los datos de la propia política, usar un **ensamble** cuyo desacuerdo mide lo que no se sabe (para no explotar errores y para explorar a propósito) y no confiar en el modelo más que unos pocos pasos: replanificar en cada paso o generar **ramas cortas** desde estados reales."
+  }
+ ],
+ "resumen": [
+  "El RL basado en modelos aprende p(s′ | s, a) con aprendizaje supervisado y lo usa para planificar o para generar experiencia.",
+  "MPC planifica una secuencia, ejecuta solo la primera acción y replanifica; CEM optimiza la secuencia por muestreo, quedándose con la élite y reajustando una gaussiana.",
+  "Con horizontes largos se suma un valor terminal aprendido, como en AlphaGo.",
+  "El modelo solo sabe donde hubo datos: hay que reentrenarlo con los datos que junta la política que planifica.",
+  "Un ensamble entrenado con remuestreos mide la incertidumbre epistémica con su desacuerdo; PETS planifica con él y un bono sobre el desacuerdo sirve para explorar.",
+  "Encadenar predicciones acumula error: MBPO genera ramas cortas desde estados reales y entrena con ellas un método sin modelo."
+ ],
+ "glosario": [
+  {
+   "es": "RL basado en modelos",
+   "en": "model-based reinforcement learning",
+   "def": "Aprendizaje por refuerzo que aprende un modelo de la dinámica del entorno y lo usa para planificar o generar experiencia."
+  },
+  {
+   "es": "Control predictivo por modelo",
+   "en": "model predictive control",
+   "def": "Planificar una secuencia de acciones con un modelo, ejecutar solo la primera y replanificar en cada paso."
+  },
+  {
+   "es": "Modelo del mundo",
+   "en": "world model",
+   "def": "Modelo aprendido que predice qué pasa si el agente hace algo: el estado siguiente y, si hace falta, la recompensa."
+  },
+  {
+   "es": "Ensamble profundo",
+   "en": "deep ensemble",
+   "def": "Varios modelos entrenados con distintas inicializaciones o remuestreos; su desacuerdo estima la incertidumbre epistémica."
+  },
+  {
+   "es": "Exploración y explotación",
+   "en": "exploration and exploitation",
+   "def": "Tensión entre ir a donde no hay datos para aprender y hacer lo que hoy parece mejor."
+  },
+  {
+   "es": "Dyna-Q",
+   "en": "Dyna-Q",
+   "def": "Arquitectura que combina aprendizaje directo con experiencias simuladas por un modelo aprendido."
+  }
+ ],
+ "quiz": [
+  {
+   "pregunta": "¿Por qué MPC ejecuta solo la primera acción de la secuencia planificada?",
+   "opciones": [
+    "Porque las demás acciones casi nunca son factibles",
+    "Porque así replanifica con el estado real y corrige errores",
+    "Porque el modelo solo sabe predecir un único paso",
+    "Porque ejecutar más acciones viola los límites del motor"
+   ],
+   "correcta": 1,
+   "explicacion": "Replanificar en cada paso desde el estado medido evita confiar en el modelo más de unos pocos pasos y corrige sus errores."
+  },
+  {
+   "pregunta": "En el método de entropía cruzada, ¿qué se hace con la élite?",
+   "opciones": [
+    "Se ejecutan todas sus acciones en el mundo real",
+    "Se descarta para evitar que el planificador se trabe",
+    "Se usa para reajustar la media y el desvío del muestreo",
+    "Se agrega a los datos de entrenamiento del modelo"
+   ],
+   "correcta": 2,
+   "explicacion": "CEM se queda con las secuencias de menor costo y ajusta a ellas la gaussiana de la que sortea la vuelta siguiente."
+  },
+  {
+   "pregunta": "¿Qué mide el desacuerdo entre los miembros de un ensamble de modelos?",
+   "opciones": [
+    "El ruido propio del mundo que no se puede reducir",
+    "La incertidumbre por no haber visto datos en esa zona",
+    "El error de optimización del método de entropía cruzada",
+    "La diferencia entre la recompensa real y la estimada"
+   ],
+   "correcta": 1,
+   "explicacion": "Donde hubo datos los modelos coinciden; donde no hubo cada uno extrapola distinto. Esa discrepancia es incertidumbre epistémica, que baja con más datos."
+  },
+  {
+   "pregunta": "En el programa de la lección, ¿por qué el agente sin bono se traba antes de la loma?",
+   "opciones": [
+    "Porque el motor no tiene fuerza para subir la loma",
+    "Porque el método de entropía cruzada no converge",
+    "Porque el modelo la cree insalvable y nunca junta datos ahí",
+    "Porque el horizonte del MPC es más largo que el episodio"
+   ],
+   "correcta": 2,
+   "explicacion": "El modelo extrapola mal lo que no vio; el planificador evita esa zona y, sin datos nuevos de ahí, el error nunca se corrige. El MPC con la dinámica real sí llega."
+  },
+  {
+   "pregunta": "¿Por qué MBPO genera ramas cortas que arrancan en estados del búfer?",
+   "opciones": [
+    "Porque el error del modelo crece al encadenar predicciones",
+    "Porque el búfer guarda solo los estados finales",
+    "Porque así no necesita entrenar ninguna política",
+    "Porque las ramas largas no entran en la memoria"
+   ],
+   "correcta": 0,
+   "explicacion": "Desde estados reales el modelo solo tiene que acertar pocos pasos cerca de los datos; trayectorias largas acumularían error."
+  }
+ ],
+ "fuentes": [
+  {
+   "nombre": "Stanford CS224R Deep Reinforcement Learning: calendario de clases",
+   "url": "https://cs224r.stanford.edu"
+  },
+  {
+   "nombre": "CS224R, clase 11: Model-Based RL (diapositivas, 2026)",
+   "url": "https://cs224r.stanford.edu/slides/11_cs224r_mbrl_2026.pdf"
+  },
+  {
+   "nombre": "Chua, Calandra, McAllister y Levine (2018). Deep Reinforcement Learning in a Handful of Trials using Probabilistic Dynamics Models (PETS). arXiv:1805.12114",
+   "url": "https://arxiv.org/abs/1805.12114"
+  },
+  {
+   "nombre": "Janner, Fu, Zhang y Levine (2019). When to Trust Your Model: Model-Based Policy Optimization (MBPO). arXiv:1906.08253",
+   "url": "https://arxiv.org/abs/1906.08253"
+  }
+ ],
+ "verificado": "2026-12-25"
+}

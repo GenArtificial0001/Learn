@@ -10,6 +10,13 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.91.0] - 2026-12-25
+
+### Agregado
+- **Revisión del Programa de Estudio Learn: posgrados terminados.** Revisados los 132 temas que faltaban (última parte del Stanford AI Graduate Certificate y la Especialización en Ciencia de Datos del ITBA) y el tema de medicina de la CEIA que había quedado pendiente. Con esto están revisados y escritos los 372 temas de las maestrías y los 456 de los posgrados.
+- **10 lecciones nuevas del Programa de Estudio Learn**: refuerzo eficiente en datos: bandidos, UCB, Thompson y exploración (L-960), refuerzo profundo con modelo: MPC, PETS y MBPO (L-961), data warehouse y modelado dimensional (L-980), árboles de decisión como búsqueda: sesgo inductivo y poda (L-770), bases NoSQL: documentos, columnas anchas y clave-valor (L-771), Spark: DataFrames, Catalyst, shuffle y streaming (L-772), ETL: BPMN, tiempo real y Hadoop (L-773), campos continuos en SIG: interpolación y kriging (L-790), datos neurocientíficos e interfaces cerebro-computadora (L-791) y análisis de datos genéticos (L-792).
+- **Lecciones ampliadas**: C-7016 (SLAM con grafos), L-080, L-127 (diferenciación automática), L-067, L-083, L-072, C-3713, C-3631, L-106, C-3636, L-018 y L-123 (IA en cirugía y simulación). Preguntas nuevas en el examen final y términos nuevos en el diccionario.
+
 ## [1.90.0] - 2026-12-25
 
 ### Agregado

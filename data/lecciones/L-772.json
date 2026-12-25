@@ -1,0 +1,380 @@
+{
+  "id": "L-772",
+  "titulo": "Apache Spark a fondo: DataFrames y Spark SQL con Catalyst, ejecución distribuida (etapas, shuffle, joins y AQE), Structured Streaming con ventanas y watermark, MLlib con pipelines y notebooks Python",
+  "subtitulo": "Cómo Spark convierte una consulta en un plan optimizado, por qué un join o una clave sesgada pueden decidir el costo de un trabajo, cómo procesa un flujo sin fin con la misma API y cómo encadena un modelo de machine learning distribuido.",
+  "modulo": "Datos: almacenes, big data y visualización",
+  "minutos": 60,
+  "nivel": "intermedio",
+  "objetivos": [
+    "Programar con la **API de DataFrames** y con **Spark SQL**, y explicar por qué son más rápidas que los RDD",
+    "Seguir las cuatro fases de **Catalyst** (análisis, optimización lógica, plan físico y generación de código) y reconocer reglas como **plegado de constantes**, **empuje de filtros** y **poda de columnas**",
+    "Entender trabajos, **etapas** y tareas, transformaciones angostas y anchas, el **shuffle**, los joins por **difusión** o por **ordenamiento y mezcla**, y la **ejecución adaptativa** (AQE)",
+    "Escribir una consulta de **Structured Streaming** con ventanas por tiempo del evento, **watermark** y modos de salida, y saber qué garantiza el **checkpoint**",
+    "Armar un **pipeline de MLlib** con transformadores y estimadores",
+    "Trabajar con **notebooks Python** sobre Spark sin caer en las trampas del orden de las celdas y pasar del notebook a un trabajo programado"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en esta lección",
+      "md": "La materia **Herramientas de Procesamiento para Grandes Volúmenes de Datos** (módulo 5) de la **Especialización en Ciencia de Datos del ITBA** pide **Apache Spark: programación con Spark, Spark SQL, streaming y machine learning con Spark**, y cierra con **procesamiento de datos con notebooks Python**. En [L-164](#/leccion/L-164) viste el corazón de Spark, el **RDD** (colección particionada, inmutable y perezosa) con transformaciones y acciones; esta lección sigue desde ahí con lo que se usa en el trabajo diario: **DataFrames**, el optimizador **Catalyst**, cómo se ejecuta un trabajo en el clúster, **Structured Streaming** y **MLlib**.\n\nEl ecosistema Hadoop sobre el que Spark suele correr (HDFS, YARN, Hive) está en [L-174](#/leccion/L-174) y [L-187](#/leccion/L-187); el aprendizaje distribuido con SGD, en [L-563](#/leccion/L-563); pandas, en [C-3616](#/leccion/C-3616). Los bloques de PySpark de esta lección no se ejecutaron en este entorno (no tiene Spark instalado); cada uno va acompañado de una simulación en Python puro que sí corre y muestra la mecánica."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "De los RDD a los DataFrames",
+      "md": "Un RDD es una colección de objetos que Spark **no entiende**: si hacés `rdd.map(lambda f: (f[2], f[5]))`, Spark solo sabe que hay una función de Python que no puede mirar por dentro. La documentación de Spark SQL lo dice así: a diferencia de la API básica de RDD, las interfaces de Spark SQL le dan a Spark **más información sobre la estructura de los datos y del cálculo**, y Spark usa esa información para **optimizar**.\n\nUn **DataFrame** es un conjunto de datos organizado en **columnas con nombre**, conceptualmente igual a una tabla de una base relacional o a un DataFrame de pandas, pero repartido en el clúster y con un optimizador detrás. Se puede usar desde Python, Scala, Java y R, y sobre los mismos datos se puede escribir **SQL**: las dos formas generan el mismo plan.\n\nTres propiedades que heredás de los RDD:\n\n- **Particionado**: cada DataFrame está partido en particiones que procesan tareas en paralelo.\n- **Perezoso**: las transformaciones (`filter`, `select`, `join`, `groupBy`) solo arman un plan; según el paper de Spark SQL (Armbrust y otros, SIGMOD 2015), **nada se ejecuta hasta que el usuario llama a una operación de salida** (`count`, `show`, `write`, `collect`). El análisis, en cambio, es inmediato: si escribís mal el nombre de una columna, el error aparece al instante, antes de ejecutar nada.\n- **Inmutable**: cada transformación devuelve un DataFrame nuevo.\n\nEl paper mide la diferencia: una agregación distribuida sobre mil millones de pares de enteros corrió **12 veces más rápido** escrita con DataFrames que con RDD en Python, y **2 veces** más rápido que con RDD en Scala. La razón principal es que con DataFrames el trabajo pesado lo hace código generado para la JVM, sin pasar cada fila por el intérprete de Python."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "ventas_por_zona.py: DataFrames y Spark SQL sobre los mismos datos",
+      "lenguaje": "python",
+      "codigo": "# Requiere Spark y PySpark instalados (pip install pyspark y Java). No se ejecutó en este entorno.\nfrom pyspark.sql import SparkSession, functions as F\n\nspark = SparkSession.builder.appName(\"ventas-por-zona\").getOrCreate()\nventas = spark.read.parquet(\"s3://datos/ventas/\")            # columnas: id_cliente, fecha, monto, canal...\nclientes = spark.read.parquet(\"s3://datos/clientes/\")        # columnas: id_cliente, zona, email, alta\n\n# API de DataFrames: nada se ejecuta todavía (evaluación perezosa)\npor_zona = (ventas.filter(F.col(\"monto\") > 1000 + 500)\n                  .join(clientes, \"id_cliente\")\n                  .groupBy(\"zona\")\n                  .agg(F.sum(\"monto\").alias(\"total\"), F.countDistinct(\"id_cliente\").alias(\"clientes\")))\n\n# La misma consulta en SQL: Catalyst produce el mismo plan\nventas.createOrReplaceTempView(\"ventas\"); clientes.createOrReplaceTempView(\"clientes\")\npor_zona_sql = spark.sql(\"\"\"\n    SELECT zona, SUM(monto) AS total, COUNT(DISTINCT id_cliente) AS clientes\n    FROM ventas JOIN clientes USING (id_cliente)\n    WHERE monto > 1000 + 500\n    GROUP BY zona\"\"\")\n\npor_zona.explain(mode=\"formatted\")   # plan físico: filtro empujado al escaneo, columnas podadas, tipo de join\npor_zona.write.mode(\"overwrite\").parquet(\"s3://datos/salidas/por_zona/\")   # acción: recién acá corre",
+      "pie": "Código PySpark de referencia, no ejecutado. Las rutas s3:// son ilustrativas. `explain` muestra el plan sin ejecutar; `write` es la acción que dispara el trabajo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Catalyst: el optimizador por dentro",
+      "md": "Catalyst representa cada consulta como un **árbol** (un escaneo abajo, filtros y joins en el medio, una proyección arriba) y la optimiza aplicando **reglas** que reescriben el árbol hasta que deja de cambiar. El paper describe cuatro fases:\n\n1. **Análisis**: resuelve nombres de columnas y tipos contra el catálogo. Una consulta con una columna inexistente falla acá.\n2. **Optimización lógica**: reglas como **plegado de constantes** (`1000 + 500` pasa a `1500`), **empuje de predicados** (filtrar antes del join, o directamente en la lectura del archivo, para mover menos filas), **poda de proyecciones** (leer solo las columnas que se usan; con un formato columnar como Parquet, las demás ni se leen del disco), propagación de nulos y simplificación de expresiones booleanas.\n3. **Plan físico**: elige cómo ejecutar cada operador. Según el paper, la optimización por costo se usa **solo para elegir el algoritmo de join**: si una tabla es chica, se usa un **join por difusión** (*broadcast join*).\n4. **Generación de código**: compila las expresiones a bytecode de Java, para que una condición como `monto > 1500` se evalúe como código compilado y no interpretando un árbol en cada fila.\n\nEl optimizador de juguete de abajo implementa las tres reglas de la fase 2 sobre la misma consulta del bloque anterior. Lo interesante es que **escribiste la consulta en el orden \"natural\"** (unir, después filtrar, después elegir columnas) y el optimizador la reordenó sin cambiar el resultado."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Un Catalyst de juguete: plegado de constantes, empuje de filtros y poda de columnas",
+      "lenguaje": "python",
+      "codigo": "# Un optimizador de juguete al estilo de Catalyst: el plan es un árbol y las reglas lo reescriben\n# hasta que deja de cambiar (punto fijo). Nada se ejecuta hasta pedir un resultado.\ndef Escaneo(tabla, cols):      return (\"Escaneo\", tabla, tuple(cols))\ndef Filtro(cond, hijo):        return (\"Filtro\", cond, hijo)\ndef Proyeccion(cols, hijo):    return (\"Proyeccion\", tuple(cols), hijo)\ndef Union(clave, izq, der):    return (\"Join\", clave, izq, der)\n\ndef columnas(plan):\n    t = plan[0]\n    if t == \"Escaneo\":    return set(plan[2])\n    if t == \"Proyeccion\": return set(plan[1])\n    if t == \"Filtro\":     return columnas(plan[2])\n    return columnas(plan[2]) | columnas(plan[3])\n\ndef plegar_constantes(cond):                 # (\"monto\", \">\", (\"+\", 1000, 500)) -> (\"monto\", \">\", 1500)\n    col, op, val = cond\n    return (col, op, val[1] + val[2]) if isinstance(val, tuple) else cond\n\ndef regla(plan):\n    t = plan[0]\n    if t == \"Filtro\":\n        cond, hijo = plegar_constantes(plan[1]), plan[2]\n        if hijo[0] == \"Join\":                # empujar el filtro al lado del join que tiene la columna\n            _, clave, izq, der = hijo\n            if cond[0] in columnas(izq): return Union(clave, Filtro(cond, izq), der)\n            if cond[0] in columnas(der): return Union(clave, izq, Filtro(cond, der))\n        if hijo[0] == \"Proyeccion\" and cond[0] in hijo[1]:\n            return Proyeccion(hijo[1], Filtro(cond, hijo[2]))\n        return Filtro(cond, regla(hijo))\n    if t == \"Proyeccion\":\n        cols, hijo = plan[1], plan[2]\n        if hijo[0] == \"Join\":                # podar columnas: cada lado lee solo lo que se usa\n            _, clave, izq, der = hijo\n            necesito = set(cols) | {clave}\n            poda = lambda p: Proyeccion(sorted(necesito & columnas(p)), p) if columnas(p) - necesito else p\n            return Proyeccion(cols, Union(clave, regla(poda(izq)), regla(poda(der))))\n        return Proyeccion(cols, regla(hijo))\n    if t == \"Join\":\n        return Union(plan[1], regla(plan[2]), regla(plan[3]))\n    return plan\n\ndef optimizar(plan):\n    while (nuevo := regla(plan)) != plan:\n        plan = nuevo\n    return plan\n\ndef mostrar(p, n=0):\n    t = p[0]\n    if t == \"Escaneo\":    print(\"  \" * n + f\"Escaneo {p[1]} {list(p[2])}\"); return\n    if t == \"Filtro\":     print(\"  \" * n + f\"Filtro {p[1]}\"); return mostrar(p[2], n + 1)\n    if t == \"Proyeccion\": print(\"  \" * n + f\"Proyección {list(p[1])}\"); return mostrar(p[2], n + 1)\n    print(\"  \" * n + f\"Join por {p[1]}\"); mostrar(p[2], n + 1); mostrar(p[3], n + 1)\n\nventas = Escaneo(\"ventas\", [\"id_cliente\", \"fecha\", \"monto\", \"canal\", \"sucursal\", \"detalle\"])\nclientes = Escaneo(\"clientes\", [\"id_cliente\", \"zona\", \"email\", \"alta\"])\n# SELECT zona, monto FROM ventas JOIN clientes USING (id_cliente) WHERE monto > 1000 + 500\nlogico = Proyeccion([\"zona\", \"monto\"], Filtro((\"monto\", \">\", (\"+\", 1000, 500)), Union(\"id_cliente\", ventas, clientes)))\nprint(\"Plan lógico (como lo escribiste):\"); mostrar(logico)\nprint(\"Plan optimizado:\"); mostrar(optimizar(logico))",
+      "pie": "Implementación propia y mínima: el plan es una tupla anidada y cada regla devuelve un árbol nuevo; se aplica hasta un punto fijo, como hace Catalyst. Después de optimizar, el filtro se aplica sobre ventas antes del join y cada lado lee solo las columnas que necesita.",
+      "salida": "Plan lógico (como lo escribiste):\nProyección ['zona', 'monto']\n  Filtro ('monto', '>', ('+', 1000, 500))\n    Join por id_cliente\n      Escaneo ventas ['id_cliente', 'fecha', 'monto', 'canal', 'sucursal', 'detalle']\n      Escaneo clientes ['id_cliente', 'zona', 'email', 'alta']\nPlan optimizado:\nProyección ['zona', 'monto']\n  Join por id_cliente\n    Proyección ['id_cliente', 'monto']\n      Filtro ('monto', '>', 1500)\n        Escaneo ventas ['id_cliente', 'fecha', 'monto', 'canal', 'sucursal', 'detalle']\n    Proyección ['id_cliente', 'zona']\n      Escaneo clientes ['id_cliente', 'zona', 'email', 'alta']"
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Cómo se ejecuta un trabajo: etapas, shuffle y joins",
+      "md": "Cuando llamás a una acción, el plan físico se convierte en un **trabajo** (*job*). El trabajo se corta en **etapas** (*stages*) y cada etapa en **tareas**, una por partición, que corren en los **ejecutores** del clúster.\n\nEl corte lo deciden las dependencias entre particiones:\n\n- **Transformaciones angostas** (`filter`, `select`, `withColumn`): cada partición de salida depende de **una** partición de entrada. Spark las encadena dentro de la misma etapa y las ejecuta fila por fila sin mover datos.\n- **Transformaciones anchas** (`groupBy`, `join`, `distinct`, `orderBy`): una partición de salida necesita datos de **muchas** particiones de entrada. Hace falta un **shuffle**: cada tarea escribe su salida repartida por clave y las tareas de la etapa siguiente leen su pedazo de todas. Es la parte cara: disco, red y serialización. Es el mismo shuffle de MapReduce de [L-164](#/leccion/L-164).\n\nTres perillas que conviene conocer, con sus valores por defecto según la guía de rendimiento de Spark SQL:\n\n- **`spark.sql.shuffle.partitions` = 200**: cuántas particiones salen de un shuffle en joins y agregaciones. Para datos chicos sobran (200 tareas diminutas); para terabytes faltan.\n- **`spark.sql.autoBroadcastJoinThreshold` = 10 MB**: si una tabla del join pesa menos, se **difunde** una copia a cada ejecutor y el join se hace sin barajar la tabla grande. Si no, se usa un **join por ordenamiento y mezcla** (*sort-merge join*): se barajan las dos tablas por la clave y se unen partición por partición.\n- **Ejecución adaptativa de consultas** (AQE), activada por defecto desde Spark 3.2.0: usa estadísticas **medidas durante la ejecución** para corregir el plan. Junta particiones chicas después de un shuffle, convierte un sort-merge join en uno por difusión si una tabla resultó chica, y **parte las particiones sesgadas**: según la guía, una partición se considera sesgada si es más de **5 veces la mediana** y además supera **256 MB**.\n\nEl **sesgo** merece atención: si una clave (un cliente gigante, el valor nulo, \"sin dato\") concentra muchas filas, todas van a la misma partición después del shuffle, y la etapa entera espera a esa única tarea.\n\nPor último, **cachear**: `df.cache()` o `spark.catalog.cacheTable(\"t\")` guardan el resultado en memoria en formato columnar comprimido. Sirve cuando el mismo DataFrame se usa varias veces (un algoritmo iterativo, varias consultas sobre el mismo filtrado); si se usa una vez, solo gasta memoria."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Difundir o barajar, y qué hace AQE con una clave sesgada",
+      "lenguaje": "python",
+      "codigo": "import random, zlib\nfrom collections import Counter\nrandom.seed(4)\n\n# 1) ¿Difundir la tabla chica o barajar las dos? Bytes que cruzan la red en un clúster de E ejecutores\nE = 50\ngrande = 200e9                                   # 200 GB de ventas, repartidos en el clúster\nprint(\"tabla chica   difusión (broadcast)   shuffle de las dos\")\nfor chica in [10e6, 100e6, 1e9, 5e9]:\n    difusion = chica * (E - 1)                   # una copia completa para cada ejecutor que no la tiene\n    shuffle = (grande + chica) * (E - 1) / E     # casi todo cambia de ejecutor al repartir por la clave\n    print(f\"{chica / 1e6:>8.0f} MB  {difusion / 1e9:>12.1f} GB  {shuffle / 1e9:>17.1f} GB  \"\n          f\"-> {'difundir' if difusion < shuffle else 'shuffle'}\")\n\n# 2) Shuffle con 200 particiones (el valor por defecto de spark.sql.shuffle.partitions) y una clave sesgada\nfilas = [\"cliente_grande\"] * 300_000 + [f\"c{random.randrange(100_000)}\" for _ in range(700_000)]\nparticion = Counter(zlib.crc32(k.encode()) % 200 for k in filas)\ntam = sorted(particion.values())\nmediana = tam[len(tam) // 2]\nprint(f\"Filas por partición: mediana {mediana}, máxima {tam[-1]} ({tam[-1] / mediana:.0f} veces la mediana)\")\n# AQE marca como sesgada una partición > 5 x mediana (y > 256 MB en la configuración real) y la parte\nsesgadas = [p for p, n in particion.items() if n > 5 * mediana]\nprint(\"Particiones sesgadas según la regla de AQE:\", len(sesgadas))\ntrozos = -(-tam[-1] // (2 * mediana))            # partirla en trozos de ~2 medianas\nprint(f\"Partida en {trozos} tareas de ~{tam[-1] // trozos} filas: la etapa ya no espera a una sola tarea gigante\")",
+      "pie": "Cuentas de red simplificadas (ignoran compresión y la lectura local del 1/E que no se mueve). La difusión gana mientras la tabla chica por la cantidad de ejecutores pesa menos que barajar las dos; en la práctica el umbral de 10 MB es mucho más bajo que el punto de cruce, porque cada ejecutor tiene que tener la copia entera en memoria.",
+      "salida": "tabla chica   difusión (broadcast)   shuffle de las dos\n      10 MB           0.5 GB              196.0 GB  -> difundir\n     100 MB           4.9 GB              196.1 GB  -> difundir\n    1000 MB          49.0 GB              197.0 GB  -> difundir\n    5000 MB         245.0 GB              200.9 GB  -> shuffle\nFilas por partición: mediana 3509, máxima 303512 (86 veces la mediana)\nParticiones sesgadas según la regla de AQE: 1\nPartida en 44 tareas de ~6898 filas: la etapa ya no espera a una sola tarea gigante"
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Bytes por la red en un join con una tabla de 200 GB y 50 ejecutores",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "10 MB",
+            "100 MB",
+            "1 GB",
+            "5 GB"
+          ],
+          "datasets": [
+            {
+              "label": "Difusión de la tabla chica (GB)",
+              "data": [
+                0.5,
+                4.9,
+                49.0,
+                245.0
+              ]
+            },
+            {
+              "label": "Shuffle de las dos tablas (GB)",
+              "data": [
+                196.0,
+                196.1,
+                197.0,
+                200.9
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "title": {
+                "display": true,
+                "text": "GB que cruzan la red"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Calculado con el código de arriba. Con la tabla chica de 5 GB, copiarla 49 veces ya cuesta más que barajar todo."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "De la consulta a las tareas",
+      "mermaid": "flowchart TD\n  Q[\"DataFrame o SQL\"] --> A[\"Análisis: columnas y tipos contra el catálogo\"]\n  A --> O[\"Optimización lógica: plegar constantes, empujar filtros, podar columnas\"]\n  O --> P{\"¿Alguna tabla del join pesa menos de 10 MB?\"}\n  P -- sí --> B[\"Join por difusión: sin shuffle de la tabla grande\"]\n  P -- no --> S[\"Join por ordenamiento y mezcla: shuffle de las dos\"]\n  B --> G[\"Generación de código\"]\n  S --> G\n  G --> E[\"Etapas separadas por shuffles; una tarea por partición\"]\n  E --> X{\"¿AQE ve particiones chicas o sesgadas?\"}\n  X -- sí --> R[\"Junta, cambia el join o parte la partición sesgada\"]\n  X -- no --> F[\"Resultado\"]\n  R --> F",
+      "pie": "Resumen de las fases de Catalyst (Armbrust y otros, 2015) y de la guía de rendimiento de Spark SQL."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Structured Streaming: una tabla que no termina",
+      "md": "La idea de **Structured Streaming** es que escribís el cálculo de un flujo **igual que si fuera un lote** sobre datos estáticos, y el motor de Spark SQL se encarga de ejecutarlo **de forma incremental** a medida que llegan datos nuevos. El flujo se piensa como una **tabla de entrada sin fin** a la que se le agregan filas, y la consulta produce una **tabla de resultados** que se va actualizando.\n\n**Cómo se ejecuta.** Por defecto, con un motor de **micro-lotes**: cada disparo (*trigger*) procesa lo que llegó desde el anterior como un trabajo chico. La guía habla de latencias de punta a punta de unos **100 ms** con garantías de **exactamente una vez**; existe un modo de **procesamiento continuo** que baja a cerca de **1 ms** con garantía de **al menos una vez**. Si no se fija un intervalo, cada disparo arranca apenas termina el anterior.\n\n**Tolerancia a fallas.** Con un **checkpoint** (donde se guardan los offsets leídos y el estado) y registros de escritura anticipada, Spark garantiza **exactamente una vez de punta a punta**, siempre que la fuente se pueda releer (como Kafka) y el destino sea idempotente o transaccional.\n\n**Ventanas por tiempo del evento.** Importa la hora en que **pasó** el evento, no la hora en que llegó. La guía usa ventanas de 10 minutos que se corren cada 5: 12:00-12:10, 12:05-12:15, 12:10-12:20… Una palabra de las 12:07 suma en **dos** ventanas, 12:00-12:10 y 12:05-12:15.\n\n**Watermark.** ¿Hasta cuándo esperar a los eventos atrasados? Sin límite, el estado crecería para siempre. El **watermark** lo fija: con `withWatermark(\"timestamp\", \"10 minutes\")`, al principio de cada disparo el motor calcula **la mayor hora de evento vista menos 10 minutos**. Una ventana que termina en T sigue aceptando datos atrasados mientras ese valor no supere T; después se cierra, se borra su estado y lo que llegue para ella **se descarta**. En el ejemplo de la guía, al ver el dato (12:14, perro) el watermark del disparo siguiente queda en 12:04; cuando sube a 12:11, la ventana 12:00-12:10 se cierra y un dato (12:04, burro) que llega después se ignora.\n\n**Modos de salida.**\n\n- **append** (por defecto): emite solo filas que ya no van a cambiar. Con agregaciones por ventana, eso significa esperar al watermark: la ventana sale **una vez**, cuando se cierra.\n- **update**: emite en cada disparo las filas que cambiaron.\n- **complete**: reescribe toda la tabla de resultados en cada disparo. Por eso **no puede** usar el watermark para borrar estado.\n\nLa guía agrega condiciones para que el watermark limpie estado: el modo tiene que ser append o update, la agregación tiene que incluir la columna de tiempo del evento (o una ventana sobre ella) y `withWatermark` se llama sobre esa misma columna y **antes** de agregar."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "palabras_por_ventana.py: ventanas deslizantes con watermark en Structured Streaming",
+      "lenguaje": "python",
+      "codigo": "# Structured Streaming: la misma API de DataFrames sobre una tabla que no termina. No se ejecutó acá.\nfrom pyspark.sql import SparkSession, functions as F\n\nspark = SparkSession.builder.appName(\"palabras-por-ventana\").getOrCreate()\neventos = (spark.readStream.format(\"kafka\")\n           .option(\"kafka.bootstrap.servers\", \"broker:9092\")\n           .option(\"subscribe\", \"palabras\").load()\n           .selectExpr(\"CAST(value AS STRING) AS palabra\", \"timestamp\"))\n\nconteos = (eventos\n           .withWatermark(\"timestamp\", \"10 minutes\")                       # cuánto esperar a los atrasados\n           .groupBy(F.window(\"timestamp\", \"10 minutes\", \"5 minutes\"), \"palabra\")\n           .count())\n\nconsulta = (conteos.writeStream\n            .outputMode(\"append\")                                          # o \"update\"; \"complete\" no limpia estado\n            .format(\"parquet\").option(\"path\", \"s3://datos/conteos/\")\n            .option(\"checkpointLocation\", \"s3://datos/checkpoints/conteos/\")   # offsets y estado: exactamente una vez\n            .trigger(processingTime=\"5 minutes\")\n            .start())",
+      "pie": "Código PySpark de referencia, no ejecutado: lee de Kafka, cuenta palabras en ventanas de 10 minutos que se corren cada 5, espera hasta 10 minutos a los atrasados y escribe cada ventana cerrada una sola vez en Parquet."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "El mismo cálculo simulado disparo por disparo",
+      "lenguaje": "python",
+      "codigo": "from collections import defaultdict\n\ndef m(hhmm):                       # \"12:07\" -> minutos desde la medianoche\n    h, mi = map(int, hhmm.split(\":\")); return 60 * h + mi\ndef hhmm(x):\n    return f\"{x // 60}:{x % 60:02d}\"\n\nVENTANA, PASO, TARDANZA = 10, 5, 10          # ventanas de 10 min que se corren cada 5; watermark de 10 min\ndef ventanas(t):                             # inicios de las ventanas [i, i + 10) que contienen t\n    inicio = t - t % PASO\n    return [i for i in (inicio, inicio - PASO) if i <= t < i + VENTANA]\n\n# Micro-lotes: qué eventos (hora del evento, palabra) llegan en cada disparo\nlotes = {\n    \"12:10\": [(\"12:02\", \"gato\"), (\"12:07\", \"perro\")],\n    \"12:15\": [(\"12:14\", \"perro\"), (\"12:08\", \"gato\")],\n    \"12:20\": [(\"12:09\", \"gato\"), (\"12:15\", \"gato\")],     # 12:09 llega tarde pero dentro del margen\n    \"12:25\": [(\"12:21\", \"búho\")],\n    \"12:30\": [(\"12:04\", \"burro\"), (\"12:23\", \"perro\")],   # 12:04 llega demasiado tarde\n}\nestado = defaultdict(int)                    # (inicio de ventana, palabra) -> cuenta\nmax_evento, watermark = 0, 0\nfor disparo, eventos in lotes.items():\n    cambiadas, descartados = set(), []\n    for t_txt, palabra in eventos:\n        t = m(t_txt)\n        vivas = [i for i in ventanas(t) if i + VENTANA > watermark]\n        if not vivas:\n            descartados.append(f\"({t_txt}, {palabra})\")\n        for i in vivas:\n            estado[(i, palabra)] += 1; cambiadas.add((i, palabra))\n        max_evento = max(max_evento, t)\n    cerradas = sorted(k for k in estado if k[0] + VENTANA <= watermark)\n    print(f\"Disparo {disparo} | watermark {hhmm(watermark) if watermark else '-'}\")\n    print(\"   update:\", \", \".join(f\"[{hhmm(i)}-{hhmm(i + VENTANA)}) {p}={estado[(i, p)]}\" for i, p in sorted(cambiadas)) or \"-\")\n    if cerradas:\n        print(\"   append (ventanas cerradas, se emiten una vez y se borra su estado):\",\n              \", \".join(f\"[{hhmm(i)}-{hhmm(i + VENTANA)}) {p}={estado.pop((i, p))}\" for i, p in cerradas))\n    if descartados:\n        print(\"   descartados por llegar después del watermark:\", \", \".join(descartados))\n    watermark = max_evento - TARDANZA        # vale para el próximo disparo",
+      "pie": "Simulación propia de la semántica que describe la guía de Structured Streaming. Los eventos son ilustrativos, armados para reproducir los dos momentos del ejemplo de la guía: (12:14, perro) deja el watermark en 12:04 para el disparo siguiente, y con el watermark en 12:11 se cierra la ventana 12:00-12:10 y (12:04, burro) se descarta.",
+      "salida": "Disparo 12:10 | watermark -\n   update: [11:55-12:05) gato=1, [12:00-12:10) gato=1, [12:00-12:10) perro=1, [12:05-12:15) perro=1\nDisparo 12:15 | watermark 11:57\n   update: [12:00-12:10) gato=2, [12:05-12:15) gato=1, [12:05-12:15) perro=2, [12:10-12:20) perro=1\nDisparo 12:20 | watermark 12:04\n   update: [12:00-12:10) gato=3, [12:05-12:15) gato=2, [12:10-12:20) gato=1, [12:15-12:25) gato=1\nDisparo 12:25 | watermark 12:05\n   update: [12:15-12:25) búho=1, [12:20-12:30) búho=1\n   append (ventanas cerradas, se emiten una vez y se borra su estado): [11:55-12:05) gato=1\nDisparo 12:30 | watermark 12:11\n   update: [12:15-12:25) perro=1, [12:20-12:30) perro=1\n   append (ventanas cerradas, se emiten una vez y se borra su estado): [12:00-12:10) gato=3, [12:00-12:10) perro=1\n   descartados por llegar después del watermark: (12:04, burro)"
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: ¿qué emite cada modo?",
+      "md": "Seguimos la salida de la simulación con ventanas de 10 minutos cada 5 y un watermark de 10 minutos.",
+      "pasos": [
+        "**Disparo de las 12:10.** Llegan (12:02, gato) y (12:07, perro). 12:02 cae en [11:55-12:05) y [12:00-12:10); 12:07 en [12:00-12:10) y [12:05-12:15). No hay watermark todavía: update emite las cuatro cuentas y append no emite nada.",
+        "**Watermark para el disparo siguiente.** Máxima hora de evento vista: 12:07. Watermark = 12:07 − 10 min = **11:57**.",
+        "**Disparo de las 12:15.** Llegan (12:14, perro) y (12:08, gato). Ninguna ventana termina antes de 11:57, así que todo se acepta. Máximo visto: 12:14, y el watermark siguiente queda en **12:04**, como en la guía.",
+        "**Disparo de las 12:20.** (12:09, gato) llegó 11 minutos después de pasar, pero sus ventanas terminan en 12:10 y 12:15, después de 12:04: **se acepta**. [12:00-12:10) gato pasa a 3.",
+        "**Disparo de las 12:25.** El watermark es 12:15 − 10 = **12:05**: la ventana [11:55-12:05) termina justo ahí, se cierra, append la emite (gato = 1) y se borra su estado.",
+        "**Disparo de las 12:30.** Watermark 12:21 − 10 = **12:11**: se cierra [12:00-12:10) y append emite gato = 3 y perro = 1. (12:04, burro) pertenece a [11:55-12:05) y [12:00-12:10), las dos ya cerradas: **se descarta**."
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "MLlib: pipelines de machine learning distribuidos",
+      "md": "La biblioteca de machine learning de Spark (el paquete `pyspark.ml`, conocida como **MLlib**) trabaja sobre DataFrames y organiza todo con cinco conceptos, definidos así en su guía:\n\n- **DataFrame**: el conjunto de datos, con columnas para el texto, los vectores de rasgos, las etiquetas y las predicciones.\n- **Transformer** (transformador): un algoritmo que convierte un DataFrame en otro, en general **agregando columnas**, con el método `transform()`. Un modelo entrenado es un transformador: agrega la columna de predicciones.\n- **Estimator** (estimador): un algoritmo que se **ajusta** con `fit()` sobre un DataFrame y produce un transformador. Un algoritmo de aprendizaje es un estimador; lo que devuelve es el modelo.\n- **Pipeline**: encadena transformadores y estimadores en una secuencia de **etapas**. Al llamar a `fit()`, cada transformador transforma el DataFrame y cada estimador se ajusta y pasa a ser un transformador. El resultado es un **PipelineModel**, que es a su vez un transformador.\n- **Parámetros**: todos comparten una forma común de recibir hiperparámetros.\n\nLa ventaja que destaca la guía: como el PipelineModel tiene las mismas etapas, los datos de entrenamiento y los de prueba pasan **exactamente por el mismo preprocesamiento**. Es la misma idea que el `Pipeline` de scikit-learn de [L-028](#/leccion/L-028), y por la misma razón: evitar la fuga de datos y los errores de copiar a mano los pasos.\n\n¿Cómo entrena distribuido? Para modelos como la regresión logística, la pérdida es una **suma sobre ejemplos**, así que el gradiente también: cada ejecutor calcula el gradiente de sus particiones y se suman, como viste en [L-164](#/leccion/L-164) y en [L-563](#/leccion/L-563)."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "El pipeline de texto de la guía de MLlib",
+      "lenguaje": "python",
+      "codigo": "# El ejemplo de la guía de ML Pipelines de Spark (texto -> palabras -> rasgos -> regresión logística).\n# No se ejecutó en este entorno; el bloque siguiente reproduce lo mismo con scikit-learn.\nfrom pyspark.ml import Pipeline\nfrom pyspark.ml.classification import LogisticRegression\nfrom pyspark.ml.feature import HashingTF, Tokenizer\n\ntraining = spark.createDataFrame([\n    (0, \"a b c d e spark\", 1.0), (1, \"b d\", 0.0),\n    (2, \"spark f g h\", 1.0), (3, \"hadoop mapreduce\", 0.0)], [\"id\", \"text\", \"label\"])\ntokenizer = Tokenizer(inputCol=\"text\", outputCol=\"words\")                       # Transformer\nhashingTF = HashingTF(inputCol=tokenizer.getOutputCol(), outputCol=\"features\")  # Transformer\nlr = LogisticRegression(maxIter=10, regParam=0.001)                              # Estimator\nmodel = Pipeline(stages=[tokenizer, hashingTF, lr]).fit(training)               # PipelineModel\ntest = spark.createDataFrame([(4, \"spark i j k\"), (5, \"l m n\"),\n                              (6, \"spark hadoop spark\"), (7, \"apache hadoop\")], [\"id\", \"text\"])\nmodel.transform(test).select(\"id\", \"text\", \"probability\", \"prediction\").show(truncate=False)",
+      "pie": "Código de la guía de ML Pipelines de Spark, no ejecutado acá."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "El mismo pipeline con scikit-learn, que sí corre",
+      "lenguaje": "python",
+      "codigo": "from sklearn.pipeline import Pipeline\nfrom sklearn.feature_extraction.text import HashingVectorizer\nfrom sklearn.linear_model import LogisticRegression\n\n# Los mismos datos del ejemplo de la guía de ML Pipelines de Spark: (id, texto, etiqueta)\nentrenamiento = [(0, \"a b c d e spark\", 1), (1, \"b d\", 0), (2, \"spark f g h\", 1), (3, \"hadoop mapreduce\", 0)]\nprueba = [(4, \"spark i j k\"), (5, \"l m n\"), (6, \"spark hadoop spark\"), (7, \"apache hadoop\")]\n\n# Tokenizer + HashingTF (transformadores) y LogisticRegression (estimador), encadenados.\n# HashingVectorizer tokeniza y hashea en un paso; token_pattern acepta palabras de una letra como Tokenizer.\npipeline = Pipeline([\n    (\"hashing_tf\", HashingVectorizer(n_features=2 ** 18, alternate_sign=False, norm=None,\n                                     token_pattern=r\"(?u)\\b\\w+\\b\")),\n    (\"lr\", LogisticRegression(alpha=0.001, max_iter=200)),  # regParam = 0,001 en Spark\n])\nmodelo = pipeline.fit([t for _, t, _ in entrenamiento], [y for *_, y in entrenamiento])   # fit -> modelo entrenado\nfor (i, texto), p in zip(prueba, modelo.predict_proba([t for _, t in prueba])):\n    print(f\"({i}, {texto}) -> prob = [{p[0]:.3f}, {p[1]:.3f}], predicción = {p.argmax():.1f}\")\nprint(\"Etapas del modelo entrenado:\", [nombre for nombre, _ in modelo.steps])",
+      "pie": "Mismos datos que la guía de Spark. HashingVectorizer hace el trabajo de Tokenizer y HashingTF; LogisticRegression es el estimador, con una regularización suave como el regParam = 0,001 del ejemplo. Las probabilidades no son idénticas a las de Spark (otro optimizador y otra escala de la regularización), pero las cuatro predicciones coinciden con lo que se espera: los textos con 'spark' son clase 1.",
+      "salida": "(4, spark i j k) -> prob = [0.451, 0.549], predicción = 1.0\n(5, l m n) -> prob = [0.986, 0.014], predicción = 0.0\n(6, spark hadoop spark) -> prob = [0.032, 0.968], predicción = 1.0\n(7, apache hadoop) -> prob = [0.996, 0.004], predicción = 0.0\nEtapas del modelo entrenado: ['hashing_tf', 'lr']"
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Notebooks Python sobre Spark: explorar sin engañarse",
+      "md": "Casi todo el trabajo con Spark empieza en un **notebook** (Jupyter, JupyterLab, Databricks, Colab): celdas de código, resultados y texto en el mismo documento, con un **intérprete vivo** (el *kernel*) que guarda las variables entre celdas. Con PySpark, la primera celda crea la `SparkSession` y las siguientes exploran con `df.show()`, `df.printSchema()` y `df.explain()`.\n\nCuatro prácticas que separan un notebook útil de uno que engaña:\n\n1. **El orden de ejecución no es el orden de la página.** Si corriste la celda 7 antes que la 5, el estado del kernel no corresponde a lo que se lee. Antes de compartir, **reiniciá el kernel y corré todo de arriba abajo** (la trampa del orden de las celdas aparece también en [C-3613](#/leccion/C-3613)).\n2. **No traigas todo al driver.** `df.toPandas()` o `collect()` sobre millones de filas tira abajo el proceso del notebook: el notebook corre en el driver y los datos viven en los ejecutores. Mirá con `limit`, `sample` o agregaciones, y pasá a pandas solo resultados chicos (para un gráfico, por ejemplo).\n3. **Acordate de que todo es perezoso.** Una celda que \"tardó 0 segundos\" no hizo nada todavía; el costo aparece en la primera acción. Para medir, forzá una acción y mirá la interfaz web de Spark (etapas, tareas, tamaño del shuffle).\n4. **Del notebook al trabajo.** Lo que funciona se mueve a funciones en un módulo, con parámetros (fecha, rutas) en vez de valores escritos en las celdas, y se programa como trabajo (con `spark-submit` o el orquestador de la plataforma). Es la misma transición de script manual a pipeline que viste en [C-3630](#/leccion/C-3630).\n\nPara el procesamiento local, el mismo flujo con pandas y scikit-learn está en [L-028](#/leccion/L-028) y [C-3616](#/leccion/C-3616)."
+    },
+    {
+      "tipo": "analogia",
+      "titulo": "La cocina de un restaurante grande",
+      "md": "Pedís \"una milanesa con papas para la mesa 4\" (la consulta). El jefe de cocina no cocina en el orden en que lo dijiste: primero manda a filtrar lo que hace falta de la heladera (empuje de filtros), saca solo los ingredientes que se usan (poda de columnas) y decide si cada cocinero tiene su propio salero o si hay que pasar todo por la mesada central (difusión o shuffle). Nada se enciende hasta que el mozo dice \"sale\" (la acción). Y si un cocinero quedó con 40 milanesas y los demás con 2, un buen jefe le reparte el trabajo (AQE con el sesgo)."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Errores comunes",
+      "columnas": [
+        "Error",
+        "Por qué pasa",
+        "Cómo evitarlo"
+      ],
+      "filas": [
+        [
+          "Funciones de Python fila por fila (UDF) para lo que ya existe en `functions`",
+          "es lo primero que se te ocurre",
+          "usar las funciones nativas: Catalyst las optimiza y genera código; una UDF de Python es una caja negra"
+        ],
+        [
+          "`collect()` o `toPandas()` sobre todo el DataFrame",
+          "en el notebook anda con la muestra",
+          "agregar o limitar antes; traer al driver solo resultados chicos"
+        ],
+        [
+          "Dejar 200 particiones de shuffle para todo",
+          "es el valor por defecto",
+          "ajustar `spark.sql.shuffle.partitions` o dejar que AQE junte particiones"
+        ],
+        [
+          "Un join con una clave sesgada o con muchos nulos",
+          "los datos reales son así",
+          "AQE con skew join, filtrar nulos antes, o sal en la clave"
+        ],
+        [
+          "Streaming en modo complete con estado que crece",
+          "es el modo más fácil de entender",
+          "append o update con watermark sobre la columna de tiempo del evento"
+        ],
+        [
+          "Olvidar el checkpoint en un flujo",
+          "\"anda en la prueba\"",
+          "siempre `checkpointLocation`: sin él, un reinicio relee o pierde datos"
+        ]
+      ]
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: planificar, ventanear y encadenar",
+      "md": "Usá los códigos de la lección.",
+      "pasos": [
+        "En el Catalyst de juguete, agregá un filtro sobre `zona == 'AMBA'` arriba del join. ¿A qué lado lo empuja? Agregá una regla que elimine un filtro con condición siempre verdadera (`1 == 1`).",
+        "Una tabla de dimensiones de 8 MB se une con una de hechos de 2 TB en 100 ejecutores. ¿Qué join elige Spark por defecto? ¿Cuántos GB cruzan la red con cada estrategia según la fórmula del código?",
+        "En la simulación de streaming, cambiá el margen del watermark a 5 minutos. ¿Qué ventanas se cierran antes? ¿Se descarta algún evento más?",
+        "¿Por qué el modo complete no puede borrar estado con el watermark?",
+        "En el pipeline de scikit-learn, agregá el texto 'hadoop spark' a la prueba y explicá la probabilidad que da."
+      ]
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Solución del ejercicio",
+      "md": "Cuentas y criterio.",
+      "pasos": [
+        "`zona` solo está en clientes, así que la regla lo empuja al lado derecho del join, debajo de la proyección que deja `id_cliente` y `zona`. La regla nueva: si la condición es una comparación entre constantes que da verdadero, devolver el hijo sin el filtro (Catalyst tiene reglas de simplificación booleana parecidas).",
+        "8 MB es menos que el umbral de 10 MB: **join por difusión**. Difusión: 8 MB × 99 ≈ **0,8 GB**. Shuffle: (2.000 GB + 0,008 GB) × 99/100 ≈ **1.980 GB**.",
+        "Con 5 minutos los watermarks son 12:02, 12:09, 12:10 y 12:16 en los disparos de las 12:15, 12:20, 12:25 y 12:30. Las ventanas se cierran un disparo antes: [11:55-12:05) sale en el de las 12:20, [12:00-12:10) en el de las 12:25 y [12:05-12:15) en el de las 12:30. (12:09, gato) igual se acepta, porque llega cuando el watermark es 12:09 y su ventana [12:00-12:10) termina a las 12:10. No se descarta ningún evento más: solo (12:04, burro). Menos margen da resultados antes, a cambio de perder atrasados más seguido.",
+        "Porque complete reescribe **toda** la tabla de resultados en cada disparo: si borrara el estado de una ventana vieja, esa fila desaparecería de la salida. Por eso la guía exige append o update para limpiar estado.",
+        "El modelo da 0,256 para la clase 1 y predice 0. 'hadoop' aparece solo en ejemplos de clase 0 y 'spark' solo en ejemplos de clase 1, así que tiran en sentidos opuestos; acá pesa más 'hadoop'. En 'spark hadoop spark', con 'spark' dos veces, la balanza se da vuelta (0,968). Así lo da el código con estos cuatro ejemplos de entrenamiento: con tan pocos datos, los pesos dependen mucho de la regularización."
+      ]
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Spark le pide a cambio de velocidad una sola cosa: que le digas **qué** querés con **DataFrames o SQL** en lugar de **cómo** con funciones opacas. Con esa estructura, **Catalyst** analiza, pliega constantes, empuja filtros, poda columnas, elige el join y genera código; el trabajo se corta en **etapas** en cada **shuffle**, y **AQE** corrige el plan con lo que mide (particiones chicas, tablas chicas, claves sesgadas). **Structured Streaming** usa la misma API sobre una tabla que no termina: ventanas por **tiempo del evento**, un **watermark** que decide hasta cuándo esperar y cuándo borrar estado, modos **append**, **update** y **complete**, y un **checkpoint** para exactamente una vez. **MLlib** encadena **transformadores** y **estimadores** en un **pipeline** que aplica el mismo preprocesamiento al entrenar y al predecir. Y en el **notebook**, todo es perezoso, el orden de las celdas engaña y el driver no es el clúster."
+    }
+  ],
+  "resumen": [
+    "Un DataFrame es un conjunto de datos con columnas con nombre; esa estructura deja que Spark SQL optimice. Las transformaciones son perezosas: nada corre hasta una acción.",
+    "Catalyst optimiza en cuatro fases: análisis, optimización lógica (plegado de constantes, empuje de filtros, poda de columnas), plan físico (elige el join por costo) y generación de código.",
+    "Un trabajo se corta en etapas en cada transformación ancha; el shuffle mueve datos por la red y es lo más caro. Por defecto salen 200 particiones de cada shuffle.",
+    "Una tabla de menos de 10 MB se difunde a cada ejecutor y evita el shuffle; si no, se usa sort-merge join. AQE, activo por defecto desde Spark 3.2.0, junta particiones, cambia el join y parte las sesgadas.",
+    "Structured Streaming trata un flujo como una tabla sin fin; corre en micro-lotes con exactamente una vez gracias al checkpoint.",
+    "Las ventanas usan el tiempo del evento; el watermark (máxima hora vista menos el margen) decide hasta cuándo aceptar atrasados y cuándo borrar estado. Append emite cada ventana una vez al cerrarse; update, lo que cambió; complete, todo.",
+    "MLlib encadena transformadores (transform) y estimadores (fit) en un Pipeline cuyo fit devuelve un PipelineModel; en un notebook, reiniciar y correr todo, no traer todo al driver y pasar lo estable a un trabajo programado."
+  ],
+  "glosario": [
+    {
+      "es": "Apache Spark",
+      "en": "Apache Spark",
+      "def": "Motor de cómputo distribuido que procesa datos particionados en memoria con transformaciones perezosas."
+    },
+    {
+      "es": "Evaluación perezosa",
+      "en": "lazy evaluation",
+      "def": "Las transformaciones solo arman un plan; el cálculo ocurre recién cuando se pide un resultado."
+    },
+    {
+      "es": "Optimizador Catalyst",
+      "en": "Catalyst optimizer",
+      "def": "Optimizador de Spark SQL que reescribe el árbol de la consulta con reglas, elige el plan físico y genera código."
+    },
+    {
+      "es": "Shuffle",
+      "en": "shuffle",
+      "def": "Redistribución de datos entre máquinas para juntar los valores de una misma clave."
+    },
+    {
+      "es": "Streaming",
+      "en": "streaming",
+      "def": "Procesar los datos a medida que llegan, sin esperar a tenerlos completos."
+    },
+    {
+      "es": "Micro-lote",
+      "en": "micro-batch",
+      "def": "Porción chica de un flujo que se procesa como un trabajo por lotes en cada disparo."
+    },
+    {
+      "es": "Marca de agua de tiempo de evento",
+      "en": "event-time watermark",
+      "def": "Límite que indica hasta qué hora de evento se siguen aceptando datos atrasados antes de cerrar ventanas."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "¿Por qué una consulta con DataFrames suele correr más rápido que la misma lógica con RDD en Python?",
+      "opciones": [
+        "Porque los DataFrames guardan todo en disco",
+        "Porque Spark ve la estructura y optimiza el plan",
+        "Porque los RDD no se pueden repartir en particiones",
+        "Porque los DataFrames no necesitan nunca un shuffle"
+      ],
+      "correcta": 1,
+      "explicacion": "Con DataFrames, Spark conoce columnas y operaciones: Catalyst empuja filtros, poda columnas, elige el join y genera código. Una lambda sobre un RDD es una caja negra que además pasa cada fila por Python."
+    },
+    {
+      "pregunta": "Una tabla de clientes de 6 MB se une con una de ventas de 1 TB. ¿Qué hace Spark por defecto?",
+      "opciones": [
+        "Baraja las dos tablas por la clave del join",
+        "Copia la tabla de clientes a cada ejecutor",
+        "Ordena las ventas y después las filtra",
+        "Convierte el join en un producto cartesiano"
+      ],
+      "correcta": 1,
+      "explicacion": "6 MB está debajo de spark.sql.autoBroadcastJoinThreshold (10 MB por defecto): se difunde la tabla chica y la de ventas no se baraja."
+    },
+    {
+      "pregunta": "Con watermark de 10 minutos, la mayor hora de evento vista es 12:21. ¿Qué pasa con la ventana 12:00-12:10?",
+      "opciones": [
+        "Sigue abierta hasta las 12:20 en reloj",
+        "Se cierra y lo que llegue se descarta",
+        "Se reabre si llega un dato de las 12:05",
+        "Se reescribe en cada disparo siguiente"
+      ],
+      "correcta": 1,
+      "explicacion": "El watermark es 12:21 − 10 min = 12:11 > 12:10: la ventana se cierra, en append se emite una vez y su estado se borra; un dato de las 12:04 que llegue después se ignora."
+    },
+    {
+      "pregunta": "¿Qué devuelve el fit de un Pipeline de MLlib?",
+      "opciones": [
+        "Un Estimator que hay que volver a ajustar",
+        "Un PipelineModel, que es un Transformer",
+        "Un DataFrame con las predicciones finales",
+        "Una lista con los parámetros de cada etapa"
+      ],
+      "correcta": 1,
+      "explicacion": "Pipeline es un estimador: su fit ajusta cada estimador en orden y devuelve un PipelineModel, un transformador con las mismas etapas que se aplica igual a entrenamiento y prueba."
+    },
+    {
+      "pregunta": "En un notebook, una celda con filtros y joins sobre un DataFrame enorme terminó al instante. ¿Por qué?",
+      "opciones": [
+        "Porque Spark cacheó el resultado de antes",
+        "Porque solo armó el plan y no hubo acción",
+        "Porque el filtro eliminó todas las filas",
+        "Porque el notebook corre en los ejecutores"
+      ],
+      "correcta": 1,
+      "explicacion": "Las transformaciones son perezosas: arman el plan. El costo aparece en la primera acción (count, show, write); para medir hay que forzar una."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "ITBA, Especialización en Ciencia de Datos (página oficial del posgrado)",
+      "url": "https://www.itba.edu.ar/posgrado/especializacion-en-ciencia-de-datos/"
+    },
+    {
+      "nombre": "Apache Spark: guía de Spark SQL, DataFrames y Datasets",
+      "url": "https://spark.apache.org/docs/latest/sql-programming-guide.html"
+    },
+    {
+      "nombre": "M. Armbrust y otros (2015), Spark SQL: Relational Data Processing in Spark, SIGMOD",
+      "url": "https://web.stanford.edu/class/cs245/win2020/readings/spark-sql.pdf"
+    },
+    {
+      "nombre": "Apache Spark: ajuste de rendimiento de Spark SQL (shuffle, difusión, AQE, caché)",
+      "url": "https://spark.apache.org/docs/latest/sql-performance-tuning.html"
+    },
+    {
+      "nombre": "Apache Spark: Structured Streaming, panorama",
+      "url": "https://spark.apache.org/docs/latest/streaming/index.html"
+    },
+    {
+      "nombre": "Apache Spark: Structured Streaming, APIs sobre DataFrames (ventanas, watermark, modos de salida)",
+      "url": "https://spark.apache.org/docs/latest/streaming/apis-on-dataframes-and-datasets.html"
+    },
+    {
+      "nombre": "Apache Spark: ML Pipelines",
+      "url": "https://spark.apache.org/docs/latest/ml-pipeline.html"
+    }
+  ],
+  "verificado": "2026-12-25"
+}
