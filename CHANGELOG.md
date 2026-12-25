@@ -10,6 +10,11 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.91.4] - 2026-12-25
+
+### Arreglado
+- **Escalones del menú más prolijos.** Un poco menos de espacio entre el texto y el porcentaje y la aclaración de cada escalón en letra apenas más chica, para que "(Especializaciones y Diplomaturas)" entre sin cortar palabras.
+
 ## [1.91.3] - 2026-12-25
 
 ### Arreglado
