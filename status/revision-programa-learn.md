@@ -79,12 +79,12 @@ Resultados: completo: 213, superficial: 258, mal_vinculado: 401, sin_leccion: 6.
 | posgrados-14 | itba-especializacion-ciencia-de-datos | 40 | hecha | Claude Duet |
 | posgrados-15 | itba-especializacion-ciencia-de-datos | 40 | hecha | Claude Duet |
 | posgrados-16 | itba-especializacion-ciencia-de-datos | 15 | hecha | Claude Duet |
-| doctorado-01 | cmu-phd-machine-learning | 22 | pendiente |  |
-| doctorado-02 | stanford-phd-computer-science | 21 | pendiente |  |
-| doctorado-03 | mit-phd-eecs-ai | 20 | pendiente |  |
-| doctorado-04 | berkeley-phd-eecs-ai | 18 | pendiente |  |
-| doctorado-05 | eth-doctorado-computer-science | 16 | pendiente |  |
-| doctorado-06 | oxford-cdt-aims | 29 | pendiente |  |
+| doctorado-01 | cmu-phd-machine-learning | 22 | en curso | Claude Duet |
+| doctorado-02 | stanford-phd-computer-science | 21 | en curso | Claude Duet |
+| doctorado-03 | mit-phd-eecs-ai | 20 | en curso | Claude Duet |
+| doctorado-04 | berkeley-phd-eecs-ai | 18 | en curso | Claude Duet |
+| doctorado-05 | eth-doctorado-computer-science | 16 | en curso | Claude Duet |
+| doctorado-06 | oxford-cdt-aims | 29 | en curso | Claude Duet |
 | doctorado-07 | tsinghua-phd-computer-science | 26 | pendiente |  |
 | doctorado-08 | pku-phd-inteligencia-artificial | 16 | pendiente |  |
 | doctorado-09 | nyu-phd-data-science | 18 | pendiente |  |
@@ -275,4 +275,4 @@ Las lecciones nuevas de esta revisión usan los ids L-500 a L-999 (tipo temario)
 
 ## Próximo paso
 
-Tomar la tanda doctorado-01 con `python3 tools/revision_programa.py tomar doctorado-01 --por "<nombre>"`, subir solo el status, y revisar y escribir sus temas como dice el método. Al terminar: `cargar` los resultados, validar, subir y dejar este archivo actualizado.
+Tomar la tanda doctorado-07 con `python3 tools/revision_programa.py tomar doctorado-07 --por "<nombre>"`, subir solo el status, y revisar y escribir sus temas como dice el método. Al terminar: `cargar` los resultados, validar, subir y dejar este archivo actualizado.
