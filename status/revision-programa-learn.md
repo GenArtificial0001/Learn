@@ -85,12 +85,12 @@ Resultados: completo: 295, superficial: 268, mal_vinculado: 422, sin_leccion: 16
 | doctorado-04 | berkeley-phd-eecs-ai | 18 | hecha | Claude Duet |
 | doctorado-05 | eth-doctorado-computer-science | 16 | hecha | Claude Duet |
 | doctorado-06 | oxford-cdt-aims | 29 | hecha | Claude Duet |
-| doctorado-07 | tsinghua-phd-computer-science | 26 | pendiente |  |
-| doctorado-08 | pku-phd-inteligencia-artificial | 16 | pendiente |  |
-| doctorado-09 | nyu-phd-data-science | 18 | pendiente |  |
-| doctorado-10 | utokyo-doctorado-informatica | 15 | pendiente |  |
-| doctorado-11 | kyoto-doctorado-informatica | 13 | pendiente |  |
-| doctorado-12 | uba-doctorado-ciencias-computacion | 23 | pendiente |  |
+| doctorado-07 | tsinghua-phd-computer-science | 26 | en curso | Claude Duet |
+| doctorado-08 | pku-phd-inteligencia-artificial | 16 | en curso | Claude Duet |
+| doctorado-09 | nyu-phd-data-science | 18 | en curso | Claude Duet |
+| doctorado-10 | utokyo-doctorado-informatica | 15 | en curso | Claude Duet |
+| doctorado-11 | kyoto-doctorado-informatica | 13 | en curso | Claude Duet |
+| doctorado-12 | uba-doctorado-ciencias-computacion | 23 | en curso | Claude Duet |
 | universitario-01 | stanford-cs329z | 22 | pendiente |  |
 | universitario-02 | stanford-cs224g | 40 | pendiente |  |
 | universitario-03 | stanford-cs224g | 22 | pendiente |  |
@@ -290,4 +290,4 @@ Las lecciones nuevas de esta revisión usan los ids L-500 a L-999 (tipo temario)
 
 ## Próximo paso
 
-Tomar la tanda doctorado-07 con `python3 tools/revision_programa.py tomar doctorado-07 --por "<nombre>"`, subir solo el status, y revisar y escribir sus temas como dice el método. Al terminar: `cargar` los resultados, validar, subir y dejar este archivo actualizado.
+Tomar la tanda universitario-01 con `python3 tools/revision_programa.py tomar universitario-01 --por "<nombre>"`, subir solo el status, y revisar y escribir sus temas como dice el método. Al terminar: `cargar` los resultados, validar, subir y dejar este archivo actualizado.
