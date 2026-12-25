@@ -1,0 +1,514 @@
+{
+ "id": "L-880",
+ "titulo": "Visión clásica completa: muestreo y espacios de color, morfología, transformada de Fourier 2D, HOG con ventana deslizante y sustracción de fondo",
+ "subtitulo": "Las herramientas de visión por computadora que faltaban para pasar de los píxeles a detectar y seguir objetos sin entrenar una red profunda.",
+ "modulo": "Visión artificial y lenguaje natural",
+ "minutos": 60,
+ "nivel": "intermedio",
+ "objetivos": [
+  "Calcular cuántos píxeles y cuántos niveles hacen falta para ver un detalle, y el error de cuantización Δ²/12",
+  "Convertir un píxel de RGB a **HSV** a mano y segmentar por tono de forma robusta a la luz",
+  "Aplicar **erosión, dilatación, apertura, cierre** y gradiente morfológico para limpiar máscaras",
+  "Leer el espectro de **Fourier** de una imagen, usar el teorema de la convolución y diseñar pasa bajos, pasa altos y filtros de muesca",
+  "Construir el descriptor **HOG** de Dalal y Triggs y armar un detector con SVM lineal, ventana deslizante y supresión de no máximos",
+  "Detectar objetos en movimiento con **sustracción de fondo** y elegir la tasa de aprendizaje del modelo"
+ ],
+ "bloques": [
+  {
+   "tipo": "texto",
+   "titulo": "Qué ves en esta lección",
+   "md": "La materia **Visión por computadora I** de la Carrera de Especialización en Inteligencia Artificial (CEIA) de la FIUBA recorre el camino clásico que va de los píxeles al reconocimiento: imágenes, filtros, bordes y esquinas, transformadas de Hough y de Fourier, extracción de características, movimiento, seguimiento y, al final, clasificación, detección y segmentación. Buena parte de ese camino ya está escrito en Learn: el histograma, la ecualización y los filtros lineales y de mediana en **L-056**; Sobel, Canny, Hough y Otsu en **L-057**; Harris y Lucas-Kanade en **C-12104**; SIFT, ORB, la prueba de la razón y RANSAC en **L-169**; el filtro de Kalman y el seguimiento por detección en **L-822**; IoU y supresión de no máximos en **L-043**.\n\nEsta lección completa las cinco piezas que faltaban, con la misma profundidad que pide la materia:\n\n1. **Muestreo, cuantización y espacios de color**: cuántos píxeles y cuántos niveles hacen falta, y por qué conviene pasar de RGB a HSV para segmentar por color.\n2. **Morfología matemática**: erosión, dilatación, apertura, cierre y gradiente morfológico para limpiar máscaras binarias.\n3. **Transformada de Fourier en dos dimensiones**: qué muestra el espectro de una imagen, el teorema de la convolución, filtros pasa bajos y pasa altos, el *ringing* y el filtro de muesca contra el ruido periódico.\n4. **El descriptor HOG con ventana deslizante**: el detector clásico de Dalal y Triggs, que junta extracción de características, clasificación y detección.\n5. **Sustracción de fondo**: cómo detectar lo que se mueve con una cámara fija, el primer eslabón antes del seguimiento de L-822.\n\nTodo el código usa solo NumPy (y scikit-learn para el clasificador lineal), corre sin internet y muestra su salida real. En la industria lo mismo se hace con OpenCV; al lado de cada idea vas a ver el nombre de la función equivalente para que puedas pasar al código de producción."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "Muestreo y cuantización: de la escena a la grilla de números",
+   "md": "Una cámara convierte una escena continua en una matriz de números en dos pasos, y cada uno pierde información de una forma distinta.\n\n**Muestreo** (*sampling*): el sensor mide la luz solo en una grilla de puntos, los píxeles. La **resolución** dice cuántos hay y, junto con la distancia, cuántos milímetros de la escena cubre cada uno. Si un defecto mide menos que un par de píxeles, no hay algoritmo que lo recupere después: la cuenta de cuántos píxeles ocupa el detalle más chico que te importa es la primera decisión de un sistema de visión, antes de elegir cualquier modelo. El código de abajo hace esa cuenta para una cinta de 80 cm: con 640 píxeles de ancho, un rayón de 1 mm ocupa 0,8 píxeles y se pierde; con 1920, ocupa 2,4.\n\n**Cuantización** (*quantization*): cada medición se redondea a uno de L = 2^b niveles. Con 8 bits por canal hay 256 niveles, lo habitual. Si el paso entre niveles es Δ, el error de redondear un valor que cae al azar dentro del paso es uniforme y su error cuadrático medio vale **Δ²/12**; la simulación lo confirma para 1, 2, 4 y 8 bits. Con pocos niveles aparece el **bandeado** (*banding*): un cielo que debería degradarse suave se ve en escalones. Las cámaras industriales y médicas suelen dar 10, 12 o 16 bits cuando la diferencia de brillo que importa es chica.\n\n**Escala de grises**. Para pasar de color a un solo canal no se promedian R, G y B por igual: el ojo es más sensible al verde. La conversión estándar (la de la recomendación BT.601, que usa `cv.cvtColor` con `COLOR_BGR2GRAY`) es Y = 0,299·R + 0,587·G + 0,114·B. Ojo con un detalle práctico de OpenCV: carga las imágenes en orden **BGR**, no RGB."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "Espacios de color: RGB mezcla el color con la luz; HSV los separa",
+   "md": "En **RGB** cada píxel dice cuánto rojo, verde y azul tiene. El problema para segmentar es que la iluminación cambia los tres a la vez: la misma pieza naranja en sombra tiene números RGB muy distintos que con luz fuerte, y un umbral pensado con una luz falla con la otra.\n\n**HSV** reorganiza la misma información en tres ejes con significado:\n\n- **H** (*hue*, tono): qué color es, como un ángulo en la rueda de colores. 0° rojo, 60° amarillo, 120° verde, 240° azul.\n- **S** (*saturation*, saturación): qué tan puro es. 0 es gris; 1 es el color más vivo.\n- **V** (*value*, valor): qué tan brillante. Es el máximo de los tres canales.\n\nCuando la luz sube o baja, en una primera aproximación todos los canales se multiplican por el mismo factor: V cambia, pero H y S quedan iguales. Por eso para seguir un objeto por su color se umbraliza el tono. El tutorial de OpenCV hace exactamente eso: pasa cada cuadro a HSV y arma una máscara con `cv.inRange` entre [110, 50, 50] y [130, 255, 255] para quedarse con lo azul. Hay que saber la escala: **en OpenCV H va de 0 a 179** (los grados divididos por 2, para que entre en un byte) y S y V de 0 a 255; otros programas usan 0 a 360 y 0 a 100, así que antes de copiar umbrales hay que normalizar.\n\nOtros espacios que vas a cruzar: **Lab**, pensado para que la distancia entre colores se parezca a la que percibimos (útil para medir diferencias de color en control de calidad), y **YCrCb**, que separa brillo de crominancia y es el que usa JPEG (L-565)."
+  },
+  {
+   "tipo": "formula",
+   "titulo": "De RGB a HSV (con R, G, B entre 0 y 1)",
+   "tex": "V = \\max(R,G,B),\\quad \\Delta = V - \\min(R,G,B),\\quad S = \\begin{cases} \\Delta / V & V > 0 \\\\ 0 & V = 0 \\end{cases},\\quad H = \\begin{cases} 60^\\circ \\cdot \\big(\\tfrac{G-B}{\\Delta} \\bmod 6\\big) & V = R \\\\ 60^\\circ \\cdot \\big(\\tfrac{B-R}{\\Delta} + 2\\big) & V = G \\\\ 60^\\circ \\cdot \\big(\\tfrac{R-G}{\\Delta} + 4\\big) & V = B \\end{cases}",
+   "pie": "Si Δ = 0 el píxel es gris y el tono no está definido (se toma 0). Multiplicar R, G y B por un mismo factor cambia V pero no H ni S."
+  },
+  {
+   "tipo": "pasos",
+   "titulo": "Ejemplo resuelto a mano: un píxel naranja a HSV",
+   "md": "El píxel (R, G, B) = (200, 120, 40) en una imagen de 8 bits.",
+   "pasos": [
+    "**Normalizar:** R = 200/255 = 0,784; G = 0,471; B = 0,157.",
+    "**Valor:** V = máx = 0,784 (el canal rojo manda). Mínimo = 0,157, así que Δ = 0,627.",
+    "**Saturación:** S = Δ/V = 0,627/0,784 = 0,80. Es un color bastante puro.",
+    "**Tono:** como el máximo es R, H = 60° · ((G − B)/Δ mod 6) = 60° · (0,314/0,627) = 60° · 0,5 = 30°: un naranja, a mitad de camino entre rojo (0°) y amarillo (60°).",
+    "**En la escala de OpenCV:** H = 30/2 = 15, S = 0,80 · 255 = 204, V = 200.",
+    "**Con sombra:** si la luz cae al 45 %, el píxel queda (90, 54, 18). Los tres canales se multiplicaron por 0,45, así que Δ/V y (G − B)/Δ no cambian: H sigue en 30° y S en 0,80. Solo V bajó a 0,353."
+   ]
+  },
+  {
+   "tipo": "codigo",
+   "titulo": "color.py: HSV a mano, umbral por tono contra umbral RGB, cuantización y muestreo",
+   "lenguaje": "python",
+   "codigo": "import numpy as np\n\ndef rgb_a_hsv(rgb):\n    \"\"\"rgb: arreglo (..., 3) con valores 0..255. Devuelve H en grados (0-360), S y V entre 0 y 1.\"\"\"\n    x = rgb.astype(float) / 255.0\n    r, g, b = x[..., 0], x[..., 1], x[..., 2]\n    mx, mn = x.max(axis=-1), x.min(axis=-1)\n    d = mx - mn\n    h = np.zeros_like(mx)\n    m = d > 0\n    rr = m & (mx == r); gg = m & (mx == g) & ~rr; bb = m & ~rr & ~gg\n    h[rr] = (60 * ((g[rr] - b[rr]) / d[rr])) % 360\n    h[gg] = 60 * ((b[gg] - r[gg]) / d[gg]) + 120\n    h[bb] = 60 * ((r[bb] - g[bb]) / d[bb]) + 240\n    s = np.where(mx > 0, d / np.where(mx > 0, mx, 1), 0)\n    return h, s, mx\n\n# 1) El ejemplo a mano: un píxel naranja\nh, s, v = rgb_a_hsv(np.array([200, 120, 40]))\nprint(f\"(200, 120, 40) -> H = {h:.0f}°, S = {s:.2f}, V = {v:.3f}; en OpenCV H = {h/2:.0f}, S = {s*255:.0f}, V = {v*255:.0f}\")\n\n# 2) La misma pieza naranja con luz fuerte y con sombra (se escala el brillo)\npieza = np.array([200, 120, 40])\nfor nombre, f in [(\"luz normal\", 1.0), (\"sombra\", 0.45), (\"luz fuerte\", 1.25)]:\n    p = np.clip(pieza * f, 0, 255).round()\n    h, s, v = rgb_a_hsv(p)\n    regla_rgb = p[0] > 150 and p[1] > 80 and p[2] < 80          # umbral pensado con luz normal\n    regla_hsv = 20 <= h <= 40 and s > 0.5                        # mismo color, cualquier brillo\n    print(f\"{nombre:10s} RGB={tuple(int(c) for c in p)}  H={h:5.1f}  regla RGB: {regla_rgb}  regla HSV: {regla_hsv}\")\n\n# 3) Cuantización: cuántos niveles y cuánto error según los bits\nrng = np.random.default_rng(0)\nimg = rng.uniform(0, 1, 100_000)                                 # brillos continuos entre 0 y 1\nfor bits in [1, 2, 4, 8]:\n    L = 2 ** bits\n    q = np.round(img * (L - 1)) / (L - 1)\n    print(f\"{bits} bits: {L:3d} niveles, error cuadrático medio {np.mean((img - q) ** 2):.2e} (teoría Δ²/12 = {(1/(L-1))**2/12:.2e})\")\n\n# 4) Muestreo: cuántos píxeles mide una pieza según la resolución\nfor ancho_px in [640, 1280, 1920]:\n    print(f\"cinta de 0,8 m vista con {ancho_px} px: 1 px = {800/ancho_px:.2f} mm; un rayón de 1 mm ocupa {ancho_px/800:.1f} px\")\n",
+   "pie": "El umbral RGB se pensó con luz normal y falla en sombra; el de tono no. El error de cuantización medido coincide con Δ²/12, con Δ = 1/(L − 1) en la escala de 0 a 1.",
+   "salida": "(200, 120, 40) -> H = 30°, S = 0.80, V = 0.784; en OpenCV H = 15, S = 204, V = 200\nluz normal RGB=(200, 120, 40)  H= 30.0  regla RGB: True  regla HSV: True\nsombra     RGB=(90, 54, 18)  H= 30.0  regla RGB: False  regla HSV: True\nluz fuerte RGB=(250, 150, 50)  H= 30.0  regla RGB: True  regla HSV: True\n1 bits:   2 niveles, error cuadrático medio 8.36e-02 (teoría Δ²/12 = 8.33e-02)\n2 bits:   4 niveles, error cuadrático medio 9.25e-03 (teoría Δ²/12 = 9.26e-03)\n4 bits:  16 niveles, error cuadrático medio 3.71e-04 (teoría Δ²/12 = 3.70e-04)\n8 bits: 256 niveles, error cuadrático medio 1.28e-06 (teoría Δ²/12 = 1.28e-06)\ncinta de 0,8 m vista con 640 px: 1 px = 1.25 mm; un rayón de 1 mm ocupa 0.8 px\ncinta de 0,8 m vista con 1280 px: 1 px = 0.62 mm; un rayón de 1 mm ocupa 1.6 px\ncinta de 0,8 m vista con 1920 px: 1 px = 0.42 mm; un rayón de 1 mm ocupa 2.4 px"
+  },
+  {
+   "tipo": "texto",
+   "titulo": "Morfología matemática: limpiar una máscara con mínimos y máximos",
+   "md": "Después de umbralizar (con Otsu de L-057, con un rango de tono o con la sustracción de fondo de más abajo) casi nunca queda una máscara limpia: hay **puntitos sueltos** donde no hay nada y **agujeritos** adentro de los objetos. La **morfología matemática** arregla eso con dos operaciones que recorren la imagen con una plantilla chica, el **elemento estructurante** (un cuadrado de 3 × 3, una cruz o un disco):\n\n- **Erosión**: un píxel queda en 1 solo si **todos** los píxeles bajo la plantilla valen 1. Achica los objetos, borra lo que es más chico que la plantilla y separa objetos que se tocan apenas. En una imagen de grises, la erosión es el **mínimo** del vecindario.\n- **Dilatación**: un píxel queda en 1 si **alguno** bajo la plantilla vale 1. Agranda los objetos y une partes cortadas. En grises, es el **máximo** del vecindario.\n\nCombinadas dan las operaciones que más se usan:\n\n- **Apertura** = erosión y después dilatación. La erosión borra los puntos sueltos; la dilatación devuelve a los objetos grandes su tamaño. Sirve para sacar ruido de afuera.\n- **Cierre** = dilatación y después erosión. Tapa agujeros y grietas más chicos que la plantilla sin agrandar el objeto. Sirve para el ruido de adentro.\n- **Gradiente morfológico** = dilatación − erosión: el contorno del objeto.\n- **Sombrero de copa** (*top hat*) = imagen − su apertura: los detalles claros más chicos que la plantilla, por ejemplo marcas o rayones claros sobre un fondo que cambia suave.\n\nLa documentación de OpenCV las implementa como `cv.erode`, `cv.dilate` y `cv.morphologyEx` con `MORPH_OPEN`, `MORPH_CLOSE`, `MORPH_GRADIENT`, `MORPH_TOPHAT` y `MORPH_BLACKHAT`, y la plantilla se arma con `cv.getStructuringElement` (rectángulo, elipse o cruz). Elegir el tamaño es la decisión importante: tiene que ser más grande que el ruido y más chico que el detalle más fino de los objetos que querés conservar."
+  },
+  {
+   "tipo": "formula",
+   "titulo": "Erosión, dilatación y sus combinaciones (A: máscara, B: elemento estructurante)",
+   "tex": "(A \\ominus B)(x) = \\min_{b \\in B} A(x+b), \\qquad (A \\oplus B)(x) = \\max_{b \\in B} A(x+b), \\qquad A \\circ B = (A \\ominus B) \\oplus B, \\qquad A \\bullet B = (A \\oplus B) \\ominus B",
+   "pie": "Con imágenes binarias, mínimo es «todos valen 1» y máximo es «alguno vale 1». La apertura nunca agranda la máscara y el cierre nunca la achica."
+  },
+  {
+   "tipo": "analogia",
+   "titulo": "La goma de borrar y el marcador grueso",
+   "md": "Imaginá que repasás un dibujo con una **goma de borrar del tamaño de la plantilla**: todo lo que es más finito que la goma desaparece, y los trazos gruesos quedan más flacos (erosión). Después lo repasás con un **marcador de la misma punta**: los trazos que sobrevivieron recuperan su grosor, pero lo que se borró no vuelve, porque no quedó nada para repasar (eso es la apertura). Al revés, si primero pasás el marcador, los huecos chiquitos de un trazo se tapan; la goma después le devuelve el grosor original al trazo, pero los huecos ya no están (el cierre)."
+  },
+  {
+   "tipo": "pasos",
+   "titulo": "Ejemplo resuelto a mano: apertura de una fila con un elemento de 1 × 3",
+   "md": "Fila de una máscara: 0 1 1 1 0 1 0 1 1 1 1 0. Afuera de los bordes se supone 0.",
+   "pasos": [
+    "**Erosión:** cada posición queda en 1 solo si ella y sus dos vecinas valen 1. La posición 2 (contando desde 0) tiene vecinas 1 y 1: queda 1. La 1 tiene a su izquierda un 0: queda 0. El 1 aislado de la posición 5 tiene ceros a los dos lados: desaparece. Resultado: 0 0 1 0 0 0 0 0 1 1 0 0.",
+    "**Dilatación del resultado:** cada posición queda en 1 si ella o alguna vecina vale 1. El 1 de la posición 2 se extiende a 1, 2 y 3; los de 8 y 9 se extienden a 7, 8, 9 y 10. Resultado: 0 1 1 1 0 0 0 1 1 1 1 0.",
+    "**Lectura:** los dos tramos largos (de 3 y de 4) volvieron exactos y el punto suelto de la posición 5, más chico que la plantilla, se fue. Eso es la apertura: sacar lo chico sin deformar lo grande.",
+    "**Cuidado:** un tramo de exactamente 2 píxeles también desaparecería con esta plantilla de 3. Si los objetos reales pueden ser tan finos, la plantilla es demasiado grande."
+   ]
+  },
+  {
+   "tipo": "codigo",
+   "titulo": "morfologia.py: erosión, dilatación, apertura, cierre y contorno con NumPy",
+   "lenguaje": "python",
+   "codigo": "import numpy as np\n\ndef erosion(A, k=3):\n    \"\"\"A binaria (0/1). Un píxel queda en 1 si TODO el cuadrado k x k centrado en él vale 1 (borde: se rellena con 0).\"\"\"\n    p = k // 2\n    P = np.pad(A, p)\n    vent = np.lib.stride_tricks.sliding_window_view(P, (k, k))\n    return vent.min(axis=(-2, -1))\n\ndef dilatacion(A, k=3):\n    \"\"\"Un píxel queda en 1 si ALGÚN píxel del cuadrado k x k vale 1.\"\"\"\n    p = k // 2\n    P = np.pad(A, p)\n    vent = np.lib.stride_tricks.sliding_window_view(P, (k, k))\n    return vent.max(axis=(-2, -1))\n\napertura = lambda A, k=3: dilatacion(erosion(A, k), k)    # saca puntitos sueltos\ncierre = lambda A, k=3: erosion(dilatacion(A, k), k)      # tapa agujeritos\n\ndef componentes(A):\n    \"\"\"Cuenta regiones conectadas (vecindad 4) con un recorrido en anchura.\"\"\"\n    vistos = np.zeros_like(A, bool); n = 0\n    for i, j in zip(*np.nonzero(A)):\n        if vistos[i, j]:\n            continue\n        n += 1; cola = [(i, j)]; vistos[i, j] = True\n        while cola:\n            a, b = cola.pop()\n            for da, db in ((1, 0), (-1, 0), (0, 1), (0, -1)):\n                x, y = a + da, b + db\n                if 0 <= x < A.shape[0] and 0 <= y < A.shape[1] and A[x, y] and not vistos[x, y]:\n                    vistos[x, y] = True; cola.append((x, y))\n    return n\n\n# 1) El ejemplo a mano: una fila de una máscara binaria y un elemento de 1 x 3\nfila = np.array([[0, 1, 1, 1, 0, 1, 0, 1, 1, 1, 1, 0]])\ner = np.lib.stride_tricks.sliding_window_view(np.pad(fila, ((0, 0), (1, 1))), (1, 3)).min(axis=(-2, -1))\ndi = np.lib.stride_tricks.sliding_window_view(np.pad(er, ((0, 0), (1, 1))), (1, 3)).max(axis=(-2, -1))\nprint(\"fila     \", fila[0]); print(\"erosión  \", er[0]); print(\"apertura \", di[0])\n\n# 2) Una máscara real: tres piezas con ruido sal (puntos sueltos) y agujeritos adentro\nrng = np.random.default_rng(1)\nM = np.zeros((60, 90), int)\nM[10:30, 10:30] = 1; M[35:55, 40:70] = 1; M[8:22, 60:84] = 1\nverdad = M.copy()\nruido = (rng.random(M.shape) < 0.02) & (M == 0)          # 2 % de puntos falsos afuera\nhuecos = (rng.random(M.shape) < 0.03) & (M == 1)         # 3 % de agujeros adentro\nS = M.copy(); S[ruido] = 1; S[huecos] = 0\nlimpia = cierre(apertura(S))\nfor nombre, X in [(\"máscara sucia\", S), (\"solo apertura\", apertura(S)), (\"apertura + cierre\", limpia)]:\n    err = np.mean(X != verdad)\n    print(f\"{nombre:18s} regiones = {componentes(X):3d}   píxeles mal = {100*err:.2f} %\")\n\n# 3) Gradiente morfológico: dilatación menos erosión da el contorno\ncontorno = dilatacion(verdad) - erosion(verdad)\nprint(\"píxeles de contorno:\", int(contorno.sum()), \" perímetro aproximado de las tres piezas:\", 2*(20+20) + 2*(20+30) + 2*(14+24))\n",
+   "pie": "La máscara sucia tiene 69 regiones conectadas en vez de 3. La apertura saca los puntos de afuera; el cierre tapa los agujeros de adentro: el error baja de 1,93 % a 0,09 %. El contorno morfológico tiene dos píxeles de ancho (uno afuera y uno adentro del borde), por eso suma el doble del perímetro.",
+   "salida": "fila      [0 1 1 1 0 1 0 1 1 1 1 0]\nerosión   [0 0 1 0 0 0 0 0 1 1 0 0]\napertura  [0 1 1 1 0 0 0 1 1 1 1 0]\nmáscara sucia      regiones =  69   píxeles mal = 1.93 %\nsolo apertura      regiones =   3   píxeles mal = 0.96 %\napertura + cierre  regiones =   3   píxeles mal = 0.09 %\npíxeles de contorno: 512  perímetro aproximado de las tres piezas: 256"
+  },
+  {
+   "tipo": "texto",
+   "titulo": "La imagen como suma de ondas: la transformada de Fourier en 2D",
+   "md": "L-056 y L-057 trabajaron en el **dominio espacial**: cada píxel y sus vecinos. La **transformada discreta de Fourier** (DFT) mira la misma imagen como una suma de **ondas planas**: patrones de rayas con una frecuencia y una dirección. Cada coeficiente F(u, v) dice cuánto de la onda que repite u veces a lo ancho y v veces a lo alto hay en la imagen, con su **módulo** (amplitud) y su **fase** (dónde arranca la onda).\n\nCómo se lee el espectro:\n\n- El centro (después de `np.fft.fftshift`, que mueve la frecuencia cero del rincón al medio) es la **componente continua**: el brillo medio. Cerca del centro están las **frecuencias bajas**: las zonas que cambian despacio, la forma general.\n- Lejos del centro, las **frecuencias altas**: bordes, texturas finas y ruido. Según el tutorial de OpenCV, en una imagen típica la mayor parte de la información está en las bajas.\n- Un borde **vertical** en la imagen pone energía en la **fila horizontal** del espectro: el código lo mide y da el 100 % en esa fila. Una dirección en el espectro es perpendicular a las rayas que la producen.\n- Para verlo se grafica 20·log|F|, porque el centro es miles de veces más fuerte que el resto.\n\n**El teorema de la convolución** es la razón de que esto importe en IA: convolucionar en el espacio es multiplicar en frecuencia. Un filtro de caja es un pasa bajos (su espectro deja pasar el centro y atenúa lo de afuera); un detector de bordes es un pasa altos. El código lo verifica: la convolución directa y la hecha con FFT coinciden hasta 10⁻¹⁶. Con kernels grandes, convolucionar con FFT cuesta O(N² log N) en vez de O(N² k²); por eso se usa para filtros grandes y para algunas capas convolucionales rápidas.\n\n**Filtrar en frecuencia** es multiplicar el espectro por una máscara y volver con la transformada inversa:\n\n- **Pasa bajos ideal** (dejar un círculo central y anular el resto): suaviza, pero deja **ondas** al costado de los bordes, el *ringing*. El tutorial de OpenCV lo explica: la ventana rectangular en frecuencia equivale a convolucionar con una función sinc en el espacio, que tiene lóbulos. El código mide un sobrepico de 9,5 % a cada lado del borde.\n- **Pasa bajos gaussiano**: la transformada de una gaussiana es otra gaussiana, sin lóbulos, así que no hay sobrepico (el código da máximo 1,000 y mínimo 0,000). Por eso se prefiere.\n- **Pasa altos** = 1 − pasa bajos: deja bordes y textura. El tutorial de OpenCV anula un cuadrado de 60 × 60 en el centro y obtiene algo parecido a un detector de bordes.\n- **Filtro de muesca** (*notch*): una interferencia periódica (rayas de una lámpara que parpadea, la trama de una impresión escaneada) es **un par de puntos** en el espectro. Se anulan esos puntos y la imagen vuelve limpia, algo que ningún filtro espacial chico logra sin borronear todo.\n\nUn detalle de rendimiento que da el mismo tutorial: la FFT es más rápida con tamaños que son potencias de 2 o productos de 2, 3 y 5; `cv.getOptimalDFTSize` dice a qué tamaño rellenar (por ejemplo, de 342 × 548 a 360 × 576)."
+  },
+  {
+   "tipo": "formula",
+   "titulo": "DFT en dos dimensiones y teorema de la convolución",
+   "tex": "F(u,v) = \\sum_{x=0}^{M-1}\\sum_{y=0}^{N-1} f(x,y)\\, e^{-2\\pi i\\left(\\frac{ux}{M} + \\frac{vy}{N}\\right)}, \\qquad \\mathcal{F}\\{f * h\\} = \\mathcal{F}\\{f\\}\\cdot\\mathcal{F}\\{h\\}, \\qquad H_{\\text{gauss}}(u,v) = e^{-D(u,v)^2/2\\sigma^2}",
+   "pie": "D(u, v) es la distancia al centro del espectro. La convolución del teorema es circular (la imagen se repite como un mosaico); para evitar efectos de borde se rellena con ceros antes de transformar."
+  },
+  {
+   "tipo": "codigo",
+   "titulo": "fourier.py: teorema de la convolución, pasa bajos ideal contra gaussiano y filtro de muesca",
+   "lenguaje": "python",
+   "codigo": "import numpy as np\nrng = np.random.default_rng(0)\nN = 64\n\n# 1) Teorema de la convolución: convolucionar (circular) en el espacio = multiplicar en frecuencia\nimg = rng.random((N, N))\nk = np.zeros((N, N)); k[:3, :3] = 1 / 9                     # filtro de caja 3 x 3 (con origen en la esquina)\ndirecta = sum(np.roll(np.roll(img, i, 0), j, 1) * k[i, j] for i in range(3) for j in range(3))\npor_fft = np.real(np.fft.ifft2(np.fft.fft2(img) * np.fft.fft2(k)))\nprint(\"máxima diferencia entre convolución directa y por FFT:\", f\"{np.abs(directa - por_fft).max():.1e}\")\n\n# 2) Una imagen con un borde vertical: dónde vive su energía\nI = np.zeros((N, N)); I[:, N // 2:] = 1.0\nF = np.fft.fftshift(np.fft.fft2(I))\nE = np.abs(F) ** 2\nc = N // 2\nprint(f\"energía en la fila central del espectro (frecuencias horizontales): {E[c].sum() / E.sum():.3f} del total\")\n\n# 3) Pasa bajos ideal contra gaussiano: el ideal deja ondas (ringing) al lado del borde\nu = np.fft.fftshift(np.fft.fftfreq(N)) * N                  # frecuencias -32..31\nU, V = np.meshgrid(u, u)\nD = np.sqrt(U ** 2 + V ** 2)\nideal = (D <= 6).astype(float)\ngauss = np.exp(-D ** 2 / (2 * 4.0 ** 2))\ndef filtrar(M):\n    return np.real(np.fft.ifft2(np.fft.ifftshift(F * M)))\nfi, fg = filtrar(ideal), filtrar(gauss)\nprint(f\"ideal: máximo {fi[c].max():.3f}, mínimo {fi[c].min():.3f}   gaussiano: máximo {fg[c].max():.3f}, mínimo {fg[c].min():.3f}\")\nprint(\"perfil (columnas 26 a 38), ideal:    \", np.round(fi[c, 26:39], 2))\nprint(\"perfil (columnas 26 a 38), gaussiano:\", np.round(fg[c, 26:39], 2))\n\n# 4) Ruido periódico: rayas de interferencia que en frecuencia son dos puntos, y un filtro de muesca (notch)\ny, x = np.mgrid[0:N, 0:N]\nlimpia = np.zeros((N, N)); limpia[16:48, 16:48] = 1.0\nrayas = 0.4 * np.sin(2 * np.pi * 10 * x / N)                 # 10 ciclos por ancho de imagen\nsucia = limpia + rayas\nG = np.fft.fftshift(np.fft.fft2(sucia))\npico = np.unravel_index(np.argsort(np.abs(G).ravel())[-3:], G.shape)\nprint(\"frecuencias más fuertes (fila, columna) respecto del centro:\", sorted({(int(a) - c, int(b) - c) for a, b in zip(*pico)}))\nmuesca = np.ones((N, N)); muesca[c, c - 10] = 0; muesca[c, c + 10] = 0\narreglada = np.real(np.fft.ifft2(np.fft.ifftshift(G * muesca)))\nprint(f\"error medio antes: {np.abs(sucia - limpia).mean():.3f}  después de la muesca: {np.abs(arreglada - limpia).mean():.3f}\")\n",
+   "pie": "Las rayas de 10 ciclos por ancho aparecen como dos picos en las columnas ±10 de la fila central; anularlos borra la interferencia. En una foto real los picos se desparraman un poco y se anula un disco chico alrededor de cada uno.",
+   "salida": "máxima diferencia entre convolución directa y por FFT: 5.6e-16\nenergía en la fila central del espectro (frecuencias horizontales): 1.000 del total\nideal: máximo 1.095, mínimo -0.095   gaussiano: máximo 1.000, mínimo 0.000\nperfil (columnas 26 a 38), ideal:     [-0.1  -0.08 -0.02  0.08  0.23  0.41  0.59  0.77  0.92  1.02  1.08  1.1\n  1.07]\nperfil (columnas 26 a 38), gaussiano: [0.01 0.04 0.08 0.16 0.28 0.42 0.58 0.72 0.84 0.92 0.96 0.99 0.99]\nfrecuencias más fuertes (fila, columna) respecto del centro: [(0, -10), (0, 0), (0, 10)]\nerror medio antes: 0.254  después de la muesca: 0.000"
+  },
+  {
+   "tipo": "grafico",
+   "titulo": "Perfil de un borde después de un pasa bajos ideal y uno gaussiano",
+   "chart": {
+    "type": "line",
+    "data": {
+     "labels": [
+      "26",
+      "27",
+      "28",
+      "29",
+      "30",
+      "31",
+      "32",
+      "33",
+      "34",
+      "35",
+      "36",
+      "37",
+      "38"
+     ],
+     "datasets": [
+      {
+       "label": "Pasa bajos ideal (radio 6)",
+       "data": [
+        -0.1,
+        -0.08,
+        -0.02,
+        0.08,
+        0.23,
+        0.41,
+        0.59,
+        0.77,
+        0.92,
+        1.02,
+        1.08,
+        1.1,
+        1.07
+       ]
+      },
+      {
+       "label": "Pasa bajos gaussiano (σ = 4)",
+       "data": [
+        0.01,
+        0.04,
+        0.08,
+        0.16,
+        0.28,
+        0.42,
+        0.58,
+        0.72,
+        0.84,
+        0.92,
+        0.96,
+        0.99,
+        0.99
+       ]
+      }
+     ]
+    },
+    "options": {
+     "scales": {
+      "x": {
+       "title": {
+        "display": true,
+        "text": "columna de la imagen (el borde está en la 32)"
+       }
+      },
+      "y": {
+       "title": {
+        "display": true,
+        "text": "brillo"
+       }
+      }
+     }
+    }
+   },
+   "pie": "Calculado con fourier.py: fila central de una imagen de 64 × 64 con un salto de 0 a 1. El ideal pasa de 1 y baja de 0 cerca del borde (ringing); el gaussiano no."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "HOG: describir una ventana por cómo se orientan sus bordes",
+   "md": "SIFT y ORB (L-169) describen **puntos** sueltos para emparejar dos fotos. Para **reconocer una clase de objeto** (personas, autos, cajas) hace falta otra cosa: un vector que describa una **ventana entera** y que un clasificador pueda separar en «es» o «no es». El **histograma de gradientes orientados** (HOG), de Navneet Dalal y Bill Triggs (CVPR 2005), fue durante casi una década el mejor descriptor para eso, y su receta es la de esta materia: gradientes (L-057), histogramas (L-056) y normalización.\n\nLa receta del paper, con sus valores por defecto para detectar personas:\n\n1. **Gradientes** con la máscara más simple, [−1, 0, 1], **sin suavizar antes** (σ = 0), que en su estudio fue la opción que mejor anduvo. Para cada píxel, magnitud y orientación.\n2. **Orientación sin signo**: de 0° a 180° (un borde claro-oscuro y uno oscuro-claro cuentan igual), en **9 bins** de 20°.\n3. **Celdas** de 8 × 8 píxeles: cada píxel vota en el histograma de su celda con un peso igual a la magnitud de su gradiente, repartido entre los dos bins vecinos para que un ángulo de 29° no salte de golpe de un bin a otro.\n4. **Bloques** de 2 × 2 celdas (16 × 16 píxeles) que avanzan de a 8 píxeles, así que cada celda aparece en cuatro bloques. Cada bloque se **normaliza** con L2-Hys: norma L2, recorte de cada valor en 0,2 y renormalización. Eso da invariancia a cambios de iluminación y contraste, y el recorte evita que un solo borde muy fuerte domine.\n5. **Ventana** de 64 × 128 píxeles: 7 × 15 = 105 bloques de 36 números, **3.780** en total. Ese vector entra a una **máquina de vectores de soporte lineal** (C = 0,01 en el paper).\n\nLo entrenaron con el conjunto INRIA que armaron para el trabajo: 1.239 recortes de personas (más sus reflejos, 2.478) y fotos sin personas de donde salen los negativos, más una segunda vuelta con los **negativos difíciles** (*hard negatives*): las ventanas que el primer clasificador marcó mal, que se agregan al entrenamiento. Informan que, frente al mejor detector con ondículas de Haar, HOG baja los falsos positivos en más de un orden de magnitud en la base del MIT.\n\n**Por qué funciona.** Un peatón se reconoce por la forma de su silueta, no por el color de su ropa. Los histogramas por celda guardan **qué direcciones de borde** hay en cada zona sin exigir que el borde esté en el píxel exacto, así que toleran pequeños corrimientos y deformaciones; la normalización por bloque tolera la luz. Es, en el fondo, lo mismo que aprende la primera capa de una CNN (L-035): detectores de bordes orientados seguidos de un agrupamiento local. La diferencia es que HOG lo fija a mano y la CNN lo aprende."
+  },
+  {
+   "tipo": "formula",
+   "titulo": "Largo del descriptor y normalización L2-Hys de un bloque",
+   "tex": "\\#\\text{HOG} = \\Big(\\tfrac{W}{c} - 1\\Big)\\Big(\\tfrac{H}{c} - 1\\Big)\\cdot 4 \\cdot 9 = 7 \\cdot 15 \\cdot 36 = 3780, \\qquad v \\leftarrow \\frac{v}{\\sqrt{\\lVert v\\rVert_2^2 + \\varepsilon}},\\quad v_i \\leftarrow \\min(v_i,\\, 0{,}2),\\quad v \\leftarrow \\frac{v}{\\sqrt{\\lVert v\\rVert_2^2 + \\varepsilon}}",
+   "pie": "Con W = 64, H = 128, celdas de c = 8 píxeles, bloques de 2 × 2 celdas que avanzan una celda y 9 bins. Valores de Dalal y Triggs (2005)."
+  },
+  {
+   "tipo": "pasos",
+   "titulo": "Ejemplo resuelto a mano: el voto de un píxel y el largo del vector",
+   "md": "Un píxel con gradiente gx = 3, gy = 3, con bins de 20° centrados en 10°, 30°, 50°, …, 170°.",
+   "pasos": [
+    "**Magnitud:** √(3² + 3²) = 4,24. **Orientación:** atan2(3, 3) = 45°.",
+    "**Entre qué bins cae:** 45° está entre los centros 30° (bin 1) y 50° (bin 2), a 15° del primero y a 5° del segundo.",
+    "**Reparto lineal:** el bin más cercano recibe más. Al bin 2 le toca 4,24 · 15/20 = 3,18 y al bin 1, 4,24 · 5/20 = 1,06. La suma vuelve a ser 4,24.",
+    "**Orientación sin signo:** si el gradiente fuera (−3, −3), atan2 daría −135°; módulo 180° es 45°, y vota igual. Un borde claro sobre oscuro y uno oscuro sobre claro se describen igual.",
+    "**Largo del vector:** en 64 × 128 con celdas de 8 hay 8 × 16 celdas; los bloques de 2 × 2 que avanzan de a una celda caben 7 × 15 = 105 veces; cada uno tiene 4 · 9 = 36 números. Total: 105 · 36 = 3.780."
+   ]
+  },
+  {
+   "tipo": "texto",
+   "titulo": "De clasificar a detectar: ventana deslizante, pirámide y supresión de no máximos",
+   "md": "Un clasificador sobre HOG contesta «¿esta ventana de 64 × 128 es una persona?». Para **detectar** (encontrar dónde están y cuántas) se lo aplica a **todas** las ventanas posibles:\n\n1. **Ventana deslizante** (*sliding window*): se recorre la imagen con un paso de unos pocos píxeles y se calcula el puntaje del clasificador en cada posición.\n2. **Pirámide de escalas**: como el objeto puede estar cerca o lejos, la imagen se achica una y otra vez (por ejemplo, un 5 % por nivel) y se repite el recorrido. Una ventana fija en una imagen achicada equivale a una ventana grande en la original.\n3. **Umbral**: se quedan las ventanas con puntaje alto. Alrededor de cada objeto hay muchas que se superponen.\n4. **Supresión de no máximos** (L-043): se ordena por puntaje y se descarta toda ventana que se superponga demasiado (IoU alta) con una ya elegida.\n5. **Evaluación**: una detección es correcta si su IoU con una caja real supera un umbral (0,5 es lo habitual) y con eso se calculan precisión, recall y la AP (L-063).\n\nAsí quedan conectadas las tres tareas de la materia. **Clasificar** es el paso 1 sobre una ventana; **detectar** es clasificar muchas ventanas y limpiar con NMS; **segmentar** es llevar la decisión al píxel, con umbral y componentes conexas (L-057), con morfología (arriba) o, ya con aprendizaje profundo, con una U-Net. El costo de la ventana deslizante es alto (miles de ventanas por imagen y por escala); por eso los detectores modernos (R-CNN, YOLO; L-043) comparten el cálculo de las características entre ventanas y proponen cajas en una sola pasada. La idea, sin embargo, es la misma."
+  },
+  {
+   "tipo": "diagrama",
+   "titulo": "Un detector clásico de punta a punta",
+   "mermaid": "flowchart LR\n  A[\"Imagen\"] --> P[\"Pirámide: la imagen en varias escalas\"]\n  P --> V[\"Ventana deslizante: recortes de tamaño fijo\"]\n  V --> H[\"HOG: gradientes, celdas, bloques, L2-Hys\"]\n  H --> S{\"¿Puntaje del SVM mayor que el umbral?\"}\n  S -- no --> X[\"Descartar\"]\n  S -- sí --> N[\"Supresión de no máximos\"]\n  N --> D[\"Cajas finales\"]\n  D --> E[\"IoU contra las cajas reales: precisión, recall y AP\"]\n  D --> T[\"Seguimiento con Kalman (L-822)\"]",
+   "pie": "Los negativos difíciles (ventanas de fondo que el SVM marca mal) se agregan al entrenamiento y se vuelve a entrenar, como hicieron Dalal y Triggs."
+  },
+  {
+   "tipo": "codigo",
+   "titulo": "hog_detector.py: HOG desde cero, SVM lineal y detección con ventana deslizante",
+   "lenguaje": "python",
+   "codigo": "import numpy as np\nfrom sklearn.svm import LinearSVC\nrng = np.random.default_rng(0)\n\ndef hog(P, celda=6, bins=9, eps=1e-6):\n    \"\"\"HOG al estilo Dalal y Triggs, en chico: gradiente [-1, 0, 1], orientación sin signo (0-180°),\n    votos repartidos entre los dos bins vecinos, bloques de 2 x 2 celdas que avanzan de a una celda, L2-Hys.\"\"\"\n    P = P.astype(float)\n    gx = np.zeros_like(P); gy = np.zeros_like(P)\n    gx[:, 1:-1] = P[:, 2:] - P[:, :-2]\n    gy[1:-1, :] = P[2:, :] - P[:-2, :]\n    mag = np.hypot(gx, gy)\n    ang = np.degrees(np.arctan2(gy, gx)) % 180\n    ny, nx = P.shape[0] // celda, P.shape[1] // celda\n    H = np.zeros((ny, nx, bins))\n    ancho = 180 / bins\n    pos = ang / ancho - 0.5                       # centros de bin en 10°, 30°, ..., 170°\n    b0 = np.floor(pos).astype(int); w1 = pos - b0\n    for i in range(ny):\n        for j in range(nx):\n            sl = (slice(i * celda, (i + 1) * celda), slice(j * celda, (j + 1) * celda))\n            m, a, w = mag[sl].ravel(), b0[sl].ravel(), w1[sl].ravel()\n            np.add.at(H[i, j], a % bins, m * (1 - w))\n            np.add.at(H[i, j], (a + 1) % bins, m * w)\n    out = []\n    for i in range(ny - 1):\n        for j in range(nx - 1):\n            v = H[i:i + 2, j:j + 2].ravel()\n            v = v / np.sqrt((v ** 2).sum() + eps)\n            v = np.minimum(v, 0.2)                    # L2-Hys: recortar en 0,2 y renormalizar\n            out.append(v / np.sqrt((v ** 2).sum() + eps))\n    return np.concatenate(out)\n\ndef objeto(lado=24, contraste=1.0):\n    \"\"\"El objeto a detectar: un marco cuadrado (como el borde de una caja vista desde arriba).\"\"\"\n    P = np.zeros((lado, lado)); P[4:20, 4:20] = 1; P[7:17, 7:17] = 0\n    return contraste * P\n\ndef fondo(alto, ancho):\n    \"\"\"Fondo con desorden: manchas redondas y rayas sueltas.\"\"\"\n    F = rng.normal(0.3, 0.05, (alto, ancho))\n    yy, xx = np.mgrid[0:alto, 0:ancho]\n    for _ in range(alto * ancho // 300):\n        cy, cx, r = rng.integers(0, alto), rng.integers(0, ancho), rng.integers(2, 6)\n        F[(yy - cy) ** 2 + (xx - cx) ** 2 < r * r] += rng.uniform(0.3, 0.7)\n    for _ in range(alto * ancho // 600):\n        f, c0, L = rng.integers(0, alto), rng.integers(0, ancho), rng.integers(5, 15)\n        F[f, c0:c0 + L] += 0.6\n    return F\n\n# 1) Largo del descriptor: el cálculo de Dalal y Triggs y el de la ventana chica de este ejemplo\nprint(\"ventana 64 x 128, celdas 8, bloques 2 x 2 con paso 8:\", (64 // 8 - 1) * (128 // 8 - 1) * 4 * 9, \"números\")\nprint(\"ventana 24 x 24, celdas 6, bloques 2 x 2 con paso 6: \", len(hog(np.zeros((24, 24)))), \"números\")\n\n# 2) Invariancia al contraste: el mismo marco con 100 % y con 30 % de contraste\na, b = hog(objeto(contraste=1.0) + 0.3), hog(objeto(contraste=0.3) + 0.3)\nprint(f\"coseno entre los HOG del marco claro y del apagado: {a @ b / np.linalg.norm(a) / np.linalg.norm(b):.3f}\")\n\n# 3) Entrenar un clasificador lineal con recortes positivos y negativos\ndef positivo():\n    F = fondo(24, 24); d = rng.integers(-2, 3, 2)\n    P = np.roll(np.roll(objeto(contraste=rng.uniform(0.4, 1.0)), d[0], 0), d[1], 1)\n    return np.where(P > 0, P + 0.2, F)\nX = [hog(positivo()) for _ in range(300)] + [hog(fondo(24, 24)) for _ in range(600)]\ny = [1] * 300 + [0] * 600\nsvm = LinearSVC(C=0.01, max_iter=5000).fit(X, y)\nXp = [hog(positivo()) for _ in range(200)] + [hog(fondo(24, 24)) for _ in range(200)]\nyp = [1] * 200 + [0] * 200\nprint(f\"exactitud en recortes nuevos: {svm.score(Xp, yp):.3f}\")\n\n# 4) Ventana deslizante sobre una escena, supresión de no máximos e IoU\nescena = fondo(96, 160)\nverdad = [(10, 20), (50, 70), (30, 120)]                     # esquina superior izquierda de cada objeto\nfor (r, c) in verdad:\n    P = objeto(contraste=0.8)\n    escena[r:r + 24, c:c + 24] = np.where(P > 0, P + 0.2, escena[r:r + 24, c:c + 24])\ncajas = []\nfor r in range(0, 96 - 24 + 1, 3):\n    for c in range(0, 160 - 24 + 1, 3):\n        s = svm.decision_function([hog(escena[r:r + 24, c:c + 24])])[0]\n        if s > 0:\n            cajas.append((s, r, c))\ndef iou(a, b):\n    ir = max(0, 24 - abs(a[0] - b[0])); ic = max(0, 24 - abs(a[1] - b[1]))\n    inter = ir * ic\n    return inter / (2 * 24 * 24 - inter)\ncajas.sort(reverse=True); finales = []\nfor s, r, c in cajas:\n    if all(iou((r, c), (r2, c2)) < 0.3 for _, r2, c2 in finales):\n        finales.append((s, r, c))\nprint(f\"ventanas evaluadas: {len(range(0, 73, 3)) * len(range(0, 137, 3))}, con puntaje > 0: {len(cajas)}, después de NMS: {len(finales)}\")\nfor s, r, c in finales:\n    mejor = max(iou((r, c), v) for v in verdad)\n    print(f\"  detección en ({r:2d}, {c:3d}) puntaje {s:5.2f}  IoU con el objeto real más cercano {mejor:.2f}\")\n",
+   "pie": "Un juguete con un objeto simple (un marco cuadrado) sobre un fondo con manchas y rayas. El descriptor del marco apagado es igual al del claro porque la normalización por bloque quita la escala del contraste. Las tres detecciones finales caen sobre los tres objetos reales, con IoU de 0,78 o más.",
+   "salida": "ventana 64 x 128, celdas 8, bloques 2 x 2 con paso 8: 3780 números\nventana 24 x 24, celdas 6, bloques 2 x 2 con paso 6:  324 números\ncoseno entre los HOG del marco claro y del apagado: 1.000\nexactitud en recortes nuevos: 1.000\nventanas evaluadas: 1150, con puntaje > 0: 48, después de NMS: 3\n  detección en (30, 120) puntaje  1.10  IoU con el objeto real más cercano 1.00\n  detección en ( 9,  18) puntaje  0.89  IoU con el objeto real más cercano 0.78\n  detección en (48,  69) puntaje  0.77  IoU con el objeto real más cercano 0.78"
+  },
+  {
+   "tipo": "texto",
+   "titulo": "Sustracción de fondo: lo que cambia sobre una escena que no cambia",
+   "md": "Con una **cámara fija** (un peaje, una cinta, la entrada de un depósito) hay un atajo para encontrar lo que se mueve sin entrenar ningún detector: aprender cómo se ve la escena vacía y marcar lo que se aparta de eso. El resultado es una **máscara de primer plano** (*foreground mask*). El tutorial de OpenCV describe el procedimiento en dos pasos: **inicializar** un modelo del fondo y **actualizarlo** para que siga los cambios de la escena, y aclara que el método supone cámara fija.\n\nCuatro maneras de hacerlo, de la más ingenua a la que se usa:\n\n- **Fondo fijo**: restar un cuadro tomado con la escena vacía. Falla apenas cambia la luz: en el código, con una luz que sube 0,1 % por cuadro, al final del video marca 170 píxeles falsos por cuadro.\n- **Diferencia entre cuadros consecutivos**: casi no tiene falsos, pero un objeto de color parejo solo cambia en sus bordes delantero y trasero; el interior se ve igual que en el cuadro anterior y no se marca (F1 de 0,14).\n- **Promedio móvil**: el fondo es un promedio exponencial de los cuadros, B ← (1 − α)·B + α·I. Sigue la luz, pero si aprende también de los píxeles del objeto, este deja una **estela** y el fondo queda contaminado.\n- **Gaussiana por píxel con actualización selectiva**: para cada píxel se guarda media y varianza, se marca como primer plano lo que se aleja más de k desvíos, y **solo se actualiza el fondo donde no hay objeto**. Se adapta a la luz, al ruido de cada zona y no se contamina. Es la idea de los modelos de mezcla de gaussianas, como el MOG2 que OpenCV usa por defecto (`cv.createBackgroundSubtractorMOG2`, con una alternativa KNN), que guardan varias gaussianas por píxel para fondos que alternan, como hojas que se mueven o una pantalla.\n\n**La tasa de aprendizaje α es un compromiso.** Con α grande el fondo se adapta rápido a la luz, pero un objeto que se queda quieto se **disuelve** en el fondo: con α = 0,2 pasa a ser fondo en 7 cuadros; con α = 0,01, en 138. Un auto estacionado en el peaje debería seguir detectado unos minutos, así que α se elige pensando en cuánto tiempo puede quedarse quieto algo que importa. El problema inverso es el **fantasma**: algo que estaba en el fondo y se fue deja un hueco que se marca como objeto hasta que el modelo lo aprende.\n\n**Después de la máscara** vienen las herramientas de arriba: apertura y cierre para limpiar, componentes conexas para separar objetos, una caja por componente y el filtro de Kalman de L-822 para seguirlos entre cuadros. Las sombras son el error clásico: oscurecen el fondo sin cambiarle el tono, y por eso MOG2 tiene una opción para marcarlas aparte comparando brillo y color, la misma separación que hace HSV."
+  },
+  {
+   "tipo": "formula",
+   "titulo": "Modelo gaussiano por píxel con actualización selectiva",
+   "tex": "\\text{objeto}(x) = \\big[\\,|I_t(x) - \\mu(x)| > k\\,\\sigma(x)\\,\\big], \\qquad \\text{si no es objeto:}\\quad \\mu \\leftarrow (1-\\alpha)\\mu + \\alpha I_t,\\quad \\sigma^2 \\leftarrow (1-\\alpha)\\sigma^2 + \\alpha (I_t - \\mu)^2",
+   "pie": "Un objeto quieto de brillo q sobre un fondo de brillo b se absorbe cuando |q − μ_n| = |q − b|·(1 − α)ⁿ baja del umbral (si se actualizara también donde hay objeto, como hace el promedio móvil simple)."
+  },
+  {
+   "tipo": "pasos",
+   "titulo": "Ejemplo resuelto a mano: cuántos cuadros tarda en desaparecer un objeto quieto",
+   "md": "Fondo de brillo 0,45, una caja de brillo 0,85 que se detiene, umbral de diferencia 0,1 y un promedio móvil que aprende de todo con α = 0,05.",
+   "pasos": [
+    "**Cuadro 1:** μ = 0,95 · 0,45 + 0,05 · 0,85 = 0,47. Diferencia con la caja: 0,38, mayor que 0,1: se sigue viendo.",
+    "**Regla general:** la diferencia se multiplica por 0,95 en cada cuadro: después de n cuadros vale 0,4 · 0,95ⁿ.",
+    "**Cuándo deja de verse:** 0,4 · 0,95ⁿ ≤ 0,1 ⟺ 0,95ⁿ ≤ 0,25 ⟺ n ≥ ln 0,25 / ln 0,95 = 27,03, o sea **28 cuadros**: a 25 cuadros por segundo, poco más de un segundo.",
+    "**Con α = 0,01:** n ≥ ln 0,25 / ln 0,99 = 137,9: 138 cuadros, unos 5,5 segundos. Con la actualización selectiva no pasa nunca, porque el píxel marcado como objeto no actualiza el fondo; a cambio, hay que tener una regla para incorporar lo que se quedó para siempre."
+   ]
+  },
+  {
+   "tipo": "codigo",
+   "titulo": "fondo.py: cuatro modelos de fondo sobre un video sintético con cambio de luz",
+   "lenguaje": "python",
+   "codigo": "import numpy as np\nrng = np.random.default_rng(3)\nH, W, T = 48, 64, 130\n\n# Video sintético de cámara fija: fondo con textura, la luz sube 0,1 % por cuadro, ruido de sensor\n# y una caja clara que cruza la escena de izquierda a derecha entre los cuadros 40 y 100.\nbase = 0.4 + 0.1 * rng.random((H, W))\ndef cuadro(t):\n    f = base * (1 + 0.001 * t) + rng.normal(0, 0.02, (H, W))\n    m = np.zeros((H, W), bool)\n    if 40 <= t < 100:\n        c = int((t - 40) * (W - 12) / 60)\n        m[18:30, c:c + 12] = True\n        f[m] = 0.85\n    return f, m\n\ndef f1(pred, real):\n    vp = (pred & real).sum(); fp = (pred & ~real).sum(); fn = (~pred & real).sum()\n    return 2 * vp / max(1, 2 * vp + fp + fn)\n\nalfa, k, umbral = 0.05, 4.0, 0.1\nf0, _ = cuadro(0)\nfijo = f0.copy(); anterior = f0.copy()\nprom_todo = f0.copy(); media = f0.copy(); var = np.full((H, W), 0.02 ** 2)\nmetodos = [\"fondo fijo (cuadro 0)\", \"cuadro anterior\", \"promedio móvil de todo\", \"gaussiana selectiva\"]\nres = {m: [] for m in metodos}; falsos = {m: 0 for m in metodos}\nfor t in range(1, T):\n    f, real = cuadro(t)\n    masc = {metodos[0]: np.abs(f - fijo) > umbral,\n            metodos[1]: np.abs(f - anterior) > umbral,\n            metodos[2]: np.abs(f - prom_todo) > umbral,\n            metodos[3]: np.abs(f - media) > k * np.sqrt(var)}\n    for m, p in masc.items():\n        if real.any():\n            res[m].append(f1(p, real))\n        if t >= 110:\n            falsos[m] += int(p.sum())                         # después de que el objeto se fue, todo es falso\n    anterior = f\n    prom_todo = (1 - alfa) * prom_todo + alfa * f             # aprende también del objeto\n    bg = ~masc[metodos[3]]                                    # la gaussiana solo aprende de lo que parece fondo\n    media[bg] = (1 - alfa) * media[bg] + alfa * f[bg]\n    var[bg] = (1 - alfa) * var[bg] + alfa * (f[bg] - media[bg]) ** 2\nfor m in metodos:\n    print(f\"{m:24s} F1 con el objeto: {np.mean(res[m]):.3f}   píxeles falsos por cuadro (t = 110 a 129): {falsos[m] / 20:7.1f}\")\n\n# El costo de una tasa grande: un objeto que se queda quieto se 'disuelve' en el fondo\nfor a in [0.01, 0.05, 0.2]:\n    m, quieto, pasos = 0.45, 0.85, 0\n    while abs(quieto - m) > umbral:\n        m = (1 - a) * m + a * quieto; pasos += 1\n    print(f\"alfa = {a:.2f}: un objeto quieto pasa a ser fondo en {pasos} cuadros\")\n",
+   "pie": "F1 de la máscara mientras el objeto cruza la escena y píxeles falsos por cuadro después de que se fue. El fondo fijo se rompe con la luz, la diferencia entre cuadros no ve el interior del objeto, el promedio que aprende de todo queda contaminado y la gaussiana selectiva da 0,996.",
+   "salida": "fondo fijo (cuadro 0)    F1 con el objeto: 0.910   píxeles falsos por cuadro (t = 110 a 129):   170.4\ncuadro anterior          F1 con el objeto: 0.137   píxeles falsos por cuadro (t = 110 a 129):     1.1\npromedio móvil de todo   F1 con el objeto: 0.776   píxeles falsos por cuadro (t = 110 a 129):     6.2\ngaussiana selectiva      F1 con el objeto: 0.996   píxeles falsos por cuadro (t = 110 a 129):     1.2\nalfa = 0.01: un objeto quieto pasa a ser fondo en 138 cuadros\nalfa = 0.05: un objeto quieto pasa a ser fondo en 28 cuadros\nalfa = 0.20: un objeto quieto pasa a ser fondo en 7 cuadros"
+  },
+  {
+   "tipo": "grafico",
+   "titulo": "Calidad de la máscara según el modelo de fondo",
+   "chart": {
+    "type": "bar",
+    "data": {
+     "labels": [
+      "Fondo fijo",
+      "Cuadro anterior",
+      "Promedio móvil de todo",
+      "Gaussiana selectiva"
+     ],
+     "datasets": [
+      {
+       "label": "F1 de la máscara con el objeto en escena",
+       "data": [
+        0.91,
+        0.137,
+        0.776,
+        0.996
+       ]
+      }
+     ]
+    },
+    "options": {
+     "scales": {
+      "y": {
+       "min": 0,
+       "max": 1
+      }
+     }
+    }
+   },
+   "pie": "Calculado con fondo.py: video de 48 × 64 y 130 cuadros, luz que sube 0,1 % por cuadro, ruido de sensor con desvío 0,02 y α = 0,05."
+  },
+  {
+   "tipo": "tabla",
+   "titulo": "Errores comunes",
+   "columnas": [
+    "Error",
+    "Qué pasa",
+    "Qué hacer"
+   ],
+   "filas": [
+    [
+     "Tratar la imagen de OpenCV como RGB",
+     "carga en BGR: rojo y azul quedan cambiados y los umbrales de color no andan",
+     "convertir con `cv.cvtColor(img, cv.COLOR_BGR2RGB)` o pensar todo en BGR"
+    ],
+    [
+     "Copiar umbrales de tono de otro programa",
+     "OpenCV usa H de 0 a 179; otros, de 0 a 360",
+     "normalizar la escala antes de comparar"
+    ],
+    [
+     "Umbralizar el tono de píxeles grises u oscuros",
+     "con S o V cerca de 0 el tono es ruido",
+     "exigir además un mínimo de saturación y de valor, como hace el ejemplo azul de OpenCV"
+    ],
+    [
+     "Elemento estructurante más grande que el detalle",
+     "la apertura borra partes finas del objeto (un tramo de 2 píxeles con una plantilla de 3)",
+     "elegirlo más grande que el ruido y más chico que el detalle más fino"
+    ],
+    [
+     "Filtrar en frecuencia con una máscara de bordes duros",
+     "aparece ringing junto a los bordes",
+     "usar una máscara gaussiana o suave"
+    ],
+    [
+     "Olvidar que la DFT es periódica",
+     "lo que sale por un borde entra por el otro y aparecen bordes falsos",
+     "rellenar con ceros o con el reflejo antes de transformar"
+    ],
+    [
+     "Usar HOG con objetos de cualquier tamaño en una sola escala",
+     "no detecta lo que está más cerca o más lejos",
+     "recorrer una pirámide de escalas"
+    ],
+    [
+     "Elegir la tasa del fondo sin pensar en el tiempo",
+     "los objetos que se detienen desaparecen de la máscara",
+     "calcular n = ln(umbral / contraste) / ln(1 − α) y fijar α según cuánto puede quedarse quieto algo importante"
+    ]
+   ]
+  },
+  {
+   "tipo": "texto",
+   "titulo": "Dónde se usa hoy y cómo se conecta con el aprendizaje profundo",
+   "md": "- **Preprocesamiento en sistemas con redes**: convertir a HSV o Lab, ecualizar, limpiar máscaras con morfología y descartar regiones chicas se sigue haciendo antes y después de una red, porque es barato y explicable.\n- **Visión embebida**: en una cámara con un microcontrolador o una placa chica, la sustracción de fondo con un modelo gaussiano corre en tiempo real donde una red de detección no entra. Es típico disparar la red solo cuando la máscara de movimiento dice que pasó algo.\n- **Industria**: el filtro de muesca saca la interferencia de iluminación en líneas de inspección; el sombrero de copa resalta rayones sobre superficies con brillo desparejo.\n- **De HOG a las CNN**: la primera capa de una CNN entrenada en ImageNet aprende filtros parecidos a detectores de bordes orientados, y el agrupamiento por celdas de HOG se parece al pooling. Saber HOG ayuda a entender qué aprende una red y por qué se la puede engañar con texturas.\n- **Fourier y redes**: la convolución por FFT acelera filtros grandes, y el análisis espectral explica por qué una red es sensible a ciertos patrones de alta frecuencia que el ojo no ve (L-641 trata los ejemplos adversarios).\n\nUn ejemplo argentino completo: un conteo de vehículos en un peaje con una cámara fija. La sustracción de fondo con gaussiana selectiva marca lo que se mueve, la apertura y el cierre limpian la máscara, las componentes conexas dan una caja por vehículo, un clasificador (HOG con SVM o una red chica) separa autos de camiones y el filtro de Kalman de L-822 sigue cada caja para contarla una sola vez al cruzar la línea."
+  },
+  {
+   "tipo": "ejercicio",
+   "titulo": "Ejercicio: color, morfología, Fourier, HOG y fondo",
+   "md": "Resolvelo con lápiz y comprobalo cambiando los números en los códigos de la lección.",
+   "pasos": [
+    "**(a)** Pasá a HSV el píxel (40, 160, 200) y decí qué color es. ¿Cuánto vale H en la escala de OpenCV?",
+    "**(b)** Aplicá un cierre con un elemento de 1 × 3 a la fila 0 1 1 0 1 1 1 0 0 0 1 1 0 (afuera de los bordes, 0). ¿Qué hueco se tapa y cuál no?",
+    "**(c)** Una foto escaneada de una revista tiene una trama que se repite cada 4 píxeles en horizontal en una imagen de 256 de ancho. ¿Dónde esperás los picos en el espectro centrado?",
+    "**(d)** ¿Cuántos números tiene el HOG de una ventana de 48 × 96 con celdas de 8, bloques de 2 × 2 celdas que avanzan una celda y 9 bins?",
+    "**(e)** Con fondo de brillo 0,3, un objeto de brillo 0,7 que se detiene, umbral 0,1 y α = 0,1 aprendiendo de todo, ¿en cuántos cuadros deja de verse?",
+    "**Solución (a).** Normalizado: (0,157; 0,627; 0,784). V = 0,784 (el azul es el máximo), mínimo 0,157, Δ = 0,627, S = 0,80. Como V = B, H = 60° · ((R − G)/Δ + 4) = 60° · (−0,75 + 4) = 195°: un celeste, entre cian (180°) y azul (240°). En la escala de OpenCV, H = 97,5, que se guarda redondeado a un entero.",
+    "**Solución (b).** Dilatación (contando posiciones desde 0): 1 1 1 1 1 1 1 1 0 1 1 1 1. El hueco de la posición 3 se llena porque sus vecinas valen 1; en el hueco largo, la 7 y la 9 se llenan por sus vecinas y solo la 8 queda en 0. Erosión de eso: cada posición sobrevive si ella y sus dos vecinas valen 1: 0 1 1 1 1 1 1 0 0 0 1 1 0. Se tapó el hueco de 1 píxel (posición 3); el de 3 píxeles (posiciones 7 a 9), más grande que la plantilla, volvió a quedar igual. Los extremos vuelven a 0 porque afuera se supone 0.",
+    "**Solución (c).** Repetir cada 4 píxeles en 256 son 256/4 = 64 ciclos por ancho: dos picos en la fila central, en las columnas −64 y +64 respecto del centro (más armónicos si la trama no es una senoide pura).",
+    "**Solución (d).** 48/8 = 6 y 96/8 = 12 celdas; bloques: 5 × 11 = 55; 55 · 36 = 1.980 números.",
+    "**Solución (e).** La diferencia empieza en 0,4 y se multiplica por 0,9 por cuadro: 0,4 · 0,9ⁿ ≤ 0,1 ⟺ n ≥ ln 0,25 / ln 0,9 = 13,2, o sea 14 cuadros."
+   ]
+  },
+  {
+   "tipo": "idea",
+   "titulo": "La idea clave",
+   "md": "Una imagen se puede mirar de varias maneras y cada una hace fácil un problema distinto. **HSV** separa el color de la luz y deja segmentar por tono. La **morfología** limpia máscaras con mínimos y máximos sobre una plantilla: apertura contra el ruido de afuera, cierre contra los agujeros de adentro. **Fourier** pasa a ondas: filtrar es multiplicar, el ruido periódico es un par de puntos y una máscara suave evita el ringing. **HOG** describe una ventana por las orientaciones de sus bordes en celdas normalizadas, y con un SVM, una ventana deslizante en varias escalas y NMS se vuelve un detector. Y con cámara fija, la **sustracción de fondo** con un modelo gaussiano por píxel y actualización selectiva encuentra lo que se mueve, listo para seguirlo con Kalman."
+  }
+ ],
+ "resumen": [
+  "El muestreo fija cuántos píxeles cubre un detalle y la cuantización cuántos niveles hay; el error de redondear con paso Δ vale Δ²/12.",
+  "HSV separa tono, saturación y valor: un cambio de luz mueve V y deja H y S iguales, por eso se segmenta por tono. En OpenCV, H va de 0 a 179 y las imágenes se cargan en BGR.",
+  "Erosión es el mínimo bajo la plantilla y dilatación el máximo; la apertura saca puntos sueltos, el cierre tapa agujeros y su diferencia da el contorno.",
+  "La DFT escribe la imagen como suma de ondas: las bajas frecuencias llevan la forma y las altas los bordes y el ruido. Convolucionar es multiplicar espectros.",
+  "Un pasa bajos ideal produce ringing (9,5 % de sobrepico en el ejemplo); uno gaussiano no. El ruido periódico se borra anulando sus dos picos con un filtro de muesca.",
+  "HOG: gradiente [−1, 0, 1], 9 bins sin signo, celdas de 8 × 8, bloques de 2 × 2 con L2-Hys; una ventana de 64 × 128 da 3.780 números para un SVM lineal.",
+  "Detectar es clasificar ventanas en una pirámide de escalas y limpiar con supresión de no máximos; se evalúa con IoU, precisión, recall y AP.",
+  "La sustracción de fondo con una gaussiana por píxel y actualización selectiva sigue la luz sin contaminarse; α grande hace desaparecer los objetos que se detienen."
+ ],
+ "glosario": [
+  {
+   "es": "Espacio de color HSV",
+   "en": "HSV color space",
+   "def": "Representación del color por tono, saturación y valor, que separa qué color es de cuánta luz tiene."
+  },
+  {
+   "es": "Morfología matemática",
+   "en": "mathematical morphology",
+   "def": "Operaciones sobre imágenes con un elemento estructurante, basadas en mínimos (erosión) y máximos (dilatación) del vecindario."
+  },
+  {
+   "es": "Transformada de Fourier",
+   "en": "Fourier transform",
+   "def": "Escribe una señal o una imagen como suma de ondas de distintas frecuencias, con su amplitud y su fase."
+  },
+  {
+   "es": "Convolución",
+   "en": "convolution",
+   "def": "Operación que reemplaza cada valor por una suma ponderada de sus vecinos; en frecuencia es un producto."
+  },
+  {
+   "es": "Histograma de gradientes orientados (HOG)",
+   "en": "histogram of oriented gradients",
+   "def": "Descriptor que cuenta, por celdas normalizadas, cuánta magnitud de gradiente hay en cada orientación."
+  },
+  {
+   "es": "Máquina de vectores de soporte",
+   "en": "support vector machine",
+   "def": "Clasificador que busca la frontera de mayor margen entre clases; la versión lineal es la que usa el detector HOG."
+  },
+  {
+   "es": "Supresión de no máximos",
+   "en": "non-maximum suppression",
+   "def": "Paso que deja, entre detecciones que se superponen, solo la de mayor puntaje."
+  },
+  {
+   "es": "Sustracción de fondo",
+   "en": "background subtraction",
+   "def": "Técnica que detecta lo que se mueve comparando cada cuadro con un modelo aprendido de la escena vacía, con cámara fija."
+  }
+ ],
+ "quiz": [
+  {
+   "pregunta": "Una pieza naranja pasa de luz normal a sombra y sus valores RGB caen a menos de la mitad. ¿Qué pasa con su tono H en HSV?",
+   "opciones": [
+    "Baja a la mitad, igual que los canales",
+    "Queda igual, porque los canales bajan en la misma proporción",
+    "Sube, porque la sombra agrega azul",
+    "Se vuelve indefinido, porque el píxel queda gris"
+   ],
+   "correcta": 1,
+   "explicacion": "Si R, G y B se multiplican por el mismo factor, cambian V y Δ en la misma proporción y el cociente que da el tono no cambia (ejemplo resuelto y color.py)."
+  },
+  {
+   "pregunta": "Una máscara tiene puntitos blancos sueltos afuera de los objetos. ¿Qué operación los saca sin achicar los objetos grandes?",
+   "opciones": [
+    "Un cierre: dilatación y después erosión",
+    "Una apertura: erosión y después dilatación",
+    "Solo una dilatación con plantilla grande",
+    "Un gradiente morfológico de la máscara"
+   ],
+   "correcta": 1,
+   "explicacion": "La erosión borra lo más chico que la plantilla y la dilatación posterior devuelve a los objetos grandes su tamaño; el cierre sirve para los agujeros de adentro."
+  },
+  {
+   "pregunta": "¿Por qué un pasa bajos ideal (un círculo duro en el espectro) deja ondas junto a los bordes?",
+   "opciones": [
+    "Porque elimina la componente continua de la imagen",
+    "Porque su equivalente en el espacio es una sinc con lóbulos",
+    "Porque la FFT pierde precisión numérica con imágenes chicas",
+    "Porque mezcla los canales de color al volver al espacio"
+   ],
+   "correcta": 1,
+   "explicacion": "Multiplicar por una ventana rectangular en frecuencia es convolucionar con una sinc en el espacio; sus lóbulos producen el ringing (9,5 % de sobrepico en fourier.py). Una máscara gaussiana no tiene lóbulos."
+  },
+  {
+   "pregunta": "En el HOG de Dalal y Triggs para una ventana de 64 × 128, ¿de dónde sale el número 3.780?",
+   "opciones": [
+    "De 8 × 16 celdas por 9 bins por 2 signos",
+    "De 105 bloques de 2 × 2 celdas con 9 bins cada una",
+    "De 64 × 128 píxeles divididos por 2,2",
+    "De 15 bloques por 7 escalas por 36 bins"
+   ],
+   "correcta": 1,
+   "explicacion": "Con celdas de 8 hay 8 × 16 celdas; los bloques de 2 × 2 que avanzan una celda caben 7 × 15 = 105 veces y cada uno aporta 4 · 9 = 36 números: 3.780."
+  },
+  {
+   "pregunta": "Un sistema de sustracción de fondo con promedio móvil y α = 0,2 deja de detectar un auto que se detiene al segundo. ¿Qué cambio lo arregla mejor?",
+   "opciones": [
+    "Subir α a 0,5 para que el fondo se adapte antes",
+    "Actualizar el fondo solo donde no hay objeto y bajar α",
+    "Restar siempre el primer cuadro del video",
+    "Restar el cuadro anterior en lugar del fondo"
+   ],
+   "correcta": 1,
+   "explicacion": "Con α = 0,2 un objeto quieto se absorbe en unos 7 cuadros. Bajar α lo demora y la actualización selectiva evita que el objeto contamine el fondo; el fondo fijo falla con la luz y la diferencia de cuadros no ve el interior (fondo.py)."
+  }
+ ],
+ "fuentes": [
+  {
+   "nombre": "FIUBA, Laboratorio de Sistemas Embebidos: Carrera de Especialización en Inteligencia Artificial",
+   "url": "https://lse-posgrados.fi.uba.ar/posgrados/especializaciones/ceia"
+  },
+  {
+   "nombre": "OpenCV: Changing Colorspaces (tutorial de Python)",
+   "url": "https://docs.opencv.org/4.x/df/d9d/tutorial_py_colorspaces.html"
+  },
+  {
+   "nombre": "OpenCV: Morphological Transformations (tutorial de Python)",
+   "url": "https://docs.opencv.org/4.x/d9/d61/tutorial_py_morphological_ops.html"
+  },
+  {
+   "nombre": "OpenCV: Fourier Transform (tutorial de Python)",
+   "url": "https://docs.opencv.org/4.x/de/dbc/tutorial_py_fourier_transform.html"
+  },
+  {
+   "nombre": "Dalal, N. y Triggs, B. (2005). Histograms of Oriented Gradients for Human Detection. CVPR",
+   "url": "https://www.cs.princeton.edu/courses/archive/fall19/cos429/papers/Dalal-cvpr05.pdf"
+  },
+  {
+   "nombre": "OpenCV: How to Use Background Subtraction Methods",
+   "url": "https://docs.opencv.org/4.x/d1/dc5/tutorial_background_subtraction.html"
+  }
+ ],
+ "verificado": "2026-12-25"
+}

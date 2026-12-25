@@ -1,0 +1,428 @@
+{
+  "id": "L-945",
+  "titulo": "GAN en la práctica y aprender con un clasificador: bucle alternado y pérdida no saturante, colapso, WGAN-GP, GAN condicional, BiGAN, CycleGAN y estimación contrastiva de ruido (NCE) para modelos basados en energía",
+  "subtitulo": "Vas a poder entrenar una GAN sabiendo por qué se rompe, condicionarla, traducir entre dominios sin pares y usar el mismo truco del clasificador para entrenar modelos de energía.",
+  "modulo": "Aprendizaje profundo",
+  "minutos": 60,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Escribir el **bucle alternado** de una GAN y calcular por qué la pérdida **no saturante** da más gradiente al principio",
+    "Reconocer el **colapso** cuando el discriminador no va al ritmo del generador y explicar la **penalización del gradiente** de WGAN-GP",
+    "Explicar la **GAN condicional** y cómo **BiGAN** aprende un codificador",
+    "Entrenar una traducción sin pares con **consistencia de ciclo** y explicar AlignFlow",
+    "Entrenar un modelo sin normalizar con **NCE** y explicar por qué log Z se aprende como un parámetro"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en esta lección",
+      "md": "En L-040 viste la teoría de las GAN: el juego minimax, el discriminador óptimo D* = p_datos/(p_datos + p_G), la divergencia de Jensen-Shannon, las f-GAN y la WGAN. En L-603, los modelos basados en energía (EBM) y su función de partición. Esta lección completa lo que **Stanford CS236** enseña sobre GAN en la práctica y lo conecta con el entrenamiento de EBM:\n\n1. **Entrenar** una GAN de verdad: el bucle alternado, por qué se usa la pérdida **no saturante** y qué pasa cuando el discriminador no va al ritmo del generador (el **colapso**).\n2. **Estabilizar**: la penalización del gradiente de **WGAN-GP**.\n3. **Condicionar** la generación con una etiqueta (**GAN condicional**).\n4. **Inferir el latente** de un dato con **BiGAN**.\n5. **Traducir entre dominios sin pares** con **CycleGAN** y su consistencia de ciclo (y AlignFlow y StarGAN).\n6. **Estimación contrastiva de ruido (NCE)**: la misma idea de «un clasificador distingue reales de otra cosa», usada para entrenar un EBM y estimar su constante de normalización.\n\nTodos los juguetes corren en NumPy y se pueden seguir a mano."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "1. El bucle de entrenamiento y la pérdida no saturante",
+      "md": "Una GAN alterna dos pasos con minilotes:\n\n1. **Discriminador**: con muestras reales y falsas (G(z) con z ~ N(0, I)), subir log D(x_real) + log(1 − D(G(z))). Es una **regresión logística** de «real contra falso».\n2. **Generador**: con muestras nuevas de z, mover G para que D se equivoque.\n\nEl paper original alterna **k pasos de D por cada paso de G** y usa k = 1, la opción más barata; optimizar D del todo en cada paso sería caro y podría sobreajustar.\n\n**Saturante contra no saturante.** El objetivo minimax le pide a G bajar log(1 − D(G(z))). Al principio G es malo, D rechaza sus muestras con confianza (D(G(z)) ≈ 0) y esa pérdida **se satura**: su derivada respecto del logit de D vale −D, casi cero. Por eso Goodfellow y otros proponen que G **suba log D(G(z))**, que tiene el mismo punto fijo y da **gradientes mucho más fuertes al principio**: su derivada respecto del logit vale −(1 − D), casi −1 cuando D rechaza.\n\n**El discriminador tiene que ir al ritmo.** Toda la teoría de L-040 supone un D óptimo. El paper advierte el «escenario Helvetica»: si G se entrena demasiado sin actualizar D, termina mandando demasiados z al mismo x y pierde diversidad; por eso **D y G tienen que estar sincronizados**. El juguete que sigue muestra las dos caras: con un D casi óptimo en cada paso, G aprende la distribución; con un D que se actualiza de a pasitos y queda atrasado, G colapsa a un punto."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Una GAN que aprende una normal, y la misma GAN con el discriminador atrasado",
+      "codigo": "import numpy as np\nrng = np.random.default_rng(0)\n\ndef phi(x):        # rasgos del discriminador: con [1, x, x²] puede escribir el log-cociente exacto de dos normales\n    return np.stack([np.ones_like(x), x, x * x], axis=1)\n\ndef sig(t):\n    return 1 / (1 + np.exp(-np.clip(t, -30, 30)))\n\ndef ajustar_D(xr, xf, w, iters=5):\n    \"\"\"Discriminador casi óptimo: regresión logística real contra falso, resuelta con Newton (IRLS).\"\"\"\n    X = np.vstack([phi(xr), phi(xf)]); y = np.r_[np.ones(len(xr)), np.zeros(len(xf))]\n    for _ in range(iters):\n        p = sig(X @ w)\n        H = X.T @ (X * (p * (1 - p))[:, None]) / len(y) + 1e-4 * np.eye(3)\n        w = w - np.linalg.solve(H, X.T @ (p - y) / len(y) + 1e-4 * w)\n    return w\n\ndef paso_D_chico(xr, xf, w, lr=0.05):\n    \"\"\"Un solo paso de gradiente del discriminador, como en un entrenamiento apurado.\"\"\"\n    g = -((1 - sig(phi(xr) @ w))[:, None] * phi(xr)).mean(0) + (sig(phi(xf) @ w)[:, None] * phi(xf)).mean(0)\n    return w - lr * g / (1 + np.linalg.norm(g))\n\ndef entrenar(actualizar_D, pasos=800, lr=0.05):\n    w, a, b = np.zeros(3), 1.0, 0.0                      # generador G(z) = a·z + b; datos reales N(4; 0,5²)\n    for _ in range(pasos):\n        xr = rng.normal(4.0, 0.5, 1024); z = rng.normal(0, 1, 1024); xf = a * z + b\n        w = actualizar_D(xr, xf, w)\n        d = sig(phi(xf) @ w)\n        dx = -(1 - d) * (w[1] + 2 * w[2] * xf)          # gradiente de la pérdida no saturante -log D(G(z))\n        a -= lr * np.mean(dx * z); b -= lr * np.mean(dx)\n    return b, abs(a)\n\n# 1) Al principio, con un discriminador que ya rechaza los falsos: ¿cuánto gradiente recibe el generador?\nxr = rng.normal(4.0, 0.5, 4096); xf = rng.normal(0, 1, 4096)\nw = ajustar_D(xr, xf, np.zeros(3), iters=20)\nd = sig(phi(xf) @ w); dl = w[1] + 2 * w[2] * xf\nprint(f\"D medio en los falsos: {d.mean():.4f}\")\nprint(f\"|gradiente| medio para G: saturante log(1 - D) = {np.mean(np.abs(d * dl)):.2e} | no saturante -log D = {np.mean(np.abs((1 - d) * dl)):.2e}\")\n# 2) Entrenar con un discriminador casi óptimo en cada paso, y con uno que va atrasado\nprint(\"D casi óptimo en cada paso:  generador N(%.3f; %.3f²)\" % entrenar(ajustar_D))\nprint(\"un paso chico de D por paso: generador N(%.3f; %.3f²)\" % entrenar(paso_D_chico, pasos=3000))",
+      "salida": "D medio en los falsos: 0.0081\n|gradiente| medio para G: saturante log(1 - D) = 4.42e-02 | no saturante -log D = 1.66e+00\nD casi óptimo en cada paso:  generador N(3.997; 0.498²)\nun paso chico de D por paso: generador N(4.051; 0.000²)",
+      "pie": "Solo NumPy. Datos N(4; 0,5²); generador G(z) = a·z + b; discriminador logístico sobre [1, x, x²], que puede escribir el log-cociente exacto de dos normales. Parte 1: con D ya entrenado contra G = N(0, 1), D medio en los falsos es 0,008 y el gradiente que recibe G es 37 veces más chico con la pérdida saturante (0,044 contra 1,66). Parte 2: si D se ajusta casi al óptimo en cada paso (Newton sobre la regresión logística), G llega a N(3,997; 0,498²). Con un solo paso chico de D por paso de G, la media se ubica bien pero el desvío se va a cero: **colapso** a un punto."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Cuánto gradiente recibe el generador según D(G(z))",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "0,01",
+            "0,05",
+            "0,1",
+            "0,2",
+            "0,3",
+            "0,5",
+            "0,7",
+            "0,9"
+          ],
+          "datasets": [
+            {
+              "label": "Saturante, log(1 − D): |∂/∂logit| = D",
+              "data": [
+                0.01,
+                0.05,
+                0.1,
+                0.2,
+                0.3,
+                0.5,
+                0.7,
+                0.9
+              ]
+            },
+            {
+              "label": "No saturante, −log D: |∂/∂logit| = 1 − D",
+              "data": [
+                0.99,
+                0.95,
+                0.9,
+                0.8,
+                0.7,
+                0.5,
+                0.3,
+                0.1
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "D(G(z)): lo que el discriminador cree de la muestra falsa"
+              }
+            },
+            "y": {
+              "min": 0,
+              "max": 1
+            }
+          }
+        }
+      },
+      "pie": "Calculado con las derivadas de las dos pérdidas respecto del logit de D. Al principio del entrenamiento D(G(z)) está cerca de 0: ahí la saturante casi no empuja y la no saturante empuja con fuerza."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: los dos gradientes del generador",
+      "md": "Una muestra falsa recibe D(G(z)) = 0,02, con logit ℓ = log(0,02/0,98) ≈ −3,89. El logit de D crece 1,5 por cada unidad que se mueve x hacia la derecha (∂ℓ/∂x = 1,5).",
+      "pasos": [
+        "**Saturante.** L = log(1 − σ(ℓ)). ∂L/∂ℓ = −σ(ℓ) = −0,02. Por la regla de la cadena, ∂L/∂x = −0,02 · 1,5 = **−0,03**.",
+        "**No saturante.** L = −log σ(ℓ). ∂L/∂ℓ = −(1 − σ(ℓ)) = −0,98. ∂L/∂x = −0,98 · 1,5 = **−1,47**.",
+        "**Comparación.** Las dos piden mover x hacia la derecha (gradiente negativo de una pérdida a minimizar), pero la no saturante empuja **49 veces** más: 0,98/0,02.",
+        "**Cuando G ya engaña.** Con D(G(z)) = 0,9 se invierte: la saturante da −0,9 · 1,5 = −1,35 y la no saturante −0,1 · 1,5 = −0,15. Pero en ese punto el entrenamiento ya avanzó; lo que importa es poder arrancar.",
+        "**Por qué el mismo punto fijo.** Las dos pérdidas son mínimas cuando D(G(z)) es lo más alto posible; con el D óptimo, el equilibrio sigue siendo p_G = p_datos y D = 1/2."
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "2. Estabilizar: WGAN con penalización del gradiente",
+      "md": "En L-040 viste que la **WGAN** reemplaza la Jensen-Shannon por la distancia de Wasserstein, que da gradientes útiles aunque las distribuciones no se superpongan, y que necesita un **crítico 1-Lipschitz**. La WGAN original lo forzaba **recortando los pesos**. Gulrajani y otros (2017) encontraron que el recorte es la causa principal de que la WGAN a veces genere muestras malas o no converja, y propusieron **WGAN-GP**: en vez de recortar, **penalizar la norma del gradiente del crítico respecto de su entrada**, evaluada en puntos tomados sobre rectas entre muestras reales y generadas, con peso **λ = 10**.\n\nAsí entrenaron en forma estable muchas arquitecturas casi sin ajustar hiperparámetros, incluidas ResNet de 101 capas y modelos de lenguaje sobre datos discretos, con muestras de buena calidad en CIFAR-10 y LSUN."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "Objetivo del crítico en WGAN-GP",
+      "tex": "\\max_{\\phi}\\; \\mathbb{E}_{x\\sim p_{\\text{datos}}}[f_\\phi(x)] - \\mathbb{E}_{z}[f_\\phi(G(z))] - \\lambda\\, \\mathbb{E}_{\\hat x}\\Big[\\big(\\|\\nabla_{\\hat x} f_\\phi(\\hat x)\\|_2 - 1\\big)^2\\Big], \\qquad \\hat x = \\epsilon\\, x + (1 - \\epsilon)\\, G(z),\\ \\ \\epsilon \\sim U[0, 1]",
+      "pie": "Los dos primeros términos estiman la distancia de Wasserstein por la dualidad de Kantorovich-Rubinstein (L-040). El tercero empuja la norma del gradiente del crítico hacia 1 donde importa: entre los datos y las muestras. El generador minimiza −E[f(G(z))]."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "3. Condicionar y 4. inferir el latente: GAN condicional y BiGAN",
+      "md": "**GAN condicional.** Para generar «un 7» y no un dígito cualquiera, se le da una **condición y** (una etiqueta, un texto, otra imagen) **al generador y al discriminador**: G(z, y) genera y D(x, y) juzga si x es real **y** corresponde a y. El paper que lo propuso generó dígitos de MNIST según su clase y probó, en forma preliminar, generar etiquetas descriptivas para imágenes, incluso etiquetas que no estaban en el entrenamiento. Es la base de casi toda la generación controlada (texto a imagen, imagen a imagen con pares).\n\n**Inferir el latente.** Un VAE tiene un codificador que da z para cada x; una GAN no: el generador no es invertible. La clase de CS236 da dos salidas. La simple: usar las activaciones de la penúltima capa del **discriminador** como rasgos. La otra es **BiGAN** (Donahue, Krähenbühl y Darrell): se agrega un **codificador E: x → z** y el discriminador ya no mira datos sueltos sino **pares**: tiene que distinguir (z, G(z)) de (E(x), x). Al equilibrio, E y G son inversos uno del otro. Después del entrenamiento, G genera y E da representaciones, que resultaron útiles para tareas supervisadas y competitivas con el aprendizaje de rasgos no supervisado y autosupervisado de la época (L-038)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "5. Traducir sin pares: CycleGAN",
+      "md": "Querés convertir fotos de verano en fotos de invierno, pero no tenés **pares** de la misma escena en las dos estaciones. **CycleGAN** aprende igual:\n\n- Un generador **G: X → Y** con una pérdida adversaria que hace que G(x) sea indistinguible de las fotos reales de Y (discriminador D_Y).\n- Eso solo está **subdeterminado**: muchísimas funciones mandan la distribución de X a la de Y. Por eso se aprende también **F: Y → X** (con D_X) y se agrega la **consistencia de ciclo**: ir y volver tiene que devolver la imagen original, F(G(x)) ≈ x y G(F(y)) ≈ y.\n- La pérdida total son los dos términos adversarios más **λ veces** la pérdida L1 de los dos ciclos.\n\nLo mostraron en transferencia de estilo de colecciones, transfiguración de objetos, cambio de estación y mejora de fotos. La clase de CS236 agrega dos ideas: **AlignFlow**, que usa un **flujo normalizante** (L-603) como G, así F = G⁻¹ sale gratis, el ciclo es **exacto** y se puede entrenar con máxima verosimilitud, con pérdida adversaria o con las dos; y **StarGAN**, que extiende la traducción a **varios dominios** con un solo modelo."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Las pérdidas de CycleGAN",
+      "mermaid": "flowchart LR\n  X[\"Foto del dominio X: verano\"] --> G[\"G: X a Y\"]\n  G --> GX[\"G de x: invierno falso\"]\n  GX --> DY{\"D_Y: ¿parece un invierno real?\"}\n  GX --> F[\"F: Y a X\"]\n  F --> FGX[\"F de G de x\"]\n  FGX --> C[\"Ciclo: distancia L1 con x\"]\n  X --> C\n  Y[\"Foto del dominio Y: invierno\"] --> F2[\"F: Y a X\"]\n  F2 --> DX{\"D_X: ¿parece un verano real?\"}",
+      "pie": "El otro ciclo, G(F(y)) ≈ y, es simétrico. Sin el ciclo, G podría mandar cualquier verano a cualquier invierno."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Sin pares: con y sin consistencia de ciclo",
+      "codigo": "import numpy as np\nrng = np.random.default_rng(1)\n\ndef phi(x):\n    return np.stack([np.ones_like(x), x, x * x], axis=1)\n\ndef sig(t):\n    return 1 / (1 + np.exp(-np.clip(t, -30, 30)))\n\ndef ajustar_D(real, falso, w, iters=5):\n    X = np.vstack([phi(real), phi(falso)]); y = np.r_[np.ones(len(real)), np.zeros(len(falso))]\n    for _ in range(iters):\n        p = sig(X @ w)\n        H = X.T @ (X * (p * (1 - p))[:, None]) / len(y) + 1e-2 * np.eye(3)\n        w = w - np.linalg.solve(H, X.T @ (p - y) / len(y) + 1e-2 * w)\n    return w\n\ndef grad_adv(w, x):                     # gradiente de -log D(x) respecto de x\n    return -(1 - sig(phi(x) @ w)) * (w[1] + 2 * w[2] * x)\n\ndef cyclegan(lam, pasos=3000, lr=0.01):\n    \"\"\"Dominio X ~ N(0, 1) y dominio Y ~ N(5; 2²), SIN pares. G: X -> Y y F: Y -> X, las dos afines.\"\"\"\n    g = np.array([0.5, 0.0]); f = np.array([-0.5, 0.0])           # [pendiente, ordenada]; F arranca con el signo \"al revés\"\n    wy, wx = np.zeros(3), np.zeros(3)\n    for _ in range(pasos):\n        x = rng.normal(0, 1, 512); y = rng.normal(5, 2, 512)\n        gx, fy = g[0] * x + g[1], f[0] * y + f[1]\n        wy, wx = ajustar_D(y, gx, wy), ajustar_D(x, fy, wx)\n        dg = grad_adv(wy, gx); df = grad_adv(wx, fy)             # pérdidas adversarias\n        gr_g = np.array([np.mean(dg * x), np.mean(dg)]); gr_f = np.array([np.mean(df * y), np.mean(df)])\n        # consistencia de ciclo con L1: |F(G(x)) - x| + |G(F(y)) - y|\n        r1 = f[0] * gx + f[1] - x; s1 = np.sign(r1)\n        r2 = g[0] * fy + g[1] - y; s2 = np.sign(r2)\n        gr_g += lam * np.array([np.mean(s1 * f[0] * x) + np.mean(s2 * fy), np.mean(s1 * f[0]) + np.mean(s2)])\n        gr_f += lam * np.array([np.mean(s1 * gx) + np.mean(s2 * g[0] * y), np.mean(s1) + np.mean(s2 * g[0])])\n        g -= lr * gr_g; f -= lr * gr_f\n    x = rng.normal(0, 1, 20000)\n    gx = g[0] * x + g[1]\n    return g, f, gx.mean(), gx.std(), np.mean(np.abs(f[0] * gx + f[1] - x))\n\nfor lam in (0.0, 0.5):\n    g, f, m, s, ciclo = cyclegan(lam)\n    print(f\"λ = {lam}: G(x) = {g[0]:+.2f}·x {g[1]:+.2f} -> G(X) ~ N({m:.2f}; {s:.2f}²) | F(y) = {f[0]:+.2f}·y {f[1]:+.2f} | error de ciclo medio {ciclo:.3f}\")",
+      "salida": "λ = 0.0: G(x) = +2.04·x +4.75 -> G(X) ~ N(4.77; 2.04²) | F(y) = -0.48·y +2.39 | error de ciclo medio 1.586\nλ = 0.5: G(x) = +1.78·x +4.78 -> G(X) ~ N(4.79; 1.78²) | F(y) = +0.55·y -2.60 | error de ciclo medio 0.052",
+      "pie": "Solo NumPy. X ~ N(0, 1) e Y ~ N(5; 2²), sin pares; G y F son afines y cada discriminador es casi óptimo. Sin ciclo (λ = 0), G aprende bien la distribución de Y y F la de X, pero **no son inversas**: F tiene pendiente negativa, así que F(G(x)) ≈ −x y el error de ciclo medio es 1,59. Con λ = 0,5, F se alinea con G y el error baja a 0,05. El precio en el juguete: el ciclo tira el desvío de G(X) un poco por debajo de 2; λ balancea las dos cosas."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "6. El mismo truco para los EBM: estimación contrastiva de ruido",
+      "md": "Un modelo basado en energía (L-603) es p_θ(x) = e^{f_θ(x)}/Z(θ), con una **función de partición** Z(θ) = ∫e^{f_θ(x)}dx imposible de calcular en alta dimensión. La clase 12 de CS236 repasa cómo entrenarlo sin Z: **divergencia contrastiva** (necesita muestrear con MCMC, lento en alta dimensión), **score matching** (sin muestrear, pero con la traza de un hessiano) y **estimación contrastiva de ruido (NCE)**.\n\n**NCE** (Gutmann y Hyvärinen, 2010) convierte el problema en **clasificar**: se elige una distribución de **ruido** p_n fácil de muestrear y con densidad conocida, y se entrena una regresión logística para distinguir datos de ruido, con el discriminador\n\n**D(x) = p_θ(x)/(p_θ(x) + p_n(x)) = e^{f_θ(x)}/(e^{f_θ(x)} + Z·p_n(x))**.\n\nLa clave: **log Z se trata como un parámetro más** y se aprende junto con θ. Se maximiza E_datos[log D] + E_ruido[log(1 − D)], igual que el discriminador de una GAN. Como el discriminador óptimo es D* = p_datos/(p_datos + p_n), en el óptimo **p_θ = p_datos** y el Z aprendido es la verdadera constante de normalización. El paper muestra que el estimador es **consistente** y, comparado en un modelo ICA con score matching, divergencia contrastiva y máxima verosimilitud con muestreo por importancia, encontró el mejor balance entre eficiencia computacional y estadística.\n\n**Cerrar el círculo con las GAN.** Si el ruido es fijo, es NCE. Si el ruido se **aprende** y es un **flujo** (densidad calculable y fácil de muestrear), se obtiene la **estimación contrastiva con flujo**: el flujo hace de generador y se mueve hacia los datos, minimizando una Jensen-Shannon. Y entrenar un EBM con una distribución variacional q_φ que da una cota de log Z también es un juego adversario: max_θ min_φ E_datos[f_θ] − E_q[f_θ] − H(q_φ)."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "Objetivo de NCE con log Z como parámetro",
+      "tex": "\\max_{\\theta,\\,Z}\\; \\mathbb{E}_{x\\sim p_{\\text{datos}}}\\big[\\log D_{\\theta,Z}(x)\\big] + \\mathbb{E}_{x\\sim p_n}\\big[\\log(1 - D_{\\theta,Z}(x))\\big], \\qquad D_{\\theta,Z}(x) = \\sigma\\big(f_\\theta(x) - \\log Z - \\log p_n(x)\\big)",
+      "pie": "σ es la sigmoide. Escrito así es una regresión logística cuyo logit es log p_θ(x) − log p_n(x): por eso se calcula en forma estable con logsumexp. En el óptimo, p_θ = p_datos y Z es la constante de normalización de e^{f_θ}."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "NCE: aprender un modelo sin normalizar y su constante",
+      "codigo": "import numpy as np\nrng = np.random.default_rng(2)\n\n# Modelo de energía SIN normalizar: f_θ(x) = -(x - μ)² / (2 s²). Su Z(θ) no se usa: se aprende c = -log Z como un parámetro más.\ndatos = rng.normal(1.5, 0.7, 5000)                     # la distribución real (desconocida para el modelo)\nruido = rng.normal(0.0, 2.0, 5000)                     # distribución de ruido p_n, conocida y fácil de muestrear\nlog_pn = lambda x: -0.5 * (x / 2.0) ** 2 - np.log(2.0 * np.sqrt(2 * np.pi))\n\ndef logit(x, th):                                      # log p_θ(x) - log p_n(x), con log p_θ = f_θ + c\n    mu, log_s, c = th\n    return -(x - mu) ** 2 / (2 * np.exp(2 * log_s)) + c - log_pn(x)\n\ndef sig(t):\n    return 1 / (1 + np.exp(-np.clip(t, -30, 30)))\n\nth = np.array([0.0, 0.0, 0.0])\nfor paso in range(1001):\n    # NCE: regresión logística \"dato contra ruido\"; D(x) = p_θ(x) / (p_θ(x) + p_n(x)) = sigmoide(logit)\n    dr, dn = sig(logit(datos, th)), sig(logit(ruido, th))\n    mu, log_s, c = th; s2 = np.exp(2 * log_s)\n    def dlogit(x):                                     # derivadas del logit respecto de (μ, log s, c)\n        return np.stack([(x - mu) / s2, (x - mu) ** 2 / s2, np.ones_like(x)], axis=1)\n    g = ((1 - dr)[:, None] * dlogit(datos)).mean(0) - (dn[:, None] * dlogit(ruido)).mean(0)\n    th += 0.05 * g                                     # ascenso: maximizar E_datos[log D] + E_ruido[log(1 - D)]\n    if paso in (0, 50, 200, 1000):\n        print(f\"paso {paso:4d}: μ = {th[0]:.3f}, s = {np.exp(th[1]):.3f}, c = {th[2]:.3f}\")\nmu, log_s, c = th\nprint(f\"c aprendido = {c:.3f} | -log Z verdadero de esa f: -log(s·√(2π)) = {-np.log(np.exp(log_s) * np.sqrt(2 * np.pi)):.3f}\")\nprint(f\"media y desvío de los datos: {datos.mean():.3f}, {datos.std():.3f}\")",
+      "salida": "paso    0: μ = 0.032, s = 1.023, c = -0.011\npaso   50: μ = 1.081, s = 0.788, c = -0.502\npaso  200: μ = 1.496, s = 0.696, c = -0.572\npaso 1000: μ = 1.496, s = 0.696, c = -0.572\nc aprendido = -0.572 | -log Z verdadero de esa f: -log(s·√(2π)) = -0.557\nmedia y desvío de los datos: 1.500, 0.701",
+      "pie": "Solo NumPy. El modelo es f_θ(x) = −(x − μ)²/(2s²) más un parámetro c = −log Z, sin normalizar nada a mano; el ruido es N(0; 2²). La regresión logística «dato contra ruido» encuentra μ = 1,496 y s = 0,696 (los datos tienen 1,500 y 0,701) y un c = −0,572, cerca del −log Z verdadero de esa f (−0,557). Nadie calculó una integral: la normalización salió de clasificar."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Clasificadores que entrenan modelos generativos",
+      "columnas": [
+        "Método",
+        "Qué distingue el clasificador",
+        "Qué se aprende",
+        "Detalle clave"
+      ],
+      "filas": [
+        [
+          "GAN (no saturante)",
+          "Datos contra G(z)",
+          "Un generador sin densidad",
+          "G sube log D(G(z)); D sincronizado con G"
+        ],
+        [
+          "WGAN-GP",
+          "Datos contra G(z), con un crítico",
+          "Un generador, distancia de Wasserstein",
+          "Penalización (‖∇f‖ − 1)² con λ = 10"
+        ],
+        [
+          "GAN condicional",
+          "(x, y) reales contra (G(z, y), y)",
+          "Generación controlada por y",
+          "La condición entra a G y a D"
+        ],
+        [
+          "BiGAN",
+          "(E(x), x) contra (z, G(z))",
+          "Generador y codificador inversos",
+          "Rasgos útiles para tareas supervisadas"
+        ],
+        [
+          "CycleGAN",
+          "Cada dominio: real contra traducido",
+          "Traducción sin pares en los dos sentidos",
+          "Ciclo L1 con peso λ"
+        ],
+        [
+          "NCE",
+          "Datos contra ruido fijo",
+          "Un EBM y su log Z",
+          "log Z es un parámetro más"
+        ],
+        [
+          "Contrastiva con flujo",
+          "Datos contra un flujo aprendido",
+          "Un EBM y un flujo",
+          "El flujo minimiza una Jensen-Shannon"
+        ]
+      ],
+      "pie": "Síntesis de las clases 10 y 12 de CS236 y de los papers de las fuentes."
+    },
+    {
+      "tipo": "analogia",
+      "titulo": "El catador y el bodeguero",
+      "md": "Una GAN es un bodeguero que aprende a imitar un vino probando contra un catador que va mejorando: si el catador se duerme, el bodeguero encuentra **un** vino que lo engaña y hace solo ese (colapso); si el catador es implacable desde el primer día y solo dice «no», el bodeguero no sabe para dónde ir (saturación). NCE es el mismo catador entrenado para distinguir el vino de verdad de un jugo de uva cualquiera que siempre sabés cómo es: aprender a separarlos te enseña cómo es el vino, y de paso cuánto «pesa» en total. CycleGAN es un traductor que no tiene diccionario bilingüe, pero sabe que si traduce al inglés y vuelve al castellano tiene que quedar la misma frase."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Errores comunes",
+      "columnas": [
+        "Error",
+        "Qué pasa",
+        "Qué hacer"
+      ],
+      "filas": [
+        [
+          "Usar la pérdida saturante para G",
+          "Al principio casi no hay gradiente",
+          "Pérdida no saturante −log D(G(z))"
+        ],
+        [
+          "Dejar que D quede atrasado o que G se adelante",
+          "Oscilaciones y colapso de modos",
+          "Sincronizar pasos y tasas; mirar la diversidad, no solo las mejores muestras"
+        ],
+        [
+          "Recortar pesos en WGAN",
+          "Muestras malas o falta de convergencia",
+          "Penalización del gradiente (WGAN-GP)"
+        ],
+        [
+          "CycleGAN sin término de ciclo",
+          "Traduce a la distribución correcta pero cualquier x a cualquier y",
+          "Consistencia de ciclo con λ ajustado"
+        ],
+        [
+          "Elegir un ruido de NCE muy distinto de los datos",
+          "La clasificación es trivial y el gradiente no informa",
+          "Ruido que se superponga con los datos, o aprenderlo (contrastiva con flujo)"
+        ],
+        [
+          "Medir una GAN con su pérdida",
+          "La pérdida del juego no dice si las muestras mejoran",
+          "FID y diversidad sobre miles de muestras (L-040)"
+        ]
+      ],
+      "pie": "Elaboración propia a partir de las lecturas."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: gradientes, ciclos y NCE",
+      "md": "Los puntos 1 y 2 salen a mano; el resto, con el código.",
+      "pasos": [
+        "Una muestra falsa tiene D(G(z)) = 0,05 y ∂ℓ/∂x = −2. Calculá ∂L/∂x con la pérdida saturante y con la no saturante. ¿Hacia dónde se mueve x?",
+        "En CycleGAN con G(x) = 2x + 5 y F(y) = (y − 5)/2, ¿cuánto vale el error de ciclo? ¿Y con F(y) = −(y − 5)/2? ¿Cuál de las dos F reproduce bien la distribución N(0, 1) a partir de Y ~ N(5; 2²)?",
+        "En f1.py, cambiá `paso_D_chico` para que haga 5 pasos seguidos de D por cada paso de G. ¿Mejora el desvío final?",
+        "En f4.py, cambiá el ruido por N(0; 10²). ¿Qué le pasa a la velocidad de convergencia y a la precisión de c?",
+        "Explicá con tus palabras por qué, en el óptimo de NCE, el parámetro Z aprendido es la constante de normalización."
+      ]
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Solución del ejercicio",
+      "pasos": [
+        "**1.** Saturante: −D·∂ℓ/∂x = −0,05·(−2) = **+0,1**. No saturante: −(1 − D)·∂ℓ/∂x = −0,95·(−2) = **+1,9**. Las dos son positivas: para bajar la pérdida, x se mueve hacia la **izquierda** (donde el logit de D sube), y la no saturante empuja 19 veces más.",
+        "**2.** Con F(y) = (y − 5)/2: F(G(x)) = (2x + 5 − 5)/2 = x, error **0**. Con F(y) = −(y − 5)/2: F(G(x)) = −x, error medio E|−x − x| = 2·E|x| = 2·0,798 ≈ **1,60** (es el 1,59 del código sin ciclo). Las **dos** F reproducen N(0, 1) desde Y, porque la normal es simétrica: por eso la pérdida adversaria sola no elige y hace falta el ciclo.",
+        "**3.** No alcanza: con 5 pasos chicos de D por paso de G (y aun con tasa 0,2), el desvío final sigue cerca de cero (0,002 y 0,0006). El rasgo x² vale alrededor de 16 y el problema queda muy mal condicionado: con pasos de gradiente, el coeficiente que mide el ancho no llega a seguir a G, y Newton sí. La lección es la del paper: D tiene que estar de verdad al ritmo de G; en redes reales se ayuda con entradas normalizadas, optimizadores adaptativos y objetivos más estables como WGAN-GP.",
+        "**4.** Con un ruido mucho más ancho que los datos, casi todo el ruido cae lejos y es fácil de clasificar: los gradientes que informan vienen de pocos puntos, la convergencia es más lenta y c queda más ruidoso. Un ruido que se parezca más a los datos da más señal.",
+        "**5.** El discriminador óptimo de «datos contra ruido» es D* = p_datos/(p_datos + p_n). El modelo solo puede escribir D como e^f/(e^f + Z·p_n). Si los dos coinciden en todo x, entonces e^f/Z = p_datos, que integra 1: Z tiene que ser ∫e^f, la constante de normalización."
+      ]
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Un **clasificador que distingue reales de otra cosa** alcanza para entrenar modelos generativos: contra un generador (GAN, con pérdida no saturante y un discriminador al ritmo), con un crítico penalizado (WGAN-GP), con condiciones (GAN condicional), con pares de datos y latentes (BiGAN), con dos dominios y un ciclo (CycleGAN) o contra ruido fijo para aprender un modelo de energía y su normalización (NCE)."
+    }
+  ],
+  "resumen": [
+    "Una GAN alterna un paso de D (regresión logística real contra falso) y uno de G; el paper original usó k = 1.",
+    "La pérdida **no saturante** −log D(G(z)) tiene el mismo punto fijo y da mucho más gradiente cuando D rechaza (derivada 1 − D contra D).",
+    "Si D no va al ritmo de G, aparece el **colapso de modos** (el «escenario Helvetica»).",
+    "**WGAN-GP** reemplaza el recorte de pesos por la penalización λ(‖∇f(x̂)‖ − 1)² en puntos entre reales y falsos, con λ = 10.",
+    "La **GAN condicional** le da la condición a G y a D; **BiGAN** agrega un codificador y discrimina pares (x, z).",
+    "**CycleGAN** traduce sin pares con dos generadores y la **consistencia de ciclo** F(G(x)) ≈ x; AlignFlow la hace exacta con un flujo.",
+    "**NCE** entrena un modelo basado en energía clasificando datos contra ruido, con log Z como parámetro: en el óptimo, Z es la constante de normalización."
+  ],
+  "glosario": [
+    {
+      "es": "Red generativa adversarial (GAN)",
+      "en": "generative adversarial network",
+      "def": "Modelo en el que un generador aprende a producir datos que un discriminador no puede distinguir de los reales."
+    },
+    {
+      "es": "Colapso de modos",
+      "en": "mode collapse",
+      "def": "Falla de una GAN en la que el generador produce pocas variantes y pierde diversidad."
+    },
+    {
+      "es": "Consistencia de ciclo",
+      "en": "cycle consistency",
+      "def": "Pérdida que pide que traducir de un dominio a otro y volver devuelva el dato original."
+    },
+    {
+      "es": "Función de partición",
+      "en": "partition function",
+      "def": "Constante Z que normaliza un modelo basado en energía para que su densidad integre 1."
+    },
+    {
+      "es": "Estimación contrastiva de ruido",
+      "en": "noise-contrastive estimation (NCE)",
+      "def": "Entrenar un modelo sin normalizar con una regresión logística que distingue datos de ruido, aprendiendo log Z como parámetro."
+    },
+    {
+      "es": "Divergencia contrastiva",
+      "en": "contrastive divergence",
+      "def": "Aproximación del gradiente de un modelo de energía que usa muestras de unas pocas iteraciones de MCMC."
+    },
+    {
+      "es": "Autocodificador variacional (VAE)",
+      "en": "variational autoencoder",
+      "def": "Modelo generativo con un codificador y un decodificador entrenado con la ELBO; a diferencia de una GAN, tiene un codificador."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "¿Por qué el generador de una GAN se entrena con −log D(G(z)) en vez de log(1 − D(G(z)))?",
+      "opciones": [
+        "Porque da gradientes mucho más fuertes cuando D rechaza las muestras falsas",
+        "Porque cambia el equilibrio del juego a uno más estable",
+        "Porque así el discriminador deja de necesitar muestras reales",
+        "Porque elimina por completo el colapso de modos"
+      ],
+      "correcta": 0,
+      "explicacion": "Las dos tienen el mismo punto fijo; con D(G(z)) cerca de 0, la saturante da una derivada respecto del logit de −D y la no saturante de −(1 − D), casi −1."
+    },
+    {
+      "pregunta": "En el juguete, ¿qué pasa cuando el discriminador se actualiza con un solo paso chico por cada paso del generador?",
+      "opciones": [
+        "El generador aprende más rápido la distribución real",
+        "El generador colapsa: el desvío de sus muestras se va a cero",
+        "El discriminador termina siendo óptimo de todos modos",
+        "La media del generador se aleja de la de los datos"
+      ],
+      "correcta": 1,
+      "explicacion": "Con D atrasado, la media se ubica bien pero el desvío cae a 0: un colapso. Con D casi óptimo en cada paso, G llega a N(4; 0,5²)."
+    },
+    {
+      "pregunta": "¿Dónde evalúa WGAN-GP la penalización del gradiente del crítico?",
+      "opciones": [
+        "Solo en las muestras reales del minilote",
+        "Solo en las muestras que genera G",
+        "En puntos tomados sobre rectas entre muestras reales y generadas",
+        "En los pesos del crítico, como un recorte suave"
+      ],
+      "correcta": 2,
+      "explicacion": "x̂ = εx + (1 − ε)G(z) con ε uniforme; ahí se pide ‖∇f(x̂)‖ cerca de 1, con λ = 10."
+    },
+    {
+      "pregunta": "¿Por qué CycleGAN necesita la consistencia de ciclo además de las pérdidas adversarias?",
+      "opciones": [
+        "Porque los discriminadores no pueden ver imágenes de los dos dominios",
+        "Porque sin ciclo el entrenamiento no converge nunca",
+        "Porque la pérdida L1 reemplaza a los discriminadores al final",
+        "Porque muchas funciones llevan la distribución de X a la de Y"
+      ],
+      "correcta": 3,
+      "explicacion": "La pérdida adversaria solo pide que G(X) tenga la distribución de Y; eso está subdeterminado. Pedir F(G(x)) ≈ x ata cada x a su traducción."
+    },
+    {
+      "pregunta": "En NCE, ¿qué se hace con la función de partición Z?",
+      "opciones": [
+        "Se calcula con integración numérica antes de entrenar",
+        "Se aprende log Z como un parámetro más del clasificador",
+        "Se ignora porque el modelo ya está normalizado",
+        "Se estima con muestras de MCMC en cada paso"
+      ],
+      "correcta": 1,
+      "explicacion": "D(x) = e^f/(e^f + Z·p_n) y log Z se aprende junto con θ. En el óptimo coincide con la constante de normalización."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Stanford CS236 Deep Generative Models, clase 10: Generative Adversarial Networks (f-GAN, WGAN, BiGAN, CycleGAN, AlignFlow) (diapositivas)",
+      "url": "https://deepgenerativemodels.github.io/assets/slides/cs236_lecture10.pdf"
+    },
+    {
+      "nombre": "Stanford CS236 Deep Generative Models, clase 12: entrenar modelos basados en energía (divergencia contrastiva, score matching, NCE, entrenamiento adversario) (diapositivas)",
+      "url": "https://deepgenerativemodels.github.io/assets/slides/cs236_lecture12.pdf"
+    },
+    {
+      "nombre": "Goodfellow et al. (2014). Generative Adversarial Nets. arXiv:1406.2661",
+      "url": "https://arxiv.org/pdf/1406.2661"
+    },
+    {
+      "nombre": "Gulrajani et al. (2017). Improved Training of Wasserstein GANs (WGAN-GP). arXiv:1704.00028",
+      "url": "https://arxiv.org/abs/1704.00028"
+    },
+    {
+      "nombre": "Conditional Generative Adversarial Nets (2014). arXiv:1411.1784",
+      "url": "https://arxiv.org/abs/1411.1784"
+    },
+    {
+      "nombre": "Donahue, Krähenbühl y Darrell (2016). Adversarial Feature Learning (BiGAN). arXiv:1605.09782",
+      "url": "https://arxiv.org/abs/1605.09782"
+    },
+    {
+      "nombre": "Unpaired Image-to-Image Translation using Cycle-Consistent Adversarial Networks (CycleGAN, 2017). arXiv:1703.10593",
+      "url": "https://arxiv.org/abs/1703.10593"
+    },
+    {
+      "nombre": "Gutmann, M. y Hyvärinen, A. (2010). Noise-contrastive estimation: A new estimation principle for unnormalized statistical models. AISTATS, PMLR 9",
+      "url": "https://proceedings.mlr.press/v9/gutmann10a.html"
+    }
+  ],
+  "verificado": "2026-12-25"
+}

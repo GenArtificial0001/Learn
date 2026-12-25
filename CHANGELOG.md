@@ -10,6 +10,13 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.90.0] - 2026-12-25
+
+### Agregado
+- **Revisión del Programa de Estudio Learn, posgrados (segunda parte)**: revisados 165 temas de la segunda y tercera parte de la CEIA de FIUBA y de cuatro partes del Stanford AI Graduate Certificate. Más de 70 temas que apuntaban a lecciones incompletas ahora enlazan las que los desarrollan.
+- **17 lecciones nuevas del Programa de Estudio Learn**: visión clásica (L-880), problemas de secuencia (L-881), visión en video y en la planta (L-900), algoritmos evolutivos (L-901), volatilidad: ARCH y GARCH (L-902), cómo controlar un modelo de difusión (L-903), IA embebida (L-904), EDO, EDP y operadores neuronales (L-905), la convolución como matriz (L-906), control óptimo y refuerzo en estados continuos: LQR, DDP y LQG (L-921), cómputo de inferencia y verificación (L-940), aprender de la devolución y planificar (L-941), agentes sobre conocimiento: WikiChat, SUQL y SPINACH (L-942), arquitecturas de clasificación y detección (L-943, que une lo que pedían Stanford y FIUBA), segmentación y agrupamiento (L-944) y GAN y modelos basados en energía (L-945).
+- **Lecciones ampliadas**: L-005, L-006, L-017, L-861, L-162, L-164, C-7021, C-1007, C-1018, C-1704, C-2204 y C-2205. Preguntas nuevas en el examen final y términos nuevos en el diccionario.
+
 ## [1.89.0] - 2026-12-25
 
 ### Agregado

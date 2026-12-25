@@ -25,19 +25,19 @@ Se revisa tema por tema, por tandas de hasta 40 temas de un mismo programa (data
 
 ## Avance
 
-Temas a revisar: 3773 (más 67 requisitos administrativos que no se revisan). Revisados: 581.
+Temas a revisar: 3773 (más 67 requisitos administrativos que no se revisan). Revisados: 746.
 
 | Escalón | Temas | Revisados |
 |---|---|---|
 | maestrias | 372 | 372 |
-| posgrados | 456 | 159 |
+| posgrados | 456 | 324 |
 | doctorado | 237 | 10 |
 | universitario | 747 | 10 |
 | certificaciones | 223 | 10 |
 | terciario | 218 | 10 |
 | cursos | 1520 | 10 |
 
-Resultados: completo: 102, superficial: 175, mal_vinculado: 298, sin_leccion: 6.
+Resultados: completo: 158, superficial: 218, mal_vinculado: 364, sin_leccion: 6.
 
 ## Tandas
 
@@ -69,12 +69,12 @@ Resultados: completo: 102, superficial: 175, mal_vinculado: 298, sin_leccion: 6.
 | posgrados-05 | eth-cas-ai-data-ml | 22 | hecha | Claude Duet |
 | posgrados-06 | nus-iss-intelligent-reasoning-systems | 28 | hecha | Claude Duet |
 | posgrados-07 | fiuba-ceia | 40 | hecha | Claude Duet |
-| posgrados-08 | fiuba-ceia | 40 | en curso | Claude Duet |
-| posgrados-09 | fiuba-ceia | 24 | en curso | Claude Duet |
-| posgrados-10 | stanford-ai-graduate-certificate | 40 | en curso | Claude Duet |
-| posgrados-11 | stanford-ai-graduate-certificate | 40 | en curso | Claude Duet |
+| posgrados-08 | fiuba-ceia | 40 | hecha | Claude Duet |
+| posgrados-09 | fiuba-ceia | 24 | hecha | Claude Duet |
+| posgrados-10 | stanford-ai-graduate-certificate | 40 | hecha | Claude Duet |
+| posgrados-11 | stanford-ai-graduate-certificate | 40 | hecha | Claude Duet |
 | posgrados-12 | stanford-ai-graduate-certificate | 40 | pendiente |  |
-| posgrados-13 | stanford-ai-graduate-certificate | 24 | en curso | Claude Duet |
+| posgrados-13 | stanford-ai-graduate-certificate | 24 | hecha | Claude Duet |
 | posgrados-14 | itba-especializacion-ciencia-de-datos | 40 | pendiente |  |
 | posgrados-15 | itba-especializacion-ciencia-de-datos | 40 | pendiente |  |
 | posgrados-16 | itba-especializacion-ciencia-de-datos | 15 | pendiente |  |
@@ -246,6 +246,7 @@ Estado: **hecho** (se escribió o amplió la lección), **espera decisión** (qu
 | 50 | wharton-mba-ia | MKTG 7680 Contagioso: cómo prenden las cosas | superficial | omitir | espera decisión | C-6102 describe MKTG 7680 y la cuenta de R mayor o menor que 1; la psicología y sociología de por qué las ideas se difunden no se desarrolla. Es marketing, ajeno a la IA; la difusión en redes con mode |
 | 51 | wharton-mba-ia | MGMT 7310 Estrategia tecnológica | superficial | omitir | espera decisión | C-6103 da la idea de crear y capturar valor en ecosistemas y la aplica al mercado de IA; complementos, apropiabilidad, estándares, disrupción y simulación de estrategia no se desarrollan. Es estrategi |
 | 52 | wharton-mba-ia | MGMT 8020 Cambio, innovación y emprendimiento | superficial | omitir | espera decisión | C-6103 describe MGMT 8020 y la diferencia entre riesgo y ambigüedad; la gestión de startups y equipos emprendedores con simulaciones no se desarrolla. Es emprendimiento, ajeno a la IA; los proyectos d |
+| 53 | fiuba-ceia | Fundamentos de medicina y aplicaciones de IA | superficial | a_medias | pendiente | Apunta a L-065, que no trata medicina. El paradigma clínico, los datos médicos y sus estándares (FHIR/HL7, SNOMED, OMOP), las métricas según la prevalencia, la validación clínica y la causalidad están |
 
 ## Ids reservados
 

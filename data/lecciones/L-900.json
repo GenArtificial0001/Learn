@@ -1,0 +1,306 @@
+{
+  "id": "L-900",
+  "titulo": "Visión por computadora en video y en la planta: CNN + LSTM para acciones, defectos raros, anomalías con piezas buenas, umbral por costo, cambio de iluminación y latencia",
+  "subtitulo": "Qué cambia cuando la clase depende del orden de los cuadros y cuando el modelo sale del laboratorio a una línea de producción, con las cuentas que lo muestran.",
+  "modulo": "Visión y lenguaje avanzados",
+  "minutos": 40,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Combinar una **CNN por cuadro con una LSTM** para acciones que dependen del orden y explicar por qué el promedio de cuadros no alcanza",
+    "Medir un detector de defectos raros con recall, curva precisión-recall y **AUROC**, no con exactitud",
+    "Detectar **anomalías** entrenando solo con piezas buenas, con la distancia al vecino más cercano",
+    "Elegir el **umbral por costo** con datos de validación y derivar la probabilidad desde la cual conviene rechazar",
+    "Detectar un **cambio de iluminación** monitoreando los puntajes y encajar la inferencia en el **presupuesto de latencia**"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en esta lección",
+      "md": "En [Aplicaciones en visión y en lenguaje](#/leccion/L-043) viste el mapa: clasificar, detectar y segmentar, con la IoU y la supresión de no máximos hechas a mano, y en [Robots inteligentes](#/leccion/L-063) calculaste la precisión promedio de una clase. Las arquitecturas por dentro están en [L-943](#/leccion/L-943) (clasificar y detectar) y en [L-944](#/leccion/L-944) (segmentar). Esta lección cubre lo que la materia **Visión por computadora II** de la Carrera de Especialización en Inteligencia Artificial de la FIUBA agrega encima: usar redes recurrentes sobre secuencias de cuadros y llevar la visión a una planta, donde los defectos son raros, la luz cambia y la respuesta tiene que llegar a tiempo.\n\nVas a ver, con cuentas que corren:\n\n1. **CNN + LSTM para video**: por qué promediar cuadros no alcanza cuando importa el orden, y qué aportó el flujo óptico.\n2. **Defectos raros**: por qué la exactitud engaña y qué métricas mirar.\n3. **Detección de anomalías** entrenando solo con piezas buenas, con la distancia al vecino más cercano de PatchCore.\n4. **El umbral por costo**: cómo se elige con datos y de dónde sale la probabilidad a partir de la cual conviene rechazar una pieza.\n5. **La luz de la planta**: cómo un cambio de iluminación dispara las falsas alarmas, cómo se detecta monitoreando los puntajes y cómo se corrige.\n6. **La latencia**: el presupuesto de milisegundos que impone la cinta."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Las arquitecturas, en L-943 y L-944",
+      "md": "Esta lección usa una red convolucional como extractor de rasgos sin volver a abrirla. Lo que pide la materia sobre las arquitecturas está desarrollado en otras dos lecciones:\n\n- En [Arquitecturas de visión para clasificar y detectar](#/leccion/L-943): el **bloque residual** con su gradiente, la proyección 1 × 1 y el cuello de botella; las **anclas** de Faster R-CNN con su etiquetado y la parametrización de las cajas; el tensor de **YOLO** con la celda responsable y su pérdida; la **pérdida focal** contra el desbalance de fondo; y la **precisión promedio**.\n- En [Segmentación y agrupamiento de imágenes](#/leccion/L-944): la **U-Net** con su bajada, su subida, los recortes y las concatenaciones.\n\nPara lo que sigue alcanza con la regla de elección: si tiene que salir una clase por imagen, un clasificador con tronco preentrenado (muchas veces una ResNet); si salen cajas, Faster R-CNN cuando no hace falta tiempo real y YOLO cuando sí; si sale una clase por píxel, una U-Net. En la planta, muchas veces ninguna de las tres alcanza sola, porque casi no hay fotos de defectos: ahí entra la detección de anomalías."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "1. Redes recurrentes sobre video",
+      "md": "Un video es una secuencia de cuadros. La receta más directa para clasificar una acción (abrir una puerta, caerse, soldar) es la de **LRCN** (Donahue y otros, 2015): una **CNN** convierte cada cuadro en un vector de rasgos, con los mismos pesos para todos los cuadros, y una **LSTM** ([L-036](#/leccion/L-036)) recorre esos vectores en orden y produce la predicción. Es la misma pareja que en el subtitulado de [L-520](#/leccion/L-520), pero con la recurrencia del lado de la entrada.\n\n**Por qué no alcanza con promediar.** La línea de base natural clasifica cada cuadro por separado y promedia. Funciona si la clase se ve en un cuadro suelto (un partido de fútbol se reconoce en una foto), pero no si la clase depende del **orden**: abrir y cerrar una puerta tienen los mismos cuadros al revés. Un promedio es invariante al orden; un estado recurrente no.\n\n**Lo que se midió.** En UCF101 (101 acciones), promediando los tres cortes, LRCN mejoró al modelo de un cuadro de 67,4 % a 68,2 % con cuadros RGB y de 74,4 % a 77,3 % con **flujo óptico**; combinando las dos entradas con pesos 1/3 y 2/3 llegó a 82,3 % contra 78,9 %. Fijate dónde está la ganancia: en el movimiento. El flujo óptico, que viste en [L-170](#/leccion/L-170) y [L-822](#/leccion/L-822), le da a la red justamente lo que cambia de un cuadro al siguiente.\n\n**Detalles que importan.** Se entrena con clips de 16 cuadros y, al probar, se toman clips con paso de 8 cuadros y se promedian los puntajes de todo el video. Hoy compiten con esta receta las convoluciones 3D (que convolucionan también en el tiempo) y los transformers de video, pero la pregunta de diseño es la misma: ¿la clase depende del orden o alcanza con mirar cuadros sueltos?"
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Abrir o cerrar: el promedio de cuadros contra el estado de una recurrencia",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nrng = np.random.default_rng(1)\n\n# Juguete: \"abrir\" y \"cerrar\" una puerta tienen los MISMOS cuadros, en orden inverso.\n# Cada cuadro ya pasó por una CNN y quedó en un vector de 8 rasgos (acá, simulados).\nT, d = 12, 8\ncamino = np.linspace(0, 1, T)[:, None] * rng.normal(size=d)       # la puerta se mueve\ndef clip(abrir):\n    c = camino if abrir else camino[::-1]\n    return c + 0.3 * rng.normal(size=(T, d))\nX = [clip(i % 2 == 0) for i in range(400)]\ny = np.array([1 if i % 2 == 0 else 0 for i in range(400)])\n\ndef exactitud(F):\n    F = np.c_[F, np.ones(len(F))]\n    w = np.linalg.lstsq(F[:300], 2 * y[:300] - 1, rcond=None)[0]   # lector lineal\n    return np.mean((F[300:] @ w > 0) == y[300:])\n\n# 1) Promediar los cuadros (como el modelo de un solo cuadro): el orden se pierde\nprom = np.array([x.mean(axis=0) for x in X])\nprint(\"promedio de cuadros:\", exactitud(prom))\n\n# 2) Una recurrencia h_t = tanh(W h_{t-1} + U x_t) con pesos al azar y un lector entrenado\nH = 32\nW = rng.normal(0, 0.9 / np.sqrt(H), (H, H)); U = rng.normal(0, 1 / np.sqrt(d), (H, d))\ndef estado_final(x):\n    h = np.zeros(H)\n    for xt in x:\n        h = np.tanh(W @ h + U @ xt)\n    return h\nrec = np.array([estado_final(x) for x in X])\nprint(\"estado final de la recurrencia:\", exactitud(rec))",
+      "salida": "promedio de cuadros: 0.55\nestado final de la recurrencia: 1.0",
+      "pie": "Corre con NumPy. Los rasgos por cuadro son simulados (en un sistema real los da una CNN). Los clips de abrir y de cerrar tienen los mismos cuadros en orden inverso: el promedio queda cerca del azar (0,55) y el estado final de una recurrencia con pesos al azar, leído con una regresión lineal, separa las dos clases sin errores en los 100 clips de prueba."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "UCF101: un cuadro promediado contra CNN + LSTM (LRCN)",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "RGB",
+            "Flujo óptico",
+            "RGB + flujo (1/3, 2/3)"
+          ],
+          "datasets": [
+            {
+              "label": "Un cuadro, promediado",
+              "data": [
+                67.37,
+                74.37,
+                78.94
+              ]
+            },
+            {
+              "label": "LRCN (CNN + LSTM)",
+              "data": [
+                68.2,
+                77.28,
+                82.34
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "min": 60,
+              "max": 85,
+              "title": {
+                "display": true,
+                "text": "exactitud (%)"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Exactitud promedio sobre los tres cortes de UCF101, según la tabla de resultados de Donahue y otros (2015), Long-term Recurrent Convolutional Networks."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "2. Visión en la planta: los defectos son raros",
+      "md": "**Los defectos son raros.** En una línea que fabrica bien, quizás una pieza de cada cien es mala. Un clasificador que dice siempre «buena» tiene 99 % de exactitud y no sirve para nada. Tres herramientas:\n\n- **Métricas que miren la clase rara**: recall de defectos, precisión, curva precisión-recall y AUROC ([L-025](#/leccion/L-025)), nunca exactitud sola.\n- **Pérdidas que le den peso a lo raro** si hay ejemplos de defectos para entrenar un modelo supervisado: la pérdida focal de [L-943](#/leccion/L-943), o pesar más la clase rara.\n- **Detección de anomalías**: si casi no hay fotos de defectos, se entrena **solo con piezas buenas** y se marca lo que se aleja de ellas. **PatchCore** (Roth y otros, 2022) guarda en un banco de memoria los rasgos de parches de piezas buenas, sacados de una red preentrenada en ImageNet sin ajustar, y puntúa cada parche nuevo por su **distancia al vecino más cercano** del banco; el puntaje de la imagen es el máximo de sus parches. En el banco de pruebas industrial MVTec AD llegó a 99,6 % de AUROC por imagen en su configuración más grande.\n\nPatchCore no necesita ni una foto de defecto para entrenar, y además dice **dónde**: como puntúa cada parche, el mapa de puntajes marca la zona rara de la pieza. El precio es guardar el banco de memoria; el paper lo achica eligiendo un subconjunto representativo de los rasgos (un *coreset*) para que la búsqueda del vecino más cercano sea rápida."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Anomalías con el vecino más cercano y un umbral por costo",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nrng = np.random.default_rng(7)\n\n# 1) Detección de anomalías solo con piezas buenas: distancia al vecino más cercano\n# (rasgos de parches de una red preentrenada, simulados: las buenas en una nube, los defectos corridos)\nbuenas_entren = rng.normal(0, 1, (500, 16))\nbuenas_prueba = rng.normal(0, 1, (300, 16))\ndefectos = rng.normal(0, 1, (15, 16)); defectos[:, :3] += 2.5     # 5 % de defectos, raros\ndef puntaje(Z):\n    d = np.linalg.norm(Z[:, None, :] - buenas_entren[None, :, :], axis=2)\n    return d.min(axis=1)\ns_ok, s_def = puntaje(buenas_prueba), puntaje(defectos)\nauroc = np.mean(s_def[:, None] > s_ok[None, :])\nprint(f\"AUROC = {auroc:.3f}  (probabilidad de que un defecto puntúe más que una pieza buena)\")\n\n# 2) El umbral se elige por costo: dejar pasar un defecto cuesta 50 veces más que una falsa alarma\nmejor = None\nfor u in np.quantile(np.r_[s_ok, s_def], np.linspace(0.5, 0.999, 200)):\n    fa, fn = np.sum(s_ok >= u), np.sum(s_def < u)\n    costo = fa * 1 + fn * 50\n    if mejor is None or costo < mejor[0]:\n        mejor = (costo, u, fa, fn)\nprint(f\"umbral {mejor[1]:.2f}: {mejor[2]} falsas alarmas y {mejor[3]} defectos escapados, costo {mejor[0]}\")\nprint(f\"exactitud de decir 'siempre buena': {300/315:.3f} (y no detecta ningún defecto)\")",
+      "salida": "AUROC = 0.878  (probabilidad de que un defecto puntúe más que una pieza buena)\numbral 3.63: 51 falsas alarmas y 2 defectos escapados, costo 151\nexactitud de decir 'siempre buena': 0.952 (y no detecta ningún defecto)",
+      "pie": "Corre con NumPy. Los rasgos de parches son simulados (en PatchCore salen de una WideResNet-50 preentrenada). Con solo piezas buenas para entrenar, la distancia al vecino más cercano separa defectos con AUROC 0,88; con un escape 50 veces más caro que una falsa alarma, el mejor umbral acepta 51 falsas alarmas para dejar escapar 2 de 15 defectos. Decir «siempre buena» da 95 % de exactitud y no detecta nada."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "3. El umbral se elige por costo",
+      "md": "Dejar pasar una pieza mala al cliente puede costar cincuenta veces más que parar la línea por una falsa alarma. Ese cociente, no el 0,5, define el umbral. Hay dos maneras de usarlo.\n\n**Con datos de validación.** Se recorre una lista de umbrales y para cada uno se cuentan las falsas alarmas (FA) y los escapes (E) en un conjunto con piezas buenas y defectos conocidos; el costo es C_FA · FA + C_E · E y se elige el umbral que lo minimiza. Es lo que hace el código de arriba: con C_E = 50 y C_FA = 1 prefiere 51 falsas alarmas antes que dejar escapar más de 2 defectos.\n\n**Con una probabilidad calibrada.** Si el modelo da una probabilidad p de que la pieza sea defectuosa, rechazarla cuesta en promedio (1 − p) · C_FA (si era buena) y dejarla pasar cuesta p · C_E (si era mala). Conviene rechazar cuando p · C_E > (1 − p) · C_FA, o sea cuando\n\n**p > C_FA / (C_FA + C_E)**.\n\nCon un escape 50 veces más caro, el corte es 1/51 ≈ **0,02**: se rechaza toda pieza con más de 2 % de probabilidad de ser mala. El 0,5 solo es correcto si los dos errores cuestan lo mismo. Para usar esta regla la probabilidad tiene que estar **calibrada** (que un 0,02 signifique de verdad 2 de cada 100), y un puntaje de anomalía como el de PatchCore no es una probabilidad: por eso con puntajes se fija el umbral con el método de datos.\n\nEl umbral no se elige una vez y para siempre: el costo de un escape cambia con el cliente y el producto, y la distribución de los puntajes cambia con la planta, como muestra la sección siguiente."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: elegir entre tres umbrales",
+      "md": "En la validación hay 1.000 piezas, 10 de ellas defectuosas. Una falsa alarma cuesta 1 y un escape, 50. Tres umbrales candidatos dan:",
+      "pasos": [
+        "**Umbral bajo:** 120 falsas alarmas y 0 escapes. Costo 120 · 1 + 0 · 50 = **120**.",
+        "**Umbral medio:** 40 falsas alarmas y 1 escape. Costo 40 + 50 = **90**.",
+        "**Umbral alto:** 10 falsas alarmas y 3 escapes. Costo 10 + 150 = **160**.",
+        "**Elección:** gana el medio (90). El alto parece más «limpio» porque casi no molesta a la línea, pero cada escape pesa como 50 falsas alarmas.",
+        "**Si el escape costara 5:** bajo 120, medio 45, alto 25: gana el alto. El mismo modelo y los mismos puntajes dan otro umbral cuando cambia el costo.",
+        "**Con probabilidades calibradas:** con C_E = 50 el corte es 1/(1 + 50) ≈ 0,02; con C_E = 5, 1/6 ≈ 0,17."
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "4. Del laboratorio a la línea: luz, monitoreo y tiempo",
+      "md": "**La luz de la planta no es la del laboratorio.** Cambian la iluminación, el polvo en la lente, el proveedor de la materia prima. Es **cambio de distribución**: el modelo ve piezas buenas que no se parecen a las que conoció y las marca como raras. Se mitiga con aumento de datos que imite esas variaciones (brillo, contraste, desenfoque), con iluminación controlada en la estación de inspección (un gabinete cerrado, luz propia y constante) y, sobre todo, **monitoreando** los puntajes en producción para detectar cuando se corren.\n\n**Cómo se monitorea.** Las etiquetas llegan tarde (un defecto escapado se descubre en el cliente), pero los puntajes están siempre. Se guarda la distribución de puntajes de piezas buenas de una semana normal y se compara, turno por turno, un resumen robusto como la mediana: si sube de golpe con el mismo producto, algo cambió en la escena antes que en las piezas. El juguete de abajo lo muestra con un cambio de tubos de luz. La corrección es sumar fotos de piezas buenas con la condición nueva al banco (o al entrenamiento) y recalibrar el umbral, sin perder la capacidad de ver defectos.\n\n**La respuesta tiene que llegar a tiempo.** Si la cinta avanza una pieza cada 200 ms, la cámara, la red y la decisión tienen que entrar en ese presupuesto. Ahí entran los troncos chicos, la cuantización y los dispositivos de borde de [L-148](#/leccion/L-148).\n\n**Otras aplicaciones frecuentes**: contar y seguir objetos en una cinta (detección más seguimiento, [L-822](#/leccion/L-822)), leer texto en etiquetas y patentes (detección de texto más reconocimiento), inspeccionar con drones y analizar imágenes médicas ([L-724](#/leccion/L-724))."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Un cambio de luz dispara las falsas alarmas: monitorear la mediana del puntaje y corregir",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nrng = np.random.default_rng(11)\n\n# Rasgos de parches de piezas (simulados). Los 4 primeros dependen del brillo de la escena.\nd = 16\ndef piezas(n, brillo=0.0, defecto=False):\n    Z = rng.normal(0, 1, (n, d))\n    Z[:, :4] += brillo                               # la luz corre los rasgos que miran el brillo\n    if defecto:\n        Z[:, 4:7] += 3.0                             # un defecto corre otros rasgos\n    return Z\n\ndef puntaje(Z, banco):                               # distancia al vecino más cercano del banco\n    return np.sqrt(((Z[:, None, :] - banco[None, :, :]) ** 2).sum(-1)).min(1)\n\nbanco = piezas(500)                                  # solo piezas buenas, con la luz del laboratorio\numbral = np.quantile(puntaje(piezas(1000), banco), 0.99)\nprint(f\"umbral del laboratorio (1 % de falsas alarmas): {umbral:.2f}\")\nprint(f\"defectos detectados con la luz del laboratorio: {np.mean(puntaje(piezas(50, defecto=True), banco) > umbral):.0%}\")\n\n# Producción: 200 piezas buenas por turno; en el turno 4 cambiaron los tubos de luz\nreferencia = np.median(puntaje(piezas(200), banco))\nfor turno in range(1, 7):\n    s = puntaje(piezas(200, brillo=0.0 if turno < 4 else 1.5), banco)\n    alerta = \"  <- alerta: la mediana subió más de 15 %\" if np.median(s) > 1.15 * referencia else \"\"\n    print(f\"turno {turno}: falsas alarmas {np.mean(s > umbral):6.1%} | mediana del puntaje {np.median(s):.2f}{alerta}\")\n\n# Remedio: sumar al banco piezas buenas con la luz nueva y recalibrar el umbral\nbanco2 = np.vstack([banco, piezas(500, brillo=1.5)])\numbral2 = np.quantile(puntaje(np.vstack([piezas(500), piezas(500, 1.5)]), banco2), 0.99)\ns_ok = puntaje(piezas(200, 1.5), banco2)\ns_def = puntaje(piezas(50, 1.5, defecto=True), banco2)\nprint(f\"banco ampliado y umbral {umbral2:.2f}: falsas alarmas {np.mean(s_ok > umbral2):.1%}, defectos detectados {np.mean(s_def > umbral2):.0%}\")\n",
+      "salida": "umbral del laboratorio (1 % de falsas alarmas): 4.30\ndefectos detectados con la luz del laboratorio: 80%\nturno 1: falsas alarmas   0.5% | mediana del puntaje 3.10\nturno 2: falsas alarmas   0.5% | mediana del puntaje 3.03\nturno 3: falsas alarmas   1.0% | mediana del puntaje 3.08\nturno 4: falsas alarmas  11.5% | mediana del puntaje 3.58  <- alerta: la mediana subió más de 15 %\nturno 5: falsas alarmas  12.5% | mediana del puntaje 3.61  <- alerta: la mediana subió más de 15 %\nturno 6: falsas alarmas  16.0% | mediana del puntaje 3.55  <- alerta: la mediana subió más de 15 %\nbanco ampliado y umbral 4.16: falsas alarmas 0.5%, defectos detectados 82%",
+      "pie": "Corre con NumPy. Rasgos simulados: los cuatro primeros dependen del brillo y un defecto corre otros tres. El umbral se fija en el laboratorio para 1 % de falsas alarmas. Desde el turno 4 la luz cambia: con las mismas piezas buenas, las falsas alarmas pasan de alrededor de 1 % a entre 11 y 16 %, y la mediana del puntaje sube de 3,1 a 3,6, lo que dispara la alerta sin necesitar ninguna etiqueta. Sumar al banco piezas buenas con la luz nueva y recalibrar el umbral vuelve a 0,5 % de falsas alarmas y conserva la detección de defectos (82 % contra 80 % con la luz del laboratorio)."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Una estación de inspección de punta a punta",
+      "mermaid": "flowchart LR\n  A[\"Cámara con iluminación controlada\"] --> B[\"Preprocesado: recorte y normalización\"]\n  B --> C[\"Red en el borde: tronco chico, cuantizado\"]\n  C --> D[\"Puntaje de anomalía por pieza\"]\n  D --> E{\"¿Puntaje mayor que el umbral por costo?\"}\n  E -- sí --> F[\"Rechazo y foto guardada\"]\n  E -- no --> G[\"Pasa\"]\n  D --> H[\"Monitoreo: mediana del puntaje por turno\"]\n  H --> I{\"¿Se corrió?\"}\n  I -- sí --> J[\"Alerta, fotos nuevas y recalibrar\"]\n  J --> C",
+      "pie": "Todo el camino, de la cámara a la decisión, tiene que entrar en el período de la cinta; el monitoreo corre aparte y no suma latencia."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Errores comunes",
+      "columnas": [
+        "Error",
+        "Por qué está mal",
+        "Qué hacer"
+      ],
+      "filas": [
+        [
+          "Medir un detector de defectos con exactitud",
+          "Con 1 % de defectos, decir siempre «buena» da 99 %",
+          "Recall de defectos, curva precisión-recall, AUROC y costo"
+        ],
+        [
+          "Promediar cuadros para una acción que depende del orden",
+          "El promedio es igual para abrir y para cerrar",
+          "Recurrencia, convolución 3D o transformer de video, y flujo óptico"
+        ],
+        [
+          "Elegir el umbral en 0,5",
+          "Ignora que un escape cuesta mucho más que una falsa alarma",
+          "Umbral que minimiza el costo esperado, revisado en producción"
+        ],
+        [
+          "Validar solo con fotos del laboratorio",
+          "La luz, el polvo y el proveedor cambian la distribución en la planta",
+          "Fotos de la línea real, aumento de datos que imite esas variaciones y monitoreo de puntajes"
+        ],
+        [
+          "Medir la latencia solo de la red",
+          "La cámara, la transferencia y la decisión también gastan el presupuesto",
+          "Medir de punta a punta contra el período de la cinta"
+        ],
+        [
+          "Tratar un puntaje de anomalía como una probabilidad",
+          "No está calibrado: un 0,02 no significa 2 de cada 100",
+          "Fijar el umbral con datos de validación y el costo"
+        ]
+      ]
+    },
+    {
+      "tipo": "analogia",
+      "titulo": "El control de calidad de una panadería",
+      "md": "El panadero con experiencia no tiene un catálogo de todos los defectos posibles: conoce muy bien cómo es una medialuna **buena**, y cualquier cosa que se aleje de eso le llama la atención. Eso es la detección de anomalías. Y no tira medialunas al azar: sabe que mandar una cruda a un cliente cuesta mucho más que separar una dudosa, así que su «umbral» es exigente. Si un día cambian las lámparas del local y de golpe le parecen raras muchas medialunas que están bien, no es que se arruinó la tanda: cambió la luz, y tiene que volver a acostumbrar el ojo. Y para saber si una masa se está levantando o bajando no le alcanza una foto: necesita ver la secuencia, como una LSTM sobre los cuadros de un video."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: una estación de inspección para la cinta de envases",
+      "md": "Una cámara fija mira una cinta con envases. Con el código de la lección:",
+      "pasos": [
+        "En el juguete de anomalías, cambiá el costo de un escape de 50 a 5. ¿Cómo cambian el umbral, las falsas alarmas y los escapes? Explicá por qué.",
+        "Con un escape que cuesta 20 veces una falsa alarma y un modelo calibrado, ¿desde qué probabilidad de defecto conviene rechazar un envase?",
+        "En el juguete de la luz, ¿qué alerta usarías si no tuvieras ninguna etiqueta de defecto en producción? ¿Por qué la mediana y no la cantidad de rechazos de defectos confirmados?",
+        "La cinta avanza un envase cada 200 ms. La cámara tarda 30 ms en entregar la imagen, la transferencia 15 ms y la decisión con el actuador 5 ms. ¿Cuánto tiempo le queda a la red? Si en el dispositivo tarda 180 ms, ¿qué hacés?",
+        "Un envase que se vuelca y otro que se endereza tienen los mismos cuadros al revés. ¿Qué modelo elegís y por qué?",
+        "**Soluciones.** 1) Con escape de 5, el umbral sube de 3,63 a 3,96: 12 falsas alarmas y 5 escapes (costo 37), contra 51 y 2 con escape de 50. Si escapar es barato, conviene molestar menos a la línea. 2) 1/(1 + 20) = 1/21 ≈ 0,048: rechazar desde casi 5 %. 3) La mediana del puntaje de las piezas que pasan: está siempre, no espera a que un defecto llegue al cliente, y un corrimiento con el mismo producto delata un cambio de escena. 4) 200 − 30 − 15 − 5 = 150 ms; con 180 ms no entra: tronco más chico, cuantización o un acelerador de borde ([L-148](#/leccion/L-148)), o procesar a menor resolución. 5) Una CNN por cuadro con una LSTM (o una convolución 3D o un transformer de video, mejor con flujo óptico): el promedio de cuadros es igual para las dos clases."
+      ]
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "En video, si la clase depende del orden, el modelo tiene que tener memoria: una CNN por cuadro más una LSTM, y el flujo óptico le da el movimiento. En la planta manda el costo: los defectos son raros y la exactitud engaña; sin fotos de defectos se aprende solo lo normal y se marca lo que se aleja; el umbral sale del cociente entre el costo de un escape y el de una falsa alarma, no del 0,5; la luz cambia y hay que vigilar los puntajes para notarlo; y todo tiene que entrar en un presupuesto de milisegundos. Las arquitecturas que hacen el trabajo pesado están en L-943 y L-944."
+    }
+  ],
+  "resumen": [
+    "Para acciones que dependen del orden, una CNN por cuadro más una LSTM supera al promedio de cuadros; en UCF101 la ganancia más grande vino del flujo óptico (82,3 % contra 78,9 % combinando RGB y flujo).",
+    "En la planta los defectos son raros: decir siempre «buena» da exactitud alta; se mide con recall, curva precisión-recall y AUROC.",
+    "Sin fotos de defectos, la detección de anomalías aprende solo lo normal: PatchCore puntúa cada parche por su distancia al vecino más cercano en un banco de piezas buenas (99,6 % de AUROC por imagen en MVTec AD).",
+    "El umbral sale del costo: con datos, se minimiza C_FA · FA + C_E · E; con una probabilidad calibrada, se rechaza si p > C_FA / (C_FA + C_E), 0,02 con un escape 50 veces más caro.",
+    "Un cambio de luz es cambio de distribución: dispara las falsas alarmas con las mismas piezas; se detecta con la mediana del puntaje por turno y se corrige con fotos nuevas y un umbral recalibrado.",
+    "La cámara, la red y la decisión tienen que entrar en el período de la cinta: troncos chicos, cuantización y dispositivos de borde (L-148)."
+  ],
+  "glosario": [
+    {
+      "es": "Detección de anomalías",
+      "en": "anomaly detection",
+      "def": "Marcar lo que se aleja de lo normal, entrenando con ejemplos normales."
+    },
+    {
+      "es": "LSTM",
+      "en": "long short-term memory",
+      "def": "Red recurrente con compuertas que conserva información a lo largo de muchos pasos."
+    },
+    {
+      "es": "Flujo óptico",
+      "en": "optical flow",
+      "def": "Campo de vectores que dice cuánto y hacia dónde se movió cada píxel entre dos cuadros."
+    },
+    {
+      "es": "Curva ROC",
+      "en": "ROC curve",
+      "def": "Curva de la tasa de verdaderos positivos contra la de falsos positivos al mover el umbral; su área (AUROC) es la probabilidad de que un positivo puntúe más que un negativo."
+    },
+    {
+      "es": "Cambio de distribución",
+      "en": "distribution shift",
+      "def": "Diferencia entre los datos con que se entrenó un modelo y los que ve en producción."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "En una línea con 1 % de piezas malas casi sin fotos de defectos, ¿qué conviene?",
+      "opciones": [
+        "Entrenar con piezas buenas y marcar lo que se aleja",
+        "Maximizar la exactitud con un umbral fijo de 0,5",
+        "Descartar las piezas malas del conjunto de prueba",
+        "Usar YOLO con más celdas para ver mejor los defectos"
+      ],
+      "correcta": 0,
+      "explicacion": "Con defectos raros y sin ejemplos, la detección de anomalías aprende solo lo normal; la exactitud engaña y el umbral se fija por el costo de un escape."
+    },
+    {
+      "pregunta": "¿Por qué promediar los rasgos de los cuadros no distingue abrir de cerrar una puerta?",
+      "opciones": [
+        "Porque la CNN no puede ver una puerta en un solo cuadro",
+        "Porque hacen falta más de 16 cuadros por clip",
+        "Porque el promedio no cambia si se invierte el orden de los cuadros",
+        "Porque el promedio solo funciona con flujo óptico"
+      ],
+      "correcta": 2,
+      "explicacion": "Abrir y cerrar tienen los mismos cuadros al revés; el promedio es invariante al orden, y un estado recurrente no, como muestra el juguete (0,55 contra 1,0)."
+    },
+    {
+      "pregunta": "En UCF101, ¿dónde estuvo la mayor ganancia de LRCN sobre el modelo de un cuadro promediado?",
+      "opciones": [
+        "Con cuadros RGB solos, de 67,4 % a 68,2 %",
+        "Con flujo óptico, de 74,4 % a 77,3 %",
+        "Con imágenes en escala de grises",
+        "No hubo ganancia en ninguna entrada"
+      ],
+      "correcta": 1,
+      "explicacion": "Con RGB la mejora fue de menos de un punto; con flujo óptico, casi tres, y combinando las dos entradas llegó a 82,3 % contra 78,9 %: la ganancia está en el movimiento."
+    },
+    {
+      "pregunta": "Un escape cuesta 50 veces más que una falsa alarma y el modelo da probabilidades calibradas. ¿Desde qué probabilidad de defecto conviene rechazar?",
+      "opciones": [
+        "Desde 0,5, el umbral habitual",
+        "Desde 0,98, para no frenar la línea",
+        "Desde 0,1, por la proporción de defectos",
+        "Desde alrededor de 0,02, que es 1/51"
+      ],
+      "correcta": 3,
+      "explicacion": "Rechazar conviene si p · C_E > (1 − p) · C_FA, o sea si p > C_FA / (C_FA + C_E) = 1/51 ≈ 0,02."
+    },
+    {
+      "pregunta": "Después de cambiar los tubos de luz de la estación, las falsas alarmas se multiplican con las mismas piezas. ¿Qué pasó y qué conviene hacer?",
+      "opciones": [
+        "Los defectos aumentaron: hay que parar la línea",
+        "Cambió la distribución de las imágenes: sumar fotos buenas con la luz nueva y recalibrar",
+        "El modelo se sobreajustó: hay que bajar el umbral",
+        "La cámara perdió resolución: hay que usar YOLO"
+      ],
+      "correcta": 1,
+      "explicacion": "Es un cambio de distribución: las piezas buenas puntúan más alto con la luz nueva. Se nota en la mediana del puntaje y se corrige con fotos de la condición nueva y un umbral recalibrado."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Facultad de Ingeniería de la UBA: Carrera de Especialización en Inteligencia Artificial (CEIA)",
+      "url": "https://lse-posgrados.fi.uba.ar/posgrados/especializaciones/ceia"
+    },
+    {
+      "nombre": "Donahue y otros (2015). Long-term Recurrent Convolutional Networks for Visual Recognition and Description",
+      "url": "https://ar5iv.labs.arxiv.org/html/1411.4389"
+    },
+    {
+      "nombre": "Roth y otros (2022). Towards Total Recall in Industrial Anomaly Detection (PatchCore)",
+      "url": "https://ar5iv.labs.arxiv.org/html/2106.08265"
+    }
+  ],
+  "verificado": "2026-12-25"
+}

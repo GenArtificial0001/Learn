@@ -2,7 +2,7 @@
 
 Este archivo es para retomar el proyecto sin contexto previo, sea una persona o una IA. Dice qué es Learn, cómo está hoy, qué se decidió y por qué, qué falta decidir y qué sigue. Se actualiza con cada subida a `main`, igual que [CHANGELOG.md](CHANGELOG.md).
 
-**Última actualización:** 25/12/2026 03:00 (Argentina) · versión 1.89.0
+**Última actualización:** 25/12/2026 10:10 (Argentina) · versión 1.90.0
 
 ## Cómo retomar (leé esto primero)
 
@@ -116,6 +116,6 @@ Antes de subir cualquier cambio: `python3 tools/validar.py` tiene que terminar e
 
 ## Próximos pasos
 
-**Revisión y escritura del Programa de Estudio Learn (24/12/2026, en curso; tanda 0 hecha en 1.85.0, maestrías terminadas en 1.86.0 a 1.88.0; posgrados 01 a 07 en 1.89.0):** tema por tema, por tandas con candado. Estado, listado numerado de incompletos, lo que espera decisión del responsable y próximo paso: [status/revision-programa-learn.md](status/revision-programa-learn.md). Protocolo en UPDATE.md §0.
+**Revisión y escritura del Programa de Estudio Learn (24/12/2026, en curso; tanda 0 hecha en 1.85.0, maestrías terminadas en 1.86.0 a 1.88.0; posgrados 01 a 11 y 13 en 1.89.0 y 1.90.0):** tema por tema, por tandas con candado. Estado, listado numerado de incompletos, lo que espera decisión del responsable y próximo paso: [status/revision-programa-learn.md](status/revision-programa-learn.md). Protocolo en UPDATE.md §0.
 
 1. Mantener la actualización diaria de las 00:00 (a mano si cambiás de IA, ver "Cómo retomar") y la pausa de subidas.

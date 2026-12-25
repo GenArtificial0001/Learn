@@ -1,0 +1,316 @@
+{
+  "id": "L-906",
+  "titulo": "La convolución como operador lineal: matriz de Toeplitz dispersa, gradientes de una capa convolucional, convolución transpuesta, im2col y la FFT",
+  "subtitulo": "Mirar una capa convolucional como una matriz explica sus pocos parámetros, de dónde salen sus gradientes y cómo se calcula rápido.",
+  "modulo": "Aprendizaje profundo",
+  "minutos": 40,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Escribir una convolución como una **matriz de Toeplitz dispersa** y explicar los **pesos compartidos**",
+    "Derivar los gradientes de una capa convolucional respecto del **filtro** y de la **entrada**",
+    "Relacionar **Cᵀ** con la **convolución transpuesta**",
+    "Implementar la convolución con **im2col** y entender su costo de memoria",
+    "Diagonalizar una convolución periódica con la **FFT** (teorema de convolución)"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en esta lección",
+      "md": "En [Redes convolucionales](#/leccion/L-035) calculaste a mano una convolución, sus tamaños y sus parámetros, y en [C-2305](#/leccion/C-2305) entrenaste una CNN en PyTorch. La materia **CS205L** de Stanford, que trata los métodos numéricos detrás del aprendizaje automático, mira las redes convolucionales desde el álgebra lineal: **una convolución es un operador lineal con pesos compartidos**, que se puede escribir como una **matriz estructurada y muy dispersa**. Desde esa mirada salen tres cosas que se usan todos los días:\n\n1. Por qué una capa convolucional tiene **muchísimos menos parámetros** que una densa con la misma entrada y salida.\n2. **Los gradientes de una capa convolucional**: respecto del filtro es una correlación de la entrada con el error, y respecto de la entrada es **otra convolución** con el filtro dado vuelta, que es multiplicar por **Cᵀ**: la **convolución transpuesta**.\n3. **Cómo se calcula** en la práctica: **im2col** convierte la convolución en un producto de matrices; y con bordes periódicos la matriz es **circulante** y la **FFT la diagonaliza**, el puente con los operadores de Fourier de [L-905](#/leccion/L-905).\n\nTodo se verifica con NumPy, incluidos los gradientes contra diferencias finitas, como en [L-130](#/leccion/L-130)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "1. La convolución es una matriz",
+      "md": "**En una dimensión.** Una convolución «válida» con un filtro (k₁, k₂, k₃) sobre una señal de largo n da n − 2 salidas, yᵢ = k₁xᵢ + k₂xᵢ₊₁ + k₃xᵢ₊₂. Es lineal en x, así que existe una matriz C con y = Cx. Cada fila es el filtro **corrido un lugar** respecto de la anterior: es una matriz de **Toeplitz** (constante en cada diagonal), con tres diagonales no nulas y ceros en el resto.\n\n**En dos dimensiones.** Si desenrollás una imagen de 4 × 4 en un vector de 16 (fila por fila) y la salida de 2 × 2 en uno de 4, un filtro de 3 × 3 es una matriz C de **4 × 16**. Cada fila tiene los 9 pesos del filtro ubicados donde cae la ventana correspondiente y ceros en las otras 7 posiciones: 36 entradas no nulas de 64. La matriz es **Toeplitz por bloques con bloques Toeplitz**.\n\n**Dos propiedades se leen en la matriz:**\n\n- **Pesos compartidos**: los mismos 9 números se repiten en todas las filas. Una capa densa tendría 64 números libres.\n- **Localidad**: cada salida depende solo de 9 entradas vecinas, así que C es **dispersa**.\n\nY una tercera, la **equivariancia a la traslación**: correr la entrada corre la salida, porque correr y convolucionar conmutan (en una matriz de Toeplitz infinita, el corrimiento es otra matriz de Toeplitz).\n\n**Una aclaración de nombres.** Lo que las bibliotecas llaman «convolución» en las redes es en rigor una **correlación cruzada**: no dan vuelta el filtro. Como el filtro se aprende, da lo mismo para entrenar, pero importa para las fórmulas del gradiente."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "La matriz C de una convolución y la cuenta de parámetros",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nrng = np.random.default_rng(2)\n\ndef conv2d(x, k):\n    \"\"\"Convolución 'válida' como la usan las redes (en rigor, correlación cruzada): sin dar vuelta el filtro.\"\"\"\n    H, W = x.shape; h, w = k.shape\n    return np.array([[np.sum(x[i:i + h, j:j + w] * k) for j in range(W - w + 1)] for i in range(H - h + 1)])\n\ndef matriz_conv(k, H, W):\n    \"\"\"La matriz C tal que C @ x.ravel() = conv2d(x, k).ravel().\"\"\"\n    h, w = k.shape; Ho, Wo = H - h + 1, W - w + 1\n    C = np.zeros((Ho * Wo, H * W))\n    for i in range(Ho):\n        for j in range(Wo):\n            for a in range(h):\n                for b in range(w):\n                    C[i * Wo + j, (i + a) * W + (j + b)] = k[a, b]\n    return C\n\nx = rng.integers(0, 5, (4, 4)).astype(float)\nk = rng.integers(1, 4, (3, 3)).astype(float)                  # un filtro de 3 x 3 sin ceros\nC = matriz_conv(k, 4, 4)\nprint(\"forma de C:\", C.shape, \" entradas distintas de cero:\", int(np.count_nonzero(C)), \"de\", C.size)\nprint(\"C @ x es la convolución:\", np.allclose(C @ x.ravel(), conv2d(x, k).ravel()))\nprint(\"fila 0 de C (cada fila es el filtro corrido):\", C[0].astype(int))\n\n# Pesos compartidos: cuántos parámetros tiene una capa convolucional contra una densa con la misma entrada y salida\nH = W = 32; cin, cout, h = 3, 16, 3\nconv_p = cout * (cin * h * h + 1)\ndensa_p = (cout * (H - h + 1) * (W - h + 1)) * (cin * H * W + 1)\nprint(f\"capa 3x3 de 3 a 16 canales sobre 32x32: {conv_p:,d} parámetros; densa equivalente: {densa_p:,d} ({densa_p // conv_p:,d} veces más)\")",
+      "salida": "forma de C: (4, 16)  entradas distintas de cero: 36 de 64\nC @ x es la convolución: True\nfila 0 de C (cada fila es el filtro corrido): [2 1 1 0 2 1 2 0 1 1 3 0 0 0 0 0]\ncapa 3x3 de 3 a 16 canales sobre 32x32: 448 parámetros; densa equivalente: 44,251,200 (98,775 veces más)",
+      "pie": "Corre con NumPy. C es de 4 × 16 con 36 entradas no nulas, y C @ x coincide con la convolución directa. La última línea compara una capa 3 × 3 de 3 a 16 canales sobre una imagen de 32 × 32 (448 parámetros) con la capa densa que conecta la misma entrada con la misma salida: más de 44 millones."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Parámetros de una capa convolucional 3 × 3 (3 → 16 canales) contra la densa equivalente",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "8 × 8",
+            "16 × 16",
+            "32 × 32",
+            "64 × 64",
+            "128 × 128"
+          ],
+          "datasets": [
+            {
+              "label": "Convolucional",
+              "data": [
+                448,
+                448,
+                448,
+                448,
+                448
+              ]
+            },
+            {
+              "label": "Densa con la misma entrada y salida",
+              "data": [
+                111168,
+                2411584,
+                44251200,
+                755822656,
+                12485648448
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "type": "logarithmic",
+              "title": {
+                "display": true,
+                "text": "parámetros (escala logarítmica)"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Calculado: la convolucional tiene 16 · (3 · 9 + 1) parámetros sin importar el tamaño de la imagen; la densa, (salidas) · (entradas + 1), que crece como la cuarta potencia del lado."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "2. Los gradientes de una capa convolucional",
+      "md": "Supongamos y = conv(x, k) (válida, sin dar vuelta el filtro) y que desde arriba llega δ = ∂L/∂y, del mismo tamaño que y. Escribamos la salida con índices:\n\ny_{ij} = Σ_{a,b} k_{ab} x_{i+a, j+b}.\n\n**Respecto del filtro.** El peso k_{ab} aparece en **todas** las posiciones (i, j), siempre multiplicando a x_{i+a, j+b}. Por la regla de la cadena,\n\n∂L/∂k_{ab} = Σ_{i,j} δ_{ij} x_{i+a, j+b},\n\nque es la **correlación de la entrada con δ**: conv(x, δ). Tiene la forma del filtro (3 × 3) y suma tantas contribuciones como posiciones de salida: es el precio de compartir pesos, y también por qué con pocos parámetros se aprende bien (cada peso ve muchos ejemplos por imagen).\n\n**Respecto de la entrada.** En forma matricial, y = C x, así que **∂L/∂x = Cᵀ δ** (la regla general de [L-130](#/leccion/L-130): ∂L/∂x = Jᵀ ∂L/∂y, y la jacobiana de una función lineal es su matriz). Si escribís Cᵀ con índices, cada entrada x_{pq} recibe δ_{ij} · k_{p−i, q−j} de todas las salidas que la usaron: es una **convolución completa** de δ (rellenado con ceros alrededor) con el **filtro dado vuelta** 180 grados. Por eso las notas de CS231n dicen que la pasada hacia atrás de una convolución también es una convolución, con los filtros espejados.\n\n**La convolución transpuesta.** Multiplicar por Cᵀ lleva un vector de 4 a uno de 16: de 2 × 2 a 4 × 4. Esa operación, usada **hacia adelante**, es la capa que agranda en el camino de subida de una U-Net ([L-944](#/leccion/L-944)) o en el generador de una GAN. La guía de Dumoulin y Visin lo explica justamente así: la transpuesta tiene la misma conectividad que la convolución, recorrida al revés."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "Los dos gradientes de una capa convolucional",
+      "tex": "y=C\\,x,\\qquad \\frac{\\partial L}{\\partial x}=C^{\\top}\\delta=\\operatorname{conv}_{\\text{completa}}\\big(\\delta,\\ \\operatorname{rot}_{180}(k)\\big),\\qquad\n\\frac{\\partial L}{\\partial k_{ab}}=\\sum_{i,j}\\delta_{ij}\\,x_{i+a,\\,j+b}=\\operatorname{conv}(x,\\delta)_{ab}",
+      "pie": "δ = ∂L/∂y. 'conv' es la convolución válida de las redes (correlación cruzada) y 'completa' rellena con ceros para que la salida tenga el tamaño de x."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Los dos gradientes, comprobados con diferencias finitas",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nrng = np.random.default_rng(4)\n\ndef conv2d(x, k):                      # válida, sin dar vuelta el filtro (como en las redes)\n    H, W = x.shape; h, w = k.shape\n    return np.array([[np.sum(x[i:i + h, j:j + w] * k) for j in range(W - w + 1)] for i in range(H - h + 1)])\n\ndef conv2d_completa(d, k):             # convolución 'completa': rellenar con ceros alrededor\n    h, w = k.shape\n    return conv2d(np.pad(d, ((h - 1, h - 1), (w - 1, w - 1))), k)\n\nx = rng.normal(size=(6, 6)); k = rng.normal(size=(3, 3))\ny = conv2d(x, k)                        # 4 x 4\ndelta = rng.normal(size=y.shape)        # dL/dy que llega desde arriba; L = sum(delta * y)\nL = lambda x, k: np.sum(delta * conv2d(x, k))\n\n# Fórmulas: dL/dk = correlación de x con delta; dL/dx = convolución completa de delta con el filtro dado vuelta\ndk = conv2d(x, delta)                                   # 3 x 3, como k\ndx = conv2d_completa(delta, k[::-1, ::-1])               # 6 x 6, como x\n\ndef numerico(f, A, h=1e-6):\n    G = np.zeros_like(A)\n    for i in np.ndindex(A.shape):\n        E = np.zeros_like(A); E[i] = h\n        G[i] = (f(A + E) - f(A - E)) / (2 * h)\n    return G\nprint(\"dL/dk: forma\", dk.shape, \" diferencia con el numérico:\", f\"{np.max(np.abs(dk - numerico(lambda kk: L(x, kk), k))):.1e}\")\nprint(\"dL/dx: forma\", dx.shape, \" diferencia con el numérico:\", f\"{np.max(np.abs(dx - numerico(lambda xx: L(xx, k), x))):.1e}\")\n# Cada peso del filtro se usa en todas las posiciones: su gradiente suma 16 contribuciones\nprint(\"contribuciones al gradiente de cada peso:\", y.size)",
+      "salida": "dL/dk: forma (3, 3)  diferencia con el numérico: 7.5e-10\ndL/dx: forma (6, 6)  diferencia con el numérico: 1.0e-09\ncontribuciones al gradiente de cada peso: 16",
+      "pie": "Corre con NumPy. Entrada de 6 × 6, filtro de 3 × 3 y salida de 4 × 4. Las fórmulas coinciden con el gradiente numérico hasta 10⁻⁹. Cada peso del filtro junta 16 contribuciones, una por posición."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: en una dimensión",
+      "md": "Señal x = (1, 2, 3, 4), filtro k = (1, −1) y convolución válida: y₁ = x₁ − x₂, y₂ = x₂ − x₃, y₃ = x₃ − x₄.",
+      "pasos": [
+        "**Salida.** y = (1 − 2, 2 − 3, 3 − 4) = (−1, −1, −1).",
+        "**La matriz.** C = [[1, −1, 0, 0], [0, 1, −1, 0], [0, 0, 1, −1]]: Toeplitz, de 3 × 4.",
+        "**Llega δ = (1, 0, 2).** Gradiente del filtro: ∂L/∂k₁ = Σ δᵢ xᵢ = 1·1 + 0·2 + 2·3 = 7; ∂L/∂k₂ = Σ δᵢ xᵢ₊₁ = 1·2 + 0·3 + 2·4 = 10.",
+        "**Gradiente de la entrada con Cᵀ**, columna por columna de C: x₁ recibe 1·1 = 1; x₂ recibe 1·(−1) + 0·1 = −1; x₃ recibe 0·(−1) + 2·1 = 2; x₄ recibe 2·(−1) = −2. Resultado (1, −1, 2, −2).",
+        "**Como convolución.** Rellená δ con un cero a cada lado, (0, 1, 0, 2, 0), y convolucioná con el filtro dado vuelta (−1, 1): (0·(−1) + 1·1, 1·(−1) + 0·1, 0·(−1) + 2·1, 2·(−1) + 0·1) = (1, −1, 2, −2). Es lo mismo."
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "3. Cómo se calcula: im2col y la FFT",
+      "md": "**im2col.** Copiá cada ventana de la entrada (en todos sus canales) como una **columna** de una matriz X_col, y cada filtro como una **fila** de W_row. La convolución es entonces **un solo producto de matrices**, W_row · X_col, que las bibliotecas de álgebra lineal (BLAS) hacen a máxima velocidad. Las notas de CS231n dan el ejemplo de AlexNet: una entrada de 227 × 227 × 3 con 96 filtros de 11 × 11 × 3 y paso 4 da X_col de 363 × 3.025 y W_row de 96 × 363. El costo es memoria: las ventanas se solapan y cada número de la entrada se copia en varias columnas (casi 9 veces con filtros de 3 × 3 y paso 1). Las bibliotecas modernas usan además otros algoritmos (Winograd, convoluciones implícitas en la GPU), pero la idea de reducir a productos de matrices sigue.\n\n**La FFT.** Si los bordes son **periódicos** (la señal «da la vuelta»), la matriz de una convolución es **circulante**: cada fila es la anterior corrida un lugar con vuelta. Toda matriz circulante se **diagonaliza con la transformada de Fourier**: sus autovectores son las ondas de Fourier y sus autovalores son la **FFT del filtro**. Por eso convolucionar es multiplicar en el dominio de Fourier (el teorema de convolución): C z = IFFT(FFT(k) · FFT(z)), con costo O(n log n). Para filtros chicos conviene el cálculo directo; para filtros grandes, la FFT. Es la misma idea que usan las capas espectrales de un operador de Fourier en [L-905](#/leccion/L-905), y la razón por la que en [L-560](#/leccion/L-560) un filtro lineal multiplica la densidad espectral."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "im2col, la matriz circulante diagonalizada por la FFT y la convolución transpuesta",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nrng = np.random.default_rng(6)\n\n# 1) im2col: la convolución de varios canales como un solo producto de matrices\ndef im2col(x, h, w):\n    C, H, W = x.shape\n    cols = [x[:, i:i + h, j:j + w].ravel() for i in range(H - h + 1) for j in range(W - w + 1)]\n    return np.array(cols).T                               # (C*h*w, posiciones)\nx = rng.normal(size=(3, 32, 32)); K = rng.normal(size=(16, 3, 3, 3))\nX_col = im2col(x, 3, 3); W_row = K.reshape(16, -1)\nY = (W_row @ X_col).reshape(16, 30, 30)\ndirecto = np.array([[[np.sum(x[:, i:i + 3, j:j + 3] * K[o]) for j in range(30)] for i in range(30)] for o in range(16)])\nprint(\"X_col:\", X_col.shape, \" W_row:\", W_row.shape, \" salida:\", Y.shape, \" igual a la directa:\", np.allclose(Y, directo))\nprint(f\"im2col guarda {X_col.size:,d} números para una entrada de {x.size:,d}: {X_col.size / x.size:.1f} veces más memoria\")\n\n# 2) Con bordes periódicos la matriz es circulante y la FFT la diagonaliza\nn = 8; k = np.zeros(n); k[:3] = [1.0, -2.0, 1.0]           # una segunda derivada discreta en 1D\nCc = np.array([np.roll(k, i) for i in range(n)]).T          # columna i = filtro corrido i lugares\nautoval = np.sort_complex(np.linalg.eigvals(Cc).round(8))\nfft_k = np.sort_complex(np.fft.fft(k).round(8))\nprint(\"autovalores de la matriz circulante = FFT del filtro:\", np.allclose(autoval, fft_k))\nz = rng.normal(size=n)\nprint(\"C z = IFFT(FFT(k) · FFT(z)):\", np.allclose(Cc @ z, np.fft.ifft(np.fft.fft(k) * np.fft.fft(z)).real))\n\n# 3) Convolución transpuesta: multiplicar por C^T agranda de 2x2 a 4x4 (como en la subida de una U-Net)\ndef matriz_conv(k, H, W):\n    h, w = k.shape; Ho, Wo = H - h + 1, W - w + 1; C = np.zeros((Ho * Wo, H * W))\n    for i in range(Ho):\n        for j in range(Wo):\n            for a in range(h):\n                for b in range(w):\n                    C[i * Wo + j, (i + a) * W + (j + b)] = k[a, b]\n    return C\nC = matriz_conv(rng.normal(size=(3, 3)), 4, 4)\nprint(\"C:\", C.shape, \"lleva 4x4 a 2x2;  C^T:\", C.T.shape, \"lleva 2x2 a 4x4\")",
+      "salida": "X_col: (27, 900)  W_row: (16, 27)  salida: (16, 30, 30)  igual a la directa: True\nim2col guarda 24,300 números para una entrada de 3,072: 7.9 veces más memoria\nautovalores de la matriz circulante = FFT del filtro: True\nC z = IFFT(FFT(k) · FFT(z)): True\nC: (4, 16) lleva 4x4 a 2x2;  C^T: (16, 4) lleva 2x2 a 4x4",
+      "pie": "Corre con NumPy. im2col reproduce la convolución de 3 a 16 canales con un producto de matrices de 16 × 27 por 27 × 900, a costa de casi 8 veces más memoria que la entrada. Los autovalores de la matriz circulante coinciden con la FFT del filtro, y Cᵀ agranda de 2 × 2 a 4 × 4."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Tres maneras de mirar la misma capa",
+      "mermaid": "flowchart TD\n  A[\"Capa convolucional: filtro k sobre x\"] --> B[\"Como suma: y_ij = Σ k_ab x_(i+a, j+b)\"]\n  A --> M[\"Como matriz: y = C x, con C Toeplitz por bloques y dispersa\"]\n  A --> F[\"Con bordes periódicos: C circulante, diagonal en Fourier\"]\n  B --> G1[\"dL/dk = conv(x, δ)\"]\n  M --> G2[\"dL/dx = Cᵀ δ: convolución transpuesta\"]\n  M --> I[\"Cálculo con im2col: un producto de matrices\"]\n  F --> T[\"Cálculo con FFT: multiplicar espectros\"]",
+      "pie": "Las tres miradas dan las mismas cuentas; cada una explica una cosa distinta: los gradientes, la implementación y el comportamiento en frecuencia."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Por qué importa",
+      "md": "- **Depurar formas**: si un gradiente sale con otra forma, casi siempre falta un relleno, un paso o una transpuesta; pensar en C y Cᵀ lo aclara.\n- **Entender capas «nuevas»**: la convolución transpuesta, la dilatada o la separable en profundidad son otras matrices dispersas con otra estructura. Una separable en profundidad (la de MobileNet y la de detección de palabras clave en [L-904](#/leccion/L-904)) factoriza C en una convolución por canal y una 1 × 1, y baja los parámetros y las operaciones.\n- **Elegir el algoritmo**: filtros chicos, cálculo directo o im2col; filtros muy grandes o señales largas, FFT.\n- **Ver la conexión con el procesamiento de señales**: un filtro aprendido es un filtro lineal invariante a la traslación; su respuesta en frecuencia es la FFT del filtro."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Errores comunes",
+      "columnas": [
+        "Error",
+        "Qué pasa",
+        "Cómo evitarlo"
+      ],
+      "filas": [
+        [
+          "Dar vuelta el filtro en el paso hacia adelante",
+          "Las bibliotecas no lo hacen (es correlación cruzada)",
+          "Dar vuelta solo en el gradiente respecto de la entrada"
+        ],
+        [
+          "Olvidar el relleno en ∂L/∂x",
+          "El gradiente sale con la forma de y y no la de x",
+          "Convolución completa: rellenar δ con h − 1 ceros por lado"
+        ],
+        [
+          "Pensar que la convolución transpuesta «invierte» la convolución",
+          "Cᵀ no es C⁻¹: solo recorre la conectividad al revés",
+          "Verla como Cᵀ: agranda, no deshace"
+        ],
+        [
+          "Armar la matriz C densa para calcular",
+          "Memoria cuadrática en el tamaño de la imagen",
+          "Usar la estructura: directo, im2col o FFT"
+        ],
+        [
+          "Usar la FFT con bordes no periódicos sin rellenar",
+          "Aparecen efectos de vuelta (aliasing circular)",
+          "Rellenar con ceros hasta el tamaño de la convolución lineal"
+        ]
+      ]
+    },
+    {
+      "tipo": "analogia",
+      "titulo": "El sello de goma",
+      "md": "Una convolución es pasar el mismo sello de goma por toda la hoja: el sello (el filtro) es uno solo aunque deje cientos de marcas, por eso tiene pocos parámetros. La matriz C es la planilla que anota, para cada marca, qué parte de la hoja tocó. El gradiente respecto del sello junta lo que salió mal en todas las marcas; el gradiente respecto de la hoja reparte, con el sello dado vuelta, la culpa de cada marca entre los puntos que tocó."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: matriz, gradiente y FFT",
+      "md": "Con el código de la lección:",
+      "pasos": [
+        "Escribí a mano la matriz C de un filtro (1, 2, 1) sobre una señal de largo 5 con convolución válida. ¿Qué forma tiene y cuántas entradas no nulas?",
+        "Con x = (2, 0, 1, 3, 1) y δ = (1, −1, 1), calculá ∂L/∂k y ∂L/∂x a mano, y verificá con `c2.py` adaptado a 1D.",
+        "Modificá `matriz_conv` para aceptar un paso (stride) de 2 y verificá con 6 × 6 y un filtro de 2 × 2 que la salida es de 3 × 3. ¿Cómo cambia Cᵀ?",
+        "Con `c3.py`, verificá el teorema de convolución para un filtro de 5 elementos y n = 16.",
+        "Calculá cuántas veces se repite cada número de la entrada en im2col para un filtro de 5 × 5 con paso 1 (lejos de los bordes).",
+        "**Solución de los dos primeros.** C = [[1, 2, 1, 0, 0], [0, 1, 2, 1, 0], [0, 0, 1, 2, 1]], de 3 × 5 con 9 no nulas. ∂L/∂k_a = Σ δᵢ x_{i+a}: k₁ → 1·2 − 1·0 + 1·1 = 3; k₂ → 1·0 − 1·1 + 1·3 = 2; k₃ → 1·1 − 1·3 + 1·1 = −1. ∂L/∂x = Cᵀδ = (1, 2 − 1, 1 − 2 + 1, −1 + 2, 1) = (1, 1, 0, 1, 1)."
+      ]
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Una convolución es un **operador lineal** y = Cx con una matriz **Toeplitz dispersa** de **pesos compartidos**: por eso tiene pocos parámetros y es equivariante a la traslación. Sus gradientes salen de la regla de la cadena: **∂L/∂k = conv(x, δ)** y **∂L/∂x = Cᵀδ**, una convolución completa con el filtro dado vuelta, que usada hacia adelante es la **convolución transpuesta**. Se calcula con **im2col** (un producto de matrices) o, con bordes periódicos, con la **FFT**, que diagonaliza la matriz circulante."
+    }
+  ],
+  "resumen": [
+    "Una convolución es lineal: y = Cx con C Toeplitz (por bloques en 2D), dispersa y con los mismos pesos en cada fila.",
+    "Una capa 3 × 3 de 3 a 16 canales tiene 448 parámetros; la densa equivalente sobre 32 × 32, más de 44 millones.",
+    "∂L/∂k_ab = Σ δ_ij x_(i+a, j+b): la correlación de la entrada con el error que llega.",
+    "∂L/∂x = Cᵀδ: una convolución completa de δ con el filtro dado vuelta; usada hacia adelante es la convolución transpuesta.",
+    "im2col convierte la convolución en un producto de matrices a cambio de copiar cada entrada varias veces.",
+    "Con bordes periódicos la matriz es circulante; la FFT la diagonaliza y sus autovalores son la FFT del filtro."
+  ],
+  "glosario": [
+    {
+      "es": "Convolución",
+      "en": "convolution",
+      "def": "Operación lineal que pasa el mismo filtro por todas las posiciones de una señal o imagen."
+    },
+    {
+      "es": "Matriz de Toeplitz",
+      "en": "Toeplitz matrix",
+      "def": "Matriz constante a lo largo de cada diagonal, como la de una convolución en 1D."
+    },
+    {
+      "es": "Matriz dispersa",
+      "en": "sparse matrix",
+      "def": "Matriz con casi todas sus entradas en cero."
+    },
+    {
+      "es": "Parámetros compartidos",
+      "en": "weight sharing",
+      "def": "Usar los mismos pesos en varias partes de un modelo, como un filtro en toda la imagen."
+    },
+    {
+      "es": "Convolución transpuesta",
+      "en": "transposed convolution",
+      "def": "Multiplicar por la transpuesta de la matriz de una convolución: agranda en lugar de achicar."
+    },
+    {
+      "es": "Retropropagación",
+      "en": "backpropagation",
+      "def": "Calcular los gradientes de una red aplicando la regla de la cadena desde la salida hacia la entrada."
+    },
+    {
+      "es": "Jacobiano",
+      "en": "Jacobian",
+      "def": "Matriz de las derivadas parciales de una función vectorial."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Un filtro de 3 × 3 sobre una imagen de 4 × 4 (convolución válida) es una matriz de…",
+      "opciones": [
+        "4 × 16, con 36 entradas no nulas",
+        "16 × 4, con 9 entradas no nulas",
+        "16 × 16, con 81 entradas no nulas",
+        "4 × 4, con 16 entradas no nulas"
+      ],
+      "correcta": 0,
+      "explicacion": "Entran 16 valores y salen 4 (2 × 2): C es de 4 × 16, y cada fila tiene los 9 pesos del filtro."
+    },
+    {
+      "pregunta": "¿A qué es igual ∂L/∂x en una capa y = Cx?",
+      "opciones": [
+        "A C δ, la convolución del error con el filtro",
+        "A Cᵀ δ, convolución con el filtro dado vuelta",
+        "A C⁻¹ δ, la convolución que deshace la anterior",
+        "A δ solo, porque la capa convolucional es lineal"
+      ],
+      "correcta": 1,
+      "explicacion": "Para una función lineal la jacobiana es C, y ∂L/∂x = Jᵀδ = Cᵀδ, que con índices es una convolución completa de δ con el filtro rotado 180 grados."
+    },
+    {
+      "pregunta": "¿Por qué el gradiente de cada peso del filtro suma muchas contribuciones?",
+      "opciones": [
+        "Porque el filtro se reinicia en cada posición de la imagen",
+        "Porque la pérdida se promedia sobre todos los filtros de la capa",
+        "Porque el mismo peso se usa en todas las posiciones de salida",
+        "Porque im2col copia cada peso en varias columnas"
+      ],
+      "correcta": 2,
+      "explicacion": "Con pesos compartidos, k_ab multiplica una entrada distinta en cada posición (i, j), y la regla de la cadena suma todas: ∂L/∂k_ab = Σ δ_ij x_(i+a, j+b)."
+    },
+    {
+      "pregunta": "Con bordes periódicos, ¿qué son los autovalores de la matriz de una convolución?",
+      "opciones": [
+        "Los pesos del filtro ordenados de mayor a menor",
+        "Los valores singulares de la imagen de entrada",
+        "Las raíces del polinomio característico de la imagen",
+        "Los coeficientes de la FFT del filtro"
+      ],
+      "correcta": 3,
+      "explicacion": "La matriz es circulante; la diagonalizan las ondas de Fourier y sus autovalores son la FFT del filtro. Por eso convolucionar es multiplicar espectros."
+    },
+    {
+      "pregunta": "¿Qué cuesta usar im2col para calcular una convolución?",
+      "opciones": [
+        "Memoria: cada entrada se copia en varias columnas",
+        "Precisión, porque el producto de matrices redondea más",
+        "Exactitud, porque solo aproxima la convolución verdadera",
+        "Nada: es siempre el algoritmo más rápido y más barato"
+      ],
+      "correcta": 0,
+      "explicacion": "Las ventanas se solapan: con filtros de 3 × 3 y paso 1 cada número aparece casi 9 veces (en el ejemplo, 7,9 veces la memoria de la entrada), a cambio de un producto de matrices muy rápido."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Stanford Online: CS205L Continuous Mathematical Methods with an Emphasis on Machine Learning",
+      "url": "https://online.stanford.edu/courses/cs205l-continuous-mathematical-methods-emphasis-machine-learning"
+    },
+    {
+      "nombre": "Dumoulin y Visin (2016). A guide to convolution arithmetic for deep learning",
+      "url": "https://ar5iv.labs.arxiv.org/html/1603.07285"
+    },
+    {
+      "nombre": "Stanford CS231n: Convolutional Neural Networks (notas del curso)",
+      "url": "https://cs231n.github.io/convolutional-networks/"
+    }
+  ],
+  "verificado": "2026-12-25"
+}

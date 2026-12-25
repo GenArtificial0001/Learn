@@ -1,0 +1,341 @@
+{
+  "id": "L-904",
+  "titulo": "IA embebida de punta a punta: requerimientos, adquisición por sesiones, rasgos de señales y clasificadores livianos (SVM, perceptrón, árboles, bosques y k vecinos) en un microcontrolador",
+  "subtitulo": "Cuando el modelo tiene que entrar en unos kilobytes y decidir en milisegundos, el requerimiento elige el clasificador antes que la exactitud.",
+  "modulo": "Computadoras, programación de bajo nivel y hardware",
+  "minutos": 45,
+  "nivel": "intermedio",
+  "objetivos": [
+    "Traducir **requerimientos** de energía, memoria, latencia y costo en decisiones de hardware y software",
+    "Diseñar la **adquisición** por sesiones y dividir los datos sin fuga",
+    "Calcular **rasgos** baratos de una ventana de señal: estadísticos y energía por bandas",
+    "Comparar **SVM, perceptrón, árbol, bosque y k vecinos** por exactitud, bytes y operaciones",
+    "Llevar un árbol a **C en punto fijo** y hacer la **validación en campo**"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en esta lección",
+      "md": "En [Sistemas embebidos e Internet de las cosas](#/leccion/L-145) viste el microcontrolador por dentro, el tiempo real y cómo cuantizar una red chica para TensorFlow Lite Micro; en [IA en el borde](#/leccion/L-148), poda, destilación y aprendizaje federado. Esta lección completa lo que pide la optativa **Inteligencia Artificial Embebida** de la CEIA de la FIUBA: diseñar un sistema embebido de IA **a partir de los requerimientos**, con codiseño de hardware y software, diseño experimental, adquisición de datos, ingeniería de características y la evaluación de **clasificadores livianos** (SVM, perceptrón multicapa, árboles, bosques y k vecinos), hasta la validación en campo.\n\nEl hilo es un caso concreto: un sensor de vibraciones pegado a un motor que tiene que decir si el motor está **normal**, **desbalanceado** o con el **rodamiento dañado**, sin mandar los datos crudos a ninguna parte. Vas a ver:\n\n1. Cómo los **requerimientos** (energía, memoria, latencia, costo) fijan el diseño antes de elegir un modelo.\n2. El **diseño experimental** y la adquisición: sesiones, etiquetas y por qué se divide por sesión.\n3. **Ventanas y rasgos** baratos de calcular en el microcontrolador: estadísticos y energía por bandas de la FFT.\n4. **Seis clasificadores livianos** comparados por exactitud, **bytes de memoria** y **operaciones por inferencia**.\n5. Llevar un árbol a **C en punto fijo** y la **validación en campo** con un equipo que mide distinto."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "1. Del requerimiento al diseño",
+      "md": "En un sistema embebido el modelo no se elige por exactitud y después «se ve si entra». Primero se escriben los requerimientos y cada uno descarta opciones:\n\n- **Qué decide y cada cuánto**: una clase cada 2 segundos. Eso fija la ventana de datos y el presupuesto de tiempo.\n- **Energía**: si el nodo funciona a batería durante un año, el microcontrolador tiene que dormir casi siempre. Cada operación y cada transmisión por radio se pagan. Por eso se decide en el borde y se transmite solo la clase (un byte) o una alarma, no 300 valores por ventana.\n- **Memoria**: la memoria de programa (flash) guarda el código y el modelo; la RAM guarda la ventana actual, los rasgos y las variables intermedias. Un microcontrolador de bajo costo trae decenas a cientos de kilobytes de cada una.\n- **Latencia**: la decisión tiene que estar antes de la próxima ventana, con margen para el resto del firmware ([L-145](#/leccion/L-145) muestra cómo verificar que las tareas lleguen a tiempo).\n- **Costo y robustez**: el sensor más barato que alcance, montado igual en todos los equipos.\n\n**Codiseño de hardware y software.** Las decisiones se cruzan: un acelerómetro con filtro y FFT por hardware ahorra cómputo; una frecuencia de muestreo más baja ahorra energía pero tiene que superar el doble de la frecuencia más alta que importa (el teorema de muestreo de [L-107](#/leccion/L-107)); un microcontrolador con instrucciones de punto flotante cambia qué modelos convienen.\n\n**Un caso real de presupuestos.** En detección de palabras clave sobre microcontroladores, Zhang y colegas (2017) definieron tres clases de sistema para 10 inferencias por segundo con pesos de 8 bits: chico (80 KB de memoria y 6 millones de operaciones por inferencia), mediano (200 KB y 20 millones) y grande (500 KB y 80 millones). Su red convolucional separable en profundidad llegó a 94,4 % de exactitud en el presupuesto chico y 95,4 % en el grande, y una red densa de 8 bits corrió en una placa con Cortex-M7 en unos 12 ms por inferencia usando unos 70 KB. Así se trabaja: presupuesto primero, modelo después."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "El ciclo de diseño de un sistema embebido de IA",
+      "mermaid": "flowchart TD\n  R[\"Requerimientos: qué decide, energía, memoria, latencia y costo\"] --> H[\"Codiseño: sensor, frecuencia de muestreo y microcontrolador\"]\n  H --> E[\"Diseño experimental: sesiones, condiciones y etiquetas\"]\n  E --> A[\"Adquisición de datos en banco y en campo\"]\n  A --> F[\"Ventanas y rasgos baratos\"]\n  F --> M[\"Clasificadores livianos: exactitud, bytes y operaciones\"]\n  M --> D{\"¿Entra en el presupuesto y generaliza a sesiones nuevas?\"}\n  D -- \"no\" --> F\n  D -- \"sí\" --> C[\"Código C en punto fijo en el microcontrolador\"]\n  C --> V[\"Validación en campo con equipos y condiciones nuevas\"]\n  V --> R",
+      "pie": "El ciclo se cierra en el campo: lo que falla ahí vuelve a los requerimientos o a la adquisición."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "2. Diseño experimental y adquisición",
+      "md": "Los datos de un sistema embebido se generan a propósito, y cómo se generan decide si el modelo sirve:\n\n- **Condiciones**: grabar las tres clases en varias velocidades, cargas y temperaturas, y en más de un motor. Un desbalanceo se puede provocar con una masa conocida; un rodamiento dañado, con piezas retiradas de servicio.\n- **Sesiones**: cada grabación (un día, un montaje del sensor, un motor) es una **sesión**. Las ventanas de una misma sesión se parecen mucho entre sí.\n- **Etiquetas**: se anotan por sesión (la condición del ensayo) y con la hora, para poder descartar transitorios como el arranque.\n- **Dividir por sesión**: si mezclás ventanas de la misma sesión en entrenamiento y prueba, la exactitud sale inflada, porque el modelo reconoce la sesión y no la falla. Es una **fuga de datos** ([L-025](#/leccion/L-025)). En el código, se entrena con las sesiones 0 a 6 y se prueba con las 7 a 9.\n- **Registrar el montaje**: posición del sensor, orientación, firmware y ganancia. Sin eso no vas a poder explicar por qué un equipo nuevo falla."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "3. Ventanas y rasgos que entran en un microcontrolador",
+      "md": "Una ventana de 2 segundos a 50 muestras por segundo en 3 ejes son **300 números**. Un clasificador clásico no recibe eso: recibe **rasgos** que resumen la ventana y que cuestan poco calcular. En el ejemplo, por eje:\n\n- **Media**: detecta un corrimiento del sensor (y en un motor debería ser casi cero).\n- **Desvío** y **pico a pico**: cuánta vibración hay. El desbalanceo sube la amplitud a la frecuencia de giro.\n- **Energía en bandas** de la FFT ([L-560](#/leccion/L-560)): de 0 a 8 Hz, de 8 a 16 Hz (donde está el giro, 12,5 Hz) y de 16 a 25 Hz (donde aparece la componente del rodamiento). Se usa el logaritmo para que las escalas sean comparables.\n\nSon 18 números por ventana en lugar de 300. Hay **ingeniería de características** detrás: saber de mecánica dice dónde mirar. Las redes convolucionales pueden aprender los rasgos solas a partir de la señal cruda, pero cuestan más memoria y operaciones; con un presupuesto chico, rasgos buenos y un modelo chico suelen ganar.\n\n**Costo de los rasgos.** Una FFT de 100 puntos cuesta del orden de N log₂ N ≈ 700 operaciones por eje; media, desvío y pico a pico, del orden de N. Todo junto es menos que muchos de los clasificadores de abajo."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Simular la vibración y calcular los rasgos",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nrng = np.random.default_rng(11)\nFS, N = 50, 100                        # 50 muestras por segundo, ventanas de 2 segundos\n\n# Vibración de un motor medida con un acelerómetro de 3 ejes (simulada)\n# 0 = normal, 1 = desbalanceado (más amplitud a la frecuencia de giro), 2 = rodamiento dañado (componente de alta frecuencia)\ndef ventana(clase, ganancia=1.0, desvio=0.0):\n    t = np.arange(N) / FS\n    f0 = 12.5 + rng.normal(0, 0.3)                       # frecuencia de giro con algo de variación\n    amp = [0.30, 0.45, 0.30][clase] * (1 + rng.normal(0, 0.10))\n    x = amp * np.sin(2 * np.pi * f0 * t + rng.uniform(0, 2 * np.pi))\n    if clase == 2:\n        x = x + 0.15 * np.sin(2 * np.pi * 21 * t + rng.uniform(0, 2 * np.pi))\n    ejes = np.stack([x, 0.5 * x, 0.2 * x]) + rng.normal(0, 0.20, (3, N))\n    return ganancia * ejes + desvio\n\ndef rasgos(v):\n    \"\"\"Rasgos baratos por eje: media, desvío, pico a pico y energía en tres bandas de la FFT.\"\"\"\n    out = []\n    for e in v:\n        espec = np.abs(np.fft.rfft(e - e.mean())) ** 2\n        f = np.fft.rfftfreq(N, 1 / FS)\n        bandas = [espec[(f >= a) & (f < b)].sum() for a, b in ((0, 8), (8, 16), (16, 25.1))]\n        out += [e.mean(), e.std(), e.max() - e.min()] + list(np.log1p(bandas))\n    return np.array(out)\n\ndef datos(sesiones, ganancia=1.0, desvio=0.0):\n    X, y, g = [], [], []\n    for s in sesiones:\n        for c in range(3):\n            for _ in range(20):\n                X.append(rasgos(ventana(c, ganancia, desvio))); y.append(c); g.append(s)\n    return np.array(X), np.array(y), np.array(g)\n\nX, y, g = datos(range(10))\nprint(\"ventanas:\", X.shape[0], \" rasgos por ventana:\", X.shape[1], \" valores crudos por ventana:\", 3 * N)\nnp.set_printoptions(precision=2, suppress=True)\nprint(\"rasgos del eje x de una ventana de cada clase:\")\nfor c in range(3):\n    print(\"  clase\", c, rasgos(ventana(c))[:6])",
+      "salida": "ventanas: 600  rasgos por ventana: 18  valores crudos por ventana: 300\nrasgos del eje x de una ventana de cada clase:\n  clase 0 [0.01 0.28 1.31 3.93 5.37 4.81]\n  clase 1 [-0.    0.38  1.58  4.    6.43  3.86]\n  clase 2 [-0.04  0.32  1.43  3.86  5.69  5.1 ]",
+      "pie": "Corre con NumPy. La vibración es simulada para el ejemplo (frecuencia de giro 12,5 Hz y una componente de 21 Hz para el rodamiento dañado, con ruido). Fijate que las clases se diferencian en el desvío y en las bandas, no en la media."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "4. Seis clasificadores livianos y lo que cuestan",
+      "md": "Los modelos de la materia, con lo que importa en un microcontrolador:\n\n- **SVM lineal** ([L-110](#/leccion/L-110)): un vector de pesos por clase. Guarda (clases × (rasgos + 1)) números y hace un producto escalar por clase. Es la opción más barata cuando las clases se separan con hiperplanos.\n- **SVM con kernel RBF**: tiene que guardar **todos los vectores de soporte** y comparar la entrada con cada uno. Puede ser más exacta, pero la memoria crece con los datos.\n- **Perceptrón multicapa** chico: (18 × 16 + 16) + (16 × 3 + 3) = 355 parámetros con una capa oculta de 16. Dos productos matriz-vector y una activación por neurona.\n- **Árbol de decisión** ([L-020](#/leccion/L-020)): a lo sumo tantas comparaciones como profundidad. Cada nodo guarda un índice de rasgo, un umbral y dos hijos. Es el más rápido y el más fácil de pasar a C.\n- **Bosque aleatorio**: muchos árboles y una votación. Memoria y operaciones se multiplican por la cantidad de árboles, pero suele generalizar mejor.\n- **k vecinos** ([L-021](#/leccion/L-021)): no tiene parámetros: **guarda todo el conjunto de entrenamiento** y mide la distancia a cada ejemplo en cada inferencia. Es el que peor escala en un microcontrolador.\n\nEl código mide cada uno con la misma división por sesión, la exactitud en las sesiones de prueba y una estimación de memoria (con números de 4 bytes y nodos de árbol de 10 bytes) y de operaciones por inferencia."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Exactitud, memoria y operaciones de seis clasificadores, y la validación en un equipo nuevo",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nrng = np.random.default_rng(11)\nFS, N = 50, 100                        # 50 muestras por segundo, ventanas de 2 segundos\n\n# Vibración de un motor medida con un acelerómetro de 3 ejes (simulada)\n# 0 = normal, 1 = desbalanceado (más amplitud a la frecuencia de giro), 2 = rodamiento dañado (componente de alta frecuencia)\ndef ventana(clase, ganancia=1.0, desvio=0.0):\n    t = np.arange(N) / FS\n    f0 = 12.5 + rng.normal(0, 0.3)                       # frecuencia de giro con algo de variación\n    amp = [0.30, 0.45, 0.30][clase] * (1 + rng.normal(0, 0.10))\n    x = amp * np.sin(2 * np.pi * f0 * t + rng.uniform(0, 2 * np.pi))\n    if clase == 2:\n        x = x + 0.15 * np.sin(2 * np.pi * 21 * t + rng.uniform(0, 2 * np.pi))\n    ejes = np.stack([x, 0.5 * x, 0.2 * x]) + rng.normal(0, 0.20, (3, N))\n    return ganancia * ejes + desvio\n\ndef rasgos(v):\n    \"\"\"Rasgos baratos por eje: media, desvío, pico a pico y energía en tres bandas de la FFT.\"\"\"\n    out = []\n    for e in v:\n        espec = np.abs(np.fft.rfft(e - e.mean())) ** 2\n        f = np.fft.rfftfreq(N, 1 / FS)\n        bandas = [espec[(f >= a) & (f < b)].sum() for a, b in ((0, 8), (8, 16), (16, 25.1))]\n        out += [e.mean(), e.std(), e.max() - e.min()] + list(np.log1p(bandas))\n    return np.array(out)\n\ndef datos(sesiones, ganancia=1.0, desvio=0.0):\n    X, y, g = [], [], []\n    for s in sesiones:\n        for c in range(3):\n            for _ in range(20):\n                X.append(rasgos(ventana(c, ganancia, desvio))); y.append(c); g.append(s)\n    return np.array(X), np.array(y), np.array(g)\n\nfrom sklearn.svm import SVC, LinearSVC\nfrom sklearn.neural_network import MLPClassifier\nfrom sklearn.tree import DecisionTreeClassifier\nfrom sklearn.ensemble import RandomForestClassifier\nfrom sklearn.neighbors import KNeighborsClassifier\nfrom sklearn.preprocessing import StandardScaler\n\nXe, ye, _ = datos(range(7))                     # sesiones 0 a 6 para entrenar\nXp, yp, _ = datos(range(7, 10))                 # sesiones 7 a 9, grabadas otro día, para probar\nesc = StandardScaler().fit(Xe); Ze, Zp = esc.transform(Xe), esc.transform(Xp)\nd = Xe.shape[1]\n\ndef memoria_y_ops(nombre, m):\n    \"\"\"Bytes para guardar el modelo (floats de 4 bytes) y operaciones por inferencia, aproximadas.\"\"\"\n    if nombre == \"SVM lineal\":\n        p = m.coef_.size + m.intercept_.size; return 4 * p, 2 * p\n    if nombre == \"SVM RBF\":\n        sv = m.support_vectors_.shape[0]; return 4 * (sv * d + m.dual_coef_.size), sv * (3 * d + 10)\n    if nombre == \"MLP 18-16-3\":\n        p = sum(w.size for w in m.coefs_) + sum(b.size for b in m.intercepts_); return 4 * p, 2 * p\n    if nombre == \"Árbol\":\n        n = m.tree_.node_count; return n * (2 + 4 + 2 + 2), 2 * m.get_depth()\n    if nombre == \"Bosque (20 árboles)\":\n        n = sum(t.tree_.node_count for t in m.estimators_); return n * (2 + 4 + 2 + 2), sum(2 * t.get_depth() for t in m.estimators_)\n    if nombre == \"k vecinos (k = 5)\":\n        return 4 * Ze.size + len(ye), Ze.shape[0] * (3 * d)\n\nmodelos = {\"SVM lineal\": LinearSVC(C=1.0, max_iter=5000),\n           \"SVM RBF\": SVC(C=1.0, gamma=\"scale\"),\n           \"MLP 18-16-3\": MLPClassifier((16,), max_iter=2000, random_state=0),\n           \"Árbol\": DecisionTreeClassifier(max_depth=6, random_state=0),\n           \"Bosque (20 árboles)\": RandomForestClassifier(20, max_depth=6, random_state=0),\n           \"k vecinos (k = 5)\": KNeighborsClassifier(5)}\nprint(f\"{'modelo':22s} exactitud  memoria (bytes)  operaciones\")\nfor nombre, m in modelos.items():\n    m.fit(Ze, ye)\n    mem, ops = memoria_y_ops(nombre, m)\n    print(f\"{nombre:22s} {m.score(Zp, yp):9.3f} {mem:12,d} {ops:12,d}\")\n\n# Validación en campo: un segundo equipo con otra ganancia y un corrimiento del sensor\nXc, yc, _ = datos(range(10, 13), ganancia=1.3, desvio=0.2)\narbol = modelos[\"Árbol\"]\nprint(f\"árbol en el equipo nuevo, con la normalización de fábrica: {arbol.score(esc.transform(Xc), yc):.3f}\")\nesc_c = StandardScaler().fit(Xc)                # normalizar con datos SIN etiquetas del equipo nuevo\nprint(f\"árbol en el equipo nuevo, normalizando con sus propios datos:  {arbol.score(esc_c.transform(Xc), yc):.3f}\")",
+      "salida": "modelo                 exactitud  memoria (bytes)  operaciones\nSVM lineal                 0.911          228          114\nSVM RBF                    0.894       21,680       17,344\nMLP 18-16-3                0.878        1,420          710\nÁrbol                      0.872          610           12\nBosque (20 árboles)        0.917       10,880          240\nk vecinos (k = 5)          0.839       30,660       22,680\nárbol en el equipo nuevo, con la normalización de fábrica: 0.467\nárbol en el equipo nuevo, normalizando con sus propios datos:  0.844",
+      "pie": "Corre con NumPy y scikit-learn en un par de segundos. Memoria y operaciones son estimaciones calculadas con las fórmulas de la lección. La SVM lineal da 0,911 con 228 bytes y 114 operaciones; el bosque 0,917 con unos 11 KB; k vecinos queda último en exactitud y primero en memoria. Las dos últimas líneas son la validación en campo: un equipo con 30 % más de ganancia y un corrimiento del sensor tira el árbol de 0,872 a 0,467; normalizar los rasgos con datos sin etiquetas del propio equipo lo recupera a 0,844."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Exactitud contra memoria de los seis clasificadores",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "SVM lineal",
+            "Árbol",
+            "MLP 18-16-3",
+            "Bosque (20)",
+            "SVM RBF",
+            "k vecinos"
+          ],
+          "datasets": [
+            {
+              "label": "Exactitud en sesiones de prueba (%)",
+              "data": [
+                91.1,
+                87.2,
+                87.8,
+                91.7,
+                89.4,
+                83.9
+              ],
+              "yAxisID": "y"
+            },
+            {
+              "label": "Memoria del modelo (KB)",
+              "data": [
+                0.22,
+                0.6,
+                1.39,
+                10.63,
+                21.17,
+                29.94
+              ],
+              "yAxisID": "y1"
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "position": "left",
+              "min": 80,
+              "max": 95,
+              "title": {
+                "display": true,
+                "text": "exactitud (%)"
+              }
+            },
+            "y1": {
+              "position": "right",
+              "type": "logarithmic",
+              "title": {
+                "display": true,
+                "text": "memoria (KB, escala log)"
+              }
+            }
+          }
+        }
+      },
+      "pie": "Calculado con el código de la lección (bytes divididos por 1.024). Datos simulados: lo que se generaliza es la forma del compromiso, no los números exactos."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: ¿entra en el presupuesto?",
+      "md": "El nodo decide cada 2 segundos y el requerimiento dice que el cómputo del modelo no puede pasar de 1 ms. Como **supuesto** para la cuenta, tomamos un microcontrolador a 64 MHz que hace en promedio una operación por ciclo (en la práctica hay que medir en la placa).",
+      "pasos": [
+        "**Ciclos disponibles.** 1 ms × 64 MHz = 64.000 ciclos.",
+        "**SVM lineal.** 114 operaciones: unos 2 µs. Sobra.",
+        "**Bosque de 20 árboles.** 240 operaciones de comparación y salto: unos 4 µs, pero 11 KB de flash para el modelo.",
+        "**SVM RBF.** 17.344 operaciones, que incluyen una exponencial por cada uno de sus 271 vectores de soporte,: entra en tiempo (unos 0,3 ms) pero pide 21 KB y crece con los datos.",
+        "**k vecinos.** 22.680 operaciones y 30 KB que hay que leer en cada inferencia; y si mañana grabás el doble de datos, se duplica todo.",
+        "**Decisión.** La SVM lineal o un árbol chico. El bosque gana 0,6 puntos sobre la SVM lineal a cambio de 48 veces más memoria: solo vale si sobra flash."
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "5. Del modelo al microcontrolador: C en punto fijo",
+      "md": "Muchos microcontroladores no tienen unidad de punto flotante o la tienen lenta. Un árbol se puede llevar a **enteros** sin perder casi nada: los rasgos se guardan en **punto fijo Q8.8** (un entero de 16 bits que representa el valor multiplicado por 256) y cada umbral se convierte igual. Comparar enteros es lo más barato que hay.\n\nAdemás el árbol se puede **generar como código**: un `if` por nodo, sin tablas ni memoria dinámica. Herramientas como **emlearn** hacen eso con modelos de scikit-learn y Keras (árboles, bosques, perceptrones y Naive Bayes gaussiano, entre otros) y producen C99 portable, sin asignación dinámica de memoria; su documentación reporta código desde unos 2 KB de flash. Para redes, el camino es el de [L-145](#/leccion/L-145): cuantización a int8 y TensorFlow Lite Micro.\n\nEl código de abajo hace las dos cosas a mano con un árbol de profundidad 3: genera la función en C y comprueba que la versión en punto fijo decide igual que la original en el 99,4 % de las ventanas de prueba. Fijate también un detalle real: algunos nodos tienen las **dos hojas con la misma clase**, así que se pueden podar sin cambiar nada."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Generar el árbol en C con umbrales en punto fijo y comprobarlo",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nrng = np.random.default_rng(11)\nFS, N = 50, 100                        # 50 muestras por segundo, ventanas de 2 segundos\n\n# Vibración de un motor medida con un acelerómetro de 3 ejes (simulada)\n# 0 = normal, 1 = desbalanceado (más amplitud a la frecuencia de giro), 2 = rodamiento dañado (componente de alta frecuencia)\ndef ventana(clase, ganancia=1.0, desvio=0.0):\n    t = np.arange(N) / FS\n    f0 = 12.5 + rng.normal(0, 0.3)                       # frecuencia de giro con algo de variación\n    amp = [0.30, 0.45, 0.30][clase] * (1 + rng.normal(0, 0.10))\n    x = amp * np.sin(2 * np.pi * f0 * t + rng.uniform(0, 2 * np.pi))\n    if clase == 2:\n        x = x + 0.15 * np.sin(2 * np.pi * 21 * t + rng.uniform(0, 2 * np.pi))\n    ejes = np.stack([x, 0.5 * x, 0.2 * x]) + rng.normal(0, 0.20, (3, N))\n    return ganancia * ejes + desvio\n\ndef rasgos(v):\n    \"\"\"Rasgos baratos por eje: media, desvío, pico a pico y energía en tres bandas de la FFT.\"\"\"\n    out = []\n    for e in v:\n        espec = np.abs(np.fft.rfft(e - e.mean())) ** 2\n        f = np.fft.rfftfreq(N, 1 / FS)\n        bandas = [espec[(f >= a) & (f < b)].sum() for a, b in ((0, 8), (8, 16), (16, 25.1))]\n        out += [e.mean(), e.std(), e.max() - e.min()] + list(np.log1p(bandas))\n    return np.array(out)\n\ndef datos(sesiones, ganancia=1.0, desvio=0.0):\n    X, y, g = [], [], []\n    for s in sesiones:\n        for c in range(3):\n            for _ in range(20):\n                X.append(rasgos(ventana(c, ganancia, desvio))); y.append(c); g.append(s)\n    return np.array(X), np.array(y), np.array(g)\n\nfrom sklearn.tree import DecisionTreeClassifier\n\nXe, ye, _ = datos(range(7)); Xp, yp, _ = datos(range(7, 10))\narbol = DecisionTreeClassifier(max_depth=3, random_state=0).fit(Xe, ye)\nprint(f\"árbol de profundidad 3: {arbol.tree_.node_count} nodos, exactitud {arbol.score(Xp, yp):.3f}\")\n\n# Generar C a partir del árbol, como hacen las herramientas que convierten modelos de scikit-learn\ndef a_c(arbol, escala=256):\n    t = arbol.tree_\n    lineas = [\"int clasificar(const int16_t *x) {   /* rasgos en punto fijo Q8.8 */\"]\n    def nodo(i, sang):\n        s = \"    \" * sang\n        if t.children_left[i] == -1:\n            lineas.append(f\"{s}return {int(t.value[i].argmax())};\")\n            return\n        umbral = int(round(t.threshold[i] * escala))\n        lineas.append(f\"{s}if (x[{t.feature[i]}] <= {umbral}) {{\")\n        nodo(t.children_left[i], sang + 1)\n        lineas.append(f\"{s}}} else {{\")\n        nodo(t.children_right[i], sang + 1)\n        lineas.append(f\"{s}}}\")\n    nodo(0, 1); lineas.append(\"}\")\n    return \"\\n\".join(lineas)\ncodigo_c = a_c(arbol)\nprint(codigo_c)\n\n# Comprobar que el árbol en punto fijo (enteros de 16 bits) decide igual que el de punto flotante\ndef predecir_fijo(x, escala=256):\n    t, i = arbol.tree_, 0\n    xi = np.round(x * escala).astype(np.int32)\n    while t.children_left[i] != -1:\n        i = t.children_left[i] if xi[t.feature[i]] <= int(round(t.threshold[i] * escala)) else t.children_right[i]\n    return int(t.value[i].argmax())\niguales = np.mean([predecir_fijo(x) == p for x, p in zip(Xp, arbol.predict(Xp))])\nprint(f\"decisiones iguales en punto fijo: {iguales:.3f}\")",
+      "salida": "árbol de profundidad 3: 15 nodos, exactitud 0.889\nint clasificar(const int16_t *x) {   /* rasgos en punto fijo Q8.8 */\n    if (x[4] <= 1537) {\n        if (x[5] <= 1179) {\n            if (x[5] <= 1128) {\n                return 0;\n            } else {\n                return 0;\n            }\n        } else {\n            if (x[1] <= 69) {\n                return 2;\n            } else {\n                return 2;\n            }\n        }\n    } else {\n        if (x[4] <= 1558) {\n            if (x[5] <= 1102) {\n                return 0;\n            } else {\n                return 1;\n            }\n        } else {\n            if (x[9] <= 879) {\n                return 0;\n            } else {\n                return 1;\n            }\n        }\n    }\n}\ndecisiones iguales en punto fijo: 0.994",
+      "pie": "Corre con NumPy y scikit-learn. El C generado no se compiló acá: es el texto que se pegaría en el firmware. La comparación en punto fijo sí corre en Python y muestra que redondear rasgos y umbrales a 1/256 cambia la decisión en 1 de las 180 ventanas de prueba."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Validación en campo",
+      "md": "El banco de pruebas no es la planta. Antes de dar el sistema por bueno:\n\n- **Equipos nuevos**: otra unidad del mismo sensor puede medir con otra ganancia o con un corrimiento. En el código, eso solo tira el árbol de 0,872 a 0,467: es un **cambio de distribución**. Las defensas son calibrar cada equipo contra una referencia, normalizar los rasgos con estadísticos del propio equipo (sin etiquetas, como en el código) o elegir rasgos que no dependan de la ganancia (cocientes entre bandas, por ejemplo).\n- **Condiciones nuevas**: otra velocidad de giro corre los picos de la FFT; si el modelo aprendió una banda fija, falla. Hay que incluir esas condiciones en la adquisición o usar rasgos relativos a la frecuencia de giro.\n- **Métricas que importan**: en mantenimiento predictivo, dejar pasar un rodamiento dañado cuesta mucho más que una falsa alarma; reportá recall por clase y elegí el umbral por costo, como en la inspección visual de [L-900](#/leccion/L-900).\n- **Monitoreo**: guardar contadores de clases y algunos rasgos en el nodo y revisarlos cada tanto. Si la distribución de rasgos se corre, el modelo necesita revisión antes de equivocarse en silencio."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Errores comunes",
+      "columnas": [
+        "Error",
+        "Qué pasa",
+        "Qué hacer"
+      ],
+      "filas": [
+        [
+          "Dividir ventanas al azar",
+          "Las ventanas de una sesión se parecen y la exactitud sale inflada",
+          "Dividir por sesión, equipo o día"
+        ],
+        [
+          "Elegir el modelo por exactitud y después ver si entra",
+          "El modelo no entra o gasta la batería",
+          "Presupuesto de memoria, energía y latencia primero"
+        ],
+        [
+          "Usar k vecinos en el nodo",
+          "Guarda todos los datos y compara contra todos",
+          "Árbol, SVM lineal o un perceptrón chico"
+        ],
+        [
+          "Transmitir la señal cruda",
+          "La radio consume más que el cómputo",
+          "Decidir en el borde y transmitir la clase o una alarma"
+        ],
+        [
+          "Validar solo en el banco",
+          "Un equipo con otra ganancia rompe el modelo",
+          "Probar en equipos y condiciones nuevas, y normalizar o calibrar"
+        ],
+        [
+          "Pasar a enteros sin comprobar",
+          "Un umbral redondeado cambia decisiones",
+          "Comparar la versión en punto fijo con la original"
+        ]
+      ]
+    },
+    {
+      "tipo": "analogia",
+      "titulo": "El mecánico que escucha el motor",
+      "md": "Un mecánico con oficio no graba diez minutos de ruido y los analiza en una computadora: apoya la mano o el destornillador, escucha unos segundos y decide. Mira pocas cosas (cuánto vibra, si hay un zumbido agudo) porque sabe dónde está la información. Eso es un clasificador liviano con buenos rasgos. Y si cambia de taller, primero se acostumbra al ruido de fondo del lugar antes de opinar: eso es normalizar con los datos del equipo nuevo."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: un nodo para detectar caídas",
+      "md": "Un dispositivo en la muñeca de una persona mayor tiene que detectar caídas con un acelerómetro de 3 ejes, a batería durante seis meses.",
+      "pasos": [
+        "Escribí tres requerimientos con número (latencia, memoria, falsas alarmas por día) y decí qué descarta cada uno.",
+        "Proponé cinco rasgos por ventana y justificá con física por qué ayudan a detectar una caída.",
+        "En el código, reemplazá la división por sesión por una división al azar de ventanas y compará la exactitud. Explicá la diferencia.",
+        "Calculá la memoria de un perceptrón 18-32-3 y la de un bosque de 50 árboles de profundidad 6 con el peor caso de nodos (127 por árbol).",
+        "Bajá la profundidad del árbol en `m3.py` a 2 y medí cuánto pierde. ¿Cuántas comparaciones hace por ventana?",
+        "**Solución del punto 4.** Perceptrón: (18 × 32 + 32) + (32 × 3 + 3) = 608 + 99 = 707 parámetros, 2.828 bytes en punto flotante de 4 bytes (707 en int8). Bosque: 50 × 127 = 6.350 nodos × 10 bytes = 63.500 bytes, unos 62 KB: probablemente no entra junto con el resto del firmware en un microcontrolador chico."
+      ]
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "En IA embebida, el **requerimiento manda**: energía, memoria y latencia eligen el modelo antes que la exactitud. Con **rasgos baratos** pensados con el dominio, un **clasificador liviano** (SVM lineal, árbol, perceptrón chico) suele alcanzar, y se lleva a **C en punto fijo**. Los datos se diseñan por **sesiones** y se divide por sesión, y el sistema recién está listo cuando pasa la **validación en campo** con equipos y condiciones nuevas."
+    }
+  ],
+  "resumen": [
+    "En un sistema embebido se escriben primero los requerimientos (qué decide, energía, memoria, latencia, costo) y cada uno descarta modelos.",
+    "Los datos se graban por sesiones; dividir por sesión evita que el modelo reconozca la grabación en lugar de la falla.",
+    "Una ventana de 300 valores se resume en pocos rasgos (desvío, pico a pico, energía por bandas de la FFT) que se calculan rápido.",
+    "La SVM lineal y el árbol guardan cientos de bytes y hacen decenas de operaciones; k vecinos guarda todo el conjunto de entrenamiento.",
+    "Un árbol se genera como código C con umbrales en punto fijo y decide casi igual que el original.",
+    "Un equipo con otra ganancia es un cambio de distribución: se valida en campo y se calibra o se normaliza con datos del propio equipo."
+  ],
+  "glosario": [
+    {
+      "es": "TinyML",
+      "en": "TinyML",
+      "def": "Aprendizaje automático que corre en microcontroladores con muy poca memoria y energía."
+    },
+    {
+      "es": "Microcontrolador",
+      "en": "microcontroller",
+      "def": "Computadora en un solo chip con procesador, memoria y periféricos, pensada para controlar un dispositivo."
+    },
+    {
+      "es": "Ingeniería de características",
+      "en": "feature engineering",
+      "def": "Diseñar a mano los rasgos que resumen los datos crudos para un modelo."
+    },
+    {
+      "es": "Punto fijo",
+      "en": "fixed point",
+      "def": "Representar números reales como enteros escalados por una potencia de 2."
+    },
+    {
+      "es": "Máquina de vectores de soporte",
+      "en": "support vector machine",
+      "def": "Clasificador que busca el hiperplano de mayor margen entre clases."
+    },
+    {
+      "es": "Bosque aleatorio",
+      "en": "random forest",
+      "def": "Conjunto de árboles entrenados con muestras y rasgos al azar, que votan."
+    },
+    {
+      "es": "Cambio de distribución",
+      "en": "distribution shift",
+      "def": "Diferencia entre los datos con que se entrenó un modelo y los que ve en uso."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "¿Por qué k vecinos es una mala opción en un microcontrolador chico?",
+      "opciones": [
+        "Porque guarda todo el entrenamiento y compara con todo",
+        "Porque necesita una unidad de punto flotante de 64 bits",
+        "Porque no se puede entrenar con datos de acelerómetros",
+        "Porque su exactitud siempre es menor que la de un árbol"
+      ],
+      "correcta": 0,
+      "explicacion": "k vecinos no resume los datos: en el ejemplo guarda unos 30 KB y hace unas 22.680 operaciones por inferencia, y ambas cosas crecen con los datos."
+    },
+    {
+      "pregunta": "Grabaste 10 sesiones con un motor. ¿Cómo dividís para medir bien?",
+      "opciones": [
+        "Ventanas al azar, 70 % y 30 %, mezclando las sesiones",
+        "Sesiones enteras para entrenar y otras enteras para probar",
+        "Las primeras ventanas de cada sesión para entrenar el modelo",
+        "Todas las ventanas para entrenar y validación cruzada al azar"
+      ],
+      "correcta": 1,
+      "explicacion": "Las ventanas de una sesión se parecen entre sí; mezclarlas es una fuga que infla la exactitud. Se prueba con sesiones que el modelo no vio."
+    },
+    {
+      "pregunta": "Un perceptrón con 18 entradas, 16 ocultas y 3 salidas, ¿cuántos parámetros tiene?",
+      "opciones": [
+        "288",
+        "339",
+        "355",
+        "432"
+      ],
+      "correcta": 2,
+      "explicacion": "(18 × 16 + 16) + (16 × 3 + 3) = 304 + 51 = 355 pesos y sesgos."
+    },
+    {
+      "pregunta": "Un equipo nuevo mide con 30 % más de ganancia y el árbol cae de 0,87 a 0,47. ¿Qué lo explica mejor?",
+      "opciones": [
+        "El árbol sobreajustó las sesiones de entrenamiento",
+        "Faltan árboles: habría que usar un bosque aleatorio",
+        "El punto fijo redondeó mal los umbrales del árbol",
+        "Un cambio de distribución en los rasgos del sensor"
+      ],
+      "correcta": 3,
+      "explicacion": "Con otra ganancia los rasgos se corren y los umbrales aprendidos dejan de separar; normalizar con datos sin etiquetas del propio equipo lo recuperó a 0,84."
+    },
+    {
+      "pregunta": "¿Qué conviene transmitir desde un nodo a batería que clasifica vibraciones?",
+      "opciones": [
+        "La clase o una alarma, decidida en el propio nodo",
+        "Los 300 valores crudos de cada ventana de 2 segundos",
+        "Los 18 rasgos de cada ventana para clasificar afuera",
+        "Nada: guardar todo en la memoria y leerlo cada mes"
+      ],
+      "correcta": 0,
+      "explicacion": "La radio es lo que más energía consume: decidir en el borde y mandar un byte o una alarma estira la batería y protege los datos."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Facultad de Ingeniería de la UBA: Carrera de Especialización en Inteligencia Artificial (CEIA)",
+      "url": "https://lse-posgrados.fi.uba.ar/posgrados/especializaciones/ceia"
+    },
+    {
+      "nombre": "Zhang, Suda, Lai y Chandra (2017). Hello Edge: Keyword Spotting on Microcontrollers",
+      "url": "https://ar5iv.labs.arxiv.org/html/1711.07128"
+    },
+    {
+      "nombre": "emlearn: Machine learning for microcontrollers and embedded systems (PyPI)",
+      "url": "https://pypi.org/project/emlearn"
+    }
+  ],
+  "verificado": "2026-12-25"
+}

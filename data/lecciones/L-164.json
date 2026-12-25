@@ -3,13 +3,15 @@
   "titulo": "Minería de datos masivos: LSH, MapReduce y Spark, optimización submodular y aprendizaje a gran escala",
   "subtitulo": "Vas a poder procesar, resumir y buscar en datos que no entran en una máquina, y entrenar modelos sobre ellos, con algoritmos que tienen garantías.",
   "modulo": "Aprendizaje automático avanzado",
-  "minutos": 72,
+  "minutos": 87,
   "nivel": "avanzado",
   "objetivos": [
     "Explicar **MapReduce** (map, shuffle, reduce, combinador), su modelo de costo y por qué **Spark** con RDD perezosos lo supera en algoritmos iterativos",
     "Encontrar **ítems frecuentes y reglas de asociación** con A-Priori y PCY, y calcular soporte, confianza e interés a mano",
     "Calcular **PageRank** con teletransporte y estimar su costo de memoria a escala de la web",
     "Resumir **flujos** con muestreo de reservorio, filtros de Bloom y Flajolet-Martin",
+    "Contar unos en una **ventana deslizante** con DGIM y estimar el **segundo momento** de un flujo con AMS",
+    "Agrupar datos que no entran en memoria con **BFR** (resúmenes N, SUM y SUMSQ) y explicar **CURE**",
     "Buscar similitud a escala con **MinHash y LSH por bandas** (Jaccard) y con **hiperplanos aleatorios** (coseno), eligiendo b y r con la curva S",
     "Maximizar funciones **submodulares** con el algoritmo goloso, probar su garantía 1 − 1/e y entrenar modelos (SGD, SVM, árboles, factorización) **distribuidos**",
     "Dimensionar un **Count-Min Sketch** con su cota de error y comparar el costo de comunicación de un **servidor de parámetros** y un **all-reduce en anillo**"
@@ -75,6 +77,19 @@
     },
     {
       "tipo": "texto",
+      "titulo": "Agrupar datos que no entran en memoria: BFR y CURE",
+      "md": "El k-means de [L-022](#/leccion/L-022) recorre todos los puntos en cada iteración. Con miles de millones de puntos en disco no se puede. CS246 estudia dos algoritmos que hacen **una sola pasada** con memoria acotada.\n\n**BFR** (Bradley, Fayyad y Reina, 1998) supone que cada grupo es una nube **normal con ejes alineados** a las coordenadas. Lee los datos por trozos que entran en memoria y mantiene tres conjuntos:\n\n- **Conjunto descartado (DS)**: los puntos que ya se asignaron con seguridad a un grupo. No se guardan: de cada grupo se guardan solo **N** (cantidad), **SUM** (suma por dimensión) y **SUMSQ** (suma de cuadrados por dimensión), 2d + 1 números. Con eso salen la media, SUM/N, y la varianza por dimensión, SUMSQ/N − (SUM/N)².\n- **Conjunto comprimido (CS)**: minigrupos de puntos cercanos entre sí que todavía no se pueden asignar a ningún grupo grande; se resumen con el mismo trío.\n- **Conjunto retenido (RS)**: puntos sueltos que se guardan tal cual.\n\nPara cada punto nuevo se calcula la **distancia de Mahalanobis** a cada grupo, √(Σᵢ ((xᵢ − μᵢ)/σᵢ)²): cuántos desvíos está del centro. Si es chica (el libro sugiere un umbral como 2√d, «dos desvíos en cada dimensión»), el punto se suma al resumen del grupo y se descarta. Si no, va al RS, donde de vez en cuando se agrupa para formar o agrandar minigrupos del CS, que se fusionan entre sí si la varianza combinada queda chica. Al final, los minigrupos y los sueltos se asignan al grupo más cercano o se declaran atípicos. Sumar resúmenes es trivial: los tríos se suman, por eso BFR también se paraleliza.\n\n**CURE** (Guha, Rastogi y Shim) levanta la suposición de nubes normales: agrupa una muestra con clustering jerárquico, elige para cada grupo unos **puntos representativos** bien separados (por ejemplo cuatro), los **acerca un 20 %** hacia el centro y después asigna cada punto del disco al grupo de su representativo más cercano. Así captura grupos con formas raras, como un anillo."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "BFR en una pasada: tres grupos resumidos en 27 números",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nrng = np.random.default_rng(21)\n\n# Tres grupos en 4 dimensiones que llegan en trozos de 2.000 puntos (no entran todos en memoria)\ncentros = np.array([[0, 0, 0, 0], [6, 6, 0, 0], [0, 6, 6, 6]], float)\nX = np.vstack([rng.normal(c, 1.0, (20000, 4)) for c in centros]); rng.shuffle(X)\nX = np.vstack([X, rng.uniform(-5, 12, (300, 4))])            # algo de ruido suelto\nrng.shuffle(X)\ntrozos = np.array_split(X, len(X) // 2000)\n\ndef kmeans(P, k, it=20):\n    C = P[rng.choice(len(P), k, replace=False)]\n    for _ in range(it):\n        a = np.argmin(((P[:, None] - C[None]) ** 2).sum(-1), 1)\n        C = np.array([P[a == j].mean(0) if np.any(a == j) else C[j] for j in range(k)])\n    return C, a\n\n# Conjunto descartado (DS): por grupo solo N, SUM y SUMSQ (2d + 1 números)\nC, a = kmeans(trozos[0], 3)\nN = np.array([np.sum(a == j) for j in range(3)], float)\nSUM = np.array([trozos[0][a == j].sum(0) for j in range(3)])\nSUMSQ = np.array([(trozos[0][a == j] ** 2).sum(0) for j in range(3)])\nRS = []                                                      # conjunto retenido: puntos dudosos\nfor T in trozos[1:]:\n    media = SUM / N[:, None]; var = SUMSQ / N[:, None] - media ** 2\n    dm = np.sqrt((((T[:, None] - media[None]) ** 2) / var[None]).sum(-1))   # distancia de Mahalanobis (diagonal)\n    j = dm.argmin(1); cerca = dm.min(1) < 2 * np.sqrt(4)      # umbral: 2 desvíos en cada una de las 4 dimensiones\n    for g in range(3):\n        P = T[cerca & (j == g)]\n        N[g] += len(P); SUM[g] += P.sum(0); SUMSQ[g] += (P ** 2).sum(0)   # se suman y los puntos se descartan\n    RS.extend(T[~cerca])\nmedia = SUM / N[:, None]\norden = [int(np.argmin(((centros - m) ** 2).sum(1))) for m in media]\nprint(\"centros estimados por BFR (ordenados como los reales):\")\nfor g in np.argsort(orden):\n    print(\"  \", np.round(media[g], 2), \" puntos resumidos:\", int(N[g]))\nprint(f\"puntos retenidos como dudosos: {len(RS)} de {len(X)}\")\nprint(f\"memoria del resumen: {3 * (2 * 4 + 1)} números en lugar de {X.size:,d}\")",
+      "salida": "centros estimados por BFR (ordenados como los reales):\n   [ 0.    0.   -0.01 -0.  ]  puntos resumidos: 19943\n   [ 6.01  6.   -0.    0.01]  puntos resumidos: 19962\n   [-0.02  6.    6.    6.01]  puntos resumidos: 19961\npuntos retenidos como dudosos: 434 de 60300\nmemoria del resumen: 27 números en lugar de 241,200",
+      "pie": "Corre con NumPy. 60.300 puntos en 4 dimensiones llegan en 30 trozos de unos 2.000. El primer trozo se agrupa con k-means; después cada punto a menos de 2√4 desvíos de un grupo se suma a su resumen (N, SUM, SUMSQ) y se descarta. Los centros quedan a menos de 0,02 de los reales, y solo 434 puntos (los 300 de ruido y algunos de las colas) quedan retenidos. Esta versión no arma el conjunto comprimido: es el ejercicio."
+    },
+    {
+      "tipo": "texto",
       "titulo": "Análisis de enlaces: PageRank a escala",
       "md": "En L-137 viste PageRank como una medida de centralidad. CS246 lo mira como problema de **cómputo masivo**: la web tiene miles de millones de páginas.\n\n**Formulación de flujo.** Una página es importante si la apuntan páginas importantes. Si la página i tiene importancia r_i y d_i enlaces de salida, reparte r_i/d_i a cada destino, y $r_j = \\sum_{i \\to j} r_i / d_i$. En forma matricial, con la **matriz estocástica** M (M_ji = 1/d_i si i → j), queda **r = M r**: r es el autovector principal de M, con autovalor 1 (lo conectás con L-076).\n\n**Iteración de potencias.** Arrancás con r⁽⁰⁾ = [1/N, …, 1/N] y repetís r⁽ᵗ⁺¹⁾ = M r⁽ᵗ⁾ hasta que la norma L1 de la diferencia sea menor que ε; según el curso, unas **50 iteraciones** suelen alcanzar. La lectura probabilística es el **navegante aleatorio**: alguien que sigue un enlace al azar en cada paso; r es la probabilidad, en el largo plazo, de estar en cada página.\n\n**Dos problemas.** Un **callejón sin salida** (*dead end*), una página sin enlaces de salida, hace que la importancia se pierda. Una **trampa de araña** (*spider trap*), un grupo que solo se enlaza a sí mismo, absorbe toda la importancia. La solución de Google es el **teletransporte**: con probabilidad β el navegante sigue un enlace y con 1 − β salta a una página al azar (β entre 0,8 y 0,9). Queda $r_j = \\sum_{i \\to j} \\beta\\, r_i/d_i + (1-\\beta)/N$, o sea la **matriz de Google** A = βM + (1 − β)[1/N]. En el ejemplo de tres páginas del curso (y, a, m, con m que se enlaza a sí misma) y β = 0,8, el resultado es y = 7/33, a = 5/33 y m = 21/33: m sigue ganando, pero ya no se queda con todo.\n\n**La cuenta a escala.** Nunca se arma A, que con N = 10⁹ tendría 10¹⁸ entradas. Se guarda M **dispersa**, con unas 10 entradas por nodo, y se suma el término (1 − β)/N a mano; con callejones sin salida, se calcula cuánta masa S quedó y se reparte (1 − S)/N a cada página. Para mil millones de nodos, M ocupa unos 40 GB (entra en disco, no en memoria) y los vectores r_viejo y r_nuevo, con 4 bytes por entrada, unos 8 GB. Si r_nuevo entra en memoria, cada iteración cuesta 2|r| + |M| de lectura y escritura. Si no, se parte en k bloques; hacerlo ingenuamente cuesta k|M| + (k + 1)|r|, y **cortar M en franjas por bloque de destino** lo baja a |M|(1 + ε) + (k + 1)|r|. Cada iteración es, en el fondo, un MapReduce: el map emite (j, β r_i/d_i) por cada enlace y el reduce suma por destino.\n\nPageRank mide popularidad genérica y es vulnerable al **spam de enlaces** (granjas de páginas que se apuntan entre sí); el curso sigue con PageRank temático, *hubs and authorities* y TrustRank, que teletransporta solo a páginas confiables."
     },
@@ -101,6 +116,39 @@
       "codigo": "import math, random, hashlib\nfrom collections import Counter\n\nclass CountMin:\n    def __init__(self, eps, delta):\n        self.w, self.d = math.ceil(math.e / eps), math.ceil(math.log(1 / delta))\n        self.t = [[0] * self.w for _ in range(self.d)]\n    def _h(self, fila, x):\n        return int.from_bytes(hashlib.blake2b(f\"{fila}:{x}\".encode(), digest_size=8).digest(), \"big\") % self.w\n    def sumar(self, x, c=1):\n        for f in range(self.d): self.t[f][self._h(f, x)] += c\n    def estimar(self, x):\n        return min(self.t[f][self._h(f, x)] for f in range(self.d))\n\nrandom.seed(0)\n# Flujo de 200.000 búsquedas con popularidad tipo Zipf sobre 50.000 términos\npesos = [1 / (r + 1) for r in range(50_000)]\nflujo = random.choices(range(50_000), weights=pesos, k=200_000)\nreal = Counter(flujo)\neps, delta = 0.001, 0.01\ncm = CountMin(eps, delta)\nfor x in flujo: cm.sumar(x)\nN = len(flujo)\nerrores = [cm.estimar(x) - real[x] for x in range(50_000)]\nprint(f\"tabla de {cm.d} x {cm.w} = {cm.d * cm.w} contadores (contra {len(real)} términos distintos)\")\nprint(f\"nunca subestima: {min(errores) >= 0}   cota eps*N = {eps * N:.0f}\")\nprint(f\"términos con error mayor a eps*N: {sum(e > eps * N for e in errores)} de 50000 (se permite hasta delta = 1 %)\")\nfor x in (0, 1, 9, 999):\n    print(f\"término {x:4d}: real {real[x]:6d}  estimado {cm.estimar(x):6d}\")",
       "pie": "Popularidad sintética tipo Zipf (el término r aparece con peso proporcional a 1/(r + 1)). Con ε = 0,001 y δ = 0,01 la tabla tiene 5 × 2.719 contadores.",
       "salida": "tabla de 5 x 2719 = 13595 contadores (contra 28834 términos distintos)\nnunca subestima: True   cota eps*N = 200\ntérminos con error mayor a eps*N: 0 de 50000 (se permite hasta delta = 1 %)\ntérmino    0: real  17749  estimado  17763\ntérmino    1: real   8827  estimado   8838\ntérmino    9: real   1703  estimado   1732\ntérmino  999: real     14  estimado     35"
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Contar en una ventana deslizante (DGIM) y estimar momentos (AMS)",
+      "md": "**Cuántos 1 hubo en los últimos N bits.** Un flujo de bits (¿este pedido falló?, ¿este cliente compró?) y una pregunta: ¿cuántos 1 hubo en los últimos N? Guardar la ventana entera cuesta N bits; el algoritmo **DGIM** (Datar, Gionis, Indyk y Motwani) responde con un error de a lo sumo 50 % guardando O(log² N) bits:\n\n- Guarda **cubetas**: cada una tiene la marca de tiempo de su 1 más reciente y una cantidad de unos que es una **potencia de 2**.\n- Hay **una o dos** cubetas de cada tamaño, y los tamaños crecen hacia el pasado.\n- Cuando llega un 1, se crea una cubeta de tamaño 1. Si quedan **tres** del mismo tamaño, las **dos más viejas se fusionan** en una del doble (con la marca de la más nueva de las dos), y eso puede seguir en cascada.\n- Cuando la marca de la cubeta más vieja sale de la ventana, se borra.\n- **Estimación**: la suma de todas las cubetas menos la más vieja, más **la mitad** de la más vieja. Como solo la más vieja está parcialmente afuera, y las más nuevas suman al menos tanto como ella, el error queda por debajo del 50 %. Con más cubetas por tamaño, el error baja.\n\n**Momentos de un flujo.** Si el valor i aparece mᵢ veces, el **momento k-ésimo** es Σᵢ mᵢᵏ. El momento 0 es la cantidad de distintos (Flajolet-Martin, más arriba), el 1 es el largo del flujo y el **2**, F₂ = Σ mᵢ², mide **qué tan desparejo** es: es alto si unos pocos valores dominan (por eso se lo llama «número sorpresa»). El método de **Alon, Matias y Szegedy (AMS)**:\n\n1. Cada variable elige una posición t al azar del flujo y guarda el elemento que había ahí.\n2. Cuenta c, las veces que ese elemento aparece **desde t** en adelante (un contador que suma 1 cada vez que vuelve a pasar).\n3. Su estimación es **n(2c − 1)**, con n el largo del flujo.\n\n**Por qué es insesgado.** Para un valor que aparece m veces, sus posiciones dan c = m, m − 1, …, 1 según cuál se haya elegido, y n(2c − 1) promedia n · Σ_{c=1}^{m} (2c − 1) / n = m², porque la suma de los primeros m impares es m². Sumando sobre los valores sale F₂. Para el momento k se usa n(cᵏ − (c − 1)ᵏ). Una variable sola es muy ruidosa: se usan muchas, se **promedian en grupos** y se toma la **mediana de los promedios**, como en Flajolet-Martin."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "DGIM sobre una ventana de 1.000 bits",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nrng = np.random.default_rng(9)\n\n# DGIM: cuántos 1 hubo en los últimos N bits, con O(log² N) bits de memoria\nclass DGIM:\n    def __init__(self, N):\n        self.N, self.t, self.cubetas = N, 0, []          # cubetas: [marca de tiempo del último 1, tamaño], la más nueva primero\n    def llega(self, bit):\n        self.t += 1\n        if self.cubetas and self.cubetas[-1][0] <= self.t - self.N:\n            self.cubetas.pop()                            # la más vieja salió de la ventana\n        if bit == 1:\n            self.cubetas.insert(0, [self.t, 1])\n            i = 0\n            while i + 2 < len(self.cubetas) and self.cubetas[i][1] == self.cubetas[i + 2][1]:\n                # tres del mismo tamaño: se juntan las dos más viejas en una del doble\n                self.cubetas[i + 1][1] *= 2\n                del self.cubetas[i + 2]\n                i += 1\n    def estimar(self):\n        if not self.cubetas: return 0\n        return sum(s for _, s in self.cubetas[:-1]) + self.cubetas[-1][1] / 2\n\nN = 1000\nbits = (rng.random(20000) < np.r_[np.full(10000, 0.2), np.full(10000, 0.7)]).astype(int)   # cambia la tasa a mitad\nd = DGIM(N); peor = 0\nfor t, b in enumerate(bits, 1):\n    d.llega(b)\n    if t >= N and t % 2500 == 0:\n        real = bits[t - N:t].sum(); est = d.estimar()\n        peor = max(peor, abs(est - real) / real)\n        print(f\"t = {t:5d}: unos reales en la ventana {real:4d}, estimados {est:6.1f}, cubetas guardadas {len(d.cubetas)}\")\nprint(f\"peor error relativo: {peor:.3f} (la garantía es 0,5)\")",
+      "salida": "t =  2500: unos reales en la ventana  185, estimados  174.0, cubetas guardadas 12\nt =  5000: unos reales en la ventana  210, estimados  198.0, cubetas guardadas 11\nt =  7500: unos reales en la ventana  211, estimados  235.0, cubetas guardadas 11\nt = 10000: unos reales en la ventana  215, estimados  221.0, cubetas guardadas 12\nt = 12500: unos reales en la ventana  697, estimados  766.0, cubetas guardadas 17\nt = 15000: unos reales en la ventana  689, estimados  725.0, cubetas guardadas 14\nt = 17500: unos reales en la ventana  716, estimados  678.0, cubetas guardadas 14\nt = 20000: unos reales en la ventana  720, estimados  630.0, cubetas guardadas 16\npeor error relativo: 0.125 (la garantía es 0,5)",
+      "pie": "Corre con Python puro y NumPy para generar los bits. La tasa de unos pasa de 0,2 a 0,7 a mitad del flujo. Con entre 11 y 17 cubetas (en lugar de 1.000 bits) el error relativo nunca pasó de 12,5 %, bastante por debajo de la garantía del 50 %."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "AMS: el segundo momento de un flujo de 100.000 elementos",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nrng = np.random.default_rng(12)\n\n# Segundo momento F2 = Σ m_i² (qué tan «concentrado» está el flujo), con el método de Alon, Matias y Szegedy\nn = 100000\nflujo = rng.zipf(1.5, n) % 1000                     # 1.000 valores posibles, muy desparejos\n_, m = np.unique(flujo, return_counts=True)\nF2 = int(np.sum(m ** 2))\n\ndef ams(k, grupos):\n    # Cada variable elige una posición t al azar, guarda el elemento que había y cuenta c = veces que aparece desde t\n    ts = rng.integers(0, n, k)\n    est = []\n    for t in ts:\n        c = int(np.sum(flujo[t:] == flujo[t]))       # en un flujo real se cuenta al pasar: un contador por variable\n        est.append(n * (2 * c - 1))                  # estimador insesgado de F2\n    est = np.array(est).reshape(grupos, -1)\n    return np.median(est.mean(axis=1))               # promedio dentro de cada grupo, mediana entre grupos\n\nprint(f\"F2 exacto: {F2:,d} (con {len(m)} valores distintos)\")\nfor k, g in ((50, 5), (500, 10), (5000, 20)):\n    e = ams(k, g)\n    print(f\"{k:5d} variables en {g:2d} grupos: estimación {e:15,.0f}  error relativo {abs(e - F2) / F2:.3f}\")",
+      "salida": "F2 exacto: 1,754,532,232 (con 996 valores distintos)\n   50 variables en  5 grupos: estimación   2,419,440,000  error relativo 0.379\n  500 variables en 10 grupos: estimación   1,706,992,000  error relativo 0.027\n 5000 variables en 20 grupos: estimación   1,755,956,400  error relativo 0.001",
+      "pie": "Corre con NumPy. Valores con una distribución de Zipf (muy desparejos). Con 50 variables el error es del 38 %; con 500, del 2,7 %; con 5.000, del 0,1 %. En un flujo real cada variable es solo un elemento y un contador, y c se acumula al pasar; acá se cuenta hacia adelante para que el código sea corto."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: cubetas de DGIM y un estimador AMS",
+      "md": "Primero DGIM con N = 10 y después AMS sobre un flujo corto.",
+      "pasos": [
+        "**DGIM.** Llegan, en orden, unos en los tiempos 1, 2, 4, 5, 7 y 8. Tras el 1: [1]. Tras el 2: [1, 1]. Tras el 4: tres de tamaño 1, se fusionan las dos viejas: [1, 2]. Tras el 5: [1, 1, 2]. Tras el 7: [1, 1, 1, 2] → [1, 2, 2] (hay solo dos de tamaño 2, así que no se fusionan). Tras el 8: [1, 1, 2, 2] (de la más nueva a la más vieja).",
+        "**Estimar en t = 8.** Suma de todas menos la más vieja: 1 + 1 + 2 = 4; más la mitad de la vieja: 1. Estimación 5. Real: 6 unos en los últimos 10. Error 1/6 ≈ 17 %.",
+        "**AMS.** Flujo a, b, a, c, a, b (n = 6): m_a = 3, m_b = 2, m_c = 1, así que F₂ = 9 + 4 + 1 = 14.",
+        "**Una variable en t = 2** (elemento b): desde ahí b aparece 2 veces, c = 2, estimación 6 · (2 · 2 − 1) = 18.",
+        "**El promedio sobre las 6 posiciones.** Los c son 3, 2, 2, 1, 1, 1 → estimaciones 30, 18, 18, 6, 6, 6, cuyo promedio es 84/6 = 14 = F₂. Exacto, como promete el argumento de los impares."
+      ]
     },
     {
       "tipo": "texto",
@@ -509,6 +557,19 @@
       "solucion": "**(1)** t ≈ (1/20)^{1/6} ≈ **0,61**. Para s = 0,9: 0,9⁶ ≈ 0,531, (1 − 0,531)²⁰ = 0,469²⁰ ≈ 2,6 × 10⁻⁷, así que P ≈ **0,9999997**. Para s = 0,4: 0,4⁶ = 0,004096 y 1 − (0,995904)²⁰ ≈ **0,079**. **(2)** P = 1 − 60/180 = **2/3**; bits distintos esperados = 64 × 1/3 ≈ **21,3**. Con 16 distintos: θ ≈ 16/64 × 180° = **45°**, coseno ≈ **0,71**. **(3)** n/m = 10, k = 10 · ln 2 ≈ 6,93, o sea **7** funciones: (1 − e^{−0,7})⁷ ≈ 0,503⁷ ≈ **0,0082** (0,8 %). Con una sola: 1 − e^{−0,1} ≈ **0,095** (9,5 %). **(4)** El goloso elige S1 (cubre 4) y después S2 o S3 (cualquiera suma 1): **5** conceptos. El óptimo es {S2, S3}, que cubre los **6**. 5/6 ≈ 0,83 ≥ 0,632: la garantía se cumple, y el ejemplo muestra por qué el goloso puede fallar: el primer paso «más grande» lo encierra. **(5)** ε = 10.000/10⁸ = 10⁻⁴, así que w = ⌈e · 10⁴⌉ = **27.183** columnas; δ = 0,001 da d = ⌈ln 1.000⌉ = ⌈6,91⌉ = **7** filas: unos **190.000** contadores, aunque haya millones de IP distintas. **(6)** Cada GPU envía 2 · 31/32 · 1 GB ≈ **1,94 GB** en 62 pasos; un servidor central movería del orden de 2 · 32 · 1 GB = **64 GB** por paso por su enlace."
     },
     {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: ventanas, momentos y grupos que no entran en memoria",
+      "md": "Con los códigos nuevos de la lección:",
+      "pasos": [
+        "Seguí DGIM a mano con N = 8 para unos en los tiempos 1, 3, 4, 6, 7, 8 y 9, y estimá la cantidad de unos en t = 9.",
+        "En `s1.py`, cambiá la regla a «hasta 3 cubetas de cada tamaño» (fusionar cuando hay 4). ¿Baja el peor error? ¿Cuántas cubetas más guarda?",
+        "Calculá a mano F₂ y el estimador AMS de cada posición para el flujo x, y, x, x, z.",
+        "En `s3.py`, implementá el conjunto comprimido: cada 5 trozos, agrupá el RS con k-means de 10 grupos y guardá como minigrupos los que tengan al menos 5 puntos y varianza chica.",
+        "¿Por qué BFR anda mal si un grupo tiene forma de anillo? ¿Qué hace CURE distinto?",
+        "**Solución de los puntos 1 y 3.** DGIM: tras 1: [1]; 3: [1, 1]; 4: [1, 2]; 6: [1, 1, 2]; 7: [1, 2, 2]; 8: [1, 1, 2, 2]; 9: [1, 2, 2, 2] → [1, 2, 4]. En t = 9 la ventana cubre de 2 a 9: la cubeta de 4 tiene su 1 más reciente en el tiempo 6, así que sigue adentro. Estimación 1 + 2 + 4/2 = 5; real: unos en 3, 4, 6, 7, 8 y 9 = 6. AMS: m_x = 3, m_y = 1, m_z = 1, F₂ = 11; los c por posición son 3, 1, 2, 1, 1 → 5 · (5, 1, 3, 1, 1) = 25, 5, 15, 5, 5, promedio 55/5 = 11."
+      ]
+    },
+    {
       "tipo": "idea",
       "titulo": "La idea clave",
       "md": "Con datos masivos, el truco nunca es mirar todo más rápido sino **mirar mucho menos con garantías**. MapReduce y Spark llevan el cómputo a los datos y toleran fallas; A-Priori poda con monotonía; los flujos se resumen con **reservorios, filtros de Bloom y Flajolet-Martin**; **MinHash, las bandas y los hiperplanos aleatorios** hacen que lo parecido choque en la misma cubeta, con la curva S 1 − (1 − s^r)^b; la **submodularidad** convierte un problema NP-difícil en un goloso con un **63 %** garantizado; y como el gradiente es una suma, el aprendizaje a escala es, en el fondo, un **map y un reduce**."
@@ -522,7 +583,10 @@
     "Count-Min estima frecuencias con d × w contadores: nunca subestima y, con w = ⌈e/ε⌉ y d = ⌈ln(1/δ)⌉, se pasa a lo sumo εN con probabilidad 1 − δ; HyperLogLog cuenta distintos con error 1,04/√m.",
     "MinHash cumple P[h(A) = h(B)] = J(A, B); las bandas dan la curva S 1 − (1 − s^r)^b; para el coseno, un hiperplano aleatorio separa dos vectores con probabilidad θ/π.",
     "El goloso sobre una función monótona y submodular logra al menos (1 − 1/e) ≈ 63 % del óptimo, y el aprendizaje a gran escala aprovecha que el gradiente es una suma: un map y un reduce.",
-    "Al sumar gradientes, un servidor de parámetros mueve del orden de 2pN bytes por su enlace; el all-reduce en anillo, unos 2N por nodo en 2(p − 1) pasos."
+    "Al sumar gradientes, un servidor de parámetros mueve del orden de 2pN bytes por su enlace; el all-reduce en anillo, unos 2N por nodo en 2(p − 1) pasos.",
+    "DGIM cuenta los unos de los últimos N bits con cubetas de tamaños potencia de 2 (una o dos de cada tamaño) y error menor al 50 %, en O(log² N) bits.",
+    "AMS estima F₂ = Σ mᵢ² con n(2c − 1) desde posiciones al azar; es insesgado porque la suma de los primeros m impares es m², y se estabiliza con promedios por grupos y la mediana.",
+    "BFR agrupa en una pasada guardando de cada grupo solo N, SUM y SUMSQ y asignando por distancia de Mahalanobis; CURE usa puntos representativos para grupos de forma arbitraria."
   ],
   "glosario": [
     {
@@ -667,9 +731,21 @@
     {
       "nombre": "Sergeev, A. y Del Balso, M.: Horovod: fast and easy distributed deep learning in TensorFlow (arXiv 1802.05799)",
       "url": "https://ar5iv.labs.arxiv.org/html/1802.05799"
+    },
+    {
+      "nombre": "Stanford CS345A (Ullman), diapositivas «Mining Data Streams»: el método DGIM (PDF)",
+      "url": "https://web.stanford.edu/class/cs345a/slides/13-streams.pdf"
+    },
+    {
+      "nombre": "Leskovec, Rajaraman y Ullman, Mining of Massive Datasets: diapositivas del capítulo 4, flujos II (método AMS) (PDF)",
+      "url": "https://courses.corelab.ntua.gr/pluginfile.php/5797/course/section/712/ch04-streams2.pdf"
+    },
+    {
+      "nombre": "Bradley, Fayyad y Reina (1998). Scaling Clustering Algorithms to Large Databases (PDF)",
+      "url": "https://www.cs.upc.edu/~bejar/URL/material_art/bradley98scaling.pdf"
     }
   ],
-  "verificado": "2026-12-24",
+  "verificado": "2026-12-25",
   "videos": [
     {
       "titulo": "Locality Sensitive Hashing (LSH) for Search with Shingling + MinHashing (Python)",
