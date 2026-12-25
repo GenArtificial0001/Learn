@@ -88,12 +88,13 @@ Pedido del responsable (19/12/2026): en una materia con desarrollo + "Estudialo 
 
 - 01 Doctorado: 12 programas (pp 38 a 49), hecho en 1.53.0. Se pueden sumar más con los mismos números libres del rango (no queda ninguno: 38–49 está completo; si hace falta, acordar otro rango).
 - 04 Universitario: solo materias sueltas (Stanford, CMU, Berkeley); faltan carreras de grado y pregrado.
-- 02 Maestrías: 15 programas (3 de antes y 12 nuevos, pp 50–61), hecho en 1.57.0. Quedan libres 62–69. Síntesis Maestría Learn (pp 171) hecha en 1.72.0.
+- 02 Maestrías: 15 programas (3 de antes y 12 nuevos, pp 50–61), hecho en 1.57.0. El Máster AI Engineering de LIDR usa el 62 (1.95.0); quedan libres 63–69. Síntesis Maestría Learn (pp 171) hecha en 1.72.0.
 - 03 Posgrados: CMU más 6 posgrados en 1.58.0 (pp 71 a 76: Harvard Extension, Columbia, UW, ETH, NUS-ISS y FIUBA CEIA). Stanford (pp 70) entró en 1.66.0 con sus lecciones C-7015, C-7016, C-7017 y C-7021. ITBA (pp 77, Especialización en Ciencia de Datos) entró en 1.71.0; los exámenes de UW y Stanford en 1.70.1 y el Posgrado Learn (pp 172) en 1.72.0.
 - "Estudiá en Learn" (ciclo básico común y carrera de Ciencia de Datos): hecho en 1.49.0, ver [escuela.md](escuela.md).
 
 ## Registro
 
+- 25/12/2026: 02 Maestrías suma el Máster AI Engineering de LIDR (pp 62): 17 materias con desarrollo + estudialo, 8 con lección propia (C-6203 a C-6208, C-6211, C-6214) para los temas que Learn no cubría (1.95.0).
 - 24/12/2026: 06 Certificaciones suma Google Cloud Professional Data Engineer (pp 144), NVIDIA NCA-GENL (145), Databricks Generative AI Engineer Associate (146) y Databricks Machine Learning Associate (147); el Programa Learn de Certificaciones (pp 175) los suma en `de` (1.82.0).
 - 24/12/2026: 05. Terciario suma el Curso de especialización en IA y Big Data de España (pp 179, Real Decreto 279/2021) y el Programa terciario Learn recopila cuatro programas (1.84.0).
 - 24/12/2026: 05. Terciario suma la tecnicatura de Ciencia de Datos e IA de Salta (pp 178, Resolución 068/2024) y el Programa terciario Learn recopila tres programas (1.83.0).

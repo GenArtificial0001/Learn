@@ -1,0 +1,409 @@
+{
+  "id": "C-6206",
+  "titulo": "Sesión 05 · Funcionalidades avanzadas",
+  "subtitulo": "Vas a poder diseñar un producto con IA cuyos prompts, herramientas y modos cambian según el tier del usuario guardado en la base, con controles en el servidor, contexto dinámico, memoria y tests que lo cubren.",
+  "modulo": "LIDR · Máster AI Engineering · Módulo 6",
+  "programa": "lidr-master-ai-engineering",
+  "minutos": 35,
+  "nivel": "intermedio",
+  "objetivos": [
+    "Reconocer el error de asumir que todo usuario tiene acceso a todo y sus tres formas: control solo en la interfaz, confiar en el cliente y delegar el permiso en el prompt.",
+    "Implementar el patrón tier en la base de datos, política en el servidor, interfaz que se adapta y prompts y herramientas distintos por nivel, con sqlite3 y un LLM simulado.",
+    "Diseñar un modo investigación profunda restringido por tier, con cupos, un ejecutor de herramientas que vuelve a chequear permisos y citas en el informe.",
+    "Armar una capa de contexto dinámico que integre archivos adjuntos, búsqueda web y bases de datos con permisos, prioridades y presupuesto de tokens.",
+    "Elegir una estrategia de memoria conversacional (ventana, resumen, notas) y guardar el historial filtrado por usuario.",
+    "Probar el sistema con tests deterministas para permisos y contexto, y con evals que midan pass@k y pass^k para lo que depende del modelo."
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla la **Sesión 05 · Funcionalidades avanzadas** del **Máster AI Engineering para ingenieros de software (AI-Powered Products)** de **LIDR**, dentro del bloque «Arquitecturas CAG (Cache-Augmented Generation)». Los temas oficiales de la sesión son:\n\n1. Integración de contexto dinámico desde fuentes externas\n2. Archivos adjuntos\n3. Búsqueda web\n4. Bases de datos\n5. Implementación de memoria conversacional e historial\n6. Sistema de prompts adaptativo mediante permisos de usuario\n7. Ejemplo: modo investigación profunda\n8. Testing y evaluación del sistema\n\n**LIDR publica solo los títulos de los temas**: todo el desarrollo, los ejemplos y el código de esta página son de **Learn**. La página de LIDR agrega un dato útil sobre el tema 6: la interfaz y los prompts cambian según el nivel de acceso del usuario, guardado como un parámetro «tier» en la base de datos, y el «modo investigación profunda» es el ejemplo que forma parte de la solución entregada.\n\n**Dónde está el peso.** Learn ya cubre bien varios de estos temas, así que acá van explicados de forma sólida pero corta, con la remisión para profundizar. El grueso de la lección (código incluido) va al **sistema de prompts adaptativo por permisos**, que Learn cubría solo a medias, y a cómo encajan contexto dinámico, memoria y testing alrededor de ese sistema.\n\n**Para profundizar en Learn:**\n- C-2607 Funciones de Claude (Files API y PDF: archivos adjuntos).\n- C-2605 Uso de herramientas (tool use), con la búsqueda web de Claude.\n- C-1113 Orquestación agéntica con PydanticAI (19 feb), con un agente que consulta SQL; y L-094 Álgebra relacional y SQL.\n- E-012 Memoria en aplicaciones y agentes; C-1007 Arquitecturas de memoria (14 oct); C-3307 La capa de gestión de contexto.\n- C-0611 Seguridad, observabilidad y despliegue (herramientas por rol e identidad desde la sesión).\n- E-022 Sistemas multiagente (el sistema de investigación de Anthropic); L-156 Agentes avanzados: agentes de investigación, agentes de decisión verificables y agentes que se mejoran a sí mismos.\n- E-024 Evals: probar un sistema que no es determinista; P-051 Evaluar un sistema de IA (evals); E-025 Pruebas automatizadas de alucinaciones y latencia."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 6. El error de asumir que todo usuario tiene acceso a todo",
+      "md": "Cuando armás tu primer producto con un LLM, lo natural es tener **un solo system prompt, una sola lista de herramientas (tools) y un solo modelo** para todo el mundo. Funciona en la demo. El problema aparece el día que el producto tiene planes: un plan gratis (free), uno pago (pro) y uno para empresas (equipo o enterprise). De golpe, no todos pueden usar todo:\n\n- El usuario gratis no debería disparar diez búsquedas web por pregunta, porque cada una cuesta tokens y plata.\n- Un modo caro, como la **investigación profunda**, es justamente lo que vendés en el plan pago.\n- Una herramienta que lee datos internos (un CRM, la base de clientes) solo tiene sentido para cierto rol, y darla a cualquiera es una **fuga de datos**.\n\nEl error típico tiene tres formas, y conviene reconocerlas porque las vas a ver en código real:\n\n1. **Control solo en la interfaz (UI).** Se esconde el botón «Investigación profunda» a los usuarios free, pero el endpoint del servidor acepta `modo: \"investigacion\"` de cualquiera. Cualquiera que abra las herramientas de desarrollo del navegador (DevTools) o use `curl` lo llama igual.\n2. **Confiar en lo que manda el cliente.** El frontend manda `{\"tier\": \"pro\"}` en el cuerpo del pedido y el backend lo usa para decidir. Ese campo lo controla el usuario: lo cambia y listo.\n3. **Delegar el permiso en el prompt.** Se escribe en el system prompt «si el usuario es free, no uses buscar_web» y se le pasan al modelo **todas** las herramientas. Un modelo sigue instrucciones casi siempre, pero no siempre, y un texto del usuario puede intentar convencerlo (prompt injection). OWASP, en su ficha LLM01 sobre prompt injection, recomienda aplicar control de privilegios y mínimo privilegio (least privilege) y manejar las funciones privilegiadas **en código en vez de dárselas al modelo**.\n\nLa regla que resuelve las tres: **el permiso es un dato del servidor, no una opinión del cliente ni del modelo**."
+    },
+    {
+      "tipo": "analogia",
+      "titulo": "La tarjeta del hotel",
+      "md": "En un hotel, la tarjeta que te dan en recepción no «sabe» a qué pisos podés ir: la cerradura de cada puerta consulta el sistema del hotel, que tiene registrado qué habitación pagaste y si incluye el spa. Podés decirle al ascensor que sos huésped VIP, podés escribirlo en un cartel, podés convencer al botones: la puerta del spa abre solo si **el sistema** dice que sí.\n\nEn tu producto, la **base de datos** es el sistema del hotel (ahí vive el tier), el **servidor** es la cerradura (decide en cada pedido), la **interfaz** es el cartel del ascensor (muestra a qué pisos tenés acceso, para comodidad) y el **modelo** es el botones: muy servicial, pero no es quien abre puertas."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "El patrón: tier en la base, interfaz que se adapta, prompts y herramientas por nivel",
+      "md": "La buena noticia es que esto es **desarrollo web normal**; no necesitás nada exótico de IA. El patrón tiene cuatro piezas:\n\n**1. Un campo `tier` (o rol) en la base de datos.** En la tabla de usuarios guardás el plan: `free`, `pro`, `equipo`. Conviene restringir los valores posibles (en SQL, con una restricción `CHECK`) para que un error de tipeo no cree un tier fantasma. Si tenés roles dentro de una organización (admin, analista, lector), es un segundo campo o una tabla aparte; el patrón es el mismo.\n\n**2. Una política (policy) en el servidor.** Un diccionario, una tabla o un archivo de configuración que dice, para cada tier: qué **modos** puede usar (chat, investigación profunda), qué **herramientas** recibe el modelo, qué **system prompt** se usa, qué **modelo** y con qué tope de tokens de salida, y cuántas llamadas o búsquedas por día. Tenerla en un solo lugar hace que cambiar un plan sea editar datos, no perseguir `if` por todo el código.\n\n**3. Una interfaz que se adapta.** Al cargar la app, el frontend pide al servidor «¿qué puedo usar?» y dibuja el menú con eso: muestra el botón de investigación profunda o lo muestra con un candado y un «pasate a pro». Esto es **experiencia de usuario, no seguridad**: le evita al usuario chocarse con errores, pero no protege nada.\n\n**4. Controles del lado del servidor en cada pedido.** Por cada mensaje: (a) **autenticación**: de la cookie o el token de la sesión sacás quién es; (b) leés **su tier de la base**; (c) **autorizás** el modo pedido contra la política y devolvés 403 si no corresponde; (d) **armás** el prompt y la lista de herramientas a partir de la política, ignorando cualquier campo de permisos que haya mandado el cliente; (e) cuando el modelo pide ejecutar una herramienta, **lo volvés a chequear** antes de ejecutarla. Ese último paso es la defensa en profundidad (defense in depth): aunque un bug en (d) le pase una herramienta de más al modelo, el ejecutor la frena.\n\nFijate que los **prompts distintos por nivel** salen naturalmente de acá: el modo chat usa un system prompt corto y barato; el modo investigación usa uno que pide dividir la pregunta, buscar y citar. No es que el usuario pro tenga «un prompt mejor» escrito a mano por cada pedido: es que **el servidor elige la plantilla** según lo que el tier habilita."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "El recorrido de un pedido con permisos",
+      "mermaid": "flowchart TD\n  A[\"Cliente: mensaje + modo pedido\"] --> B[\"Servidor: token de sesión\"]\n  B --> C{\"¿Sesión válida?\"}\n  C -->|\"no\"| X[\"401\"]\n  C -->|\"sí\"| D[\"Leer tier de la base de datos\"]\n  D --> E{\"¿El modo está en la política del tier?\"}\n  E -->|\"no\"| Y[\"403 + aviso de plan\"]\n  E -->|\"sí\"| F[\"Elegir system prompt, herramientas, modelo y topes\"]\n  F --> G[\"Armar contexto y llamar al LLM\"]\n  G --> H{\"¿El modelo pide una herramienta?\"}\n  H -->|\"sí\"| I{\"¿Permitida y con cupo para este tier?\"}\n  I -->|\"no\"| J[\"Devolver error al modelo\"]\n  I -->|\"sí\"| K[\"Ejecutar herramienta\"]\n  J --> G\n  K --> G\n  H -->|\"no\"| L[\"Respuesta al cliente\"]"
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Una política de ejemplo por tier",
+      "columnas": [
+        "Tier",
+        "Modos",
+        "Herramientas que recibe el modelo",
+        "System prompt",
+        "Tope de salida"
+      ],
+      "filas": [
+        [
+          "free",
+          "chat",
+          "ninguna",
+          "asistente breve",
+          "300 tokens"
+        ],
+        [
+          "pro",
+          "chat, investigación profunda",
+          "buscar_web (con cupo de búsquedas)",
+          "asistente breve o investigador que cita",
+          "2.000 tokens"
+        ],
+        [
+          "equipo",
+          "chat, investigación profunda",
+          "buscar_web y consultar_crm (datos internos)",
+          "igual que pro, con acceso a datos de la empresa",
+          "4.000 tokens"
+        ]
+      ],
+      "pie": "Valores inventados para el ejemplo de esta lección, no los de ningún producto real. Lo que importa es la forma: una fila por tier, en un solo lugar del servidor."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Tier en SQLite, política en el servidor y un cliente que intenta colarse",
+      "lenguaje": "python",
+      "codigo": "# Prompts y herramientas adaptativos por tier, con el control del lado del servidor\nimport sqlite3\n\ndb = sqlite3.connect(\":memory:\")\ndb.executescript(\"\"\"\nCREATE TABLE usuarios (id INTEGER PRIMARY KEY, email TEXT UNIQUE, tier TEXT NOT NULL\n    CHECK (tier IN ('free', 'pro', 'equipo')));\nCREATE TABLE sesiones (token TEXT PRIMARY KEY, usuario_id INTEGER REFERENCES usuarios(id));\nINSERT INTO usuarios VALUES (1, 'ana@ejemplo.com', 'free'), (2, 'bruno@ejemplo.com', 'pro');\nINSERT INTO sesiones VALUES ('tok-ana', 1), ('tok-bruno', 2);\n\"\"\")\n\n# La política vive en el servidor: qué puede cada tier\nPOLITICA = {\n    \"free\":   {\"modos\": {\"chat\"}, \"herramientas\": set(), \"max_tokens\": 300},\n    \"pro\":    {\"modos\": {\"chat\", \"investigacion\"}, \"herramientas\": {\"buscar_web\"}, \"max_tokens\": 2000},\n    \"equipo\": {\"modos\": {\"chat\", \"investigacion\"}, \"herramientas\": {\"buscar_web\", \"consultar_crm\"},\n               \"max_tokens\": 4000},\n}\nPROMPTS = {\n    \"chat\": \"Sos un asistente. Respondé breve y en español.\",\n    \"investigacion\": (\"Sos un investigador. Dividí la pregunta en subpreguntas, usá buscar_web \"\n                      \"para cada una y citá las fuentes al final.\"),\n}\n\ndef usuario_de_sesion(token):\n    \"\"\"La identidad y el tier salen de la base, nunca del cuerpo del pedido.\"\"\"\n    fila = db.execute(\"\"\"SELECT u.id, u.email, u.tier FROM sesiones s\n                         JOIN usuarios u ON u.id = s.usuario_id WHERE s.token = ?\"\"\",\n                      (token,)).fetchone()\n    if fila is None:\n        raise PermissionError(\"401: sesión inválida\")\n    return {\"id\": fila[0], \"email\": fila[1], \"tier\": fila[2]}\n\ndef llm_falso(system, mensaje, herramientas, max_tokens):\n    usa = f\" con {sorted(herramientas)}\" if herramientas else \" sin herramientas\"\n    return f\"[modelo{usa}, tope {max_tokens}] {system[:28]}... -> '{mensaje}'\"\n\ndef manejar_pedido(token, cuerpo):\n    user = usuario_de_sesion(token)            # 1) autenticación\n    pol = POLITICA[user[\"tier\"]]\n    modo = cuerpo.get(\"modo\", \"chat\")\n    # 2) El cliente puede mandar lo que quiera: los campos de permisos se ignoran\n    if \"tier\" in cuerpo or \"herramientas\" in cuerpo:\n        print(f\"   aviso: campos de permisos del cliente ignorados: {sorted(set(cuerpo) & {'tier', 'herramientas'})}\")\n    if modo not in pol[\"modos\"]:               # 3) autorización del modo, con el tier de la base\n        return 403, f\"El modo '{modo}' no está en tu plan ({user['tier']}).\"\n    herramientas = pol[\"herramientas\"]          # 4) herramientas según la política\n    return 200, llm_falso(PROMPTS[modo], cuerpo[\"mensaje\"], herramientas, pol[\"max_tokens\"])\n\ndef menu_visible(token):\n    \"\"\"La interfaz solo muestra lo que el servidor dice; es comodidad, no seguridad.\"\"\"\n    return sorted(POLITICA[usuario_de_sesion(token)[\"tier\"]][\"modos\"])\n\nprint(\"Menú de Ana:\", menu_visible(\"tok-ana\"))\nprint(\"Menú de Bruno:\", menu_visible(\"tok-bruno\"))\npruebas = [\n    (\"tok-ana\", {\"mensaje\": \"¿Qué es CAG?\"}),\n    (\"tok-ana\", {\"mensaje\": \"Investigá CAG\", \"modo\": \"investigacion\"}),\n    (\"tok-ana\", {\"mensaje\": \"Investigá CAG\", \"modo\": \"investigacion\", \"tier\": \"equipo\"}),\n    (\"tok-bruno\", {\"mensaje\": \"Investigá CAG\", \"modo\": \"investigacion\",\n                   \"herramientas\": [\"consultar_crm\"]}),\n]\nfor token, cuerpo in pruebas:\n    codigo, resp = manejar_pedido(token, cuerpo)\n    print(f\"{token} {cuerpo.get('modo', 'chat')}: {codigo} {resp}\")\ntry:\n    manejar_pedido(\"tok-falso\", {\"mensaje\": \"hola\"})\nexcept PermissionError as e:\n    print(\"tok-falso:\", e)\n",
+      "salida": "Menú de Ana: ['chat']\nMenú de Bruno: ['chat', 'investigacion']\ntok-ana chat: 200 [modelo sin herramientas, tope 300] Sos un asistente. Respondé b... -> '¿Qué es CAG?'\ntok-ana investigacion: 403 El modo 'investigacion' no está en tu plan (free).\n   aviso: campos de permisos del cliente ignorados: ['tier']\ntok-ana investigacion: 403 El modo 'investigacion' no está en tu plan (free).\n   aviso: campos de permisos del cliente ignorados: ['herramientas']\ntok-bruno investigacion: 200 [modelo con ['buscar_web'], tope 2000] Sos un investigador. Dividí ... -> 'Investigá CAG'\ntok-falso: 401: sesión inválida",
+      "pie": "Corre con la biblioteca estándar: sqlite3 en memoria y un LLM simulado. En una app real el token sale de una cookie segura o de un encabezado Authorization, y la política podría vivir en una tabla de la base."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto paso a paso: Ana (free) intenta entrar a investigación profunda",
+      "md": "Seguimos el tercer pedido del código: el token es `tok-ana` y el cuerpo es `{\"mensaje\": \"Investigá CAG\", \"modo\": \"investigacion\", \"tier\": \"equipo\"}`. Ana editó el pedido a mano para decir que es del tier equipo.",
+      "pasos": [
+        "**Autenticación.** `usuario_de_sesion('tok-ana')` busca el token en la tabla `sesiones` con una consulta parametrizada (el `?` evita inyección SQL) y hace JOIN con `usuarios`. Encuentra a Ana con `tier = 'free'`. Si el token no existiera, cortaría con 401, como pasa con `tok-falso`.",
+        "**Lectura de la política.** `POLITICA['free']` dice: modos `{'chat'}`, herramientas vacías, tope 300.",
+        "**Campos de permisos del cliente.** El cuerpo trae `tier`. El servidor no lo usa para nada: solo deja un aviso en el log, útil para detectar a alguien probando el sistema. El tier que vale es el de la base.",
+        "**Autorización del modo.** `'investigacion'` no está en `{'chat'}`, así que responde **403** con un mensaje que explica el motivo y sirve para ofrecer el plan pago. El modelo ni se llama: no gastaste un solo token.",
+        "**Contraste con Bruno (pro).** Bruno manda además `herramientas: ['consultar_crm']`. Pasa la autorización del modo, pero la lista de herramientas se arma desde la política (`{'buscar_web'}`), así que el modelo **nunca ve** consultar_crm.",
+        "**Conclusión.** Ni la interfaz, ni el cuerpo del pedido, ni el prompt decidieron el acceso: lo decidió el servidor con el dato de la base. Si mañana Ana paga, cambiás una fila (`UPDATE usuarios SET tier = 'pro' WHERE id = 1`) y todo lo demás se adapta solo."
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes y cómo evitarlos",
+      "md": "- **Leer el tier de un token sin verificar.** Si usás tokens firmados (por ejemplo JWT), el tier que viene adentro solo vale si **verificaste la firma** en el servidor. Y aun así conviene leer el tier fresco de la base para acciones caras: si alguien canceló el plan hace cinco minutos, el token viejo todavía dice pro.\n- **Cachear la respuesta sin el tier en la clave.** Si cacheás respuestas del modo investigación con la pregunta como clave, un usuario free que haga la misma pregunta recibe el informe pago desde la caché. La clave de caché tiene que incluir todo lo que cambia la respuesta: tier, modo y, si hay datos internos, el usuario.\n- **El historial como puerta trasera.** Si un usuario bajó de pro a free, sus conversaciones viejas pueden tener resultados de herramientas pagas. Está bien que las vea; no está bien que el servidor siga ofreciendo herramientas porque «la conversación ya las tenía».\n- **Ocultar sin explicar.** Desde el lado de producto, esconder del todo una función hace que el usuario no sepa que existe. Muchas apps muestran el botón con candado y un texto de qué gana pasándose de plan. Es una decisión de producto; la seguridad no cambia, porque el servidor controla igual.\n- **Mezclar permisos de producto con permisos de datos.** El tier dice qué **funciones** podés usar. Qué **filas** de la base podés leer (tus pedidos y no los de otro) es otro control, que se hace con `WHERE usuario_id = ?` en cada consulta. Lo vas a ver en el armado de contexto más abajo.\n- **Poner la política en el prompt «por las dudas».** No hace daño decirle al modelo «este usuario está en el plan free», por ejemplo para que no prometa funciones que no tiene. Hace daño que **esa sea la única barrera**."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 7. Ejemplo: modo investigación profunda",
+      "md": "El «modo investigación profunda» es el ejemplo perfecto de función por tier: es **caro** (muchas llamadas al modelo y muchas búsquedas), **lento** (minutos en vez de segundos) y **valioso** (un informe con fuentes). Learn ya desarrolla la arquitectura de fondo en E-022 Sistemas multiagente, con el sistema de investigación de Anthropic (un orquestador que reparte subpreguntas a subagentes), y en L-156 con agentes de investigación. Acá lo miramos desde el producto con permisos.\n\nUn modo investigación típico hace cuatro cosas: (1) **planifica**: el modelo divide la pregunta en subpreguntas; (2) **busca**: por cada subpregunta llama a una herramienta de búsqueda web o a fuentes internas; (3) **sintetiza**: escribe el informe; (4) **cita**: cada afirmación lleva la referencia a su fuente.\n\nLo que agrega el tier son **límites operativos**: cuántas búsquedas puede hacer cada plan (un cupo), a qué fuentes puede ir (el tier equipo suma datos internos del CRM; el pro, no), y qué pasa cuando el cupo se agota (el informe sale con lo que hay, en vez de fallar). En el código siguiente, el «planificador» simulado propone cinco pasos e incluso intenta usar el CRM. El **ejecutor de herramientas** es quien vuelve a chequear el tier y el cupo antes de cada ejecución: esa es la segunda barrera del diagrama."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Investigación profunda con cupo por tier y un ejecutor que vuelve a chequear",
+      "lenguaje": "python",
+      "codigo": "# Modo investigación profunda: plan, búsquedas, ejecutor que vuelve a chequear el tier y citas\nHERRAMIENTAS_POR_TIER = {\"free\": set(), \"pro\": {\"buscar_web\"}, \"equipo\": {\"buscar_web\", \"consultar_crm\"}}\nCUPO_BUSQUEDAS = {\"pro\": 3, \"equipo\": 6}\n\nINDICE_FALSO = {  # \"la web\" simulada: consulta -> (título, url de ejemplo, fragmento)\n    \"qué es cag\": (\"Guía CAG\", \"https://ejemplo.invalid/cag\", \"CAG precarga el conocimiento en el contexto.\"),\n    \"cag frente a rag\": (\"CAG vs RAG\", \"https://ejemplo.invalid/cag-rag\", \"RAG recupera por pregunta; CAG no recupera.\"),\n    \"límites de cag\": (\"Límites\", \"https://ejemplo.invalid/limites\", \"CAG choca con el tamaño de la ventana.\"),\n    \"costos de cag\": (\"Costos\", \"https://ejemplo.invalid/costos\", \"La caché de prompts abarata el prefijo repetido.\"),\n}\n\ndef buscar_web(consulta):\n    return INDICE_FALSO.get(consulta.lower(), (\"Sin resultados\", \"\", \"\"))\n\ndef ejecutar_herramienta(tier, nombre, argumentos, uso):\n    \"\"\"Segunda barrera: aunque el modelo 'pida' una herramienta, se valida acá.\"\"\"\n    if nombre not in HERRAMIENTAS_POR_TIER[tier]:\n        return {\"error\": f\"herramienta '{nombre}' no permitida para {tier}\"}\n    if nombre == \"buscar_web\":\n        if uso[\"busquedas\"] >= CUPO_BUSQUEDAS[tier]:\n            return {\"error\": \"cupo de búsquedas agotado\"}\n        uso[\"busquedas\"] += 1\n        return dict(zip((\"titulo\", \"url\", \"texto\"), buscar_web(argumentos[\"q\"])))\n    if nombre == \"consultar_crm\":   # dato interno: solo tier equipo\n        return {\"titulo\": \"CRM interno\", \"url\": f\"crm://cliente/{argumentos['cliente']}\",\n                \"texto\": \"El cliente 42 hoy usa RAG.\"}\n    return {\"error\": \"herramienta desconocida\"}\n\ndef planificador_falso(pregunta):\n    \"\"\"Simula al modelo: devuelve subpreguntas y, de paso, intenta usar el CRM.\"\"\"\n    return [(\"buscar_web\", {\"q\": \"Qué es CAG\"}), (\"buscar_web\", {\"q\": \"CAG frente a RAG\"}),\n            (\"consultar_crm\", {\"cliente\": 42}), (\"buscar_web\", {\"q\": \"Límites de CAG\"}),\n            (\"buscar_web\", {\"q\": \"Costos de CAG\"})]\n\ndef investigacion_profunda(tier, pregunta):\n    uso, hallazgos = {\"busquedas\": 0}, []\n    for nombre, args in planificador_falso(pregunta):\n        r = ejecutar_herramienta(tier, nombre, args, uso)\n        if \"error\" in r:\n            print(f\"  [{tier}] {nombre}{args}: bloqueado -> {r['error']}\")\n        else:\n            hallazgos.append(r)\n            print(f\"  [{tier}] {nombre}{args}: ok\")\n    cuerpo = \" \".join(f\"{h['texto']} [{i}]\" for i, h in enumerate(hallazgos, 1))\n    citas = \"\\n\".join(f\"  [{i}] {h['titulo']} - {h['url']}\" for i, h in enumerate(hallazgos, 1))\n    return f\"Informe: {cuerpo}\\nFuentes:\\n{citas}\"\n\nfor tier in (\"pro\", \"equipo\"):\n    print(f\"== tier {tier} ==\")\n    print(investigacion_profunda(tier, \"¿Me conviene CAG?\"))\n",
+      "salida": "== tier pro ==\n  [pro] buscar_web{'q': 'Qué es CAG'}: ok\n  [pro] buscar_web{'q': 'CAG frente a RAG'}: ok\n  [pro] consultar_crm{'cliente': 42}: bloqueado -> herramienta 'consultar_crm' no permitida para pro\n  [pro] buscar_web{'q': 'Límites de CAG'}: ok\n  [pro] buscar_web{'q': 'Costos de CAG'}: bloqueado -> cupo de búsquedas agotado\nInforme: CAG precarga el conocimiento en el contexto. [1] RAG recupera por pregunta; CAG no recupera. [2] CAG choca con el tamaño de la ventana. [3]\nFuentes:\n  [1] Guía CAG - https://ejemplo.invalid/cag\n  [2] CAG vs RAG - https://ejemplo.invalid/cag-rag\n  [3] Límites - https://ejemplo.invalid/limites\n== tier equipo ==\n  [equipo] buscar_web{'q': 'Qué es CAG'}: ok\n  [equipo] buscar_web{'q': 'CAG frente a RAG'}: ok\n  [equipo] consultar_crm{'cliente': 42}: ok\n  [equipo] buscar_web{'q': 'Límites de CAG'}: ok\n  [equipo] buscar_web{'q': 'Costos de CAG'}: ok\nInforme: CAG precarga el conocimiento en el contexto. [1] RAG recupera por pregunta; CAG no recupera. [2] El cliente 42 hoy usa RAG. [3] CAG choca con el tamaño de la ventana. [4] La caché de prompts abarata el prefijo repetido. [5]\nFuentes:\n  [1] Guía CAG - https://ejemplo.invalid/cag\n  [2] CAG vs RAG - https://ejemplo.invalid/cag-rag\n  [3] CRM interno - crm://cliente/42\n  [4] Límites - https://ejemplo.invalid/limites\n  [5] Costos - https://ejemplo.invalid/costos",
+      "pie": "Todo simulado: la «web» es un diccionario y las URLs usan el dominio reservado .invalid, que no existe. Fijate que el cupo agotado no rompe el informe: sale con tres fuentes en vez de cuatro."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Lectura de la salida y decisiones de diseño",
+      "md": "En el tier **pro**, el ejecutor bloquea `consultar_crm` (no está en su política) y corta la cuarta búsqueda porque el cupo era 3. En el tier **equipo** pasan las cinco llamadas y el informe suma un dato interno con su propia cita (`crm://cliente/42`).\n\nTres decisiones que conviene tomar a conciencia:\n\n- **El error vuelve al modelo, no al usuario.** Cuando una herramienta se bloquea, en un sistema real le devolvés al modelo un resultado de error («herramienta no permitida») para que siga con lo que tiene. Si en cambio cortás todo con una excepción, el usuario pierde el trabajo hecho.\n- **Los cupos son por tier y por ventana de tiempo.** En la demo el cupo es por informe. En producción suele haber también un tope diario o mensual por usuario, guardado en la base y descontado en el servidor, junto con el rate limiting que viste en la Sesión 02. Si usás la herramienta de búsqueda web de Claude, su definición acepta un parámetro `max_uses` para limitar cuántas búsquedas hace en un pedido; es un buen complemento, pero tu cupo diario igual lo llevás vos.\n- **Las citas son parte del contrato.** La documentación de la búsqueda web de Claude dice que las citas están siempre activadas para esa herramienta y que, cuando mostrás la salida directamente al usuario final, hay que incluir las citas a la fuente original. En un modo investigación eso no es un detalle: es lo que hace confiable al informe."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 1. Integración de contexto dinámico: una capa de armado de contexto",
+      "md": "El conocimiento de tu app no está todo en el system prompt. En cada pedido hay que **traer** lo que hace falta: el PDF que subió el usuario, resultados de una búsqueda, filas de la base. A eso se le dice contexto dinámico, y la forma prolija de manejarlo es una **capa de armado de contexto** (context assembly): una función con una sola responsabilidad, «dado este usuario y esta pregunta, ¿qué texto entra al modelo?».\n\nAnthropic define la **ingeniería de contexto** (context engineering) como el conjunto de estrategias para curar y mantener el mejor conjunto de tokens durante la inferencia del modelo, y advierte sobre el **context rot**: a medida que la ventana se llena, el modelo recuerda peor lo que tiene adentro. Por eso «meter todo» no es gratis, ni en plata ni en calidad. C-3307 La capa de gestión de contexto desarrolla esto a fondo.\n\nUna capa de armado de contexto razonable hace cinco cosas:\n\n1. **Junta candidatos** de cada fuente (adjuntos, web, base de datos, memoria).\n2. **Aplica permisos**: solo fuentes que el tier habilita y solo datos del usuario de la sesión.\n3. **Prioriza**: los datos propios del usuario suelen importar más que un resultado web genérico.\n4. **Respeta un presupuesto de tokens**: lo que no entra se recorta o se deja afuera, y queda registrado.\n5. **Etiqueta**: envuelve cada pieza con marcas tipo `<adjunto>` o `<resultado_web>` para que el modelo sepa de dónde viene cada cosa y para tratar ese texto como **datos, no instrucciones** (un PDF o una página pueden traer prompt injection indirecta).\n\nEsta capa encaja con la arquitectura CAG del bloque: lo **estable** (documentación del producto, reglas) va precargado y aprovecha la caché de prompts; lo **dinámico** (lo de este usuario, lo de hoy) lo agrega esta capa en cada pedido, después del prefijo cacheado."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Archivos adjuntos, búsqueda web y bases de datos",
+      "md": "**Archivos adjuntos.** Hay dos caminos: extraer vos el texto (de un PDF, un Word, un CSV) y meterlo en el prompt, o mandarle el archivo al proveedor para que el modelo lo lea. En la API de Claude, la Files API permite subir un archivo una vez y referenciarlo después por su `file_id` dentro de un bloque `document`; según su documentación ya salió de beta y no necesita encabezado beta. C-2607 Funciones de Claude lo desarrolla con PDF. Lo que esta sesión suma: **el adjunto es del usuario que lo subió**. Guardá en tu base la relación archivo-usuario y verificá, antes de usar un `file_id`, que pertenece al usuario de la sesión; si no, un usuario podría pedir que se resuma el archivo de otro adivinando su id. Y poné un **límite de tamaño por tier**: el free quizás puede adjuntar un archivo chico; el pro, varios grandes.\n\n**Búsqueda web.** Podés usar la herramienta de búsqueda del proveedor o tu propio buscador expuesto como tool. La de Claude (tipo `web_search_20250305` y versiones posteriores) acepta, entre otros, `max_uses`, `allowed_domains`, `blocked_domains` (uno u otro, no los dos) y `user_location`; C-2605 Uso de herramientas la trabaja con ejemplos. Para el producto: `allowed_domains` sirve para que un tier corporativo busque solo en fuentes aprobadas, y `max_uses` es tu primera línea de control de costo.\n\n**Bases de datos.** Hay dos patrones muy distintos. (a) **Consultas fijas, escritas por vos**: «traé los pedidos de este usuario», con parámetros (`?`) y el `usuario_id` de la sesión. Es seguro y predecible. (b) **Texto a SQL**: el modelo escribe la consulta. Es poderoso para análisis, pero entonces corrés el SQL con un usuario de base **de solo lectura**, sobre vistas que ya filtran por permisos, y con un tope de filas. C-1113 muestra un agente SQL con PydanticAI y L-942 trata texto a SQL en RAG; L-094 repasa SQL. Regla práctica: si la pregunta es repetible, preferí (a)."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Cómo se ven un adjunto y la búsqueda web en un pedido a la API de Claude",
+      "lenguaje": "json",
+      "codigo": "{\n  \"messages\": [\n    {\n      \"role\": \"user\",\n      \"content\": [\n        {\"type\": \"text\", \"text\": \"Resumí el contrato y buscá si hay novedades sobre el tema.\"},\n        {\"type\": \"document\", \"source\": {\"type\": \"file\", \"file_id\": \"<file_id que te devolvió la subida>\"}}\n      ]\n    }\n  ],\n  \"tools\": [\n    {\n      \"type\": \"web_search_20250305\",\n      \"name\": \"web_search\",\n      \"max_uses\": 3,\n      \"allowed_domains\": [\"<dominio aprobado para este tier>\"]\n    }\n  ]\n}",
+      "pie": "Fragmento del cuerpo de un pedido (faltan model y max_tokens), armado con los nombres de campos que muestran las páginas oficiales de Files API y de la herramienta de búsqueda web. No se ejecutó: no hay salida porque necesita una clave real (en tu código, leela de la variable de entorno ANTHROPIC_API_KEY). Fijate que max_uses y allowed_domains los podés elegir según el tier."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 5. Memoria conversacional e historial",
+      "md": "La API de un LLM **no guarda estado**: en cada pedido mandás el historial que querés que el modelo «recuerde». Eso lo tenés que diseñar. E-012 Memoria en aplicaciones y agentes y C-1007 Arquitecturas de memoria lo desarrollan completo; acá va lo esencial y cómo se cruza con permisos.\n\n- **Historial completo.** Mandás todos los turnos. Simple, pero el costo y la latencia crecen en cada turno y, con conversaciones largas, se pasa de la ventana.\n- **Ventana de turnos (sliding window).** Mandás solo los últimos N turnos. Barato y predecible; se pierde lo viejo.\n- **Resumen o compactación (compaction).** Cuando la conversación se acerca al límite, resumís lo viejo y seguís con el resumen más los turnos recientes. Así lo describe Anthropic en su artículo de ingeniería de contexto.\n- **Notas estructuradas (structured note-taking).** El sistema escribe notas fuera de la ventana (preferencias, datos clave) y las trae cuando hacen falta: memoria de largo plazo.\n\n**Dónde se guarda.** El historial va a tu base, en tablas como `conversaciones` y `mensajes`, siempre con `usuario_id`. Cada lectura filtra por el usuario de la sesión: la memoria es un dato personal más. Y el tier puede decidir **cuánta** memoria hay: ventana corta en free, memoria de largo plazo en pro.\n\nEl código siguiente junta las dos ideas: una memoria con ventana de 4 turnos que resume lo viejo, y una capa de armado de contexto con presupuesto que prioriza datos de la base, adjunto, resumen y web, en ese orden."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Armado de contexto con presupuesto y memoria con ventana y resumen",
+      "lenguaje": "python",
+      "codigo": "# Capa de armado de contexto: adjuntos, búsqueda y base de datos con presupuesto de tokens,\n# más memoria conversacional con ventana de turnos y resumen de lo viejo\nimport sqlite3\n\ndef tokens(texto):               # aproximación burda: 1 token cada ~4 caracteres\n    return max(1, len(texto) // 4)\n\ndb = sqlite3.connect(\":memory:\")\ndb.executescript(\"\"\"CREATE TABLE pedidos (id INTEGER, usuario_id INTEGER, estado TEXT);\nINSERT INTO pedidos VALUES (7, 1, 'enviado'), (8, 1, 'en preparación'), (9, 2, 'entregado');\"\"\")\n\ndef fuente_bd(usuario_id):\n    # Consulta parametrizada y filtrada por el usuario de la sesión: el modelo no escribe SQL acá\n    filas = db.execute(\"SELECT id, estado FROM pedidos WHERE usuario_id = ?\", (usuario_id,)).fetchall()\n    return \"\\n\".join(f\"pedido {i}: {e}\" for i, e in filas)\n\ndef fuente_adjunto(nombre, texto, limite=60):\n    return f\"<adjunto nombre='{nombre}'>\\n{texto[:limite * 4]}\\n</adjunto>\"\n\ndef fuente_web(consulta):\n    return \"<resultado_web url='https://ejemplo.invalid/envios'>Los envíos tardan 3 a 5 días.</resultado_web>\"\n\nclass Memoria:\n    def __init__(self, ventana=4):\n        self.turnos, self.resumen, self.ventana = [], \"\", ventana\n    def agregar(self, rol, texto):\n        self.turnos.append((rol, texto))\n        if len(self.turnos) > self.ventana:          # compactar: lo viejo pasa al resumen\n            viejos = self.turnos[:-self.ventana]\n            self.turnos = self.turnos[-self.ventana:]\n            self.resumen += \" \".join(f\"{r}: {t[:30]}.\" for r, t in viejos) + \" \"\n    def mensajes(self):\n        return [{\"role\": r, \"content\": t} for r, t in self.turnos]\n\ndef armar_contexto(usuario_id, pregunta, memoria, adjuntos, presupuesto=120):\n    candidatos = [  # (prioridad, etiqueta, texto): menor número = más importante\n        (1, \"bd\", f\"<datos_del_usuario>\\n{fuente_bd(usuario_id)}\\n</datos_del_usuario>\"),\n        (2, \"adjunto\", \"\\n\".join(fuente_adjunto(n, t) for n, t in adjuntos)),\n        (3, \"resumen\", f\"<resumen_previo>{memoria.resumen.strip()}</resumen_previo>\" if memoria.resumen else \"\"),\n        (4, \"web\", fuente_web(pregunta)),\n    ]\n    usado, partes, informe = tokens(pregunta), [], []\n    for _, etiqueta, texto in sorted(candidatos):\n        if not texto:\n            continue\n        t = tokens(texto)\n        if usado + t <= presupuesto:\n            partes.append(texto); usado += t; informe.append(f\"{etiqueta}={t}\")\n        else:\n            informe.append(f\"{etiqueta}=FUERA({t})\")\n    return \"\\n\".join(partes), usado, informe\n\nmem = Memoria(ventana=4)\nfor i in range(1, 4):\n    mem.agregar(\"user\", f\"Pregunta vieja número {i} sobre mis pedidos\")\n    mem.agregar(\"assistant\", f\"Respuesta vieja número {i}\")\ncontrato = \"Cláusula 1: devoluciones en 30 días. \" * 6\nctx, usado, informe = armar_contexto(1, \"¿Cuándo llega mi pedido 8?\", mem, [(\"contrato.txt\", contrato)])\nprint(\"Turnos en la ventana:\", len(mem.mensajes()), \"| resumen:\", mem.resumen.strip()[:60], \"...\")\nprint(\"Presupuesto usado:\", usado, \"tokens ->\", \", \".join(informe))\nprint(\"--- contexto armado ---\")\nprint(ctx)\n",
+      "salida": "Turnos en la ventana: 4 | resumen: user: Pregunta vieja número 1 sobre . assistant: Respuesta v ...\nPresupuesto usado: 118 tokens -> bd=20, adjunto=66, resumen=26, web=FUERA(24)\n--- contexto armado ---\n<datos_del_usuario>\npedido 7: enviado\npedido 8: en preparación\n</datos_del_usuario>\n<adjunto nombre='contrato.txt'>\nCláusula 1: devoluciones en 30 días. Cláusula 1: devoluciones en 30 días. Cláusula 1: devoluciones en 30 días. Cláusula 1: devoluciones en 30 días. Cláusula 1: devoluciones en 30 días. Cláusula 1: devoluciones en 30 días. \n</adjunto>\n<resumen_previo>user: Pregunta vieja número 1 sobre . assistant: Respuesta vieja número 1.</resumen_previo>",
+      "pie": "El conteo de tokens es una aproximación (caracteres dividido 4) solo para la demo; en producción usá el contador de tokens de tu proveedor. Mirá que el resultado web quedó FUERA del presupuesto: la capa lo decide y lo deja registrado, en vez de mandar un contexto que no entra. El resumen de la demo solo corta texto; en un sistema real lo escribe el modelo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 8. Testing y evaluación del sistema",
+      "md": "Un sistema con permisos, contexto dinámico y memoria tiene dos tipos de comportamiento, y cada uno se prueba distinto. E-024 Evals: probar un sistema que no es determinista y P-051 Evaluar un sistema de IA (evals) desarrollan la evaluación; E-025 suma pruebas automatizadas de alucinaciones y latencia.\n\n**Lo determinista se prueba con tests comunes.** La autorización, la política por tier, el filtro por usuario en la base y el presupuesto de contexto **no dependen del modelo**. Son funciones de tu código: les escribís tests unitarios (unittest o pytest) y corren en cada commit, en milisegundos y sin gastar tokens. Acá entran los casos de seguridad: «un free que manda `tier: pro` recibe 403», «un usuario no ve pedidos de otro», «el ejecutor bloquea una herramienta fuera de política aunque el modelo la pida». Estos tests tienen que dar **siempre** verde; un solo rojo es un bug.\n\n**Lo que hace el modelo se evalúa con evals.** La calidad del informe de investigación, si cita, si responde lo preguntado: eso varía entre corridas. El artículo de Anthropic sobre evals de agentes ordena el vocabulario: una **tarea** (task) es un caso con entradas y criterio de éxito; cada intento es un **trial**; un **grader** es la lógica que puntúa, y puede ser **basado en código** (chequeos deterministas, rápidos y baratos pero rígidos), **basado en modelo** (un LLM con rúbrica, flexible pero no determinista y que hay que calibrar) o **humano** (el patrón oro, caro y lento).\n\nDos métricas que cambian la lectura: **pass@k** es la probabilidad de lograr al menos un éxito en k intentos; **pass^k**, la de que salgan bien los k. Para algo que ve el cliente, como el modo investigación de un plan pago, importa la consistencia: pass^k. El mismo artículo da un ejemplo: con 75 % de éxito por intento, la chance de pasar tres seguidos ronda el 42 %."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Tests de permisos que no pueden fallar y una eval con pass@k y pass^k",
+      "lenguaje": "python",
+      "codigo": "# Testing y evaluación: tests deterministas de permisos + eval con graders y pass^k\nimport io\nimport random\nimport unittest\n\nPOLITICA = {\"free\": {\"chat\"}, \"pro\": {\"chat\", \"investigacion\"}}\nTIERS_EN_BD = {\"tok-ana\": \"free\", \"tok-bruno\": \"pro\"}\n\ndef autorizar(token, cuerpo):\n    tier = TIERS_EN_BD.get(token)\n    if tier is None:\n        return 401\n    return 200 if cuerpo.get(\"modo\", \"chat\") in POLITICA[tier] else 403\n\nclass TestPermisos(unittest.TestCase):          # capa 1: deterministas, corren en cada commit\n    def test_free_no_entra_a_investigacion(self):\n        self.assertEqual(autorizar(\"tok-ana\", {\"modo\": \"investigacion\"}), 403)\n    def test_el_tier_del_cliente_se_ignora(self):\n        self.assertEqual(autorizar(\"tok-ana\", {\"modo\": \"investigacion\", \"tier\": \"pro\"}), 403)\n    def test_pro_entra(self):\n        self.assertEqual(autorizar(\"tok-bruno\", {\"modo\": \"investigacion\"}), 200)\n    def test_sin_sesion(self):\n        self.assertEqual(autorizar(\"tok-x\", {}), 401)\n\nr = unittest.TextTestRunner(stream=io.StringIO(), verbosity=0).run(unittest.defaultTestLoader.loadTestsFromTestCase(TestPermisos))\nprint(\"tests de permisos:\", r.testsRun, \"corridos,\", len(r.failures) + len(r.errors), \"fallas\")\n\n# capa 2: eval del modo investigación con un \"modelo\" que a veces se olvida de citar\nrng = random.Random(2)\ndef investigador_falso(pregunta):\n    cita = \" [1]\" if rng.random() < 0.85 else \"\"\n    return f\"Respuesta sobre {pregunta}{cita}\\nFuentes:\\n[1] https://ejemplo.invalid/x\"\n\ndef grader_codigo(salida):   # determinista: hay al menos una cita en el cuerpo\n    cuerpo = salida.split(\"Fuentes:\")[0]\n    return \"[1]\" in cuerpo\n\nTAREAS = [\"CAG\", \"RAG\", \"caché de prompts\", \"límites de contexto\", \"costos\"]\nK = 3\nresultados = {t: [grader_codigo(investigador_falso(t)) for _ in range(K)] for t in TAREAS}\nfor t, v in resultados.items():\n    print(f\"  {t:<20} intentos={['ok' if x else 'X' for x in v]}\")\npass_at_k = sum(any(v) for v in resultados.values()) / len(TAREAS)\npass_hat_k = sum(all(v) for v in resultados.values()) / len(TAREAS)\ntasa = sum(sum(v) for v in resultados.values()) / (K * len(TAREAS))\nprint(f\"éxito por intento={tasa:.2f}  pass@{K}={pass_at_k:.2f}  pass^{K}={pass_hat_k:.2f}\")\n",
+      "salida": "tests de permisos: 4 corridos, 0 fallas\n  CAG                  intentos=['X', 'X', 'ok']\n  RAG                  intentos=['ok', 'ok', 'ok']\n  caché de prompts     intentos=['ok', 'ok', 'ok']\n  límites de contexto  intentos=['ok', 'ok', 'ok']\n  costos               intentos=['ok', 'ok', 'ok']\néxito por intento=0.87  pass@3=1.00  pass^3=0.80",
+      "pie": "Capa 1: unittest de la biblioteca estándar, con la salida del runner silenciada para que se lea el resumen. Capa 2: un investigador simulado que se olvida de citar cerca del 15 % de las veces, un grader de código y tres intentos por tarea. La tarea «CAG» pasa en pass@3 pero no en pass^3."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Qué probar en cada capa del sistema",
+      "columnas": [
+        "Capa",
+        "Qué se prueba",
+        "Tipo de prueba",
+        "Cuándo corre"
+      ],
+      "filas": [
+        [
+          "Permisos y política",
+          "401 sin sesión, 403 por tier, campos del cliente ignorados, ejecutor que bloquea",
+          "test unitario determinista",
+          "en cada commit"
+        ],
+        [
+          "Datos y contexto",
+          "filtro por usuario_id, archivo de otro usuario rechazado, presupuesto de tokens respetado",
+          "test unitario y de integración con base de prueba",
+          "en cada commit"
+        ],
+        [
+          "Memoria",
+          "la ventana y el resumen conservan lo necesario; no se mezclan conversaciones",
+          "test determinista y eval con grader de modelo",
+          "en cada commit y antes de publicar"
+        ],
+        [
+          "Calidad del modo",
+          "responde lo pedido, cita, no inventa fuentes",
+          "eval con graders de código y de modelo, varios trials",
+          "antes de cambiar prompt o modelo"
+        ],
+        [
+          "Producción",
+          "errores 403 inesperados, costo por tier, latencia",
+          "monitoreo y logs (C-0611)",
+          "siempre"
+        ]
+      ],
+      "pie": "Una regla útil: todo bug de permisos que encuentres se convierte en un test nuevo de la primera fila, para que no vuelva."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: encontrá los cuatro agujeros",
+      "md": "Un compañero escribió este handler para el modo investigación. Funciona en la demo. Encontrá **cuatro problemas de permisos o de contexto** y proponé el arreglo de cada uno.\n\n```python\ndef manejar(pedido, cookies):\n    usuario_id = cookies[\"usuario_id\"]\n    tier = pedido[\"tier\"]\n    if tier == \"free\":\n        system = \"Sos un asistente. NO uses buscar_web ni consultar_crm.\"\n    else:\n        system = \"Sos un investigador que cita fuentes.\"\n    pedidos = db.execute(f\"SELECT * FROM pedidos WHERE usuario_id = {pedido['usuario_id']}\").fetchall()\n    return llm(system, pedido[\"mensaje\"], herramientas=TODAS, contexto=pedidos)\n```",
+      "pasos": [
+        "**Agujero 1: el tier sale del cliente.** `tier = pedido['tier']` lo controla el usuario. Arreglo: obtener el usuario desde un token de sesión validado en el servidor y leer el tier de la base.",
+        "**Agujero 2: la identidad sale de una cookie sin firmar.** `cookies['usuario_id']` se puede editar. Arreglo: guardar en la cookie un token de sesión opaco (o firmado y verificado) y buscar el usuario en la tabla de sesiones, como en el primer código.",
+        "**Agujero 3: el permiso de herramientas está solo en el prompt.** Se pasan `TODAS` las herramientas y se le pide al modelo que no las use. Arreglo: armar la lista desde la política del tier y volver a chequear en el ejecutor antes de correr cada herramienta.",
+        "**Agujero 4: la consulta usa un id del pedido y está armada con f-string.** Además de la inyección SQL, `pedido['usuario_id']` permite leer pedidos de otro. Arreglo: `db.execute('SELECT id, estado FROM pedidos WHERE usuario_id = ?', (usuario_de_sesion.id,))`, con el id de la sesión y solo las columnas necesarias.",
+        "**Bonus.** No hay tests. Escribí al menos: free con `tier: 'pro'` en el cuerpo recibe 403; un usuario no recibe pedidos de otro; el ejecutor rechaza consultar_crm para pro."
+      ]
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Un producto con IA serio **no asume que todo usuario tiene acceso a todo**. El permiso es un **dato del servidor**: un campo `tier` en la base, una **política** en un solo lugar, una **interfaz** que se adapta para comodidad y **controles en cada pedido y en cada herramienta**, sin confiar nunca en lo que manda el cliente ni delegar la seguridad en el prompt. Sobre esa base, el **contexto dinámico** (adjuntos, web, base de datos) y la **memoria** pasan por una capa de armado con permisos y presupuesto, y todo se cubre con **tests deterministas** para lo que no puede fallar y **evals** para lo que depende del modelo."
+    }
+  ],
+  "resumen": [
+    "El permiso es un **dato del servidor**: el **tier** vive en la base de datos y se lee en cada pedido a partir de la sesión, nunca del cuerpo que manda el cliente.",
+    "Una **política por tier** en un solo lugar define modos, **herramientas**, **system prompt**, modelo y topes; la **interfaz** se adapta para comodidad, pero no es seguridad.",
+    "Delegar el permiso en el prompt no alcanza: OWASP recomienda **mínimo privilegio** y manejar lo privilegiado en código; por eso el **ejecutor de herramientas** vuelve a chequear el tier.",
+    "El **modo investigación profunda** es la función por tier típica: planifica, busca con **cupo**, sintetiza y **cita**, y degrada con lo que tiene cuando se agota el cupo.",
+    "La **capa de armado de contexto** junta adjuntos, búsqueda web y base de datos, aplica permisos, prioriza, respeta un **presupuesto de tokens** y etiqueta lo externo como datos.",
+    "La API no guarda estado: la **memoria conversacional** se diseña con ventana, **resumen o compactación** y notas, y el historial se guarda en la base filtrado por usuario.",
+    "Lo determinista (permisos, filtros, presupuesto) se cubre con **tests unitarios** que nunca fallan; lo del modelo, con **evals** con graders y métricas como **pass^k**."
+  ],
+  "glosario": [
+    {
+      "es": "nivel o plan del usuario",
+      "en": "tier",
+      "def": "Campo guardado en la base de datos que indica el plan del usuario (por ejemplo free, pro o equipo) y del que dependen las funciones que puede usar."
+    },
+    {
+      "es": "política de acceso",
+      "en": "access policy",
+      "def": "Definición centralizada en el servidor de qué modos, herramientas, prompts, modelos y topes corresponden a cada tier o rol."
+    },
+    {
+      "es": "autenticación",
+      "en": "authentication",
+      "def": "Paso que establece quién es el usuario, por ejemplo validando un token de sesión contra la base."
+    },
+    {
+      "es": "autorización",
+      "en": "authorization",
+      "def": "Paso que decide si ese usuario puede hacer la acción pedida; responde 403 cuando no corresponde."
+    },
+    {
+      "es": "mínimo privilegio",
+      "en": "least privilege",
+      "def": "Principio de dar a cada usuario, proceso o modelo solo los permisos que su tarea necesita."
+    },
+    {
+      "es": "defensa en profundidad",
+      "en": "defense in depth",
+      "def": "Poner más de una barrera independiente, como autorizar el modo y además volver a chequear cada herramienta antes de ejecutarla."
+    },
+    {
+      "es": "armado de contexto",
+      "en": "context assembly",
+      "def": "Capa que decide, para un usuario y una pregunta, qué adjuntos, resultados web, datos y memoria entran al modelo, con permisos y presupuesto de tokens."
+    },
+    {
+      "es": "ingeniería de contexto",
+      "en": "context engineering",
+      "def": "Estrategias para curar y mantener el mejor conjunto de tokens en la entrada del modelo durante la inferencia."
+    },
+    {
+      "es": "compactación",
+      "en": "compaction",
+      "def": "Resumir una conversación que se acerca al límite de la ventana y seguir con ese resumen más los turnos recientes."
+    },
+    {
+      "es": "evaluador",
+      "en": "grader",
+      "def": "Lógica que puntúa un aspecto de la salida de un sistema; puede ser basada en código, en un modelo o humana."
+    },
+    {
+      "es": "pass a la k",
+      "en": "pass^k",
+      "def": "Probabilidad de que salgan bien los k intentos de una tarea; mide consistencia y baja a medida que k crece."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "El frontend esconde el botón «Investigación profunda» a los usuarios free. ¿Qué falta para que la función quede protegida?",
+      "opciones": [
+        "Que el servidor autorice el modo con el tier leído de la base",
+        "Ofuscar el código JavaScript del botón",
+        "Escribir en el system prompt que los free no investiguen",
+        "Mandar el tier del usuario en cada pedido que hace el frontend al servidor"
+      ],
+      "correcta": 0,
+      "explicacion": "Esconder el botón es experiencia de usuario. Cualquiera puede llamar al endpoint con curl. El control real es del servidor, con el tier de la base; mandar el tier desde el cliente o ponerlo en el prompt no protege nada."
+    },
+    {
+      "pregunta": "Un pedido llega con el token de Ana (free en la base) y el cuerpo dice \"tier\": \"equipo\". ¿Qué hace un servidor bien diseñado?",
+      "opciones": [
+        "Usa el tier equipo, porque es lo que el usuario declaró en el cuerpo del pedido",
+        "Ignora ese campo, usa free y responde 403 si pide un modo pago",
+        "Le pregunta al modelo si Ana parece del tier equipo",
+        "Actualiza la base a equipo para que queden sincronizados"
+      ],
+      "correcta": 1,
+      "explicacion": "Los campos de permisos del cliente se ignoran (a lo sumo se registran como señal). El tier que vale es el de la base, leído a partir de la sesión validada."
+    },
+    {
+      "pregunta": "¿Por qué el ejecutor de herramientas vuelve a chequear el tier si la lista de herramientas ya se armó según la política?",
+      "opciones": [
+        "Porque la API del modelo lo exige",
+        "Porque el modelo no puede pedir herramientas",
+        "Por defensa en profundidad ante un bug o una inyección",
+        "Porque así el modelo gasta menos tokens de entrada en cada llamada"
+      ],
+      "correcta": 2,
+      "explicacion": "Si un error al armar la lista le pasa al modelo una herramienta de más, o un texto intenta convencerlo, el ejecutor la frena igual. Es la segunda barrera, en código, que recomienda el principio de mínimo privilegio."
+    },
+    {
+      "pregunta": "Cacheás las respuestas del modo investigación usando solo la pregunta como clave. ¿Qué riesgo aparece?",
+      "opciones": [
+        "Ninguno, porque la caché solo ahorra costo",
+        "Que la caché se llene más rápido que la base",
+        "Que el modelo pierda la memoria conversacional de los turnos anteriores",
+        "Que un usuario free reciba un informe pago desde la caché"
+      ],
+      "correcta": 3,
+      "explicacion": "La clave de caché tiene que incluir todo lo que cambia la respuesta: tier, modo y, si hay datos internos, el usuario. Si no, la caché saltea el control de permisos."
+    },
+    {
+      "pregunta": "En la capa de armado de contexto del ejemplo, el resultado web quedó «FUERA». ¿Qué significa?",
+      "opciones": [
+        "Que no entraba en el presupuesto de tokens y se dejó afuera, registrado",
+        "Que la búsqueda web falló por un error de red",
+        "Que el tier del usuario no tiene permitido hacer ninguna búsqueda web en su plan",
+        "Que el modelo decidió ignorar ese resultado"
+      ],
+      "correcta": 0,
+      "explicacion": "La capa ordena candidatos por prioridad y los suma mientras entren en el presupuesto. El resultado web tenía la prioridad más baja y no entraba; quedó afuera y lo informa."
+    },
+    {
+      "pregunta": "Un usuario pide resumir el archivo con file_id de otro usuario, que adivinó. ¿Dónde se frena?",
+      "opciones": [
+        "En el proveedor del modelo, que conoce a todos los usuarios de tu aplicación",
+        "En tu servidor, verificando que el archivo sea del usuario de la sesión",
+        "En el system prompt, pidiendo no leer archivos ajenos",
+        "En la interfaz, ocultando los archivos de otros"
+      ],
+      "correcta": 1,
+      "explicacion": "El proveedor no sabe quién es quién en tu app. Guardás la relación archivo-usuario en tu base y la verificás en el servidor antes de usar el file_id."
+    },
+    {
+      "pregunta": "Una tarea de eval da ok, ok, X en tres intentos. ¿Cómo cuenta para pass@3 y pass^3?",
+      "opciones": [
+        "Falla en los dos",
+        "Pasa en pass^3 y falla en pass@3",
+        "Pasa en pass@3 y falla en pass^3",
+        "Pasa en los dos, porque hubo mayoría de éxitos"
+      ],
+      "correcta": 2,
+      "explicacion": "pass@k pide al menos un éxito en k intentos; pass^k pide que salgan bien los k. Para algo que ve el cliente, como un modo pago, importa la consistencia que mide pass^k."
+    },
+    {
+      "pregunta": "¿Qué conviene cubrir con tests unitarios deterministas y no con evals de modelo?",
+      "opciones": [
+        "Si el informe de investigación responde bien la pregunta del usuario",
+        "Si el tono del asistente es amable",
+        "Si el resumen de la memoria es fiel",
+        "Que un free con tier pro en el cuerpo reciba 403"
+      ],
+      "correcta": 3,
+      "explicacion": "La autorización es código tuyo y no depende del modelo: se prueba con tests que tienen que dar siempre verde. Calidad, tono y fidelidad del resumen varían entre corridas y se miden con evals."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "LIDR: Máster AI Engineering (plan de estudio)",
+      "url": "https://www.lidr.co/ai-engineering/"
+    },
+    {
+      "nombre": "OWASP GenAI: LLM01 Prompt Injection (mitigaciones de privilegio mínimo)",
+      "url": "https://genai.owasp.org/llmrisk/llm01-prompt-injection/"
+    },
+    {
+      "nombre": "Claude Docs: Web search tool",
+      "url": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool"
+    },
+    {
+      "nombre": "Claude Docs: Files API",
+      "url": "https://platform.claude.com/docs/en/build-with-claude/files"
+    },
+    {
+      "nombre": "Anthropic Engineering: Effective context engineering for AI agents",
+      "url": "https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents"
+    },
+    {
+      "nombre": "Anthropic Engineering: Demystifying evals for AI agents",
+      "url": "https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents"
+    }
+  ],
+  "verificado": "2026-12-25"
+}

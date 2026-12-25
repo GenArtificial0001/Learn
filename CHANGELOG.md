@@ -10,6 +10,13 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.95.0] - 2026-12-25
+
+### Agregado
+- **02. Maestrías suma el Máster AI Engineering para ingenieros de software (AI-Powered Products) de LIDR** (pp 62), pedido del responsable. Ficha completa con lo que publica la página oficial (17 semanas, 100% online, sesiones en vivo los miércoles, inicio el 3/2/2027, docentes, metodología, certificado y garantía; el precio no está publicado). Las 17 materias son las sesiones 00 a 15 y el Laboratorio 10x Engineer, agrupadas en los 6 bloques del plan, cada una con su desarrollo y "Estudialo en Learn".
+- **8 lecciones nuevas para lo que Learn no cubría del plan** (C-6203 a C-6208, C-6211 y C-6214): arquitectura CAG y los parámetros verbosity, nivel de razonamiento y temperatura; frameworks de interfaz conversacional comparados y librería frente a interfaz propia; productos de IA sin prompts (botones, formularios, calidad pareja); prompts y herramientas según el permiso o tier del usuario; auditoría de datos de una empresa; agentes de chunking, agentes de embedding y embeddings de filas de una base de datos; router de índices en RAG multi-índice; AutoGen, Google ADK y Logfire frente a orquestación propia. Están también en el Programa de Estudio Learn (módulos D01, M05, D02 y D03).
+- Examen final del máster con 16 preguntas integradoras.
+
 ## [1.94.0] - 2026-12-25
 
 ### Agregado

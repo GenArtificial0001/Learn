@@ -1,0 +1,332 @@
+{
+  "id": "C-6211",
+  "titulo": "Sesión 10 · Técnicas de recuperación",
+  "subtitulo": "Vas a poder diseñar un RAG multi-índice con un router que elige dónde buscar, medirlo con una matriz de confusión y combinarlo con búsqueda híbrida, filtros temporales, reranking y handover entre agentes.",
+  "modulo": "LIDR · Máster AI Engineering · Módulo 11",
+  "programa": "lidr-master-ai-engineering",
+  "minutos": 25,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Explicar cuándo conviene un RAG multi-índice y qué decide un router de consultas.",
+    "Construir routers por reglas, con un clasificador LLM y semánticos con umbral, margen y fallback a varios índices.",
+    "Evaluar un router con exactitud top-1, cobertura, índices por consulta y matriz de confusión.",
+    "Diseñar el handover entre agentes especializados por índice con paquete de contexto y límite de saltos.",
+    "Combinar búsqueda híbrida con RRF, filtrado contextual y temporal por metadatos y reranking con cross-encoders.",
+    "Aplicar expansión de consultas (multi-query, HyDE, descomposición) sin perder el sentido de la pregunta."
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla la **Sesión 10 · Técnicas de recuperación** del **Máster AI Engineering para ingenieros de software (AI-Powered Products)** de **LIDR**. Los temas oficiales son:\n\n1. Reranking y cross-encoders\n2. Búsqueda híbrida en base de datos vectorial\n3. Expansión de consultas\n4. RAG multi-índice y routing de consultas\n5. Handover entre agentes\n6. Filtrado contextual y temporal\n\nLIDR publica solo los **títulos** de los temas; **el desarrollo, los ejemplos y el código son de Learn**.\n\nEl foco está en el tema 4, **RAG multi-índice y routing de consultas**, unido al **handover**: un router que decide **en qué índice buscar** (reglas, clasificador LLM, router semántico), el *fallback* a varios índices y cómo evaluarlo. Es lo que Learn todavía no tenía. Los demás temas van más cortos porque ya los cubren:\n\n- **E-016 RAG avanzado: híbrido, reranking y RAG agéntico** y **C-0608 Evaluación y mejora de RAG** (reranking, híbrida con RRF, HyDE).\n- **C-0607 RAG avanzado y debugging** (multi-query con fusión).\n- **E-014 Bases de datos vectoriales: Pinecone, Qdrant y pgvector** y **C-0104 Escalabilidad documental: RAG avanzado y Pinecone** (filtros por metadatos).\n- **E-022 Sistemas multiagente** y **C-1008 Sistemas multiagente (19 oct)** (traspaso entre agentes)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 4. RAG multi-índice: por qué un solo índice no alcanza",
+      "md": "En una empresa, los manuales técnicos, las políticas de RR. HH., las facturas y los contratos tienen **formatos, permisos y ritmos de actualización distintos**, y a veces conviene indexarlos con **modelos de embeddings distintos**. Todo junto trae **ruido semántico** (\"acceso\" está en el manual de la VPN y en la cláusula de datos personales, y un dominio le roba lugares del top-k al otro), **costo** de buscar siempre en todo y nada de reindexar o dar permisos por separado.\n\nUn **RAG multi-índice** (*multi-index RAG*) tiene varios índices especializados y, delante, un **router de consultas** (*query router*) cuya salida es **una lista de índices** (vacía, uno o varios) con una confianza. No lo confundas con el *routing de modelos* de **E-031 Optimizar APIs: caché, routing, gateways y límites**: ese elige **quién responde**; este elige **dónde buscar**."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Flujo de un RAG multi-índice con router y fallback",
+      "mermaid": "flowchart TD\n  Q[\"Consulta del usuario\"] --> P[\"Filtro de permisos: índices que puede leer\"]\n  P --> R[\"Router: reglas, semántico o clasificador LLM\"]\n  R -->|\"confianza alta\"| I1[\"Un índice\"]\n  R -->|\"duda: bajo umbral o margen chico\"| I2[\"Top-2 índices\"]\n  R -->|\"fuera de dominio\"| N[\"Respuesta honesta: no tengo esa información\"]\n  I1 --> H[\"Búsqueda híbrida y filtros por índice\"]\n  I2 --> H\n  H --> F[\"Fusión RRF\"]\n  F --> K[\"Reranking con cross-encoder\"]\n  K --> G[\"Generador LLM con citas\"]",
+      "pie": "Los permisos van antes del router; RRF fusiona puntajes incomparables y el reranker ordena lo final."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tres maneras de construir el router",
+      "md": "**1. Reglas** (*rule-based routing*). Expresiones regulares o palabras clave: \"VPN\" va a soporte, \"factura\" a finanzas. Instantáneo, gratis y auditable. Falla en **cobertura**: \"no me deja entrar desde casa\" no dice \"VPN\". Se usa como **primera capa** de alta precisión.\n\n**2. Clasificador con LLM** (*LLM-based routing*). Le das al modelo cada índice con una **descripción** (qué contiene y qué **no**) y le pedís **solo una etiqueta**, con **salida estructurada** (un *enum* con los nombres exactos más \"ninguno\") y temperatura baja. Entiende paráfrasis, pero suma una llamada por consulta y puede inventar una etiqueta: validala. Variante: cada índice es una **tool** (`buscar_en_rrhh`, `buscar_en_finanzas`) y el *function calling* hace de router.\n\n**3. Router semántico** (*semantic router*). Sin LLM: compara el **embedding** de la consulta con embeddings que representan a cada índice (su **descripción**, **ejemplos de preguntas** o *utterances*, o el centroide de ambos) y gana el más parecido. Así funciona la biblioteca semantic-router de Aurelio: objetos `Route` con un `name` y una lista de `utterances`. Su documentación aclara que por defecto siempre devuelve la mejor ruta y que, calibrando con ejemplos etiquetados, podés fijar un umbral de confianza para que devuelva `None`.\n\nA nuestro router semántico le damos dos perillas: un **umbral** (*threshold*: si la mejor similitud no llega, no confiamos en un solo índice) y un **margen** (*margin*: si el primero y el segundo están muy cerca, la consulta es ambigua y buscamos en los dos). Así el router **sabe cuándo dudar** y la duda cuesta una búsqueda más, no una respuesta equivocada."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Comparación de los tres routers",
+      "columnas": [
+        "Criterio",
+        "Reglas",
+        "Clasificador LLM",
+        "Router semántico"
+      ],
+      "filas": [
+        [
+          "Llamadas extra al LLM",
+          "Ninguna",
+          "Una por consulta",
+          "Ninguna (un embedding)"
+        ],
+        [
+          "Entiende paráfrasis",
+          "No",
+          "Sí",
+          "Sí, si los ejemplos cubren el dominio"
+        ],
+        [
+          "Riesgo típico",
+          "No dispara",
+          "Etiqueta inventada o inestable",
+          "Empates entre índices parecidos"
+        ],
+        [
+          "Uso",
+          "Primera capa, términos fijos",
+          "Consultas largas o mixtas",
+          "Capa por defecto con umbral y margen"
+        ]
+      ],
+      "pie": "Cualitativa. Se apilan: reglas, semántico y LLM solo cuando el semántico duda."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Fallback a varios índices y fusión de resultados",
+      "md": "Cuando el router duda, la salida segura es **buscar en más de un índice**: top-2 si hay empate, todos los índices permitidos si la confianza es muy baja, y **ninguno** con una respuesta honesta si la consulta está fuera de dominio (\"¿quién ganó el partido?\"). Fijá un máximo de 2 o 3 índices.\n\nAl mezclar índices, **los puntajes no son comparables** (un coseno de 0,82 no vale lo mismo con otro modelo de embeddings, y BM25 no va de 0 a 1): se fusiona **por rango** con **RRF** (tema 2) o con un **reranker** común (tema 1). Y **los permisos se aplican antes del router**, nunca después."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Router por reglas, clasificador LLM simulado y router semántico, con evaluación",
+      "lenguaje": "python",
+      "codigo": "# Router de consultas para RAG multi-índice: reglas, \"LLM\" simulado y router\n# semántico con umbral, margen y fallback. Evaluación con matriz de confusión.\nimport math, re\nfrom collections import Counter\n\nCONCEPTOS = [\"personal\", \"dinero\", \"sistema\", \"legal\"]\nLEXICO = {\"vacaciones\": \"personal\", \"licencia\": \"personal\", \"sueldo\": \"personal dinero\",\n          \"factura\": \"dinero\", \"gasto\": \"dinero\", \"reintegro\": \"dinero\",\n          \"presupuesto\": \"dinero\", \"viaticos\": \"dinero personal\",\n          \"error\": \"sistema\", \"contrasena\": \"sistema\", \"vpn\": \"sistema\",\n          \"servidor\": \"sistema\", \"acceso\": \"sistema legal\",\n          \"contrato\": \"legal\", \"clausula\": \"legal\", \"datos\": \"legal sistema\"}\ndef tokens(t):\n    return re.findall(r\"[a-z0-9]+\", t.lower().translate(str.maketrans(\"áéíóúñ\", \"aeioun\")))\ndef embed(t):  # embedding de juguete: cada palabra suma a uno o más conceptos\n    v = [0.0] * 4\n    for w in tokens(t):\n        for c in LEXICO.get(w, \"\").split(): v[CONCEPTOS.index(c)] += 1\n    n = math.sqrt(sum(x * x for x in v)) or 1.0\n    return [x / n for x in v]\ndef cos(a, b): return sum(x * y for x, y in zip(a, b))\n\nINDICES = {  # descripción + ejemplos (utterances) de cada índice\n    \"rrhh\": \"vacaciones, licencia y sueldo del personal\",\n    \"finanzas\": \"factura, gasto, reintegro y presupuesto\",\n    \"soporte\": \"error de vpn, contraseña y servidor\",\n    \"legal\": \"contrato, cláusula y datos personales\"}\nCENTROS = {k: embed(d) for k, d in INDICES.items()}\n\ndef router_reglas(q):\n    for patron, idx in [(r\"vpn|contrasena\", \"soporte\"), (r\"factura|reintegr\", \"finanzas\"),\n                        (r\"vacacion|licencia\", \"rrhh\"), (r\"contrato|clausula\", \"legal\")]:\n        if re.search(patron, \" \".join(tokens(q))): return [idx]\n    return []\n\ndef llm_falso(prompt):  # en producción: API con salida estructurada (enum)\n    q = prompt.split(\"Consulta:\")[-1]\n    p = {k: cos(embed(q), c) for k, c in CENTROS.items()}\n    m = max(p, key=p.get)\n    return m if p[m] > 0 else \"ninguno\"\ndef router_llm(q):\n    r = llm_falso(f\"Elegí uno de {list(INDICES)} o 'ninguno'.\\nConsulta: {q}\")\n    return [r] if r in INDICES else []  # validar la etiqueta siempre\n\ndef router_semantico(q, umbral=0.6, margen=0.2):\n    s = sorted(((cos(embed(q), c), k) for k, c in CENTROS.items()), reverse=True)\n    if s[0][0] == 0: return []                       # fuera de dominio\n    if s[0][0] < umbral or s[0][0] - s[1][0] < margen:\n        return [s[0][1], s[1][1]]                     # duda: fallback top-2\n    return [s[0][1]]\n\nGOLD = [(\"cuántos días de vacaciones me quedan\", \"rrhh\"),\n        (\"cuándo cobro el sueldo\", \"rrhh\"),\n        (\"me reintegran los viáticos\", \"finanzas\"),\n        (\"dónde cargo la factura\", \"finanzas\"),\n        (\"presupuesto para el acceso al servidor\", \"finanzas\"),\n        (\"la vpn tira error\", \"soporte\"),\n        (\"qué dice la cláusula del contrato\", \"legal\"),\n        (\"cómo tratamos los datos personales\", \"legal\")]\ndef evaluar(nombre, router):\n    m = {g: Counter() for g in INDICES}; top1 = cubre = busq = 0\n    for q, g in GOLD:\n        r = router(q); pred = r[0] if r else \"vacío\"\n        m[g][pred] += 1; top1 += pred == g; cubre += g in r; busq += max(len(r), 1)\n    n = len(GOLD)\n    print(f\"{nombre:9s} top-1 {top1/n:.0%} | cobertura {cubre/n:.0%} | índices/consulta {busq/n:.2f}\")\n    return m\nfor nombre, r in [(\"reglas\", router_reglas), (\"llm\", router_llm), (\"semántico\", router_semantico)]:\n    m = evaluar(nombre, r)\ncols = list(INDICES) + [\"vacío\"]\nprint(\"\\nMatriz del semántico (fila = correcto, columna = top-1)\")\nprint(\" \" * 9 + \"\".join(f\"{c:>9s}\" for c in cols))\nfor g in INDICES: print(f\"{g:9s}\" + \"\".join(f\"{m[g][c]:9d}\" for c in cols))\nprint(\"\\nfuera de dominio:\", router_semantico(\"quién ganó el partido\"))\n",
+      "salida": "reglas    top-1 62% | cobertura 62% | índices/consulta 1.00\nllm       top-1 75% | cobertura 75% | índices/consulta 1.00\nsemántico top-1 75% | cobertura 88% | índices/consulta 1.50\n\nMatriz del semántico (fila = correcto, columna = top-1)\n              rrhh finanzas  soporte    legal    vacío\nrrhh             2        0        0        0        0\nfinanzas         1        1        1        0        0\nsoporte          0        0        1        0        0\nlegal            0        0        0        2        0\n\nfuera de dominio: []",
+      "pie": "Solo biblioteca estándar. Los embeddings son de juguete (cada palabra suma a uno de cuatro conceptos) y el «LLM» es una función falsa. Los porcentajes salen de 8 ejemplos y solo ilustran el método; en producción, embedding real y clasificador por API con la clave en una variable de entorno."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Cómo evaluar un router",
+      "md": "El router se evalúa **antes** que el RAG completo: si manda al índice equivocado, ni el mejor reranker te salva. Armá un **conjunto dorado** (*golden set*) con consultas reales de los logs, etiquetadas a mano con el índice correcto, y medí:\n\n- **Exactitud top-1** (*routing accuracy*): el primer índice es el correcto.\n- **Cobertura** (*routing recall*): el correcto está **en la lista** devuelta. El *fallback* la sube aunque la exactitud top-1 no cambie.\n- **Índices por consulta**: el costo de esa cobertura. Devolver siempre todos da 100 % de cobertura y no sirve.\n- **Matriz de confusión** (*confusion matrix*): filas = correcto, columnas = elegido. Fuera de la diagonal ves **qué pares se confunden**.\n\nEn la salida, el semántico empata con el clasificador en top-1 (75 %) pero sube la cobertura a 88 % pagando 1,5 índices por consulta. Después medí **online** (registrá índices y confianza; las consultas dudosas alimentan el próximo conjunto dorado) y **de punta a punta** con la calidad de la respuesta (**C-0608**)."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto: de la matriz de confusión a los cambios",
+      "md": "Leemos la salida del router semántico.",
+      "pasos": [
+        "Diagonal: 2 + 1 + 1 + 2 = 6 aciertos de 8, top-1 = 75 %.",
+        "Cobertura: «me reintegran los viáticos» devolvió ['rrhh', 'finanzas'] y el correcto está en la lista; solo «presupuesto para el acceso al servidor» (['soporte', 'legal']) lo pierde. 7 de 8 = 88 %.",
+        "Costo: 4 consultas fueron a dos índices (sueldo, viáticos, presupuesto, datos personales) y 4 a uno: 12 / 8 = 1,5.",
+        "La fila de finanzas concentra los errores («reintegran» no coincide con «reintegro»): el índice está mal representado.",
+        "Cambio 1: sumar ejemplos a finanzas («presupuesto para comprar un servidor», «reintegro de viáticos»). Cambio 2: regla de alta precisión para «reintegr» y «presupuesto».",
+        "Reevaluar también con consultas que el router no vio, para no sobreajustarlo."
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 5. Handover entre agentes especializados por índice",
+      "md": "Con un **agente por índice** (RR. HH., finanzas, soporte), el router elige al primero y, si parte de la consulta es de otro dominio, ese agente hace un **handover** (*handoff*): le pasa el control a otro.\n\nLo crítico es **qué viaja**. Si solo pasás la pregunta, el segundo agente repite trabajo o la devuelve, y se arma un **ping-pong**. El **paquete de contexto** mínimo: consulta, lo ya encontrado con sus fuentes, índices consultados, motivo del traspaso y contador de saltos.\n\nEn el **OpenAI Agents SDK**, por ejemplo, los traspasos se declaran con el parámetro `handoffs` y el modelo los ve como **tools** llamadas por defecto `transfer_to_<nombre_del_agente>`. La función `handoff()` acepta, entre otros, `on_handoff`, `input_type` (esquema de argumentos, como el motivo) e `input_filter`, que transforma el historial que ve el agente siguiente: la perilla del paquete de contexto.\n\nReglas: **límite de saltos** (dos o tres), **no volver** a un agente que ya atendió sin información nueva y **salida a una persona** al agotar los saltos. Patrones generales en **E-022 Sistemas multiagente** y **C-1008 Sistemas multiagente (19 oct)**."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Handover con paquete de contexto",
+      "mermaid": "flowchart LR\n  U[\"Consulta: reintegro de viáticos\"] --> A1[\"Agente RR. HH. busca en su índice\"]\n  A1 -->|\"resolvió viáticos, falta reintegro\"| P[\"Paquete: consulta, hallazgos, ya buscado, motivo, saltos\"]\n  P --> A2[\"Agente Finanzas busca en su índice\"]\n  A2 -->|\"todo resuelto\"| R[\"Respuesta con fuentes de los dos índices\"]\n  A2 -->|\"saltos agotados o vuelta atrás\"| H[\"Derivar a una persona\"]",
+      "pie": "Sin el paquete, Finanzas no sabe que «viáticos» ya está resuelto y devuelve la consulta a RR. HH."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 1. Reranking y cross-encoders",
+      "md": "La búsqueda vectorial usa un **bi-encoder**: codifica consulta y documento **por separado**, así que los documentos se precalculan y es rápida. Un **cross-encoder** recibe el **par** (consulta, documento) en una sola pasada y devuelve su relevancia: más preciso, pero hay que correrlo por cada par en el momento. Por eso se usa en dos etapas, **recuperar y reordenar** (*retrieve and rerank*): muchos candidatos, y el reranker deja los mejores. En multi-índice tiene un plus: pone candidatos de índices distintos **en la misma escala**. Detalle en **E-016** y **C-0608**."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 2. Búsqueda híbrida en base de datos vectorial",
+      "md": "La búsqueda **léxica** (BM25) gana con términos exactos: códigos como `ERR-504`, siglas, nombres propios. La **vectorial** gana con sinónimos: \"francos\" y \"vacaciones\". La **híbrida** (*hybrid search*) corre las dos y fusiona.\n\nLa fusión más usada es **RRF** (*Reciprocal Rank Fusion*): cada documento suma 1 / (k + rango) por cada lista en la que aparece, con el rango desde 1. Usa posiciones, no puntajes, y por eso no hay que normalizar. La documentación de Elasticsearch describe esa cuenta y llama `rank_constant` al k, con valor por defecto 60. La alternativa es una **combinación lineal** de puntajes normalizados. En multi-índice, la híbrida va **dentro de cada índice** y RRF se reutiliza para fusionar **entre** índices."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto: RRF a mano con k = 60",
+      "md": "Consulta «error ERR-504 en la conexión remota»: BM25 devuelve [d4, d3] y vectores [d3, d4].",
+      "pasos": [
+        "d4: 1.º en BM25 y 2.º en vectores: 1/61 + 1/62 = 0,016393 + 0,016129 = 0,0325.",
+        "d3: 2.º y 1.º: la misma suma, 0,0325. Empate: cada método prefiere a uno distinto y lo desempata el reranker.",
+        "«francos anuales»: BM25 vacío y vectores [d1, d2]. RRF: d1 = 1/61 = 0,0164 y d2 = 1/62 = 0,0161. Sin la parte vectorial, la consulta volvía vacía.",
+        "Pero d1 es la política vencida de 2024: eso lo arregla el filtrado temporal."
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 6. Filtrado contextual y temporal",
+      "md": "Dos documentos casi idénticos (\"Vacaciones 2024: 14 días\" y \"Vacaciones 2026: 21 días\") empatan en similitud; solo los **metadatos** saben cuál vale hoy. El **filtrado por metadatos** guarda en cada *chunk* campos como área, país, nivel de acceso y vigencia (`desde`, `hasta`):\n\n- **Contextual**: según quién pregunta (área, país, rol, permisos). Es la base de la seguridad del RAG.\n- **Temporal**: vigencia en una fecha, un rango (\"último trimestre\") o **recencia** como preferencia, bajando el puntaje de lo viejo.\n\nEl **pre-filtrado** (*pre-filtering*) restringe antes de buscar y siempre devuelve k resultados válidos; el **post-filtrado** descarta después y puede dejarte casi vacío. Para permisos y vigencia, pre-filtrado. Las fechas relativas (\"el año pasado\") se pasan a un rango con la fecha del usuario; un LLM puede extraer ese filtro (*self-query*). Sintaxis en Pinecone, Qdrant y pgvector en **E-014** y **C-0104**."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Búsqueda híbrida con RRF y filtrado temporal por metadatos",
+      "lenguaje": "python",
+      "codigo": "# Búsqueda híbrida: BM25 simplificado + vectores, fusión RRF (k = 60)\n# y pre-filtrado temporal por metadatos de vigencia. Solo stdlib.\nimport math, re\nfrom collections import Counter\nfrom datetime import date\n\nDOCS = [  # (id, texto, vigente desde, vigente hasta)\n    (\"d1\", \"Vacaciones 2024: 14 días corridos por año\", date(2024, 1, 1), date(2024, 12, 31)),\n    (\"d2\", \"Vacaciones 2026: 21 días corridos de descanso anual\", date(2026, 1, 1), None),\n    (\"d3\", \"El error ERR-504 de la VPN aparece si el servidor no responde\", date(2025, 3, 1), None),\n    (\"d4\", \"Si la conexión remota falla, revisá el túnel\", date(2025, 6, 1), None)]\nVACIAS = {\"el\", \"la\", \"de\", \"en\", \"si\", \"por\", \"cuantos\", \"tengo\"}\ndef tokens(t):\n    t = t.lower().translate(str.maketrans(\"áéíóú\", \"aeiou\"))\n    return [w for w in re.findall(r\"[a-z0-9\\-]+\", t) if w not in VACIAS]\n\ndef bm25(q, docs, k1=1.5, b=0.75):\n    toks = {i: tokens(t) for i, t, *_ in docs}\n    N = len(docs); avg = sum(map(len, toks.values())) / N\n    df = Counter(w for ts in toks.values() for w in set(ts)); s = {}\n    for i, ts in toks.items():\n        tf = Counter(ts)\n        p = sum(math.log(1 + (N - df[w] + .5) / (df[w] + .5)) * tf[w] * (k1 + 1)\n                / (tf[w] + k1 * (1 - b + b * len(ts) / avg)) for w in tokens(q) if w in tf)\n        if p > 0: s[i] = p\n    return sorted(s, key=s.get, reverse=True)\n\nSIN = {\"vacaciones\": 0, \"descanso\": 0, \"francos\": 0, \"vpn\": 1, \"conexion\": 1,\n       \"remota\": 1, \"tunel\": 1, \"servidor\": 1, \"error\": 2, \"falla\": 2, \"dias\": 3, \"anual\": 3}\ndef embed(t):  # sinónimos que caen en el mismo \"concepto\"\n    v = [0.0] * 4\n    for w in tokens(t):\n        if w in SIN: v[SIN[w]] += 1\n    n = math.sqrt(sum(x * x for x in v)) or 1.0\n    return [x / n for x in v]\ndef vectorial(q, docs):\n    s = {i: sum(a * b for a, b in zip(embed(q), embed(t))) for i, t, *_ in docs}\n    return [i for i in sorted(s, key=s.get, reverse=True) if s[i] > 0]\n\ndef rrf(listas, k=60):  # suma de 1 / (k + rango), rango desde 1\n    s = Counter()\n    for lista in listas:\n        for r, d in enumerate(lista, 1): s[d] += 1 / (k + r)\n    return [(d, round(v, 4)) for d, v in s.most_common()]\n\ndef buscar(q, vigente_en=None):\n    docs = [d for d in DOCS if vigente_en is None or\n            (d[2] <= vigente_en and (d[3] is None or vigente_en <= d[3]))]\n    lb, lv = bm25(q, docs), vectorial(q, docs)\n    print(f\"{q!r} vigente_en={vigente_en}\\n  BM25 {lb} | vectores {lv} | RRF {rrf([lb, lv])}\")\n\nbuscar(\"ERR-504\")                              # código exacto: solo BM25\nbuscar(\"francos anuales\")                      # sinónimos: solo vectores\nbuscar(\"error ERR-504 en la conexión remota\")  # listas distintas: RRF\nbuscar(\"cuántos días de vacaciones tengo\")\nbuscar(\"cuántos días de vacaciones tengo\", vigente_en=date(2026, 12, 25))\n",
+      "salida": "'ERR-504' vigente_en=None\n  BM25 ['d3'] | vectores [] | RRF [('d3', 0.0164)]\n'francos anuales' vigente_en=None\n  BM25 [] | vectores ['d1', 'd2'] | RRF [('d1', 0.0164), ('d2', 0.0161)]\n'error ERR-504 en la conexión remota' vigente_en=None\n  BM25 ['d4', 'd3'] | vectores ['d3', 'd4'] | RRF [('d4', 0.0325), ('d3', 0.0325)]\n'cuántos días de vacaciones tengo' vigente_en=None\n  BM25 ['d1', 'd2'] | vectores ['d1', 'd2'] | RRF [('d1', 0.0328), ('d2', 0.0323)]\n'cuántos días de vacaciones tengo' vigente_en=2026-12-25\n  BM25 ['d2'] | vectores ['d2'] | RRF [('d2', 0.0328)]",
+      "pie": "Solo biblioteca estándar: BM25 simplificado (k1 = 1,5; b = 0,75), vectores de juguete y RRF con k = 60. Sin filtro, la política vencida d1 queda primera; con el pre-filtro de vigencia ni entra."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 3. Expansión de consultas",
+      "md": "Los usuarios preguntan corto: \"vpn no va\". La **expansión de consultas** (*query expansion*) genera variantes y fusiona sus resultados:\n\n- **Sinónimos del dominio**: sumar \"conexión remota\" a \"VPN\".\n- **Multi-query**: un LLM reescribe la pregunta de varias maneras y se fusiona con RRF (**C-0607**).\n- **HyDE**: se busca con el embedding de una respuesta hipotética (**E-016**).\n- **Descomposición**: \"¿cómo pido el reintegro de los viáticos?\" se parte en \"política de viáticos\" y \"proceso de reintegro\", y **cada subconsulta se rutea a su índice**: acá la expansión se junta con el router.\n\nEl riesgo es la **deriva** (*query drift*): una variante que cambia el sentido. Conservá siempre la consulta original como variante y cerrá con reranking."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: evaluá un router y decidí qué cambiar",
+      "md": "Tres índices (soporte, rrhh, legal). Resultados sobre 8 consultas (correcto → lista devuelta): soporte → [soporte]; soporte → [soporte]; soporte → [legal, soporte]; rrhh → [rrhh]; rrhh → [rrhh]; rrhh → [soporte]; legal → [legal]; legal → [rrhh, legal]. Calculá exactitud top-1, cobertura e índices por consulta, armá la matriz y decidí qué cambiar primero.\n\n**Solución.** Top-1: 5 de 8 = 62,5 %. Cobertura: 7 de 8 = 87,5 % (solo falla rrhh → [soporte]). Búsquedas: 6 × 1 + 2 × 2 = 10, o sea 1,25 por consulta. Matriz por fila: soporte (2 soporte, 1 legal), rrhh (2 rrhh, 1 soporte), legal (1 legal, 1 rrhh). Primero, rrhh → [soporte]: el router estuvo **seguro y se equivocó**, así que el margen no lo arregla; hacen falta ejemplos de rrhh parecidos o una regla. Los otros dos errores ya los rescata el top-2."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "En un RAG multi-índice **la primera decisión es dónde buscar**, y se diseña y se mide como un clasificador: reglas para lo seguro, router semántico con **umbral y margen**, clasificador LLM para lo difícil y **fallback** a varios índices fusionados con **RRF** y ordenados con un **reranker**. Medilo con **exactitud, cobertura, índices por consulta** y **matriz de confusión**. Dentro de cada índice, híbrida y **filtros contextuales y temporales** antes de buscar; entre agentes, **handover** con contexto, límite de saltos y salida a una persona."
+    }
+  ],
+  "resumen": [
+    "Un **RAG multi-índice** separa el conocimiento por dominio, permisos o ritmo de actualización, y un **router de consultas** decide en qué índice buscar.",
+    "Hay tres routers que se apilan: **reglas** para términos fijos, **router semántico** por similitud con descripciones y ejemplos de cada índice, y **clasificador LLM** con salida estructurada para lo difícil.",
+    "Con **umbral y margen**, el router sabe cuándo dudar y hace **fallback** a dos o más índices, fusionando con **RRF** porque los puntajes de índices distintos no son comparables.",
+    "El router se evalúa con un conjunto dorado: **exactitud top-1**, **cobertura**, **índices por consulta** y **matriz de confusión** para ver qué índices se confunden.",
+    "El **handover** entre agentes por índice necesita un **paquete de contexto**, un límite de saltos y una salida a una persona para evitar el ping-pong.",
+    "La **búsqueda híbrida** junta BM25 y vectores; el **reranking con cross-encoders** ordena fino los candidatos; la **expansión de consultas** sube el recall con cuidado de no cambiar el sentido.",
+    "El **filtrado contextual y temporal** se aplica antes de buscar (pre-filtrado) para respetar permisos y vigencia."
+  ],
+  "glosario": [
+    {
+      "es": "RAG multi-índice",
+      "en": "multi-index RAG",
+      "def": "Arquitectura RAG con varios índices especializados (por dominio, permisos o formato) en lugar de uno solo."
+    },
+    {
+      "es": "router de consultas",
+      "en": "query router",
+      "def": "Componente que decide en qué índice o índices buscar cada consulta, y con qué confianza."
+    },
+    {
+      "es": "router semántico",
+      "en": "semantic router",
+      "def": "Router que compara el embedding de la consulta con embeddings de descripciones o ejemplos de cada índice y elige por similitud."
+    },
+    {
+      "es": "ejemplos de ruta",
+      "en": "utterances",
+      "def": "Preguntas de ejemplo que representan a un índice o ruta en un router semántico."
+    },
+    {
+      "es": "exactitud de ruteo",
+      "en": "routing accuracy",
+      "def": "Proporción de consultas cuyo primer índice elegido es el correcto según el conjunto dorado."
+    },
+    {
+      "es": "matriz de confusión",
+      "en": "confusion matrix",
+      "def": "Tabla con el índice correcto en las filas y el elegido en las columnas; fuera de la diagonal muestra qué se confunde con qué."
+    },
+    {
+      "es": "traspaso entre agentes",
+      "en": "handover / handoff",
+      "def": "Paso del control de una conversación de un agente a otro, idealmente con el contexto acumulado."
+    },
+    {
+      "es": "fusión por rango recíproco",
+      "en": "Reciprocal Rank Fusion (RRF)",
+      "def": "Método que fusiona listas sumando 1 / (k + rango) por documento; usa posiciones, no puntajes."
+    },
+    {
+      "es": "codificador cruzado",
+      "en": "cross-encoder",
+      "def": "Modelo que recibe el par consulta y documento juntos y devuelve su relevancia; se usa para reordenar candidatos."
+    },
+    {
+      "es": "expansión de consultas",
+      "en": "query expansion",
+      "def": "Generar variantes de la consulta (sinónimos, reformulaciones, HyDE, subconsultas) para recuperar mejor."
+    },
+    {
+      "es": "pre-filtrado",
+      "en": "pre-filtering",
+      "def": "Aplicar los filtros de metadatos antes de la búsqueda, para que todos los resultados cumplan la condición."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "¿Qué diferencia hay entre routing de índices y routing de modelos?",
+      "opciones": [
+        "El de índices elige dónde buscar; el de modelos, qué LLM responde",
+        "Son lo mismo con distinto nombre comercial",
+        "El de índices elige qué LLM responde; el de modelos, dónde buscar",
+        "El de modelos solo existe en bases vectoriales"
+      ],
+      "correcta": 0,
+      "explicacion": "El router de un RAG multi-índice decide en qué índice recuperar. Elegir entre un modelo barato y uno caro es routing de modelos (E-031). Se pueden combinar, pero se evalúan por separado."
+    },
+    {
+      "pregunta": "Tu router semántico tiene el primer índice con similitud 0,71 y el segundo con 0,69, con umbral 0,6 y margen 0,15. ¿Qué devuelve?",
+      "opciones": [
+        "Solo el primero, porque superó el umbral fijado",
+        "Los dos, porque la diferencia es menor al margen",
+        "Ninguno, porque hay un empate técnico entre ambos",
+        "Todos los índices, porque está bajo el umbral"
+      ],
+      "correcta": 1,
+      "explicacion": "Supera el umbral, pero 0,71 − 0,69 = 0,02 es menor que el margen de 0,15: la consulta es ambigua y se busca en los dos índices."
+    },
+    {
+      "pregunta": "Un router devuelve siempre todos los índices. ¿Qué pasa con sus métricas?",
+      "opciones": [
+        "La exactitud y el costo por consulta bajan a cero",
+        "La cobertura es baja y el costo también",
+        "Cobertura del 100 %, con máximos índices por consulta",
+        "La matriz de confusión queda vacía y no se puede leer"
+      ],
+      "correcta": 2,
+      "explicacion": "Si devuelve todo, el índice correcto siempre está en la lista (cobertura 100 %), pero el costo por consulta es el máximo. Por eso la cobertura se mira junto con los índices por consulta."
+    },
+    {
+      "pregunta": "¿Por qué no conviene ordenar con un simple sorted los resultados de dos índices con embeddings distintos?",
+      "opciones": [
+        "Porque sorted no funciona bien con números decimales",
+        "Porque sus puntajes no están en una escala comparable",
+        "Porque RRF exige que haya un solo índice en el sistema",
+        "Porque los cosenos de dos modelos siempre dan negativos"
+      ],
+      "correcta": 1,
+      "explicacion": "Un 0,82 en un índice no significa lo mismo que en otro. RRF usa posiciones y un reranker común puntúa a todos con la misma vara."
+    },
+    {
+      "pregunta": "Con RRF y k = 60, un documento está 1.º en una lista y no aparece en la otra. ¿Cuánto suma?",
+      "opciones": [
+        "1/60",
+        "1/61 + 1/61",
+        "1/61",
+        "1/62 + 0"
+      ],
+      "correcta": 2,
+      "explicacion": "Cada lista suma 1 / (k + rango) con el rango desde 1: 1 / (60 + 1) = 1/61. La lista en la que no aparece no suma nada."
+    },
+    {
+      "pregunta": "En un handover, ¿qué evita el ping-pong entre dos agentes?",
+      "opciones": [
+        "Pasar solo la pregunta original, que es más corta",
+        "Subir la temperatura del modelo de cada agente",
+        "Un paquete con lo ya resuelto y un límite de saltos",
+        "Que cada agente busque siempre en todos los índices"
+      ],
+      "correcta": 2,
+      "explicacion": "Si el segundo agente sabe qué ya se resolvió y qué índices se consultaron, no devuelve la consulta; el límite de saltos y la salida a una persona cortan cualquier ciclo restante."
+    },
+    {
+      "pregunta": "Para aplicar la vigencia de una política, ¿por qué se prefiere pre-filtrar?",
+      "opciones": [
+        "Porque el post-filtrado puede dejar menos de k resultados válidos",
+        "Porque el pre-filtrado no necesita guardar metadatos en cada chunk",
+        "Porque el post-filtrado no se puede programar en Python",
+        "Porque el pre-filtrado mejora la calidad de los embeddings del documento"
+      ],
+      "correcta": 0,
+      "explicacion": "Si buscás primero y descartás después, puede que la mayoría del top-k esté vencida. Pre-filtrando, todos los candidatos ya cumplen la condición."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "LIDR: Máster AI Engineering (plan de estudio)",
+      "url": "https://www.lidr.co/ai-engineering/"
+    },
+    {
+      "nombre": "Elasticsearch: Reciprocal rank fusion",
+      "url": "https://www.elastic.co/guide/en/elasticsearch/reference/current/rrf.html"
+    },
+    {
+      "nombre": "Aurelio: semantic-router (repositorio)",
+      "url": "https://github.com/aurelio-labs/semantic-router"
+    },
+    {
+      "nombre": "OpenAI Agents SDK: Handoffs",
+      "url": "https://openai.github.io/openai-agents-python/handoffs/"
+    }
+  ],
+  "verificado": "2026-12-25"
+}

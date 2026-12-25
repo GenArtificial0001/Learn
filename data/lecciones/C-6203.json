@@ -1,0 +1,468 @@
+{
+  "id": "C-6203",
+  "titulo": "Sesión 02 · Primeros pasos de arquitectura CAG",
+  "subtitulo": "Vas a poder diseñar un asistente que precarga todo su conocimiento en el contexto, aprovechar la caché de prompts para bajar costo y latencia, decidir entre CAG y RAG y ajustar verbosity, nivel de razonamiento y temperatura con criterio",
+  "modulo": "LIDR · Máster AI Engineering · Módulo 3",
+  "programa": "lidr-master-ai-engineering",
+  "minutos": 30,
+  "nivel": "intermedio",
+  "objetivos": [
+    "Explicar qué es CAG (cache-augmented generation), sus tres fases y en qué se diferencia de RAG.",
+    "Distinguir la caché KV del modelo de la caché de prompts del proveedor y ordenar un prompt para que la caché acierte.",
+    "Estimar tokens, costo y ahorro de caché de un asistente CAG, y decidir con criterios explícitos cuándo conviene CAG, RAG o un híbrido.",
+    "Usar el parámetro verbosity de OpenAI, el nivel de razonamiento y la temperatura sabiendo dónde van, qué valores aceptan y qué proveedor los admite.",
+    "Ubicar tools, conversación, claves, rate limiting, errores y costes dentro de un proyecto CAG incremental."
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla la **Sesión 02** del **Máster AI Engineering para ingenieros de software (AI-Powered Products)** de **LIDR**, dentro del bloque «2. Arquitecturas CAG (Cache-Augmented Generation)». Los temas oficiales de la sesión son:\n\n1. Explicación del proyecto incremental del módulo\n2. Fundamentos de arquitectura CAG\n3. Arquitectura de proyecto con llamadas a LLM mediante API\n4. Tokens\n5. Contexto\n6. Parámetros: nivel de razonamiento, temperatura y verbosity\n7. Tools\n8. Arquitectura de conversación\n9. Gestión de claves, rate limiting y manejo de errores\n10. Costes y optimización de consumo\n\n**Importante:** LIDR publica solo los títulos de los temas en su página. Todo el desarrollo que sigue (explicaciones, ejemplos, código y ejercicios) es **propio de Learn**, armado a partir de documentación oficial y del artículo que dio nombre a CAG.\n\nEl peso fuerte de la lección está en lo que Learn todavía no tenía desarrollado: la **arquitectura CAG** (precarga del conocimiento, caché KV, caché de prompts del proveedor, límites de la ventana, costos, latencia y cuándo elegirla frente a RAG) y el parámetro **verbosity** de OpenAI junto con el nivel de razonamiento y la temperatura. El resto se explica en forma más corta y te remite a lecciones de Learn que ya lo cubren a fondo:\n\n- **E-008 Tokens, costo y latencia: medir y bajar** (tokens y costos).\n- **E-010 Context engineering: qué entra en la ventana del modelo** (contexto).\n- **E-006 Hablar con un LLM por API: mensajes, parámetros y streaming** (parámetros y conversación).\n- **E-007 Tool use: que el modelo use funciones** (tools).\n- **C-0101 La interfaz base: conexión y abstracción de LLMs** (arquitectura del proyecto, reintentos y estado de la conversación).\n- **E-028 De notebook a servicio: FastAPI y Docker** (llevar el proyecto a un servicio).\n- **P-059 Claves y secretos: variables de entorno y qué nunca subir** (claves).\n- **E-031 Optimizar APIs: caché, routing, gateways y límites** (rate limiting y caché).\n- **P-052 Costos, límites y caché en producción** (costes).\n- **C-1103 LLMs, modelos multimodales y modelos de razonamiento en 2026 (13 ene)** (nivel de razonamiento)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 1. El proyecto incremental del módulo",
+      "md": "Un **proyecto incremental** es uno que arranca chico y funcionando, y en cada sesión le agregás una capa sin tirar lo anterior. En el bloque de CAG del máster la idea es justamente esa: construir un producto con IA que crece de sesión en sesión. Como LIDR no publica el enunciado, en Learn te proponemos uno concreto que sirve para practicar todos los temas de esta sesión: **un asistente técnico que responde preguntas sobre el manual de un producto**, por ejemplo una impresora 3D ficticia, la «PLA-100».\n\n¿Por qué este proyecto? Porque el manual es **chico, estable y cerrado**: unas pocas páginas que casi nunca cambian. Ese es exactamente el escenario donde CAG brilla: en vez de montar una base vectorial y un buscador (RAG), cargás el manual **entero** en el contexto del modelo en cada pedido y dejás que la caché haga que eso salga barato y rápido.\n\nLa regla de oro del proyecto incremental: **cada versión tiene que correr y medirse**. No pasás a la siguiente sin saber cuántos tokens gastás, cuánto tarda y si las respuestas son correctas. Así, cuando sumes caché o cambies un parámetro, vas a poder demostrar con números si mejoró."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Las versiones del asistente PLA-100",
+      "md": "Una hoja de ruta posible para el proyecto (propuesta de Learn). Cada paso se apoya en el anterior:",
+      "pasos": [
+        "**v1 · CAG mínimo:** un prompt de sistema con el manual completo pegado y la pregunta del usuario al final. Una sola llamada por API.",
+        "**v2 · Medición:** contar tokens de entrada y salida en cada pedido (campo usage de la respuesta) y registrar la latencia.",
+        "**v3 · Caché de prompts:** ordenar el prompt para que lo fijo vaya primero, activar la caché del proveedor y medir cuántos tokens se leen de caché.",
+        "**v4 · Parámetros:** ajustar verbosity, nivel de razonamiento y, donde exista, temperatura, comparando largo y calidad de las respuestas.",
+        "**v5 · Tools:** sumar una herramienta, por ejemplo consultar el estado del pedido de repuestos, que es información viva y no puede vivir en el manual cacheado.",
+        "**v6 · Conversación:** mantener el historial de varios turnos sin romper la caché.",
+        "**v7 · Producción:** claves en variables de entorno, reintentos ante límites de uso y errores, y un tablero de costos."
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 2. Fundamentos de arquitectura CAG",
+      "md": "**CAG** significa **cache-augmented generation**, «generación aumentada con caché». El nombre se popularizó con el artículo *Don't Do RAG: When Cache-Augmented Generation is All You Need for Knowledge Tasks* (Brian J. Chan, Chao-Ting Chen, Jui-Hung Cheng y Hen-Hsen Huang, arXiv 2412.15605, diciembre de 2024). La propuesta es simple de decir: **en lugar de recuperar documentos en el momento de cada pregunta, precargás todo el conocimiento en el contexto del modelo y guardás el estado ya calculado para reutilizarlo**.\n\nEl artículo describe tres fases:\n\n1. **Precarga del conocimiento externo** (*preloading*): juntás un conjunto curado de documentos que entre en la ventana de contexto. El modelo lo procesa **una sola vez** y se guarda su **caché KV** (los tensores *key* y *value* de la atención para todos esos tokens) en memoria o en disco. Ese costo se paga una vez, sin importar cuántas preguntas vengan después.\n2. **Inferencia** (*inference*): ante cada pregunta, se carga el estado KV guardado, se le suma la pregunta y el modelo responde **sin paso de recuperación**.\n3. **Reinicio de la caché** (*cache reset*): las preguntas van agregando tokens al estado; para volver al estado limpio, el artículo **trunca** esos tokens agregados en lugar de recargar todo desde disco.\n\nLos autores escriben la equivalencia como r = M(D ⊕ q) = M(q | C_KV): responder con los documentos D concatenados a la pregunta q es lo mismo que responder con la pregunta sobre el estado KV ya calculado. La diferencia está en el **trabajo**: en el primer caso el modelo vuelve a leer D cada vez; en el segundo, no.\n\nLas ventajas que afirman: **se elimina la latencia de recuperación**, **se evitan los errores de recuperación** (el buscador ya no puede traer el fragmento equivocado ni dejar afuera el correcto) y **el sistema es más simple**, porque no hay índice, embeddings ni re-ranking. La condición también la dicen ellos: funciona cuando el conocimiento es **limitado y manejable**, como las preguntas frecuentes o el material de soporte de una empresa chica, y deja de ser práctico con colecciones mucho más grandes."
+    },
+    {
+      "tipo": "analogia",
+      "titulo": "El técnico que se estudió el manual",
+      "md": "Pensá en dos técnicos de soporte. El primero (RAG) tiene el manual en un archivo: cada vez que lo llamás, busca en el índice, abre la página que le parece correcta y recién ahí te responde. Si buscó mal, te responde con la página equivocada. El segundo (CAG) **se estudió el manual entero esa mañana**: lo tiene en la cabeza y te responde enseguida, sin buscar. Estudiarlo le costó una vez (la precarga); cada consulta después es rápida. Pero si el manual tuviera diez mil páginas, no le entraría en la cabeza, y si cambiara cada hora, tendría que volver a estudiarlo todo el tiempo. Ahí el técnico con índice vuelve a ganar."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "RAG frente a CAG: dónde está el trabajo",
+      "mermaid": "flowchart LR\n  subgraph RAG[\"RAG: recuperar en cada pregunta\"]\n    Q1[\"Pregunta\"] --> R1[\"Embeddings y búsqueda en el índice\"]\n    R1 --> R2[\"Fragmentos elegidos\"]\n    R2 --> M1[\"Modelo: lee fragmentos + pregunta\"]\n    M1 --> A1[\"Respuesta\"]\n  end\n  subgraph CAG[\"CAG: precargar una vez\"]\n    D[\"Todos los documentos\"] --> P[\"Precarga: el modelo procesa todo una vez\"]\n    P --> K[\"Caché KV o caché de prompts guardada\"]\n    Q2[\"Pregunta\"] --> M2[\"Modelo: reutiliza la caché + lee la pregunta\"]\n    K --> M2\n    M2 --> A2[\"Respuesta\"]\n  end"
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Dos cachés distintas: la caché KV y la caché de prompts del proveedor",
+      "md": "Cuando se habla de CAG conviene separar dos cosas que se llaman parecido:\n\n**La caché KV** (*key-value cache*) es interna al modelo. Un transformer, para generar cada token, calcula en cada capa de atención unos vectores *key* y *value* por cada token anterior. Esos vectores dependen solo de los tokens que vienen antes, así que si dos pedidos empiezan con el mismo texto, los vectores de ese tramo son idénticos y se pueden **reutilizar**. Si corrés un modelo abierto en tu propio servidor (como hace el artículo con Llama 3.1 8B), podés guardar y cargar esa caché vos mismo.\n\n**La caché de prompts del proveedor** (*prompt caching*) es la versión «de servicio» de la misma idea: cuando usás un modelo por API no ves los tensores, pero el proveedor reutiliza el trabajo de los **prefijos** que se repiten y te lo cobra más barato. La guía de OpenAI lo dice así: la caché reutiliza trabajo cuando los pedidos **comparten el mismo prefijo**, y aclara que el tiempo mínimo de retención **no garantiza** que cada pedido reutilice los tensores KV guardados ni que tenga menos latencia.\n\nDe ahí sale la regla práctica más importante de CAG por API: **lo fijo va primero y lo variable al final**. Instrucciones, definiciones de tools y el manual adelante; la hora, el nombre del usuario y la pregunta, atrás. Si ponés la fecha y hora en la primera línea del prompt, cambiás el prefijo en cada pedido y la caché nunca acierta. El código que sigue lo muestra con una caché KV de juguete."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Caché KV de juguete: el orden del prompt decide",
+      "lenguaje": "python",
+      "codigo": "# Caché KV de juguete: por qué el prefijo tiene que ser idéntico y lo fijo va primero\nimport hashlib\n\nclass ModeloConCacheKV:\n    \"\"\"Simula un modelo que guarda el 'estado KV' de cada prefijo ya procesado.\"\"\"\n    def __init__(self):\n        self.cache = {}          # hash del prefijo -> cantidad de tokens ya procesados\n        self.trabajo = 0         # tokens que el modelo tuvo que procesar de verdad\n\n    def procesar(self, tokens):\n        # Busca el prefijo más largo que ya esté en caché (de a bloques de 64 tokens)\n        reutilizados = 0\n        for corte in range(len(tokens) - len(tokens) % 64, 0, -64):\n            clave = hashlib.sha256(\" \".join(tokens[:corte]).encode()).hexdigest()\n            if clave in self.cache:\n                reutilizados = corte\n                break\n        nuevos = len(tokens) - reutilizados\n        self.trabajo += nuevos\n        for corte in range(64, len(tokens) + 1, 64):   # guarda los prefijos nuevos\n            self.cache[hashlib.sha256(\" \".join(tokens[:corte]).encode()).hexdigest()] = corte\n        return reutilizados, nuevos\n\nmanual = [f\"tok{i}\" for i in range(2000)]       # 2000 tokens de manual\n\ndef armar(hora, pregunta, hora_al_principio):\n    if hora_al_principio:\n        return [f\"hora={hora}\"] + manual + pregunta.split()\n    return manual + [f\"hora={hora}\"] + pregunta.split()\n\nfor al_principio in (True, False):\n    m = ModeloConCacheKV()\n    print(\"Hora AL PRINCIPIO del prompt\" if al_principio else \"Hora AL FINAL del prompt\")\n    for minuto, preg in enumerate([\"error e01\", \"cargar filamento\", \"garantía\"]):\n        reu, nue = m.procesar(armar(f\"10:0{minuto}\", preg, al_principio))\n        print(f\"  pedido {minuto + 1}: reutiliza {reu:4d} tokens, procesa {nue:4d}\")\n    print(\"  trabajo total:\", m.trabajo, \"tokens\\n\")",
+      "salida": "Hora AL PRINCIPIO del prompt\n  pedido 1: reutiliza    0 tokens, procesa 2003\n  pedido 2: reutiliza    0 tokens, procesa 2003\n  pedido 3: reutiliza    0 tokens, procesa 2002\n  trabajo total: 6008 tokens\n\nHora AL FINAL del prompt\n  pedido 1: reutiliza    0 tokens, procesa 2003\n  pedido 2: reutiliza 1984 tokens, procesa   19\n  pedido 3: reutiliza 1984 tokens, procesa   18\n  trabajo total: 2040 tokens",
+      "pie": "Simulación didáctica: no es un modelo real. Con la hora al principio, ningún prefijo coincide y se procesan los 2.000 tokens del manual en cada pedido. Con la hora al final, desde el segundo pedido se reutilizan 1.984 tokens (los bloques completos de 64 que coinciden). Los proveedores reales también trabajan por prefijos y por bloques, aunque cada uno con sus propios tamaños y reglas."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "La caché de prompts en dos proveedores (según su documentación)",
+      "columnas": [
+        "Aspecto",
+        "Anthropic (Claude)",
+        "OpenAI"
+      ],
+      "filas": [
+        [
+          "Cómo se activa",
+          "Con cache_control de tipo ephemeral: un campo en el nivel superior del pedido (automática) o puntos de corte explícitos en bloques, hasta 4",
+          "Activada por defecto en los modelos compatibles; en GPT-5.6 y posteriores también se pueden poner puntos de corte explícitos"
+        ],
+        [
+          "Mínimo cacheable",
+          "Depende del modelo: 512 tokens en los Claude 5 más nuevos; 1.024, 2.048 o 4.096 en otros",
+          "1.024 tokens visibles de entrada en GPT-5.6 y posteriores; en modelos anteriores varía"
+        ],
+        [
+          "Duración",
+          "5 minutos por defecto (se renueva con cada uso) o 1 hora con ttl 1h",
+          "30 minutos por defecto en GPT-5.6 y posteriores; 12 h disponible en la Responses API"
+        ],
+        [
+          "Precio",
+          "Escritura: 1,25 × el precio base (5 min) o 2 × (1 h). Lectura: 0,1 × en general, 0,05 × o 0,025 × en algunos modelos",
+          "Tokens cacheados con descuento de «hasta 95 %» según la guía"
+        ],
+        [
+          "Dónde lo ves",
+          "usage.cache_creation_input_tokens y usage.cache_read_input_tokens",
+          "usage.input_tokens_details.cached_tokens"
+        ],
+        [
+          "Orden del prefijo",
+          "tools, luego system, luego messages: un cambio invalida ese nivel y los siguientes",
+          "Lo estable primero; agregar mensajes en vez de reescribir turnos anteriores"
+        ]
+      ],
+      "pie": "Datos tomados de las guías oficiales de caché de prompts de Anthropic y de OpenAI leídas el 25/12/2026. Las reglas cambian con cada generación de modelos: antes de calcular un presupuesto, volvé a mirar la página del modelo que uses."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Límites de la ventana de contexto, costos y latencia",
+      "md": "CAG no es gratis ni infinito. Tiene tres límites que tenés que medir:\n\n**1. La ventana de contexto.** Todo lo precargado, más el prompt de sistema, el historial, las definiciones de tools y la respuesta, tiene que entrar en la ventana del modelo. Y no conviene llenarla: el propio artículo de CAG encuentra que su ventaja en calidad **se achica a medida que crece el texto de referencia**, y lo atribuye a la degradación conocida de los modelos con contextos largos. En sus pruebas con HotPotQA, el conjunto chico tenía 16 documentos (unos 21.000 tokens) y el grande 64 documentos (unos 85.000 tokens). Además señalan que para el modelo de 8B que usaron la longitud de contexto **efectiva** era de 32.000 tokens aunque admitiera 128.000. Moraleja: lo que «entra» no es lo mismo que lo que el modelo **aprovecha bien**. Medí la calidad con tus propias preguntas de prueba.\n\n**2. El costo.** Sin caché, CAG te cobra el corpus entero **en cada pedido**: si el manual tiene 2.000 tokens y hacés 1.000 preguntas, pagás 2 millones de tokens de entrada solo por el manual. Con caché, la primera escritura cuesta algo más que el precio normal y las lecturas siguientes cuestan una fracción. Por eso **CAG por API y caché de prompts van juntas**: sin caché, CAG suele ser una mala idea económica.\n\n**3. La latencia.** Leer un prefijo de caché ahorra el procesamiento de esos tokens antes de empezar a responder (el tiempo hasta el primer token). El artículo mide que CAG **elimina el tiempo de recuperación** y reduce mucho el tiempo de generación frente a pasar el texto completo sin caché, con una diferencia que crece cuanto más largo es el texto. Pero la caché expira: si tu tráfico es esporádico y pasan más de los minutos de retención entre pedidos, vas a pagar escrituras una y otra vez.\n\n**Invalidación.** Cualquier cambio en el prefijo (una coma en el manual, una tool nueva, otro orden) obliga a escribir la caché de nuevo. Si tu conocimiento cambia seguido, CAG pierde su gracia."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "CAG o RAG: cuándo elegir cada una",
+      "columnas": [
+        "Criterio",
+        "Conviene CAG",
+        "Conviene RAG"
+      ],
+      "filas": [
+        [
+          "Tamaño del conocimiento",
+          "Chico o mediano: entra holgado en la ventana",
+          "Grande: millones de tokens, no entra"
+        ],
+        [
+          "Frecuencia de cambio",
+          "Estable: se actualiza de vez en cuando",
+          "Cambia seguido: precios, stock, tickets"
+        ],
+        [
+          "Tipo de pregunta",
+          "Necesita cruzar partes del documento (resumen, comparación)",
+          "Busca un dato puntual dentro de mucho material"
+        ],
+        [
+          "Complejidad que aceptás",
+          "Mínima: sin índice, sin embeddings, sin re-ranking",
+          "Mayor: pipeline de ingesta, chunking, búsqueda y evaluación"
+        ],
+        [
+          "Tráfico",
+          "Muchas preguntas seguidas sobre el mismo corpus (la caché se aprovecha)",
+          "Preguntas espaciadas o sobre corpus distintos por usuario"
+        ],
+        [
+          "Riesgo principal",
+          "Contexto demasiado largo que degrada la calidad y costo si la caché no acierta",
+          "Errores de recuperación: trae el fragmento equivocado"
+        ],
+        [
+          "Permisos por usuario",
+          "Todos ven el mismo corpus precargado",
+          "Filtrás qué documentos ve cada usuario en la búsqueda"
+        ]
+      ],
+      "pie": "Hay un camino intermedio que el propio artículo sugiere: un diseño **híbrido** que precarga una base común (CAG) y usa recuperación para los casos que quedan afuera."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Presupuesto de la ventana: ¿CAG, RAG o híbrido?",
+      "lenguaje": "python",
+      "codigo": "# ¿Entra en el contexto? Presupuesto de la ventana y decisión CAG / RAG / híbrido\ndef decidir(tokens_corpus, ventana, reserva_salida, tokens_sistema=500,\n            tokens_historial=2000, cambia_seguido=False, margen=0.5):\n    \"\"\"Devuelve una recomendación y la cuenta. 'margen' = fracción de la ventana\n    que aceptás llenar con conocimiento (los modelos rinden peor con contextos muy llenos).\"\"\"\n    disponible = ventana - reserva_salida - tokens_sistema - tokens_historial\n    limite = int(disponible * margen)\n    if cambia_seguido:\n        return \"RAG (el conocimiento cambia seguido: la caché se invalidaría todo el tiempo)\", disponible, limite\n    if tokens_corpus <= limite:\n        return \"CAG (todo el corpus entra holgado en el contexto)\", disponible, limite\n    if tokens_corpus <= disponible:\n        return \"CAG posible pero justo: medí calidad o pasá a híbrido\", disponible, limite\n    return \"RAG o híbrido (el corpus no entra en la ventana)\", disponible, limite\n\ncasos = [\n    (\"Manual de la impresora\", 1_800, 200_000, 8_000, False),\n    (\"Políticas de RR. HH.\", 60_000, 200_000, 8_000, False),\n    (\"Wiki de la empresa\", 3_000_000, 200_000, 8_000, False),\n    (\"Precios que cambian cada hora\", 20_000, 200_000, 8_000, True),\n    (\"Contratos (ventana chica)\", 90_000, 128_000, 8_000, False),\n]\nfor nombre, corpus, ventana, salida, cambia in casos:\n    rec, disp, lim = decidir(corpus, ventana, salida, cambia_seguido=cambia)\n    print(f\"{nombre:30s} corpus={corpus:>9,} disponible={disp:>7,} límite={lim:>7,} -> {rec}\")",
+      "salida": "Manual de la impresora         corpus=    1,800 disponible=189,500 límite= 94,750 -> CAG (todo el corpus entra holgado en el contexto)\nPolíticas de RR. HH.           corpus=   60,000 disponible=189,500 límite= 94,750 -> CAG (todo el corpus entra holgado en el contexto)\nWiki de la empresa             corpus=3,000,000 disponible=189,500 límite= 94,750 -> RAG o híbrido (el corpus no entra en la ventana)\nPrecios que cambian cada hora  corpus=   20,000 disponible=189,500 límite= 94,750 -> RAG (el conocimiento cambia seguido: la caché se invalidaría todo el tiempo)\nContratos (ventana chica)      corpus=   90,000 disponible=117,500 límite= 58,750 -> CAG posible pero justo: medí calidad o pasá a híbrido",
+      "pie": "Las ventanas de 200.000 y 128.000 tokens y el margen del 50 % son valores hipotéticos para el ejemplo, no datos de un modelo concreto: poné los del modelo que uses y ajustá el margen según lo que midas de calidad."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 3. Arquitectura de un proyecto con llamadas al LLM por API",
+      "md": "Aunque el núcleo de CAG sea «pegar el manual», un proyecto serio separa responsabilidades en capas. Una arquitectura mínima para el asistente PLA-100:\n\n- **Carga del conocimiento:** lee el manual una vez al iniciar el proceso y lo deja en memoria como texto fijo (si cambia, se recarga y se asume que la caché se invalida).\n- **Armado del prompt:** una función que siempre produce el mismo prefijo (sistema + manual) y agrega al final lo variable. Es la pieza que protege la caché.\n- **Cliente del modelo:** un wrapper con la interfaz común, el timeout, los reintentos y el proveedor de respaldo. Está desarrollado completo en **C-0101 La interfaz base: conexión y abstracción de LLMs**.\n- **Registro de uso:** guarda por pedido los tokens de entrada, los leídos de caché, los de salida y la latencia.\n- **Servicio:** una API HTTP propia que expone el asistente. Cómo pasar de un notebook a un servicio con FastAPI y Docker está en **E-028 De notebook a servicio: FastAPI y Docker**.\n\nEl código siguiente junta las tres primeras capas en su versión más simple, con un modelo simulado, y mide lo que importa en CAG: tokens del prefijo y ahorro de la caché."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Proyecto incremental v1 a v3: asistente CAG que mide tokens y ahorro de caché",
+      "lenguaje": "python",
+      "codigo": "# Asistente CAG con un manual chico cargado entero en el contexto (todo simulado)\n# Medimos tokens y cuánto ahorra la caché de prompts en 10 preguntas.\nimport re\n\nMANUAL = \"\"\"MANUAL DE LA IMPRESORA 3D 'PLA-100'\n1. Encendido: mantené el botón 3 segundos. La luz verde indica que está lista.\n2. Carga de filamento: calentá el hotend a 210 grados y empujá el filamento hasta que salga.\n3. Nivelación: usá una hoja de papel entre la boquilla y la cama en las cuatro esquinas.\n4. Error E01: el termistor está desconectado. Apagá y revisá el cable del hotend.\n5. Error E02: la cama no calienta. Revisá la fuente y el conector de la cama.\n6. Limpieza: limpiá la boquilla con aguja de 0,4 mm con el hotend caliente.\n7. Garantía: 12 meses; no cubre boquillas ni la superficie de la cama.\n\"\"\" * 12   # lo repetimos para simular un manual de varias páginas\n\nSISTEMA = \"Sos el asistente técnico de la PLA-100. Respondé solo con el manual.\"\n\ndef tokens(texto):\n    # Aproximación didáctica: ~4 caracteres por token (el tokenizador real cuenta distinto)\n    return max(1, len(texto) // 4)\n\n# Multiplicadores documentados por Anthropic para la caché de 5 minutos:\nESCRITURA, LECTURA = 1.25, 0.10      # sobre el precio base de entrada\nPRECIO_BASE = 1.0                     # 1 unidad por token de entrada (hipotético)\n\ndef llm_falso(prefijo, pregunta):\n    # \"Modelo\" de juguete: busca la línea del manual que comparte más palabras\n    pal = lambda t: set(re.findall(r\"\\w+\", t.lower())) - {\"el\", \"la\", \"de\", \"qué\", \"cómo\"}\n    lineas = [l for l in prefijo.splitlines() if l[:1].isdigit()]\n    mejor = max(lineas, key=lambda l: len(pal(pregunta) & pal(l)))\n    return mejor.strip()\n\npreguntas = [\"¿qué significa el error e01?\", \"¿cómo cargo el filamento?\",\n             \"¿la garantía cubre la boquilla?\", \"¿cómo nivelo la cama?\",\n             \"¿qué hago con el error e02?\", \"¿cómo limpio la boquilla?\",\n             \"¿cómo enciendo la impresora?\", \"¿a qué temperatura cargo filamento?\",\n             \"¿cuántos meses de garantía tiene?\", \"¿qué indica la luz verde?\"]\n\nprefijo = SISTEMA + \"\\n\" + MANUAL          # parte FIJA: va primero, siempre igual\nt_prefijo = tokens(prefijo)\nprint(\"Tokens del prefijo fijo (sistema + manual):\", t_prefijo)\n\ncosto_sin, costo_con, cache = 0.0, 0.0, set()\nfor i, p in enumerate(preguntas, 1):\n    t_preg = tokens(p)\n    costo_sin += (t_prefijo + t_preg) * PRECIO_BASE\n    if prefijo in cache:            # acierto: el prefijo se lee de la caché\n        costo_con += t_prefijo * LECTURA * PRECIO_BASE + t_preg * PRECIO_BASE\n        estado = \"lectura\"\n    else:                           # primera vez: se escribe la caché\n        costo_con += t_prefijo * ESCRITURA * PRECIO_BASE + t_preg * PRECIO_BASE\n        cache.add(prefijo); estado = \"escritura\"\n    if i <= 4:\n        print(f\"P{i} [{estado}] {p} -> {llm_falso(prefijo, p)}\")\n\nprint(f\"Costo de entrada SIN caché: {costo_sin:,.0f} unidades\")\nprint(f\"Costo de entrada CON caché: {costo_con:,.0f} unidades\")\nprint(f\"Ahorro: {100 * (1 - costo_con / costo_sin):.1f} %\")",
+      "salida": "Tokens del prefijo fijo (sistema + manual): 1829\nP1 [escritura] ¿qué significa el error e01? -> 4. Error E01: el termistor está desconectado. Apagá y revisá el cable del hotend.\nP2 [lectura] ¿cómo cargo el filamento? -> 2. Carga de filamento: calentá el hotend a 210 grados y empujá el filamento hasta que salga.\nP3 [lectura] ¿la garantía cubre la boquilla? -> 7. Garantía: 12 meses; no cubre boquillas ni la superficie de la cama.\nP4 [lectura] ¿cómo nivelo la cama? -> 3. Nivelación: usá una hoja de papel entre la boquilla y la cama en las cuatro esquinas.\nCosto de entrada SIN caché: 18,356 unidades\nCosto de entrada CON caché: 3,998 unidades\nAhorro: 78.2 %",
+      "pie": "Todo es simulado: el «modelo» elige la línea del manual con más palabras en común y los tokens se aproximan con 4 caracteres por token. Los multiplicadores 1,25 (escritura) y 0,10 (lectura) son los que documenta Anthropic para la caché de 5 minutos en la mayoría de sus modelos; el precio base de 1 unidad por token es hipotético. Solo se cuenta el costo de entrada; la salida se cobra aparte y no cambia con la caché."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: de dónde sale el 78,2 % de ahorro",
+      "md": "Rehacemos la cuenta del código anterior con lápiz. Datos: prefijo fijo de 1.829 tokens, 10 preguntas que suman 66 tokens, escritura a 1,25 × y lectura a 0,10 × el precio base de 1 unidad por token.",
+      "pasos": [
+        "**Sin caché:** cada pedido paga el prefijo completo. 10 × 1.829 = 18.290 tokens de prefijo, más 66 de preguntas: **18.356 unidades**.",
+        "**Primer pedido con caché:** escribe el prefijo. 1.829 × 1,25 = 2.286,25 unidades.",
+        "**Nueve pedidos siguientes:** leen el prefijo de caché. 9 × 1.829 × 0,10 = 1.646,1 unidades.",
+        "**Preguntas:** van después del punto de corte, así que se pagan a precio normal: 66 unidades.",
+        "**Total con caché:** 2.286,25 + 1.646,1 + 66 = **3.998,35 unidades**, que el código muestra redondeado como 3.998.",
+        "**Ahorro:** 1 − 3.998,35 / 18.356 ≈ 0,782, es decir **78,2 %**. Fijate que el primer pedido sale **más caro** que sin caché (2.286 contra 1.829): la caché conviene solo si hay lecturas después."
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Temas 4 y 5. Tokens y contexto, mirados desde CAG",
+      "md": "**Tokens.** El modelo no lee caracteres sino **tokens**, pedazos de texto definidos por su tokenizador; en castellano suelen ser más que en inglés para el mismo contenido. Todo se mide y se cobra en tokens: entrada, salida y, en los modelos de razonamiento, los tokens de razonamiento, que la guía de OpenAI dice que se **facturan como salida** y **ocupan lugar en la ventana**, aunque no los veas. En CAG lo crítico es saber cuántos tokens tiene tu corpus: contalo con el contador del proveedor o leyendo el campo usage, no con la aproximación de 4 caracteres que usamos en la simulación. Cómo medir y bajar tokens, costo y latencia está desarrollado en **E-008 Tokens, costo y latencia: medir y bajar**.\n\n**Contexto.** La ventana de contexto es todo lo que el modelo ve en un pedido: sistema, tools, historial, documentos y la reserva para la respuesta. CAG es, en el fondo, una decisión de **context engineering**: elegís meter todo el conocimiento en la ventana en vez de seleccionar fragmentos. Por eso el presupuesto de la ventana del código anterior reserva lugar para la salida, el sistema y el historial antes de decidir si el corpus entra. Qué conviene meter, en qué orden y cómo compactar está en **E-010 Context engineering: qué entra en la ventana del modelo**."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 6. Parámetros: verbosity, nivel de razonamiento y temperatura",
+      "md": "Tres perillas controlan **cómo** responde el modelo. Las tres afectan tokens y, por lo tanto, costo y latencia.\n\n**Verbosity (OpenAI).** Es un parámetro de la **Responses API** de OpenAI que va **dentro del objeto text**: text={\"verbosity\": \"low\"}. El cookbook oficial de parámetros nuevos de GPT-5 lo presenta como una forma de **sugerirle al modelo que sea más o menos extenso**, con tres valores: **low** (respuestas escuetas), **medium** (el valor por defecto, detalle equilibrado) y **high** (respuestas largas, útiles para auditorías o explicaciones didácticas). Es una **pista, no un límite duro**: en el ejemplo del cookbook la misma pregunta produjo 560 tokens de salida con low, 849 con medium y 1.288 con high. Si necesitás un tope estricto, eso es max_output_tokens, que corta la respuesta, mientras que verbosity cambia el estilo para que la respuesta sea completa pero más corta o más larga. En la referencia de la API, el objeto text aparece con los campos format y verbosity. Para el asistente PLA-100, low es ideal en un chat de soporte rápido y high cuando un técnico pide el procedimiento explicado paso a paso.\n\n**Nivel de razonamiento (reasoning effort).** En los modelos de razonamiento controla cuánto «piensa» el modelo antes de responder. En la Responses API va como reasoning={\"effort\": ...} y en Chat Completions como reasoning_effort. La guía de OpenAI lista los valores none, minimal, low, medium, high, xhigh y max, con **medium por defecto**, y advierte que **cada modelo acepta solo un subconjunto**: hay modelos que rechazan none o minimal con un error 400. Más esfuerzo suele dar mejores respuestas en problemas difíciles, pero gasta más tokens de razonamiento (cobrados como salida) y tarda más. Anthropic tiene su propio parámetro de esfuerzo; la comparación entre proveedores está en **C-1103 LLMs, modelos multimodales y modelos de razonamiento en 2026 (13 ene)**.\n\n**Temperatura.** Controla cuánto azar hay al elegir cada token: baja, respuestas más repetibles; alta, más variadas. La referencia de la Responses API de OpenAI la documenta **entre 0 y 2** y recomienda ajustar temperature **o** top_p, no los dos. Pero ojo: la guía de razonamiento muestra casos en que mandar temperature y top_p con un esfuerzo bajo da error 400 y aconseja sacarlos. Y en Anthropic, la página de versiones de la API dice que en la versión **2026-10-21** los parámetros temperature, top_p y top_k fueron **eliminados**: mandarlos devuelve un error 400 en todos los modelos. Más detalle en **E-006 Hablar con un LLM por API: mensajes, parámetros y streaming**.\n\n**Relación con CAG.** Estos parámetros no forman parte del texto del prompt, pero la guía de caché de OpenAI avisa que si cambia contenido o **una configuración relevante** antes del punto de corte, esa entrada de caché no se puede reutilizar. Fijá los parámetros por tipo de pedido en vez de cambiarlos a cada rato."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Las tres perillas lado a lado",
+      "columnas": [
+        "Parámetro",
+        "Dónde va",
+        "Valores",
+        "Qué cambia",
+        "Cuidado"
+      ],
+      "filas": [
+        [
+          "verbosity (OpenAI)",
+          "text.verbosity en la Responses API",
+          "low, medium (defecto), high",
+          "El largo y el detalle de la respuesta visible",
+          "Es una pista, no un tope: para un límite duro usá max_output_tokens"
+        ],
+        [
+          "Nivel de razonamiento",
+          "reasoning.effort (Responses) o reasoning_effort (Chat Completions)",
+          "none, minimal, low, medium (defecto), high, xhigh, max según el modelo",
+          "Cuánto razona antes de responder: calidad, tokens y latencia",
+          "Cada modelo acepta un subconjunto; los tokens de razonamiento se cobran como salida"
+        ],
+        [
+          "Temperatura",
+          "temperature en el pedido",
+          "De 0 a 2 en la Responses API de OpenAI",
+          "El azar al elegir tokens",
+          "Eliminada en la API de Anthropic desde la versión 2026-10-21; en OpenAI puede chocar con esfuerzos bajos"
+        ]
+      ],
+      "pie": "Según la documentación oficial de OpenAI (cookbook de parámetros de GPT-5, guía de razonamiento y referencia de la Responses API) y la página de versiones de la API de Claude, leídas el 25/12/2026."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Armar y validar el pedido antes de mandarlo",
+      "lenguaje": "python",
+      "codigo": "# Armar el pedido a la Responses API de OpenAI con verbosity, effort y temperatura\n# (solo construimos y validamos el JSON; no se llama a ninguna API)\nimport json, os\n\nVERBOSITY = {\"low\", \"medium\", \"high\"}\nEFFORT = {\"none\", \"minimal\", \"low\", \"medium\", \"high\", \"xhigh\", \"max\"}  # según el modelo\n\ndef armar_pedido(modelo, entrada, verbosity=\"medium\", effort=None, temperature=None):\n    if verbosity not in VERBOSITY:\n        raise ValueError(f\"verbosity inválido: {verbosity}\")\n    pedido = {\"model\": modelo, \"input\": entrada, \"text\": {\"verbosity\": verbosity}}\n    if effort is not None:\n        if effort not in EFFORT:\n            raise ValueError(f\"effort inválido: {effort}\")\n        pedido[\"reasoning\"] = {\"effort\": effort}\n    if temperature is not None:\n        if not 0 <= temperature <= 2:\n            raise ValueError(\"temperature va de 0 a 2\")\n        pedido[\"temperature\"] = temperature\n    return pedido\n\nmodelo = os.environ.get(\"MODELO_OPENAI\", \"nombre-del-modelo\")\nprint(json.dumps(armar_pedido(modelo, \"¿Qué es CAG?\", verbosity=\"low\", effort=\"low\"),\n                 ensure_ascii=False, indent=2))\nfor malo in [{\"verbosity\": \"breve\"}, {\"temperature\": 3}]:\n    try:\n        armar_pedido(modelo, \"hola\", **malo)\n    except ValueError as e:\n        print(\"Rechazado antes de gastar un token:\", e)",
+      "salida": "{\n  \"model\": \"nombre-del-modelo\",\n  \"input\": \"¿Qué es CAG?\",\n  \"text\": {\n    \"verbosity\": \"low\"\n  },\n  \"reasoning\": {\n    \"effort\": \"low\"\n  }\n}\nRechazado antes de gastar un token: verbosity inválido: breve\nRechazado antes de gastar un token: temperature va de 0 a 2",
+      "pie": "Este código solo arma el JSON con la biblioteca estándar; no llama a ninguna API. Validar los valores antes de enviar evita pagar o esperar un error 400. El conjunto EFFORT es la lista general de la guía de OpenAI: el modelo concreto puede aceptar menos valores, así que en producción conviene consultar la página del modelo."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "La versión real con los SDK de OpenAI y Anthropic",
+      "lenguaje": "python",
+      "codigo": "# pip install openai anthropic\n# Claves en el entorno: OPENAI_API_KEY y ANTHROPIC_API_KEY (nunca en el código, ver P-059)\nimport os\nfrom openai import OpenAI\nimport anthropic\n\nMANUAL = open(\"manual_pla100.txt\", encoding=\"utf-8\").read()\nSISTEMA = \"Sos el asistente técnico de la PLA-100. Respondé solo con el manual.\"\npregunta = \"¿Qué significa el error E01?\"\n\n# 1) OpenAI, Responses API: lo fijo (instrucciones + manual) primero, la pregunta al final\noa = OpenAI()\nr = oa.responses.create(\n    model=os.environ[\"MODELO_OPENAI\"],\n    instructions=SISTEMA + \"\\n\\n\" + MANUAL,\n    input=pregunta,\n    text={\"verbosity\": \"low\"},        # respuesta corta\n    reasoning={\"effort\": \"low\"},      # solo en modelos de razonamiento\n)\nprint(r.output_text)\nprint(\"tokens cacheados:\", r.usage.input_tokens_details.cached_tokens)\n\n# 2) Anthropic, Messages API: punto de corte explícito de caché en el bloque de sistema\nan = anthropic.Anthropic()\nm = an.messages.create(\n    model=os.environ[\"MODELO_CLAUDE\"],\n    max_tokens=1024,\n    system=[{\"type\": \"text\", \"text\": SISTEMA + \"\\n\\n\" + MANUAL,\n             \"cache_control\": {\"type\": \"ephemeral\"}}],\n    messages=[{\"role\": \"user\", \"content\": pregunta}],\n)\nprint(m.content[0].text)\nprint(\"escritos:\", m.usage.cache_creation_input_tokens,\n      \"leídos:\", m.usage.cache_read_input_tokens)",
+      "pie": "Código con librerías externas y claves reales: no se ejecutó acá, así que no mostramos salida. Los nombres de los parámetros (text.verbosity, reasoning.effort, cache_control con type ephemeral) y de los campos de uso (input_tokens_details.cached_tokens, cache_creation_input_tokens, cache_read_input_tokens) salen de la documentación oficial. Los nombres de los modelos van en variables de entorno para no atarte a uno. reasoning solo se acepta en modelos de razonamiento; si tu modelo no lo admite, sacá esa línea."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Temas 7 y 8. Tools y arquitectura de conversación en un sistema CAG",
+      "md": "**Tools.** Las herramientas (*function calling* o *tool use*) le permiten al modelo pedirle a tu código que ejecute una función y le devuelva el resultado. En CAG cumplen un papel clave: **todo lo que cambia seguido no va en el corpus cacheado, va en una tool**. En el asistente PLA-100, el manual se precarga, pero «¿cuándo llega mi repuesto?» se responde llamando a una función que consulta el sistema de pedidos. Un detalle importante para la caché: en Anthropic las definiciones de tools son **la primera capa del prefijo** (tools, luego system, luego messages), así que agregar o cambiar una tool invalida toda la caché. Definilas una vez y no las reordenes. El ciclo completo de tool use está en **E-007 Tool use: que el modelo use funciones**.\n\n**Arquitectura de conversación.** La API no recuerda nada entre pedidos: en cada turno mandás el historial completo (mensajes de usuario y de asistente). Para CAG, la forma que cuida la caché es **agregar** los turnos nuevos al final y no reescribir los anteriores: la guía de OpenAI advierte que resumir, compactar o truncar el historial puede reiniciar la reutilización de la caché. La caché automática de Anthropic, a su vez, mueve el punto de corte hacia adelante a medida que crece la conversación. Cuando el historial se hace muy largo tenés que compactarlo igual, pero sabiendo que ese pedido va a pagar una escritura nueva. Cómo manejar el estado turno a turno está en **C-0101** y la memoria de largo plazo en **E-012 Memoria en aplicaciones y agentes**."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 9. Gestión de claves, rate limiting y manejo de errores",
+      "md": "**Claves.** La clave de la API nunca va en el código ni en el repositorio: se lee de una variable de entorno (los SDK oficiales leen OPENAI_API_KEY y ANTHROPIC_API_KEY solos) o de un gestor de secretos. Si una clave se filtra, se revoca y se crea otra. Todo el procedimiento, incluido qué poner en el .gitignore, está en **P-059 Claves y secretos: variables de entorno y qué nunca subir**.\n\n**Rate limiting.** Los proveedores limitan pedidos y tokens por minuto; al pasarte, responden con un error 429. En CAG esto pesa más de lo que parece, porque cada pedido manda el corpus entero y los límites suelen contar tokens de entrada. Lo que hacés: una cola con concurrencia acotada de tu lado y reintentos con espera exponencial y *jitter*. Está desarrollado en **E-031 Optimizar APIs: caché, routing, gateways y límites** y en **P-052 Costos, límites y caché en producción**.\n\n**Errores.** Separá los **reintentables** (429, sobrecarga del servidor, timeouts) de los **que no conviene reintentar** (400 por un parámetro inválido, como mandar temperature a una API que lo eliminó; 401 por una clave mala). Validar el pedido antes de enviarlo, como hicimos con verbosity y effort, elimina toda una familia de 400. El cliente con reintentos, timeout y respaldo está en **C-0101**."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tema 10. Costes y optimización de consumo",
+      "md": "En una arquitectura CAG la factura tiene tres partes: **escrituras de caché** (pocas, un poco más caras que la entrada normal), **lecturas de caché** (muchas, a una fracción del precio) y **todo lo que va después del punto de corte más la salida** (a precio normal). Una lista de control para optimizar:\n\n1. **Prefijo estable:** nada variable antes del punto de corte (ni fecha, ni nombre de usuario, ni identificadores de pedido).\n2. **Corpus podado:** sacá del manual lo que nadie pregunta; cada token precargado se paga en cada escritura y ocupa ventana.\n3. **Mirá la tasa de aciertos:** si cache_read_input_tokens o cached_tokens dan cero con frecuencia, algo está cambiando el prefijo o la caché expira entre pedidos.\n4. **Elegí la retención según el tráfico:** con tráfico continuo alcanza la retención corta; si los pedidos vienen espaciados, compará el costo de una retención larga con el de reescribir.\n5. **Controlá la salida:** verbosity baja y un esfuerzo de razonamiento acorde a la dificultad bajan los tokens de salida, que suelen ser los más caros.\n6. **Medí por versión:** cada cambio del proyecto incremental se compara contra la anterior con las mismas preguntas.\n\nCómo leer el usage, calcular costos y bajar latencia está en **E-008**; las estrategias de caché y routing entre modelos, en **E-031**; y los límites y costos en producción, en **P-052**."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: el costo real de tu asistente CAG",
+      "md": "Tu asistente PLA-100 tiene un prefijo fijo de **1.829 tokens** y recibe **100 preguntas de 7 tokens** cada una. Usás un modelo cuya lectura de caché cuesta **0,05 ×** el precio base y la escritura de 5 minutos **1,25 ×**. Precio base hipotético: 1 unidad por token. Contá solo la entrada.\n\na) ¿Cuánto cuesta sin caché? b) ¿Y con caché, si las 100 preguntas llegan seguidas (1 escritura y 99 lecturas)? c) ¿Y si llegan espaciadas y la caché expira tres veces (4 escrituras y 96 lecturas)? d) ¿Qué cambiarías en el diseño para el caso c?\n\n**Solución.**\na) 100 × (1.829 + 7) = **183.600 unidades**.\nb) Escritura: 1.829 × 1,25 = 2.286,25. Lecturas: 99 × 1.829 × 0,05 = 9.053,55. Preguntas: 700. Total **12.039,8**, ahorro ≈ **93,4 %**.\nc) 4 × 2.286,25 = 9.145; 96 × 1.829 × 0,05 = 8.779,2; más 700: **18.624,2**, ahorro ≈ **89,9 %**. Aun con tres expiraciones la caché conviene mucho, porque cada escritura cuesta apenas 1,25 veces lo que costaría ese pedido sin caché.\nd) Si el tráfico es espaciado, evaluá la retención larga (1 hora en Anthropic, a 2 × el precio base en la escritura) y compará: conviene cuando evita suficientes reescrituras. Y revisá que nada variable se haya colado en el prefijo, porque una expiración «misteriosa» muchas veces es un prefijo que cambia."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "**CAG es cambiar recuperación por precarga**: si tu conocimiento es chico, estable y lo consultan seguido, lo cargás entero en el contexto, el proveedor (o tu servidor, con la caché KV) reutiliza el trabajo del prefijo y te ahorrás el buscador, sus errores y su latencia. Funciona solo si **lo fijo va primero y no cambia**, si **medís** tokens, aciertos de caché y calidad en cada versión del proyecto, y si dejás lo que cambia seguido para las **tools** o para un RAG. Y las perillas de salida, **verbosity**, **nivel de razonamiento** y **temperatura** donde todavía exista, se ajustan por tipo de pedido y se validan antes de enviar, porque cada una mueve tokens, costo y latencia."
+    }
+  ],
+  "resumen": [
+    "**CAG** (cache-augmented generation) precarga todo el conocimiento en el contexto y reutiliza el trabajo ya calculado, en vez de **recuperar** fragmentos en cada pregunta como hace RAG.",
+    "El artículo que le dio nombre describe tres fases: **precarga** con cálculo de la caché KV, **inferencia** sin recuperación y **reinicio** de la caché por truncado.",
+    "Por API, CAG se apoya en la **caché de prompts** del proveedor, que solo acierta si el **prefijo es idéntico**: lo fijo primero, lo variable al final.",
+    "CAG conviene con conocimiento **chico, estable y muy consultado**; con corpus enormes, datos que cambian seguido o permisos por usuario, gana **RAG** o un **híbrido**.",
+    "Lo que entra en la ventana no es lo mismo que lo que el modelo aprovecha: **medí la calidad** con contextos largos.",
+    "**verbosity** va en text.verbosity de la Responses API de OpenAI, acepta low, medium y high, y es una **pista de largo**, no un tope.",
+    "El **nivel de razonamiento** cambia calidad, tokens y latencia, y la **temperatura** ya fue eliminada en la API de Anthropic desde la versión 2026-10-21.",
+    "Tools para lo que cambia, historial que **se agrega sin reescribir**, claves en variables de entorno y reintentos ante 429 completan el proyecto."
+  ],
+  "glosario": [
+    {
+      "es": "generación aumentada con caché",
+      "en": "cache-augmented generation (CAG)",
+      "def": "Arquitectura que precarga todo el conocimiento en el contexto del modelo y reutiliza el estado calculado, sin paso de recuperación en cada pregunta."
+    },
+    {
+      "es": "generación aumentada con recuperación",
+      "en": "retrieval-augmented generation (RAG)",
+      "def": "Arquitectura que busca fragmentos relevantes en un índice en cada pregunta y se los pasa al modelo junto con la consulta."
+    },
+    {
+      "es": "caché KV",
+      "en": "KV cache",
+      "def": "Vectores key y value que calcula la atención del transformer para cada token; se pueden reutilizar cuando dos pedidos comparten el mismo prefijo."
+    },
+    {
+      "es": "caché de prompts",
+      "en": "prompt caching",
+      "def": "Servicio del proveedor de la API que reutiliza el trabajo de un prefijo repetido y lo cobra con descuento."
+    },
+    {
+      "es": "prefijo",
+      "en": "prefix",
+      "def": "Parte inicial del prompt; la caché solo se reutiliza si el prefijo coincide exactamente."
+    },
+    {
+      "es": "punto de corte de caché",
+      "en": "cache breakpoint",
+      "def": "Lugar del prompt hasta donde se guarda la caché; lo que viene después se paga a precio normal."
+    },
+    {
+      "es": "ventana de contexto",
+      "en": "context window",
+      "def": "Cantidad máxima de tokens que el modelo considera en un pedido, sumando entrada, historial, herramientas y salida."
+    },
+    {
+      "es": "verbosidad",
+      "en": "verbosity",
+      "def": "Parámetro de la Responses API de OpenAI (text.verbosity) que sugiere respuestas más cortas o más largas: low, medium o high."
+    },
+    {
+      "es": "nivel de razonamiento",
+      "en": "reasoning effort",
+      "def": "Parámetro de los modelos de razonamiento que regula cuánto piensan antes de responder; cambia calidad, tokens y latencia."
+    },
+    {
+      "es": "temperatura",
+      "en": "temperature",
+      "def": "Parámetro que regula el azar al elegir cada token; OpenAI lo documenta de 0 a 2 y Anthropic lo eliminó en la versión 2026-10-21 de su API."
+    },
+    {
+      "es": "proyecto incremental",
+      "en": "incremental project",
+      "def": "Proyecto que crece por versiones, cada una funcionando y medida, agregando una capa por vez."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "¿Qué cambia CAG respecto de RAG?",
+      "opciones": [
+        "Precarga el conocimiento en vez de recuperarlo",
+        "Reentrena el modelo con los documentos de la empresa",
+        "Busca fragmentos con embeddings más rápidos y baratos",
+        "Guarda las respuestas finales para devolverlas iguales"
+      ],
+      "correcta": 0,
+      "explicacion": "CAG carga todo el conocimiento en el contexto y reutiliza el estado calculado; no reentrena el modelo (eso sería fine-tuning), no busca fragmentos (eso es RAG) y no es una caché de respuestas."
+    },
+    {
+      "pregunta": "Tu prompt empieza con «Fecha y hora: 10:03» y después tiene el manual. La caché casi nunca acierta. ¿Por qué?",
+      "opciones": [
+        "Porque el manual es más corto que el mínimo cacheable",
+        "Porque la hora cambia el prefijo en cada pedido",
+        "Porque la caché solo funciona con temperatura cero",
+        "Porque las fechas no se pueden tokenizar bien"
+      ],
+      "correcta": 1,
+      "explicacion": "La caché reutiliza prefijos idénticos. Si lo primero del prompt cambia en cada pedido, ningún prefijo coincide. La solución es mover la hora al final, después del manual."
+    },
+    {
+      "pregunta": "Con escritura a 1,25 × y lectura a 0,10 ×, un prefijo de 1.000 tokens y un solo pedido, ¿conviene la caché?",
+      "opciones": [
+        "Sí, siempre ahorra un 90 % desde el primer pedido",
+        "Da igual: la escritura y la lectura se compensan",
+        "No: ese único pedido paga 1.250 en vez de 1.000",
+        "Sí, porque la escritura de caché no se cobra nunca"
+      ],
+      "correcta": 2,
+      "explicacion": "La primera escritura es más cara que el precio normal. La caché conviene solo cuando hay lecturas posteriores que aprovechan ese prefijo."
+    },
+    {
+      "pregunta": "¿Dónde va el parámetro verbosity en la Responses API de OpenAI y qué valores acepta?",
+      "opciones": [
+        "En reasoning, con valores de 0 a 2",
+        "En text, con low, medium o high",
+        "En la raíz, con un número máximo de tokens",
+        "En messages, como un mensaje de sistema extra"
+      ],
+      "correcta": 1,
+      "explicacion": "Según el cookbook oficial, va como text={\"verbosity\": ...} con low, medium (por defecto) o high. Es una pista de largo, no un tope de tokens."
+    },
+    {
+      "pregunta": "¿Qué caso es el peor candidato para CAG?",
+      "opciones": [
+        "Un manual de 30 páginas consultado todo el día",
+        "Las preguntas frecuentes de un comercio chico",
+        "El reglamento interno, que cambia una vez por año",
+        "Un catálogo con precios que cambian cada hora"
+      ],
+      "correcta": 3,
+      "explicacion": "Si el conocimiento cambia seguido, el prefijo cambia y la caché se invalida todo el tiempo. Esa información va mejor en una tool o en un RAG."
+    },
+    {
+      "pregunta": "Mandás temperature: 0.2 a la API de Anthropic en su versión 2026-10-21. ¿Qué pasa?",
+      "opciones": [
+        "Recibís un error 400",
+        "Se ignora sin avisar y responde igual",
+        "Se convierte en un nivel de esfuerzo bajo",
+        "Funciona solo en los modelos más chicos"
+      ],
+      "correcta": 0,
+      "explicacion": "La página de versiones de la API de Claude dice que temperature, top_p y top_k fueron eliminados y que enviarlos devuelve un error 400 en todos los modelos."
+    },
+    {
+      "pregunta": "Según el artículo de CAG, ¿qué pasa con su ventaja en calidad cuando crece el texto precargado?",
+      "opciones": [
+        "Crece, porque el modelo tiene más información",
+        "Se mantiene igual en cualquier tamaño",
+        "Se achica, por la degradación con contextos largos",
+        "Desaparece apenas se superan los mil tokens de referencia"
+      ],
+      "correcta": 2,
+      "explicacion": "Los autores encuentran que la ventaja se reduce a medida que crece el texto de referencia y lo atribuyen a la degradación conocida de los modelos con contextos largos."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "LIDR: Máster AI Engineering (plan de estudio)",
+      "url": "https://www.lidr.co/ai-engineering/"
+    },
+    {
+      "nombre": "Chan y otros (2024): Don't Do RAG: When Cache-Augmented Generation is All You Need for Knowledge Tasks (arXiv)",
+      "url": "https://arxiv.org/abs/2412.15605"
+    },
+    {
+      "nombre": "Chan y otros (2024): versión HTML del artículo de CAG",
+      "url": "https://arxiv.org/html/2412.15605v2"
+    },
+    {
+      "nombre": "OpenAI Cookbook: GPT-5 New Params and Tools (verbosity)",
+      "url": "https://developers.openai.com/cookbook/examples/gpt-5/gpt-5_new_params_and_tools"
+    },
+    {
+      "nombre": "OpenAI: guía de prompt caching",
+      "url": "https://developers.openai.com/api/docs/guides/prompt-caching"
+    },
+    {
+      "nombre": "OpenAI: guía de modelos de razonamiento",
+      "url": "https://developers.openai.com/api/docs/guides/reasoning"
+    },
+    {
+      "nombre": "OpenAI: referencia de la Responses API (create)",
+      "url": "https://developers.openai.com/api/reference/cli/resources/responses/methods/create/index.md"
+    },
+    {
+      "nombre": "Anthropic: Prompt caching",
+      "url": "https://platform.claude.com/docs/en/build-with-claude/prompt-caching"
+    },
+    {
+      "nombre": "Anthropic: versiones de la API",
+      "url": "https://platform.claude.com/docs/en/api/versioning"
+    }
+  ],
+  "verificado": "2026-12-25"
+}
