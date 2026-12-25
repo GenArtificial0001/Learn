@@ -10,6 +10,11 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.91.1] - 2026-12-25
+
+### Arreglado
+- **Íconos del menú del mismo tamaño.** En "Programas que reúne" (01. Doctorado a 07. Cursos) el ícono de cada escalón se achicaba según el largo del texto de al lado: en algunos quedaba diminuto y en otros desaparecía, y el texto se corría. Ahora todos los íconos del menú tienen el mismo tamaño y el texto queda alineado, también en el celular.
+
 ## [1.91.0] - 2026-12-25
 
 ### Agregado
