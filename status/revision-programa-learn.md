@@ -25,19 +25,19 @@ Se revisa tema por tema, por tandas de hasta 40 temas de un mismo programa (data
 
 ## Avance
 
-Temas a revisar: 3773 (más 67 requisitos administrativos que no se revisan). Revisados: 878.
+Temas a revisar: 3773 (más 67 requisitos administrativos que no se revisan). Revisados: 1001.
 
 | Escalón | Temas | Revisados |
 |---|---|---|
 | maestrias | 372 | 372 |
 | posgrados | 456 | 456 |
-| doctorado | 237 | 10 |
+| doctorado | 237 | 133 |
 | universitario | 747 | 10 |
 | certificaciones | 223 | 10 |
 | terciario | 218 | 10 |
 | cursos | 1520 | 10 |
 
-Resultados: completo: 213, superficial: 258, mal_vinculado: 401, sin_leccion: 6.
+Resultados: completo: 295, superficial: 268, mal_vinculado: 422, sin_leccion: 16.
 
 ## Tandas
 
@@ -79,12 +79,12 @@ Resultados: completo: 213, superficial: 258, mal_vinculado: 401, sin_leccion: 6.
 | posgrados-14 | itba-especializacion-ciencia-de-datos | 40 | hecha | Claude Duet |
 | posgrados-15 | itba-especializacion-ciencia-de-datos | 40 | hecha | Claude Duet |
 | posgrados-16 | itba-especializacion-ciencia-de-datos | 15 | hecha | Claude Duet |
-| doctorado-01 | cmu-phd-machine-learning | 22 | en curso | Claude Duet |
-| doctorado-02 | stanford-phd-computer-science | 21 | en curso | Claude Duet |
-| doctorado-03 | mit-phd-eecs-ai | 20 | en curso | Claude Duet |
-| doctorado-04 | berkeley-phd-eecs-ai | 18 | en curso | Claude Duet |
-| doctorado-05 | eth-doctorado-computer-science | 16 | en curso | Claude Duet |
-| doctorado-06 | oxford-cdt-aims | 29 | en curso | Claude Duet |
+| doctorado-01 | cmu-phd-machine-learning | 22 | hecha | Claude Duet |
+| doctorado-02 | stanford-phd-computer-science | 21 | hecha | Claude Duet |
+| doctorado-03 | mit-phd-eecs-ai | 20 | hecha | Claude Duet |
+| doctorado-04 | berkeley-phd-eecs-ai | 18 | hecha | Claude Duet |
+| doctorado-05 | eth-doctorado-computer-science | 16 | hecha | Claude Duet |
+| doctorado-06 | oxford-cdt-aims | 29 | hecha | Claude Duet |
 | doctorado-07 | tsinghua-phd-computer-science | 26 | pendiente |  |
 | doctorado-08 | pku-phd-inteligencia-artificial | 16 | pendiente |  |
 | doctorado-09 | nyu-phd-data-science | 18 | pendiente |  |
@@ -248,6 +248,21 @@ Estado: **hecho** (se escribió o amplió la lección), **espera decisión** (qu
 | 51 | wharton-mba-ia | MGMT 7310 Estrategia tecnológica | superficial | omitir | espera decisión | C-6103 da la idea de crear y capturar valor en ecosistemas y la aplica al mercado de IA; complementos, apropiabilidad, estándares, disrupción y simulación de estrategia no se desarrollan. Es estrategi |
 | 52 | wharton-mba-ia | MGMT 8020 Cambio, innovación y emprendimiento | superficial | omitir | espera decisión | C-6103 describe MGMT 8020 y la diferencia entre riesgo y ambigüedad; la gestión de startups y equipos emprendedores con simulaciones no se desarrolla. Es emprendimiento, ajeno a la IA; los proyectos d |
 | 53 | fiuba-ceia | Fundamentos de medicina y aplicaciones de IA | superficial | a_medias | hecho | Se amplió L-123 con IA en la intervención quirúrgica (Cholec80, EndoNet, EndoVis 2017), código que corre de fases con filtrado en línea y Viterbi, un ejemplo a mano, simulación para entrenar (ensayo M |
+| 54 | cmu-phd-machine-learning | Calendario sugerido: electiva 1 en el otoño del año 2 y electiva 2 en la primavera del año | mal_vinculado | omitir | espera decisión | Enlazaba C-1601 (LLM) y L-054 (interpretabilidad), que no hablan del calendario. El calendario sugerido de CMU (electivas en el otoño y la primavera del año 2, materias completas en el otoño del año 3 |
+| 55 | stanford-phd-computer-science | Un título de grado o máster en Computación exime de las cuatro; las unidades eximidas no c | sin_leccion | omitir | espera decisión | Regla de exención de Stanford (un título en Computación exime de las cuatro y esas unidades no cuentan). Las lecciones enlazadas (C-4302, L-080) no la tratan y no hay conocimiento detrás para escribir |
+| 56 | stanford-phd-computer-science | CS 300 Departmental Lecture Series (1 unidad), en el primer trimestre del primer año: asis | sin_leccion | omitir | espera decisión | CS 300 es asistir a dos tercios de una serie de charlas del departamento; C-4302 no lo trata. Es un requisito de asistencia sin temario propio. |
+| 57 | stanford-phd-computer-science | Tres materias de 3 unidades de cuatro áreas, sin repetir área, aprobadas con B+ o más. | sin_leccion | omitir | espera decisión | Regla de amplitud (tres áreas de cuatro, sin repetir, con B+). Lo enlazado (L-090, L-078) no la trata. El conocimiento está en las materias de cada área, que son los temas T02 a T05 del mismo módulo. |
+| 58 | stanford-phd-computer-science | Tres requisitos de fundamentos/amplitud completados para la primavera del año 2; todos al  | sin_leccion | omitir | espera decisión | Plazos para cumplir los requisitos de fundamentos y amplitud; lo enlazado (C-1201, una clase de CS 336) no tiene relación. |
+| 59 | stanford-phd-computer-science | Mínimo de 135 unidades; 8 a 10 unidades por trimestre; hasta 45 unidades de cursada extern | sin_leccion | omitir | espera decisión | Reglas de unidades y promedio mínimo; lo enlazado (L-051, L-064) no tiene relación. |
+| 60 | stanford-phd-computer-science | Candidatura (Advancement to candidacy) al final del año 2: director permanente (si es de f | sin_leccion | omitir | espera decisión | Requisitos y plazo de la candidatura; lo enlazado (L-066, L-051) no tiene relación. |
+| 61 | stanford-phd-computer-science | Se puede rendir como máximo dos veces (hay aprobación condicional); reprobar dos veces es  | superficial | omitir | espera decisión | C-4003 explica las reglas del examen de calificación de MIT; la de Stanford (dos intentos, aprobación condicional) solo está en el desarrollo del módulo. Es un trámite. |
+| 62 | stanford-phd-computer-science | Reading Committee: director principal y al menos dos lectores más; el director y al menos  | sin_leccion | omitir | espera decisión | Composición y formulario del comité de lectura de Stanford; C-4003 no lo trata (cómo trabajar con un comité de tesis está en C-3805). |
+| 63 | stanford-phd-computer-science | Todas las materias terminadas al final del año 3. | sin_leccion | omitir | espera decisión | Plazo para terminar las materias; C-4003 no lo trata. |
+| 64 | stanford-phd-computer-science | Opcional: Certificate of Distinction in Teaching (cinco ayudantías del 50%, al menos una c | sin_leccion | omitir | espera decisión | Certificado opcional de Stanford por ayudantías; C-3804 y C-3805 no lo tratan. Cómo ser buen ayudante está en C-3804, enlazado en T01. |
+| 65 | stanford-phd-computer-science | Revisión anual del progreso en los años 2, 3 y 4. | sin_leccion | omitir | espera decisión | Revisión anual del progreso; C-3804 no la trata. |
+| 66 | stanford-phd-computer-science | Comité del oral: al menos cinco miembros, incluido un presidente, con al menos cuatro del  | superficial | omitir | espera decisión | C-3806 explica el comité y el calendario de la defensa de CMU; la composición del comité del oral de Stanford solo está en el desarrollo del módulo. Es un trámite. |
+| 67 | stanford-phd-computer-science | Formulario de programación del oral y resumen de la tesis al menos dos semanas antes de la | superficial | omitir | espera decisión | C-3806 explica los plazos de anuncio de la defensa de CMU; el formulario de Stanford con dos semanas de anticipación solo está en el desarrollo del módulo. Es un trámite. |
+| 68 | stanford-phd-computer-science | Calendario orientativo: oral y tesis en el quinto año. | superficial | omitir | espera decisión | C-3806 trae el calendario de la defensa de CMU (año 5); el de Stanford solo está en el desarrollo del módulo. Es un trámite. |
 
 ## Ids reservados
 

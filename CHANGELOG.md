@@ -10,6 +10,13 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.93.0] - 2026-12-25
+
+### Agregado
+- **Revisión del Programa de Estudio Learn, doctorado (primera parte)**: revisados 123 temas de los doctorados de CMU (Machine Learning), Stanford (Computer Science), MIT y Berkeley (EECS), ETH y el CDT AIMS de Oxford. La mayoría ya estaba cubierta por las lecciones escritas para maestrías y posgrados: se corrigieron los enlaces para que cada tema apunte a la lección de nivel que lo desarrolla.
+- **5 lecciones nuevas del Programa de Estudio Learn**: estadística matemática avanzada: concentración, cotas minimax de Le Cam y Fano y tasas del lasso (L-502), aprendizaje en línea: expertos, Hedge, EXP3 y pesos multiplicativos (L-503), análisis de formas: laplaciano cotangente, geodésicas, mapas funcionales y transporte óptimo (L-522), procesamiento digital de señales (L-545) y control moderno en espacio de estados (L-546).
+- 10 preguntas nuevas en el examen final y 19 términos nuevos en el diccionario. 15 trámites del doctorado de Stanford y de CMU quedan esperando decisión del responsable.
+
 ## [1.92.0] - 2026-12-25
 
 ### Agregado
