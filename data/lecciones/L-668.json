@@ -1,0 +1,415 @@
+{
+ "id": "L-668",
+ "titulo": "Recuperación avanzada para RAG: expansión de consultas con Rocchio y pseudo-relevancia, RAG multi-índice con enrutador y filtrado contextual y temporal",
+ "subtitulo": "Cuando la búsqueda falla por vocabulario, por mezclar dominios o por traer la respuesta de otro país o de otro año, hay tres arreglos que se miden y se combinan.",
+ "modulo": "RAG y búsqueda semántica",
+ "minutos": 50,
+ "nivel": "avanzado",
+ "objetivos": [
+  "Expandir una consulta con sinónimos y con Rocchio, y reconocer la deriva de la pseudo-relevancia",
+  "Diseñar un RAG multi-índice con enrutador, umbral y fallback, y evaluarlo como clasificador",
+  "Aplicar filtros contextuales y de vigencia, y refuerzos por recencia con funciones de decaimiento"
+ ],
+ "bloques": [
+  {
+   "tipo": "texto",
+   "titulo": "Tres arreglos para cuando la búsqueda trae lo que no es",
+   "md": "Ya tenés varias herramientas para mejorar la recuperación de un RAG. En E-016 viste búsqueda híbrida con RRF, reranking, reescritura de la consulta y HyDE; en C-0607, consultas múltiples fusionadas con RRF, MMR y recuperación jerárquica; en C-0104, filtros por metadatos con operadores. Esta lección completa tres técnicas que la Sesión 10 del Máster AI Engineering de LIDR nombra y que esas lecciones no desarrollan a fondo:\n\n1. **Expansión de consultas** con las dos ideas clásicas de la recuperación de información, que siguen vigentes: agregar sinónimos desde un tesauro (expansión **global**) y **realimentación de relevancia** con el algoritmo de **Rocchio**, también en su versión automática de **pseudo-relevancia** (expansión **local**). Las variantes con LLM (multi-query, HyDE) son la versión moderna de la misma idea.\n2. **RAG multi-índice con enrutamiento**: cuando los documentos viven en varios índices (por dominio, por permisos o por formato), alguien tiene que decidir dónde buscar. Ese alguien es un **enrutador**, y hay que medirlo como cualquier clasificador.\n3. **Filtrado contextual y temporal**: restringir la búsqueda según el contexto del usuario (país, producto, versión) y según el tiempo, con filtros duros de vigencia y refuerzos suaves por recencia.\n\nLas tres atacan fallas distintas. La expansión ataca el **desajuste de vocabulario**: el usuario dice \"aceite\" y el manual dice \"lubricante\". El enrutamiento ataca el **ruido entre dominios**: preguntás por la garantía de un auto y te llega la garantía legal de un contrato. El filtrado ataca la **respuesta correcta en otro contexto**: la política de devoluciones de Uruguay o la de 2024, que ya no rige."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "1. Expansión de consultas: global y local",
+   "md": "**Expansión global.** Usa información fija de toda la colección: un tesauro armado a mano o uno derivado automáticamente de qué palabras aparecen juntas. Para cada término de la consulta se agregan sus sinónimos y términos relacionados: \"felino\" pasa a \"felino gato\". Las diapositivas de CS276 de Stanford (Manning y colegas) resumen el balance: en general **sube el recall**, pero puede **bajar mucho la precisión** con términos ambiguos (su ejemplo: \"interest rate\" expandido con sinónimos de \"interest\" como \"fascinate\"), y mantener un tesauro a mano es caro.\n\n**Realimentación de relevancia y Rocchio.** Si el usuario marca qué resultados le sirvieron, podés mover la consulta en el espacio vectorial **hacia** el centroide de los relevantes y **lejos** del de los no relevantes. Es el algoritmo de Rocchio (1971), el clásico de la realimentación de relevancia en el modelo vectorial. Los pesos que quedan negativos se descartan (se ponen en cero).\n\n**Pseudo-relevancia (PRF).** Casi nadie marca resultados. La versión automática supone que los primeros $k$ resultados son relevantes y aplica Rocchio con ellos: (1) buscás, (2) suponés relevantes los primeros $k$, (3) movés la consulta y volvés a buscar. Según las mismas diapositivas, funciona bien en promedio pero **puede salir muy mal para algunas consultas**, y si la repetís varias veces la consulta se va alejando de la intención original (**deriva de la consulta**).\n\n**La versión con LLM.** Pedirle a un modelo que escriba variantes de la pregunta (multi-query, C-0607) es expansión global con un tesauro que entiende contexto. HyDE (Gao, Ma, Lin y Callan, 2022) es expansión local llevada al extremo: el LLM escribe un documento hipotético que respondería la pregunta, y se busca con el embedding de ese documento; los autores sostienen que el cuello de botella del codificador filtra los detalles inventados. Del lado de los documentos existe la idea simétrica, agregar a cada documento las preguntas que responde, que se ve en L-669."
+  },
+  {
+   "tipo": "formula",
+   "titulo": "Rocchio: mover la consulta",
+   "tex": "\\vec q_m = \\alpha\\,\\vec q_0 + \\beta\\,\\frac{1}{|D_r|}\\sum_{\\vec d\\in D_r}\\vec d \\; - \\; \\gamma\\,\\frac{1}{|D_{nr}|}\\sum_{\\vec d\\in D_{nr}}\\vec d",
+   "pie": "q₀ es la consulta original; D_r y D_nr, los documentos relevantes y no relevantes conocidos. Las diapositivas de CS276 sugieren, por ejemplo, β = 0,75 y γ = 0,25, porque la realimentación positiva vale más que la negativa. En pseudo-relevancia no hay D_nr: γ = 0."
+  },
+  {
+   "tipo": "codigo",
+   "titulo": "Sinónimos y Rocchio con pseudo-relevancia sobre TF-IDF",
+   "lenguaje": "python",
+   "codigo": "# Expansión de consultas: sinónimos (global) y Rocchio con pseudo-relevancia (local) sobre TF-IDF\nimport math, re\nfrom collections import Counter\n\nDOCS = {\n \"d1\": \"Cambio de aceite del motor cada 10000 km con filtro nuevo\",\n \"d2\": \"Service de los 10000 km: lubricante, filtro de aceite y revisión de frenos\",\n \"d3\": \"El lubricante sintético 5W30 protege el motor en frío\",\n \"d4\": \"Pastillas de freno: cuándo reemplazarlas y cómo probar los frenos\",\n \"d5\": \"Garantía de la batería y cómo cargarla en invierno\",\n \"d6\": \"Viscosidad del lubricante: qué significa 5W30 y 10W40\",\n}\nRELEVANTES = {\"d1\", \"d2\", \"d3\", \"d6\"}            # marcados a mano para la consulta de abajo\nCONSULTA = \"aceite del motor\"\nSTOP = {\"de\", \"del\", \"el\", \"la\", \"los\", \"y\", \"en\", \"con\", \"cada\", \"qué\", \"cómo\", \"a\", \"las\", \"cuándo\"}\n\ndef tokens(t):\n    return [w for w in re.findall(r\"\\w+\", t.lower()) if w not in STOP]\n\ndf = Counter(w for t in DOCS.values() for w in set(tokens(t)))\nidf = {w: math.log(len(DOCS) / n) + 1 for w, n in df.items()}\n\ndef vec(t):\n    c = Counter(w for w in tokens(t) if w in idf)\n    v = {w: n * idf[w] for w, n in c.items()}\n    norma = math.sqrt(sum(x * x for x in v.values())) or 1\n    return {w: x / norma for w, x in v.items()}\n\nV = {d: vec(t) for d, t in DOCS.items()}\ndef puntaje(q, v): return sum(x * v.get(w, 0) for w, x in q.items())\ndef buscar(q, k=4): return sorted(V, key=lambda d: -puntaje(q, V[d]))[:k]\ndef recall(top): return len(set(top) & RELEVANTES) / len(RELEVANTES)\n\nq0 = vec(CONSULTA)\ntop = buscar(q0); print(\"original      \", top, \"recall@4 =\", recall(top))\n\n# 1) Global: un tesauro agrega sinónimos a la consulta\nTESAURO = {\"aceite\": [\"lubricante\"]}\nq_sin = vec(CONSULTA + \" \" + \" \".join(s for w in tokens(CONSULTA) for s in TESAURO.get(w, [])))\ntop = buscar(q_sin); print(\"con sinónimos \", top, \"recall@4 =\", recall(top))\n\n# 2) Local: Rocchio con pseudo-relevancia (supone relevantes los 2 primeros resultados)\ndef rocchio(q, relevantes, alfa=1.0, beta=0.75):\n    nuevo = {w: alfa * x for w, x in q.items()}\n    for d in relevantes:\n        for w, x in V[d].items():\n            nuevo[w] = nuevo.get(w, 0) + beta * x / len(relevantes)\n    return {w: x for w, x in nuevo.items() if x > 0}      # los pesos negativos se descartan\n\nq_prf = rocchio(q0, buscar(q0, k=2))\ntop = buscar(q_prf); print(\"Rocchio (PRF) \", top, \"recall@4 =\", recall(top))\nprint(\"términos que sumó:\", sorted((w for w in q_prf if w not in q0), key=lambda w: -q_prf[w])[:6])",
+   "salida": "original       ['d1', 'd3', 'd2', 'd4'] recall@4 = 0.75\ncon sinónimos  ['d1', 'd3', 'd2', 'd6'] recall@4 = 1.0\nRocchio (PRF)  ['d1', 'd3', 'd2', 'd6'] recall@4 = 1.0\ntérminos que sumó: ['sintético', 'protege', 'frío', 'cambio', 'nuevo', '5w30']",
+   "pie": "Corre con Python 3, solo biblioteca estándar. La consulta \"aceite del motor\" no encuentra d6 (viscosidad del lubricante) porque no comparte palabras. El tesauro agrega \"lubricante\" y lo trae; Rocchio con pseudo-relevancia lo trae sin tesauro, porque toma términos de los dos primeros resultados (entre ellos \"5w30\", que también está en d6). Mirá la lista de términos sumados: \"sintético\", \"protege\" o \"frío\" son ruido; con otra consulta, ese ruido es la deriva que puede arruinar los resultados."
+  },
+  {
+   "tipo": "pasos",
+   "titulo": "Ejemplo resuelto a mano: un paso de Rocchio",
+   "md": "Tres términos: (aceite, lubricante, freno). La consulta es q₀ = (1, 0, 0). Los dos primeros resultados, que la pseudo-relevancia supone relevantes, son d_a = (0,6; 0,8; 0) y d_b = (0,8; 0; 0,6). Usamos α = 1, β = 0,75, γ = 0.",
+   "pasos": [
+    "**Centroide de los relevantes.** ((0,6 + 0,8)/2; (0,8 + 0)/2; (0 + 0,6)/2) = (0,7; 0,4; 0,3).",
+    "**Multiplicar por β.** 0,75 · (0,7; 0,4; 0,3) = (0,525; 0,3; 0,225).",
+    "**Sumar α · q₀.** (1 + 0,525; 0 + 0,3; 0 + 0,225) = (1,525; 0,3; 0,225).",
+    "**Leer el resultado.** La consulta ahora pesa \"lubricante\" con 0,3: va a encontrar documentos que dicen lubricante sin decir aceite. Pero también sumó \"freno\" con 0,225, que vino de d_b: si d_b no era relevante de verdad, ese término arrastra resultados de frenos. Eso es la deriva.",
+    "**Si hubiera un no relevante marcado** d_c = (0; 0; 1) con γ = 0,25: se resta 0,25 al peso de freno, que queda en −0,025, y como es negativo se pone en 0."
+   ]
+  },
+  {
+   "tipo": "texto",
+   "titulo": "2. RAG multi-índice: por qué separar índices",
+   "md": "Un solo índice con todo es lo más simple, pero hay buenas razones para tener varios:\n\n- **Dominios distintos.** Manuales de postventa, políticas de recursos humanos y contratos usan las mismas palabras (\"garantía\", \"licencia\") con sentidos diferentes. Separados, cada índice tiene menos ruido.\n- **Permisos.** Un índice que solo ve gerencia, otro para todo el personal. Es aislamiento físico, como los diseños de L-667.\n- **Formatos y estrategias distintas.** Tablas de precios con chunks por fila, manuales con chunks por sección, código con chunks por función, o incluso otro modelo de embeddings para cada uno.\n- **Frescura y costo.** Un índice de novedades que se reindexa cada hora y uno de documentación que cambia por trimestre.\n\nCon varios índices aparece la pregunta de **a cuál consultar**. Hay tres maneras de construir el enrutador, de más barata a más flexible:\n\n1. **Reglas.** Palabras clave o el contexto de la sesión (\"vino desde la pantalla de postventa\"). Rápido, predecible, frágil ante sinónimos.\n2. **Enrutador semántico.** Cada ruta se describe con frases de ejemplo; se embeben una vez y cada consulta se compara contra ellas. Es lo que hace la biblioteca *semantic-router* de Aurelio, que se presenta como una capa de decisión que elige la ruta \"en milisegundos\" en vez de esperar una generación del LLM. Por defecto gana la ruta con mejor puntaje, pero se puede calibrar con consultas etiquetadas (incluidas las que no corresponden a ninguna ruta) y fijar un **umbral** de confianza.\n3. **Clasificador con LLM.** Le pasás al modelo la descripción de cada índice y le pedís una salida estructurada con el índice elegido (o una lista). Entiende preguntas complejas, pero suma una llamada al modelo, con su latencia y su costo, a cada consulta. Es el patrón de enrutamiento de E-018.\n\nLo que no puede faltar es un **plan para la duda**: si el puntaje del enrutador está por debajo del umbral, se consultan **varios índices** y se fusionan los resultados. Si todos los índices usan el mismo modelo de embeddings, los puntajes coseno se comparan directo; si usan buscadores distintos (uno BM25, otro vectorial), los puntajes no son comparables y se fusiona por posición con RRF, como en E-016. Cuando cada índice tiene detrás un agente especializado, el enrutador hace de recepcionista y la consulta se le **traspasa** al agente que corresponde, con el contexto ya armado: son los traspasos (*handoffs*) de C-1008."
+  },
+  {
+   "tipo": "diagrama",
+   "titulo": "Flujo de un RAG multi-índice con enrutador y fallback",
+   "mermaid": "flowchart LR\n  Q[\"Consulta y contexto de la sesión\"] --> R{\"Enrutador: ¿puntaje sobre el umbral?\"}\n  R -- sí --> I1[\"Índice elegido: postventa, RRHH o legales\"]\n  R -- no --> F[\"Fallback: consultar todos los índices\"]\n  F --> M[\"Fusión: por puntaje si el modelo es el mismo, RRF si no\"]\n  I1 --> G[\"Generación con los fragmentos\"]\n  M --> G\n  R -. registra .-> L[\"Log: ruta, puntaje, umbral\"]",
+   "pie": "El umbral reparte las consultas entre la vía barata (un índice) y la segura (todos). Registrar ruta y puntaje es lo que te deja calibrarlo con datos reales."
+  },
+  {
+   "tipo": "codigo",
+   "titulo": "Enrutador semántico con umbral, fallback y evaluación",
+   "lenguaje": "python",
+   "codigo": "# RAG multi-índice: enrutador semántico con umbral, fallback a todos los índices y fusión RRF\nimport math, re\nfrom collections import Counter\n\nINDICES = {   # tres índices separados por dominio (fragmentos inventados)\n \"postventa\": {\"p1\": \"garantía de la caja de cambios 12 meses\", \"p2\": \"turno para el service de los 10000 km\"},\n \"rrhh\":      {\"r1\": \"licencia por vacaciones días hábiles por antigüedad\", \"r2\": \"recibo de sueldo y aguinaldo\"},\n \"legales\":   {\"l1\": \"contrato de concesión y cláusula de rescisión\", \"l2\": \"garantía legal mínima de 6 meses en usados\"},\n}\nRUTAS = {     # cada ruta se describe con frases de ejemplo, como en semantic-router\n \"postventa\": [\"cuánto dura la garantía del auto\", \"sacar turno para el service\", \"problema con la caja de cambios\"],\n \"rrhh\":      [\"cuántos días de vacaciones tengo\", \"cuándo cobro el aguinaldo\", \"recibo de sueldo\"],\n \"legales\":   [\"qué dice el contrato de concesión\", \"rescindir el contrato\", \"garantía legal de usados\"],\n}\nSTOP = {\"de\", \"del\", \"la\", \"el\", \"los\", \"las\", \"y\", \"en\", \"qué\", \"que\", \"me\", \"un\", \"una\", \"para\", \"por\", \"con\", \"tengo\", \"cuántos\", \"cuánto\", \"cuándo\", \"tienen\", \"puedo\", \"dice\"}\ndef vec(t):\n    c = Counter(w for w in re.findall(r\"\\w+\", t.lower()) if w not in STOP)\n    n = math.sqrt(sum(v * v for v in c.values()))\n    return {k: v / n for k, v in c.items()}\ndef cos(a, b): return sum(v * b.get(k, 0) for k, v in a.items())\nEJ = {r: [vec(f) for f in fs] for r, fs in RUTAS.items()}\n\ndef enrutar(consulta, umbral):\n    q = vec(consulta)\n    puntajes = {r: max(cos(q, e) for e in es) for r, es in EJ.items()}\n    mejor = max(puntajes, key=puntajes.get)\n    return (mejor if puntajes[mejor] >= umbral else None), round(puntajes[mejor], 2)\n\ndef buscar(indice, consulta, k=2):\n    q = vec(consulta)\n    res = [(round(cos(q, vec(t)), 2), i) for i, t in INDICES[indice].items()]\n    return sorted([r for r in res if r[0] > 0], reverse=True)[:k]\n\ndef recuperar(consulta, umbral=0.45):\n    ruta, p = enrutar(consulta, umbral)\n    if ruta:\n        return ruta, p, buscar(ruta, consulta)\n    # fallback: consultar todos los índices; como usan el mismo modelo, los puntajes se comparan directo\n    todos = [r for i in INDICES for r in buscar(i, consulta)]\n    return \"fallback\", p, sorted(todos, reverse=True)[:2]\n\nfor c in [\"la garantía de la caja de cambios\", \"días de vacaciones por antigüedad\", \"cláusula de garantía mínima\", \"el clima de mañana\"]:\n    print(c, \"->\", recuperar(c))\n\nPRUEBA = [(\"turno para el service\", \"postventa\"), (\"me pagaron mal el aguinaldo\", \"rrhh\"),\n          (\"puedo rescindir la concesión\", \"legales\"), (\"garantía de 6 meses en un usado\", \"legales\"),\n          (\"problema con la caja\", \"postventa\"), (\"cuántos días hábiles de licencia\", \"rrhh\"),\n          (\"el clima de mañana\", None), (\"receta de empanadas\", None)]\nfor u in (0.1, 0.3, 0.45, 0.6):\n    rutas = [(enrutar(c, u)[0], r) for c, r in PRUEBA]\n    bien = sum(a == r for a, r in rutas)\n    mal = sum(a is not None and a != r for a, r in rutas)      # fue a un índice equivocado\n    fb = sum(a is None and r is not None for a, r in rutas)    # cayó al fallback y paga más búsquedas\n    print(f\"umbral {u}: bien {bien}, índice equivocado {mal}, fallback innecesario {fb}\")",
+   "salida": "la garantía de la caja de cambios -> ('postventa', 0.67, [(0.77, 'p1')])\ndías de vacaciones por antigüedad -> ('rrhh', 0.82, [(0.77, 'r1')])\ncláusula de garantía mínima -> ('fallback', 0.33, [(0.47, 'l2'), (0.29, 'l1')])\nel clima de mañana -> ('fallback', 0.0, [])\numbral 0.1: bien 7, índice equivocado 1, fallback innecesario 0\numbral 0.3: bien 7, índice equivocado 0, fallback innecesario 1\numbral 0.45: bien 5, índice equivocado 0, fallback innecesario 3\numbral 0.6: bien 4, índice equivocado 0, fallback innecesario 4",
+   "pie": "Corre con Python 3, solo biblioteca estándar; los embeddings son bolsas de palabras, no un modelo real. \"cláusula de garantía mínima\" se parece poco a los ejemplos de cualquier ruta (0,33): con el umbral de 0,45 cae al fallback, que consulta los tres índices y encuentra la garantía legal de usados. \"el clima de mañana\" no corresponde a ninguna ruta y el fallback no devuelve nada, que es lo correcto. La evaluación muestra el compromiso: con umbral bajo una consulta va al índice equivocado; con umbral alto ninguna se equivoca, pero cada vez más pagan la búsqueda en todos los índices."
+  },
+  {
+   "tipo": "grafico",
+   "titulo": "Qué pasa con las 8 consultas de prueba según el umbral del enrutador",
+   "chart": {
+    "type": "bar",
+    "data": {
+     "labels": [
+      "0,1",
+      "0,3",
+      "0,45",
+      "0,6"
+     ],
+     "datasets": [
+      {
+       "label": "Bien enrutadas",
+       "data": [
+        7,
+        7,
+        5,
+        4
+       ]
+      },
+      {
+       "label": "Índice equivocado",
+       "data": [
+        1,
+        0,
+        0,
+        0
+       ]
+      },
+      {
+       "label": "Fallback innecesario",
+       "data": [
+        0,
+        1,
+        3,
+        4
+       ]
+      }
+     ]
+    },
+    "options": {
+     "scales": {
+      "x": {
+       "stacked": true,
+       "title": {
+        "display": true,
+        "text": "Umbral"
+       }
+      },
+      "y": {
+       "stacked": true,
+       "title": {
+        "display": true,
+        "text": "Consultas"
+       }
+      }
+     }
+    }
+   },
+   "pie": "Datos calculados con el código de arriba sobre 8 consultas etiquetadas (6 con ruta y 2 sin ruta). Un error de índice da una respuesta mala; un fallback innecesario solo cuesta más búsquedas. Por eso el umbral se elige mirando las dos columnas, no solo los aciertos."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "Cómo medir un enrutador",
+   "md": "Un enrutador es un **clasificador**, y se evalúa como tal con un conjunto de consultas etiquetadas, que incluya consultas que no corresponden a ninguna ruta:\n\n- **Matriz de confusión** por ruta: en qué índice cayó cada consulta frente a dónde tenía que caer. Te dice qué rutas se confunden entre sí (en el ejemplo, \"garantía\" confunde postventa con legales). El arreglo suele ser agregar frases de ejemplo a la ruta débil, no tocar el modelo.\n- **Tasa de error de índice**: consultas que fueron a un índice equivocado. Es el error caro, porque el generador recibe fragmentos del dominio equivocado y responde con confianza.\n- **Tasa de fallback**: consultas que pagaron todos los índices. Es costo y latencia, no calidad.\n- **Recall@k de punta a punta**: lo que importa al final es si el fragmento correcto llegó, con las métricas de E-017. Un enrutador con 95 % de aciertos puede igual dejar afuera respuestas si el 5 % restante son las preguntas importantes.\n\nRegistrá en producción la ruta, el puntaje y si hubo fallback (en la traza, como viste en E-026): con esos datos recalibrás el umbral cada tanto."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "3. Filtrado contextual y temporal",
+   "md": "**Filtrado contextual.** Muchas preguntas tienen la respuesta correcta en otro contexto. \"¿Cuántos días tengo para devolver?\" tiene una respuesta para Argentina y otra para Uruguay, una para el plan empresa y otra para el plan personal. El contexto puede salir de tres lugares: de la **sesión** (país, idioma, plan y producto del usuario autenticado: lo más confiable), de la **pregunta** (\"en Córdoba\", \"para el modelo 2025\": un LLM puede extraer esos filtros como salida estructurada antes de buscar, lo que algunos frameworks llaman *self-query*), o de la **conversación** (el producto del que se viene hablando). Lo que sale de la sesión se aplica como filtro duro; lo que sale de la pregunta conviene validarlo contra los valores que existen, para que un error de extracción no deje la búsqueda vacía.\n\n**Filtrado temporal duro: vigencia.** Para normas, precios, políticas y contratos lo que importa no es qué tan nuevo es el documento sino si **rige hoy**. Cada fragmento guarda `vigente_desde` y `vigente_hasta` (vacío si sigue vigente), y la búsqueda filtra por la fecha de la pregunta. Así podés contestar también preguntas históricas (\"¿qué decía la política en 2024?\") cambiando la fecha del filtro.\n\n**Filtrado temporal suave: recencia.** Para noticias, tickets, notas de versión o conversaciones, lo más reciente suele ser lo más útil, pero lo viejo no está mal: se **baja su puntaje** en vez de excluirlo. Elasticsearch lo hace con funciones de decaimiento (lineal, exponencial y gaussiana) que comparten cuatro parámetros: `origin` (el valor ideal, por ejemplo hoy, donde el factor vale 1), `offset` (un margen alrededor del origen sin castigo), `scale` (cuánto hay que alejarse para que el factor caiga) y `decay` (el valor del factor a distancia `scale`, 0,5 por defecto). La lineal llega a cero y se queda ahí; la exponencial cae rápido al principio y después despacio; la gaussiana cae despacio, después rápido y después despacio otra vez.\n\nEl factor se combina con la similitud. Una forma común es mezclar: $s = (1-w)\\,\\text{sim} + w\\,\\text{sim}\\cdot f(\\Delta t)$, donde $w$ es cuánto pesa la recencia. Con $w = 1$ un documento muy viejo queda casi en cero aunque sea el más parecido."
+  },
+  {
+   "tipo": "formula",
+   "titulo": "Decaimiento exponencial con desplazamiento y escala",
+   "tex": "f(\\Delta t) = \\text{decay}^{\\,\\max(0,\\ \\Delta t - \\text{offset})/\\text{scale}} \\qquad f = 1 \\text{ si } \\Delta t \\le \\text{offset},\\quad f = \\text{decay} \\text{ si } \\Delta t = \\text{offset} + \\text{scale}",
+   "pie": "Δt: antigüedad del documento. Esta forma cumple la definición de los parámetros de Elasticsearch: factor 1 dentro del desplazamiento y factor decay a una escala de distancia. La gaussiana usa el cuadrado de max(0, Δt − offset)/scale en el exponente."
+  },
+  {
+   "tipo": "grafico",
+   "titulo": "Las tres formas de decaimiento (escala 90 días, desplazamiento 7, decay 0,5)",
+   "chart": {
+    "type": "line",
+    "data": {
+     "labels": [
+      "0",
+      "30",
+      "60",
+      "90",
+      "120",
+      "150",
+      "180",
+      "210",
+      "240",
+      "270",
+      "300",
+      "330",
+      "360"
+     ],
+     "datasets": [
+      {
+       "label": "Lineal",
+       "data": [
+        1.0,
+        0.87,
+        0.71,
+        0.54,
+        0.37,
+        0.21,
+        0.04,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+       ]
+      },
+      {
+       "label": "Exponencial",
+       "data": [
+        1.0,
+        0.84,
+        0.66,
+        0.53,
+        0.42,
+        0.33,
+        0.26,
+        0.21,
+        0.17,
+        0.13,
+        0.1,
+        0.08,
+        0.07
+       ]
+      },
+      {
+       "label": "Gaussiana",
+       "data": [
+        1.0,
+        0.96,
+        0.79,
+        0.55,
+        0.34,
+        0.17,
+        0.08,
+        0.03,
+        0.01,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+       ]
+      }
+     ]
+    },
+    "options": {
+     "scales": {
+      "x": {
+       "title": {
+        "display": true,
+        "text": "Días de antigüedad"
+       }
+      },
+      "y": {
+       "min": 0,
+       "max": 1
+      }
+     }
+    }
+   },
+   "pie": "Calculado con la función decaimiento del código de abajo. Las tres valen 1 hasta los 7 días y 0,5 a los 97 (7 + 90). La exponencial nunca llega a cero: un documento viejo pero muy parecido puede seguir apareciendo."
+  },
+  {
+   "tipo": "codigo",
+   "titulo": "Contexto y vigencia como filtros duros, recencia como refuerzo suave",
+   "lenguaje": "python",
+   "codigo": "# Filtrado contextual y temporal: filtro duro por vigencia y contexto, y refuerzo suave por recencia\nimport math\nfrom datetime import date\n\nFRAGMENTOS = [  # (id, similitud con la consulta, metadatos) — valores ilustrativos\n (\"pol-2024\", 0.82, {\"pais\": \"AR\", \"desde\": date(2024, 1, 1), \"hasta\": date(2025, 12, 31), \"fecha\": date(2024, 1, 1)}),\n (\"pol-2026\", 0.78, {\"pais\": \"AR\", \"desde\": date(2026, 1, 1), \"hasta\": None, \"fecha\": date(2026, 1, 1)}),\n (\"pol-uy\",   0.85, {\"pais\": \"UY\", \"desde\": date(2025, 6, 1), \"hasta\": None, \"fecha\": date(2025, 6, 1)}),\n (\"nota-dic\", 0.70, {\"pais\": \"AR\", \"desde\": date(2026, 12, 10), \"hasta\": None, \"fecha\": date(2026, 12, 10)}),\n (\"nota-mar\", 0.74, {\"pais\": \"AR\", \"desde\": date(2026, 3, 2), \"hasta\": None, \"fecha\": date(2026, 3, 2)}),\n]\n\ndef vigente(m, dia):\n    return m[\"desde\"] <= dia and (m[\"hasta\"] is None or dia <= m[\"hasta\"])\n\ndef decaimiento(dias, forma, escala=90, desplaz=7, decay=0.5):\n    \"\"\"Factor entre 0 y 1: vale 1 hasta 'desplaz' días y 'decay' a 'escala' días más allá.\"\"\"\n    x = max(0, dias - desplaz)\n    if forma == \"lineal\":\n        return max(0.0, 1 - (1 - decay) * x / escala)\n    if forma == \"exp\":\n        return decay ** (x / escala)\n    return decay ** ((x / escala) ** 2)                 # gauss\n\ndef recuperar(contexto, hoy, forma=None, peso=0.3, k=3):\n    filas = []\n    for i, sim, m in FRAGMENTOS:\n        if m[\"pais\"] != contexto[\"pais\"] or not vigente(m, hoy):   # filtros duros: fuera del todo\n            continue\n        f = decaimiento((hoy - m[\"fecha\"]).days, forma) if forma else 1.0\n        filas.append((round((1 - peso) * sim + peso * sim * f, 3) if forma else sim, i))\n    return sorted(filas, reverse=True)[:k]\n\nhoy = date(2026, 12, 25)\nprint(\"sin filtros        :\", sorted(((s, i) for i, s, _ in FRAGMENTOS), reverse=True)[:3])\nprint(\"contexto+vigencia  :\", recuperar({\"pais\": \"AR\"}, hoy))\nprint(\"+ recencia exp     :\", recuperar({\"pais\": \"AR\"}, hoy, forma=\"exp\"))\nfor dias in (0, 7, 52, 97, 187, 367):\n    print(f\"{dias:3d} días: lineal {decaimiento(dias, 'lineal'):.2f} | exp {decaimiento(dias, 'exp'):.2f} | gauss {decaimiento(dias, 'gauss'):.2f}\")",
+   "salida": "sin filtros        : [(0.85, 'pol-uy'), (0.82, 'pol-2024'), (0.78, 'pol-2026')]\ncontexto+vigencia  : [(0.78, 'pol-2026'), (0.74, 'nota-mar'), (0.7, 'nota-dic')]\n+ recencia exp     : [(0.687, 'nota-dic'), (0.562, 'pol-2026'), (0.542, 'nota-mar')]\n  0 días: lineal 1.00 | exp 1.00 | gauss 1.00\n  7 días: lineal 1.00 | exp 1.00 | gauss 1.00\n 52 días: lineal 0.75 | exp 0.71 | gauss 0.84\n 97 días: lineal 0.50 | exp 0.50 | gauss 0.50\n187 días: lineal 0.00 | exp 0.25 | gauss 0.06\n367 días: lineal 0.00 | exp 0.06 | gauss 0.00",
+   "pie": "Corre con Python 3, solo biblioteca estándar. Sin filtros ganan la política de Uruguay y la de 2024, que ya no rige: respuestas correctas para otro contexto. Con contexto y vigencia queda la política de 2026 primero. Con recencia, la nota de diciembre sube al primer lugar y la política vigente baja al segundo: la recencia sirve para notas y novedades, pero castiga una política vigente solo por ser de enero. Para normas usá vigencia, no recencia."
+  },
+  {
+   "tipo": "pasos",
+   "titulo": "Ejemplo resuelto a mano: cuánto pesa la recencia",
+   "md": "Verificamos dos números de la salida con la fórmula de la lección: escala 90, desplazamiento 7, decay 0,5 y peso de la recencia w = 0,3.",
+   "pasos": [
+    "**Nota de diciembre.** Del 10/12 al 25/12 hay 15 días. Δt − offset = 8; 8 / 90 ≈ 0,089; 0,5^0,089 ≈ 0,940.",
+    "**Puntaje mezclado.** 0,7 · 0,70 + 0,3 · 0,70 · 0,940 = 0,490 + 0,197 = 0,687, igual que el código.",
+    "**Política de 2026.** Del 01/01 al 25/12 hay 358 días. (358 − 7) / 90 = 3,9; 0,5^3,9 ≈ 0,067.",
+    "**Puntaje mezclado.** 0,7 · 0,78 + 0,3 · 0,78 · 0,067 = 0,546 + 0,016 = 0,562. Perdió 0,218 por antigüedad aunque sigue vigente.",
+    "**Conclusión.** Con w = 0,3, la recencia puede mover hasta un 30 % del puntaje. Si el corpus mezcla normas y novedades, aplicá la recencia solo a los tipos de documento donde lo nuevo es mejor (un metadato `tipo`), o usá un w distinto por tipo."
+   ]
+  },
+  {
+   "tipo": "analogia",
+   "titulo": "La mesa de entradas de un municipio",
+   "md": "En la mesa de entradas de un municipio, el empleado primero mira de qué se trata tu trámite y te manda a la ventanilla que corresponde (el **enrutador**): obras particulares, rentas o tránsito. Si no está seguro, consulta con dos ventanillas antes de mandarte a una (el **fallback**). Si decís \"la tasa\" y en rentas lo llaman \"contribución\", el empleado traduce (la **expansión**). Y en la ventanilla te contestan con la ordenanza que **rige hoy** y para **tu barrio** (el filtro contextual y la vigencia), aunque haya una más vieja que hable de lo mismo con más detalle. Las novedades del boletín oficial, en cambio, las ordenan de la más nueva a la más vieja (la **recencia**)."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "Errores comunes, costos y límites",
+   "md": "- **Expandir siempre.** Sumar sinónimos a todas las consultas sube el recall pero llena los resultados de falsos positivos con términos ambiguos. Medí recall@k y precisión@k antes y después (E-017), por tipo de consulta.\n- **Iterar la pseudo-relevancia.** Cada vuelta aleja la consulta de la intención original. Una sola vuelta, con pocos documentos de realimentación.\n- **Enrutador sin plan para la duda.** Si siempre gana la ruta con mejor puntaje, las preguntas ambiguas van a un índice equivocado sin que nadie se entere.\n- **Rutas con dos frases de ejemplo.** Un enrutador semántico es tan bueno como sus ejemplos; juntá las consultas reales mal enrutadas y agregalas como ejemplos.\n- **Comparar puntajes de buscadores distintos.** Un coseno y un puntaje BM25 no viven en la misma escala: fusioná por posición con RRF.\n- **Filtros extraídos por el LLM sin validar.** Si el modelo extrae \"país = Argentina\" y el metadato dice \"AR\", la búsqueda vuelve vacía. Normalizá contra los valores permitidos.\n- **Recencia para todo.** Castiga documentos vigentes por ser de principios de año. Vigencia para normas, recencia para novedades.\n- **Costo.** Multi-query, HyDE y el enrutador con LLM suman una llamada al modelo antes de buscar (latencia y tokens); el enrutador semántico y las reglas cuestan solo un embedding o nada. El fallback multiplica las búsquedas por la cantidad de índices.\n- **Límite.** Ninguna de estas técnicas encuentra lo que no está en el corpus: si la respuesta no existe, el sistema tiene que decir que no sabe (E-025)."
+  },
+  {
+   "tipo": "ejercicio",
+   "titulo": "Ejercicio: el buscador de una cadena de farmacias",
+   "md": "Una cadena de farmacias de Argentina y Uruguay tiene tres colecciones: prospectos de medicamentos, políticas internas por país (con vigencia) y novedades comerciales semanales.",
+   "pasos": [
+    "Decidí si conviene un índice o varios y con qué enrutador. Justificá con las razones de la lección.",
+    "Escribí tres frases de ejemplo para cada ruta y dos consultas que no correspondan a ninguna.",
+    "Para cada colección, decidí qué filtro temporal usar (vigencia, recencia o ninguno) y por qué.",
+    "Calculá a mano el factor exponencial de una novedad de hace 40 días con escala 30, desplazamiento 0 y decay 0,5.",
+    "Aplicá un paso de Rocchio con α = 1, β = 0,75 a la consulta q₀ = (1, 0) sobre (ibuprofeno, antiinflamatorio) con un único relevante d = (0,6; 0,8).",
+    "**Solución.** (1) Tres índices: dominios distintos (\"dosis\" en prospectos, \"licencia\" en políticas), permisos distintos (las políticas son internas) y frecuencias de actualización distintas; enrutador semántico con fallback, porque las preguntas son variadas y una llamada al LLM por consulta es cara. (2) Por ejemplo, prospectos: \"dosis máxima de ibuprofeno\", \"efectos adversos del paracetamol\", \"se puede tomar con alcohol\"; políticas: \"cuántos días de licencia por examen\", \"horario del turno noche\", \"protocolo de devolución de medicamentos\"; novedades: \"qué promoción hay esta semana\", \"nuevo laboratorio en el catálogo\", \"descuento en dermocosmética\". Fuera de rutas: \"resultado del partido\", \"receta de flan\". (3) Prospectos: ninguno (o vigencia si se reemplazan versiones); políticas: vigencia y filtro por país desde la sesión; novedades: recencia exponencial. (4) 0,5^(40/30) = 0,5^1,333 ≈ 0,397. (5) q_m = (1, 0) + 0,75 · (0,6; 0,8) = (1,45; 0,6): la consulta ahora también busca \"antiinflamatorio\"."
+   ]
+  },
+  {
+   "tipo": "idea",
+   "titulo": "La idea clave",
+   "md": "La **expansión de consultas** ataca el desajuste de vocabulario: global con un **tesauro**, local con **Rocchio** y **pseudo-relevancia** (una sola vuelta, cuidado con la deriva), y en su versión moderna con multi-query y HyDE. El **RAG multi-índice** separa dominios, permisos y formatos, y necesita un **enrutador** (reglas, semántico o LLM) con **umbral** y **fallback**, medido como un clasificador. El **filtrado contextual** saca el país, el plan o el producto de la sesión, y el **temporal** usa **vigencia** como filtro duro para normas y **decaimiento por recencia** como refuerzo suave para novedades."
+  }
+ ],
+ "resumen": [
+  "La expansión global agrega sinónimos de un tesauro: sube el recall y puede bajar la precisión.",
+  "Rocchio mueve la consulta hacia el centroide de los relevantes; la pseudo-relevancia supone relevantes los primeros resultados y puede derivar.",
+  "Varios índices separan dominios, permisos, formatos y frescura; un enrutador decide dónde buscar.",
+  "El enrutador necesita un umbral y un fallback que consulte varios índices; se mide con matriz de confusión, error de índice y tasa de fallback.",
+  "El contexto de la sesión y la vigencia son filtros duros; la recencia es un refuerzo suave con decaimiento lineal, exponencial o gaussiano."
+ ],
+ "glosario": [
+  {
+   "es": "Enrutador semántico",
+   "en": "semantic router",
+   "def": "Componente que elige la ruta o el índice comparando el embedding de la consulta con frases de ejemplo de cada ruta."
+  },
+  {
+   "es": "Pipeline multi-índice",
+   "en": "multi-index pipeline",
+   "def": "Recuperación que consulta uno o varios índices separados y combina sus resultados."
+  },
+  {
+   "es": "HyDE",
+   "en": "Hypothetical Document Embeddings",
+   "def": "Buscar con el embedding de un documento hipotético que un LLM escribe como respuesta a la pregunta."
+  },
+  {
+   "es": "Filtro por metadatos",
+   "en": "metadata filtering",
+   "def": "Restringir la búsqueda a los fragmentos cuyos metadatos cumplen una condición, como país o vigencia."
+  },
+  {
+   "es": "Fusión por rango recíproco",
+   "en": "reciprocal rank fusion",
+   "def": "Combinar listas ordenadas sumando 1/(k + posición) de cada documento; no necesita puntajes comparables."
+  },
+  {
+   "es": "Búsqueda híbrida",
+   "en": "hybrid search",
+   "def": "Combinar búsqueda por palabras y búsqueda vectorial sobre el mismo corpus."
+  }
+ ],
+ "quiz": [
+  {
+   "pregunta": "¿Qué supone la pseudo-relevancia?",
+   "opciones": [
+    "Que el usuario marcó los documentos útiles",
+    "Que los primeros k resultados son relevantes",
+    "Que todos los documentos son igual de relevantes",
+    "Que la consulta original ya es la óptima"
+   ],
+   "correcta": 1,
+   "explicacion": "La pseudo-relevancia aplica Rocchio sin intervención del usuario, suponiendo relevantes los primeros k resultados. Por eso puede derivar cuando esos resultados no lo son."
+  },
+  {
+   "pregunta": "En Rocchio, un término queda con peso −0,04 después de restar los no relevantes. ¿Qué se hace?",
+   "opciones": [
+    "Se lo deja negativo para alejar resultados",
+    "Se lo multiplica por α",
+    "Se lo pone en cero",
+    "Se lo duplica para compensar"
+   ],
+   "correcta": 2,
+   "explicacion": "Los pesos negativos se descartan (se ponen en cero), como indican las diapositivas de CS276."
+  },
+  {
+   "pregunta": "Subís el umbral del enrutador de 0,3 a 0,6. ¿Qué esperás?",
+   "opciones": [
+    "Más consultas al índice equivocado y menos fallback",
+    "Menos errores de índice y más consultas que pagan el fallback",
+    "Que desaparezcan los dos tipos de error",
+    "Que el recall dependa solo del modelo"
+   ],
+   "correcta": 1,
+   "explicacion": "Con umbral alto el enrutador solo decide cuando está seguro: casi no se equivoca de índice, pero más consultas van al fallback y consultan todos los índices, con más costo y latencia."
+  },
+  {
+   "pregunta": "Dos índices usan buscadores distintos, uno BM25 y otro vectorial. ¿Cómo fusionás sus resultados?",
+   "opciones": [
+    "Sumando los puntajes crudos",
+    "Quedándote con el puntaje más alto",
+    "Por posición con RRF",
+    "Promediando los puntajes de cada índice"
+   ],
+   "correcta": 2,
+   "explicacion": "Los puntajes de BM25 y coseno no están en la misma escala; RRF combina por posición y no necesita puntajes comparables."
+  },
+  {
+   "pregunta": "Un corpus mezcla políticas vigentes y novedades. ¿Qué filtro temporal le corresponde a cada uno?",
+   "opciones": [
+    "Recencia para los dos",
+    "Vigencia para los dos",
+    "Vigencia para políticas y recencia para novedades",
+    "Recencia para políticas y vigencia para novedades"
+   ],
+   "correcta": 2,
+   "explicacion": "Una política de enero sigue rigiendo en diciembre: se filtra por vigencia. En las novedades lo nuevo suele ser lo útil: se refuerza la recencia con una función de decaimiento."
+  }
+ ],
+ "fuentes": [
+  {
+   "nombre": "LIDR: Máster AI Engineering (plan de estudio)",
+   "url": "https://www.lidr.co/ai-engineering/"
+  },
+  {
+   "nombre": "Stanford CS276: Query expansion and relevance feedback (diapositivas)",
+   "url": "https://web.stanford.edu/class/cs276/handouts/lecture9-queryexpansion-handout-1-per.pdf"
+  },
+  {
+   "nombre": "Manning, Raghavan y Schütze: The Rocchio algorithm for relevance feedback (Introduction to Information Retrieval)",
+   "url": "https://nlp.stanford.edu/IR-book/html/htmledition/the-rocchio-algorithm-for-relevance-feedback-1.html"
+  },
+  {
+   "nombre": "Gao, Ma, Lin y Callan (2022): Precise Zero-Shot Dense Retrieval without Relevance Labels (HyDE)",
+   "url": "https://arxiv.org/abs/2212.10496"
+  },
+  {
+   "nombre": "Aurelio: semantic-router (repositorio)",
+   "url": "https://github.com/aurelio-labs/semantic-router"
+  },
+  {
+   "nombre": "Elasticsearch: The Definitive Guide, Decay functions",
+   "url": "https://www.elastic.co/guide/en/elasticsearch/guide/current/decay-functions.html"
+  }
+ ],
+ "verificado": "2026-12-25"
+}

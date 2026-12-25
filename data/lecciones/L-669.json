@@ -1,0 +1,324 @@
+{
+ "id": "L-669",
+ "titulo": "Enriquecimiento de contenido y síntesis de varias fuentes en RAG: contexto y preguntas por fragmento, estrategias de síntesis y conflictos entre fuentes",
+ "subtitulo": "Un fragmento bien enriquecido se encuentra con las palabras del usuario, y una respuesta bien sintetizada junta varias fuentes, decide cuando no coinciden y cita cada dato.",
+ "modulo": "RAG y búsqueda semántica",
+ "minutos": 45,
+ "nivel": "avanzado",
+ "objetivos": [
+  "Enriquecer fragmentos con contexto, preguntas, resúmenes y metadatos, y medir cuánto ayudan",
+  "Elegir entre todo junto, compactar, refinar y map-reduce según la cantidad de fragmentos y el costo",
+  "Detectar y resolver desacuerdos entre fuentes con una regla explícita y citar por afirmación"
+ ],
+ "bloques": [
+  {
+   "tipo": "texto",
+   "titulo": "Antes de buscar y después de buscar",
+   "md": "La calidad de un RAG se gana en dos momentos que no son la búsqueda en sí. **Antes**, en la ingesta: un fragmento que dice \"Si titila la luz roja, el filtro está tapado\" no dice de qué aparato habla, y ningún buscador lo va a distinguir del fragmento de la heladera que dice casi lo mismo. **Después**, en la generación: cuando la respuesta está repartida entre una política, unas preguntas frecuentes viejas y un mail de soporte que no dicen lo mismo, el modelo tiene que juntar, decidir y citar.\n\nLa Sesión 11 del Máster AI Engineering de LIDR (RAG avanzado: generación y calidad) nombra esos dos momentos como **enriquecimiento de contenido** y **síntesis de varias fuentes**. Esta lección los desarrolla. Se apoya en lo que ya viste: la recuperación contextual de Anthropic (E-016 y C-2606), que es una forma de enriquecimiento; el diseño del prompt con evidencia y las citas (C-0606); la compresión de contexto (C-0607); y la medición de fidelidad (E-017)."
+  },
+  {
+   "tipo": "diagrama",
+   "titulo": "Dónde actúa cada técnica",
+   "mermaid": "flowchart LR\n  D[\"Documento\"] --> CH[\"Fragmentos\"]\n  CH --> EN[\"Enriquecer: contexto, preguntas, metadatos\"]\n  EN --> IX[\"Índice: se busca sobre el texto enriquecido\"]\n  Q[\"Pregunta\"] --> IX\n  IX --> R[\"Fragmentos originales con su fuente y fecha\"]\n  R --> S{\"¿Entran en un prompt?\"}\n  S -- sí --> P[\"Un prompt: ordenar, separar y citar\"]\n  S -- no --> MR[\"Map-reduce o refine\"]\n  P --> A[\"Respuesta con citas y desacuerdos\"]\n  MR --> A",
+   "pie": "Se busca sobre el texto enriquecido, pero al modelo le llega el fragmento original con su fuente: lo agregado sirve para encontrar, no para citar."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "1. Enriquecimiento de contenido: que cada fragmento se encuentre",
+   "md": "Enriquecer es agregarle a cada fragmento, **en el momento de indexar**, información que lo hace encontrable. Hay cuatro formas que se combinan:\n\n- **Contexto del documento.** Título, sección y versión pegados al fragmento: \"Manual del lavarropas LV-80 · Fallas\". Es lo más barato y lo que más rinde con fragmentos cortos. La **recuperación contextual** de Anthropic (E-016) lo lleva más lejos: un LLM escribe para cada fragmento una o dos oraciones que lo sitúan dentro del documento completo, y eso se indexa junto con el texto, tanto en el índice vectorial como en el BM25.\n- **Preguntas que el fragmento responde.** Los usuarios preguntan con otras palabras que las del manual. La idea viene de **doc2query** (Nogueira, Yang, Lin y Cho, 2019): un modelo entrenado con pares consulta-documento predice preguntas probables para cada documento y se las agrega. Según sus autores, junto con un buen reranker llegó al estado del arte en dos tareas de recuperación, y sin reranker se acercó a rerankers neuronales mucho más caros siendo mucho más rápido. Hoy esas preguntas las escribe un LLM con un prompt.\n- **Resumen.** Para documentos largos se indexa también un resumen por sección o por documento; la consulta general encuentra el resumen y desde ahí se baja a los fragmentos (es la recuperación jerárquica de C-0607).\n- **Metadatos extraídos.** Producto, modelo, fecha, país o tipo de documento, extraídos por reglas o por un LLM. No mejoran el parecido semántico, pero habilitan los filtros contextuales y temporales de L-668.\n\nDos reglas de diseño. Primero, **se busca sobre lo enriquecido pero se entrega lo original**: las preguntas inventadas por un modelo no son evidencia y no se citan. Segundo, **el enriquecimiento se versiona**: si cambiás el prompt que escribe las preguntas, es una reindexación completa (L-667), porque cambia lo que se embebe."
+  },
+  {
+   "tipo": "codigo",
+   "titulo": "Cuánto ayuda enriquecer: texto solo, con contexto y con preguntas",
+   "lenguaje": "python",
+   "codigo": "# Enriquecimiento de contenido: contexto del documento y preguntas que el fragmento responde\nimport math, re\nfrom collections import Counter\n\nFRAG = [  # (id, documento y sección, texto original del fragmento)\n (\"f1\", \"Manual de la heladera HX-300 · Mantenimiento\", \"Limpie la bandeja inferior cada tres meses con agua tibia.\"),\n (\"f2\", \"Manual de la heladera HX-300 · Fallas\", \"Si titila la luz roja, verifique que la puerta cierre bien.\"),\n (\"f3\", \"Manual del lavarropas LV-80 · Fallas\", \"Si titila la luz roja, el filtro está tapado: límpielo.\"),\n (\"f4\", \"Política de garantía 2026 · Plazos\", \"El plazo es de 12 meses desde la entrega del producto.\"),\n (\"f5\", \"Manual del lavarropas LV-80 · Mantenimiento\", \"Retire el filtro de pelusa una vez por mes.\"),\n]\nPREGUNTAS = {  # en producción las escribe un LLM a partir de cada fragmento (idea de doc2query)\n \"f1\": [\"cada cuánto limpio la heladera\", \"cómo limpio la bandeja\"],\n \"f2\": [\"por qué parpadea la heladera\", \"la heladera hace luz roja\"],\n \"f3\": [\"por qué parpadea el lavarropas\", \"el lavarropas no desagota\"],\n \"f4\": [\"cuánto dura la garantía\", \"hasta cuándo me cubre la garantía\"],\n \"f5\": [\"cada cuánto limpio el lavarropas\", \"dónde está el filtro del lavarropas\"],\n}\nCONSULTAS = [(\"la heladera parpadea en rojo\", \"f2\"), (\"el lavarropas parpadea en rojo\", \"f3\"),\n             (\"cuánto dura la garantía\", \"f4\"), (\"cada cuánto se limpia el lavarropas\", \"f5\"),\n             (\"limpieza de la heladera\", \"f1\"), (\"luz roja del lavarropas\", \"f3\")]\nSTOP = {\"de\", \"del\", \"la\", \"el\", \"en\", \"se\", \"y\", \"que\", \"si\", \"cada\", \"cómo\", \"por\", \"qué\", \"es\", \"los\", \"una\", \"me\"}\n\ndef tok(t): return [w for w in re.findall(r\"\\w+\", t.lower()) if w not in STOP]\n\ndef indexar(textos):\n    df = Counter(w for t in textos.values() for w in set(tok(t)))\n    idf = {w: math.log(1 + len(textos) / n) for w, n in df.items()}\n    def vec(t):\n        c = Counter(w for w in tok(t) if w in idf)\n        v = {w: n * idf[w] for w, n in c.items()}\n        nn = math.sqrt(sum(x * x for x in v.values())) or 1\n        return {w: x / nn for w, x in v.items()}\n    V = {i: vec(t) for i, t in textos.items()}\n    return lambda q: max(V, key=lambda i: sum(x * V[i].get(w, 0) for w, x in vec(q).items()))\n\nvariantes = {\n \"solo el texto\": {i: t for i, _, t in FRAG},\n \"+ contexto del documento\": {i: f\"{ctx}. {t}\" for i, ctx, t in FRAG},\n \"+ contexto y preguntas\": {i: f\"{ctx}. {t} \" + \" \".join(PREGUNTAS[i]) for i, ctx, t in FRAG},\n}\nfor nombre, textos in variantes.items():\n    buscar = indexar(textos)\n    aciertos = [buscar(q) == ok for q, ok in CONSULTAS]\n    fallan = [ok for (_, ok), a in zip(CONSULTAS, aciertos) if not a]       # fragmento que tenía que salir\n    print(f\"{nombre:26s} acierto@1 = {sum(aciertos)}/{len(CONSULTAS)}  no encuentra: {fallan}\")\nprint(\"Al modelo le llega el texto original con su fuente:\", FRAG[2][1], \"->\", FRAG[2][2])",
+   "salida": "solo el texto              acierto@1 = 2/6  no encuentra: ['f2', 'f3', 'f4', 'f5']\n+ contexto del documento   acierto@1 = 4/6  no encuentra: ['f3', 'f1']\n+ contexto y preguntas     acierto@1 = 5/6  no encuentra: ['f1']\nAl modelo le llega el texto original con su fuente: Manual del lavarropas LV-80 · Fallas -> Si titila la luz roja, el filtro está tapado: límpielo.",
+   "pie": "Corre con Python 3, solo biblioteca estándar; el buscador es TF-IDF y las preguntas están escritas a mano (en producción las genera un LLM). Solo con el texto, las dos fallas de \"luz roja\" (f2 y f3) son indistinguibles y la garantía (f4) no aparece porque el fragmento no dice \"garantía\". El contexto del documento resuelve la garantía y casi todos los aparatos; las preguntas resuelven \"parpadea\" contra \"titila\" (f3). La consulta \"limpieza de la heladera\" (f1) sigue fallando porque un buscador por palabras no relaciona \"limpieza\" con \"limpie\": eso lo resuelven un modelo de embeddings o la búsqueda híbrida (E-016)."
+  },
+  {
+   "tipo": "pasos",
+   "titulo": "Ejemplo resuelto a mano: cuánto cuesta enriquecer un corpus",
+   "md": "Un corpus de 2.000 documentos de 10 fragmentos cada uno. Para cada fragmento un LLM lee el documento completo (unos 8.000 tokens) y escribe 60 tokens de contexto y 3 preguntas de 15 tokens. Los precios son ilustrativos: US$ 1 por millón de tokens de entrada y US$ 5 por millón de salida.",
+   "pasos": [
+    "**Fragmentos.** 2.000 · 10 = 20.000 llamadas, una por fragmento.",
+    "**Entrada sin caché.** 20.000 · 8.000 = 160 millones de tokens → US$ 160.",
+    "**Salida.** 20.000 · (60 + 45) = 2,1 millones de tokens → US$ 10,50.",
+    "**Con caché de prompts.** Los 10 fragmentos de un documento repiten los mismos 8.000 tokens del documento. Si la caché cobra la lectura a una fracción del precio (como viste en C-2607 y E-031), la entrada baja mucho: es lo que hace viable enriquecer documentos largos.",
+    "**Conclusión.** El costo lo domina la entrada (leer el documento entero por cada fragmento), no lo que se escribe. Se paga una vez por versión del corpus y se recupera si sube la calidad de la recuperación; se mide con recall@k antes y después (E-017)."
+   ]
+  },
+  {
+   "tipo": "texto",
+   "titulo": "2. Síntesis de varias fuentes: cuatro estrategias",
+   "md": "Cuando la respuesta sale de varios fragmentos, hay que decidir **cómo** se los das al modelo. LlamaIndex llama a esto *response synthesizer* y documenta varios modos, que son en realidad las cuatro estrategias generales:\n\n- **Todo junto** (*stuff*; en LlamaIndex, `simple_summarize` trunca para que entre). Una sola llamada con todos los fragmentos. Es lo mejor cuando entran: el modelo ve las fuentes juntas y puede compararlas.\n- **Compactar** (`compact`, el modo por defecto de LlamaIndex). Mete en cada prompt todos los fragmentos que entran y refina entre prompts: pocas llamadas.\n- **Refinar** (`refine`). Responde con el primer fragmento y pasa por los siguientes de a uno, corrigiendo la respuesta. Da respuestas detalladas, pero hace una llamada por fragmento y la respuesta depende del orden.\n- **Map-reduce** (en LlamaIndex, `tree_summarize`). Cada fragmento o grupo se procesa por separado (map) y los resultados intermedios se combinan, en árbol si hace falta, hasta una sola respuesta (reduce). Paraleliza bien y escala a cientos de fragmentos. LlamaIndex también tiene `accumulate`, que responde por separado con cada fragmento y concatena: útil cuando querés una respuesta por fuente.\n\nCuando todo entra en un prompt, igual importa **dónde** queda cada fragmento. *Lost in the Middle* (Liu y otros, 2023, publicado en TACL) midió que el rendimiento suele ser más alto cuando la información relevante está **al principio o al final** del contexto y cae cuando está en el medio, incluso en modelos hechos para contextos largos. Por eso conviene poner lo más relevante en los extremos y no mandar fragmentos de relleno."
+  },
+  {
+   "tipo": "grafico",
+   "titulo": "Llamadas al LLM para sintetizar según la estrategia (10 fragmentos por prompt)",
+   "chart": {
+    "type": "bar",
+    "data": {
+     "labels": [
+      "8 fragmentos",
+      "40 fragmentos",
+      "200 fragmentos"
+     ],
+     "datasets": [
+      {
+       "label": "Todo junto",
+       "data": [
+        1,
+        null,
+        null
+       ]
+      },
+      {
+       "label": "Compactar",
+       "data": [
+        1,
+        4,
+        20
+       ]
+      },
+      {
+       "label": "Refinar",
+       "data": [
+        8,
+        40,
+        200
+       ]
+      },
+      {
+       "label": "Map-reduce en árbol",
+       "data": [
+        9,
+        45,
+        223
+       ]
+      }
+     ]
+    },
+    "options": {
+     "scales": {
+      "y": {
+       "type": "logarithmic",
+       "title": {
+        "display": true,
+        "text": "Llamadas (escala logarítmica)"
+       }
+      }
+     }
+    }
+   },
+   "pie": "Calculado con la función llamadas del código de esta lección. Todo junto no entra con 40 o 200 fragmentos. Map-reduce hace más llamadas que refinar, pero los maps corren en paralelo: con 200 fragmentos son 3 rondas de espera contra 200 llamadas en fila."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "Cuando las fuentes no dicen lo mismo",
+   "md": "Juntar varias fuentes trae un problema que un solo fragmento no tiene: **pueden contradecirse**. Las preguntas frecuentes de 2025 dicen 10 días para devolver; la política de 2026 dice 30. OWASP lo menciona entre los riesgos de LLM08: fuentes en conflicto, o datos recuperados que no logran corregir lo que el modelo aprendió en el entrenamiento. Un modelo que recibe las dos versiones sin indicaciones suele elegir una sin avisar, o promediar (\"entre 10 y 30 días\").\n\nUn procedimiento que funciona:\n\n1. **Cada fragmento llega con su ficha**: fuente, tipo de documento, fecha y vigencia, en un encabezado separado del texto (la separación entre instrucciones, evidencia y consulta de C-0606).\n2. **Extraer afirmaciones por fuente** (el paso map), mejor con salida estructurada: atributo, valor, fuente.\n3. **Agrupar por atributo y detectar desacuerdos**: mismo atributo, valores distintos.\n4. **Decidir con una regla explícita y escrita en el prompt o en el código**: la vigente sobre la vencida, la oficial sobre la informal, la más nueva sobre la más vieja. Lo que no se puede decidir se informa como desacuerdo.\n5. **Citar por afirmación**, no al final del párrafo: cada dato con la fuente de donde salió (la precisión de citas de C-0606), y **mencionar el desacuerdo** cuando importa para el usuario: \"La política vigente dice 30 días [S1]; unas preguntas frecuentes de 2025 decían 10 [S2].\"\n\nHacer los pasos 3 y 4 en código, y no dentro del prompt, tiene una ventaja: la regla de decisión queda visible, se prueba con casos y no depende de que el modelo la aplique bien cada vez."
+  },
+  {
+   "tipo": "codigo",
+   "titulo": "Map-reduce con detección de desacuerdos y cuántas llamadas cuesta cada estrategia",
+   "lenguaje": "python",
+   "codigo": "# Síntesis de varias fuentes: map (extraer afirmaciones), reduce (agrupar, detectar conflictos, decidir y citar)\nimport math\nfrom datetime import date\n\nFUENTES = {  # id: (tipo de fuente, fecha, texto) — inventadas para el ejemplo\n \"S1\": (\"política oficial\", date(2026, 3, 1), \"Devoluciones: 30 días corridos. Envío de la devolución gratis.\"),\n \"S2\": (\"preguntas frecuentes\", date(2025, 2, 10), \"Tenés 10 días para devolver. El envío de la devolución lo paga el cliente.\"),\n \"S3\": (\"mail de soporte\", date(2026, 5, 20), \"Confirmamos: 30 días para devolver; productos de higiene no se aceptan.\"),\n}\nAUTORIDAD = {\"política oficial\": 3, \"mail de soporte\": 2, \"preguntas frecuentes\": 1}\n\ndef mapear(fid, texto):\n    \"\"\"Paso map: en producción, un LLM con salida estructurada por fuente. Acá, reglas simples.\"\"\"\n    t, af = texto.lower(), []\n    for n in (10, 30):\n        if f\"{n} días\" in t:\n            af.append((\"plazo\", f\"{n} días\"))\n    if \"envío\" in t:\n        af.append((\"costo de envío\", \"gratis\" if \"gratis\" in t else \"lo paga el cliente\"))\n    if \"higiene\" in t:\n        af.append((\"excepciones\", \"higiene no se acepta\"))\n    return [(atr, val, fid) for atr, val in af]\n\ndef reducir(afirmaciones):\n    por_atr = {}\n    for atr, val, fid in afirmaciones:\n        por_atr.setdefault(atr, {}).setdefault(val, []).append(fid)\n    salida = []\n    for atr, valores in por_atr.items():\n        def peso(val):  # más autoridad y más reciente ganan; se guarda el desacuerdo\n            fs = valores[val]\n            return (max(AUTORIDAD[FUENTES[f][0]] for f in fs), max(FUENTES[f][1] for f in fs))\n        ganador = max(valores, key=peso)\n        otros = [f\"{v} ({', '.join(fs)})\" for v, fs in valores.items() if v != ganador]\n        linea = f\"{atr}: {ganador} [{', '.join(valores[ganador])}]\"\n        salida.append(linea + (f\"  <- desacuerdo: {'; '.join(otros)}\" if otros else \"\"))\n    return salida\n\nafirm = [a for fid, (_, _, txt) in FUENTES.items() for a in mapear(fid, txt)]\nfor linea in reducir(afirm):\n    print(linea)\n\ndef llamadas(n_frag, por_prompt, estrategia):\n    \"\"\"Llamadas al LLM para sintetizar n_frag fragmentos si en un prompt entran 'por_prompt'.\"\"\"\n    if estrategia == \"todo junto\":\n        return 1 if n_frag <= por_prompt else None           # no entra: hay que truncar\n    if estrategia == \"refine\":\n        return n_frag\n    if estrategia == \"compact\":\n        return math.ceil(n_frag / por_prompt)\n    if estrategia == \"map-reduce\":                            # un map por fragmento y reduce en árbol\n        total, nivel = n_frag, n_frag\n        while nivel > 1:\n            nivel = math.ceil(nivel / por_prompt)\n            total += nivel\n        return total\nfor n in (8, 40, 200):\n    print(n, \"fragmentos:\", {e: llamadas(n, 10, e) for e in (\"todo junto\", \"compact\", \"refine\", \"map-reduce\")})",
+   "salida": "plazo: 30 días [S1, S3]  <- desacuerdo: 10 días (S2)\ncosto de envío: gratis [S1]  <- desacuerdo: lo paga el cliente (S2)\nexcepciones: higiene no se acepta [S3]\n8 fragmentos: {'todo junto': 1, 'compact': 1, 'refine': 8, 'map-reduce': 9}\n40 fragmentos: {'todo junto': None, 'compact': 4, 'refine': 40, 'map-reduce': 45}\n200 fragmentos: {'todo junto': None, 'compact': 20, 'refine': 200, 'map-reduce': 223}",
+   "pie": "Corre con Python 3, solo biblioteca estándar. El paso map es un juguete con reglas; en producción es un LLM con salida estructurada por fuente. El reduce gana por autoridad y, a igual autoridad, por fecha, y deja escrito el desacuerdo con su fuente para que la respuesta lo pueda mencionar. La segunda parte cuenta las llamadas al LLM de cada estrategia con 10 fragmentos por prompt."
+  },
+  {
+   "tipo": "pasos",
+   "titulo": "Ejemplo resuelto a mano: las llamadas de map-reduce con 200 fragmentos",
+   "md": "Entran 10 fragmentos (o 10 resultados intermedios) por prompt. Verificamos el 223 de la salida.",
+   "pasos": [
+    "**Map.** Una llamada por fragmento: 200.",
+    "**Primer reduce.** 200 resultados de a 10 por prompt: ⌈200 / 10⌉ = 20 llamadas.",
+    "**Segundo reduce.** 20 resultados de a 10: 2 llamadas.",
+    "**Tercer reduce.** 2 resultados: 1 llamada. Total: 200 + 20 + 2 + 1 = 223.",
+    "**Tiempo.** Si cada ronda corre en paralelo, esperás 4 rondas (map y tres reduce). Refinar esperaría 200 llamadas en fila. Compactar hace 20 llamadas pero también en fila, porque cada una refina la anterior."
+   ]
+  },
+  {
+   "tipo": "tabla",
+   "titulo": "Qué estrategia usar",
+   "columnas": [
+    "Situación",
+    "Estrategia",
+    "Por qué"
+   ],
+   "filas": [
+    [
+     "Pocos fragmentos que entran en el contexto",
+     "Todo junto, lo más relevante en los extremos",
+     "Una llamada y el modelo compara las fuentes entre sí"
+    ],
+    [
+     "Muchos fragmentos y una respuesta corta",
+     "Compactar o map-reduce",
+     "Pocas llamadas, o muchas pero en paralelo"
+    ],
+    [
+     "Resumir un corpus grande",
+     "Map-reduce en árbol",
+     "Escala y paraleliza"
+    ],
+    [
+     "Una respuesta por fuente (comparar proveedores)",
+     "Accumulate (una respuesta por fuente)",
+     "Mantiene separado lo que dice cada una"
+    ],
+    [
+     "Fuentes que se contradicen",
+     "Map con salida estructurada y reduce con regla en código",
+     "La decisión queda explícita, probada y citada"
+    ]
+   ]
+  },
+  {
+   "tipo": "analogia",
+   "titulo": "El informe de una periodista",
+   "md": "Una periodista que escribe sobre un cambio de tarifas no pega las cinco notas que juntó una detrás de otra. Primero rotula cada papel con quién lo dijo y cuándo (la **ficha** de cada fragmento). Después anota de cada uno los datos sueltos (el **map**), los agrupa por tema, ve que el comunicado oficial dice un número y un vocero dijo otro (el **desacuerdo**), y decide con un criterio de redacción: vale el documento oficial más reciente. En la nota escribe el número oficial con su fuente y, si importa, aclara que antes se había dicho otra cosa (la **cita por afirmación**). Y para encontrar rápido sus papeles, les pegó en el borde una etiqueta con las preguntas que cada uno contesta (el **enriquecimiento**)."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "Errores comunes, costos y límites",
+   "md": "- **Citar lo enriquecido.** Las preguntas y los contextos generados son para encontrar; si llegan al modelo como evidencia, puede citar algo que ningún documento dice.\n- **Enriquecer sin medir.** Agregar contexto y preguntas cuesta una llamada al LLM por fragmento; medí recall@k y MRR antes y después con tu conjunto de E-017.\n- **Cambiar el prompt de enriquecimiento sin reindexar todo.** Quedan fragmentos enriquecidos de dos maneras y la búsqueda se vuelve inconsistente.\n- **Mandar todo \"por las dudas\".** Más fragmentos no es mejor: el relleno empuja lo relevante al medio, donde rinde peor, y paga tokens.\n- **Refinar con muchos fragmentos.** Una llamada por fragmento y en fila: lento, caro y dependiente del orden.\n- **Dejar que el modelo resuelva los conflictos solo.** Puede elegir la fuente vieja o mezclar valores. Escribí la regla (vigencia, autoridad, fecha) y pedí que se mencione el desacuerdo.\n- **Costo.** El enriquecimiento se paga una vez por versión del corpus (y baja mucho con caché de prompts); la síntesis se paga en cada consulta, así que la estrategia de síntesis pesa más en la factura mensual.\n- **Límite.** Si ninguna fuente tiene la respuesta, sintetizar no la crea: el sistema tiene que abstenerse (E-025)."
+  },
+  {
+   "tipo": "ejercicio",
+   "titulo": "Ejercicio: el asistente de compras de una cooperativa",
+   "md": "Una cooperativa agrícola tiene fichas técnicas de 300 productos, un catálogo de precios que cambia cada mes y mails de proveedores con condiciones especiales.",
+   "pasos": [
+    "Elegí qué enriquecimiento le agregás a cada colección y qué metadatos extraés.",
+    "Escribí tres preguntas que un productor haría sobre la ficha de un herbicida y que la ficha no dice con esas palabras.",
+    "Un usuario pregunta el precio de un fertilizante y aparecen el catálogo de noviembre ($ 52.000), el de diciembre ($ 55.000) y un mail de proveedor con un descuento del 10 % hasta el 31/12. Escribí la regla de decisión y la respuesta con citas.",
+    "Extendé el código de la lección: agregá un atributo \"precio\" al map y una regla que prefiera el documento más nuevo.",
+    "Calculá cuántas llamadas hace map-reduce con 60 fragmentos y 8 por prompt.",
+    "**Solución.** (1) Fichas: contexto (producto, principio activo, sección) y preguntas generadas; catálogo: metadatos de mes y vigencia, sin preguntas (se filtra por vigencia, L-668); mails: proveedor, fecha y vigencia de la condición extraídos. (2) Por ejemplo: \"¿se puede aplicar antes de que llueva?\", \"¿cuántos días hay que esperar para cosechar?\", \"¿sirve para soja?\". (3) Regla: vale el catálogo vigente; un descuento vigente se aplica sobre ese precio y se cita aparte. Respuesta: \"El precio de lista de diciembre es $ 55.000 [catálogo dic]; con el descuento del 10 % del proveedor, vigente hasta el 31/12, queda en $ 49.500 [mail proveedor]. El catálogo de noviembre decía $ 52.000, ya no rige.\" (4) En `mapear`, detectar \"$\" y guardar (\"precio\", valor); en `reducir`, para \"precio\" ordenar por fecha antes que por autoridad. (5) Map: 60; ⌈60 / 8⌉ = 8; ⌈8 / 8⌉ = 1. Total 69."
+   ]
+  },
+  {
+   "tipo": "idea",
+   "titulo": "La idea clave",
+   "md": "**Enriquecer** es agregarle a cada fragmento, al indexar, lo que lo hace encontrable: contexto del documento, **preguntas que responde** (doc2query), resúmenes y metadatos; se busca sobre lo enriquecido y se cita lo original. **Sintetizar** varias fuentes es elegir entre todo junto, compactar, refinar o **map-reduce** según cuántos fragmentos haya, poner lo relevante en los extremos del contexto (*lost in the middle*) y resolver los **desacuerdos** con una regla explícita de vigencia, autoridad y fecha, citando cada afirmación con su fuente."
+  }
+ ],
+ "resumen": [
+  "Enriquecer es agregar al indexar contexto del documento, preguntas que el fragmento responde, resúmenes y metadatos.",
+  "Se busca sobre lo enriquecido y se entrega y cita el fragmento original.",
+  "Las estrategias de síntesis son todo junto, compactar, refinar y map-reduce; cambian en llamadas, paralelismo y calidad.",
+  "La información relevante rinde más al principio o al final del contexto (lost in the middle).",
+  "Los desacuerdos entre fuentes se detectan agrupando afirmaciones por atributo y se resuelven con una regla de vigencia, autoridad y fecha, citando cada dato."
+ ],
+ "glosario": [
+  {
+   "es": "Recuperación contextual",
+   "en": "contextual retrieval",
+   "def": "Agregar a cada fragmento, antes de indexarlo, un texto breve que lo sitúa dentro de su documento."
+  },
+  {
+   "es": "MapReduce",
+   "en": "MapReduce",
+   "def": "Procesar cada parte por separado (map) y combinar los resultados intermedios hasta uno solo (reduce)."
+  },
+  {
+   "es": "Perdido en el medio",
+   "en": "lost in the middle",
+   "def": "Los modelos usan peor la información ubicada en el medio de un contexto largo que la ubicada al principio o al final."
+  },
+  {
+   "es": "Cita de fuentes",
+   "en": "citation",
+   "def": "Indicar de qué fragmento o documento sale cada afirmación de la respuesta."
+  },
+  {
+   "es": "Fundamentación en fuentes",
+   "en": "grounding",
+   "def": "Que cada afirmación de la respuesta esté respaldada por la evidencia recuperada."
+  },
+  {
+   "es": "Filtro por metadatos",
+   "en": "metadata filtering",
+   "def": "Restringir la búsqueda según etiquetas del fragmento, como fecha, producto o tipo de documento."
+  }
+ ],
+ "quiz": [
+  {
+   "pregunta": "¿Qué texto se le entrega al modelo después de buscar sobre fragmentos enriquecidos?",
+   "opciones": [
+    "El fragmento con las preguntas generadas, para que cite todo",
+    "El fragmento original con su fuente",
+    "Solo las preguntas generadas, que son más cortas",
+    "El resumen del documento en lugar del fragmento"
+   ],
+   "correcta": 1,
+   "explicacion": "Lo enriquecido sirve para encontrar. Las preguntas y contextos generados no son evidencia: al modelo le llega el texto original con su fuente para poder citarlo."
+  },
+  {
+   "pregunta": "¿Qué propone doc2query?",
+   "opciones": [
+    "Reescribir la consulta del usuario con un LLM",
+    "Agregar a cada documento las consultas que probablemente lo buscan",
+    "Reordenar los resultados con un cross-encoder",
+    "Partir los documentos por cambios de tema"
+   ],
+   "correcta": 1,
+   "explicacion": "Nogueira y otros (2019) predicen con un modelo las consultas probables para cada documento y se las agregan antes de indexar."
+  },
+  {
+   "pregunta": "Tenés 300 fragmentos y querés la respuesta rápido. ¿Qué estrategia conviene sobre refinar?",
+   "opciones": [
+    "Map-reduce, porque los maps corren en paralelo",
+    "Todo junto, truncando lo que no entra",
+    "Refinar dos veces para ganar detalle",
+    "Accumulate, para concatenar 300 respuestas"
+   ],
+   "correcta": 0,
+   "explicacion": "Refinar hace 300 llamadas en fila. Map-reduce hace algunas más, pero el map corre en paralelo y el reduce en pocas rondas: espera mucho menos."
+  },
+  {
+   "pregunta": "Según Lost in the Middle, ¿dónde conviene poner los fragmentos más relevantes?",
+   "opciones": [
+    "En el medio del contexto",
+    "Al principio o al final del contexto",
+    "Repartidos al azar",
+    "Después de mucho relleno, para dar contexto"
+   ],
+   "correcta": 1,
+   "explicacion": "Liu y otros (2023) midieron que el rendimiento suele ser más alto cuando la información relevante está al principio o al final y cae cuando está en el medio."
+  },
+  {
+   "pregunta": "Las preguntas frecuentes de 2025 dicen 10 días y la política vigente de 2026 dice 30. ¿Qué debería decir la respuesta?",
+   "opciones": [
+    "Entre 10 y 30 días, para no equivocarse",
+    "10 días, porque es lo más prudente",
+    "30 días citando la política, y que antes se decía 10",
+    "Que no sabe, porque las fuentes se contradicen"
+   ],
+   "correcta": 2,
+   "explicacion": "La regla de decisión prefiere lo vigente y oficial; se cita esa fuente y se menciona el desacuerdo cuando le importa al usuario. Promediar o abstenerse sería tirar información que sí permite decidir."
+  }
+ ],
+ "fuentes": [
+  {
+   "nombre": "LIDR: Máster AI Engineering (plan de estudio)",
+   "url": "https://www.lidr.co/ai-engineering/"
+  },
+  {
+   "nombre": "Nogueira, Yang, Lin y Cho (2019): Document Expansion by Query Prediction",
+   "url": "https://arxiv.org/abs/1904.08375"
+  },
+  {
+   "nombre": "LlamaIndex: Response Modes",
+   "url": "https://developers.llamaindex.ai/python/framework/module_guides/deploying/query_engine/response_modes/"
+  },
+  {
+   "nombre": "Liu y otros (2023): Lost in the Middle: How Language Models Use Long Contexts",
+   "url": "https://arxiv.org/abs/2307.03172v3"
+  },
+  {
+   "nombre": "OWASP GenAI: LLM08:2025 Vector and Embedding Weaknesses",
+   "url": "https://genai.owasp.org/llmrisk/llm082025-vector-and-embedding-weaknesses/"
+  }
+ ],
+ "verificado": "2026-12-25"
+}

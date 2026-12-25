@@ -1,0 +1,452 @@
+{
+  "id": "L-644",
+  "titulo": "Embeddings de frases por dentro: bi-codificadores, pérdida contrastiva InfoNCE, geometría del espacio y cómo elegir y comprimir un modelo",
+  "subtitulo": "Para entender por qué una pregunta y su respuesta quedan cerca sin compartir palabras, y decidir con criterio qué modelo usar, cuántas dimensiones guardar y qué se pierde al comprimir.",
+  "modulo": "RAG y búsqueda semántica",
+  "minutos": 55,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Explicar la diferencia entre bi-codificador y codificador cruzado, y el papel del pooling y la normalización.",
+    "Derivar la pérdida InfoNCE con negativos del mismo lote y calcular a mano cómo la temperatura reparte el gradiente.",
+    "Usar la geometría del espacio (coseno, distancia, anisotropía, alta dimensión) para configurar una búsqueda.",
+    "Elegir un modelo de embeddings con MTEB, prefijos y largo máximo, y medir qué se pierde al truncar o cuantizar."
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "De vectores de palabras a vectores de frases",
+      "md": "En L-039 viste cómo word2vec aprende un vector por **palabra** a partir de la compañía que tiene en el texto, y en E-013 usaste un modelo que devuelve un vector por **frase** para buscar «no prende» y encontrar «falla de encendido». Entre esas dos lecciones hay un salto que casi nunca se explica: ¿cómo se entrena un modelo para que una pregunta y el párrafo que la responde queden **cerca**, aunque no compartan palabras? Promediar los vectores de las palabras no alcanza: «el perro mordió al cartero» y «el cartero mordió al perro» tienen las mismas palabras y significan cosas distintas, y una pregunta corta casi nunca usa el vocabulario de la respuesta.\n\nEsta lección cubre la parte teórica que piden los programas de AI Engineering cuando hablan de **teoría de embeddings, modelos de embeddings, espacio vectorial y búsqueda semántica** (por ejemplo, la Sesión 07 del Máster AI Engineering de LIDR):\n\n1. **Cómo se aprende** un embedding de frases: arquitectura de **bi-codificador**, *pooling*, normalización y la pérdida contrastiva **InfoNCE** con negativos del mismo lote, con su derivada calculada a mano.\n2. **Qué geometría tiene** el espacio que resulta: coseno, producto escalar y distancia euclídea, anisotropía, concentración de distancias en alta dimensión.\n3. **Cómo se elige y se comprime** un modelo: benchmarks como MTEB, prefijos de consulta y documento, largo máximo, embeddings Matryoshka y cuantización a int8 o a bits.\n4. **Por qué todo eso hace posible la búsqueda semántica**, y dónde falla.\n\nTodo el código corre con numpy, sin descargar modelos: entrenás un bi-codificador de juguete desde cero y medís qué se pierde al truncar y cuantizar."
+    },
+    {
+      "tipo": "analogia",
+      "titulo": "El juego de las parejas en el aula",
+      "md": "Una maestra reparte a doce chicos una foto de cada uno de bebé y les pide que adivinen de quién es cada foto. Al principio aciertan poco. Cada vez que alguien junta una foto con la cara correcta, la maestra dice «sí»; y cuando la junta con otra cara, «no». Lo interesante es que **los «no» enseñan más cuando la cara equivocada se parece mucho**: confundir a Juan con su primo es un error que obliga a mirar detalles finos; confundirlo con una nena de rulos no enseña casi nada.\n\nEntrenar un modelo de embeddings con aprendizaje contrastivo es ese juego. Cada pregunta tiene que encontrar **su** documento entre todos los del lote. Los otros documentos del lote hacen de caras equivocadas gratis (no hay que etiquetarlas) y la pérdida empuja más fuerte contra las que se parecen: los **negativos difíciles**."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Bi-codificador contra codificador cruzado",
+      "md": "Hay dos formas de usar un transformer (L-037) para comparar dos textos:\n\n- **Codificador cruzado** (*cross-encoder*): concatenás pregunta y documento, el modelo los lee **juntos** y devuelve un puntaje. Es muy preciso porque la atención cruza palabras de los dos lados, pero no produce un vector reutilizable: para comparar una pregunta contra un millón de documentos tenés que correr el modelo un millón de veces.\n- **Bi-codificador** (*bi-encoder*): cada texto pasa **por separado** por el mismo codificador (o por dos parecidos) y sale un vector; el puntaje es el coseno entre vectores. Los vectores de los documentos se calculan **una sola vez** y se guardan en un índice (L-645). Al llegar una pregunta, se codifica solo ella.\n\nEl paper de **Sentence-BERT** (Reimers y Gurevych, 2019) lo puso en números: encontrar el par más parecido entre 10.000 oraciones con BERT como codificador cruzado exige unos 50 millones de pasadas del modelo, cerca de 65 horas; con la versión bi-codificador (SBERT), unos 5 segundos, manteniendo la precisión. Por eso la recuperación usa bi-codificadores y deja el codificador cruzado para **reordenar** pocos candidatos al final (lo ves en C-6211 y E-016).\n\n**Del transformer al vector.** El transformer devuelve un vector por token. Para tener uno por texto se hace **pooling**: tomar el vector de un token especial de inicio (el CLS) o **promediar** los vectores de todos los tokens (mean pooling). Después, casi siempre, se **normaliza** a largo 1. Con vectores unitarios el coseno es el producto escalar, y eso simplifica índices y cuentas.\n\n**Simétrico o asimétrico.** Comparar dos paráfrasis es una tarea **simétrica**; buscar el párrafo que responde una pregunta es **asimétrica**: la pregunta es corta y el párrafo largo. Algunos modelos lo resuelven con prefijos distintos para cada lado; lo vemos al elegir modelo."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Entrenamiento de un bi-codificador con negativos del mismo lote",
+      "mermaid": "flowchart LR\n  A[\"Lote de B pares: pregunta i, documento i\"] --> E1[\"Codificador: B vectores de pregunta\"]\n  A --> E2[\"Mismo codificador: B vectores de documento\"]\n  E1 --> N1[\"Pooling y normalización\"]\n  E2 --> N2[\"Pooling y normalización\"]\n  N1 --> S[\"Matriz B x B de cosenos dividida por la temperatura\"]\n  N2 --> S\n  S --> L[\"InfoNCE: softmax por fila, la diagonal es la respuesta correcta\"]\n  L --> G[\"Gradiente: sube la diagonal y baja el resto según su probabilidad\"]\n  G --> E1",
+      "pie": "Cada fila de la matriz es un problema de clasificación de B clases: de los B documentos del lote, ¿cuál es el de esta pregunta? Los otros B − 1 son negativos que no hubo que etiquetar."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "La pérdida InfoNCE con temperatura y su derivada",
+      "tex": "\\begin{aligned} s_{ij} &= \\frac{\\mathbf{q}_i^{\\top}\\mathbf{p}_j}{\\tau}, \\qquad \\lVert\\mathbf{q}_i\\rVert = \\lVert\\mathbf{p}_j\\rVert = 1 \\\\ \\mathcal{L} &= -\\frac{1}{B}\\sum_{i=1}^{B} \\log \\frac{e^{s_{ii}}}{\\sum_{j=1}^{B} e^{s_{ij}}} \\\\ \\frac{\\partial \\mathcal{L}}{\\partial (\\mathbf{q}_i^{\\top}\\mathbf{p}_j)} &= \\frac{1}{B\\,\\tau}\\Big(\\pi_{ij} - \\mathbb{1}[i=j]\\Big), \\qquad \\pi_{ij} = \\frac{e^{s_{ij}}}{\\sum_{k} e^{s_{ik}}} \\\\ I(\\text{pregunta};\\text{documento}) &\\ge \\log B - \\mathcal{L} \\end{aligned}",
+      "pie": "τ es la temperatura y B el tamaño del lote. La última línea es la cota de información mutua que da el paper de Contrastive Predictive Coding (van den Oord, Li y Vinyals, 2018), donde la pérdida recibe el nombre InfoNCE: la cota se ajusta mejor cuantos más negativos hay."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Qué dice la derivada (y por qué importan la temperatura y el lote)",
+      "md": "Leé la tercera línea de la fórmula como una regla de reparto:\n\n- Para el par correcto (i = j) la derivada es (π_ii − 1)/(Bτ), negativa: el descenso por gradiente **sube** su similitud, y empuja menos cuanto más seguro está ya el modelo (π_ii cerca de 1).\n- Para cada negativo la derivada es π_ij/(Bτ), positiva: el gradiente **baja** su similitud **en proporción a la probabilidad** que el modelo le da. Un negativo que se confunde con el positivo (π alto) recibe casi todo el empujón; uno obviamente distinto, casi nada. Eso es lo que la analogía llamaba negativo difícil, y sale solo de la cuenta.\n\n**La temperatura.** Dividir por τ estira las diferencias de coseno antes de la softmax. Con τ chico (0,05 a 0,1 es habitual) la softmax se vuelve casi un máximo: el reparto se concentra en el negativo más difícil. Con τ = 1, cosenos entre −1 y 1 dan probabilidades parecidas y todos los negativos reciben un empujón similar, aunque sean fáciles. El ejemplo resuelto lo muestra con números.\n\n**El tamaño del lote.** Si el modelo no sabe nada y todas las similitudes son iguales, cada fila es una apuesta al azar entre B opciones y la pérdida vale log B. Por eso log B es la referencia para leer la curva de entrenamiento, y por eso la cota de información mutua mejora con más negativos: lotes más grandes dan más negativos gratis y una tarea más exigente. El paper de **Dense Passage Retrieval** (Karpukhin y otros, 2020) entrenó así un bi-codificador de preguntas y pasajes que superó a BM25 por 9 a 19 puntos absolutos de exactitud en los 20 primeros resultados.\n\n**Falsos negativos.** El truco tiene un costo: si dos preguntas del mismo lote tienen la misma respuesta, el documento de una aparece como «negativo» de la otra, y la pérdida empuja a separar cosas que deberían estar juntas. En datos con muchas preguntas parecidas conviene armar lotes sin duplicados (el código de abajo usa temas distintos en cada lote) o filtrar negativos demasiado parecidos al positivo.\n\n**De dónde salen los pares.** Para entrenar hacen falta pares (pregunta, respuesta) o (texto, paráfrasis). Los modelos generales se preentrenan con cientos de millones de pares de supervisión débil sacados de la web (título y cuerpo, pregunta y respuesta de un foro) y después se ajustan con pares etiquetados. El paper de **E5** (Wang y otros, 2022) describe ese camino con su conjunto CCPairs y reporta que fue el primer modelo en superar a BM25 en el benchmark de recuperación BEIR sin datos etiquetados."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: una fila de InfoNCE con dos temperaturas",
+      "md": "Un lote de B = 3. Para la pregunta 1 los cosenos con los tres documentos son 0,8 (el suyo), 0,5 (un negativo difícil) y 0,2 (uno fácil).",
+      "pasos": [
+        "**Con τ = 0,1** los logits son 8, 5 y 2. Exponenciales: e⁸ ≈ 2981, e⁵ ≈ 148,4, e² ≈ 7,39; suma ≈ 3136,8.",
+        "Probabilidades: π = (0,9503; 0,0473; 0,0024). Pérdida de la fila: −ln 0,9503 ≈ 0,051, muy por debajo de log 3 ≈ 1,099.",
+        "Derivadas respecto de cada coseno (sin el 1/B): (π − (1, 0, 0))/τ = (−0,497; 0,473; 0,024). El negativo difícil recibe un empujón unas 20 veces mayor que el fácil.",
+        "**Con τ = 1** los logits son 0,8, 0,5 y 0,2; las probabilidades, (0,437; 0,324; 0,240); la pérdida, −ln 0,437 ≈ 0,828.",
+        "Derivadas: (−0,563; 0,324; 0,240). Ahora el negativo fácil recibe casi tanto empujón como el difícil: el entrenamiento gasta esfuerzo en separar cosas que ya estaban separadas.",
+        "Conclusión: la temperatura decide **a quién** se castiga. Bajarla concentra el aprendizaje en los negativos difíciles; bajarla demasiado vuelve el entrenamiento inestable, porque un solo negativo domina el gradiente."
+      ]
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "bicodificador_infonce.py",
+      "lenguaje": "python",
+      "codigo": "# Entrenar un bi-codificador de juguete con InfoNCE y negativos del mismo lote (solo numpy)\nimport numpy as np\n\nrng = np.random.default_rng(0)\nT, V, D = 12, 72, 16          # temas, palabras del vocabulario, dimensión del embedding\n# Cada tema tiene 3 palabras \"de pregunta\" y 3 \"de documento\" que no se repiten:\n# como \"no prende\" y \"falla de encendido\", pregunta y respuesta no comparten palabras.\npal_q = {t: list(range(6 * t, 6 * t + 3)) for t in range(T)}\npal_p = {t: list(range(6 * t + 3, 6 * t + 6)) for t in range(T)}\n\ndef bolsa(ids):\n    x = np.zeros(V)\n    for i in ids:\n        x[i] += 1\n    return x\n\ndef par(t):  # una pregunta y su documento: 2 palabras propias del tema + 1 palabra al azar (ruido)\n    q = bolsa(list(rng.choice(pal_q[t], 2, replace=False)) + [rng.integers(V)])\n    p = bolsa(list(rng.choice(pal_p[t], 2, replace=False)) + [rng.integers(V)])\n    return q, p\n\ndef codificar(W, X):  # embedding = W x normalizado a largo 1\n    U = X @ W.T\n    n = np.linalg.norm(U, axis=1, keepdims=True) + 1e-9\n    return U / n, U, n\n\ndef recall_1(W, n=240):  # ¿el documento correcto queda primero entre n candidatos?\n    ts = rng.integers(T, size=n)\n    Q, P = map(np.array, zip(*[par(t) for t in ts]))\n    Eq, _, _ = codificar(W, Q)\n    Ep, _, _ = codificar(W, P)\n    mejor = (Eq @ Ep.T).argmax(axis=1)\n    return np.mean(ts[mejor] == ts)\n\ndef paso(W, B=12, tau=0.1, lr=0.2):\n    ts = rng.permutation(T)[:B]           # un lote sin temas repetidos\n    Q, P = map(np.array, zip(*[par(t) for t in ts]))\n    Eq, Uq, nq = codificar(W, Q)\n    Ep, Up, np_ = codificar(W, P)\n    S = Eq @ Ep.T / tau                   # B x B: la diagonal son los pares positivos\n    S -= S.max(axis=1, keepdims=True)\n    A = np.exp(S); A /= A.sum(axis=1, keepdims=True)\n    perdida = -np.mean(np.log(np.diag(A)))\n    G = (A - np.eye(B)) / B / tau         # derivada de la pérdida respecto de las similitudes\n    dEq, dEp = G @ Ep, G.T @ Eq\n    # derivada a través de la normalización: (I - e eᵀ) / ‖u‖\n    dUq = (dEq - (dEq * Eq).sum(1, keepdims=True) * Eq) / nq\n    dUp = (dEp - (dEp * Ep).sum(1, keepdims=True) * Ep) / np_\n    W -= lr * (dUq.T @ Q + dUp.T @ P)\n    return perdida\n\nW = rng.normal(scale=0.1, size=(D, V))\nprint(f\"Bolsa de palabras cruda: recall@1 = {np.mean([recall_1(np.eye(V)) for _ in range(3)]):.2f} (azar = {1/T:.2f})\")\nprint(f\"Antes de entrenar:       recall@1 = {recall_1(W):.2f}\")\nfor i in range(1, 601):\n    L = paso(W)\n    if i in (1, 25, 100, 600):\n        print(f\"paso {i:3d}: pérdida InfoNCE = {L:.3f}  (log B = {np.log(12):.3f})  recall@1 = {recall_1(W):.2f}\")\nq, p = par(3)\n_, p_otro = par(7)\nEq = codificar(W, np.array([q, p, p_otro]))[0]\nprint(f\"coseno pregunta-documento del mismo tema: {Eq[0] @ Eq[1]:.2f}; con otro tema: {Eq[0] @ Eq[2]:.2f}\")",
+      "salida": "Bolsa de palabras cruda: recall@1 = 0.09 (azar = 0.08)\nAntes de entrenar:       recall@1 = 0.11\npaso   1: pérdida InfoNCE = 4.311  (log B = 2.485)  recall@1 = 0.30\npaso  25: pérdida InfoNCE = 0.301  (log B = 2.485)  recall@1 = 0.96\npaso 100: pérdida InfoNCE = 0.034  (log B = 2.485)  recall@1 = 1.00\npaso 600: pérdida InfoNCE = 0.028  (log B = 2.485)  recall@1 = 1.00\ncoseno pregunta-documento del mismo tema: 0.75; con otro tema: -0.19",
+      "pie": "Datos sintéticos: 12 temas, cada uno con palabras de pregunta y palabras de documento que no se repiten. El codificador es una matriz W de 16 × 72 seguida de normalización; la pérdida y su gradiente son los de la fórmula, escritos a mano."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Qué muestra la salida",
+      "md": "- **La bolsa de palabras cruda acierta lo mismo que el azar** (0,09 contra 1/12 ≈ 0,08): por construcción, pregunta y documento no comparten palabras, igual que «no prende» y «falla de encendido». Ninguna búsqueda por coincidencia de palabras puede resolverlo.\n- **La pérdida arranca por encima de log B.** Con pesos al azar algunos cosenos ya son altos para negativos y, divididos por τ = 0,1, la softmax apuesta fuerte y mal. En cuanto el modelo aprende, la pérdida cae muy por debajo de log 12 ≈ 2,485.\n- **En 25 pasos el recall@1 pasa de 0,11 a 0,96.** La matriz W aprendió a mandar las palabras de pregunta y de documento de un mismo tema a la misma zona del espacio. Nadie le dijo qué palabra es sinónimo de cuál: lo dedujo de los pares positivos y de los negativos del lote.\n- **La geometría final** es la que querías: coseno 0,75 entre una pregunta y un documento de su tema y negativo con otro tema. Un modelo real hace lo mismo con un transformer en lugar de W, millones de pares y lotes de cientos o miles."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Recall@1 del bi-codificador de juguete según los pasos de entrenamiento",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "0",
+            "1",
+            "25",
+            "100",
+            "600"
+          ],
+          "datasets": [
+            {
+              "label": "recall@1 con InfoNCE",
+              "data": [
+                0.11,
+                0.3,
+                0.96,
+                1.0,
+                1.0
+              ]
+            },
+            {
+              "label": "azar (1/12)",
+              "data": [
+                0.08,
+                0.08,
+                0.08,
+                0.08,
+                0.08
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "min": 0,
+              "max": 1
+            }
+          }
+        }
+      },
+      "pie": "Valores calculados con el código de la lección (semilla 0): recall@1 sobre 240 pares nuevos en cada medición."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "La geometría del espacio de embeddings",
+      "md": "Un **espacio vectorial** es un conjunto de vectores de la misma dimensión que se pueden sumar, escalar y comparar (el álgebra está en L-073 y L-075). Tres hechos de ese espacio explican casi todas las decisiones de un sistema de búsqueda:\n\n**1. Coseno, producto escalar y distancia euclídea dan el mismo orden si normalizás.** Para vectores de largo 1 vale ‖a − b‖² = 2 − 2·cos(a, b) (lo verifica la primera línea del segundo código). Ordenar por menor distancia euclídea, por mayor producto escalar o por mayor coseno da exactamente el mismo ranking. Por eso las bases vectoriales piden que elijas una métrica que coincida con la del modelo: si el modelo devuelve vectores sin normalizar y fue entrenado con producto escalar, el largo del vector lleva información y normalizar la borra.\n\n**2. Los embeddings suelen ser anisótropos.** En lugar de repartirse en todas las direcciones, se amontonan hacia un mismo lado. Ethayarajh (2019) mostró que las representaciones contextuales de BERT, ELMo y GPT-2 no son isótropas en ninguna capa. Consecuencia práctica: dos textos que no tienen nada que ver pueden dar coseno 0,5 y no 0. Un coseno no es una probabilidad, y un umbral como «más de 0,8 es relevante» solo vale para un modelo y unos datos; tiene que calibrarse con ejemplos. Restar el vector medio del corpus (centrar) devuelve el coseno promedio a 0, como muestra el código.\n\n**3. En alta dimensión las distancias se parecen entre sí.** Con datos sin estructura, a medida que crece la dimensión la distancia al vecino más cercano y al más lejano tienden a igualarse: es la **maldición de la dimensionalidad**. La búsqueda semántica funciona porque los embeddings reales **no** llenan el espacio: viven cerca de una estructura de pocas dimensiones efectivas (en el código, 24 de 256). Eso es también lo que permite comprimirlos.\n\n**Dimensiones sin nombre.** Cada coordenada de un embedding no significa nada por sí sola (E-013 lo advierte). El significado está en las posiciones relativas: quién queda cerca de quién."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "Distancia y coseno con vectores unitarios",
+      "tex": "\\lVert \\mathbf{a}-\\mathbf{b}\\rVert^{2} = \\lVert \\mathbf{a}\\rVert^{2} + \\lVert \\mathbf{b}\\rVert^{2} - 2\\,\\mathbf{a}^{\\top}\\mathbf{b} = 2 - 2\\cos(\\mathbf{a},\\mathbf{b}) \\quad \\text{si } \\lVert \\mathbf{a}\\rVert = \\lVert \\mathbf{b}\\rVert = 1",
+      "pie": "Como la distancia es una función decreciente del coseno, el vecino más cercano por distancia es el de mayor coseno."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Cómo se elige un modelo de embeddings",
+      "md": "E-013 y C-0605 te dieron los criterios básicos (idioma, dimensión, costo, local o por API). A nivel de diseño de producto hay que sumar estos:\n\n**Benchmarks, leídos con cuidado.** **MTEB** (*Massive Text Embedding Benchmark*, Muennighoff, Tazi, Magne y Reimers, 2022) evalúa modelos en 8 tipos de tarea (entre ellas clasificación, clustering, reordenamiento, similitud semántica y recuperación), 58 conjuntos de datos y 112 idiomas. Su conclusión principal es la que más importa: **ningún método domina en todas las tareas**. Mirá la columna de la tarea que te toca (recuperación, si vas a hacer RAG) y en tu idioma, no el promedio general, y después medí con tus propias preguntas (C-0604 y C-0605 muestran cómo).\n\n**Prefijos de consulta y documento.** Algunos modelos se entrenaron con marcas distintas para cada lado. La ficha de *multilingual-e5-large* en Hugging Face pide empezar cada entrada con «query: » o «passage: » (también en español), usar «query: » en los dos lados para tareas simétricas, y advierte que sin los prefijos el rendimiento baja. Olvidarlos es uno de los errores más comunes y no da ningún error: solo peores resultados.\n\n**Largo máximo de entrada.** Ese mismo modelo produce vectores de 1024 dimensiones con 24 capas y **trunca** lo que pasa de 512 tokens. Un chunk de 2.000 tokens se embebe sin aviso usando solo su comienzo: el tamaño de chunk (C-6208) tiene que respetar el largo del modelo.\n\n**Dimensión y compresión.** Más dimensiones, más memoria por vector y búsquedas más lentas. Dos técnicas cambian esa cuenta:\n\n- **Embeddings Matryoshka** (Kusupati y otros, 2022): se entrena para que los primeros d componentes ya sean un buen embedding por sí solos, como muñecas rusas una dentro de otra. Podés truncar el vector sin reentrenar. En ImageNet-1K reportan embeddings hasta 14 veces más chicos con la misma exactitud y búsquedas hasta 14 veces más rápidas. Ojo: truncar un modelo **que no se entrenó así** degrada mucho (lo mide el código).\n- **Cuantización**: guardar cada componente en un byte (int8) o en un bit (cuantización binaria) en lugar de 4 bytes. El binario ocupa 32 veces menos y pierde bastante recall solo, pero sirve como primer filtro: se traen 100 candidatos por distancia de Hamming y se **reordenan** con los vectores completos.\n\n**Cambiar de modelo es reembeber todo.** Los vectores de dos modelos viven en espacios distintos y no se comparan (C-6208). Guardá con cada vector el nombre y la versión del modelo.\n\n**Ajustar el modelo a tu dominio.** Si tenés pares propios (preguntas reales y el documento que las respondió), podés continuar el entrenamiento contrastivo de un modelo abierto con la misma pérdida del código. Suele rendir cuando el vocabulario es muy específico (códigos internos, jerga técnica); medilo contra el modelo sin ajustar con un set de preguntas que no se usó para entrenar."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Criterios para elegir un modelo de embeddings",
+      "columnas": [
+        "Criterio",
+        "Qué mirar",
+        "Error típico"
+      ],
+      "filas": [
+        [
+          "Tarea",
+          "La columna de MTEB de tu tarea (recuperación, clustering, similitud) y en tu idioma",
+          "Elegir por el promedio general del ranking"
+        ],
+        [
+          "Idioma",
+          "Que esté entrenado con español o sea multilingüe",
+          "Usar un modelo solo en inglés con documentos en español"
+        ],
+        [
+          "Asimetría",
+          "Si pide prefijos distintos para consulta y documento",
+          "Embeber todo sin prefijos y no notar la caída"
+        ],
+        [
+          "Largo máximo",
+          "Tokens que acepta antes de truncar (por ejemplo 512)",
+          "Chunks más largos que el modelo: se pierde el final sin aviso"
+        ],
+        [
+          "Dimensión",
+          "Memoria por vector y si admite truncado tipo Matryoshka",
+          "Truncar un modelo que no se entrenó para eso"
+        ],
+        [
+          "Métrica",
+          "Si espera coseno o producto escalar, y si los vectores salen normalizados",
+          "Configurar la base con otra métrica que la del modelo"
+        ],
+        [
+          "Dónde corre",
+          "API (datos salen de tu red) o local (costo de GPU o CPU)",
+          "Mandar datos personales a una API sin revisarlo (C-6207)"
+        ],
+        [
+          "Tus datos",
+          "Recall@k con 20 a 50 preguntas propias con respuesta conocida",
+          "Decidir sin medir con preguntas reales"
+        ]
+      ]
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "geometria_y_compresion.py",
+      "lenguaje": "python",
+      "codigo": "# Geometría y compresión de embeddings: normalizar, centrar, truncar y cuantizar (vectores sintéticos)\nimport numpy as np\n\nrng = np.random.default_rng(1)\nN, D, K = 4000, 256, 10\n# Documentos con estructura: 40 grupos en un subespacio de 24 dimensiones, más ruido, más un\n# \"desplazamiento común\" (todos los vectores comparten una dirección: la anisotropía)\ncentros = rng.normal(size=(40, 24))\nbase = centros[rng.integers(40, size=N)] + 0.6 * rng.normal(size=(N, 24))\nmezcla = np.linalg.qr(rng.normal(size=(D, D)))[0][:, :24]       # 24 direcciones al azar del espacio\nX = base @ mezcla.T + 0.15 * rng.normal(size=(N, D))\ncomun = rng.normal(size=D); comun /= np.linalg.norm(comun)\nX = X + 6.0 * comun                                               # todos corridos hacia el mismo lado\nQ = X[:200] + 0.3 * rng.normal(size=(200, D))                    # consultas: documentos con ruido\n\ndef unit(M):\n    return M / np.linalg.norm(M, axis=1, keepdims=True)\n\ndef topk(Qm, Xm, k=K):\n    return np.argsort(-(Qm @ Xm.T), axis=1)[:, :k]\n\ndef recall(aprox, exacto):\n    return np.mean([len(set(a) & set(e)) / K for a, e in zip(aprox, exacto)])\n\nXu, Qu = unit(X), unit(Q)\nexacto = topk(Qu, Xu)\na, b = Xu[5], Xu[17]\nprint(f\"Con vectores unitarios: ‖a−b‖² = {np.sum((a-b)**2):.4f} y 2−2·cos = {2 - 2*a@b:.4f}\")\npares = rng.integers(N, size=(2000, 2))\nprint(f\"Coseno promedio entre documentos al azar: {np.mean(np.sum(Xu[pares[:,0]]*Xu[pares[:,1]],1)):.2f} (anisotropía)\")\nmu = X.mean(0)\nXc = unit(X - mu)\nprint(f\"Después de restar el vector medio:         {np.mean(np.sum(Xc[pares[:,0]]*Xc[pares[:,1]],1)):.2f}\")\n\n# Truncar: sin orden (primeras dimensiones tal cual) contra con orden por varianza (lo que busca Matryoshka)\n_, _, Vt = np.linalg.svd(X, full_matrices=False)   # una rotación: no cambia cosenos con todas las dims\nXr, Qr = X @ Vt.T, Q @ Vt.T\nprint(\"dims | recall@10 truncando sin orden | ordenadas por varianza | bytes por vector (float32)\")\nfor d in (16, 32, 64, 256):\n    r1 = recall(topk(unit(Q[:, :d]), unit(X[:, :d])), exacto)\n    r2 = recall(topk(unit(Qr[:, :d]), unit(Xr[:, :d])), exacto)\n    print(f\"{d:4d} | {r1:29.2f} | {r2:22.2f} | {4*d:5d}\")\n\n# Cuantizar: int8 por dimensión y binario (signo) con reordenamiento de los 100 primeros\nlo, hi = Xu.min(0), Xu.max(0)\nX8 = np.round((Xu - lo) / (hi - lo) * 255).astype(np.uint8)\nXd = X8 * (hi - lo) / 255 + lo\nprint(f\"int8:            recall@10 = {recall(topk(Qu, Xd), exacto):.2f}, {D} bytes por vector\")\nXcu, Qcu = unit(X - mu), unit(Q - mu)\nXb, Qb = Xcu > 0, Qcu > 0\nham = (Qb[:, None, :] != Xb[None, :, :]).sum(2)\ncand = np.argsort(ham, axis=1)[:, :100]\nrer = [c[np.argsort(-(Xu[c] @ q))][:K] for c, q in zip(cand, Qu)]\nprint(f\"binario solo:    recall@10 = {recall(np.argsort(ham, axis=1)[:, :K], exacto):.2f}, {D//8} bytes por vector\")\nprint(f\"binario + rerank de 100 con float: recall@10 = {recall(rer, exacto):.2f}\")",
+      "salida": "Con vectores unitarios: ‖a−b‖² = 1.2975 y 2−2·cos = 1.2975\nCoseno promedio entre documentos al azar: 0.51 (anisotropía)\nDespués de restar el vector medio:         0.00\ndims | recall@10 truncando sin orden | ordenadas por varianza | bytes por vector (float32)\n  16 |                          0.20 |                   0.52 |    64\n  32 |                          0.33 |                   0.75 |   128\n  64 |                          0.45 |                   0.76 |   256\n 256 |                          1.00 |                   1.00 |  1024\nint8:            recall@10 = 0.99, 256 bytes por vector\nbinario solo:    recall@10 = 0.46, 32 bytes por vector\nbinario + rerank de 100 con float: recall@10 = 0.99",
+      "pie": "Vectores sintéticos de 256 dimensiones con estructura en 24 direcciones y un desplazamiento común. La referencia es el top 10 por coseno con los vectores completos en float."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Lectura del segundo código",
+      "md": "- **La identidad ‖a − b‖² = 2 − 2·cos** se cumple al decimal: normalizar y usar distancia euclídea es lo mismo que usar coseno.\n- **Anisotropía.** Por el desplazamiento común, dos documentos al azar tienen coseno promedio 0,51. Centrando, baja a 0. Si un día ves que todo da «parecido», mirá esto antes de culpar al modelo.\n- **Truncar sin orden es caro**: con las primeras 32 dimensiones tal cual, el recall@10 cae a 0,33. Si primero se rota el espacio para que las primeras dimensiones sean las de mayor varianza (una aproximación casera a lo que Matryoshka logra entrenando), 32 dimensiones conservan 0,75. Con todas las dimensiones los dos dan 1,00, porque una rotación no cambia los cosenos.\n- **int8 casi no pierde** (0,99) y ocupa 4 veces menos. **El binario solo** se queda en 0,46 con 32 bytes por vector, pero **con reordenamiento** de 100 candidatos vuelve a 0,99: guardás los bits en memoria para filtrar rápido y los vectores completos en disco para reordenar.\n\nEstas cifras son de datos sintéticos: el orden de magnitud de cada efecto es el que vas a ver en la práctica, pero los números exactos hay que medirlos con tu modelo y tus documentos."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Memoria por vector y recall@10 medidos en el código",
+      "columnas": [
+        "Representación",
+        "Bytes por vector",
+        "Recall@10"
+      ],
+      "filas": [
+        [
+          "float32, 256 dimensiones",
+          "1024",
+          "1,00"
+        ],
+        [
+          "float32, 32 dimensiones ordenadas por varianza",
+          "128",
+          "0,75"
+        ],
+        [
+          "float32, 32 primeras dimensiones sin orden",
+          "128",
+          "0,33"
+        ],
+        [
+          "int8, 256 dimensiones",
+          "256",
+          "0,99"
+        ],
+        [
+          "binario, 256 bits",
+          "32",
+          "0,46"
+        ],
+        [
+          "binario + reordenamiento de 100 con float32",
+          "32 en memoria (más los float32 aparte)",
+          "0,99"
+        ]
+      ],
+      "pie": "Calculado con el segundo código de la lección (semilla 1, 4.000 documentos, 200 consultas)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Por qué los vectores hacen posible la búsqueda semántica (y dónde no alcanzan)",
+      "md": "Juntando las piezas: un bi-codificador entrenado con pares lleva textos de **igual significado** al mismo lugar del espacio aunque usen palabras distintas; con vectores normalizados, «parecido» es «mayor coseno»; y como los documentos se codifican una sola vez, buscar es encontrar los vectores más cercanos al de la pregunta. Eso es la **búsqueda semántica** de E-013, y lo que la vuelve rápida a escala es un índice aproximado (L-645).\n\nDónde no alcanza, y qué se hace:\n\n- **Códigos, números de pieza y nombres raros.** El modelo no distingue bien «E-102» de «E-120». Se combina con búsqueda léxica (BM25, L-664) en una **búsqueda híbrida** (E-016).\n- **Negaciones y detalles finos.** «Productos sin gluten» y «productos con gluten» quedan cerca. Un **reordenador** con codificador cruzado (C-6211) lee pregunta y documento juntos y corrige.\n- **Siempre devuelve k resultados.** Aunque nada sea relevante, el top-k existe. Hace falta un umbral calibrado o un paso que verifique (L-942).\n- **Preguntas de cálculo.** «¿Cuánto vendimos en marzo?» no se responde por parecido sino con una consulta a la base (L-646)."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Errores comunes",
+      "columnas": [
+        "Error",
+        "Qué pasa",
+        "Cómo evitarlo"
+      ],
+      "filas": [
+        [
+          "Promediar vectores de palabras para tener uno de frase",
+          "Se pierde el orden y el sentido de la frase",
+          "Usar un modelo de embeddings de frases entrenado con pares"
+        ],
+        [
+          "Leer el coseno como probabilidad",
+          "Umbrales que no significan nada en otro modelo",
+          "Calibrar el umbral con ejemplos etiquetados de tu dominio"
+        ],
+        [
+          "Olvidar los prefijos que pide el modelo",
+          "Resultados peores sin ningún error",
+          "Leer la ficha del modelo y testear con y sin prefijo"
+        ],
+        [
+          "Chunks más largos que el máximo del modelo",
+          "El final del chunk no entra en el vector",
+          "Medir en tokens y cortar por debajo del largo máximo"
+        ],
+        [
+          "Lotes con preguntas duplicadas al ajustar",
+          "Falsos negativos: se separan textos que deberían estar juntos",
+          "Armar lotes sin duplicados o filtrar negativos demasiado parecidos"
+        ],
+        [
+          "Truncar o cuantizar sin medir",
+          "Recall que cae sin que nadie lo note",
+          "Medir recall@k contra los vectores completos antes de cambiar"
+        ]
+      ]
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: temperatura, lote y compresión",
+      "md": "Con los dos códigos de la lección.\n\n**Solución propuesta.** (1) Con τ = 1 el modelo aprende más lento: la pérdida no puede bajar mucho porque los cosenos están entre −1 y 1 y la softmax no llega a concentrarse, y los negativos fáciles reciben casi tanto gradiente como los difíciles (como en el ejemplo resuelto). (2) Con B = 4 la pérdida de partida es log 4 ≈ 1,39 y la tarea es más fácil, así que cada paso enseña menos: hace falta más pasos para el mismo recall. (3) Si un lote repite tema, el documento repetido es positivo para una fila y negativo para la otra: el gradiente empuja en sentidos opuestos y el recall final baja o se vuelve inestable. (4) En el segundo código, con binario + reordenamiento de 20 candidatos el recall baja respecto de 100; el punto justo es el menor número de candidatos que mantiene el recall que necesitás. (5) La pregunta corta y el párrafo largo hacen la tarea asimétrica: con un modelo tipo E5 usás «query: » para la pregunta y «passage: » para los documentos.",
+      "pasos": [
+        "Cambiá τ de 0,1 a 1 en paso() y compará la pérdida y el recall@1 a los 25 y a los 100 pasos.",
+        "Bajá el lote a B = 4 y explicá por qué la pérdida de partida y el aprendizaje cambian.",
+        "Hacé que los lotes puedan repetir temas (rng.integers en lugar de rng.permutation) y observá el efecto de los falsos negativos.",
+        "En el segundo código, reordená solo 20 candidatos en lugar de 100 y medí el recall.",
+        "Para un buscador de preguntas frecuentes con un modelo que pide prefijos, decí qué prefijo va en cada lado y por qué."
+      ]
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Un embedding de frases se **aprende**: un **bi-codificador** codifica pregunta y documento por separado, hace pooling y normaliza, y la pérdida **InfoNCE** usa los otros documentos del lote como negativos gratis, empujando más fuerte contra los que se parecen (la derivada es π − 1 para el positivo y π para cada negativo, escalada por la temperatura). El resultado es un **espacio** donde, con vectores unitarios, coseno, producto escalar y distancia dan el mismo orden; suele ser anisótropo, así que los cosenos se calibran y no se leen como probabilidades. Para elegir modelo mirás la tarea en MTEB, los prefijos, el largo máximo y la dimensión, y comprimís con **Matryoshka** o **cuantización** midiendo el recall. Sobre esa base se apoya la búsqueda semántica, que se completa con búsqueda híbrida, reordenamiento y umbrales."
+    }
+  ],
+  "resumen": [
+    "Un **bi-codificador** codifica cada texto por separado y compara vectores con coseno; un **codificador cruzado** lee los dos textos juntos, es más preciso y sirve para reordenar pocos candidatos.",
+    "El vector de un texto sale de hacer **pooling** de los vectores de sus tokens (CLS o promedio) y casi siempre se normaliza a largo 1.",
+    "La pérdida **InfoNCE** trata cada pregunta como una clasificación entre los B documentos del lote; su derivada sube el positivo y baja cada negativo en proporción a su probabilidad.",
+    "La **temperatura** decide a quién se castiga: baja concentra el gradiente en los negativos difíciles; con modelo ignorante la pérdida vale log B.",
+    "Con vectores unitarios, ‖a − b‖² = 2 − 2·cos: coseno, producto escalar y distancia dan el mismo orden. Los embeddings suelen ser **anisótropos**, así que los umbrales se calibran.",
+    "Para elegir modelo: la tarea en **MTEB**, el idioma, los **prefijos** de consulta y documento, el **largo máximo** y la dimensión; para comprimir, **Matryoshka** y **cuantización** int8 o binaria con reordenamiento, siempre midiendo recall."
+  ],
+  "glosario": [
+    {
+      "es": "Embedding",
+      "en": "embedding",
+      "def": "Vector de números que representa un texto de modo que textos de significado parecido quedan cerca."
+    },
+    {
+      "es": "Bi-codificador",
+      "en": "bi-encoder",
+      "def": "Arquitectura que codifica pregunta y documento por separado y los compara con el coseno de sus vectores."
+    },
+    {
+      "es": "Aprendizaje contrastivo",
+      "en": "contrastive learning",
+      "def": "Entrenamiento que acerca pares relacionados y aleja pares no relacionados en el espacio de representación."
+    },
+    {
+      "es": "InfoNCE",
+      "en": "InfoNCE loss",
+      "def": "Pérdida contrastiva que trata cada positivo como la clase correcta de una softmax entre él y varios negativos."
+    },
+    {
+      "es": "Pooling",
+      "en": "pooling",
+      "def": "Paso que resume los vectores de todos los tokens en uno solo, por ejemplo promediándolos."
+    },
+    {
+      "es": "Similitud coseno",
+      "en": "cosine similarity",
+      "def": "Coseno del ángulo entre dos vectores; con vectores unitarios es su producto escalar."
+    },
+    {
+      "es": "Truncamiento de dimensiones",
+      "en": "dimension truncation (Matryoshka)",
+      "def": "Quedarse con los primeros componentes de un embedding entrenado tipo Matryoshka para ahorrar memoria."
+    },
+    {
+      "es": "Cuantización binaria",
+      "en": "binary quantization",
+      "def": "Guardar cada componente de un vector como un bit según su signo."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "¿Por qué los sistemas de recuperación usan bi-codificadores para buscar y dejan el codificador cruzado para el final?",
+      "opciones": [
+        "Porque el bi-codificador es siempre más preciso",
+        "Porque los vectores de documentos se calculan una vez y se reutilizan",
+        "Porque el codificador cruzado no funciona en español",
+        "Porque el codificador cruzado no usa transformers"
+      ],
+      "correcta": 1,
+      "explicacion": "El bi-codificador produce vectores reutilizables: los documentos se codifican una sola vez. El codificador cruzado es más preciso pero hay que correrlo por cada par, así que se usa para reordenar pocos candidatos."
+    },
+    {
+      "pregunta": "En InfoNCE con un modelo que todavía no aprendió nada (todas las similitudes iguales) y lotes de 32, ¿cuánto vale la pérdida?",
+      "opciones": [
+        "0",
+        "1",
+        "log 32 ≈ 3,47",
+        "32"
+      ],
+      "correcta": 2,
+      "explicacion": "Cada fila es una apuesta uniforme entre 32 documentos: la probabilidad del correcto es 1/32 y la pérdida −log(1/32) = log 32."
+    },
+    {
+      "pregunta": "¿Qué efecto tiene bajar la temperatura τ de 1 a 0,1?",
+      "opciones": [
+        "Concentra el gradiente en los negativos más parecidos al positivo",
+        "Reparte el gradiente igual entre todos los negativos",
+        "Elimina la necesidad de negativos en el lote",
+        "Hace que los vectores dejen de estar normalizados"
+      ],
+      "correcta": 0,
+      "explicacion": "Dividir por un τ chico estira las diferencias antes de la softmax, que se acerca a un máximo: el negativo difícil se lleva casi todo el empujón, como en el ejemplo resuelto."
+    },
+    {
+      "pregunta": "Dos documentos sin relación dan coseno 0,55 con tu modelo. ¿Qué es lo más probable?",
+      "opciones": [
+        "Que el modelo esté roto y haya que cambiarlo",
+        "Que los documentos sean en realidad paráfrasis",
+        "Que el espacio sea anisótropo: hay que calibrar umbrales",
+        "Que falte normalizar las consultas a largo 2"
+      ],
+      "correcta": 2,
+      "explicacion": "Los embeddings suelen amontonarse hacia una dirección (anisotropía), así que cosenos altos entre textos no relacionados son normales. Los umbrales se calibran con ejemplos; centrar los vectores también ayuda."
+    },
+    {
+      "pregunta": "Querés guardar vectores de 1024 dimensiones en 256. ¿Cuándo podés truncar sin reentrenar y sin perder mucho?",
+      "opciones": [
+        "Siempre, porque las últimas dimensiones son ruido",
+        "Si el modelo se entrenó con Matryoshka",
+        "Nunca: hay que reembeber con otro modelo",
+        "Solo si los vectores están en int8"
+      ],
+      "correcta": 1,
+      "explicacion": "Un modelo entrenado con Matryoshka concentra la información en los primeros componentes. Truncar un modelo que no se entrenó así degrada mucho, como mide el segundo código (0,33 contra 0,75 con 32 dimensiones)."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Reimers y Gurevych (2019). Sentence-BERT: Sentence Embeddings using Siamese BERT-Networks. arXiv:1908.10084",
+      "url": "https://arxiv.org/abs/1908.10084"
+    },
+    {
+      "nombre": "van den Oord, Li y Vinyals (2018). Representation Learning with Contrastive Predictive Coding (sección 2.3, InfoNCE). arXiv:1807.03748",
+      "url": "https://arxiv.org/pdf/1807.03748"
+    },
+    {
+      "nombre": "Karpukhin y otros (2020). Dense Passage Retrieval for Open-Domain Question Answering. arXiv:2004.04906",
+      "url": "https://arxiv.org/abs/2004.04906"
+    },
+    {
+      "nombre": "Wang y otros (2022). Text Embeddings by Weakly-Supervised Contrastive Pre-training (E5). arXiv:2212.03533",
+      "url": "https://arxiv.org/abs/2212.03533"
+    },
+    {
+      "nombre": "Muennighoff, Tazi, Magne y Reimers (2022). MTEB: Massive Text Embedding Benchmark. arXiv:2210.07316",
+      "url": "https://arxiv.org/abs/2210.07316"
+    },
+    {
+      "nombre": "Kusupati y otros (2022). Matryoshka Representation Learning. arXiv:2205.13147",
+      "url": "https://arxiv.org/abs/2205.13147"
+    },
+    {
+      "nombre": "Ethayarajh (2019). How Contextual are Contextualized Word Representations? arXiv:1909.00512",
+      "url": "https://arxiv.org/abs/1909.00512"
+    },
+    {
+      "nombre": "Hugging Face: ficha del modelo intfloat/multilingual-e5-large",
+      "url": "https://huggingface.co/intfloat/multilingual-e5-large"
+    },
+    {
+      "nombre": "LIDR: Máster AI Engineering (Sesión 07, Embeddings y representación vectorial)",
+      "url": "https://www.lidr.co/ai-engineering/"
+    }
+  ],
+  "verificado": "2026-12-25"
+}

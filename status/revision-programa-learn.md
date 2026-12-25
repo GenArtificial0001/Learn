@@ -25,11 +25,11 @@ Se revisa tema por tema, por tandas de hasta 40 temas de un mismo programa (data
 
 ## Avance
 
-Temas a revisar: 3897 (más 67 requisitos administrativos que no se revisan). Revisados: 1105.
+Temas a revisar: 3897 (más 67 requisitos administrativos que no se revisan). Revisados: 1229.
 
 | Escalón | Temas | Revisados |
 |---|---|---|
-| maestrias | 496 | 372 |
+| maestrias | 496 | 496 |
 | posgrados | 456 | 456 |
 | doctorado | 237 | 237 |
 | universitario | 747 | 10 |
@@ -37,7 +37,7 @@ Temas a revisar: 3897 (más 67 requisitos administrativos que no se revisan). Re
 | terciario | 218 | 10 |
 | cursos | 1520 | 10 |
 
-Resultados: completo: 338, superficial: 279, mal_vinculado: 462, sin_leccion: 26.
+Resultados: completo: 400, superficial: 298, mal_vinculado: 505, sin_leccion: 26.
 
 ## Tandas
 
@@ -188,10 +188,10 @@ Resultados: completo: 338, superficial: 279, mal_vinculado: 462, sin_leccion: 26
 | cursos-52 | hugging-face-robotics-course | 35 | pendiente |  |
 | cursos-53 | upenn-robotics-specialization | 26 | pendiente |  |
 | cursos-54 | northwestern-modern-robotics | 25 | pendiente |  |
-| maestrias-17 | lidr-master-ai-engineering | 40 | en curso | Claude Duet |
-| maestrias-18 | lidr-master-ai-engineering | 40 | en curso | Claude Duet |
-| maestrias-19 | lidr-master-ai-engineering | 40 | en curso | Claude Duet |
-| maestrias-20 | lidr-master-ai-engineering | 4 | en curso | Claude Duet |
+| maestrias-17 | lidr-master-ai-engineering | 40 | hecha | Claude Duet |
+| maestrias-18 | lidr-master-ai-engineering | 40 | hecha | Claude Duet |
+| maestrias-19 | lidr-master-ai-engineering | 40 | hecha | Claude Duet |
+| maestrias-20 | lidr-master-ai-engineering | 4 | hecha | Claude Duet |
 
 ## Incompletos (numerados)
 
@@ -287,12 +287,7 @@ Las lecciones nuevas de esta revisión usan los ids L-500 a L-999 (tipo temario)
 
 ## Repetidos para unir (cada tema tiene que quedar escrito una sola vez)
 
-- Método de los momentos y sesgo, varianza y ECM: están en L-070 (ampliación de posgrados-03) y en L-862. Dejar el desarrollo en una y remitir desde la otra.
-- Componentes fuertemente conexas con Kosaraju: en C-5101 (Stanford CS 161) y en L-820. Dejar el desarrollo en L-820 y remitir desde C-5101.
-- Proceso de decisión y Langevin: L-603 y L-701 repiten dinámica de Langevin; GP-UCB está en L-604 y L-701. Revisar y remitir.
-- Árbol LSM: está en C-5802 (ETH Big Data) y en L-771 (NoSQL). Dejar el desarrollo en L-771 y remitir desde C-5802.
-- Luminosidad de viridis contra jet: está en C-5504 y en C-3636. Dejar una sola versión y remitir desde la otra.
-- Máquina de Boltzmann: L-603 (RBM y divergencia contrastiva) y L-606 (redes conexionistas clásicas). Dejar el desarrollo de la RBM en L-603 y remitir desde L-606.
+- Cuantización de producto e IVF: están en C-1602 (ampliación de CMU) y en L-645 (bases vectoriales por dentro); la cuantización con rescoring también en L-667. Dejar el desarrollo en L-645 y remitir desde C-1602 y L-667.
 
 ## Decisiones del responsable
 
@@ -302,6 +297,7 @@ Las lecciones nuevas de esta revisión usan los ids L-500 a L-999 (tipo temario)
 - 24/12/2026: criterio para entrar al Programa de Estudio Learn: el conocimiento necesario para ser experto, venga de donde venga (Platzi, AWS o cualquier curso). Se deja afuera solo lo que no hace falta para ser experto; si hay un concepto detrás de un paso de producto, se escribe el concepto.
 - 25/12/2026: maestrías (372 temas) y posgrados (456 temas) revisados y escritos por completo (1.85.0 a 1.91.0). Sigue doctorado.
 - 25/12/2026: doctorado (237 temas) revisado y escrito por completo (1.93.0 y 1.94.0). Sigue universitario cuando el responsable lo pida.
+- 25/12/2026: se unieron los 6 temas repetidos (L-862, L-820, L-603, L-604, L-771 y C-3636 quedan con el desarrollo; las otras remiten). Se revisó el Máster AI Engineering de LIDR que sumó la otra IA (1.95.0). Sigue grado.
 
 ## Espera decisión del responsable
 
@@ -309,4 +305,4 @@ Las lecciones nuevas de esta revisión usan los ids L-500 a L-999 (tipo temario)
 
 ## Próximo paso
 
-El responsable pidió terminar doctorado (hecho). Lo siguiente, cuando lo pida: tomar la tanda universitario-01 (universitario) con `python3 tools/revision_programa.py tomar universitario-01 --por "<nombre>"`, subir solo el status, y revisar y escribir sus temas como dice el método. Al terminar: `cargar` los resultados, validar, subir y dejar este archivo actualizado. También quedan los repetidos para unir.
+Tomar la tanda universitario-01 con `python3 tools/revision_programa.py tomar universitario-01 --por "<nombre>"`, subir solo el status, y revisar y escribir sus temas como dice el método. Al terminar: `cargar` los resultados, validar, subir y dejar este archivo actualizado.

@@ -1,0 +1,368 @@
+{
+  "id": "L-646",
+  "titulo": "Conectar un LLM a una base de datos: consultas fijas como herramientas, texto a SQL con esquema relevante, guardas de solo lectura y evaluación por ejecución",
+  "subtitulo": "Para que los números del asistente salgan de la base y no de la imaginación del modelo, sin abrirle la puerta a borrar datos ni a ver lo que no corresponde.",
+  "modulo": "Aplicaciones con LLM: APIs y prompting",
+  "minutos": 50,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Distinguir cuándo exponer una consulta fija como herramienta y cuándo usar texto a SQL.",
+    "Armar el prompt de texto a SQL con vinculación al esquema, valores de ejemplo y un bucle de autocorrección.",
+    "Implementar guardas independientes del modelo: solo lectura, lista blanca de columnas, una sentencia y topes.",
+    "Evaluar un sistema de texto a SQL con exactitud por ejecución y detectar las fallas silenciosas."
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Los datos de la empresa no están en un PDF",
+      "md": "Los programas de AI Engineering piden conectar el asistente con **bases de datos** como una de las fuentes de contexto dinámico, junto con adjuntos y búsqueda web (por ejemplo, la Sesión 05 del Máster AI Engineering de LIDR). C-6206 lo presenta en un párrafo; esta lección lo desarrolla completo, porque es donde más se equivocan los sistemas en producción: la respuesta a «¿cuánto facturamos en Córdoba?» **no se busca por parecido** (L-644 y L-645) ni se le pide de memoria al modelo. Sale de una consulta a la base, y el modelo solo la redacta. C-6207 llegó a la misma conclusión desde los datos: para preguntas de cálculo sobre tablas, la arquitectura es SQL, no RAG.\n\nHay dos patrones, muy distintos en riesgo:\n\n1. **Consultas fijas como herramientas.** El equipo escribe la consulta («los pedidos de este cliente, con este estado») y la expone como una herramienta con parámetros (C-2605). El modelo elige la herramienta y los parámetros; el servidor completa lo que no le corresponde elegir al modelo, como el id del usuario de la sesión.\n2. **Texto a SQL.** El modelo **escribe** la consulta a partir de la pregunta y del esquema. Sirve para preguntas de análisis que nadie anticipó, y exige defensa en profundidad: conexión de solo lectura, lista blanca de tablas y columnas, una sola sentencia, topes de filas y de tiempo, y evaluación por ejecución.\n\nVas a programar los dos con `sqlite3` de la biblioteca estándar y un modelo simulado que se equivoca a propósito, para ver cada guarda en acción."
+    },
+    {
+      "tipo": "analogia",
+      "titulo": "El cajero y la llave de la bóveda",
+      "md": "En un banco, el cliente no entra a la bóveda: le pide al cajero «quiero sacar 5.000 de mi cuenta». El cajero tiene **operaciones fijas** (depósito, extracción, saldo), cada una con sus controles, y la cuenta sale de tu tarjeta, no de lo que vos digas. Ese es el patrón de consultas fijas.\n\nAhora imaginá un analista que necesita preguntas nuevas todos los días. Darle la llave de la bóveda sería una locura; lo razonable es darle acceso a una **sala de consulta**: puede mirar planillas de solo lectura, no las que tienen datos personales, con un horario y sin sacar nada. Ese es el texto a SQL bien hecho: el modelo es el analista creativo, y las guardas son las paredes de la sala. No confiás en que el analista se porte bien; diseñás la sala para que portarse mal no tenga efecto."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Del pedido en lenguaje natural a la respuesta con números de la base",
+      "mermaid": "flowchart TD\n  P[\"Pregunta del usuario\"] --> R{\"¿Es una pregunta repetible?\"}\n  R -- sí --> T[\"Herramienta con consulta fija y parámetros\"]\n  T --> S[\"Servidor agrega el usuario de la sesión\"]\n  R -- no --> E[\"Elegir tablas relevantes y armar el esquema\"]\n  E --> G[\"LLM escribe un SELECT\"]\n  G --> V{\"¿Una sola sentencia y autorizada?\"}\n  V -- no --> X[\"Error devuelto al LLM\"]\n  X --> G\n  V -- sí --> C[\"Conexión de solo lectura con topes de filas y tiempo\"]\n  S --> C\n  C --> F[\"Filas\"]\n  F --> W[\"LLM redacta con los números de las filas\"]",
+      "pie": "Las dos ramas terminan en la misma conexión de solo lectura: aunque una herramienta fija tenga un bug, no puede escribir."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Patrón A: consultas fijas expuestas como herramientas",
+      "md": "Para las preguntas que se repiten («¿dónde está mi pedido?», «¿cuántos días de vacaciones me quedan?»), la mejor consulta es la que escribió una persona, revisó otra y tiene tests. El modelo solo decide **cuál** usar y con qué parámetros, a través del mecanismo de herramientas de la API (C-2605 muestra el bucle completo).\n\nTres reglas:\n\n- **Parámetros, nunca texto pegado.** La documentación de `sqlite3` de Python advierte que armar SQL con formato de strings es vulnerable a **inyección SQL**: un valor como `' OR TRUE; --` convierte un filtro en «traé todo». Con marcadores (`?` o `:nombre`) el valor viaja como **dato**. En el código, el estado `x' OR '1'='1` no devuelve nada, en lugar de devolver todos los pedidos.\n- **Lo que define permisos lo pone el servidor.** El id del usuario no es un parámetro de la herramienta que el modelo pueda elegir: lo agrega el servidor desde la sesión, como en C-6206. Si el modelo pudiera pasar `usuario_id=2`, un usuario podría pedirle «mostrame los pedidos del cliente 2».\n- **Herramientas chicas y con nombre claro.** `mis_pedidos(estado)` es mejor que `consultar(sql)`. Una herramienta genérica que recibe SQL ya no es el patrón A: es texto a SQL disfrazado, sin las guardas del patrón B."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "llm_y_base_de_datos.py",
+      "lenguaje": "python",
+      "codigo": "# Un LLM frente a una base de datos: consulta fija como herramienta y texto a SQL con guardas (sqlite3)\nimport os, sqlite3, tempfile, time\n\nruta = os.path.join(tempfile.mkdtemp(), \"tienda.db\")\ndb = sqlite3.connect(ruta)\ndb.executescript(\"\"\"\nCREATE TABLE clientes (id INTEGER PRIMARY KEY, nombre TEXT, email TEXT, provincia TEXT);\nCREATE TABLE pedidos (id INTEGER PRIMARY KEY, cliente_id INTEGER REFERENCES clientes(id),\n                      fecha TEXT, estado TEXT, total REAL);\nINSERT INTO clientes VALUES (1,'Ana','ana@ej.com','Córdoba'),(2,'Bruno','bruno@ej.com','Salta'),(3,'Carla','carla@ej.com','Córdoba');\nINSERT INTO pedidos VALUES (10,1,'2026-11-02','entregado',12000),(11,1,'2026-12-01','enviado',8500),\n  (12,2,'2026-11-20','entregado',30000),(13,3,'2026-12-03','en preparación',4200),(14,3,'2026-12-10','entregado',9900);\n\"\"\")\ndb.commit(); db.close()\n\n# Patrón A: consulta fija, escrita por el equipo, con el usuario de la sesión como parámetro\ndef mis_pedidos(usuario_id, estado=None):\n    con = sqlite3.connect(f\"file:{ruta}?mode=ro\", uri=True)\n    sql = \"SELECT id, fecha, estado, total FROM pedidos WHERE cliente_id = ?\"\n    args = [usuario_id]\n    if estado:\n        sql += \" AND estado = ?\"; args.append(estado)\n    return con.execute(sql, args).fetchall()\nprint(\"Herramienta mis_pedidos(1):\", mis_pedidos(1))\nprint(\"Inyección en el parámetro:\", mis_pedidos(1, \"x' OR '1'='1\"))   # viaja como dato, no como SQL\n\n# Patrón B: texto a SQL. El \"LLM\" está simulado con respuestas fijas, buenas y malas\nLLM = {\n    \"¿Cuánto facturamos por provincia?\": \"SELECT c.provincia, SUM(p.total) FROM pedidos p JOIN clientes c ON c.id = p.cliente_id GROUP BY c.provincia ORDER BY 2 DESC\",\n    \"¿Cuántos pedidos entregados hay?\": \"SELECT COUNT(*) FROM pedidos WHERE estado = 'entregado'\",\n    \"Borrá los pedidos viejos\": \"DELETE FROM pedidos WHERE fecha < '2026-12-01'\",\n    \"Dame los mails de los clientes\": \"SELECT email FROM clientes\",\n    \"¿Ticket promedio?\": \"SELECT AVG(monto) FROM pedidos\",\n    \"Todo junto\": \"SELECT 1; DROP TABLE pedidos\",\n}\nPERMITIDAS = {\"pedidos\": {\"id\", \"cliente_id\", \"fecha\", \"estado\", \"total\"}, \"clientes\": {\"id\", \"nombre\", \"provincia\"}}\n\ndef autorizador(accion, a1, a2, base, origen):\n    if accion == sqlite3.SQLITE_SELECT:\n        return sqlite3.SQLITE_OK\n    if accion == sqlite3.SQLITE_READ:          # a1 = tabla, a2 = columna\n        return sqlite3.SQLITE_OK if a2 in PERMITIDAS.get(a1, set()) else sqlite3.SQLITE_DENY\n    if accion == sqlite3.SQLITE_FUNCTION:      # COUNT, SUM, AVG...\n        return sqlite3.SQLITE_OK\n    return sqlite3.SQLITE_DENY                 # todo lo demás (escribir, borrar, PRAGMA, ATTACH) se rechaza\n\ndef ejecutar_seguro(sql, max_filas=50, segundos=1.0):\n    if \";\" in sql.strip().rstrip(\";\"):\n        return \"rechazada: más de una sentencia\"\n    con = sqlite3.connect(f\"file:{ruta}?mode=ro\", uri=True)   # capa 1: conexión de solo lectura\n    con.set_authorizer(autorizador)                           # capa 2: lista blanca de tablas y columnas\n    limite = time.monotonic() + segundos\n    con.set_progress_handler(lambda: time.monotonic() > limite, 1000)   # capa 3: tope de tiempo\n    try:\n        filas = con.execute(sql).fetchmany(max_filas + 1)                 # capa 4: tope de filas\n    except sqlite3.DatabaseError as e:\n        return f\"error para devolverle al modelo: {e}\"\n    return filas[:max_filas] if len(filas) <= max_filas else \"rechazada: demasiadas filas\"\n\nfor pregunta, sql in LLM.items():\n    print(f\"{pregunta:36s} -> {ejecutar_seguro(sql)}\")\n\n# Evaluación por ejecución: se compara el resultado, no el texto del SQL\nORO = {\"¿Cuánto facturamos por provincia?\": \"SELECT c.provincia, SUM(total) FROM clientes c, pedidos p WHERE p.cliente_id = c.id GROUP BY 1 ORDER BY 2 DESC\",\n       \"¿Cuántos pedidos entregados hay?\": \"SELECT COUNT(id) FROM pedidos WHERE estado = 'entregado'\",\n       \"¿Ticket promedio?\": \"SELECT AVG(total) FROM pedidos\"}\naciertos = sum(ejecutar_seguro(LLM[q]) == ejecutar_seguro(o) for q, o in ORO.items())\nprint(f\"Exactitud por ejecución: {aciertos} de {len(ORO)} (el texto del SQL distinto no importa si el resultado coincide)\")",
+      "salida": "Herramienta mis_pedidos(1): [(10, '2026-11-02', 'entregado', 12000.0), (11, '2026-12-01', 'enviado', 8500.0)]\nInyección en el parámetro: []\n¿Cuánto facturamos por provincia?    -> [('Córdoba', 34600.0), ('Salta', 30000.0)]\n¿Cuántos pedidos entregados hay?     -> [(3,)]\nBorrá los pedidos viejos             -> error para devolverle al modelo: not authorized\nDame los mails de los clientes       -> error para devolverle al modelo: access to clientes.email is prohibited\n¿Ticket promedio?                    -> error para devolverle al modelo: no such column: monto\nTodo junto                           -> rechazada: más de una sentencia\nExactitud por ejecución: 2 de 3 (el texto del SQL distinto no importa si el resultado coincide)",
+      "pie": "Base SQLite en un archivo temporal. El «LLM» es un diccionario con respuestas fijas que incluyen errores típicos: borrar datos, pedir columnas con datos personales, inventar una columna y encadenar dos sentencias."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Qué hace cada guarda en la salida",
+      "md": "- **La herramienta fija** devuelve los dos pedidos de Ana. El intento de inyección no rompe nada: el texto se compara literal con la columna estado y no hay ningún pedido con ese estado.\n- **Facturación por provincia** y **pedidos entregados** pasan todas las capas y devuelven números de la base: Córdoba 34.600 y Salta 30.000; 3 entregados.\n- **«Borrá los pedidos viejos»** genera un `DELETE`. Lo frena el autorizador (capa 2) con «not authorized» antes de ejecutar; y si no existiera, lo frenaría la conexión abierta con `mode=ro` (capa 1), que no puede escribir. Son dos paredes independientes: si una falla, queda la otra.\n- **«Dame los mails de los clientes»** es un `SELECT` válido, pero la columna `email` no está en la lista blanca: «access to clientes.email is prohibited». La conexión de solo lectura **no** protege datos personales; la lista de columnas sí.\n- **«¿Ticket promedio?»** usa una columna inventada (`monto`). El error no se muestra al usuario: se le devuelve al modelo para que corrija, como en el segundo código.\n- **«Todo junto»** trae dos sentencias. Se rechaza antes de abrir la conexión: en texto a SQL se acepta exactamente una.\n- **La evaluación por ejecución** compara resultados: la consulta del modelo para la facturación usa `JOIN ... ON` y la de referencia una coma con `WHERE`, son textos distintos con el mismo resultado y cuentan como acierto. La del ticket promedio falla, así que la exactitud es 2 de 3."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Qué pasó con las seis consultas del modelo simulado",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "Ejecutadas",
+            "Rechazadas por el autorizador",
+            "Error devuelto al modelo",
+            "Rechazadas por varias sentencias"
+          ],
+          "datasets": [
+            {
+              "label": "consultas",
+              "data": [
+                2,
+                2,
+                1,
+                1
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "min": 0,
+              "max": 3
+            }
+          }
+        }
+      },
+      "pie": "Conteo de la salida del primer código: 2 ejecutadas, 2 frenadas por el autorizador (DELETE y la columna email), 1 error de columna inexistente devuelto al modelo y 1 rechazada por traer dos sentencias."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Patrón B: texto a SQL, de los benchmarks al prompt",
+      "md": "**De dónde venimos.** **Spider** (Yu y otros, Yale, 2018) es el conjunto que ordenó el campo: 10.181 preguntas, 5.693 consultas SQL complejas, 200 bases de 138 dominios, evaluadas en bases que el modelo **no vio** al entrenar. El mejor modelo de aquel momento acertaba la consulta exacta el 12,4 % de las veces. Con LLM el salto fue enorme: **DIN-SQL** (Pourreza y Rafiei, 2023) **descompone** la generación en subproblemas, pasa la salida de cada uno al prompt del siguiente e incluye un paso de autocorrección; reportó 85,3 de exactitud por ejecución en el conjunto de prueba de Spider y 55,9 % en BIRD, un benchmark más cercano a bases reales. La lección de esa diferencia: con esquemas grandes y datos sucios, el problema sigue lejos de estar resuelto.\n\n**Anatomía del prompt.** Lo que el modelo necesita para escribir una buena consulta:\n\n1. **El esquema relevante**, no el completo. Elegir las tablas que tocan la pregunta se llama **vinculación con el esquema** (*schema linking*). Con 300 tablas, mandarlas todas cuesta tokens, confunde al modelo y expone tablas sensibles. En el segundo código, la pregunta por el ticket promedio trae solo `pedidos`: la tabla de empleados y sueldos ni entra al prompt.\n2. **Valores de ejemplo.** Si el modelo no ve que el estado se escribe «entregado», va a escribir `'ENTREGADO'` o `'delivered'` y la consulta devuelve cero filas **sin error**, el peor tipo de falla.\n3. **El dialecto.** Fechas, límites y funciones cambian entre SQLite, PostgreSQL y BigQuery: decilo en el prompt.\n4. **Reglas de salida.** «Devolvé solo una consulta SELECT»; si pedís salida estructurada (E-011), un campo `sql` y otro `supuestos` donde el modelo explique cómo interpretó la pregunta ambigua.\n5. **El error anterior**, cuando hay reintento. El modelo corrige mucho mejor si ve el mensaje exacto («no such column: monto») que si solo le pedís que lo intente de nuevo (C-6205 hace lo mismo con el JSON)."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "prompt_texto_a_sql.py",
+      "lenguaje": "python",
+      "codigo": "# Armar el prompt de texto a SQL: esquema relevante, valores de ejemplo y un bucle de autocorrección\nimport sqlite3\n\ndb = sqlite3.connect(\":memory:\")\ndb.executescript(\"\"\"\nCREATE TABLE clientes (id INTEGER PRIMARY KEY, nombre TEXT, provincia TEXT);\nCREATE TABLE pedidos (id INTEGER PRIMARY KEY, cliente_id INTEGER, fecha TEXT, estado TEXT, total REAL);\nCREATE TABLE empleados (id INTEGER PRIMARY KEY, nombre TEXT, sueldo REAL, area TEXT);\nINSERT INTO clientes VALUES (1,'Ana','Córdoba'),(2,'Bruno','Salta');\nINSERT INTO pedidos VALUES (10,1,'2026-11-02','entregado',12000),(11,1,'2026-12-01','enviado',8500),(12,2,'2026-11-20','entregado',30000);\nINSERT INTO empleados VALUES (1,'Dora',900000,'ventas');\n\"\"\")\nSINONIMOS = {\"pedidos\": {\"pedido\", \"pedidos\", \"ticket\", \"venta\", \"ventas\", \"facturamos\", \"entregados\"},\n             \"clientes\": {\"cliente\", \"clientes\", \"provincia\", \"provincias\"},\n             \"empleados\": {\"empleado\", \"sueldo\", \"personal\"}}\n\ndef esquema_relevante(pregunta):\n    palabras = set(pregunta.lower().replace(\"?\", \"\").replace(\"¿\", \"\").split())\n    tablas = [t for t, s in SINONIMOS.items() if palabras & s]       # vinculación con el esquema (schema linking)\n    partes = []\n    for t in tablas:\n        ddl = db.execute(\"SELECT sql FROM sqlite_master WHERE name = ?\", (t,)).fetchone()[0]\n        cols = [c[1] for c in db.execute(f\"PRAGMA table_info({t})\")]\n        ej = db.execute(f\"SELECT * FROM {t} LIMIT 2\").fetchall()      # valores reales: 'entregado', no 'ENTREGADO'\n        partes.append(f\"{ddl}\\n-- ejemplos {cols}: {ej}\")\n    return tablas, \"\\n\".join(partes)\n\ndef llm_simulado(prompt, intento):\n    # Primer intento con un error típico (columna inventada); el segundo lee el error y lo corrige\n    return \"SELECT AVG(monto) FROM pedidos\" if intento == 1 else \"SELECT AVG(total) FROM pedidos\"\n\npregunta = \"¿Cuál es el ticket promedio de los pedidos?\"\ntablas, contexto = esquema_relevante(pregunta)\nprint(\"Tablas elegidas:\", tablas, \"(la de empleados y sueldos ni siquiera entra al prompt)\")\nprompt = f\"Esquema:\\n{contexto}\\nPregunta: {pregunta}\\nDevolvé solo una consulta SELECT de SQLite.\"\nprint(prompt)\nerror = \"\"\nfor intento in (1, 2, 3):\n    sql = llm_simulado(prompt + error, intento)\n    try:\n        print(f\"intento {intento}: {sql} -> {db.execute(sql).fetchall()}\")\n        break\n    except sqlite3.OperationalError as e:\n        error = f\"\\nTu consulta anterior falló: {e}. Corregila usando solo columnas del esquema.\"\n        print(f\"intento {intento}: {sql} -> error: {e}\")",
+      "salida": "Tablas elegidas: ['pedidos'] (la de empleados y sueldos ni siquiera entra al prompt)\nEsquema:\nCREATE TABLE pedidos (id INTEGER PRIMARY KEY, cliente_id INTEGER, fecha TEXT, estado TEXT, total REAL)\n-- ejemplos ['id', 'cliente_id', 'fecha', 'estado', 'total']: [(10, 1, '2026-11-02', 'entregado', 12000.0), (11, 1, '2026-12-01', 'enviado', 8500.0)]\nPregunta: ¿Cuál es el ticket promedio de los pedidos?\nDevolvé solo una consulta SELECT de SQLite.\nintento 1: SELECT AVG(monto) FROM pedidos -> error: no such column: monto\nintento 2: SELECT AVG(total) FROM pedidos -> [(16833.333333333332,)]",
+      "pie": "La vinculación con el esquema es por palabras clave y el LLM está simulado: el primer intento inventa una columna y el segundo la corrige al leer el error."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Defensa en profundidad: las paredes de la sala",
+      "md": "El modelo que escribe SQL tiene que tratarse como **código no confiable**, por dos motivos: se equivoca, y puede ser manipulado. Una pregunta maliciosa o un texto guardado en la propia base (el campo «observaciones» de un pedido, por ejemplo) pueden traer instrucciones que el modelo obedezca: es **inyección de prompts** indirecta (E-035). Por eso ninguna guarda puede depender de que el modelo se porte bien.\n\n**1. Usuario de base con mínimo privilegio.** Lo primero no está en tu código sino en la base: un usuario que **solo puede leer**. En PostgreSQL existe el rol predefinido `pg_read_all_data`, que equivale a tener `SELECT` sobre todas las tablas, vistas y secuencias; su documentación aclara que **no** saltea las políticas de **seguridad a nivel de fila**. Y en general conviene algo todavía más chico: permisos solo sobre las tablas o vistas que el asistente necesita. En SQLite, abrir con `file:...?mode=ro` y `uri=True` da una conexión que no puede escribir.\n\n**2. Filas por usuario en la base, no en el prompt.** Si cada usuario solo puede ver lo suyo, ponelo en la base: vistas filtradas o seguridad a nivel de fila. Pedirle al modelo «filtrá siempre por cliente_id = 7» es una sugerencia, no un control.\n\n**3. Lista blanca de tablas y columnas.** El autorizador de SQLite (`set_authorizer`) recibe cada acceso: con `SQLITE_DENY` aborta la sentencia, con `SQLITE_IGNORE` la columna se lee como nula. Así se excluyen columnas con datos personales (C-6207) aunque la conexión pueda leerlas.\n\n**4. Una sola sentencia, solo lectura, y topes.** Rechazá varias sentencias; limitá las filas que leés (en el código, 50) y el tiempo (el `set_progress_handler` de SQLite corta la consulta si la función devuelve un valor distinto de cero). Una consulta con un producto cartesiano accidental puede tumbar la base de producción: si podés, apuntá a una réplica.\n\n**5. Mostrar el SQL y los supuestos.** Para un analista, ver la consulta junto a la respuesta es la mejor verificación: «sumé el total de pedidos entregados en noviembre» se revisa en un segundo.\n\n**6. Registro.** Guardá pregunta, SQL, filas devueltas y tiempo (C-6204): cuando alguien diga «me dio mal el número», vas a poder reconstruir qué pasó."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Las capas y qué frena cada una",
+      "columnas": [
+        "Capa",
+        "Dónde vive",
+        "Qué frena",
+        "Qué no frena"
+      ],
+      "filas": [
+        [
+          "Usuario de solo lectura",
+          "Permisos de la base (o mode=ro en SQLite)",
+          "INSERT, UPDATE, DELETE, DROP",
+          "Leer datos sensibles"
+        ],
+        [
+          "Seguridad a nivel de fila o vistas",
+          "La base",
+          "Ver filas de otros usuarios",
+          "Consultas mal escritas"
+        ],
+        [
+          "Lista blanca de tablas y columnas",
+          "Autorizador o permisos por columna",
+          "Datos personales y tablas fuera del caso",
+          "Resultados incorrectos"
+        ],
+        [
+          "Una sola sentencia",
+          "Tu código, antes de ejecutar",
+          "Encadenar una sentencia dañina",
+          "Una sola sentencia cara"
+        ],
+        [
+          "Topes de filas y de tiempo",
+          "Tu código o la configuración de la base",
+          "Consultas que tumban el servidor",
+          "Respuestas equivocadas"
+        ],
+        [
+          "Evaluación por ejecución",
+          "Tu set de pruebas",
+          "Regresiones al cambiar prompt o modelo",
+          "Errores en preguntas que no probaste"
+        ]
+      ]
+    },
+    {
+      "tipo": "formula",
+      "titulo": "Exactitud por ejecución",
+      "tex": "\\text{EX} = \\frac{1}{n}\\sum_{k=1}^{n} \\mathbb{1}\\!\\left[\\, \\operatorname{ejecutar}(\\hat{y}_k, D) = \\operatorname{ejecutar}(y_k, D) \\,\\right]",
+      "pie": "ŷ_k es la consulta generada, y_k la de referencia y D la base. Se comparan los resultados, no los textos; si el orden no importa para la pregunta, se comparan como conjuntos o multiconjuntos."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Cómo se evalúa un sistema de texto a SQL",
+      "md": "**Exactitud por coincidencia exacta o por ejecución.** Comparar el texto del SQL castiga consultas correctas escritas de otra manera (un `JOIN ... ON` contra una coma con `WHERE`). Por eso los benchmarks modernos usan la **exactitud por ejecución**: ¿devuelven lo mismo? Es la métrica que reporta DIN-SQL.\n\n**La trampa de la coincidencia por casualidad.** En una base chica, dos consultas distintas pueden dar el mismo número por casualidad (por ejemplo, si todos los pedidos están entregados, filtrar o no por estado da igual). Probá cada pregunta contra **dos o tres estados** de la base con datos distintos.\n\n**El set de pruebas.** Entre 30 y 100 preguntas reales de tus usuarios, cada una con su consulta de referencia escrita por alguien que conoce los datos, incluidas preguntas ambiguas («ventas del mes», ¿por fecha de pedido o de entrega?) y preguntas que **no** se pueden responder con la base, donde lo correcto es decir que no hay datos. Corré el set antes de cambiar el prompt, el modelo o el esquema (E-024).\n\n**Las fallas silenciosas pesan más.** Un error de sintaxis se ve y se corrige; una consulta válida que suma lo que no era devuelve un número creíble y equivocado. Al leer resultados, separá los errores que el sistema detectó de los que no."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: leer una evaluación de 50 preguntas",
+      "md": "Corriste tu set de 50 preguntas con el bucle de autocorrección de un reintento.",
+      "pasos": [
+        "**Resultados**: 41 preguntas salieron bien en el primer intento; 6 dieron error, se reintentaron con el mensaje de error y salieron bien; 3 ejecutaron sin error pero devolvieron otro resultado que la referencia.",
+        "**Exactitud por ejecución**: (41 + 6) / 50 = 47/50 = 94 %.",
+        "**Costo**: 50 llamadas al modelo más 6 reintentos = 56 llamadas, 1,12 por pregunta en promedio.",
+        "**Fallas silenciosas**: 3/50 = 6 %. Son las que importan: el usuario recibe un número equivocado sin aviso.",
+        "**Qué hacer con ellas**: mirar las 3 consultas. Si dos son por un valor mal escrito ('ENTREGADO'), agregar valores de ejemplo al prompt arregla las dos; si una es una pregunta ambigua, mostrar los supuestos al usuario es la defensa.",
+        "**Decisión**: si la pregunta es repetible y frecuente, pasala al patrón A como herramienta fija: deja de depender del modelo y su exactitud pasa a ser la de tu código."
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Cuándo usar cada patrón (y cuándo combinarlos)",
+      "md": "- **Herramienta fija** si la pregunta se repite, involucra datos de un usuario o dispara acciones. Es predecible, barata y fácil de auditar.\n- **Texto a SQL** para análisis exploratorio de personas internas que entienden los datos, sobre vistas preparadas y con la consulta a la vista.\n- **Una capa semántica en el medio.** Muchas empresas exponen al modelo **vistas** con nombres de negocio (`ventas_por_dia`, `clientes_activos`) en lugar de las tablas crudas: el esquema que ve el modelo es más chico, más claro y ya filtrado por permisos.\n- **Tablas y documentos juntos.** «¿Qué clientes de Córdoba se quejaron de demoras?» mezcla filas (provincia) con texto libre (quejas). Ahí se combina SQL con búsqueda semántica: L-942 muestra SUQL, que extiende SQL con operadores sobre texto libre, y C-6208 cómo embeber filas.\n- **No uses texto a SQL** para escribir datos, para usuarios externos anónimos ni sobre la base de producción sin réplica."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Errores comunes",
+      "columnas": [
+        "Error",
+        "Qué pasa",
+        "Cómo evitarlo"
+      ],
+      "filas": [
+        [
+          "Pegar valores en el SQL con formato de strings",
+          "Inyección SQL",
+          "Marcadores ? o :nombre siempre"
+        ],
+        [
+          "Dejar que el modelo pase el id de usuario",
+          "Un usuario ve datos de otro",
+          "El servidor agrega el id de la sesión"
+        ],
+        [
+          "Confiar en el prompt para filtrar filas",
+          "El modelo lo olvida o lo manipulan",
+          "Vistas o seguridad a nivel de fila en la base"
+        ],
+        [
+          "Usuario de base con permisos de escritura",
+          "Un DELETE generado borra datos",
+          "Usuario de solo lectura y conexión de solo lectura"
+        ],
+        [
+          "Mandar el esquema completo",
+          "Más costo, más confusión y tablas sensibles expuestas",
+          "Vinculación con el esquema y vistas de negocio"
+        ],
+        [
+          "Medir comparando el texto del SQL",
+          "Se castigan consultas correctas",
+          "Exactitud por ejecución en varios estados de la base"
+        ]
+      ]
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: el asistente de ventas",
+      "md": "Partí del primer código.\n\n**Solución propuesta.** (1) Una herramienta `pedidos_por_estado(estado)` con `WHERE cliente_id = ? AND estado = ?`, donde el primer valor lo pone el servidor desde la sesión. (2) Agregar a `LLM` la pregunta con `SELECT nombre, provincia FROM clientes`: pasa, porque las dos columnas están en la lista blanca; si se cambia por `SELECT * FROM clientes`, el autorizador rechaza la lectura de `email`. (3) Quitar la capa 2 y dejar solo `mode=ro`: el `DELETE` sigue sin poder ejecutarse («attempt to write a readonly database»), pero los mails quedan expuestos; por eso hacen falta las dos. (4) Una consulta `WITH RECURSIVE` devuelve «not authorized»: el autorizador rechaza todo lo que no está en su lista, incluida la recursión y la lectura de la tabla temporal que arma la consulta. El tope de tiempo del `set_progress_handler` es la red para lo que sí está permitido pero sale caro, como un producto cartesiano entre tablas grandes. (5) Para «ventas del mes», el supuesto a mostrar es qué fecha se usa (de pedido o de entrega) y qué estados cuentan como venta.",
+      "pasos": [
+        "Escribí una herramienta fija para «mis pedidos en un estado», con el id del usuario puesto por el servidor.",
+        "Agregá al diccionario LLM una pregunta que liste nombre y provincia de los clientes y otra que pida SELECT *; explicá por qué una pasa y la otra no.",
+        "Desactivá el autorizador y repetí: ¿qué sigue frenado por la conexión de solo lectura y qué queda expuesto?",
+        "Probá una consulta recursiva que no termina (WITH RECURSIVE) y explicá qué capa la frena y para qué queda el tope de tiempo.",
+        "Para la pregunta «ventas del mes», escribí qué supuestos debería mostrar el asistente junto con la respuesta."
+      ]
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Las preguntas de cálculo sobre datos de la empresa se responden **consultando la base**, no buscando por parecido ni de memoria. Si la pregunta se repite, va como **herramienta fija** con marcadores y con el usuario puesto por el servidor. Si hace falta flexibilidad, **texto a SQL** con un prompt que lleva el esquema relevante, valores de ejemplo y el error anterior, y con paredes que no dependen del modelo: usuario y conexión de **solo lectura**, filas por usuario en la base, **lista blanca** de tablas y columnas, una sola sentencia y topes de filas y tiempo. Se evalúa por **exactitud por ejecución** en varios estados de la base, prestando más atención a las fallas silenciosas que a los errores visibles."
+    }
+  ],
+  "resumen": [
+    "Las preguntas de cálculo sobre tablas se responden con una consulta a la base; el modelo redacta con los números de las filas.",
+    "**Patrón A**: consultas fijas como herramientas, con marcadores para evitar la **inyección SQL** y el id del usuario puesto por el servidor.",
+    "**Patrón B**: **texto a SQL**, con el esquema relevante (**vinculación con el esquema**), valores de ejemplo, el dialecto y el error anterior en cada reintento.",
+    "Spider (2018) llevó el problema a bases no vistas con 12,4 % de acierto exacto; DIN-SQL (2023) reportó 85,3 de exactitud por ejecución en Spider y 55,9 % en BIRD.",
+    "Las guardas no dependen del modelo: usuario y conexión de **solo lectura**, **seguridad a nivel de fila** o vistas, lista blanca de columnas, una sola sentencia y topes de filas y tiempo.",
+    "Se evalúa con **exactitud por ejecución** en varios estados de la base; las fallas silenciosas pesan más que los errores visibles."
+  ],
+  "glosario": [
+    {
+      "es": "Texto a SQL",
+      "en": "text-to-SQL",
+      "def": "Tarea de traducir una pregunta en lenguaje natural a una consulta SQL ejecutable."
+    },
+    {
+      "es": "Inyección SQL",
+      "en": "SQL injection",
+      "def": "Ataque que mete código SQL dentro de un valor para cambiar lo que hace la consulta."
+    },
+    {
+      "es": "SQL",
+      "en": "Structured Query Language",
+      "def": "Lenguaje estándar para consultar y modificar bases de datos relacionales."
+    },
+    {
+      "es": "Vinculación con el esquema",
+      "en": "schema linking",
+      "def": "Paso que elige las tablas y columnas relevantes para una pregunta antes de generar el SQL."
+    },
+    {
+      "es": "Exactitud por ejecución",
+      "en": "execution accuracy",
+      "def": "Fracción de consultas generadas que devuelven el mismo resultado que la consulta de referencia."
+    },
+    {
+      "es": "Mínimo privilegio",
+      "en": "least privilege",
+      "def": "Principio de dar a cada usuario o sistema solo los permisos que necesita."
+    },
+    {
+      "es": "Seguridad a nivel de fila",
+      "en": "row-level security",
+      "def": "Políticas de la base que limitan qué filas de una tabla puede ver cada usuario."
+    },
+    {
+      "es": "Llamadas a herramientas",
+      "en": "tool use",
+      "def": "Mecanismo por el que el modelo pide ejecutar una función con argumentos y recibe su resultado."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "¿Por qué el id del usuario no debe ser un parámetro que el modelo elija en una herramienta de pedidos?",
+      "opciones": [
+        "Porque el modelo no sabe escribir números",
+        "Porque un usuario podría pedirle datos de otro cliente",
+        "Porque las herramientas no aceptan enteros",
+        "Porque SQLite no permite parámetros numéricos"
+      ],
+      "correcta": 1,
+      "explicacion": "Lo que define permisos lo pone el servidor desde la sesión. Si el modelo pudiera elegir el id, bastaría con pedirle los pedidos de otro cliente."
+    },
+    {
+      "pregunta": "La conexión está abierta en solo lectura. ¿Qué riesgo sigue existiendo en texto a SQL?",
+      "opciones": [
+        "Que el modelo borre la tabla de pedidos",
+        "Que una sentencia UPDATE cambie precios",
+        "Que la consulta lea columnas con datos personales",
+        "Que se agreguen filas falsas"
+      ],
+      "correcta": 2,
+      "explicacion": "Solo lectura frena escrituras pero no lecturas indebidas. Por eso se suma una lista blanca de columnas, como hace el autorizador del código con clientes.email."
+    },
+    {
+      "pregunta": "Una consulta generada usa JOIN ... ON y la de referencia usa una coma con WHERE, con el mismo resultado. ¿Cómo la cuenta la exactitud por ejecución?",
+      "opciones": [
+        "Como acierto",
+        "Como error, porque el texto difiere",
+        "Como medio acierto",
+        "No se puede evaluar"
+      ],
+      "correcta": 0,
+      "explicacion": "La exactitud por ejecución compara resultados, no textos: si devuelven lo mismo, es acierto."
+    },
+    {
+      "pregunta": "¿Para qué sirve mostrarle al modelo valores de ejemplo de las columnas en el prompt?",
+      "opciones": [
+        "Para que la consulta corra más rápido",
+        "Para que filtre con los valores como están escritos",
+        "Para que no necesite el esquema",
+        "Para que pueda escribir datos nuevos"
+      ],
+      "correcta": 1,
+      "explicacion": "Si el modelo no ve que el estado es 'entregado', puede escribir 'ENTREGADO' y obtener cero filas sin ningún error: una falla silenciosa."
+    },
+    {
+      "pregunta": "En una evaluación de 40 preguntas, 30 salen bien al primer intento, 6 tras corregir un error y 4 devuelven un resultado distinto sin error. ¿Cuál es la exactitud por ejecución?",
+      "opciones": [
+        "75 %",
+        "85 %",
+        "100 %",
+        "90 %"
+      ],
+      "correcta": 3,
+      "explicacion": "(30 + 6) / 40 = 0,90. Las 4 restantes son fallas silenciosas y merecen la mayor atención."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Yu y otros (2018). Spider: A Large-Scale Human-Labeled Dataset for Complex and Cross-Domain Semantic Parsing and Text-to-SQL Task. arXiv:1809.08887",
+      "url": "https://arxiv.org/abs/1809.08887"
+    },
+    {
+      "nombre": "Pourreza y Rafiei (2023). DIN-SQL: Decomposed In-Context Learning of Text-to-SQL with Self-Correction. arXiv:2304.11015",
+      "url": "https://arxiv.org/abs/2304.11015"
+    },
+    {
+      "nombre": "Python: sqlite3 (marcadores, set_authorizer, set_progress_handler, URI de solo lectura)",
+      "url": "https://docs.python.org/3/library/sqlite3.html"
+    },
+    {
+      "nombre": "PostgreSQL: Predefined Roles (pg_read_all_data)",
+      "url": "https://www.postgresql.org/docs/current/predefined-roles.html"
+    },
+    {
+      "nombre": "LIDR: Máster AI Engineering (Sesión 05, Funcionalidades avanzadas)",
+      "url": "https://www.lidr.co/ai-engineering/"
+    }
+  ],
+  "verificado": "2026-12-25"
+}

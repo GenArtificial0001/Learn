@@ -10,6 +10,16 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.96.0] - 2026-12-25
+
+### Cambiado
+- **Cada tema escrito una sola vez**: se unieron seis temas que habían quedado desarrollados en dos lecciones. El desarrollo queda en una y la otra remite a ella: método de los momentos y error cuadrático medio (L-862), componentes fuertemente conexas (L-820), dinámica de Langevin y máquina de Boltzmann restringida (L-603), GP-UCB (L-604), árbol LSM (L-771) y luminosidad de los mapas de color (C-3636).
+
+### Agregado
+- **Revisión del Máster AI Engineering de LIDR** (sumado en 1.95.0): revisados sus 124 temas; 43 que apuntaban a lecciones incompletas ahora enlazan las que los desarrollan.
+- **7 lecciones nuevas del Programa de Estudio Learn**: embeddings de frases por dentro: InfoNCE, Matryoshka y cuantización (L-644), bases vectoriales por dentro: IVF, HNSW y cuantización de producto (L-645), conectar un LLM a una base de datos con texto a SQL y guardas (L-646), bases vectoriales en producción: escala, multiinquilino y reindexación (L-667), recuperación avanzada: expansión de consultas, enrutamiento y recencia (L-668), enriquecimiento y síntesis de varias fuentes (L-669) y frameworks de agentes y observabilidad (L-670).
+- 14 preguntas nuevas en el examen final y 4 términos nuevos en el diccionario.
+
 ## [1.95.0] - 2026-12-25
 
 ### Agregado

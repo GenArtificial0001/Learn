@@ -1,0 +1,353 @@
+{
+ "id": "L-670",
+ "titulo": "Frameworks de agentes y observabilidad: LangChain sobre LangGraph, de AutoGen a Microsoft Agent Framework, Google ADK y trazas con Logfire",
+ "subtitulo": "Los frameworks cambian de nombre y de dueño en meses; lo que dura es reconocer en cada uno las mismas piezas y poder ver con trazas qué hace el agente.",
+ "modulo": "Agentes en la práctica: frameworks, multiagente y MCP",
+ "minutos": 40,
+ "nivel": "avanzado",
+ "objetivos": [
+  "Ubicar agente, herramientas, flujo, estado y checkpoints en LangChain, AutoGen, Microsoft Agent Framework y Google ADK",
+  "Explicar por qué AutoGen quedó archivado y qué cambia al migrar a Microsoft Agent Framework",
+  "Decidir entre un framework y un orquestador propio",
+  "Instrumentar un agente con Logfire sobre OpenTelemetry y compararlo con LangSmith"
+ ],
+ "bloques": [
+  {
+   "tipo": "texto",
+   "titulo": "Tres frameworks de agentes y una forma de verlos por dentro",
+   "md": "En E-021 viste cómo elegir entre LangGraph, LlamaIndex, CrewAI y los SDK de los proveedores, y en C-1005 qué te da un framework (abstracciones para el mismo bucle que ya sabés escribir) y qué te quita (control). La Sesión 13 del Máster AI Engineering de LIDR nombra tres familias concretas: **LangChain**, **AutoGen** y el kit de **Google**, y dos herramientas para ver qué hacen los agentes: **LangSmith** (E-026 y C-0810) y **Logfire**. Esta lección cubre lo que faltaba: qué propone cada uno, qué pasó con AutoGen en 2026 y cómo se instrumenta un agente con Logfire.\n\nUna advertencia antes de empezar: estos frameworks cambian de versión, de nombre y hasta de dueño en meses. Lo que dura es entender las **piezas comunes** (agente, herramientas, flujo entre agentes, estado de la sesión, puntos de control y trazas) y saber ubicarlas en cada uno. Esta lección se verificó el 25 de diciembre de 2026 contra la documentación oficial de cada proyecto."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "LangChain: create_agent sobre LangGraph",
+   "md": "La documentación actual de LangChain presenta `create_agent` como \"un harness mínimo y muy configurable\": el prompt, las herramientas y el *middleware* alrededor del bucle del modelo (la idea de harness de E-039). Y aclara algo que ordena el ecosistema: **los agentes de LangChain están construidos sobre LangGraph**. Por eso heredan lo que viste en E-020: ejecución durable, pausas para aprobación humana (*human-in-the-loop*) y persistencia del estado. En la práctica, LangChain es la capa de alto nivel (\"dame un agente con estas herramientas\") y LangGraph la de bajo nivel (\"este es el grafo, estos los nodos y las aristas\"). Las cadenas y LCEL de C-0102 siguen siendo útiles para flujos fijos."
+  },
+  {
+   "tipo": "codigo",
+   "titulo": "Un agente con create_agent (LangChain)",
+   "lenguaje": "python",
+   "codigo": "# pip install langchain   |   necesita la clave del proveedor del modelo en una variable de entorno\nfrom langchain.agents import create_agent\n\ndef turnos_libres(dia: str) -> list[str]:\n    \"\"\"Devuelve los horarios libres del taller para un día de la semana.\"\"\"\n    return {\"lunes\": [\"9:00\", \"11:30\"]}.get(dia, [])\n\nagente = create_agent(\n    model=\"openai:gpt-5.5\",              # cadena proveedor:modelo, como en la documentación\n    tools=[turnos_libres],\n    system_prompt=\"Sos el asistente de turnos de un taller mecánico.\",\n)\nresultado = agente.invoke({\"messages\": [{\"role\": \"user\", \"content\": \"¿Hay turno el lunes?\"}]})\nprint(resultado[\"messages\"][-1].content)",
+   "pie": "No corre sin la biblioteca y una clave de API, por eso no tiene salida. La firma de la herramienta (nombre, tipos y docstring) es lo que el modelo ve como descripción, igual que en E-007."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "AutoGen: agentes que conversan, y su sucesor",
+   "md": "**AutoGen** (de Microsoft) popularizó la idea de resolver tareas con **agentes que conversan entre sí**: un escritor y un crítico que se pasan mensajes por turnos hasta cumplir una condición de corte. Su diseño tiene tres capas: **Core** (paso de mensajes, agentes guiados por eventos y entornos de ejecución locales y distribuidos, en Python y .NET), **AgentChat** (una API más simple y opinada, encima de Core, con patrones como el chat de dos agentes y los chats grupales, por ejemplo `RoundRobinGroupChat`) y **Extensions** (clientes de modelos como OpenAI y Azure OpenAI, ejecución de código y más).\n\nLo importante en 2026: el README del repositorio dice que el proyecto está **archivado y sin mantenimiento**, que Microsoft no da correcciones de errores ni de seguridad, funciones nuevas ni soporte, y que los usuarios nuevos deberían empezar con **Microsoft Agent Framework (MAF)**, al que llama \"el sucesor de AutoGen listo para empresas\". Si heredás un sistema en AutoGen, sirve conocerlo; para uno nuevo, no.\n\nLa guía oficial de migración muestra qué cambia, y las diferencias son lecciones de diseño en sí mismas:\n\n- **Agente.** El `AssistantAgent` de AutoGen hace un solo turno salvo que subas `max_tool_iterations`; el `Agent` de MAF es multiturno por defecto y sigue llamando herramientas hasta poder responder.\n- **Herramientas.** AutoGen envuelve funciones con `FunctionTool`; MAF usa el decorador `@tool`, infiere el esquema solo y suma herramientas alojadas (intérprete de código, búsqueda web) y el patrón agente-como-herramienta con `as_tool()`.\n- **Orquestación.** AutoGen combina un núcleo por eventos con equipos (`Team`); MAF se centra en un `Workflow` **tipado y basado en grafos**, de flujo de datos: los mensajes viajan por aristas específicas y cada ejecutor se activa cuando le llegan sus entradas, con soporte para concurrencia. La guía mapea `RoundRobinGroupChat` a `SequentialBuilder` de forma aproximada.\n- **Estado.** El `AssistantAgent` guarda la historia como parte de su estado; el `Agent` de MAF es **sin estado** y la conversación se lleva con una `AgentSession` explícita.\n- **Puntos de control.** Los equipos de AutoGen no traen *checkpointing*; MAF sí, con `FileCheckpointStorage` en el `WorkflowBuilder`, que guarda el estado de los ejecutores, el estado compartido, las colas de mensajes pendientes y la posición del flujo, y permite reanudar desde un checkpoint.\n\nFijate en la dirección del cambio: de \"agentes que charlan hasta que algo los corta\" a **grafos explícitos con estado y checkpoints**, el mismo camino que recorrió LangGraph. Es la razón por la que los flujos predecibles ganaron en producción (E-018, E-023)."
+  },
+  {
+   "tipo": "codigo",
+   "titulo": "El mismo agente y un flujo de tres pasos, en AutoGen y en Microsoft Agent Framework",
+   "lenguaje": "python",
+   "codigo": "# Fragmentos de la guía oficial de migración de AutoGen a Microsoft Agent Framework.\n# 'client' es el cliente del modelo de cada framework y 'my_tool' una función tuya.\n\n# AutoGen (AgentChat): un turno por defecto\nagent = AssistantAgent(name=\"assistant\", model_client=client, tools=[my_tool])\nresult = await agent.run(task=\"Help me with this task\")\n\n# Microsoft Agent Framework: multiturno por defecto\nagent = Agent(name=\"assistant\", client=client, tools=[my_tool])\nresult = await agent.run(\"Help me with this task\")\n\n# MAF: la conversación vive en una sesión explícita\nsession = agent.create_session()\nawait agent.run(\"What's 2+2?\", session=session)\nawait agent.run(\"What about that number times 10?\", session=session)\n\n# MAF: un flujo como grafo, con checkpoints en disco\ncheckpoint_storage = FileCheckpointStorage(storage_path=\"./checkpoints\")\nworkflow = (WorkflowBuilder(start_executor=writer_exec, checkpoint_storage=checkpoint_storage)\n    .add_edge(writer_exec, reviewer_exec)\n    .add_edge(reviewer_exec, editor_exec)\n    .build())",
+   "pie": "Fragmentos sin imports, copiados de la guía de Microsoft Learn; no corren solos. El `await` va dentro de una función async."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "Google ADK: agentes como código, flujos como plantillas",
+   "md": "El **Agent Development Kit (ADK)** de Google define un agente como un objeto `Agent` con nombre, modelo, descripción, instrucción y una lista de herramientas que son funciones Python comunes. El tutorial oficial arma una carpeta por agente con `agent.py` (donde la variable `root_agent` es el agente), un `__init__.py` que importa el módulo y un `.env` con la configuración del modelo (por ejemplo la clave de la API de Gemini). Se prueba con dos comandos desde la carpeta de arriba: `adk web` levanta una interfaz de desarrollo en el navegador (el tutorial aclara que es solo para desarrollo y depuración, no para producción) y `adk run` conversa por la terminal.\n\nPara combinar agentes, ADK documenta **agentes de flujo** con lógica fija que no consultan a un modelo para orquestar, y por eso su ejecución es determinista y predecible: **secuencial** (ejecuta los subagentes uno detrás de otro), **en bucle** (los repite hasta una condición de corte) y **en paralelo** (los ejecuta a la vez). Ojo con la vigencia: la página los marca como plantillas obsoletas a favor de flujos basados en grafos y dinámicos, otra vez el mismo movimiento hacia grafos explícitos."
+  },
+  {
+   "tipo": "codigo",
+   "titulo": "multi_tool_agent/agent.py (Google ADK)",
+   "lenguaje": "python",
+   "codigo": "# Carpeta: multi_tool_agent/ con agent.py, __init__.py (from . import agent) y .env\nfrom google.adk.agents import Agent\n\ndef turnos_libres(dia: str) -> dict:\n    \"\"\"Devuelve los horarios libres del taller para un día de la semana.\"\"\"\n    return {\"status\": \"success\", \"turnos\": {\"lunes\": [\"9:00\", \"11:30\"]}.get(dia, [])}\n\ndef precio_service(km: int) -> dict:\n    \"\"\"Devuelve el precio del service según los kilómetros.\"\"\"\n    return {\"status\": \"success\", \"precio\": 85000 if km <= 10000 else 120000}\n\nroot_agent = Agent(\n    name=\"turnos_taller\",\n    model=\"gemini-flash-latest\",\n    description=\"Agente que da turnos y precios del service de un taller.\",\n    instruction=\"Respondé con los turnos libres y el precio; si no hay turno, decilo.\",\n    tools=[turnos_libres, precio_service],\n)\n# Desde la carpeta de arriba:  adk web   (interfaz de desarrollo)   o   adk run multi_tool_agent",
+   "pie": "Estructura y campos del tutorial oficial de ADK. Necesita google-adk instalado y una clave de Gemini en el .env, así que no se corrió acá."
+  },
+  {
+   "tipo": "tabla",
+   "titulo": "Las mismas piezas en cada framework",
+   "columnas": [
+    "Pieza",
+    "LangChain y LangGraph",
+    "AutoGen (archivado)",
+    "Microsoft Agent Framework",
+    "Google ADK"
+   ],
+   "filas": [
+    [
+     "Agente",
+     "`create_agent`",
+     "`AssistantAgent`",
+     "`Agent` (multiturno)",
+     "`Agent` con `root_agent`"
+    ],
+    [
+     "Herramienta",
+     "función con tipos y docstring",
+     "`FunctionTool`",
+     "`@tool`, alojadas, `as_tool()`",
+     "función Python en `tools`"
+    ],
+    [
+     "Varios agentes",
+     "grafo de LangGraph",
+     "`Team`, `RoundRobinGroupChat`",
+     "`Workflow` en grafo, `SequentialBuilder`",
+     "flujos secuencial, en bucle y paralelo (plantillas)"
+    ],
+    [
+     "Estado de la conversación",
+     "estado del grafo y checkpointer",
+     "dentro del agente",
+     "`AgentSession` explícita",
+     "sesiones del runtime de ADK"
+    ],
+    [
+     "Reanudar tras una caída",
+     "checkpoints de LangGraph (E-020)",
+     "no trae",
+     "`FileCheckpointStorage`",
+     "según el runtime"
+    ],
+    [
+     "Probar en local",
+     "código y trazas (LangSmith)",
+     "código",
+     "código",
+     "`adk web` (interfaz de desarrollo) y `adk run`"
+    ]
+   ],
+   "pie": "Verificado en la documentación oficial el 25/12/2026. Las filas de ADK sobre sesiones y reanudación resumen su runtime sin detalle porque no se revisaron en esta lección."
+  },
+  {
+   "tipo": "diagrama",
+   "titulo": "De agentes que conversan a grafos con estado",
+   "mermaid": "flowchart LR\n  A[\"2023-2025: agentes que conversan, AutoGen y chats grupales\"] --> B[\"Problema: difícil de predecir, reanudar y medir\"]\n  B --> C[\"Grafos explícitos: LangGraph, Workflow de MAF, flujos de ADK\"]\n  C --> D[\"Estado y checkpoints: reanudar tras una caída\"]\n  C --> E[\"Trazas con OpenTelemetry: LangSmith, Logfire, Phoenix\"]",
+   "pie": "Resumen de la dirección que muestran las guías oficiales: AutoGen archivado con MAF como sucesor basado en grafos, agentes de LangChain construidos sobre LangGraph y plantillas de ADK marcadas como obsoletas a favor de grafos."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "Frameworks frente a orquestación propia",
+   "md": "La otra mitad de la sesión es decidir si usás un framework o escribís tu propio orquestador. Con todo lo anterior, el criterio queda más claro:\n\n- **Usá un framework** cuando necesitás lo que es caro de hacer bien: checkpoints y reanudación, pausas para aprobación humana, concurrencia entre ramas, integraciones listas (modelos, bases vectoriales, MCP) y una interfaz para depurar. Pagás con dependencia de versiones que cambian rápido (AutoGen es el ejemplo extremo) y con una capa más entre vos y lo que el modelo recibe.\n- **Escribí el tuyo** cuando el flujo es simple y estable (un workflow de E-018), cuando necesitás controlar cada token del contexto o cuando la lógica es tan particular que el framework estorba. Un orquestador propio son unas decenas de líneas: un bucle con límite de pasos, un diccionario de herramientas, reintentos con espera exponencial (E-023) y spans alrededor de cada paso. Los motores de grafo en miniatura de C-1005 y C-0610 muestran cuánto (y qué poco) hace falta.\n\nEn los dos casos, el código de tus herramientas y tus prompts debería poder moverse de un framework a otro: si la lógica de negocio vive dentro de clases del framework, migrar (como tuvieron que hacer los usuarios de AutoGen) cuesta mucho más. El código de abajo es exactamente eso: las piezas que todos los frameworks comparten, sin ninguno, con una traza al estilo OpenTelemetry."
+  },
+  {
+   "tipo": "codigo",
+   "titulo": "Agente, flujo secuencial y trazas, sin framework",
+   "lenguaje": "python",
+   "codigo": "# Lo que todos los frameworks hacen por dentro: agente con herramientas, flujo y trazas tipo OpenTelemetry\nclass Traza:\n    \"\"\"Spans anidados con un reloj simulado en milisegundos, para que la salida sea siempre la misma.\"\"\"\n    def __init__(self): self.spans, self.pila, self.reloj, self.n = [], [], 0, 0\n    def span(self, nombre, **attrs):\n        traza = self\n        class Ctx:\n            def __enter__(s):\n                s.d = {\"nombre\": nombre, \"padre\": traza.pila[-1][\"nombre\"] if traza.pila else None,\n                       \"inicio\": traza.reloj, \"orden\": traza.n, \"attrs\": attrs}\n                traza.n += 1\n                traza.pila.append(s.d); return s.d\n            def __exit__(s, *e):\n                traza.reloj += s.d[\"attrs\"].pop(\"_ms\", 0)      # lo que tarda el propio paso\n                s.d[\"fin\"] = traza.reloj\n                traza.pila.pop(); traza.spans.append(s.d)\n        return Ctx()\nT = Traza()\n\ndef turnos_libres(dia): return {\"lunes\": [\"9:00\", \"11:30\"], \"martes\": []}.get(dia, [])\ndef precio_service(km): return 85000 if km <= 10000 else 120000\nHERRAMIENTAS = {\"turnos_libres\": turnos_libres, \"precio_service\": precio_service}\n\ndef modelo_falso(mensajes):\n    \"\"\"Hace de LLM: primero pide herramientas y después responde (como en E-007).\"\"\"\n    usadas = {m[\"herramienta\"] for m in mensajes if m[\"rol\"] == \"herramienta\"}\n    if \"turnos_libres\" not in usadas: return {\"llamar\": \"turnos_libres\", \"args\": {\"dia\": \"lunes\"}}\n    if \"precio_service\" not in usadas: return {\"llamar\": \"precio_service\", \"args\": {\"km\": 10000}}\n    datos = {m[\"herramienta\"]: m[\"resultado\"] for m in mensajes if m[\"rol\"] == \"herramienta\"}\n    return {\"texto\": f\"Hay turno el lunes a las {datos['turnos_libres'][0]}; el service cuesta $ {datos['precio_service']}.\"}\n\ndef agente(nombre, pedido, max_pasos=5):\n    mensajes = [{\"rol\": \"usuario\", \"texto\": pedido}]\n    with T.span(f\"agente {nombre}\", **{\"gen_ai.agent.name\": nombre}):\n        for paso in range(max_pasos):\n            with T.span(\"chat modelo-falso\", **{\"gen_ai.operation.name\": \"chat\", \"gen_ai.usage.input_tokens\": 120 + 40 * paso, \"_ms\": 700}):\n                r = modelo_falso(mensajes)\n            if \"texto\" in r: return r[\"texto\"]\n            with T.span(f\"herramienta {r['llamar']}\", **{\"gen_ai.tool.name\": r[\"llamar\"], \"_ms\": 150}):\n                res = HERRAMIENTAS[r[\"llamar\"]](**r[\"args\"])\n            mensajes.append({\"rol\": \"herramienta\", \"herramienta\": r[\"llamar\"], \"resultado\": res})\n        return \"No terminé dentro del límite de pasos\"\n\ndef revisor(texto):\n    with T.span(\"agente revisor\", **{\"gen_ai.agent.name\": \"revisor\", \"_ms\": 300}):\n        return texto if \"$\" in texto else texto + \" (falta el precio)\"\n\nwith T.span(\"flujo secuencial atencion\"):     # como un SequentialAgent de ADK o un workflow de MAF\n    print(revisor(agente(\"recepcion\", \"¿Hay turno el lunes para el service de 10.000 km y cuánto sale?\")))\n\nfor s in sorted(T.spans, key=lambda s: s[\"orden\"]):\n    nivel = 0; p = s[\"padre\"]\n    while p: nivel += 1; p = next(x[\"padre\"] for x in T.spans if x[\"nombre\"] == p)\n    print(\"  \" * nivel + f\"{s['nombre']:<28} {s['fin'] - s['inicio']:>5} ms\", {k: v for k, v in s[\"attrs\"].items() if k.startswith(\"gen_ai.usage\")})\ntokens = sum(s[\"attrs\"].get(\"gen_ai.usage.input_tokens\", 0) for s in T.spans)\nprint(\"tokens de entrada en toda la traza:\", tokens)",
+   "salida": "Hay turno el lunes a las 9:00; el service cuesta $ 85000.\nflujo secuencial atencion     2700 ms {}\n  agente recepcion              2400 ms {}\n    chat modelo-falso              700 ms {'gen_ai.usage.input_tokens': 120}\n    herramienta turnos_libres      150 ms {}\n    chat modelo-falso              700 ms {'gen_ai.usage.input_tokens': 160}\n    herramienta precio_service     150 ms {}\n    chat modelo-falso              700 ms {'gen_ai.usage.input_tokens': 200}\n  agente revisor                 300 ms {}\ntokens de entrada en toda la traza: 480",
+   "pie": "Corre con Python 3, solo biblioteca estándar. El modelo es falso y el reloj simulado (700 ms por llamada al modelo, 150 por herramienta, 300 el revisor) para que la salida sea fija. Los atributos siguen el estilo de las convenciones semánticas de GenAI de OpenTelemetry que viste en E-026. La traza muestra lo que muestran LangSmith o Logfire: el flujo, cada agente, cada llamada al modelo con sus tokens y cada herramienta, con su duración."
+  },
+  {
+   "tipo": "grafico",
+   "titulo": "Dónde se va el tiempo en la traza del ejemplo",
+   "chart": {
+    "type": "bar",
+    "data": {
+     "labels": [
+      "Llamadas al modelo (3)",
+      "Herramientas (2)",
+      "Agente revisor"
+     ],
+     "datasets": [
+      {
+       "label": "Milisegundos",
+       "data": [
+        2100,
+        300,
+        300
+       ]
+      }
+     ]
+    }
+   },
+   "pie": "Calculado de la salida del código: 3 llamadas de 700 ms, 2 herramientas de 150 ms y el revisor de 300 ms suman los 2.700 ms del flujo. Los tiempos son simulados; en un agente real el modelo también suele ser la parte más lenta, y es lo primero que una traza te deja ver."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "Logfire: observabilidad sobre OpenTelemetry",
+   "md": "**Logfire** es la plataforma de observabilidad de Pydantic, el equipo detrás de la biblioteca de validación que usa FastAPI. Su página la presenta como observabilidad para IA y general **construida sobre OpenTelemetry**, y su SDK es un envoltorio de los SDK de OpenTelemetry para Python y TypeScript, así que lo que instrumentás no queda atado a la herramienta. Los datos quedan en una tabla que se consulta con SQL compatible con Postgres; la misma consulta puede cruzar una traza, un resultado de evaluación y una versión de un prompt. Tiene SDK nativos para Python, TypeScript y Rust, y otros lenguajes entran por OpenTelemetry estándar. El plan personal gratuito incluye 10 millones de registros por mes.\n\nTres formas de instrumentar, de menos a más trabajo:\n\n1. **Integraciones automáticas.** `logfire.configure()` y después, por ejemplo, `logfire.instrument_openai()`: cada llamada al modelo queda como un span con la conversación completa, los tokens, la duración y las excepciones. La lista de integraciones de IA incluye Pydantic AI, OpenAI, Google Gen AI, Anthropic, LangChain, LiteLLM, DSPy, MCP y LlamaIndex, entre otras; cualquier SDK de modelos compatible con OpenTelemetry puede mandarle datos.\n2. **Frameworks que ya emiten OpenTelemetry.** Para Google ADK alcanza con dos variables de entorno de las convenciones de GenAI y `logfire.configure(service_name=...)`: eso fija el proveedor global de trazas de OpenTelemetry y los spans de agente, modelo y herramienta de ADK llegan solos.\n3. **Trazado manual.** `with logfire.span(\"...\")` envuelve un bloque (todo lo que se registre adentro queda como hijo), `logfire.info(\"...\", clave=valor)` registra con atributos y el decorador `@logfire.instrument()` envuelve una función entera y guarda sus argumentos (`extract_args=False` para no guardarlos, algo a considerar con datos personales).\n\n**Logfire o LangSmith.** Los dos muestran trazas de agentes. LangSmith nació en el ecosistema de LangChain y tiene evaluaciones y conjuntos de datos integrados (E-026, C-0810); su documentación dice que acepta trazas de cualquier agente compatible con OpenTelemetry. Logfire viene del lado de Pydantic, observa toda la aplicación (no solo el LLM: también la API, la base y las tareas) y se consulta con SQL. Si tu equipo ya usa OpenTelemetry para el resto del sistema, cualquiera de los dos se suma sin reescribir la instrumentación."
+  },
+  {
+   "tipo": "codigo",
+   "titulo": "Instrumentar con Logfire: integración, framework y spans manuales",
+   "lenguaje": "python",
+   "codigo": "# pip install logfire openai   |   necesita una cuenta y un proyecto de Logfire\nimport logfire\nimport openai\n\nlogfire.configure(service_name=\"asistente-taller\")\nlogfire.instrument_openai()                 # cada llamada a OpenAI queda como span con tokens y duración\n\n@logfire.instrument(\"buscar turnos para {dia}\")\ndef turnos_libres(dia: str) -> list[str]:\n    return {\"lunes\": [\"9:00\", \"11:30\"]}.get(dia, [])\n\nwith logfire.span(\"atender pedido\") as span:\n    turnos = turnos_libres(\"lunes\")\n    span.set_attribute(\"turnos_encontrados\", len(turnos))\n    respuesta = openai.Client().chat.completions.create(\n        model=\"gpt-5.5\",\n        messages=[{\"role\": \"user\", \"content\": f\"Ofrecé estos turnos al cliente: {turnos}\"}],\n    )\n    logfire.info(\"respuesta enviada\", largo=len(respuesta.choices[0].message.content))\n\n# Google ADK: antes de arrancar, en la terminal\n#   export OTEL_SEMCONV_STABILITY_OPT_IN=gen_ai_latest_experimental\n#   export OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=SPAN_ONLY\n# y en el código solo logfire.configure(service_name=\"adk-demo\") antes de correr el agente.",
+   "pie": "Llamadas tomadas de la documentación de Logfire (integración con OpenAI, trazado manual e integración con Google ADK). Necesita una cuenta de Logfire y una clave de OpenAI, así que no se corrió acá."
+  },
+  {
+   "tipo": "analogia",
+   "titulo": "Herramientas eléctricas de distintas marcas",
+   "md": "Un taller puede comprar todas sus herramientas de una marca o mezclar. Las de una marca comparten batería y cargador (el framework te da piezas que encajan), pero si la marca deja de fabricar (como AutoGen) te quedás con baterías que nadie vende. Por eso conviene que lo que importa, tus planos y tus medidas (las herramientas y los prompts de tu agente), no dependa de la marca. Y el tablero que mide el consumo de cada máquina (las trazas) conviene que use el enchufe estándar (OpenTelemetry): así cambiás de máquinas sin cambiar el tablero."
+  },
+  {
+   "tipo": "texto",
+   "titulo": "Errores comunes, costos y límites",
+   "md": "- **Empezar un proyecto nuevo en AutoGen** porque aparece en tutoriales viejos. Está archivado: sin parches de seguridad.\n- **Elegir framework por popularidad** y no por la pieza que necesitás (checkpoints, aprobación humana, concurrencia). Si no necesitás ninguna, un workflow propio es más simple.\n- **Meter la lógica de negocio dentro de las clases del framework.** Migrar se vuelve reescribir. Mantené herramientas y prompts como funciones y archivos propios.\n- **Copiar versiones de memoria.** Los nombres de clases y los modos por defecto cambian (el agente de MAF es multiturno, el de AutoGen no; las plantillas de ADK pasaron a obsoletas). Leé la guía de la versión que instalás.\n- **Instrumentar tarde.** Agregar trazas cuando ya hay un incidente es tarde: `logfire.configure()` o el trazador que elijas va desde el primer día.\n- **Guardar datos personales en las trazas sin pensarlo.** Las integraciones guardan la conversación completa y `@logfire.instrument` guarda los argumentos; definí qué se enmascara (`extract_args=False`, filtros) antes de producción.\n- **Costo.** Los frameworks son de código abierto; lo que cuesta es la plataforma de trazas por volumen (el plan gratuito de Logfire son 10 millones de registros por mes) y el tiempo de migrar cuando el framework cambia.\n- **Límite.** Un framework no hace confiable a un agente: los límites de pasos, la validación de herramientas y la aprobación humana los seguís diseñando vos (E-023)."
+  },
+  {
+   "tipo": "ejercicio",
+   "titulo": "Ejercicio: migrá un equipo de AutoGen y medilo",
+   "md": "Heredás un sistema en AutoGen con un `RoundRobinGroupChat` de tres agentes (clasificador de reclamos, redactor y revisor) que corta a los 10 mensajes. Se cae cada tanto a mitad de una tarea y nadie sabe en qué agente se va el tiempo.",
+   "pasos": [
+    "Explicá por qué no conviene seguir en AutoGen y a qué piezas de MAF se mapean el equipo, el corte y la historia de la conversación.",
+    "Dibujá el flujo como grafo de tres ejecutores y decí dónde pondrías el checkpoint.",
+    "Extendé el código de la lección: agregá un tercer agente \"clasificador\" antes de recepción, con su span y 400 ms simulados, y verificá que el flujo pase a 3.100 ms.",
+    "Elegí entre Logfire y LangSmith para este equipo, que ya usa OpenTelemetry en su API de FastAPI, y justificá.",
+    "**Solución.** (1) AutoGen está archivado y sin parches de seguridad. El `RoundRobinGroupChat` se mapea de forma aproximada a `SequentialBuilder` o a un `Workflow` con aristas clasificador → redactor → revisor; el corte por cantidad de mensajes pasa a ser la estructura del grafo (cada ejecutor corre una vez) más un límite de pasos; la historia, que en AutoGen vivía en el agente, pasa a una `AgentSession` explícita o al estado compartido del workflow. (2) Tres ejecutores con dos aristas; checkpoint con `FileCheckpointStorage` en el `WorkflowBuilder`, que guarda la posición, el estado y las colas, así una caída reanuda desde el último ejecutor terminado en vez de empezar de cero. (3) Un `with T.span(\"agente clasificador\", **{\"gen_ai.agent.name\": \"clasificador\", \"_ms\": 400}):` antes de llamar a `agente(...)` dentro del flujo: 2.700 + 400 = 3.100 ms, y la traza muestra al clasificador como hijo del flujo. (4) Cualquiera de los dos acepta OpenTelemetry; Logfire encaja mejor si quieren ver en la misma traza la API de FastAPI, la base y los agentes y consultarlo con SQL; LangSmith, si van a usar sus conjuntos de datos y evaluaciones integrados."
+   ]
+  },
+  {
+   "tipo": "idea",
+   "titulo": "La idea clave",
+   "md": "**LangChain** te da `create_agent`, construido sobre **LangGraph**; **AutoGen** popularizó los agentes que conversan, pero está **archivado** y su sucesor es **Microsoft Agent Framework**, con agentes multiturno, sesiones explícitas y **workflows en grafo con checkpoints**; **Google ADK** define agentes como código y prueba con `adk web`. Todos convergen en grafos con estado. Usá un framework por la pieza que necesitás y mantené herramientas y prompts portables. Instrumentá desde el primer día con **OpenTelemetry**: **Logfire** (de Pydantic, consultable con SQL) y **LangSmith** muestran el mismo árbol de spans."
+  }
+ ],
+ "resumen": [
+  "Los agentes de LangChain (create_agent) están construidos sobre LangGraph y heredan su ejecución durable y su persistencia.",
+  "AutoGen está archivado; Microsoft Agent Framework es su sucesor, con agentes multiturno, AgentSession y workflows en grafo con checkpoints.",
+  "Google ADK define un Agent con herramientas que son funciones Python y se prueba con adk web y adk run; sus plantillas de flujo pasaron a obsoletas a favor de grafos.",
+  "Un framework conviene por piezas caras de hacer bien; si no las necesitás, un orquestador propio es más simple, y en los dos casos las herramientas deben ser portables.",
+  "Logfire, de Pydantic, está construido sobre OpenTelemetry, se consulta con SQL y se instrumenta con integraciones, con frameworks que emiten OpenTelemetry o con spans manuales."
+ ],
+ "glosario": [
+  {
+   "es": "Framework de agentes",
+   "en": "agent framework",
+   "def": "Biblioteca que da abstracciones para construir agentes: herramientas, flujos entre agentes, estado y trazas."
+  },
+  {
+   "es": "LangChain",
+   "en": "LangChain",
+   "def": "Framework de aplicaciones con LLM cuyos agentes se construyen sobre LangGraph."
+  },
+  {
+   "es": "AutoGen",
+   "en": "AutoGen",
+   "def": "Framework de Microsoft de agentes que conversan entre sí; archivado, con Microsoft Agent Framework como sucesor."
+  },
+  {
+   "es": "Microsoft Agent Framework",
+   "en": "Microsoft Agent Framework",
+   "def": "Sucesor de AutoGen con agentes multiturno, sesiones explícitas y workflows en grafo con checkpoints."
+  },
+  {
+   "es": "SDK de agentes",
+   "en": "agents SDK",
+   "def": "Kit de un proveedor para construir agentes, como Google ADK."
+  },
+  {
+   "es": "OpenTelemetry",
+   "en": "OpenTelemetry",
+   "def": "Estándar abierto para emitir trazas, métricas y registros, que usan Logfire, LangSmith y Phoenix."
+  },
+  {
+   "es": "Span",
+   "en": "span",
+   "def": "Una operación con inicio, fin y atributos dentro de una traza; los spans se anidan."
+  },
+  {
+   "es": "Observabilidad",
+   "en": "observability",
+   "def": "Poder responder qué pasó dentro del sistema a partir de sus trazas, métricas y registros."
+  }
+ ],
+ "quiz": [
+  {
+   "pregunta": "¿Sobre qué están construidos los agentes de LangChain según su documentación actual?",
+   "opciones": [
+    "Sobre AutoGen",
+    "Sobre LangGraph",
+    "Sobre Google ADK",
+    "Sobre LlamaIndex"
+   ],
+   "correcta": 1,
+   "explicacion": "La documentación dice que los agentes de LangChain están construidos sobre LangGraph, y por eso heredan ejecución durable, aprobación humana y persistencia."
+  },
+  {
+   "pregunta": "¿Qué recomienda hoy el README de AutoGen a los usuarios nuevos?",
+   "opciones": [
+    "Usar la versión AgentChat más reciente",
+    "Empezar con Microsoft Agent Framework",
+    "Migrar a CrewAI",
+    "Usar solo la capa Core"
+   ],
+   "correcta": 1,
+   "explicacion": "El README dice que el proyecto está archivado y sin mantenimiento, y que los usuarios nuevos deberían empezar con Microsoft Agent Framework, su sucesor."
+  },
+  {
+   "pregunta": "En Microsoft Agent Framework, ¿cómo continuás una conversación entre dos llamadas a un Agent?",
+   "opciones": [
+    "El Agent guarda la historia solo",
+    "Con una AgentSession explícita",
+    "Con un RoundRobinGroupChat",
+    "Subiendo max_tool_iterations"
+   ],
+   "correcta": 1,
+   "explicacion": "El Agent de MAF es sin estado; la historia se lleva con una AgentSession que se pasa a cada run, a diferencia del AssistantAgent de AutoGen."
+  },
+  {
+   "pregunta": "¿Qué caracteriza a los agentes de flujo secuencial, en bucle y paralelo de ADK?",
+   "opciones": [
+    "Un LLM decide en cada paso a quién llamar",
+    "Siguen una lógica fija, sin consultar a un modelo para orquestar",
+    "Solo funcionan dentro de adk web",
+    "Reemplazan a las herramientas"
+   ],
+   "correcta": 1,
+   "explicacion": "La documentación de ADK dice que siguen la lógica fija de su tipo y no consultan a un modelo para orquestar, por eso son deterministas (y hoy están marcados como obsoletos a favor de grafos)."
+  },
+  {
+   "pregunta": "¿Qué hace logfire.configure() en una app con Google ADK?",
+   "opciones": [
+    "Reemplaza al modelo Gemini",
+    "Fija el proveedor global de OpenTelemetry y los spans de ADK llegan solos",
+    "Desactiva las herramientas para medir solo el modelo",
+    "Convierte el agente en un workflow"
+   ],
+   "correcta": 1,
+   "explicacion": "Según la documentación de Logfire, configure fija el proveedor global de trazas de OpenTelemetry, y los spans de agente, modelo y herramienta de ADK se envían automáticamente."
+  }
+ ],
+ "fuentes": [
+  {
+   "nombre": "LIDR: Máster AI Engineering (plan de estudio)",
+   "url": "https://www.lidr.co/ai-engineering/"
+  },
+  {
+   "nombre": "LangChain: overview (create_agent)",
+   "url": "https://docs.langchain.com/oss/python/langchain/overview"
+  },
+  {
+   "nombre": "GitHub: microsoft/autogen (README)",
+   "url": "https://github.com/microsoft/autogen"
+  },
+  {
+   "nombre": "Microsoft Learn: migración de AutoGen a Microsoft Agent Framework",
+   "url": "https://learn.microsoft.com/agent-framework/migration-guide/from-autogen"
+  },
+  {
+   "nombre": "ADK: Build a multi-tool agent",
+   "url": "https://adk.dev/tutorials/multi-tool-agent/"
+  },
+  {
+   "nombre": "ADK: Template agent workflows",
+   "url": "https://adk.dev/agents/workflow-agents/"
+  },
+  {
+   "nombre": "Pydantic Logfire (presentación)",
+   "url": "https://pydantic.dev/logfire.md"
+  },
+  {
+   "nombre": "Logfire: integraciones de LLM",
+   "url": "https://pydantic.dev/docs/logfire/integrations/llms/"
+  },
+  {
+   "nombre": "Logfire: integración con OpenAI",
+   "url": "https://pydantic.dev/docs/logfire/integrations/llms/openai/index.md"
+  },
+  {
+   "nombre": "Logfire: integración con Google ADK",
+   "url": "https://pydantic.dev/docs/logfire/integrations/llms/google-adk/index.md"
+  },
+  {
+   "nombre": "Logfire: Manual tracing",
+   "url": "https://pydantic.dev/docs/logfire/instrument/python/add-manual-tracing/index.md"
+  },
+  {
+   "nombre": "LangSmith: Trace with OpenTelemetry",
+   "url": "https://docs.langchain.com/langsmith/trace-with-opentelemetry"
+  }
+ ],
+ "verificado": "2026-12-25"
+}

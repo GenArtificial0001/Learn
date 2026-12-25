@@ -1,0 +1,496 @@
+{
+  "id": "L-645",
+  "titulo": "Bases de datos vectoriales por dentro: arquitectura frente a una base tradicional, índices plano, IVF, PQ y HNSW desde cero, inserción por campos y comparativa del mercado",
+  "subtitulo": "Para entender qué hace una base vectorial que una relacional no puede, programar sus índices, medir el recall que se pierde y elegir producto con datos en la mano.",
+  "modulo": "RAG y búsqueda semántica",
+  "minutos": 55,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Explicar en qué se diferencia la arquitectura de una base vectorial de la de una base relacional con índices B-tree.",
+    "Programar y comparar los índices plano, IVF y HNSW, y dimensionar IVF, PQ y HNSW con sus fórmulas.",
+    "Diseñar la inserción de registros: ids estables, upsert, huellas, vectores por campo y payload para filtrar.",
+    "Comparar las bases vectoriales del mercado y elegir una según el equipo, el volumen y lo medido."
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué es, de verdad, una base de datos vectorial",
+      "md": "En E-014 viste para qué sirve una base vectorial y cómo se usan Pinecone, Qdrant y pgvector. Esta lección abre la caja, al nivel que piden los programas de AI Engineering en su sesión de bases vectoriales (por ejemplo, la Sesión 08 del Máster AI Engineering de LIDR): qué cambia en la **arquitectura** respecto de una base tradicional, cómo funcionan por dentro los **índices** (plano, IVF, cuantización de producto y HNSW, programados desde cero), cómo se **insertan** los vectores y se representan los **campos** de un registro, qué ofrece cada **producto del mercado** y cómo se ve una búsqueda semántica con filtros.\n\nUna **base de datos vectorial** es un sistema que guarda, para cada objeto, un identificador, uno o más **vectores** (embeddings, L-644), un **payload** o metadatos (campos comunes: precio, fecha, permisos) y a veces el texto original, y cuya consulta principal es: **dame los k objetos cuyos vectores están más cerca de este vector, entre los que cumplen este filtro**. Alrededor de esa consulta ofrece lo que esperás de una base: altas, cambios y bajas por id (*upsert* y borrado), persistencia, réplicas y control de acceso.\n\nLa palabra clave es **cerca**. Una base tradicional responde preguntas **exactas** («el cliente 42», «los pedidos de marzo»); una vectorial responde preguntas de **parecido**, donde no hay una respuesta exacta sino un ranking. Esa diferencia lo cambia todo: el índice, lo que devuelve una consulta vacía, el costo de escribir y la forma de medir si anda bien."
+    },
+    {
+      "tipo": "analogia",
+      "titulo": "El fichero por apellido y el librero que te recomienda",
+      "md": "En una biblioteca vieja había dos maneras de encontrar un libro. El **fichero alfabético**: si sabés el apellido del autor, vas directo a la ficha; si no existe, te enterás enseguida de que no está. Eso es un índice B-tree. Y el **librero**: le decís «quiero algo como *Rayuela* pero más corto» y te lleva a una zona de la sala, mira los estantes cercanos y te ofrece tres. Nunca te dice «no hay»: siempre te ofrece lo más parecido que encuentra, y si tiene apuro mira menos estantes y quizás se le pasa el mejor. Eso es un índice vectorial aproximado: rápido, con un ranking en lugar de una respuesta exacta, y con un poco de **recall** que se pierde a cambio de velocidad."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Arquitectura: vectorial frente a tradicional",
+      "md": "**El índice de una base tradicional.** En PostgreSQL, `CREATE INDEX` crea por defecto un **B-tree**, que sirve para comparaciones `<`, `<=`, `=`, `>=` y `>` (y lo que se arma con ellas, como `BETWEEN` e `IN`). Funciona porque los valores tienen un **orden total**: un árbol ordenado te lleva en pocos pasos a la hoja exacta. Hay otros índices (hash para igualdad, GIN para valores con varias partes, GiST y SP-GiST para geometría, incluso con búsqueda del vecino más cercano en dos dimensiones), pero todos dependen de que la estructura del dato permita **descartar** zonas enteras con certeza.\n\n**Por qué eso no sirve con 768 dimensiones.** Los vectores no tienen un orden que respete la cercanía, y en alta dimensión las estructuras que parten el espacio (árboles k-d y parecidos) terminan visitando casi todo (L-644, maldición de la dimensionalidad). La salida es aceptar respuestas **aproximadas**: estructuras que te llevan rápido a la zona correcta sin garantía de encontrar el verdadero más cercano. Por eso la métrica central de una base vectorial no existe en una tradicional: el **recall@k**, la fracción de los k verdaderos vecinos que el índice devuelve (E-014).\n\n**Consecuencias de diseño que vas a sentir en producción:**\n\n- **Una consulta siempre devuelve k resultados.** No hay «no encontrado»: si nada es relevante, te devuelve lo menos irrelevante. Hace falta un umbral o una verificación (el segundo código lo muestra).\n- **El resultado depende de perillas.** El mismo `SELECT` con otro `ef_search` o `nprobe` devuelve otros vecinos. La documentación de pgvector lo advierte: al agregar un índice aproximado, los resultados de una consulta pueden cambiar.\n- **Escribir es más caro.** Insertar en un B-tree es ubicar una hoja; insertar en un grafo HNSW es **buscar** los vecinos del nuevo punto y reescribir enlaces. Y borrar un nodo de un grafo rompe caminos, así que cada motor tiene su estrategia (reparar enlaces, marcar y limpiar después): leé la de tu motor antes de diseñar cargas con muchas bajas.\n- **Los filtros no son gratis.** Combinar «cerca de este vector» con «stock > 0» puede devolverte menos de k resultados si el filtro se aplica después del índice (E-014 explica filtrar antes, después y durante).\n- **La memoria manda.** Un millón de vectores de 768 dimensiones en float32 ocupan unos 3 GB antes de cualquier índice; por eso existe la compresión (cuantización de producto, int8, binario).\n\n**¿Base vectorial dedicada o extensión de tu base?** pgvector guarda los vectores como filas comunes de Postgres: según su documentación, con las mismas garantías ACID, el registro de escritura anticipada (WAL), la replicación y la recuperación a un punto en el tiempo. Una base dedicada suele ofrecer más índices, compresión y escalado horizontal. La tabla y el árbol de decisión de más abajo te ayudan a elegir."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Base tradicional y base vectorial, lado a lado",
+      "columnas": [
+        "Aspecto",
+        "Base tradicional (relacional)",
+        "Base vectorial"
+      ],
+      "filas": [
+        [
+          "Pregunta típica",
+          "Exacta: igualdad, rango, join",
+          "De parecido: los k más cercanos a un vector"
+        ],
+        [
+          "Índice principal",
+          "B-tree (por defecto en PostgreSQL), hash, GIN",
+          "Plano, IVF, HNSW, con o sin cuantización"
+        ],
+        [
+          "Resultado vacío",
+          "Posible y significativo: no hay filas",
+          "Casi nunca: siempre hay k vecinos, relevantes o no"
+        ],
+        [
+          "Exactitud",
+          "El índice devuelve exactamente lo que pide la consulta",
+          "Aproximada: se mide con recall@k"
+        ],
+        [
+          "Perillas de la consulta",
+          "No cambian el resultado, solo el plan",
+          "ef_search, nprobe: cambian velocidad y resultado"
+        ],
+        [
+          "Costo de escribir",
+          "Bajo: ubicar la hoja",
+          "Alto en grafos: buscar vecinos y reescribir enlaces"
+        ],
+        [
+          "Filtros",
+          "WHERE con índices propios",
+          "Payload; filtrar antes, después o durante la búsqueda"
+        ],
+        [
+          "Cómo se valida",
+          "Tests de resultado exacto",
+          "Recall@k contra búsqueda exacta y evaluación con preguntas reales"
+        ]
+      ]
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Por dentro: camino de escritura y camino de lectura",
+      "mermaid": "flowchart LR\n  subgraph ESC[\"Escritura\"]\n    A[\"Registro: id, campos, payload\"] --> B[\"Serializar campos con significado\"]\n    B --> C[\"Modelo de embeddings\"]\n    C --> D[\"Upsert: vector y payload por id\"]\n    D --> E[\"Almacenamiento persistente\"]\n    D --> F[\"Índice aproximado: IVF o HNSW\"]\n  end\n  subgraph LEC[\"Lectura\"]\n    G[\"Pregunta\"] --> H[\"Mismo modelo de embeddings\"]\n    H --> I{\"¿Hay filtro de payload?\"}\n    I -- sí --> J[\"Búsqueda en el índice con el filtro\"]\n    I -- no --> K[\"Búsqueda en el índice\"]\n    J --> L[\"Top k con puntaje\"]\n    K --> L\n    L --> M[\"Umbral o reordenamiento y payload\"]\n  end\n  F -.-> J\n  F -.-> K",
+      "pie": "El índice es una estructura derivada de los vectores guardados: se puede reconstruir, y sus perillas cambian el equilibrio entre recall, velocidad y memoria."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Los tipos de índices vectoriales",
+      "md": "**Plano** (*flat*): compara la consulta con todos los vectores. Exacto, sin construcción, con costo N por consulta. Es la **referencia** para medir el recall de los demás y alcanza perfecto hasta decenas de miles de vectores. En FAISS, `IndexFlatL2` o `IndexFlatIP` guardan 4·d bytes por vector.\n\n**IVF** (*inverted file*, archivo invertido): agrupa los vectores con k-means (L-022) en **nlist** listas, cada una con su centroide. Al buscar, compara la consulta con los centroides y revisa solo las **nprobe** listas más cercanas. Si el vecino verdadero quedó en una lista que no revisaste, se pierde: subir nprobe sube el recall y el costo. Hay que entrenar los centroides con datos representativos antes de cargar.\n\n**Cuantización de producto** (PQ): no acelera la búsqueda sino que **comprime**. Parte cada vector en M pedazos, entrena un k-means de 2^nbits centroides por pedazo y guarda solo el número del centroide de cada pedazo. Según la wiki de FAISS, un `IndexPQ` ocupa ⌈M·nbits/8⌉ bytes por vector. La distancia se aproxima sumando distancias precalculadas entre la consulta y los centroides de cada pedazo. Combinado con IVF da **IVFPQ**, el caballito de batalla para miles de millones de vectores. C-1602 lo programa con distancias asimétricas y reordenamiento.\n\n**Cuantización escalar** (SQ8, int8): cada componente en un byte; d bytes por vector, pérdida chica (L-644 la mide).\n\n**HNSW** (*Hierarchical Navigable Small World*, Malkov y Yashunin, 2016): un grafo de proximidad en varias capas. Cada punto recibe un **nivel máximo al azar**, con probabilidad que cae exponencialmente, así que la capa 0 tiene a todos y cada capa de arriba tiene una fracción de la de abajo, con enlaces cada vez más largos. La búsqueda entra por arriba, avanza en modo voraz hacia el vecino más cercano a la consulta, baja de capa, y en la capa 0 hace una **búsqueda en haz** que mantiene los **ef** mejores candidatos. Los autores reportan complejidad que escala de forma logarítmica y un detalle que el código va a mostrar: una **heurística para elegir vecinos** (no quedarse con los M más cercanos sino con los que apuntan en direcciones distintas) mejora mucho el recall en datos agrupados. Las perillas son **M** (enlaces por nodo), **ef_construction** (candidatos al construir) y **ef_search** (candidatos al buscar); en pgvector valen 16, 64 y 40 por defecto.\n\n**LSH** (*locality-sensitive hashing*): funciones de hash que hacen chocar a los vectores cercanos (L-164). En FAISS, `IndexLSH` guarda ⌈nbits/8⌉ bytes por vector.\n\n**En disco y en GPU.** Cuando los vectores no entran en memoria hay índices pensados para disco (Milvus lista DISKANN entre sus índices), y para mucho tráfico hay índices en GPU (Milvus lista GPU_CAGRA, GPU_IVF_FLAT y GPU_IVF_PQ). La lógica de fondo es la misma: un grafo o unas listas, con o sin compresión."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "Tres cuentas para dimensionar un índice",
+      "tex": "\\begin{aligned} &\\text{IVF:}\\quad c(n) = n + p\\,\\frac{N}{n} \\;\\Rightarrow\\; c'(n) = 1 - \\frac{pN}{n^{2}} = 0 \\;\\Rightarrow\\; n^{*} = \\sqrt{pN},\\quad c(n^{*}) = 2\\sqrt{pN} \\\\ &\\text{HNSW:}\\quad \\ell = \\lfloor -\\ln(U)\\, m_L \\rfloor,\\; U \\sim \\mathcal{U}(0,1),\\; m_L = \\tfrac{1}{\\ln M} \\;\\Rightarrow\\; P(\\ell \\ge l) = M^{-l},\\quad \\mathbb{E}[\\text{nodos en la capa } l] = N\\,M^{-l} \\\\ &\\text{PQ:}\\quad \\text{bytes por vector} = \\left\\lceil \\tfrac{M \\cdot n_{\\text{bits}}}{8} \\right\\rceil \\qquad \\text{float32:}\\; 4d \\end{aligned}",
+      "pie": "c(n) cuenta distancias por consulta en IVF con n listas y p = nprobe (n contra los centroides más p listas de N/n vectores en promedio). P(ℓ ≥ l) sale de que −ln U es exponencial de media 1. La fórmula de bytes de PQ es la de la wiki de FAISS."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: un millón de vectores de 768 dimensiones",
+      "md": "Tenés N = 1.000.000 de chunks embebidos con un modelo de 768 dimensiones.",
+      "pasos": [
+        "**Memoria plana.** 768 × 4 = 3.072 bytes por vector; por un millón, unos 3,07 GB solo en vectores.",
+        "**Con PQ** de M = 96 pedazos y 8 bits: ⌈96 × 8 / 8⌉ = 96 bytes por vector, unos 96 MB. Es 32 veces menos, a cambio de distancias aproximadas que conviene reordenar con los vectores completos.",
+        "**IVF con nlist = 1.000 y nprobe = 10.** Distancias por consulta: 1.000 centroides + 10 × (1.000.000 / 1.000) = 11.000, unas 91 veces menos que el plano.",
+        "**El nlist óptimo para nprobe = 10** es √(10 × 10⁶) ≈ 3.162, con un costo de 2 × 3.162 ≈ 6.325 distancias. La regla práctica de pgvector (lists cerca de la raíz de las filas por encima del millón) sale de esta misma cuenta.",
+        "**HNSW con M = 16.** Nodos esperados por capa: capa 1, 10⁶/16 = 62.500; capa 2, 3.906; capa 3, 244; capa 4, 15; capa 5, alrededor de 1. Por eso la búsqueda arriba es casi gratis y el trabajo está en la capa 0, gobernado por ef_search.",
+        "**Memoria de HNSW.** Además de los vectores, cada nodo guarda sus enlaces: con M = 16 son del orden de 2M = 32 enteros en la capa 0, unos 128 bytes más por vector con enteros de 4 bytes. Es poco frente a 3.072 bytes de vector, pero deja de serlo si comprimís los vectores."
+      ]
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "indices_desde_cero.py",
+      "lenguaje": "python",
+      "codigo": "# Índices vectoriales desde cero: plano (exacto), IVF y HNSW, con recall@10 y distancias calculadas\nimport heapq, math\nimport numpy as np\n\nrng = np.random.default_rng(7)\nN, D, K = 3000, 32, 10\ncentros = rng.normal(size=(30, D))\nX = centros[rng.integers(30, size=N)] + 0.5 * rng.normal(size=(N, D))\nX /= np.linalg.norm(X, axis=1, keepdims=True)\nQ = X[rng.integers(N, size=100)] + 0.1 * rng.normal(size=(100, D))\nQ /= np.linalg.norm(Q, axis=1, keepdims=True)\ndist = lambda q, ids: 1.0 - X[ids] @ q            # distancia coseno con vectores unitarios\n\nexactos = [set(np.argsort(dist(q, np.arange(N)))[:K]) for q in Q]\ndef informe(nombre, buscar):\n    rec, cuentas = [], []\n    for q, e in zip(Q, exactos):\n        ids, c = buscar(q)\n        rec.append(len(set(ids) & e) / K); cuentas.append(c)\n    print(f\"{nombre:28s} recall@10 = {np.mean(rec):.2f}   distancias por consulta = {np.mean(cuentas):6.0f}\")\n\ninforme(\"Plano (fuerza bruta)\", lambda q: (np.argsort(dist(q, np.arange(N)))[:K], N))\n\n# --- IVF: k-means con nlist listas; al buscar se revisan las nprobe listas más cercanas ---\nnlist = 55                                        # cerca de raíz de N\nC = X[rng.choice(N, nlist, replace=False)].copy()\nfor _ in range(10):\n    asig = np.argmax(X @ C.T, axis=1)\n    for j in range(nlist):\n        if np.any(asig == j):\n            C[j] = X[asig == j].mean(0); C[j] /= np.linalg.norm(C[j])\nlistas = [np.where(asig == j)[0] for j in range(nlist)]\ndef ivf(q, nprobe):\n    cerca = np.argsort(-(C @ q))[:nprobe]\n    ids = np.concatenate([listas[j] for j in cerca])\n    return ids[np.argsort(dist(q, ids))[:K]], nlist + len(ids)\nfor nprobe in (1, 4, 10):\n    informe(f\"IVF nlist={nlist} nprobe={nprobe}\", lambda q, p=nprobe: ivf(q, p))\n\n# --- HNSW: capas con nivel al azar, búsqueda voraz arriba y búsqueda en haz (ef) en la capa 0 ---\ndef buscar_capa(g, q, entradas, ef, capa, contador):\n    vistos = set(entradas)\n    d0 = dist(q, list(entradas)); contador[0] += len(entradas)\n    cand = list(zip(d0, entradas)); heapq.heapify(cand)\n    mejores = [(-d, i) for d, i in cand]; heapq.heapify(mejores)\n    while cand:\n        d, i = heapq.heappop(cand)\n        if len(mejores) >= ef and d > -mejores[0][0]:\n            break                                  # el candidato más cercano ya es peor que el peor de los ef\n        nuevos = [j for j in g[\"capas\"][capa].get(i, []) if j not in vistos]\n        if not nuevos:\n            continue\n        vistos.update(nuevos)\n        contador[0] += len(nuevos)\n        for dj, j in zip(dist(q, nuevos), nuevos):\n            if len(mejores) < ef or dj < -mejores[0][0]:\n                heapq.heappush(cand, (dj, j)); heapq.heappush(mejores, (-dj, j))\n                if len(mejores) > ef:\n                    heapq.heappop(mejores)\n    return [i for _, i in sorted((-d, i) for d, i in mejores)]\n\ndef elegir(base, cands, m, heuristica):\n    cands = [cands[t] for t in np.argsort(dist(X[base], cands))]\n    if not heuristica:\n        return cands[:m]                           # los m más cercanos, sin más\n    elegidos = []                                  # heurística del paper: no repetir la misma dirección\n    for c in cands:\n        if all(1 - X[c] @ X[e] > 1 - X[c] @ X[base] for e in elegidos):\n            elegidos.append(c)\n        if len(elegidos) == m:\n            break\n    return elegidos\n\ndef construir(M=12, ef_cons=40, heuristica=True, semilla=3):\n    r = np.random.default_rng(semilla)\n    g = {\"capas\": [], \"entrada\": None, \"nivel_max\": -1}\n    mL = 1 / math.log(M)\n    for i in range(N):\n        nivel = int(-math.log(r.random()) * mL)    # la probabilidad cae exponencialmente con el nivel\n        while len(g[\"capas\"]) <= nivel:\n            g[\"capas\"].append({})\n        for l in range(nivel + 1):\n            g[\"capas\"][l][i] = []\n        if g[\"entrada\"] is None:\n            g[\"entrada\"], g[\"nivel_max\"] = i, nivel\n            continue\n        ep, cnt = [g[\"entrada\"]], [0]\n        for l in range(g[\"nivel_max\"], nivel, -1): # bajar en modo voraz (ef = 1)\n            ep = buscar_capa(g, X[i], ep, 1, l, cnt)\n        for l in range(min(nivel, g[\"nivel_max\"]), -1, -1):\n            cands = buscar_capa(g, X[i], ep, ef_cons, l, cnt)\n            g[\"capas\"][l][i] = elegir(i, cands, M, heuristica)\n            tope = 2 * M if l == 0 else M\n            for j in g[\"capas\"][l][i]:             # enlace de vuelta y poda si se pasa del tope\n                g[\"capas\"][l][j].append(i)\n                if len(g[\"capas\"][l][j]) > tope:\n                    g[\"capas\"][l][j] = elegir(j, g[\"capas\"][l][j], tope, heuristica)\n            ep = cands\n        if nivel > g[\"nivel_max\"]:\n            g[\"entrada\"], g[\"nivel_max\"] = i, nivel\n    return g\n\ndef hnsw(g, q, ef):\n    cnt, ep = [0], [g[\"entrada\"]]\n    for l in range(g[\"nivel_max\"], 0, -1):\n        ep = buscar_capa(g, q, ep, 1, l, cnt)\n    return buscar_capa(g, q, ep, max(ef, K), 0, cnt)[:K], cnt[0]\n\nfor heur in (False, True):\n    g = construir(heuristica=heur)\n    if heur:\n        print(f\"HNSW: {len(g['capas'])} capas, nodos por capa = {[len(c) for c in g['capas']]}\")\n    for ef in (10, 40, 100):\n        informe(f\"HNSW {'heurística' if heur else 'm más cercanos'} ef={ef}\", lambda q, e=ef: hnsw(g, q, e))",
+      "salida": "Plano (fuerza bruta)         recall@10 = 1.00   distancias por consulta =   3000\nIVF nlist=55 nprobe=1        recall@10 = 0.75   distancias por consulta =    128\nIVF nlist=55 nprobe=4        recall@10 = 1.00   distancias por consulta =    267\nIVF nlist=55 nprobe=10       recall@10 = 1.00   distancias por consulta =    582\nHNSW m más cercanos ef=10    recall@10 = 0.78   distancias por consulta =    118\nHNSW m más cercanos ef=40    recall@10 = 0.86   distancias por consulta =    155\nHNSW m más cercanos ef=100   recall@10 = 0.88   distancias por consulta =    211\nHNSW: 4 capas, nodos por capa = [3000, 289, 24, 2]\nHNSW heurística ef=10        recall@10 = 0.95   distancias por consulta =    119\nHNSW heurística ef=40        recall@10 = 1.00   distancias por consulta =    180\nHNSW heurística ef=100       recall@10 = 1.00   distancias por consulta =    260",
+      "pie": "3.000 vectores unitarios de 32 dimensiones agrupados en 30 grupos, 100 consultas cercanas a documentos. La referencia es la búsqueda plana. «Distancias por consulta» cuenta cuántos vectores se comparan con la consulta (en IVF suma los centroides)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Qué muestra la salida",
+      "md": "- **El plano** acierta todo y compara 3.000 vectores por consulta: es la vara.\n- **IVF con nprobe = 1** compara solo 128 vectores (los 55 centroides más una lista) pero pierde un cuarto de los vecinos: los que quedaron en listas vecinas. Con nprobe = 4 recupera todo comparando 267, unas 11 veces menos que el plano. En datos menos agrupados que estos haría falta un nprobe mayor.\n- **HNSW con los M más cercanos** se estanca en 0,88 aunque subas ef: con datos en grupos, cada nodo enlaza solo con su propio grupo y el grafo queda casi partido en islas. La búsqueda no tiene cómo cruzar.\n- **HNSW con la heurística del paper** llega a 1,00 con ef = 40 comparando 180 vectores, unas 17 veces menos que el plano. La heurística descarta un candidato si ya hay un vecino elegido que está más cerca de él que el nodo nuevo: así guarda enlaces que apuntan a otras zonas, los puentes entre grupos.\n- **Las capas** salen como predice la fórmula: con M = 12 y 3.000 puntos se esperan unos 250 en la capa 1 y 21 en la capa 2; el código obtuvo 289 y 24.\n\nEl punto de diseño: **no hay un índice mejor**, hay perillas. Medí recall@k contra el plano con tus datos y elegí el punto más barato que cumple el recall que tu producto necesita."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Recall@10 y fracción de vectores comparados por consulta",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "Plano",
+            "IVF p=1",
+            "IVF p=4",
+            "IVF p=10",
+            "HNSW sin heur. ef=40",
+            "HNSW sin heur. ef=100",
+            "HNSW heur. ef=10",
+            "HNSW heur. ef=40"
+          ],
+          "datasets": [
+            {
+              "label": "recall@10",
+              "data": [
+                1.0,
+                0.75,
+                1.0,
+                1.0,
+                0.86,
+                0.88,
+                0.95,
+                1.0
+              ]
+            },
+            {
+              "label": "vectores comparados / 3.000",
+              "data": [
+                1.0,
+                0.043,
+                0.089,
+                0.194,
+                0.052,
+                0.07,
+                0.04,
+                0.06
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "min": 0,
+              "max": 1
+            }
+          }
+        }
+      },
+      "pie": "Calculado con el primer código de la lección (semilla 7): recall@10 promedio sobre 100 consultas y distancias por consulta divididas por el tamaño de la colección."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Inserción de vectores y representación semántica de los campos",
+      "md": "Un registro real (un producto, un reclamo, un contrato) tiene campos de distinta naturaleza. Insertarlo bien en una base vectorial es decidir **qué se embebe, cómo y con qué id**:\n\n**1. Id estable y upsert idempotente.** El id del punto tiene que salir del sistema de origen (el id del producto, o un hash de documento más número de chunk), nunca de un contador de la carga. Así, volver a correr la ingesta **actualiza** en lugar de duplicar. Cuidado con las APIs: en Chroma, `add` con un id que ya existe se ignora sin error y para pisar hay que usar `update` o `upsert` (lo explica C-0604).\n\n**2. Reembeber solo lo que cambió de significado.** Guardá una huella (hash) del texto que se embebió. Si cambia el precio, se actualiza el payload y el vector queda; si cambia la descripción, se reembebe ese campo. En el código, bajar un precio no gasta ningún embedding nuevo.\n\n**3. Lo que tiene significado va al vector; lo que se compara va al payload.** Nombre, descripción y categoría se embeben; precio, stock, fecha, sucursal y permisos van como payload para **filtrar**. Un embedding no sabe que 499.000 es menor que 600.000; un filtro sí.\n\n**4. Serializar con nombres de campo.** Si embebés un registro como texto, escribí «Nombre: …, Categoría: …, Descripción: …» en lugar de los valores sueltos: el nombre del campo le da contexto al modelo («300» como litros no es «300» como precio).\n\n**5. Un vector por campo cuando los campos dicen cosas distintas.** Un título corto y una descripción larga no se parecen a las mismas preguntas. Qdrant permite **vectores con nombre**: un punto con varios embeddings, cada uno en su propio espacio, con su tamaño y su métrica (por ejemplo `\"image\"` con producto escalar y `\"text\"` con coseno en la misma colección). También admite **vectores dispersos** (para la parte léxica de una búsqueda híbrida) y, desde la versión 1.10.0, **multivectores**: una matriz de vectores por punto, útil para modelos de interacción tardía como ColBERT, que dan un vector por token. Al consultar elegís el campo, o combinás puntajes de varios con pesos.\n\n**6. Cargar en lotes y con el mismo modelo.** Embeber y subir de a cientos reduce viajes de red; y todos los vectores de una colección tienen que venir del mismo modelo y la misma versión de preparación (L-644).\n\n**7. Borrar es parte del diseño.** Cuando un documento deja de valer, sus chunks tienen que salir del índice, o el sistema va a seguir citando la versión vieja. Guardá en el payload el id del documento de origen para poder borrar todos sus chunks juntos."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "mini_base_vectorial.py",
+      "lenguaje": "python",
+      "codigo": "# Una mini base vectorial: upsert idempotente, vectores con nombre por campo, payload con filtros y borrado\nimport hashlib, math, re, sqlite3\n\nVACIAS = set(\"de del la las el los y a en para con un una que por es muy\".split())\ndef embed(texto, dim=64):           # embedding de juguete por hashing de palabras (no entiende sinónimos)\n    v = [0.0] * dim\n    for w in re.findall(r\"\\w+\", texto.lower()):\n        if w not in VACIAS:\n            v[int(hashlib.md5(w[:6].encode()).hexdigest(), 16) % dim] += 1.0   # w[:6]: raíz burda\n    n = math.sqrt(sum(x * x for x in v)) or 1.0\n    return [x / n for x in v]\ncos = lambda a, b: sum(x * y for x, y in zip(a, b))\n\nclass Coleccion:\n    def __init__(self, campos):\n        self.campos, self.puntos, self.embebidas = campos, {}, 0\n    def upsert(self, id_, doc, payload):\n        huellas = {c: hashlib.sha256(doc[c].encode()).hexdigest()[:10] for c in self.campos}\n        viejo = self.puntos.get(id_)\n        vectores = {}\n        for c in self.campos:       # solo se reembebe el campo cuyo texto cambió\n            if viejo and viejo[\"huellas\"][c] == huellas[c]:\n                vectores[c] = viejo[\"vectores\"][c]\n            else:\n                vectores[c] = embed(doc[c]); self.embebidas += 1\n        self.puntos[id_] = {\"vectores\": vectores, \"huellas\": huellas, \"payload\": payload, \"doc\": doc}\n    def borrar(self, id_):\n        self.puntos.pop(id_, None)\n    def buscar(self, texto, campo, k=3, filtro=None, pesos=None):\n        q = embed(texto)\n        res = []\n        for id_, p in self.puntos.items():\n            if filtro and not filtro(p[\"payload\"]):\n                continue            # filtro durante la búsqueda: nunca devuelve menos de k si hay k que cumplen\n            if pesos:               # combinar varios campos con pesos\n                s = sum(w * cos(q, p[\"vectores\"][c]) for c, w in pesos.items())\n            else:\n                s = cos(q, p[\"vectores\"][campo])\n            res.append((round(s, 2), id_))\n        return sorted(res, reverse=True)[:k]\n\ncol = Coleccion([\"titulo\", \"descripcion\"])\nproductos = [\n    (\"p1\", \"Heladera Frío Seco 300 L\", \"Heladera silenciosa ideal para departamento chico\", {\"precio\": 820000, \"stock\": 4, \"cat\": \"heladeras\"}),\n    (\"p2\", \"Heladera compacta 120 L\", \"Bajo mesada, silenciosa, para monoambiente u oficina\", {\"precio\": 540000, \"stock\": 2, \"cat\": \"heladeras\"}),\n    (\"p3\", \"Lavarropas carga frontal 8 kg\", \"Lavado silencioso con motor inverter\", {\"precio\": 910000, \"stock\": 0, \"cat\": \"lavado\"}),\n    (\"p4\", \"Freezer horizontal 200 L\", \"Ideal para comercios, bajo consumo\", {\"precio\": 700000, \"stock\": 5, \"cat\": \"heladeras\"}),\n]\nfor id_, t, d, pl in productos:\n    col.upsert(id_, {\"titulo\": t, \"descripcion\": d}, pl)\nprint(\"embeddings calculados en la carga inicial:\", col.embebidas)\ncol.upsert(\"p2\", {\"titulo\": \"Heladera compacta 120 L\", \"descripcion\": \"Bajo mesada, silenciosa, para monoambiente u oficina\"},\n           {\"precio\": 499000, \"stock\": 2, \"cat\": \"heladeras\"})          # cambia solo el precio\nprint(\"después de bajar un precio (mismo texto):\", col.embebidas)\ncol.upsert(\"p1\", {\"titulo\": \"Heladera Frío Seco 300 L\", \"descripcion\": \"Heladera muy silenciosa con freezer, para departamento\"},\n           {\"precio\": 820000, \"stock\": 4, \"cat\": \"heladeras\"})          # cambia la descripción\nprint(\"después de cambiar una descripción:\", col.embebidas)\n\npregunta = \"heladera silenciosa para departamento chico\"\nprint(\"\\nPor descripción:     \", col.buscar(pregunta, \"descripcion\"))\nprint(\"Por título:          \", col.buscar(pregunta, \"titulo\"))\nprint(\"70% desc + 30% título:\", col.buscar(pregunta, None, pesos={\"descripcion\": 0.7, \"titulo\": 0.3}))\nprint(\"Con filtro stock>0 y precio<=600000:\",\n      col.buscar(pregunta, \"descripcion\", filtro=lambda p: p[\"stock\"] > 0 and p[\"precio\"] <= 600000))\nprint(\"'algo para comercios' antes de borrar p4:\", col.buscar(\"algo para comercios\", \"descripcion\", k=2))\ncol.borrar(\"p4\")\nprint(\"'algo para comercios' después de borrar p4:\", col.buscar(\"algo para comercios\", \"descripcion\", k=2))\n\n# La misma pregunta en una base tradicional: exacta, pero no entiende \"silenciosa\" si el texto dice otra cosa\ndb = sqlite3.connect(\":memory:\")\ndb.execute(\"CREATE TABLE productos (id TEXT PRIMARY KEY, titulo TEXT, descripcion TEXT, precio INT, stock INT)\")\ndb.executemany(\"INSERT INTO productos VALUES (?,?,?,?,?)\",\n               [(i, t, d, pl[\"precio\"], pl[\"stock\"]) for i, t, d, pl in productos])\nprint(\"\\nSQL con LIKE '%heladera silenciosa%':\",\n      db.execute(\"SELECT id FROM productos WHERE descripcion LIKE '%heladera silenciosa%'\").fetchall())\nprint(\"SQL stock>0 AND precio<=600000:\", db.execute(\"SELECT id FROM productos WHERE stock>0 AND precio<=600000\").fetchall())",
+      "salida": "embeddings calculados en la carga inicial: 8\ndespués de bajar un precio (mismo texto): 8\ndespués de cambiar una descripción: 9\n\nPor descripción:      [(0.75, 'p1'), (0.25, 'p3'), (0.2, 'p2')]\nPor título:           [(0.25, 'p2'), (0.22, 'p1'), (0.0, 'p4')]\n70% desc + 30% título: [(0.59, 'p1'), (0.22, 'p2'), (0.17, 'p3')]\nCon filtro stock>0 y precio<=600000: [(0.2, 'p2')]\n'algo para comercios' antes de borrar p4: [(0.35, 'p4'), (0.0, 'p3')]\n'algo para comercios' después de borrar p4: [(0.0, 'p3'), (0.0, 'p2')]\n\nSQL con LIKE '%heladera silenciosa%': [('p1',)]\nSQL stock>0 AND precio<=600000: [('p2',)]",
+      "pie": "Embedding de juguete por hashing de palabras (cuenta raíces de palabras, no entiende sinónimos). La búsqueda es plana; lo que interesa es la lógica de upsert, campos, filtros y borrado."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Ejemplos de búsqueda semántica en la salida",
+      "md": "- **Upsert con huellas**: la carga inicial calcula 8 embeddings (4 productos × 2 campos). Bajar el precio de p2 no calcula ninguno; cambiar la descripción de p1 calcula uno solo.\n- **El campo importa**: «heladera silenciosa para departamento chico» encuentra a p1 con 0,75 buscando en la **descripción**, pero por **título** gana p2 con un puntaje bajo, porque los títulos no hablan de silencio. Combinar 70 % descripción y 30 % título conserva a p1 primero.\n- **El filtro durante la búsqueda** (stock > 0 y precio ≤ 600.000) deja solo a p2: el que encaja con el presupuesto, cosa que el embedding no puede saber.\n- **Siempre hay k resultados**: «algo para comercios» encuentra a p4 (freezer para comercios) con 0,35; después de borrarlo, la base igual devuelve p3 y p2 con puntaje 0,0. Sin un umbral, el sistema contestaría con productos que no tienen nada que ver.\n- **La base tradicional** responde exacto: `LIKE '%heladera silenciosa%'` encuentra a p1 solo porque la frase aparece literal, y el filtro numérico es perfecto. Por eso en producción se combinan: vectores para el parecido, campos para las condiciones."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Comparativa de bases vectoriales del mercado",
+      "md": "El mercado se divide en cuatro familias: **servicios gestionados** (Pinecone), **motores vectoriales abiertos** que podés alojar o contratar en su nube (Qdrant, Milvus, Weaviate, Chroma), **extensiones de bases que ya usás** (pgvector en PostgreSQL, el tipo `dense_vector` de Elasticsearch) y **bibliotecas** que no son bases sino índices en memoria (FAISS). La tabla resume lo que verificamos en la documentación de cada uno (diciembre de 2026); las versiones cambian rápido, así que confirmá en la fuente antes de decidir.\n\nCómo leerla: si ya tenés PostgreSQL y unos pocos millones de vectores, pgvector te ahorra operar otra base y te da transacciones con el resto de tus datos. Si ya tenés Elasticsearch para búsqueda de texto, su `dense_vector` te da la parte vectorial en el mismo lugar. Si necesitás escalar a cientos de millones con muchas opciones de índice y compresión, Milvus. Si querés búsqueda híbrida con vectorizadores integrados, Weaviate. Para prototipar en Python en minutos, Chroma. Si no querés operar nada, un servicio gestionado. Y si solo necesitás un índice dentro de tu proceso, FAISS."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Bases vectoriales del mercado (verificado en su documentación, diciembre de 2026)",
+      "columnas": [
+        "Producto",
+        "Qué es",
+        "Licencia",
+        "Índices y vectores",
+        "Para tener en cuenta"
+      ],
+      "filas": [
+        [
+          "Pinecone",
+          "Servicio de búsqueda para aplicaciones de IA (se contrata, no se instala; E-014)",
+          "Comercial",
+          "Vectores densos y dispersos, búsqueda de texto completo y semántica desde un mismo índice",
+          "Namespaces para separar clientes, filtros por metadatos, embeddings y reordenamiento integrados"
+        ],
+        [
+          "Qdrant",
+          "Motor vectorial abierto, escrito en Rust (E-014); autoalojado o Qdrant Cloud",
+          "Apache 2.0",
+          "HNSW con filtrado durante la búsqueda; vectores con nombre, dispersos y multivectores",
+          "Payload con índices por campo; búsqueda híbrida con fusión"
+        ],
+        [
+          "Milvus",
+          "Base vectorial abierta en Go y C++, del LF AI & Data Foundation; modos Lite, Standalone y Distributed",
+          "Apache 2.0",
+          "FLAT, IVF_FLAT, IVF_SQ8, IVF_PQ, variantes de HNSW, DISKANN, SCANN e índices en GPU",
+          "Servicio gestionado: Zilliz Cloud. Pensada para escalar horizontalmente en Kubernetes"
+        ],
+        [
+          "Weaviate",
+          "Base vectorial abierta escrita en Go; autoalojada o Weaviate Cloud",
+          "BSD-3-Clause (salvo una carpeta con licencia comercial)",
+          "Búsqueda vectorial, por palabras (BM25) y filtros en una misma consulta",
+          "Vectorizadores integrados de varios proveedores o vectores propios"
+        ],
+        [
+          "Chroma",
+          "Base para prototipos y apps en Python y JavaScript; en memoria, persistente, cliente-servidor o Chroma Cloud",
+          "Apache 2.0",
+          "add, query con where (metadatos) y where_document (texto)",
+          "Ids únicos obligatorios; muy simple de empezar (C-0103, C-0605)"
+        ],
+        [
+          "pgvector",
+          "Extensión de PostgreSQL",
+          "Licencia de PostgreSQL",
+          "HNSW e IVFFlat; vector hasta 2.000 dimensiones indexadas, halfvec 4.000, bit 64.000; L2, producto interno, coseno, L1, Hamming y Jaccard",
+          "Filas comunes: ACID, WAL, replicación y recuperación a un punto en el tiempo"
+        ],
+        [
+          "Elasticsearch (dense_vector)",
+          "Tipo de campo vectorial dentro del motor de búsqueda",
+          "Según la edición (bbq_disk pide suscripción Enterprise)",
+          "hnsw, int8_hnsw, int4_hnsw, bbq_hnsw y variantes planas; hasta 4.096 dimensiones; coseno por defecto",
+          "Combina vectores con la búsqueda de texto que ya tengas"
+        ],
+        [
+          "FAISS",
+          "Biblioteca de índices (no es una base: no tiene servidor ni payload)",
+          "Código abierto (repositorio facebookresearch/faiss)",
+          "Flat, IVFFlat, HNSW, PQ, IVFPQ, cuantizador escalar, LSH",
+          "Persistencia, filtros y altas y bajas las armás vos (C-0605)"
+        ]
+      ],
+      "pie": "Fuentes: documentación y repositorios oficiales de cada producto citados en Fuentes; las filas de Pinecone y Qdrant completan lo verificado en E-014."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Cómo elegir dónde guardar los vectores",
+      "mermaid": "flowchart TD\n  A{\"¿Solo necesitás un índice dentro de tu programa?\"} -- sí --> F[\"FAISS\"]\n  A -- no --> B{\"¿Ya usás PostgreSQL o Elasticsearch y hay pocos millones de vectores?\"}\n  B -- sí --> P[\"pgvector o dense_vector: una base menos\"]\n  B -- no --> C{\"¿Querés operar servidores?\"}\n  C -- no --> G[\"Servicio gestionado: Pinecone, Qdrant Cloud, Zilliz Cloud, Weaviate Cloud\"]\n  C -- sí --> D{\"¿Cientos de millones de vectores o índices en disco o GPU?\"}\n  D -- sí --> M[\"Milvus distribuido\"]\n  D -- no --> Q[\"Qdrant, Weaviate o Chroma autoalojados\"]",
+      "pie": "Una guía para empezar la conversación, no una regla: la decisión final sale de medir recall, latencia y costo con tus datos."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Errores comunes",
+      "columnas": [
+        "Error",
+        "Qué pasa",
+        "Cómo evitarlo"
+      ],
+      "filas": [
+        [
+          "No medir recall contra el plano",
+          "El índice pierde vecinos y nadie lo nota",
+          "Guardar un set de consultas con su top-k exacto y medir en cada cambio de perillas"
+        ],
+        [
+          "Usar un contador de carga como id",
+          "Cada reingesta duplica los puntos",
+          "Ids estables del origen y upsert"
+        ],
+        [
+          "Embeber precio, stock o fechas",
+          "Ruido en el vector y filtros que no filtran",
+          "Esos campos van al payload"
+        ],
+        [
+          "Confiar en que siempre hay un buen resultado",
+          "Respuestas con documentos irrelevantes",
+          "Umbral calibrado o verificación posterior"
+        ],
+        [
+          "Entrenar IVF o PQ con pocos datos",
+          "Listas desbalanceadas y recall bajo",
+          "Entrenar con una muestra representativa y reentrenar si cambian los datos"
+        ],
+        [
+          "Métrica distinta a la del modelo",
+          "Rankings que no reflejan el parecido",
+          "Configurar coseno, producto interno o L2 según el modelo (L-644)"
+        ]
+      ]
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: dimensionar y probar un índice",
+      "md": "**Solución propuesta.** (1) Plano: 5 × 10⁶ × 1.024 × 4 bytes ≈ 20,5 GB; con PQ de M = 128 y 8 bits: 128 bytes por vector, unos 640 MB. (2) nlist* = √(8 × 5 × 10⁶) ≈ 6.325 listas y unas 12.650 distancias por consulta. (3) En el código, bajar M a 4 hace que cada nodo tenga pocos enlaces: con la heurística el recall baja y hace falta más ef; sin ella, el grafo se parte todavía más. (4) Con N = 30.000 la búsqueda plana se vuelve 10 veces más cara y HNSW crece mucho menos, porque su costo escala de forma logarítmica según el paper. (5) Para el reclamo: embeber el texto del cliente y la respuesta del técnico (quizás como dos vectores con nombre) y dejar como payload cliente, fecha, estado y monto; el filtro de «abiertos» va por payload.",
+      "pasos": [
+        "Calculá la memoria plana de 5 millones de vectores de 1.024 dimensiones y la que ocuparían con PQ de 128 pedazos de 8 bits.",
+        "Calculá el nlist óptimo y las distancias por consulta de IVF para ese N con nprobe = 8.",
+        "En el primer código, poné M = 4 y repetí la tabla de HNSW con y sin heurística.",
+        "Llevá N a 30.000 y compará cómo crecen las distancias por consulta del plano y de HNSW.",
+        "Diseñá la inserción de una tabla de reclamos: qué campos van a vectores (y si conviene más de uno) y cuáles al payload."
+      ]
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Una base vectorial responde preguntas de **parecido**, no exactas: devuelve siempre k vecinos y lo hace con índices **aproximados** cuyo recall se mide contra la búsqueda plana. **IVF** revisa las listas más cercanas (con n* = √(pN) listas el costo es mínimo), **PQ** comprime a ⌈M·nbits/8⌉ bytes y **HNSW** navega un grafo en capas con niveles al azar, donde la heurística de vecinos marca la diferencia en datos agrupados. Insertar bien es usar ids estables con upsert, reembeber solo lo que cambió, embeber lo que tiene significado (un vector por campo si hace falta) y dejar en el payload lo que se filtra. Pinecone, Qdrant, Milvus, Weaviate, Chroma, pgvector, Elasticsearch y FAISS resuelven lo mismo con distintos compromisos: elegí por tu equipo, tu volumen y lo que mediste."
+    }
+  ],
+  "resumen": [
+    "Una **base vectorial** guarda id, vectores y payload, y su consulta central es «los k más cercanos a este vector que cumplen este filtro».",
+    "Frente a una base tradicional (índice **B-tree** para comparaciones exactas), responde por parecido: siempre devuelve k resultados y es **aproximada**, así que se mide con **recall@k**.",
+    "**IVF** agrupa con k-means y revisa nprobe listas; el costo n + pN/n es mínimo con n* = √(pN). **PQ** comprime a ⌈M·nbits/8⌉ bytes por vector.",
+    "**HNSW** asigna niveles al azar con P(ℓ ≥ l) = M^(−l), baja en modo voraz y busca en haz con ef en la capa 0; la heurística de vecinos evita grafos partidos en datos agrupados.",
+    "Insertar bien: ids estables y **upsert**, reembeber solo lo que cambió, embeber lo que tiene significado (con **vectores con nombre** por campo) y filtrar por payload.",
+    "Pinecone, Qdrant, Milvus, Weaviate, Chroma, pgvector, Elasticsearch y FAISS cubren el mismo problema con distintos compromisos de operación, licencia e índices."
+  ],
+  "glosario": [
+    {
+      "es": "Base de datos vectorial",
+      "en": "vector database",
+      "def": "Base que guarda vectores con su payload y responde consultas de vecinos más cercanos."
+    },
+    {
+      "es": "Búsqueda aproximada de vecinos",
+      "en": "approximate nearest neighbor search",
+      "def": "Búsqueda que encuentra vecinos cercanos rápido sin garantizar los exactos."
+    },
+    {
+      "es": "HNSW",
+      "en": "Hierarchical Navigable Small World",
+      "def": "Índice de grafo en capas que se recorre de forma voraz de arriba hacia abajo."
+    },
+    {
+      "es": "IVF",
+      "en": "inverted file index",
+      "def": "Índice que agrupa los vectores en listas con k-means y revisa solo las más cercanas a la consulta."
+    },
+    {
+      "es": "Cuantización de producto",
+      "en": "product quantization",
+      "def": "Compresión que parte el vector en pedazos y guarda el número del centroide de cada uno."
+    },
+    {
+      "es": "Recall",
+      "en": "recall",
+      "def": "Fracción de los elementos relevantes que el sistema devuelve; en índices, de los vecinos exactos."
+    },
+    {
+      "es": "Upsert",
+      "en": "upsert",
+      "def": "Operación que inserta un registro si su id no existe y lo actualiza si ya existe."
+    },
+    {
+      "es": "Filtro por metadatos",
+      "en": "metadata filtering",
+      "def": "Condición sobre los campos del payload que se combina con la búsqueda por vectores."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "¿Por qué un índice B-tree no sirve para buscar los vecinos más cercanos de un embedding de 768 dimensiones?",
+      "opciones": [
+        "Porque los B-tree no admiten números con coma",
+        "Porque los vectores no tienen un orden total que respete la cercanía",
+        "Porque PostgreSQL no permite índices sobre columnas grandes",
+        "Porque los B-tree solo funcionan con texto"
+      ],
+      "correcta": 1,
+      "explicacion": "El B-tree descarta zonas gracias a un orden total (<, =, >). La cercanía entre vectores de muchas dimensiones no se puede expresar con ese orden, por eso se usan índices aproximados."
+    },
+    {
+      "pregunta": "En IVF con N = 4.000.000 vectores y nprobe = 4, ¿qué cantidad de listas minimiza las distancias por consulta?",
+      "opciones": [
+        "2.000",
+        "4.000",
+        "40.000",
+        "1.000"
+      ],
+      "correcta": 1,
+      "explicacion": "n* = √(pN) = √(4 × 4.000.000) = √16.000.000 = 4.000, con un costo de 2 × 4.000 = 8.000 distancias."
+    },
+    {
+      "pregunta": "Un PQ con M = 64 pedazos y 8 bits por pedazo, ¿cuántos bytes ocupa por vector?",
+      "opciones": [
+        "8",
+        "512",
+        "64",
+        "256"
+      ],
+      "correcta": 2,
+      "explicacion": "⌈M·nbits/8⌉ = ⌈64 × 8 / 8⌉ = 64 bytes, como indica la wiki de FAISS."
+    },
+    {
+      "pregunta": "En el código, HNSW con los M vecinos más cercanos no pasa de 0,88 de recall aunque suba ef. ¿Por qué?",
+      "opciones": [
+        "Porque ef no cambia nada en HNSW",
+        "Porque faltan capas superiores",
+        "Porque el grafo queda casi partido en islas por grupo",
+        "Porque la distancia coseno no sirve en HNSW"
+      ],
+      "correcta": 2,
+      "explicacion": "Con datos agrupados, cada nodo enlaza solo dentro de su grupo. La heurística del paper conserva enlaces hacia otras zonas y el recall llega a 1,00 con ef = 40."
+    },
+    {
+      "pregunta": "Un producto cambia de precio pero no de descripción. ¿Qué hace una inserción bien diseñada?",
+      "opciones": [
+        "Borra el punto y lo vuelve a insertar con un id nuevo",
+        "Actualiza el payload por upsert y conserva el vector",
+        "Reembebe todos los campos por las dudas",
+        "No hace nada: el precio está dentro del vector"
+      ],
+      "correcta": 1,
+      "explicacion": "El precio va al payload y la huella del texto no cambió, así que no hace falta reembeber: el upsert actualiza el payload con el mismo id, como muestra el segundo código."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Malkov y Yashunin (2016). Efficient and robust approximate nearest neighbor search using Hierarchical Navigable Small World graphs. arXiv:1603.09320",
+      "url": "https://arxiv.org/abs/1603.09320"
+    },
+    {
+      "nombre": "FAISS wiki: Faiss indexes (tipos de índice y bytes por vector)",
+      "url": "https://github.com/facebookresearch/faiss/wiki/Faiss-indexes"
+    },
+    {
+      "nombre": "PostgreSQL: Index Types",
+      "url": "https://www.postgresql.org/docs/current/indexes-types.html"
+    },
+    {
+      "nombre": "pgvector (repositorio y documentación)",
+      "url": "https://github.com/pgvector/pgvector"
+    },
+    {
+      "nombre": "Qdrant: Vectors (vectores con nombre, dispersos y multivectores)",
+      "url": "https://qdrant.tech/documentation/concepts/vectors/"
+    },
+    {
+      "nombre": "Milvus: Index explained",
+      "url": "https://milvus.io/docs/index-explained.md"
+    },
+    {
+      "nombre": "Milvus (repositorio)",
+      "url": "https://github.com/milvus-io/milvus"
+    },
+    {
+      "nombre": "Weaviate (repositorio)",
+      "url": "https://github.com/weaviate/weaviate"
+    },
+    {
+      "nombre": "Chroma (repositorio)",
+      "url": "https://github.com/chroma-core/chroma"
+    },
+    {
+      "nombre": "Elasticsearch: dense_vector field type",
+      "url": "https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/dense-vector"
+    },
+    {
+      "nombre": "Pinecone: Overview",
+      "url": "https://docs.pinecone.io/guides/get-started/overview"
+    },
+    {
+      "nombre": "LIDR: Máster AI Engineering (Sesión 08, Bases de datos vectoriales)",
+      "url": "https://www.lidr.co/ai-engineering/"
+    }
+  ],
+  "verificado": "2026-12-25"
+}
