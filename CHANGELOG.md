@@ -10,6 +10,11 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [1.91.2] - 2026-12-25
+
+### Arreglado
+- **Menú de escalones dentro del ancho.** En "Programas que reúne", las palabras largas como "Especializaciones" o "Certificaciones" empujaban el porcentaje y la flecha fuera del menú. Ahora el texto se corta con guion y el porcentaje y la flecha quedan alineados a la derecha en todos los escalones.
+
 ## [1.91.1] - 2026-12-25
 
 ### Arreglado
