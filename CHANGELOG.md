@@ -10,6 +10,13 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [2.0.2] - 2026-12-26
+
+### Agregado
+- **Actualización diaria del 26/12**: sin novedades (del 25 y el 26/12 no hubo publicaciones que se pudieran verificar en su fuente original).
+- **Lección N-012: frenos a la automejora recursiva**: períodos de espera, bloqueos y casos de seguridad antes de usar un modelo nuevo para investigar capacidades, con un modelo de juguete de la explosión de inteligencia de software.
+- **Diccionario**: 6 términos nuevos completos (entre ellos período de espera, investigación de capacidades y tiempo de duplicación). Videos candidatos para N-012 y para 6 términos. Dos preguntas nuevas en el examen del bloque N.
+
 ## [2.0.1] - 2026-12-26
 
 ### Agregado
