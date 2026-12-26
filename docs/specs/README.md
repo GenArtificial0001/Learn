@@ -22,4 +22,5 @@ Si una spec tiene preguntas pendientes, también figuran en "Preguntas abiertas"
 | [Asistente de IA flotante](asistente.md) | Hecha (falta que el responsable cargue la clave) | 18/12/2026 |
 | [Charlas para entender la IA](charlas.md) | Hecha (primera tanda de 16) | 19/12/2026 |
 | [Ids y clases para señalar cada parte](../ids-y-clases.md) | Hecha | 25/12/2026 |
+| ["También se enseña en": qué institución enseña cada tema](tambien-se-ensena.md) | Hecha | 26/12/2026 |
 | [Cuentas, progreso por persona y base de datos](cuentas-y-base-de-datos.md) | Objetivo, sin diseño | 17/12/2026 |

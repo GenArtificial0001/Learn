@@ -248,6 +248,87 @@
   };
   // las lecciones de una materia: su lección propia (C-PPMM) o las de "Estudialo en Learn" que ya existen
   const leccionesMateria = (m) => (m.leccion ? [m.leccion] : (m.estudialo || []).slice());
+
+  // ---------- "También se enseña en" (pedido del responsable, 26/12/2026) ----------
+  // Para cada lección: qué institución, en qué programa y en qué materia o tema de ese programa se enseña.
+  // Sale de data/carreras.json (programas que no son síntesis de Learn): la materia la incluye por su lección
+  // propia o "Estudialo en Learn" (leccionesMateria), o un tema la incluye en temas_lecciones. Son enlaces,
+  // no equivalencias ni acreditaciones. El mapa se arma una sola vez por carga de datos.
+  const INST_CORTAS = [
+    [/Massachusetts Institute of Technology|\bMIT\b/, "MIT"], [/Stanford/, "Stanford"], [/Carnegie Mellon/, "CMU"],
+    [/Berkeley/, "UC Berkeley"], [/Irvine/, "UC Irvine"], [/Tsinghua/, "Tsinghua"], [/ETH Z/, "ETH Zürich"],
+    [/Universidad de Buenos Aires|\bUBA\b/, "UBA"], [/Tecnológica Nacional|\bUTN\b/, "UTN"], [/ITBA/, "ITBA"],
+    [/\bORT\b/, "ORT Argentina"], [/Wharton|University of Pennsylvania/, "UPenn"], [/Harvard/, "Harvard"],
+    [/Columbia/, "Columbia"], [/University of Washington/, "Univ. de Washington"], [/National University of Singapore|\bNUS\b/, "NUS"],
+    [/Nanyang|\bNTU\b/, "NTU Singapur"], [/Cambridge/, "Cambridge"], [/Oxford/, "Oxford"], [/Imperial College/, "Imperial College"],
+    [/Edinburgh/, "Edinburgh"], [/Johannes Kepler|\bJKU\b/, "JKU Linz"], [/Peking/, "Peking"], [/New York University|\bNYU\b/, "NYU"],
+    [/Tokyo|Tokio/, "Univ. de Tokio"], [/Kyoto|Kioto/, "Univ. de Kioto"], [/Hitotsubashi/, "Hitotsubashi"],
+    [/Johns Hopkins/, "Johns Hopkins"], [/Duke/, "Duke"], [/Delft/, "TU Delft"], [/Northwestern/, "Northwestern"],
+    [/Ciudad de Buenos Aires/, "Ciudad de Buenos Aires"], [/Salta/, "Provincia de Salta"], [/España/, "España (FP)"],
+    [/Hugging Face/, "Hugging Face"], [/DeepLearning\.AI/, "DeepLearning.AI"], [/Anthropic/, "Anthropic"],
+    [/Amazon Web Services|\bAWS\b/, "AWS"], [/Google/, "Google Cloud"], [/Microsoft/, "Microsoft"], [/\bIBM\b/, "IBM"],
+    [/NVIDIA/, "NVIDIA"], [/Databricks/, "Databricks"], [/Udacity/, "Udacity"], [/Udemy/, "Udemy"], [/Coursera/, "Coursera"],
+  ];
+  const institucionCorta = (s) => {
+    const t = String(s || "");
+    const r = INST_CORTAS.find(([re]) => re.test(t));
+    return r ? r[1] : t.split(",")[0].replace(/\s*\([^)]*\)\s*/g, " ").trim() || t;
+  };
+  const cacheEnsenan = new WeakMap();
+  const mapaEnsenan = (C) => {
+    if (!C) return new Map();
+    if (cacheEnsenan.has(C)) return cacheEnsenan.get(C);
+    const ordenEsc = new Map((C.escalones || []).map((e, i) => [e.id, i]));
+    const porLec = new Map(); // id → Map(programa id → { p, corta, materias: Map(título → temas[]) })
+    (C.programas || []).forEach((p) => {
+      if (p.sintesis) return;
+      (p.modulos || []).forEach((m) => {
+        const req = new Set(m.temas_requisito || []);
+        const temasDe = new Map();
+        (m.temas_lecciones || []).forEach((ls, i) => { if (!req.has(i) && (m.temas || [])[i]) (ls || []).forEach((x) => { if (!temasDe.has(x)) temasDe.set(x, []); temasDe.get(x).push(m.temas[i]); }); });
+        new Set([...leccionesMateria(m), ...temasDe.keys()]).forEach((x) => {
+          if (!porLec.has(x)) porLec.set(x, new Map());
+          const pm = porLec.get(x);
+          if (!pm.has(p.id)) pm.set(p.id, { p, corta: institucionCorta(p.institucion), materias: new Map() });
+          const mats = pm.get(p.id).materias, tit = m.titulo || "";
+          if (!mats.has(tit)) mats.set(tit, []);
+          (temasDe.get(x) || []).forEach((t) => { if (!mats.get(tit).includes(t)) mats.get(tit).push(t); });
+        });
+      });
+    });
+    const res = new Map();
+    porLec.forEach((pm, x) => {
+      const lista = [...pm.values()].map((e) => ({ p: e.p, corta: e.corta, materias: [...e.materias].map(([titulo, temas]) => ({ titulo, temas })) }));
+      lista.sort((a, b) => (ordenEsc.get(a.p.escalon) ?? 99) - (ordenEsc.get(b.p.escalon) ?? 99) || a.corta.localeCompare(b.corta, "es") || String(a.p.nombre).localeCompare(String(b.p.nombre), "es"));
+      res.set(x, lista);
+    });
+    cacheEnsenan.set(C, res);
+    return res;
+  };
+  const acortar = (s, n) => { const t = String(s || ""); return t.length > n ? t.slice(0, n - 1).trimEnd() + "…" : t; };
+  // Versión corta para la lista del Programa Completo: "Institución (programa)", las primeras y "y N más".
+  const ensenanCorto = (lista, max = 3) => {
+    if (!lista || !lista.length) return "";
+    const ver = lista.slice(0, max).map((e) => `<a class="ensenan-prog" href="#/programa/${esc(e.p.id)}" title="${esc(e.p.institucion + " · " + e.p.nombre)}"><b>${esc(e.corta)}</b> (${esc(acortar(e.p.nombre, 48))})</a>`);
+    const resto = lista.length - max;
+    return `<span class="lista-ensenan no-voz">${Ico("libro")} También se enseña en: ${ver.join(" · ")}${resto > 0 ? ` <span class="muted">y ${resto} ${resto === 1 ? "programa más" : "programas más"}</span>` : ""}</span>`;
+  };
+  // Versión completa para la lección: institución · programa · materia y temas concretos.
+  const ensenanItem = (e) => `<li class="ensenan-item">
+      <span class="ensenan-cab"><span class="chip accent ensenan-inst">${esc(e.corta)}</span> <a class="ensenan-prog" href="#/programa/${esc(e.p.id)}">${esc(e.p.nombre)}</a></span>
+      <ul class="ensenan-materias">${e.materias.map((m) => `<li><span class="ensenan-materia">${esc(m.titulo)}</span>${m.temas.length ? `: ${m.temas.map((t) => `<span class="ensenan-tema">${mdInline(t)}</span>`).join(" · ")}` : ""}</li>`).join("")}</ul>
+    </li>`;
+  const ensenanBloque = (lista, max = 4) => {
+    if (!lista || !lista.length) return "";
+    const nInst = new Set(lista.map((e) => e.corta)).size;
+    const resto = lista.slice(max);
+    return `<section class="ensenan no-voz" id="leccion-ensenan">
+      <p class="ensenan-tit"><b>${Ico("libro")} También se enseña en</b> <span class="small muted">${nInst} ${nInst === 1 ? "institución" : "instituciones"} · ${lista.length} ${lista.length === 1 ? "programa" : "programas"}</span></p>
+      <ul class="ensenan-lista" id="leccion-ensenan-lista">${lista.slice(0, max).map(ensenanItem).join("")}</ul>
+      ${resto.length ? `<details class="ensenan-mas" id="leccion-ensenan-mas"><summary>Ver ${resto.length} ${resto.length === 1 ? "programa más" : "programas más"}</summary><ul class="ensenan-lista">${resto.map(ensenanItem).join("")}</ul></details>` : ""}
+      <p class="small muted ensenan-nota">Estos programas enseñan este tema en la materia indicada. Learn los enlaza para que estudies con referencia: no son equivalencias ni acreditaciones.</p>
+    </section>`;
+  };
   const escalonDe = (C, p) => ((C && C.escalones) || []).find((e) => e.id === (p && p.escalon)) || { id: "cursos", n: "07", titulo: "Cursos" };
   const enlaceEscalon = (e) => `<a href="#/${esc(e.id)}">${esc(e.n)}. ${esc(e.titulo)}</a>`;
 
@@ -888,6 +969,7 @@
     const est = leer(LS_ESTUDIADAS);
     const fuentes = temario.fuentes || {};
     const escuela = escuelaMenu || (escuelaMenu = await cargar("data/escuela.json").catch(() => ({ carreras: [] })));
+    const mapaEns = mapaEnsenan(d.carreras);
     app.innerHTML = `
       <h1>Programa Completo Learn</h1>
       <p class="lead">Una formación integral en ciencias de la inteligencia artificial: desde los fundamentos hasta las aplicaciones avanzadas. Estudiá cada lección una vez y aprovechá sus aportes a todos los programas relacionados.</p>
@@ -896,12 +978,13 @@
       ${fuentesProgramaCompleto(d, escuela)}
       ${hayVoz() ? `<div class="btn-row">${botonVoz("voz-todas", `${Ico("auriculares")} Escuchar las lecciones seguidas`)}<span class="small muted">Empieza por la primera que no marcaste como estudiada.</span></div>` : ""}
       <div class="btn-row" style="margin:12px 0 20px">
-        <input type="search" id="buscar" placeholder="Buscar un tema…" aria-label="Buscar en el temario" style="flex:1;min-width:220px">
+        <input type="search" id="buscar" placeholder="Buscar un tema o una institución…" aria-label="Buscar en el temario por tema o por institución" style="flex:1;min-width:220px">
         <select id="filtro" aria-label="Filtrar lecciones">
           <option value="todas">Todas</option><option value="publicadas">Publicadas</option>
           <option value="pendientes">Por publicar</option><option value="estudiadas">Estudiadas por mí</option>
         </select>
       </div>
+      <p class="small muted" id="temario-ensenan-ayuda">Debajo de cada lección ves qué instituciones también enseñan ese tema y en qué programa; adentro de la lección figura la materia exacta. Son enlaces a sus programas, no equivalencias ni acreditaciones.</p>
       <p class="small muted">Fuentes: ${Object.entries(fuentes).map(([k, v]) => `<span class="chip">${esc(k)}: ${esc(v)}</span>`).join("")}</p>
       <div id="bloques">
       ${temario.bloques.map((b) => {
@@ -928,10 +1011,12 @@
               <ul class="lista-lecciones">
                 ${m.lecciones.map((l) => {
                   const p = pub.has(l.id);
-                  return `<li class="${p ? "publicada" : "pendiente"}${est[l.id] ? " estudiada" : ""}" data-txt="${esc((l.id + " " + l.titulo).toLowerCase())}">
+                  const ens = mapaEns.get(l.id) || [];
+                  const txt = [l.id, l.titulo, ...ens.map((e) => e.corta + " " + e.p.nombre)].join(" ").toLowerCase();
+                  return `<li class="${p ? "publicada" : "pendiente"}${est[l.id] ? " estudiada" : ""}" data-txt="${esc(txt)}">
                     <span class="lid">${esc(l.id)}</span>
                     <span class="ltit">${p ? `<a href="#/leccion/${esc(l.id)}">${esc(l.titulo)}</a>` : esc(l.titulo)}
-                      ${(l.fuentes || []).map((f) => `<span class="chip">${esc(f)}</span>`).join("")}</span>
+                      ${(l.fuentes || []).map((f) => `<span class="chip">${esc(f)}</span>`).join("")}${ensenanCorto(ens)}</span>
                     <span class="estado">${est[l.id] ? `<span class="chip ok">${Ico("check")} estudiada</span>` : p ? '<span class="chip accent">publicada</span>' : '<span class="small muted">próximamente</span>'}</span>
                   </li>`;
                 }).join("") || '<li class="pendiente"><span class="small muted">Todavía no hay lecciones acá.</span></li>'}
@@ -1386,7 +1471,7 @@
       return;
     }
     const L = await cargar(`data/lecciones/${meta.archivo || id + ".json"}`);
-    const aportes = info ? (carreras.programas || []).filter((p) => !p.sintesis && (p.modulos || []).some((m) => leccionesMateria(m).includes(id) || (m.temas_lecciones || []).flat().includes(id))) : [];
+    const ensenan = info ? mapaEnsenan(carreras).get(id) || [] : [];
     registrarApertura(d, id); // la última lección abierta, en general y en su curso
     const est = leer(LS_ESTUDIADAS);
     const orden = info ? ordenProgramaCompleto(d) : ordenLecciones(indice, familia(meta));
@@ -1406,9 +1491,9 @@
         <div class="leccion-head" id="leccion-cabecera">
           <p class="small muted no-voz migas" id="leccion-migas"><button type="button" class="btn-volver" data-padre="${info ? "#/temario/" + esc(info.modulo.id) : infoG ? "#/programa/" + esc(infoG.programa.id) : infoC ? "#/carreras" : infoP ? "#/practica/" + esc(infoP.ruta.id) : "#/temario"}" aria-label="Volver a la página anterior">← Volver</button> ${info ? `<a href="#/temario">Programa Completo Learn</a> › <a href="#/temario/${esc(info.modulo.id)}">${esc(info.modulo.titulo)}</a>` : infoG ? `${enlaceEscalon(escalonDe(carreras, infoG.programa))} › <a href="#/programa/${esc(infoG.programa.id)}">${esc(infoG.programa.nombre)}</a>` : infoC ? '<a href="#/carreras">Trayecto AI Engineer</a>' : infoP ? `<a href="#/practica/${esc(infoP.ruta.id)}">${esc(infoP.ruta.titulo)}</a>` : '<a href="#/temario">Programa Completo Learn</a>'}</p>
           ${info && (infoG || infoC || infoP) ? `<p class="small muted no-voz" id="leccion-origen">También en: ${infoG ? `<a href="#/programa/${esc(infoG.programa.id)}">${esc(infoG.programa.nombre)}</a>` : infoC ? '<a href="#/carreras">Trayecto AI Engineer</a>' : `<a href="#/practica/${esc(infoP.ruta.id)}">${esc(infoP.ruta.titulo)}</a>`}.</p>` : !info && (infoC || infoP || infoG) ? '<p class="small muted no-voz">Aporte disponible en su recorrido de origen, aún sin ubicación directa en el <a href="#/temario">Programa Completo Learn</a>.</p>' : ""}
-          ${aportes.length ? `<details class="small no-voz" id="leccion-programas-relacionados"><summary>Programas que enlazan esta lección (${aportes.length})</summary><ul>${aportes.map((p) => `<li><a href="#/programa/${esc(p.id)}">${esc(p.institucion)} · ${esc(p.nombre)}</a></li>`).join("")}</ul></details>` : ""}
           <h1 id="leccion-titulo">${esc(L.titulo)}</h1>
           ${L.subtitulo ? `<p class="lead" id="leccion-subtitulo">${esc(L.subtitulo)}</p>` : ""}
+          ${ensenanBloque(ensenan)}
           <div id="leccion-datos" class="leccion-datos">
             <span class="chip">${esc(id)}</span>
             <span class="chip">${Ico("reloj")} ${esc(L.minutos || 5)} min</span>

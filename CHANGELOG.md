@@ -10,6 +10,13 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [2.4.0] - 2026-12-26
+
+### Agregado
+- **"También se enseña en", a la vista en cada tema del Programa Completo Learn.** Pedido del responsable. Cada lección muestra arriba, en un recuadro, qué instituciones enseñan ese tema, en qué programa y en qué materia o tema concreto de ese programa (por ejemplo: LIDR · Máster AI Engineering · Sesión 00: "Qué hace hoy un AI Engineer"), con enlace a la ficha de cada programa. Reemplaza al desplegable "Programas que enlazan esta lección".
+- **En la lista del Programa Completo y en cada módulo**, debajo de cada lección, una línea corta con la institución y el programa que la enseñan. El buscador también encuentra lecciones por institución o programa (por ejemplo "LIDR" o "UTN").
+- Son enlaces a programas que enseñan el tema, no equivalencias ni acreditaciones: la web lo aclara. Spec: docs/specs/tambien-se-ensena.md.
+
 ## [2.3.0] - 2026-12-26
 
 ### Agregado

@@ -62,7 +62,9 @@ Al pasar el mouse (o tocar, en el celular) cada elemento se marca con un borde c
 | `#temario-fuentes-programas` / `.fuente-programa` | Desplegable y fichas de programas que aportan al temario |
 | `#escalon-trayectos-learn` | Trayectos propios, dentro de Universitario |
 | `#programa-conexion-learn` | Enlace al programa central desde un programa de origen |
-| `#leccion-origen` / `#leccion-programas-relacionados` | Procedencia y planes que enlazan una lección |
+| `#leccion-origen` | Procedencia de una lección |
+| `#temario-ensenan-ayuda` | La explicación de "También se enseña en" arriba del temario |
+| `.lista-ensenan` / `.ensenan-prog` | Debajo de cada lección del temario: "También se enseña en" con institución y programa (cada uno es un `.ensenan-prog`) |
 
 ## Un escalón (doctorado/, maestrias/, … cursos/)
 
@@ -107,6 +109,7 @@ Ejemplo: el precio de la ficha de CMU es `#ficha-cmu-phd-machine-learning .ficha
 |---|---|
 | `#leccion` | Toda la lección |
 | `#leccion-cabecera` | La parte de arriba: `#leccion-migas`, `#leccion-titulo`, `#leccion-subtitulo`, `#leccion-datos` (los chips) y `#leccion-escuchar` |
+| `#leccion-ensenan` | "También se enseña en": `#leccion-ensenan-lista` (cada programa es un `.ensenan-item` con `.ensenan-inst`, `.ensenan-prog` y `.ensenan-materias`, donde van `.ensenan-materia` y `.ensenan-tema`) y `#leccion-ensenan-mas` ("Ver N programas más") |
 | `#leccion-objetivos` | "Al terminar vas a poder" |
 | `#bloques-l` | Los bloques del contenido. Cada uno es `#bloque-<n>` en orden, con la clase `bloque-l` y la de su tipo (`texto`, `idea`, `analogia`, `diagrama`, `grafico`, `formula`, `codigo`, `tabla`, `pasos`, `ejercicio`, `prompt`, `sesion`, `interactivo`) |
 | `#leccion-resumen`, `#leccion-glosario`, `#quiz`, `#leccion-videos`, `#leccion-fuentes` | En resumen, glosario, cuestionario, videos y fuentes |
