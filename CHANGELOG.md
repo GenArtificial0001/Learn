@@ -10,6 +10,16 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [2.0.0] - 2026-12-25
+
+### Cambiado
+- **Programa Completo Learn como recorrido principal y único lugar de estudio.** Portada y menú jerarquizan el temario integral, con acceso a continuar estudiando, y reúnen debajo los siete escalones y las rutas de empresas como programas que lo alimentan. Dentro de 04. Universitario quedaron los trayectos propios de Learn (Ciclo básico común, AI Engineer y Ciencia de Datos), diferenciados de las carreras universitarias externas. Se conservan sus URLs, contenido y progreso.
+- **Trazabilidad y navegación:** el temario muestra un desplegable de los aportes por escalón, empresas y trayectos, con el número real de lecciones enlazadas que figuran en el programa central. Las lecciones integradas, sean L-, C-, P-, E- o N-, tienen anterior/siguiente y lectura continua en orden del temario; siguen enlazadas a sus programas de origen y muestran la materia central. Inicio y Progreso cuentan las lecciones realmente presentes y publicadas, no solo las de tipo temario.
+- Las lecciones de práctica y AI Engineer que aún no figuran en el temario conservan su acceso de origen; su integración curricular sigue pendiente de revisión. No se modificaron datos, preguntas de examen, certificaciones ni candados de revisión del contenido.
+
+### Agregado
+- Prueba local `node tools/probar_programa_completo.js`: orden curricular sin ids repetidos, continuar estudiando y trazabilidad de fuentes.
+
 ## [1.97.0] - 2026-12-25
 
 ### Agregado

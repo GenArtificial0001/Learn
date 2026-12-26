@@ -1,12 +1,12 @@
 # Estudiá en Learn: ciclo básico común y carrera de Ciencia de Datos
 
 - **Estado:** Hecha (1.49.0)
-- **Última revisión:** 19/12/2026
+- **Última revisión:** 25/12/2026
 - **Decisiones:** [0020](../decisiones/0020-menu-por-escalones.md), [0021](../decisiones/0021-materias-con-estudialo.md)
 
 ## Qué es
 
-El grupo "Estudiá en Learn" del menú reúne las carreras propias de Learn: **Ciclo básico común** (`ciclo-basico/`), **Carrera de AI Engineer** (`carreras/`) y **Carrera de Ciencia de Datos** (`ciencia-de-datos/`). Se acordó con el responsable de Learn el 18/12/2026 (ciclo básico con matemática, estadística y Python; carreras de IA y de Ciencia de Datos).
+Desde 2.0.0 el grupo "Trayectos Learn" dentro de 04. Universitario reúne los recorridos de formación propios de Learn (no titulaciones universitarias oficiales): **Ciclo básico común** (`ciclo-basico/`), **Carrera de AI Engineer** (`carreras/`) y **Carrera de Ciencia de Datos** (`ciencia-de-datos/`). Se acordó con el responsable de Learn el 18/12/2026 (ciclo básico con matemática, estadística y Python; carreras de IA y de Ciencia de Datos).
 
 ## Datos
 
@@ -23,5 +23,7 @@ La página la dibuja `vistaEscuela` en `app.js`. El avance cuenta las lecciones 
 - El nombre de la escuela propia de Learn (se propusieron "Escuela de IA Learn" y "Academia Learn") no está decidido.
 
 ## Registro
+
+- 25/12/2026: 2.0.0, se reubican bajo Universitario como vistas del Programa Completo, sin modificar datos ni identificadores.
 
 - 19/12/2026: hecha (1.49.0).

@@ -40,16 +40,29 @@ Al pasar el mouse (o tocar, en el celular) cada elemento se marca con un borde c
 | Nombre | Qué es |
 |---|---|
 | `#menu-inicio` | Inicio |
-| `#menu-cat-learn` / `#menu-programa-de-estudio` | La categoría Programa de Estudio Learn (el desplegable / su enlace) |
-| `#menu-grupo-programas-que-reune` | El rótulo "Programas que reúne" |
+| `#menu-cat-learn` / `#menu-programa-de-estudio` | La categoría Programa Completo Learn (el desplegable / su enlace) |
+| `#menu-continuar-learn` | Continuar estudiando el programa central |
+| `#menu-grupo-universidades` | Rótulo de las fuentes externas en Universitario |
+| `#menu-grupo-programas-que-reune` | El rótulo "Programas que alimentan Learn" |
 | `#menu-esc-<escalón>` | Cada escalón: `#menu-esc-doctorado`, `-maestrias`, `-posgrados`, `-universitario`, `-terciario`, `-certificaciones`, `-cursos` (clase `m-esc`) |
 | `#menu-<escalón>-ver-todo` | "Ver todo …" de cada escalón, por ejemplo `#menu-doctorado-ver-todo` |
 | `#menu-prog-<id del programa>` | Cada programa dentro de un escalón, por ejemplo `#menu-prog-learn-doctorado` (los de Learn con clase `m-learn`) |
 | `#menu-cat-empresas` / `#menu-programa-de-empresas` / `#menu-lista-empresas` | Programa de Empresas; cada ruta es `#menu-ruta-<id>`, por ejemplo `#menu-ruta-claude` |
-| `#menu-cat-carreras-univ` / `#menu-carreras-universitarias` | Carreras universitarias; adentro `#menu-ciclo-basico`, `#menu-carrera-ai-engineer`, `#menu-ciencia-de-datos` |
+| `#menu-cat-carreras-univ` / `#menu-carreras-universitarias` | Trayectos Learn, dentro de Universitario; adentro `#menu-ciclo-basico`, `#menu-carrera-ai-engineer`, `#menu-ciencia-de-datos` |
 | `#menu-titulo-al-dia`, `#menu-titulo-mi-avance`, `#menu-titulo-learn` | Los rótulos de grupo (clase `m-titulo`) |
 | `#menu-novedades`, `#menu-diccionario`, `#menu-fuentes`, `#menu-progreso`, `#menu-certificacion`, `#menu-acerca` | Los demás enlaces |
 | `.m-pc` | El porcentaje estudiado al lado de cada ítem |
+
+## Programa Completo Learn (temario/)
+
+| Nombre | Qué es |
+|---|---|
+| `#temario-acciones` / `#programa-completo-continuar` | Acciones de estudio y acceso a la siguiente lección |
+| `#temario-avance-integral` | Total estudiado y publicado en el recorrido principal |
+| `#temario-fuentes-programas` / `.fuente-programa` | Desplegable y fichas de programas que aportan al temario |
+| `#escalon-trayectos-learn` | Trayectos propios, dentro de Universitario |
+| `#programa-conexion-learn` | Enlace al programa central desde un programa de origen |
+| `#leccion-origen` / `#leccion-programas-relacionados` | Procedencia y planes que enlazan una lección |
 
 ## Un escalón (doctorado/, maestrias/, … cursos/)
 

@@ -25,3 +25,4 @@ Un archivo por decisión, numerado en orden. Cada uno dice el contexto, la decis
 | [0019](0019-asistente-gemini-gratis.md) | El asistente usa el nivel gratuito de Gemini y la clave va en un secreto de GitHub | 18/12/2026 | Vigente |
 | [0020](0020-menu-por-escalones.md) | El menú ordena los programas de afuera en 7 escalones | 19/12/2026 | Vigente |
 | [0021](0021-materias-con-estudialo.md) | Las materias que Learn ya enseña van con desarrollo propio y enlaces a sus lecciones | 19/12/2026 | Vigente |
+| [0022](0022-programa-completo-central.md) | Programa Completo Learn como recorrido central | 25/12/2026 | Vigente |

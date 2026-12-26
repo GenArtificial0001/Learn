@@ -1,7 +1,7 @@
 # «Estudiá en Learn los programas de»: los 7 escalones
 
 - **Estado:** En curso (estructura hecha en 1.46.0; faltan programas en Doctorado, carreras de grado en Universitario y más posgrados)
-- **Última revisión:** 19/12/2026
+- **Última revisión:** 25/12/2026
 - **Decisión:** [0020](../decisiones/0020-menu-por-escalones.md)
 
 ## Qué es
@@ -22,7 +22,7 @@ Se clasifica por **lo que el programa es** (lo que da y quién lo emite), no por
 
 ## Cómo está armado
 
-- **Menú** (`index.html`, grupos): Inicio · Estudiá en Learn (Ciclo básico común, Carrera de AI Engineer, Carrera de Ciencia de Datos; Grado Learn, el antes llamado Temario, está dentro de 04. Universitario) · Aprendé de las empresas (Aprendé a usar) · «Estudiá en Learn los programas de» (los 7 escalones) · Al día (Novedades, Diccionario, Fuentes) · Mi avance (Progreso, Certificación) · Learn (Acerca). Cambios se abre desde el número de versión del pie.
+- **Menú (2.0.0):** Inicio · Programa Completo Learn (acceso principal al temario y continuar estudiando; debajo, Programas que alimentan Learn: los siete escalones, más Programas de empresas) · Al día · Mi avance · Learn. Dentro de 04. Universitario están los Trayectos Learn, separados de los programas externos: Ciclo básico, AI Engineer y Ciencia de Datos. Todas las páginas y los ids anteriores se mantienen.
 - Cada escalón del menú es un `<details class="m-esc" data-esc="…">` que se abre y muestra: "Ver todo …" (la página del escalón) y **un submenú con sus programas**, que `app.js` (`llenarMenuEscalones`) arma desde `data/carreras.json`. Se abre solo el escalón de la página que estás viendo.
 - **Carpeta y página propia por escalón** (`doctorado/index.html`, …): las arma `tools/paginas.py`; la ruta está en `assets/js/rutas.js` (`SECCIONES`) y la dibuja `vistaEscalon` en `app.js`.
 - **Datos:** todo sigue en `data/carreras.json`.
@@ -55,7 +55,7 @@ Pedido del responsable de Learn (19/12/2026): en cada escalón, Learn arma **su 
 
 ### Programa completo Learn (antes Grado Learn y Temario)
 
-El 19/12/2026 el responsable pidió que todo tema que ningún programa de Learn cubra completo se sume como lección nueva al programa propio de Learn, para que estudiando en un solo lugar se llegue a experto en IA, y aceptó cambiarle el nombre: **Grado Learn pasa a llamarse "Programa completo Learn"** (1.63.0), porque va a tener temas de todos los niveles, no solo de grado. Sale de 04. Universitario y va **primero y destacado** en el grupo "Estudiá en Learn los programas de". No cambia nada técnico: sigue siendo `data/temario.json`, la dirección `temario/`, las lecciones L- y los ids de curso `temario-a`, `temario-b` y `temario-c`, así que el avance guardado y las certificaciones siguen andando; en Certificación los cursos se llaman "Programa completo Learn, bloque A/B/C". La página de Universitario lo sigue mostrando arriba como su programa de Learn.
+El 19/12/2026 el responsable pidió que todo tema que ningún programa de Learn cubra completo se sume como lección nueva al programa propio de Learn, para que estudiando en un solo lugar se llegue a experto en IA, y aceptó cambiarle el nombre: **Grado Learn pasa a llamarse "Programa completo Learn"** (1.63.0), porque va a tener temas de todos los niveles, no solo de grado. Sale de 04. Universitario y va **primero y destacado** en el grupo "Estudiá en Learn los programas de". No cambia nada técnico: sigue siendo `data/temario.json`, la dirección `temario/`, las lecciones L- y los ids de curso `temario-a`, `temario-b` y `temario-c`, así que el avance guardado y las certificaciones siguen andando; en Certificación los cursos se llaman "Programa completo Learn, bloque A/B/C". La página de Universitario lo sigue mostrando como referencia al plan central, no como un grado oficial. Desde 2.0.0 contiene también los trayectos propios como recorridos prácticos de Learn.
 
 ### Universitario: el programa de Learn es Grado Learn (el antes llamado Temario) [histórico; ver arriba]
 
@@ -92,7 +92,18 @@ Pedido del responsable (19/12/2026): en una materia con desarrollo + "Estudialo 
 - 03 Posgrados: CMU más 6 posgrados en 1.58.0 (pp 71 a 76: Harvard Extension, Columbia, UW, ETH, NUS-ISS y FIUBA CEIA). Stanford (pp 70) entró en 1.66.0 con sus lecciones C-7015, C-7016, C-7017 y C-7021. ITBA (pp 77, Especialización en Ciencia de Datos) entró en 1.71.0; los exámenes de UW y Stanford en 1.70.1 y el Posgrado Learn (pp 172) en 1.72.0.
 - "Estudiá en Learn" (ciclo básico común y carrera de Ciencia de Datos): hecho en 1.49.0, ver [escuela.md](escuela.md).
 
+## Programa integral y trazabilidad (2.0.0)
+
+- El recorrido principal lee los ids del temario, en el orden de sus bloques y materias, sin repetirlos. El tipo original de la lección no limita su pertenencia.
+- Inicio prioriza el Programa Completo. En Temario se puede continuar la última lección no estudiada de un bloque, o la primera pendiente publicada. Anterior/siguiente y voz continua del programa central usan ese orden.
+- El desplegable de aportes muestra por fuente el número de ids de lección vinculados al temario respecto de los ids asociados a sus planes (excluye síntesis para contar fuentes). Es un indicador de vinculación, no de equivalencia académica ni de la profundidad de revisión.
+- Los enlaces de cada programa siguen abriendo directamente la lección única; si está en el temario, su ubicación curricular prevalece y se muestran programas de origen relacionados. El avance se guarda por id compartido; no cambia ninguna clave de almacenamiento ni id de examen.
+- Pendiente curricular: revisar los aportes P- y E- fuera de los módulos del temario (al 25/12/2026, 61 P- y 23 E-). Los recorridos siguen accesibles; usar UPDATE.md §0 y el candado de revisión al integrar contenido. No declarar que se completó la integración hasta comprobarla.
+- Prueba: `node tools/probar_programa_completo.js`.
+
 ## Registro
+
+- 25/12/2026: 2.0.0, reorganización del menú, portada y temario central; trayectos dentro de Universitario y trazabilidad de aportes. Decisión [0022](../decisiones/0022-programa-completo-central.md).
 
 - 25/12/2026: 02 Maestrías suma el Máster AI Engineering de LIDR (pp 62): 17 materias con desarrollo + estudialo, 8 con lección propia (C-6203 a C-6208, C-6211, C-6214) para los temas que Learn no cubría (1.95.0).
 - 24/12/2026: 06 Certificaciones suma Google Cloud Professional Data Engineer (pp 144), NVIDIA NCA-GENL (145), Databricks Generative AI Engineer Associate (146) y Databricks Machine Learning Associate (147); el Programa Learn de Certificaciones (pp 175) los suma en `de` (1.82.0).
