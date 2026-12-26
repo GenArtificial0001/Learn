@@ -47,6 +47,7 @@ Resultados: completo: 770, superficial: 341, mal_vinculado: 661, sin_leccion: 29
 | muestra-01 | varios (pendientes de la muestra y de maestrías) | 5 | hecha | Claude Duet |
 | muestra-02 | varios (pendientes a medias de maestrías) | 2 | hecha | Claude Duet |
 | muestra-03 | varios (pendientes de posgrados) | 1 | hecha | Claude Duet |
+| muestra-04 | varios (temas del Máster de LIDR que no estaban en el Programa de Estudio Learn) | 16 | en curso | Claude |
 | maestrias-01 | cmu-ms-aie | 26 | hecha | Claude Duet |
 | maestrias-02 | jhu-ms-ai | 39 | hecha | Claude Duet |
 | maestrias-03 | duke-aipi | 17 | hecha | Claude Duet |
