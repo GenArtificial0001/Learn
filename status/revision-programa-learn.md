@@ -105,13 +105,13 @@ Resultados: completo: 748, superficial: 314, mal_vinculado: 563, sin_leccion: 26
 | universitario-12 | cmu-bs-ai | 40 | hecha | Claude Duet |
 | universitario-13 | cmu-bs-ai | 40 | hecha | Claude Duet |
 | universitario-14 | cmu-bs-ai | 14 | hecha | Claude Duet |
-| universitario-15 | mit-6-4-ai-decision-making | 35 | pendiente |  |
-| universitario-16 | tsinghua-clase-ia | 40 | pendiente |  |
-| universitario-17 | edinburgh-bsc-ai | 22 | pendiente |  |
-| universitario-18 | jku-bsc-ai | 33 | pendiente |  |
+| universitario-15 | mit-6-4-ai-decision-making | 35 | en curso | Claude Duet |
+| universitario-16 | tsinghua-clase-ia | 40 | en curso | Claude Duet |
+| universitario-17 | edinburgh-bsc-ai | 22 | en curso | Claude Duet |
+| universitario-18 | jku-bsc-ai | 33 | en curso | Claude Duet |
 | universitario-19 | hitotsubashi-social-data-science | 40 | pendiente |  |
 | universitario-20 | hitotsubashi-social-data-science | 25 | pendiente |  |
-| universitario-21 | uba-lic-ciencias-de-datos | 23 | pendiente |  |
+| universitario-21 | uba-lic-ciencias-de-datos | 23 | en curso | Claude Duet |
 | universitario-22 | utn-lic-inteligencia-artificial | 40 | pendiente |  |
 | universitario-23 | utn-lic-inteligencia-artificial | 40 | pendiente |  |
 | universitario-24 | utn-lic-inteligencia-artificial | 23 | pendiente |  |
@@ -306,4 +306,4 @@ Las lecciones nuevas de esta revisión usan los ids L-500 a L-999 (tipo temario)
 
 ## Próximo paso
 
-Tomar la tanda universitario-15 con `python3 tools/revision_programa.py tomar universitario-15 --por "<nombre>"`, subir solo el status, y revisar y escribir sus temas como dice el método. Al terminar: `cargar` los resultados, validar, subir y dejar este archivo actualizado.
+Tomar la tanda universitario-19 con `python3 tools/revision_programa.py tomar universitario-19 --por "<nombre>"`, subir solo el status, y revisar y escribir sus temas como dice el método. Al terminar: `cargar` los resultados, validar, subir y dejar este archivo actualizado.
