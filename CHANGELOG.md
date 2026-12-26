@@ -10,6 +10,13 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [2.2.0] - 2026-12-26
+
+### Agregado
+- **Revisión del Programa de Estudio Learn, grado (tercera parte)**: revisados 150 temas de MIT 6-4, la Clase de IA de Tsinghua, Edinburgh, la Licenciatura en Ciencia de Datos de la UBA y la JKU. Más de 90 temas que apuntaban a lecciones equivocadas ahora enlazan las que los desarrollan.
+- **17 lecciones nuevas del Programa de Estudio Learn** (L-843, L-864 a L-870, L-882 a L-884, L-907 a L-912): matemática discreta, álgebra abstracta, cálculo riguroso, juegos secuenciales y subastas, detección de anomalías, fundamentos de criptografía, comunicación cuántica y circuitos variacionales, arquitectura de computadoras, aritmética y polinomios, modelado continuo, la señal de habla, Python para proyectos de IA, ICA, series de Fourier y espacios de Hilbert, reescritura de términos y SMT, búsqueda de patrones en cadenas y redes de Petri.
+- **Lecciones ampliadas**: L-022, L-067, L-077, L-087, L-091, L-097 y L-128. 40 preguntas nuevas en el examen final y más de 50 términos nuevos en el diccionario.
+
 ## [2.1.0] - 2026-12-26
 
 ### Agregado

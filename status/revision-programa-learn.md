@@ -25,19 +25,19 @@ Se revisa tema por tema, por tandas de hasta 40 temas de un mismo programa (data
 
 ## Avance
 
-Temas a revisar: 3897 (más 67 requisitos administrativos que no se revisan). Revisados: 1651.
+Temas a revisar: 3897 (más 67 requisitos administrativos que no se revisan). Revisados: 1801.
 
 | Escalón | Temas | Revisados |
 |---|---|---|
 | maestrias | 496 | 496 |
 | posgrados | 456 | 456 |
 | doctorado | 237 | 237 |
-| universitario | 747 | 432 |
+| universitario | 747 | 582 |
 | certificaciones | 223 | 10 |
 | terciario | 218 | 10 |
 | cursos | 1520 | 10 |
 
-Resultados: completo: 748, superficial: 314, mal_vinculado: 563, sin_leccion: 26.
+Resultados: completo: 770, superficial: 341, mal_vinculado: 661, sin_leccion: 29.
 
 ## Tandas
 
@@ -105,13 +105,13 @@ Resultados: completo: 748, superficial: 314, mal_vinculado: 563, sin_leccion: 26
 | universitario-12 | cmu-bs-ai | 40 | hecha | Claude Duet |
 | universitario-13 | cmu-bs-ai | 40 | hecha | Claude Duet |
 | universitario-14 | cmu-bs-ai | 14 | hecha | Claude Duet |
-| universitario-15 | mit-6-4-ai-decision-making | 35 | en curso | Claude Duet |
-| universitario-16 | tsinghua-clase-ia | 40 | en curso | Claude Duet |
-| universitario-17 | edinburgh-bsc-ai | 22 | en curso | Claude Duet |
-| universitario-18 | jku-bsc-ai | 33 | en curso | Claude Duet |
+| universitario-15 | mit-6-4-ai-decision-making | 35 | hecha | Claude Duet |
+| universitario-16 | tsinghua-clase-ia | 40 | hecha | Claude Duet |
+| universitario-17 | edinburgh-bsc-ai | 22 | hecha | Claude Duet |
+| universitario-18 | jku-bsc-ai | 33 | hecha | Claude Duet |
 | universitario-19 | hitotsubashi-social-data-science | 40 | pendiente |  |
 | universitario-20 | hitotsubashi-social-data-science | 25 | pendiente |  |
-| universitario-21 | uba-lic-ciencias-de-datos | 23 | en curso | Claude Duet |
+| universitario-21 | uba-lic-ciencias-de-datos | 23 | hecha | Claude Duet |
 | universitario-22 | utn-lic-inteligencia-artificial | 40 | pendiente |  |
 | universitario-23 | utn-lic-inteligencia-artificial | 40 | pendiente |  |
 | universitario-24 | utn-lic-inteligencia-artificial | 23 | pendiente |  |
@@ -280,6 +280,9 @@ Estado: **hecho** (se escribió o amplió la lección), **espera decisión** (qu
 | 79 | kyoto-doctorado-informatica | Reglamento de la escuela, art. 11, inc. 2: en el doctorado se deben aprobar al menos 6 cré | sin_leccion | omitir | espera decisión | Mínimo de 6 créditos del reglamento. Es un trámite del programa (créditos, plazos, aranceles o reglas administrativas) sin conocimiento detrás para ser experto en IA; el dato ya está en el desarrollo  |
 | 80 | kyoto-doctorado-informatica | Reglamento, art. 12: la evaluación y el examen de la tesis doctoral los hace el consejo de | sin_leccion | omitir | espera decisión | Quién evalúa la tesis según el reglamento. Es un trámite del programa (créditos, plazos, aranceles o reglas administrativas) sin conocimiento detrás para ser experto en IA; el dato ya está en el desar |
 | 81 | kyoto-doctorado-informatica | Título que otorga: Doctorado en Informática (博士（情報学）). | sin_leccion | omitir | espera decisión | Nombre del título que otorga. Es un trámite del programa (créditos, plazos, aranceles o reglas administrativas) sin conocimiento detrás para ser experto en IA; el dato ya está en el desarrollo del mód |
+| 82 | edinburgh-bsc-ai | Informatics 2D - Reasoning and Agents | superficial | a_medias | pendiente | Agentes, búsqueda, restricciones, memoización, lógica de primer orden con unificación y resolución, STRIPS, PDDL y orden parcial, redes bayesianas, HMM, redes bayesianas dinámicas y MDP están en L-001 |
+| 83 | uba-lic-ciencias-de-datos | Introducción al Conocimiento de la Sociedad y el Estado | sin_leccion | omitir | espera decisión | Es la materia común de la UBA sobre sociedad, Estado e historia política argentina; ninguna lección de Learn la enseña y las enlazadas (L-073 y L-080) no son del tema. No hace falta para ser experto e |
+| 84 | uba-lic-ciencias-de-datos | Álgebra Lineal Computacional | superficial | a_medias | pendiente | Espacios vectoriales, normas y productos internos (L-075), LU, QR y Cholesky (L-130), descomposición espectral y SVD (L-076, L-130), métodos iterativos (L-129, L-821) y cuadrados mínimos están cubiert |
 
 ## Ids reservados
 
@@ -289,6 +292,8 @@ Las lecciones nuevas de esta revisión usan los ids L-500 a L-999 (tipo temario)
 
 - Cuantización de producto e IVF: están en C-1602 (ampliación de CMU) y en L-645 (bases vectoriales por dentro); la cuantización con rescoring también en L-667. Dejar el desarrollo en L-645 y remitir desde C-1602 y L-667.
 - Arrepentimiento y equilibrios en juegos: L-503 (Hedge, pesos multiplicativos en juegos de suma cero) y L-824 (arrepentimiento externo y de intercambio, equilibrio correlacionado). Revisar que no repitan Hedge y remitir.
+- Aritmética modular y RSA escritos tres veces: L-843 (Euclides extendido, congruencias, Fermat, teorema chino del resto, RSA, invariantes, Gale-Shapley), L-882 (Euclides, Bézout, Fermat, RSA, complejos, polinomios) y L-868 (RSA y firmas dentro de criptografía). Dejar el desarrollo de teoría de números en L-882, que L-843 conserve máquinas de estado, invariantes y emparejamiento remitiendo a L-882, y que L-868 remita para la aritmética.
+- Series de Fourier escritas dos veces: L-883 (series de Fourier, Laplace y ecuaciones en derivadas parciales) y L-909 (series de Fourier, Gibbs, Parseval, espacios de Hilbert). Dejar el desarrollo de las series en L-909 y que L-883 remita y se quede con Laplace y las ecuaciones.
 
 ## Decisiones del responsable
 
