@@ -109,11 +109,11 @@ Resultados: completo: 770, superficial: 341, mal_vinculado: 661, sin_leccion: 29
 | universitario-16 | tsinghua-clase-ia | 40 | hecha | Claude Duet |
 | universitario-17 | edinburgh-bsc-ai | 22 | hecha | Claude Duet |
 | universitario-18 | jku-bsc-ai | 33 | hecha | Claude Duet |
-| universitario-19 | hitotsubashi-social-data-science | 40 | pendiente |  |
-| universitario-20 | hitotsubashi-social-data-science | 25 | pendiente |  |
+| universitario-19 | hitotsubashi-social-data-science | 40 | en curso | Claude Duet |
+| universitario-20 | hitotsubashi-social-data-science | 25 | en curso | Claude Duet |
 | universitario-21 | uba-lic-ciencias-de-datos | 23 | hecha | Claude Duet |
-| universitario-22 | utn-lic-inteligencia-artificial | 40 | pendiente |  |
-| universitario-23 | utn-lic-inteligencia-artificial | 40 | pendiente |  |
+| universitario-22 | utn-lic-inteligencia-artificial | 40 | en curso | Claude Duet |
+| universitario-23 | utn-lic-inteligencia-artificial | 40 | en curso | Claude Duet |
 | universitario-24 | utn-lic-inteligencia-artificial | 23 | pendiente |  |
 | certificaciones-01 | aws-aip-c01 | 20 | pendiente |  |
 | certificaciones-02 | microsoft-ai-103 | 14 | pendiente |  |
@@ -311,4 +311,4 @@ Las lecciones nuevas de esta revisión usan los ids L-500 a L-999 (tipo temario)
 
 ## Próximo paso
 
-Tomar la tanda universitario-19 con `python3 tools/revision_programa.py tomar universitario-19 --por "<nombre>"`, subir solo el status, y revisar y escribir sus temas como dice el método. Al terminar: `cargar` los resultados, validar, subir y dejar este archivo actualizado.
+Tomar la tanda universitario-24 con `python3 tools/revision_programa.py tomar universitario-24 --por "<nombre>"`, subir solo el status, y revisar y escribir sus temas como dice el método. Al terminar: `cargar` los resultados, validar, subir y dejar este archivo actualizado.
