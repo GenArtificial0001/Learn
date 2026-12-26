@@ -1,515 +1,515 @@
 {
- "id": "C-2205",
- "titulo": "Automatizar y orquestar pipelines (~18 %)",
- "subtitulo": "Construir pipelines de ML de punta a punta, elegir orquestador y reentrenar con CI/CD/CT sin perder control de lo que se despliega",
- "modulo": "Google Cloud · Professional Machine Learning Engineer · Módulo 5",
- "programa": "google-cloud-pmle",
- "minutos": 49,
- "nivel": "avanzado",
- "objetivos": [
-  "Explicar los niveles de madurez de MLOps y por qué en producción se despliega el pipeline y no solo el modelo",
-  "Armar un pipeline con componentes, artefactos, metadatos, caché y compuertas de validación de datos y de modelo",
-  "Evitar el sesgo entrenamiento-servicio con preprocesamiento compartido, registro de features y pruebas",
-  "Elegir entre Agent Platform Pipelines, Airflow administrado y Ray según el problema y el esfuerzo operativo",
-  "Diseñar una política de reentrenamiento con disparadores, ventana de datos y costo, y automatizarla con CI/CD/CT en Cloud Build",
-  "Distinguir los **roles** del ciclo de vida de ML y los **entornos** de desarrollo, prueba, staging y producción, y promover versiones entre ellos con compuertas"
- ],
- "bloques": [
-  {
-   "tipo": "texto",
-   "titulo": "Qué ves en este módulo",
-   "md": "Esta lección desarrolla el **módulo 5 de la certificación Professional Machine Learning Engineer de Google Cloud**: *Automatizar y orquestar pipelines*, que según la guía oficial del examen (versión del 1 de junio de 2026) pesa **cerca del 18 %** de las preguntas. Es la segunda sección más pesada después de escalar prototipos (21 %) y servir modelos (20 %).\n\nLos temas oficiales del módulo, en el orden en que los publicamos:\n\n1. **Pipelines de punta a punta (Agent Platform Pipelines, Airflow administrado, Ray)**\n2. **Reentrenamiento y CI/CD/CT con Cloud Build**\n\nEn la guía, el primer tema es la sección 5.1 (*desarrollar pipelines de ML de punta a punta*) y pide saber validar datos y modelos, construir y orquestar pipelines con servicios administrados o no administrados, partir de plantillas o de soluciones a medida, y asegurar que el **preprocesamiento sea el mismo al entrenar y al servir**. El segundo tema es la sección 5.2 (*automatizar el reentrenamiento*): elegir una **política de reentrenamiento** y desplegar modelos con pipelines de **CI/CD/CT**, por ejemplo construidos con **Cloud Build**.\n\nUn aviso de nombres: la guía de 2026 ya no dice Vertex AI, sino **Agent Platform Pipelines**, **Managed Service for Apache Airflow** y **Ray on Gemini Enterprise Agent Platform**. Muchos videos y repositorios todavía usan los nombres viejos (Vertex AI Pipelines, Cloud Composer, Ray on Vertex AI).\n\nEl examen dura 2 horas, tiene entre 50 y 60 preguntas de opción múltiple y cuesta US$ 200 más impuestos. Vamos de lo intuitivo a lo formal, con dos modelos de juguete en Python que corren sin internet."
-  },
-  {
-   "tipo": "texto",
-   "titulo": "Del notebook al sistema: por qué hace falta un pipeline",
-   "md": "Un centro de distribución del conurbano quiere predecir cuántos pedidos va a preparar mañana. Una analista arma un notebook, entrena una regresión y le pasa el archivo del modelo a un desarrollador, que lo mete en una API. Funciona. Tres meses después alguien pregunta: ¿con qué datos se entrenó? ¿quién lo actualiza? ¿por qué ahora le erra por 70 pedidos por día?\n\nGoogle describe ese punto de partida como **MLOps nivel 0**: todo es manual y guiado por scripts, muchas veces en notebooks; el equipo que entrena le entrega un modelo al que opera; los modelos nuevos salen un par de veces por año; no hay CI ni CD; se despliega solo el servicio de predicción, no el sistema que lo produce; y no hay monitoreo activo. El problema central que señala la documentación es que **los modelos se rompen en el mundo real**: los datos cambian y el modelo no se adapta.\n\nEl **nivel 1** agrega la **automatización del pipeline de ML** con el objetivo de lograr **entrenamiento continuo (CT)**: el modelo se reentrena solo con datos nuevos cuando se cumple un disparador. Google destaca la **simetría** (el mismo pipeline corre en desarrollo, preproducción y producción), los componentes **modulares y en contenedores** y, sobre todo, que **se despliega el pipeline completo**, no un modelo suelto. Para eso suma validación de datos y de modelos, metadatos, disparadores y, opcionalmente, un *feature store*.\n\nEl **nivel 2** suma **CI/CD del propio pipeline**: cuando alguien cambia el código del preprocesamiento o la arquitectura del modelo, un sistema automático prueba, construye y despliega los componentes nuevos. Ese es el segundo tema del módulo. Un pipeline es, en el fondo, una **receta ejecutable y versionada**: en lugar de \"el modelo de marzo\" tenés \"la corrida 418 del pipeline v2.3, con estos datos y este resultado\"."
-  },
-  {
-   "tipo": "diagrama",
-   "titulo": "Un pipeline de ML de punta a punta, con sus compuertas",
-   "mermaid": "flowchart LR\n  A[\"Ingesta: BigQuery o Cloud Storage\"] --> B{\"¿Pasa la validación de datos?\"}\n  B -- no --> X[\"Frenar y avisar al equipo\"]\n  B -- sí --> C[\"Preprocesar: misma función que en servicio\"]\n  C --> D[\"Entrenar\"]\n  D --> E[\"Evaluar contra el modelo en producción\"]\n  E --> F{\"¿Mejora y cumple umbrales?\"}\n  F -- no --> Y[\"Guardar métricas, no desplegar\"]\n  F -- sí --> G[\"Registrar versión en el model registry\"]\n  G --> H[\"Desplegar en canario\"]\n  M[\"Metadatos y linaje de cada paso\"] -.-> B\n  M -.-> D\n  M -.-> G",
-   "pie": "Basado en los componentes del nivel 1 de MLOps de la documentación de arquitectura de Google Cloud: validación de datos, validación de modelos, registro de metadatos y despliegue automatizado."
-  },
-  {
-   "tipo": "texto",
-   "titulo": "Anatomía de un pipeline: componentes, artefactos, metadatos y caché",
-   "md": "Un **pipeline** es un **grafo acíclico dirigido** (DAG): cada nodo es un paso y cada flecha dice qué salida alimenta a qué entrada. Sin vueltas, el orden se deduce del grafo y los pasos independientes corren en paralelo.\n\n- **Componente**: un paso reutilizable con entradas y salidas declaradas, por ejemplo \"entrenar\" o \"evaluar\". En Kubeflow Pipelines (el SDK que usa Agent Platform Pipelines, junto con TFX) un componente es una función de Python decorada con `@dsl.component`, que corre **en su propio contenedor**. Eso le da aislamiento: el paso de entrenamiento puede tener GPU y librerías pesadas, y el de validación, solo pandas.\n- **Tarea**: una ejecución concreta de un componente dentro de una corrida.\n- **Artefacto**: lo que produce un paso y consume otro: un conjunto de datos, un modelo, un reporte de métricas. Los artefactos viven en una carpeta raíz del pipeline (en Google, un bucket de Cloud Storage) y se pasan por referencia, no por copia.\n- **Metadatos y linaje**: cada corrida registra versiones del pipeline y de los componentes, horarios, parámetros, punteros a los artefactos, punteros a modelos anteriores (para poder volver atrás) y métricas. Google lo justifica así: sirve para reproducir, comparar corridas, depurar y **retomar desde el último paso bueno** si algo falla.\n- **Caché de ejecución**: si un paso ya corrió con exactamente las mismas entradas y el mismo código, el orquestador reutiliza la salida en lugar de recalcular. En un pipeline que tarda dos horas en preparar datos, cambiar solo un hiperparámetro del entrenamiento no debería volver a preparar datos.\n\nCuando escribís el pipeline en Python, el **compilador** de Kubeflow lo traduce a un archivo **IR YAML** (representación intermedia): una descripción serializada y autocontenida del grafo, que es lo que se envía al servicio. La compilación además **revisa tipos**: si un paso devuelve `str` y el siguiente espera `float`, falla antes de gastar un peso en máquinas.\n\nAgent Platform Pipelines ejecuta ese YAML **sin servidores que administrar**, a diferencia de correr Kubeflow por tu cuenta en GKE."
-  },
-  {
-   "tipo": "codigo",
-   "titulo": "Pipeline con Kubeflow Pipelines, compilado y lanzado en Agent Platform Pipelines",
-   "lenguaje": "python",
-   "codigo": "# pip install kfp google-cloud-aiplatform\nfrom kfp import compiler, dsl\nfrom google.cloud import aiplatform\n\n# Cada componente corre en su contenedor. La imagen tiene que traer pandas,\n# scikit-learn, joblib y gcsfs: configurá imagen base y paquetes según la doc de componentes.\n\n@dsl.component\ndef validar_datos(datos_uri: str, max_nulos: float) -> float:\n    import pandas as pd\n    df = pd.read_csv(datos_uri)\n    faltan = {\"fecha\", \"temp\", \"promo\", \"pedidos\"} - set(df.columns)\n    if faltan:\n        raise ValueError(f\"esquema roto, faltan columnas: {faltan}\")   # frena la corrida\n    nulos = float(df.isna().mean().max())\n    if nulos > max_nulos:\n        raise ValueError(f\"demasiados nulos: {nulos:.1%}\")\n    return nulos\n\n@dsl.component\ndef entrenar(datos_uri: str, salida_uri: str, nulos_ok: float) -> str:\n    # nulos_ok solo crea la dependencia: entrenar espera a que la validación pase\n    import fsspec, joblib, pandas as pd\n    from sklearn.linear_model import LinearRegression\n    df = pd.read_csv(datos_uri).dropna()\n    modelo = LinearRegression().fit(df[[\"temp\", \"promo\"]], df[\"pedidos\"])\n    ruta = f\"{salida_uri}/modelo.joblib\"\n    with fsspec.open(ruta, \"wb\") as f:   # fsspec + gcsfs escriben en gs://\n        joblib.dump(modelo, f)\n    return ruta\n\n@dsl.component\ndef evaluar(modelo_uri: str, prueba_uri: str) -> float:\n    import fsspec, joblib, pandas as pd\n    df = pd.read_csv(prueba_uri)\n    with fsspec.open(modelo_uri, \"rb\") as f:\n        modelo = joblib.load(f)\n    return float((modelo.predict(df[[\"temp\", \"promo\"]]) - df[\"pedidos\"]).abs().mean())\n\n@dsl.pipeline\ndef pedidos_ct(datos_uri: str, prueba_uri: str, salida_uri: str, max_nulos: float = 0.02):\n    \"\"\"Entrenamiento continuo del modelo de pedidos diarios.\"\"\"\n    v = validar_datos(datos_uri=datos_uri, max_nulos=max_nulos)\n    m = entrenar(datos_uri=datos_uri, salida_uri=salida_uri, nulos_ok=v.output)\n    evaluar(modelo_uri=m.output, prueba_uri=prueba_uri)\n\ncompiler.Compiler().compile(pedidos_ct, package_path=\"pedidos_ct.yaml\")   # IR YAML\n\njob = aiplatform.PipelineJob(\n    display_name=\"pedidos-ct\",\n    template_path=\"pedidos_ct.yaml\",\n    pipeline_root=\"gs://mi-bucket/pipeline-root\",      # donde quedan los artefactos\n    parameter_values={\"datos_uri\": \"gs://mi-bucket/pedidos/train.csv\",\n                      \"prueba_uri\": \"gs://mi-bucket/pedidos/test.csv\",\n                      \"salida_uri\": \"gs://mi-bucket/modelos\"},\n    enable_caching=True,\n    project=\"mi-proyecto\",\n    location=\"us-central1\",\n)\njob.submit()                                            # corrida única, asincrónica\n# O, en lugar de submit(), una corrida programada los lunes a las 3:\n# job.create_schedule(cron=\"0 3 * * 1\", display_name=\"pedidos-semanal\", max_concurrent_run_count=1)",
-   "pie": "Decoradores y `compiler.Compiler().compile(..., package_path=...)` según la documentación de Kubeflow Pipelines; los parámetros de `PipelineJob`, `submit` y `create_schedule` según el código fuente del SDK `google-cloud-aiplatform`. No se ejecutó acá: necesita los paquetes `kfp` y `google-cloud-aiplatform`, un proyecto de Google Cloud y un bucket. Los nombres de proyecto, bucket y región son de ejemplo."
-  },
-  {
-   "tipo": "texto",
-   "titulo": "Validar datos y validar modelos: las dos compuertas",
-   "md": "Un pipeline automático sin compuertas es peligroso: entrena y despliega basura con la misma eficiencia con que despliega algo bueno. La guía pide **validar datos y modelos**, y la documentación de MLOps de Google separa bien los dos momentos.\n\n**Validación de datos (antes de entrenar).** Decide si se reentrena o si se frena el pipeline. Hay dos tipos de problemas:\n\n- **Desvíos de esquema** (*data schema skews*): columnas que faltan, columnas inesperadas o valores de tipo equivocado. Por ejemplo, el sistema de origen cambia `temp` por `temperatura`, o empieza a mandar la temperatura en décimas de grado (250 en lugar de 25). Acá el pipeline **tiene que frenar** y avisar: si sigue, entrena un modelo que aprende una relación absurda.\n- **Desvíos de valores** (*data values skews*): el esquema está bien, pero las distribuciones cambiaron de forma significativa. Llegó el verano, los días con promoción pasaron del 20 % al 60 %, abrió un cliente grande. Esto no frena: al contrario, es una señal de que **conviene reentrenar**.\n\nLas reglas típicas: columnas obligatorias, rangos válidos, máximo de nulos, mínimo de filas y categorías conocidas.\n\n**Validación de modelos (después de entrenar, antes de desplegar).** Google la divide en dos:\n\n- **Offline**: calcular métricas en un conjunto de prueba, **comparar contra el modelo en producción** (o contra una línea de base o un requisito de negocio), revisar que el desempeño sea parejo en segmentos de datos (que no mejore en promedio pero empeore en el interior del país, por ejemplo) y verificar compatibilidad con la infraestructura y con la API del servicio de predicción.\n- **Online**: el modelo nuevo recibe primero una porción del tráfico real, con un despliegue **canario** o una prueba **A/B**, y recién después todo.\n\nDos detalles de examen: la comparación se hace **sobre el mismo conjunto de prueba**, y conviene exigir una **mejora mínima** para no desplegar por ruido. Las Reglas de ML de Google recomiendan revisar métricas como el AUC **antes de exportar** el modelo."
-  },
-  {
-   "tipo": "texto",
-   "titulo": "Preprocesamiento consistente: el sesgo entrenamiento-servicio",
-   "md": "El último punto de la sección 5.1 es asegurar un **preprocesamiento consistente entre entrenamiento y servicio**. Es el error más traicionero de ML en producción porque no tira ningún error: el modelo responde, solo que responde mal.\n\nLas Reglas de ML de Google definen el **sesgo entrenamiento-servicio** (*training-serving skew*) como la diferencia entre el desempeño al entrenar y el desempeño al servir, y le atribuyen tres causas: una **discrepancia en cómo se procesan los datos** en el pipeline de entrenamiento y en el de servicio; un **cambio en los datos** entre que entrenás y servís; y un **lazo de realimentación** entre el modelo y el algoritmo.\n\nEjemplo de la primera causa: al entrenar normalizás la temperatura con media 12 °C y desvío 4; en la API alguien reescribe la normalización con media 0 y desvío 1. Un día de 16 °C entra como 1,0 al entrenar y como 16,0 al servir: con un coeficiente de 48 pedidos por desvío, la predicción sube 48 × 15 = 720 pedidos. Nadie ve un error en los logs.\n\nLas reglas de Google que atacan esto:\n\n- **Regla 32: reutilizá código entre pipelines.** La misma función de preprocesamiento, empaquetada una vez, se usa en el componente de entrenamiento y en el servicio. Así se elimina una fuente de sesgo. Los parámetros aprendidos (media, desvío, vocabularios) se guardan **como artefacto junto al modelo** y viajan con él.\n- **Regla 29: registrá en servicio las features que usaste.** La mejor forma de entrenar como servís es guardar el conjunto de features que se usó al servir y entrenar con eso. Google cuenta que la página de inicio de YouTube pasó a registrar features en servicio y obtuvo mejoras de calidad significativas.\n- **Regla 31: cuidado con los joins.** La tabla con la que unís puede cambiar entre entrenamiento y servicio.\n- **Regla 37: medí el sesgo.** Si aplicás el modelo a un ejemplo del entrenamiento y al mismo ejemplo en servicio, tenés que obtener **exactamente** el mismo resultado.\n\nUn **feature store** (opcional en el nivel 1) ataca lo mismo desde los datos: centraliza la definición de las features, con una API por lotes para entrenar y otra de baja latencia para servir."
-  },
-  {
-   "tipo": "codigo",
-   "titulo": "Juguete que corre: pipeline con validación, caché, linaje y compuerta de despliegue",
-   "lenguaje": "python",
-   "codigo": "import hashlib, json\nimport numpy as np\n\n# ---- Datos: pedidos diarios de un centro de distribución (sintéticos) ----\nrng = np.random.default_rng(7)\ndef lote(n, media_temp, pendiente=12.0):\n    temp = rng.normal(media_temp, 4, n)                 # temperatura del día (°C)\n    promo = rng.integers(0, 2, n)                       # 1 si hubo promoción\n    pedidos = 300 + pendiente * temp + 80 * promo + rng.normal(0, 15, n)\n    return {\"temp\": temp, \"promo\": promo, \"pedidos\": pedidos}\n\nESQUEMA = {\"temp\": (-10, 50), \"promo\": (0, 1), \"pedidos\": (0, 5000)}\nCACHE, METADATOS = {}, []\n\ndef huella(obj):\n    \"\"\"Hash estable de las entradas (números redondeados) para la caché.\"\"\"\n    def plano(v):\n        if isinstance(v, dict):\n            return {k: plano(x) for k, x in sorted(v.items())}\n        return np.round(np.asarray(v, dtype=float), 6).tolist()\n    return hashlib.sha256(json.dumps(plano(obj)).encode()).hexdigest()[:10]\n\ndef componente(fn):\n    \"\"\"Caché por huella de entradas + registro de metadatos (linaje).\"\"\"\n    def corrida(**entradas):\n        clave = fn.__name__ + \"-\" + huella(entradas)\n        if clave in CACHE:\n            METADATOS.append({\"paso\": fn.__name__, \"clave\": clave, \"cache\": True})\n            return CACHE[clave]\n        salida = fn(**entradas)\n        CACHE[clave] = salida\n        METADATOS.append({\"paso\": fn.__name__, \"clave\": clave, \"cache\": False})\n        return salida\n    corrida.__name__ = fn.__name__\n    return corrida\n\n@componente\ndef validar_datos(datos, ref_media):\n    for col, (lo, hi) in ESQUEMA.items():\n        if col not in datos:\n            raise ValueError(f\"falta la columna {col}: se frena el pipeline\")\n        fuera = np.mean((datos[col] < lo) | (datos[col] > hi))\n        if fuera > 0.01:\n            raise ValueError(f\"{col}: {fuera:.0%} fuera de rango: se frena el pipeline\")\n    desvio = abs(datos[\"temp\"].mean() - ref_media) / 4\n    return {\"ok\": True, \"desvio_temp\": round(float(desvio), 2)}\n\n@componente\ndef preprocesar(datos, media, escala):\n    # La MISMA función al entrenar y al servir\n    return np.column_stack([np.ones(len(datos[\"temp\"])), (datos[\"temp\"] - media) / escala, datos[\"promo\"]])\n\n@componente\ndef entrenar(X, y):\n    return np.linalg.lstsq(X, y, rcond=None)[0]\n\n@componente\ndef evaluar(w, X, y):\n    return round(float(np.mean(np.abs(X @ w - y))), 2)   # error absoluto medio (pedidos)\n\ndef pipeline(datos, prueba, prod, ref_media):\n    v = validar_datos(datos=datos, ref_media=ref_media)\n    media, escala = float(datos[\"temp\"].mean()), float(datos[\"temp\"].std())\n    X = preprocesar(datos=datos, media=media, escala=escala)\n    w = entrenar(X=X, y=datos[\"pedidos\"])\n    mae_nuevo = evaluar(w=w, X=preprocesar(datos=prueba, media=media, escala=escala), y=prueba[\"pedidos\"])\n    mae_prod = 1e9 if prod is None else evaluar(\n        w=prod[\"w\"], X=preprocesar(datos=prueba, media=prod[\"media\"], escala=prod[\"escala\"]), y=prueba[\"pedidos\"])\n    desplegar = mae_nuevo < 0.99 * mae_prod     # compuerta: mejorar al menos 1 % sobre producción\n    modelo = {\"w\": w, \"media\": media, \"escala\": escala}\n    return {\"desvio_temp\": v[\"desvio_temp\"], \"mae_nuevo\": mae_nuevo,\n            \"mae_prod\": None if prod is None else mae_prod, \"desplegar\": desplegar}, modelo\n\ninvierno, prueba_inv = lote(400, 12), lote(100, 12)\nr1, m1 = pipeline(invierno, prueba_inv, prod=None, ref_media=12)\nprint(\"Corrida 1:\", r1)\nn = len(METADATOS)\nr2, _ = pipeline(invierno, prueba_inv, prod=m1, ref_media=12)\nprint(\"Corrida 2 (mismos datos):\", r2, \"| pasos desde caché:\",\n      sum(m[\"cache\"] for m in METADATOS[n:]), \"de\", len(METADATOS) - n)\nverano, prueba_ver = lote(400, 28, pendiente=6.0), lote(100, 28, pendiente=6.0)\nr3, m3 = pipeline(verano, prueba_ver, prod=m1, ref_media=12)\nprint(\"Corrida 3 (verano, la relación cambió):\", r3)\nroto = dict(verano); roto[\"temp\"] = verano[\"temp\"] * 10   # bug: llega en décimas de grado\ntry:\n    pipeline(roto, prueba_ver, prod=m3, ref_media=28)\nexcept ValueError as e:\n    print(\"Corrida 4:\", e)\nprint(\"Registros de metadatos:\", len(METADATOS))\n",
-   "salida": "Corrida 1: {'desvio_temp': 0.11, 'mae_nuevo': 11.45, 'mae_prod': None, 'desplegar': True}\nCorrida 2 (mismos datos): {'desvio_temp': 0.11, 'mae_nuevo': 11.45, 'mae_prod': 11.45, 'desplegar': False} | pasos desde caché: 7 de 7\nCorrida 3 (verano, la relación cambió): {'desvio_temp': 4.03, 'mae_nuevo': 10.6, 'mae_prod': 168.16, 'desplegar': True}\nCorrida 4: temp: 100% fuera de rango: se frena el pipeline\nRegistros de metadatos: 19",
-   "pie": "Solo biblioteca estándar y NumPy; datos sintéticos de pedidos diarios. Corrida 2: mismos datos, los 7 pasos salen de la caché y el candidato no se despliega porque no mejora 1 % al de producción. Corrida 3: cambió la relación entre temperatura y pedidos; el modelo viejo erra por 168 pedidos en datos de verano y el nuevo por 10,6, así que pasa la compuerta. Corrida 4: la temperatura llega multiplicada por 10 y la validación de esquema frena todo antes de entrenar. La corrida 4 no deja metadatos porque falla dentro del primer paso: 5 + 7 + 7 = 19 registros."
-  },
-  {
-   "tipo": "texto",
-   "titulo": "Elegir orquestador: Agent Platform Pipelines, Airflow administrado o Ray",
-   "md": "La guía menciona tres herramientas y pide saber construir pipelines con **servicios administrados o no administrados** y a partir de **plantillas o soluciones a medida**. No compiten: resuelven problemas distintos y muchas veces se combinan.\n\n**Agent Platform Pipelines** (antes Vertex AI Pipelines) es el orquestador **específico de ML**. Entiende artefactos de ML, guarda metadatos y linaje automáticamente, tiene caché de ejecución, políticas ante fallas, reintentos por tarea, programación de corridas y una galería de **plantillas**. Acepta pipelines escritos con Kubeflow Pipelines o con TFX. Es *serverless*: pagás por lo que corre. Es la respuesta por defecto cuando la pregunta es \"orquestar el entrenamiento, la evaluación y el registro de un modelo\".\n\n**Managed Service for Apache Airflow** es Airflow administrado por Google (el producto que antes se conocía como Cloud Composer; la guía de 2026 usa el nombre nuevo). **Apache Airflow** es un orquestador de flujos de trabajo **general**: define DAGs en Python, tiene un programador muy maduro, muchas integraciones (bases de datos, APIs, transferencias) y reintentos. Brilla cuando el ML es una parte de un proceso más grande: a las 2 se cierran las ventas en el ERP, a las 2:30 se cargan en BigQuery, a las 3 se dispara el pipeline de ML y a las 5 se manda un reporte. Un patrón muy común es que **Airflow orqueste y llame** a Agent Platform Pipelines como un paso más. El costo: tenés un entorno corriendo todo el tiempo, aunque no haya tareas.\n\n**Ray** no es un orquestador de flujos sino un **motor de cómputo distribuido** para Python. Ray Core convierte funciones y clases en tareas y actores remotos que corren en paralelo en un clúster que puede escalar solo; encima tiene librerías para datos (Ray Data), entrenamiento distribuido (Ray Train), búsqueda de hiperparámetros (Ray Tune), servicio (Ray Serve) y aprendizaje por refuerzo (RLlib). **Ray on Gemini Enterprise Agent Platform** te da ese clúster administrado. Lo elegís cuando un paso es demasiado grande para una máquina: entrenar 500 modelos de demanda, uno por sucursal, o preprocesar terabytes de imágenes.\n\n**Administrado o no.** Correr Kubeflow en tu GKE, Airflow en tus máquinas o Ray en tu clúster da control, pero operás actualizaciones, seguridad y escalado. Si el enunciado dice \"minimizar el esfuerzo operativo\", la respuesta suele ser el servicio administrado. **Plantillas o a medida**: una plantilla de la galería resuelve casos estándar en horas; lo razonable es arrancar de plantilla y personalizar solo lo necesario."
-  },
-  {
-   "tipo": "tabla",
-   "titulo": "Cuándo usar cada herramienta",
-   "columnas": [
-    "Herramienta",
-    "Qué es",
-    "Fuerte en",
-    "Elegila cuando"
-   ],
-   "filas": [
-    [
-     "Agent Platform Pipelines",
-     "Orquestador de ML serverless que ejecuta pipelines de Kubeflow Pipelines o TFX",
-     "Artefactos, metadatos y linaje automáticos, caché, plantillas, programación",
-     "El flujo es de ML: validar, entrenar, evaluar, registrar, desplegar"
-    ],
-    [
-     "Managed Service for Apache Airflow",
-     "Airflow administrado: orquestador general de flujos en Python",
-     "Programación madura, muchos conectores, procesos de datos de toda la empresa",
-     "El ML es un paso dentro de un proceso de datos más grande, con horarios y dependencias externas"
-    ],
-    [
-     "Ray on Gemini Enterprise Agent Platform",
-     "Clúster administrado de Ray, motor de cómputo distribuido para Python",
-     "Paralelizar código Python, entrenamiento distribuido, búsqueda de hiperparámetros",
-     "Un paso no entra en una máquina o hay que entrenar cientos de modelos en paralelo"
-    ],
-    [
-     "Cloud Build",
-     "Servicio de builds: ejecuta pasos en contenedores a partir de un archivo de configuración",
-     "CI/CD: probar, construir imágenes, desplegar ante cada cambio de código",
-     "Querés que un cambio en el repositorio pruebe y publique el pipeline solo"
-    ]
-   ],
-   "pie": "Elaborada a partir de la guía del examen (sección 5), la introducción de Agent Platform Pipelines, la documentación de Ray y la de Cloud Build. La tabla compara usos típicos; no son reglas absolutas."
-  },
-  {
-   "tipo": "codigo",
-   "titulo": "Airflow orquesta el día y dispara el pipeline de ML",
-   "lenguaje": "python",
-   "codigo": "# DAG para Managed Service for Apache Airflow (Airflow 3, API TaskFlow)\nimport pendulum\nfrom airflow.sdk import dag, task\n\n\n@dag(\n    schedule=\"0 3 * * *\",                       # todos los días a las 3 (cron)\n    start_date=pendulum.datetime(2026, 12, 1, tz=\"America/Argentina/Buenos_Aires\"),\n    catchup=False,                              # no correr los días pasados\n    tags=[\"ml\", \"pedidos\"],\n)\ndef pedidos_diario():\n    @task()\n    def cargar_ventas_del_dia() -> str:\n        # Acá iría la carga desde el ERP a BigQuery o a un CSV en Cloud Storage\n        return \"gs://mi-bucket/pedidos/train.csv\"\n\n    @task()\n    def lanzar_pipeline(datos_uri: str) -> None:\n        from google.cloud import aiplatform\n        aiplatform.PipelineJob(\n            display_name=\"pedidos-ct\",\n            template_path=\"gs://mi-bucket/plantillas/pedidos_ct.yaml\",\n            pipeline_root=\"gs://mi-bucket/pipeline-root\",\n            parameter_values={\"datos_uri\": datos_uri,\n                              \"prueba_uri\": \"gs://mi-bucket/pedidos/test.csv\",\n                              \"salida_uri\": \"gs://mi-bucket/modelos\"},\n            project=\"mi-proyecto\", location=\"us-central1\",\n        ).run(sync=True)                         # espera a que termine\n\n    lanzar_pipeline(cargar_ventas_del_dia())     # la dependencia sale de pasar la salida\n\n\npedidos_diario()",
-   "pie": "Importaciones y decoradores `@dag`/`@task` según el tutorial TaskFlow de Apache Airflow 3; `PipelineJob(...).run(sync=True)` según el SDK de Google Cloud. No se ejecutó acá: necesita un entorno de Airflow y credenciales de Google Cloud. Airflow pasa el valor entre tareas con XCom sin que lo llames vos."
-  },
-  {
-   "tipo": "codigo",
-   "titulo": "Ray: entrenar un modelo por provincia en paralelo",
-   "lenguaje": "python",
-   "codigo": "import numpy as np\nimport ray\n\nray.init()\n\n\n@ray.remote\ndef entrenar_provincia(provincia: str, semilla: int):\n    rng = np.random.default_rng(semilla)\n    temp = rng.normal(18, 6, 5000)\n    pedidos = 200 + 9 * temp + rng.normal(0, 20, 5000)\n    X = np.column_stack([np.ones_like(temp), temp])\n    return provincia, np.linalg.lstsq(X, pedidos, rcond=None)[0]\n\n\nprovincias = [\"Buenos Aires\", \"Córdoba\", \"Santa Fe\", \"Mendoza\"]\nfuturos = [entrenar_provincia.remote(p, i) for i, p in enumerate(provincias)]  # no bloquea\nprint(ray.get(futuros))                                                        # espera todo",
-   "pie": "Patrón de tareas de Ray Core (`ray.init`, `@ray.remote`, `.remote()`, `ray.get`) según la guía de inicio de Ray. No se ejecutó acá porque necesita el paquete `ray`. Cada llamada a `.remote()` devuelve un futuro al instante y las cuatro tareas corren en paralelo en los núcleos o nodos disponibles."
-  },
-  {
-   "tipo": "texto",
-   "titulo": "Reentrenamiento: elegir una política",
-   "md": "Pasamos al segundo tema. Un modelo envejece porque el mundo cambia. En Argentina lo vivís seguido: una inflación mensual que se acelera o se frena cambia la relación entre precio y cantidad vendida, y un modelo del año anterior queda viejo en semanas.\n\nLa documentación de MLOps de Google lista cinco **disparadores** de reentrenamiento:\n\n1. **A pedido**: alguien lo lanza a mano.\n2. **Por calendario**: todos los días, semanas o meses, cuando hay datos etiquetados nuevos.\n3. **Por disponibilidad de datos nuevos**: cuando llega un lote, aunque no sea periódico.\n4. **Por caída del desempeño**: cuando el error medido en producción empeora de forma notable.\n5. **Por cambios significativos en la distribución de los datos**: cuando las features se mueven y eso sugiere que el modelo quedó viejo.\n\nElegir una **política** es combinar esos disparadores con tres preguntas:\n\n- **¿Cuánto cuesta un modelo viejo?** Las Reglas de ML dan una pista: si perdés calidad de producto significativa cuando el modelo no se actualiza por un día, necesitás actualizarlo seguido. Google cuenta que en Google Play Search un modelo sin actualizar empieza a impactar en menos de un mes.\n- **¿Cuándo llegan las etiquetas?** En pedidos diarios sabés la verdad al día siguiente, así que podés medir el error real y disparar por desempeño. En un modelo de mora de créditos la etiqueta tarda meses: ahí dependés de disparadores por distribución de datos (el monitoreo del módulo 6).\n- **¿Cuánto cuesta reentrenar?** Cada corrida consume máquinas, y cada despliegue tiene riesgo. Reentrenar cada hora un modelo que cambia una vez por trimestre es tirar plata.\n\nDecidí también la **ventana de datos** (todo el historial es estable pero lento; las últimas N semanas se adaptan rápido con más ruido) y mantené siempre la **compuerta** de validación: un disparador por calendario no garantiza que el modelo nuevo sea mejor. El juguete compara tres políticas con una deriva lenta y un salto brusco en la semana 30 (abre un cliente grande)."
-  },
-  {
-   "tipo": "codigo",
-   "titulo": "Juguete que corre: nunca, por calendario o por desempeño",
-   "lenguaje": "python",
-   "codigo": "import numpy as np\n\nrng = np.random.default_rng(3)\nSEMANAS = 52\n\ndef semana(s, n=200):\n    \"\"\"Pedidos según temperatura; la relación cambia despacio y hay un salto en la semana 30.\"\"\"\n    pendiente = 12 - 0.1 * s                     # deriva lenta del concepto\n    base = 300 if s < 30 else 380                # cambio brusco: abre un cliente grande\n    temp = rng.normal(12 + 10 * np.sin(2 * np.pi * s / 52), 4, n)\n    y = base + pendiente * temp + rng.normal(0, 15, n)\n    return np.column_stack([np.ones(n), temp]), y\n\ndatos = [semana(s) for s in range(SEMANAS)]\n\ndef entrenar(hasta, ventana=4):\n    X = np.vstack([datos[k][0] for k in range(max(0, hasta - ventana), hasta)])\n    y = np.concatenate([datos[k][1] for k in range(max(0, hasta - ventana), hasta)])\n    return np.linalg.lstsq(X, y, rcond=None)[0]\n\ndef simular(politica):\n    w, errores, reentrenos = entrenar(4), [], 0\n    for s in range(4, SEMANAS):\n        X, y = datos[s]\n        mae = float(np.mean(np.abs(X @ w - y)))       # error de la semana, con etiquetas reales\n        errores.append(mae)\n        toca = (politica == \"programada\" and (s - 4) % 8 == 7) or \\\n               (politica == \"por_desempeno\" and mae > 25)\n        if toca:\n            w, reentrenos = entrenar(s + 1), reentrenos + 1\n    return np.array(errores), reentrenos\n\nCOSTO_REENTRENO = 40.0      # US$ por corrida (ilustrativo)\nfor p in [\"nunca\", \"programada\", \"por_desempeno\"]:\n    e, r = simular(p)\n    print(f\"{p:14s} MAE medio={e.mean():6.1f}  semanas con MAE>25={int((e > 25).sum()):2d}  \"\n          f\"reentrenos={r:2d}  costo=US$ {r * COSTO_REENTRENO:5.0f}\")\n    print(\"   MAE cada 4 semanas:\", [round(float(x)) for x in e[::4]])\n",
-   "salida": "nunca          MAE medio=  41.3  semanas con MAE>25=38  reentrenos= 0  costo=US$     0\n   MAE cada 4 semanas: [13, 16, 22, 31, 35, 33, 28, 62, 67, 69, 65, 47]\nprogramada     MAE medio=  22.1  semanas con MAE>25= 6  reentrenos= 6  costo=US$   240\n   MAE cada 4 semanas: [13, 16, 12, 18, 12, 15, 12, 77, 12, 13, 12, 13]\npor_desempeno  MAE medio=  18.2  semanas con MAE>25= 4  reentrenos= 4  costo=US$   160\n   MAE cada 4 semanas: [13, 16, 22, 14, 17, 19, 17, 30, 15, 14, 13, 15]",
-   "pie": "Solo NumPy, datos sintéticos. La política programada reentrena cada 8 semanas; la de desempeño reentrena cuando el error absoluto medio de la semana supera 25 pedidos; las dos entrenan con las últimas 4 semanas. El costo por corrida es ilustrativo. La lista \"cada 4 semanas\" son las semanas 4, 8, 12... 48."
-  },
-  {
-   "tipo": "grafico",
-   "titulo": "Error semanal según la política de reentrenamiento",
-   "chart": {
-    "type": "line",
-    "data": {
-     "labels": [
-      "S4",
-      "S8",
-      "S12",
-      "S16",
-      "S20",
-      "S24",
-      "S28",
-      "S32",
-      "S36",
-      "S40",
-      "S44",
-      "S48"
-     ],
-     "datasets": [
-      {
-       "label": "Nunca reentrenar",
-       "data": [
-        13,
-        16,
-        22,
-        31,
-        35,
-        33,
-        28,
-        62,
-        67,
-        69,
-        65,
-        47
-       ]
-      },
-      {
-       "label": "Cada 8 semanas",
-       "data": [
-        13,
-        16,
-        12,
-        18,
-        12,
-        15,
-        12,
-        77,
-        12,
-        13,
-        12,
-        13
-       ]
-      },
-      {
-       "label": "Si el error supera 25",
-       "data": [
-        13,
-        16,
-        22,
-        14,
-        17,
-        19,
-        17,
-        30,
-        15,
-        14,
-        13,
-        15
-       ]
-      }
-     ]
+  "id": "C-2205",
+  "titulo": "Automatizar y orquestar pipelines (~18 %)",
+  "subtitulo": "Construir pipelines de ML de punta a punta, elegir orquestador y reentrenar con CI/CD/CT sin perder control de lo que se despliega",
+  "modulo": "Google Cloud · Professional Machine Learning Engineer · Módulo 5",
+  "programa": "google-cloud-pmle",
+  "minutos": 49,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Explicar los niveles de madurez de MLOps y por qué en producción se despliega el pipeline y no solo el modelo",
+    "Armar un pipeline con componentes, artefactos, metadatos, caché y compuertas de validación de datos y de modelo",
+    "Evitar el sesgo entrenamiento-servicio con preprocesamiento compartido, registro de features y pruebas",
+    "Elegir entre Agent Platform Pipelines, Airflow administrado y Ray según el problema y el esfuerzo operativo",
+    "Diseñar una política de reentrenamiento con disparadores, ventana de datos y costo, y automatizarla con CI/CD/CT en Cloud Build",
+    "Distinguir los **roles** del ciclo de vida de ML y los **entornos** de desarrollo, prueba, staging y producción, y promover versiones entre ellos con compuertas"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en este módulo",
+      "md": "Esta lección desarrolla el **módulo 5 de la certificación Professional Machine Learning Engineer de Google Cloud**: *Automatizar y orquestar pipelines*, que según la guía oficial del examen (versión del 1 de junio de 2026) pesa **cerca del 18 %** de las preguntas. Es la segunda sección más pesada después de escalar prototipos (21 %) y servir modelos (20 %).\n\nLos temas oficiales del módulo, en el orden en que los publicamos:\n\n1. **Pipelines de punta a punta (Agent Platform Pipelines, Airflow administrado, Ray)**\n2. **Reentrenamiento y CI/CD/CT con Cloud Build**\n\nEn la guía, el primer tema es la sección 5.1 (*desarrollar pipelines de ML de punta a punta*) y pide saber validar datos y modelos, construir y orquestar pipelines con servicios administrados o no administrados, partir de plantillas o de soluciones a medida, y asegurar que el **preprocesamiento sea el mismo al entrenar y al servir**. El segundo tema es la sección 5.2 (*automatizar el reentrenamiento*): elegir una **política de reentrenamiento** y desplegar modelos con pipelines de **CI/CD/CT**, por ejemplo construidos con **Cloud Build**.\n\nUn aviso de nombres: la guía de 2026 ya no dice Vertex AI, sino **Agent Platform Pipelines**, **Managed Service for Apache Airflow** y **Ray on Gemini Enterprise Agent Platform**. Muchos videos y repositorios todavía usan los nombres viejos (Vertex AI Pipelines, Cloud Composer, Ray on Vertex AI).\n\nEl examen dura 2 horas, tiene entre 50 y 60 preguntas de opción múltiple y cuesta US$ 200 más impuestos. Vamos de lo intuitivo a lo formal, con dos modelos de juguete en Python que corren sin internet."
     },
-    "options": {
-     "scales": {
-      "x": {
-       "title": {
-        "display": true,
-        "text": "Semana"
-       }
+    {
+      "tipo": "texto",
+      "titulo": "Del notebook al sistema: por qué hace falta un pipeline",
+      "md": "Un centro de distribución del conurbano quiere predecir cuántos pedidos va a preparar mañana. Una analista arma un notebook, entrena una regresión y le pasa el archivo del modelo a un desarrollador, que lo mete en una API. Funciona. Tres meses después alguien pregunta: ¿con qué datos se entrenó? ¿quién lo actualiza? ¿por qué ahora le erra por 70 pedidos por día?\n\nGoogle describe ese punto de partida como **MLOps nivel 0**: todo es manual y guiado por scripts, muchas veces en notebooks; el equipo que entrena le entrega un modelo al que opera; los modelos nuevos salen un par de veces por año; no hay CI ni CD; se despliega solo el servicio de predicción, no el sistema que lo produce; y no hay monitoreo activo. El problema central que señala la documentación es que **los modelos se rompen en el mundo real**: los datos cambian y el modelo no se adapta.\n\nEl **nivel 1** agrega la **automatización del pipeline de ML** con el objetivo de lograr **entrenamiento continuo (CT)**: el modelo se reentrena solo con datos nuevos cuando se cumple un disparador. Google destaca la **simetría** (el mismo pipeline corre en desarrollo, preproducción y producción), los componentes **modulares y en contenedores** y, sobre todo, que **se despliega el pipeline completo**, no un modelo suelto. Para eso suma validación de datos y de modelos, metadatos, disparadores y, opcionalmente, un *feature store*.\n\nEl **nivel 2** suma **CI/CD del propio pipeline**: cuando alguien cambia el código del preprocesamiento o la arquitectura del modelo, un sistema automático prueba, construye y despliega los componentes nuevos. Ese es el segundo tema del módulo. Un pipeline es, en el fondo, una **receta ejecutable y versionada**: en lugar de \"el modelo de marzo\" tenés \"la corrida 418 del pipeline v2.3, con estos datos y este resultado\"."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Un pipeline de ML de punta a punta, con sus compuertas",
+      "mermaid": "flowchart LR\n  A[\"Ingesta: BigQuery o Cloud Storage\"] --> B{\"¿Pasa la validación de datos?\"}\n  B -- no --> X[\"Frenar y avisar al equipo\"]\n  B -- sí --> C[\"Preprocesar: misma función que en servicio\"]\n  C --> D[\"Entrenar\"]\n  D --> E[\"Evaluar contra el modelo en producción\"]\n  E --> F{\"¿Mejora y cumple umbrales?\"}\n  F -- no --> Y[\"Guardar métricas, no desplegar\"]\n  F -- sí --> G[\"Registrar versión en el model registry\"]\n  G --> H[\"Desplegar en canario\"]\n  M[\"Metadatos y linaje de cada paso\"] -.-> B\n  M -.-> D\n  M -.-> G",
+      "pie": "Basado en los componentes del nivel 1 de MLOps de la documentación de arquitectura de Google Cloud: validación de datos, validación de modelos, registro de metadatos y despliegue automatizado."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Anatomía de un pipeline: componentes, artefactos, metadatos y caché",
+      "md": "Un **pipeline** es un **grafo acíclico dirigido** (DAG): cada nodo es un paso y cada flecha dice qué salida alimenta a qué entrada. Sin vueltas, el orden se deduce del grafo y los pasos independientes corren en paralelo.\n\n- **Componente**: un paso reutilizable con entradas y salidas declaradas, por ejemplo \"entrenar\" o \"evaluar\". En Kubeflow Pipelines (el SDK que usa Agent Platform Pipelines, junto con TFX) un componente es una función de Python decorada con `@dsl.component`, que corre **en su propio contenedor**. Eso le da aislamiento: el paso de entrenamiento puede tener GPU y librerías pesadas, y el de validación, solo pandas.\n- **Tarea**: una ejecución concreta de un componente dentro de una corrida.\n- **Artefacto**: lo que produce un paso y consume otro: un conjunto de datos, un modelo, un reporte de métricas. Los artefactos viven en una carpeta raíz del pipeline (en Google, un bucket de Cloud Storage) y se pasan por referencia, no por copia.\n- **Metadatos y linaje**: cada corrida registra versiones del pipeline y de los componentes, horarios, parámetros, punteros a los artefactos, punteros a modelos anteriores (para poder volver atrás) y métricas. Google lo justifica así: sirve para reproducir, comparar corridas, depurar y **retomar desde el último paso bueno** si algo falla.\n- **Caché de ejecución**: si un paso ya corrió con exactamente las mismas entradas y el mismo código, el orquestador reutiliza la salida en lugar de recalcular. En un pipeline que tarda dos horas en preparar datos, cambiar solo un hiperparámetro del entrenamiento no debería volver a preparar datos.\n\nCuando escribís el pipeline en Python, el **compilador** de Kubeflow lo traduce a un archivo **IR YAML** (representación intermedia): una descripción serializada y autocontenida del grafo, que es lo que se envía al servicio. La compilación además **revisa tipos**: si un paso devuelve `str` y el siguiente espera `float`, falla antes de gastar un peso en máquinas.\n\nAgent Platform Pipelines ejecuta ese YAML **sin servidores que administrar**, a diferencia de correr Kubeflow por tu cuenta en GKE."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Pipeline con Kubeflow Pipelines, compilado y lanzado en Agent Platform Pipelines",
+      "lenguaje": "python",
+      "codigo": "# pip install kfp google-cloud-aiplatform\nfrom kfp import compiler, dsl\nfrom google.cloud import aiplatform\n\n# Cada componente corre en su contenedor. La imagen tiene que traer pandas,\n# scikit-learn, joblib y gcsfs: configurá imagen base y paquetes según la doc de componentes.\n\n@dsl.component\ndef validar_datos(datos_uri: str, max_nulos: float) -> float:\n    import pandas as pd\n    df = pd.read_csv(datos_uri)\n    faltan = {\"fecha\", \"temp\", \"promo\", \"pedidos\"} - set(df.columns)\n    if faltan:\n        raise ValueError(f\"esquema roto, faltan columnas: {faltan}\")   # frena la corrida\n    nulos = float(df.isna().mean().max())\n    if nulos > max_nulos:\n        raise ValueError(f\"demasiados nulos: {nulos:.1%}\")\n    return nulos\n\n@dsl.component\ndef entrenar(datos_uri: str, salida_uri: str, nulos_ok: float) -> str:\n    # nulos_ok solo crea la dependencia: entrenar espera a que la validación pase\n    import fsspec, joblib, pandas as pd\n    from sklearn.linear_model import LinearRegression\n    df = pd.read_csv(datos_uri).dropna()\n    modelo = LinearRegression().fit(df[[\"temp\", \"promo\"]], df[\"pedidos\"])\n    ruta = f\"{salida_uri}/modelo.joblib\"\n    with fsspec.open(ruta, \"wb\") as f:   # fsspec + gcsfs escriben en gs://\n        joblib.dump(modelo, f)\n    return ruta\n\n@dsl.component\ndef evaluar(modelo_uri: str, prueba_uri: str) -> float:\n    import fsspec, joblib, pandas as pd\n    df = pd.read_csv(prueba_uri)\n    with fsspec.open(modelo_uri, \"rb\") as f:\n        modelo = joblib.load(f)\n    return float((modelo.predict(df[[\"temp\", \"promo\"]]) - df[\"pedidos\"]).abs().mean())\n\n@dsl.pipeline\ndef pedidos_ct(datos_uri: str, prueba_uri: str, salida_uri: str, max_nulos: float = 0.02):\n    \"\"\"Entrenamiento continuo del modelo de pedidos diarios.\"\"\"\n    v = validar_datos(datos_uri=datos_uri, max_nulos=max_nulos)\n    m = entrenar(datos_uri=datos_uri, salida_uri=salida_uri, nulos_ok=v.output)\n    evaluar(modelo_uri=m.output, prueba_uri=prueba_uri)\n\ncompiler.Compiler().compile(pedidos_ct, package_path=\"pedidos_ct.yaml\")   # IR YAML\n\njob = aiplatform.PipelineJob(\n    display_name=\"pedidos-ct\",\n    template_path=\"pedidos_ct.yaml\",\n    pipeline_root=\"gs://mi-bucket/pipeline-root\",      # donde quedan los artefactos\n    parameter_values={\"datos_uri\": \"gs://mi-bucket/pedidos/train.csv\",\n                      \"prueba_uri\": \"gs://mi-bucket/pedidos/test.csv\",\n                      \"salida_uri\": \"gs://mi-bucket/modelos\"},\n    enable_caching=True,\n    project=\"mi-proyecto\",\n    location=\"us-central1\",\n)\njob.submit()                                            # corrida única, asincrónica\n# O, en lugar de submit(), una corrida programada los lunes a las 3:\n# job.create_schedule(cron=\"0 3 * * 1\", display_name=\"pedidos-semanal\", max_concurrent_run_count=1)",
+      "pie": "Decoradores y `compiler.Compiler().compile(..., package_path=...)` según la documentación de Kubeflow Pipelines; los parámetros de `PipelineJob`, `submit` y `create_schedule` según el código fuente del SDK `google-cloud-aiplatform`. No se ejecutó acá: necesita los paquetes `kfp` y `google-cloud-aiplatform`, un proyecto de Google Cloud y un bucket. Los nombres de proyecto, bucket y región son de ejemplo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Validar datos y validar modelos: las dos compuertas",
+      "md": "Un pipeline automático sin compuertas es peligroso: entrena y despliega basura con la misma eficiencia con que despliega algo bueno. La guía pide **validar datos y modelos**, y la documentación de MLOps de Google separa bien los dos momentos.\n\n**Validación de datos (antes de entrenar).** Decide si se reentrena o si se frena el pipeline. Hay dos tipos de problemas:\n\n- **Desvíos de esquema** (*data schema skews*): columnas que faltan, columnas inesperadas o valores de tipo equivocado. Por ejemplo, el sistema de origen cambia `temp` por `temperatura`, o empieza a mandar la temperatura en décimas de grado (250 en lugar de 25). Acá el pipeline **tiene que frenar** y avisar: si sigue, entrena un modelo que aprende una relación absurda.\n- **Desvíos de valores** (*data values skews*): el esquema está bien, pero las distribuciones cambiaron de forma significativa. Llegó el verano, los días con promoción pasaron del 20 % al 60 %, abrió un cliente grande. Esto no frena: al contrario, es una señal de que **conviene reentrenar**.\n\nLas reglas típicas: columnas obligatorias, rangos válidos, máximo de nulos, mínimo de filas y categorías conocidas.\n\n**Validación de modelos (después de entrenar, antes de desplegar).** Google la divide en dos:\n\n- **Offline**: calcular métricas en un conjunto de prueba, **comparar contra el modelo en producción** (o contra una línea de base o un requisito de negocio), revisar que el desempeño sea parejo en segmentos de datos (que no mejore en promedio pero empeore en el interior del país, por ejemplo) y verificar compatibilidad con la infraestructura y con la API del servicio de predicción.\n- **Online**: el modelo nuevo recibe primero una porción del tráfico real, con un despliegue **canario** o una prueba **A/B**, y recién después todo.\n\nDos detalles de examen: la comparación se hace **sobre el mismo conjunto de prueba**, y conviene exigir una **mejora mínima** para no desplegar por ruido. Las Reglas de ML de Google recomiendan revisar métricas como el AUC **antes de exportar** el modelo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Preprocesamiento consistente: el sesgo entrenamiento-servicio",
+      "md": "El último punto de la sección 5.1 es asegurar un **preprocesamiento consistente entre entrenamiento y servicio**. Es el error más traicionero de ML en producción porque no tira ningún error: el modelo responde, solo que responde mal.\n\nLas Reglas de ML de Google definen el **sesgo entrenamiento-servicio** (*training-serving skew*) como la diferencia entre el desempeño al entrenar y el desempeño al servir, y le atribuyen tres causas: una **discrepancia en cómo se procesan los datos** en el pipeline de entrenamiento y en el de servicio; un **cambio en los datos** entre que entrenás y servís; y un **lazo de realimentación** entre el modelo y el algoritmo.\n\nEjemplo de la primera causa: al entrenar normalizás la temperatura con media 12 °C y desvío 4; en la API alguien reescribe la normalización con media 0 y desvío 1. Un día de 16 °C entra como 1,0 al entrenar y como 16,0 al servir: con un coeficiente de 48 pedidos por desvío, la predicción sube 48 × 15 = 720 pedidos. Nadie ve un error en los logs.\n\nLas reglas de Google que atacan esto:\n\n- **Regla 32: reutilizá código entre pipelines.** La misma función de preprocesamiento, empaquetada una vez, se usa en el componente de entrenamiento y en el servicio. Así se elimina una fuente de sesgo. Los parámetros aprendidos (media, desvío, vocabularios) se guardan **como artefacto junto al modelo** y viajan con él.\n- **Regla 29: registrá en servicio las features que usaste.** La mejor forma de entrenar como servís es guardar el conjunto de features que se usó al servir y entrenar con eso. Google cuenta que la página de inicio de YouTube pasó a registrar features en servicio y obtuvo mejoras de calidad significativas.\n- **Regla 31: cuidado con los joins.** La tabla con la que unís puede cambiar entre entrenamiento y servicio.\n- **Regla 37: medí el sesgo.** Si aplicás el modelo a un ejemplo del entrenamiento y al mismo ejemplo en servicio, tenés que obtener **exactamente** el mismo resultado.\n\nUn **feature store** (opcional en el nivel 1) ataca lo mismo desde los datos: centraliza la definición de las features, con una API por lotes para entrenar y otra de baja latencia para servir."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: pipeline con validación, caché, linaje y compuerta de despliegue",
+      "lenguaje": "python",
+      "codigo": "import hashlib, json\nimport numpy as np\n\n# ---- Datos: pedidos diarios de un centro de distribución (sintéticos) ----\nrng = np.random.default_rng(7)\ndef lote(n, media_temp, pendiente=12.0):\n    temp = rng.normal(media_temp, 4, n)                 # temperatura del día (°C)\n    promo = rng.integers(0, 2, n)                       # 1 si hubo promoción\n    pedidos = 300 + pendiente * temp + 80 * promo + rng.normal(0, 15, n)\n    return {\"temp\": temp, \"promo\": promo, \"pedidos\": pedidos}\n\nESQUEMA = {\"temp\": (-10, 50), \"promo\": (0, 1), \"pedidos\": (0, 5000)}\nCACHE, METADATOS = {}, []\n\ndef huella(obj):\n    \"\"\"Hash estable de las entradas (números redondeados) para la caché.\"\"\"\n    def plano(v):\n        if isinstance(v, dict):\n            return {k: plano(x) for k, x in sorted(v.items())}\n        return np.round(np.asarray(v, dtype=float), 6).tolist()\n    return hashlib.sha256(json.dumps(plano(obj)).encode()).hexdigest()[:10]\n\ndef componente(fn):\n    \"\"\"Caché por huella de entradas + registro de metadatos (linaje).\"\"\"\n    def corrida(**entradas):\n        clave = fn.__name__ + \"-\" + huella(entradas)\n        if clave in CACHE:\n            METADATOS.append({\"paso\": fn.__name__, \"clave\": clave, \"cache\": True})\n            return CACHE[clave]\n        salida = fn(**entradas)\n        CACHE[clave] = salida\n        METADATOS.append({\"paso\": fn.__name__, \"clave\": clave, \"cache\": False})\n        return salida\n    corrida.__name__ = fn.__name__\n    return corrida\n\n@componente\ndef validar_datos(datos, ref_media):\n    for col, (lo, hi) in ESQUEMA.items():\n        if col not in datos:\n            raise ValueError(f\"falta la columna {col}: se frena el pipeline\")\n        fuera = np.mean((datos[col] < lo) | (datos[col] > hi))\n        if fuera > 0.01:\n            raise ValueError(f\"{col}: {fuera:.0%} fuera de rango: se frena el pipeline\")\n    desvio = abs(datos[\"temp\"].mean() - ref_media) / 4\n    return {\"ok\": True, \"desvio_temp\": round(float(desvio), 2)}\n\n@componente\ndef preprocesar(datos, media, escala):\n    # La MISMA función al entrenar y al servir\n    return np.column_stack([np.ones(len(datos[\"temp\"])), (datos[\"temp\"] - media) / escala, datos[\"promo\"]])\n\n@componente\ndef entrenar(X, y):\n    return np.linalg.lstsq(X, y, rcond=None)[0]\n\n@componente\ndef evaluar(w, X, y):\n    return round(float(np.mean(np.abs(X @ w - y))), 2)   # error absoluto medio (pedidos)\n\ndef pipeline(datos, prueba, prod, ref_media):\n    v = validar_datos(datos=datos, ref_media=ref_media)\n    media, escala = float(datos[\"temp\"].mean()), float(datos[\"temp\"].std())\n    X = preprocesar(datos=datos, media=media, escala=escala)\n    w = entrenar(X=X, y=datos[\"pedidos\"])\n    mae_nuevo = evaluar(w=w, X=preprocesar(datos=prueba, media=media, escala=escala), y=prueba[\"pedidos\"])\n    mae_prod = 1e9 if prod is None else evaluar(\n        w=prod[\"w\"], X=preprocesar(datos=prueba, media=prod[\"media\"], escala=prod[\"escala\"]), y=prueba[\"pedidos\"])\n    desplegar = mae_nuevo < 0.99 * mae_prod     # compuerta: mejorar al menos 1 % sobre producción\n    modelo = {\"w\": w, \"media\": media, \"escala\": escala}\n    return {\"desvio_temp\": v[\"desvio_temp\"], \"mae_nuevo\": mae_nuevo,\n            \"mae_prod\": None if prod is None else mae_prod, \"desplegar\": desplegar}, modelo\n\ninvierno, prueba_inv = lote(400, 12), lote(100, 12)\nr1, m1 = pipeline(invierno, prueba_inv, prod=None, ref_media=12)\nprint(\"Corrida 1:\", r1)\nn = len(METADATOS)\nr2, _ = pipeline(invierno, prueba_inv, prod=m1, ref_media=12)\nprint(\"Corrida 2 (mismos datos):\", r2, \"| pasos desde caché:\",\n      sum(m[\"cache\"] for m in METADATOS[n:]), \"de\", len(METADATOS) - n)\nverano, prueba_ver = lote(400, 28, pendiente=6.0), lote(100, 28, pendiente=6.0)\nr3, m3 = pipeline(verano, prueba_ver, prod=m1, ref_media=12)\nprint(\"Corrida 3 (verano, la relación cambió):\", r3)\nroto = dict(verano); roto[\"temp\"] = verano[\"temp\"] * 10   # bug: llega en décimas de grado\ntry:\n    pipeline(roto, prueba_ver, prod=m3, ref_media=28)\nexcept ValueError as e:\n    print(\"Corrida 4:\", e)\nprint(\"Registros de metadatos:\", len(METADATOS))\n",
+      "salida": "Corrida 1: {'desvio_temp': 0.11, 'mae_nuevo': 11.45, 'mae_prod': None, 'desplegar': True}\nCorrida 2 (mismos datos): {'desvio_temp': 0.11, 'mae_nuevo': 11.45, 'mae_prod': 11.45, 'desplegar': False} | pasos desde caché: 7 de 7\nCorrida 3 (verano, la relación cambió): {'desvio_temp': 4.03, 'mae_nuevo': 10.6, 'mae_prod': 168.16, 'desplegar': True}\nCorrida 4: temp: 100% fuera de rango: se frena el pipeline\nRegistros de metadatos: 19",
+      "pie": "Solo biblioteca estándar y NumPy; datos sintéticos de pedidos diarios. Corrida 2: mismos datos, los 7 pasos salen de la caché y el candidato no se despliega porque no mejora 1 % al de producción. Corrida 3: cambió la relación entre temperatura y pedidos; el modelo viejo erra por 168 pedidos en datos de verano y el nuevo por 10,6, así que pasa la compuerta. Corrida 4: la temperatura llega multiplicada por 10 y la validación de esquema frena todo antes de entrenar. La corrida 4 no deja metadatos porque falla dentro del primer paso: 5 + 7 + 7 = 19 registros."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Elegir orquestador: Agent Platform Pipelines, Airflow administrado o Ray",
+      "md": "La guía menciona tres herramientas y pide saber construir pipelines con **servicios administrados o no administrados** y a partir de **plantillas o soluciones a medida**. No compiten: resuelven problemas distintos y muchas veces se combinan.\n\n**Agent Platform Pipelines** (antes Vertex AI Pipelines) es el orquestador **específico de ML**. Entiende artefactos de ML, guarda metadatos y linaje automáticamente, tiene caché de ejecución, políticas ante fallas, reintentos por tarea, programación de corridas y una galería de **plantillas**. Acepta pipelines escritos con Kubeflow Pipelines o con TFX. Es *serverless*: pagás por lo que corre. Es la respuesta por defecto cuando la pregunta es \"orquestar el entrenamiento, la evaluación y el registro de un modelo\".\n\n**Managed Service for Apache Airflow** es Airflow administrado por Google (el producto que antes se conocía como Cloud Composer; la guía de 2026 usa el nombre nuevo). **Apache Airflow** es un orquestador de flujos de trabajo **general**: define DAGs en Python, tiene un programador muy maduro, muchas integraciones (bases de datos, APIs, transferencias) y reintentos. Brilla cuando el ML es una parte de un proceso más grande: a las 2 se cierran las ventas en el ERP, a las 2:30 se cargan en BigQuery, a las 3 se dispara el pipeline de ML y a las 5 se manda un reporte. Un patrón muy común es que **Airflow orqueste y llame** a Agent Platform Pipelines como un paso más. El costo: tenés un entorno corriendo todo el tiempo, aunque no haya tareas.\n\n**Ray** no es un orquestador de flujos sino un **motor de cómputo distribuido** para Python. Ray Core convierte funciones y clases en tareas y actores remotos que corren en paralelo en un clúster que puede escalar solo; encima tiene librerías para datos (Ray Data), entrenamiento distribuido (Ray Train), búsqueda de hiperparámetros (Ray Tune), servicio (Ray Serve) y aprendizaje por refuerzo (RLlib). **Ray on Gemini Enterprise Agent Platform** te da ese clúster administrado. Lo elegís cuando un paso es demasiado grande para una máquina: entrenar 500 modelos de demanda, uno por sucursal, o preprocesar terabytes de imágenes.\n\n**Administrado o no.** Correr Kubeflow en tu GKE, Airflow en tus máquinas o Ray en tu clúster da control, pero operás actualizaciones, seguridad y escalado. Si el enunciado dice \"minimizar el esfuerzo operativo\", la respuesta suele ser el servicio administrado. **Plantillas o a medida**: una plantilla de la galería resuelve casos estándar en horas; lo razonable es arrancar de plantilla y personalizar solo lo necesario."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Cuándo usar cada herramienta",
+      "columnas": [
+        "Herramienta",
+        "Qué es",
+        "Fuerte en",
+        "Elegila cuando"
+      ],
+      "filas": [
+        [
+          "Agent Platform Pipelines",
+          "Orquestador de ML serverless que ejecuta pipelines de Kubeflow Pipelines o TFX",
+          "Artefactos, metadatos y linaje automáticos, caché, plantillas, programación",
+          "El flujo es de ML: validar, entrenar, evaluar, registrar, desplegar"
+        ],
+        [
+          "Managed Service for Apache Airflow",
+          "Airflow administrado: orquestador general de flujos en Python",
+          "Programación madura, muchos conectores, procesos de datos de toda la empresa",
+          "El ML es un paso dentro de un proceso de datos más grande, con horarios y dependencias externas"
+        ],
+        [
+          "Ray on Gemini Enterprise Agent Platform",
+          "Clúster administrado de Ray, motor de cómputo distribuido para Python",
+          "Paralelizar código Python, entrenamiento distribuido, búsqueda de hiperparámetros",
+          "Un paso no entra en una máquina o hay que entrenar cientos de modelos en paralelo"
+        ],
+        [
+          "Cloud Build",
+          "Servicio de builds: ejecuta pasos en contenedores a partir de un archivo de configuración",
+          "CI/CD: probar, construir imágenes, desplegar ante cada cambio de código",
+          "Querés que un cambio en el repositorio pruebe y publique el pipeline solo"
+        ]
+      ],
+      "pie": "Elaborada a partir de la guía del examen (sección 5), la introducción de Agent Platform Pipelines, la documentación de Ray y la de Cloud Build. La tabla compara usos típicos; no son reglas absolutas."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Airflow orquesta el día y dispara el pipeline de ML",
+      "lenguaje": "python",
+      "codigo": "# DAG para Managed Service for Apache Airflow (Airflow 3, API TaskFlow)\nimport pendulum\nfrom airflow.sdk import dag, task\n\n\n@dag(\n    schedule=\"0 3 * * *\",                       # todos los días a las 3 (cron)\n    start_date=pendulum.datetime(2026, 12, 1, tz=\"America/Argentina/Buenos_Aires\"),\n    catchup=False,                              # no correr los días pasados\n    tags=[\"ml\", \"pedidos\"],\n)\ndef pedidos_diario():\n    @task()\n    def cargar_ventas_del_dia() -> str:\n        # Acá iría la carga desde el ERP a BigQuery o a un CSV en Cloud Storage\n        return \"gs://mi-bucket/pedidos/train.csv\"\n\n    @task()\n    def lanzar_pipeline(datos_uri: str) -> None:\n        from google.cloud import aiplatform\n        aiplatform.PipelineJob(\n            display_name=\"pedidos-ct\",\n            template_path=\"gs://mi-bucket/plantillas/pedidos_ct.yaml\",\n            pipeline_root=\"gs://mi-bucket/pipeline-root\",\n            parameter_values={\"datos_uri\": datos_uri,\n                              \"prueba_uri\": \"gs://mi-bucket/pedidos/test.csv\",\n                              \"salida_uri\": \"gs://mi-bucket/modelos\"},\n            project=\"mi-proyecto\", location=\"us-central1\",\n        ).run(sync=True)                         # espera a que termine\n\n    lanzar_pipeline(cargar_ventas_del_dia())     # la dependencia sale de pasar la salida\n\n\npedidos_diario()",
+      "pie": "Importaciones y decoradores `@dag`/`@task` según el tutorial TaskFlow de Apache Airflow 3; `PipelineJob(...).run(sync=True)` según el SDK de Google Cloud. No se ejecutó acá: necesita un entorno de Airflow y credenciales de Google Cloud. Airflow pasa el valor entre tareas con XCom sin que lo llames vos."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Ray: entrenar un modelo por provincia en paralelo",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\nimport ray\n\nray.init()\n\n\n@ray.remote\ndef entrenar_provincia(provincia: str, semilla: int):\n    rng = np.random.default_rng(semilla)\n    temp = rng.normal(18, 6, 5000)\n    pedidos = 200 + 9 * temp + rng.normal(0, 20, 5000)\n    X = np.column_stack([np.ones_like(temp), temp])\n    return provincia, np.linalg.lstsq(X, pedidos, rcond=None)[0]\n\n\nprovincias = [\"Buenos Aires\", \"Córdoba\", \"Santa Fe\", \"Mendoza\"]\nfuturos = [entrenar_provincia.remote(p, i) for i, p in enumerate(provincias)]  # no bloquea\nprint(ray.get(futuros))                                                        # espera todo",
+      "pie": "Patrón de tareas de Ray Core (`ray.init`, `@ray.remote`, `.remote()`, `ray.get`) según la guía de inicio de Ray. No se ejecutó acá porque necesita el paquete `ray`. Cada llamada a `.remote()` devuelve un futuro al instante y las cuatro tareas corren en paralelo en los núcleos o nodos disponibles."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Reentrenamiento: elegir una política",
+      "md": "Pasamos al segundo tema. Un modelo envejece porque el mundo cambia. En Argentina lo vivís seguido: una inflación mensual que se acelera o se frena cambia la relación entre precio y cantidad vendida, y un modelo del año anterior queda viejo en semanas.\n\nLa documentación de MLOps de Google lista cinco **disparadores** de reentrenamiento:\n\n1. **A pedido**: alguien lo lanza a mano.\n2. **Por calendario**: todos los días, semanas o meses, cuando hay datos etiquetados nuevos.\n3. **Por disponibilidad de datos nuevos**: cuando llega un lote, aunque no sea periódico.\n4. **Por caída del desempeño**: cuando el error medido en producción empeora de forma notable.\n5. **Por cambios significativos en la distribución de los datos**: cuando las features se mueven y eso sugiere que el modelo quedó viejo.\n\nElegir una **política** es combinar esos disparadores con tres preguntas:\n\n- **¿Cuánto cuesta un modelo viejo?** Las Reglas de ML dan una pista: si perdés calidad de producto significativa cuando el modelo no se actualiza por un día, necesitás actualizarlo seguido. Google cuenta que en Google Play Search un modelo sin actualizar empieza a impactar en menos de un mes.\n- **¿Cuándo llegan las etiquetas?** En pedidos diarios sabés la verdad al día siguiente, así que podés medir el error real y disparar por desempeño. En un modelo de mora de créditos la etiqueta tarda meses: ahí dependés de disparadores por distribución de datos (el monitoreo del módulo 6).\n- **¿Cuánto cuesta reentrenar?** Cada corrida consume máquinas, y cada despliegue tiene riesgo. Reentrenar cada hora un modelo que cambia una vez por trimestre es tirar plata.\n\nDecidí también la **ventana de datos** (todo el historial es estable pero lento; las últimas N semanas se adaptan rápido con más ruido) y mantené siempre la **compuerta** de validación: un disparador por calendario no garantiza que el modelo nuevo sea mejor. El juguete compara tres políticas con una deriva lenta y un salto brusco en la semana 30 (abre un cliente grande)."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: nunca, por calendario o por desempeño",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\nrng = np.random.default_rng(3)\nSEMANAS = 52\n\ndef semana(s, n=200):\n    \"\"\"Pedidos según temperatura; la relación cambia despacio y hay un salto en la semana 30.\"\"\"\n    pendiente = 12 - 0.1 * s                     # deriva lenta del concepto\n    base = 300 if s < 30 else 380                # cambio brusco: abre un cliente grande\n    temp = rng.normal(12 + 10 * np.sin(2 * np.pi * s / 52), 4, n)\n    y = base + pendiente * temp + rng.normal(0, 15, n)\n    return np.column_stack([np.ones(n), temp]), y\n\ndatos = [semana(s) for s in range(SEMANAS)]\n\ndef entrenar(hasta, ventana=4):\n    X = np.vstack([datos[k][0] for k in range(max(0, hasta - ventana), hasta)])\n    y = np.concatenate([datos[k][1] for k in range(max(0, hasta - ventana), hasta)])\n    return np.linalg.lstsq(X, y, rcond=None)[0]\n\ndef simular(politica):\n    w, errores, reentrenos = entrenar(4), [], 0\n    for s in range(4, SEMANAS):\n        X, y = datos[s]\n        mae = float(np.mean(np.abs(X @ w - y)))       # error de la semana, con etiquetas reales\n        errores.append(mae)\n        toca = (politica == \"programada\" and (s - 4) % 8 == 7) or \\\n               (politica == \"por_desempeno\" and mae > 25)\n        if toca:\n            w, reentrenos = entrenar(s + 1), reentrenos + 1\n    return np.array(errores), reentrenos\n\nCOSTO_REENTRENO = 40.0      # US$ por corrida (ilustrativo)\nfor p in [\"nunca\", \"programada\", \"por_desempeno\"]:\n    e, r = simular(p)\n    print(f\"{p:14s} MAE medio={e.mean():6.1f}  semanas con MAE>25={int((e > 25).sum()):2d}  \"\n          f\"reentrenos={r:2d}  costo=US$ {r * COSTO_REENTRENO:5.0f}\")\n    print(\"   MAE cada 4 semanas:\", [round(float(x)) for x in e[::4]])\n",
+      "salida": "nunca          MAE medio=  41.3  semanas con MAE>25=38  reentrenos= 0  costo=US$     0\n   MAE cada 4 semanas: [13, 16, 22, 31, 35, 33, 28, 62, 67, 69, 65, 47]\nprogramada     MAE medio=  22.1  semanas con MAE>25= 6  reentrenos= 6  costo=US$   240\n   MAE cada 4 semanas: [13, 16, 12, 18, 12, 15, 12, 77, 12, 13, 12, 13]\npor_desempeno  MAE medio=  18.2  semanas con MAE>25= 4  reentrenos= 4  costo=US$   160\n   MAE cada 4 semanas: [13, 16, 22, 14, 17, 19, 17, 30, 15, 14, 13, 15]",
+      "pie": "Solo NumPy, datos sintéticos. La política programada reentrena cada 8 semanas; la de desempeño reentrena cuando el error absoluto medio de la semana supera 25 pedidos; las dos entrenan con las últimas 4 semanas. El costo por corrida es ilustrativo. La lista \"cada 4 semanas\" son las semanas 4, 8, 12... 48."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Error semanal según la política de reentrenamiento",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "S4",
+            "S8",
+            "S12",
+            "S16",
+            "S20",
+            "S24",
+            "S28",
+            "S32",
+            "S36",
+            "S40",
+            "S44",
+            "S48"
+          ],
+          "datasets": [
+            {
+              "label": "Nunca reentrenar",
+              "data": [
+                13,
+                16,
+                22,
+                31,
+                35,
+                33,
+                28,
+                62,
+                67,
+                69,
+                65,
+                47
+              ]
+            },
+            {
+              "label": "Cada 8 semanas",
+              "data": [
+                13,
+                16,
+                12,
+                18,
+                12,
+                15,
+                12,
+                77,
+                12,
+                13,
+                12,
+                13
+              ]
+            },
+            {
+              "label": "Si el error supera 25",
+              "data": [
+                13,
+                16,
+                22,
+                14,
+                17,
+                19,
+                17,
+                30,
+                15,
+                14,
+                13,
+                15
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "x": {
+              "title": {
+                "display": true,
+                "text": "Semana"
+              }
+            },
+            "y": {
+              "title": {
+                "display": true,
+                "text": "Error absoluto medio (pedidos por día)"
+              }
+            }
+          }
+        }
       },
-      "y": {
-       "title": {
-        "display": true,
-        "text": "Error absoluto medio (pedidos por día)"
-       }
-      }
-     }
+      "pie": "Calculado con el juguete de arriba (salida real, una muestra cada 4 semanas). Datos sintéticos e ilustrativos. Fijate el pico de la política por calendario en la semana 32: el salto de la semana 30 la agarra entre dos reentrenos, mientras que la política por desempeño reacciona a la semana siguiente."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: compuerta de validación y costo de la política",
+      "md": "Dos cuentas que tenés que poder hacer sin computadora. La compuerta compara el error del candidato y el de producción **en el mismo conjunto de prueba** y exige una mejora mínima: desplegar si $MAE_{nuevo} < (1 - m) \\cdot MAE_{prod}$, con $m$ la mejora mínima (acá 1 %). En palabras: el modelo nuevo tiene que ganarle al actual por un margen, no por ruido.",
+      "pasos": [
+        "Conjunto de prueba de 5 días con pedidos reales: 420, 380, 510, 460, 400.",
+        "Predicciones del modelo en producción: 400, 400, 470, 470, 430. Errores absolutos: 20, 20, 40, 10, 30. Suma 120; MAE de producción = 120 / 5 = 24.",
+        "Predicciones del candidato: 415, 390, 495, 455, 410. Errores: 5, 10, 15, 5, 10. Suma 45; MAE del candidato = 45 / 5 = 9.",
+        "Compuerta: (1 − 0,01) × 24 = 23,76. Como 9 < 23,76, el candidato pasa. Si hubiera dado 23,9, no pasaba: mejora de 0,4 %, que puede ser ruido de 5 días.",
+        "Ahora el costo de la política, con los resultados del juguete. Por calendario: 6 reentrenos × US$ 40 = US$ 240 y 6 semanas con error mayor a 25. Por desempeño: 4 × 40 = US$ 160 y 4 semanas malas.",
+        "Si cada semana con error mayor a 25 te cuesta (ilustrativo) US$ 300 en personal mal dimensionado: calendario = 240 + 6 × 300 = US$ 2.040; desempeño = 160 + 4 × 300 = US$ 1.360; nunca reentrenar = 0 + 38 × 300 = US$ 11.400.",
+        "Conclusión: el reentrenamiento por desempeño es el más barato acá porque las etiquetas llegan al día siguiente. Si las etiquetas tardaran meses, no podrías usarlo y tendrías que disparar por calendario o por cambios en la distribución de los datos."
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "CI, CD y CT: tres lazos distintos",
+      "md": "En software, **CI** (integración continua) significa probar cada cambio de código apenas se integra, y **CD** (entrega continua) significa que lo probado se despliega de forma automática y repetible. Google explica que en ML las dos cambian y aparece una tercera:\n\n- **CI** ya no prueba solo código: también **datos, esquemas de datos y modelos**.\n- **CD** ya no despliega un paquete de software, sino **un pipeline de entrenamiento** que, a su vez, despliega el servicio de predicción.\n- **CT** (entrenamiento continuo) es una propiedad **nueva y propia de ML**: reentrenar y servir modelos de forma automática.\n\n**CI/CD** se dispara cuando **cambia el código**; **CT**, cuando **cambian los datos**; y el **monitoreo** cierra el círculo alimentando los disparadores de CT.\n\nLas seis etapas del nivel 2 que describe Google son: (1) desarrollo y experimentación, cuyo resultado es código fuente en un repositorio; (2) **integración continua del pipeline**, que construye y prueba; (3) **entrega continua del pipeline**, que despliega los artefactos (el pipeline compilado y sus imágenes); (4) **disparo automático** del pipeline en producción; (5) **entrega continua del modelo** al servicio de predicción; y (6) **monitoreo**. El análisis de datos y el análisis del modelo siguen siendo manuales.\n\n**Qué prueba la CI en ML.** Google da ejemplos: pruebas unitarias de la ingeniería de features, que el entrenamiento **converja**, que no aparezcan **NaN**, que cada componente produzca sus artefactos y pruebas de integración entre componentes.\n\n**Cloud Build** es el servicio de Google que ejecuta esa CI/CD. Lee un **archivo de configuración** (YAML o JSON) con una lista de **pasos**; cada paso corre en un **contenedor** (el campo `name` es la imagen), con sus argumentos (`args`), y opcionalmente un `entrypoint`, un `id` y `waitFor` para definir dependencias entre pasos. Los pasos pueden compartir datos por una red local de Docker llamada `cloudbuild`. Las builds se lanzan a mano con `gcloud` o la API, o con **disparadores** que reaccionan a cambios en repositorios (GitHub, Bitbucket y otros), a eventos de Pub/Sub o a webhooks.\n\nLas **sustituciones** parametrizan la build. Hay valores por defecto para todas las builds (`$PROJECT_ID`, `$BUILD_ID`, `$PROJECT_NUMBER`, `$LOCATION`) y otros solo cuando la build la lanza un disparador (`$COMMIT_SHA`, `$SHORT_SHA`, `$BRANCH_NAME`, `$TAG_NAME` y más). Las tuyas tienen que empezar con guion bajo y usar mayúsculas y números, como `_REGION`. Etiquetar la imagen con `$SHORT_SHA` es lo que te da **trazabilidad**: cada modelo apunta a la imagen y esta, al commit exacto."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "CI/CD/CT con Cloud Build y Agent Platform Pipelines",
+      "mermaid": "flowchart TB\n  A[\"Commit en el repositorio\"] --> B[\"Disparador de Cloud Build\"]\n  B --> C[\"Pruebas unitarias y de datos\"]\n  C --> D{\"¿Pasan todas?\"}\n  D -- no --> E[\"Build fallida: nada se publica\"]\n  D -- sí --> F[\"Construir y subir imagen con el SHA\"]\n  F --> G[\"Compilar el pipeline a IR YAML\"]\n  G --> H[\"Pipeline de entrenamiento en Agent Platform\"]\n  I[\"Calendario, datos nuevos o alerta del monitoreo\"] --> H\n  H --> J{\"¿El modelo supera al de producción?\"}\n  J -- no --> K[\"Registrar métricas y descartar\"]\n  J -- sí --> L[\"Registrar versión y desplegar en canario\"]\n  L --> M[\"Monitoreo en producción\"]\n  M -.-> I",
+      "pie": "Las etapas siguen el nivel 2 de MLOps de Google Cloud. El lazo de la izquierda es CI/CD (se dispara por código); el de la derecha es CT (se dispara por datos o por el monitoreo)."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "cloudbuild.yaml: probar, construir, publicar y lanzar el pipeline",
+      "lenguaje": "yaml",
+      "codigo": "# cloudbuild.yaml  -- lo ejecuta un disparador ante cada push a main\nsubstitutions:\n  _REGION: us-central1\n\nsteps:\n- id: pruebas\n  name: python:3.12\n  entrypoint: bash\n  args: [\"-c\", \"pip install -r requirements.txt && pytest -q tests/\"]\n\n- id: construir\n  name: gcr.io/cloud-builders/docker\n  args: [\"build\", \"-t\", \"${_REGION}-docker.pkg.dev/${PROJECT_ID}/ml/entrenador:${SHORT_SHA}\", \".\"]\n  waitFor: [\"pruebas\"]\n\n- id: publicar\n  name: gcr.io/cloud-builders/docker\n  args: [\"push\", \"${_REGION}-docker.pkg.dev/${PROJECT_ID}/ml/entrenador:${SHORT_SHA}\"]\n  waitFor: [\"construir\"]\n\n- id: compilar-y-lanzar\n  name: python:3.12\n  entrypoint: bash\n  args: [\"-c\", \"pip install -r requirements.txt && python lanzar_pipeline.py --imagen=${_REGION}-docker.pkg.dev/${PROJECT_ID}/ml/entrenador:${SHORT_SHA} --commit=${SHORT_SHA}\"]\n  waitFor: [\"publicar\"]\n\nimages: [\"${_REGION}-docker.pkg.dev/${PROJECT_ID}/ml/entrenador:${SHORT_SHA}\"]\ntimeout: 3600s",
+      "pie": "Campos `steps`, `name`, `args`, `entrypoint`, `id`, `waitFor`, `substitutions`, `images` y `timeout` según el esquema del archivo de configuración de Cloud Build; las sustituciones `$PROJECT_ID` y `$SHORT_SHA` según su página de variables (`$SHORT_SHA` existe solo en builds lanzadas por un disparador). `lanzar_pipeline.py` sería tu script que compila y envía el `PipelineJob` como en el primer código. No se ejecutó acá."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Quién hace qué y dónde corre: roles y entornos del ciclo de vida",
+      "md": "Los niveles de madurez dicen **cuánto** está automatizado. Falta decir **quién** participa y **en qué entorno** corre cada cosa, que es lo que pide, por ejemplo, la materia Operaciones de aprendizaje automático I de la CEIA de la FIUBA. La guía de Google para quienes practican MLOps (*Practitioners guide to MLOps*) nombra los roles y los entornos con este reparto:\n\n**Roles.** No son necesariamente personas distintas: en un equipo chico una misma persona cubre varios, pero las responsabilidades existen igual.\n\n- **Científicos de datos e investigadores de ML**: exploran los datos, prototipan modelos y corren experimentos en el entorno de desarrollo.\n- **Ingenieros de datos**: arman y mantienen los datos curados que usan los modelos (las capas y las compuertas de C-3633).\n- **Ingenieros de ML**: convierten el prototipo en un pipeline, lo despliegan con configuración y CI/CD, y lo operan.\n- **Ingenieros de infraestructura o de plataforma**: aprovisionan cada entorno, con su cómputo, su acceso a datos y sus servicios, típicamente con infraestructura como código (Terraform, por ejemplo).\n- **Dueño del modelo** (*model owner*): explica las predicciones, responde a las alertas del monitoreo y aprueba lo que sale a producción.\n- **Gestión de riesgo y auditoría**: revisan decisiones y linaje cuando hay gobierno (en un banco o en salud, siempre).\n\nLa guía señala que los traspasos entre ciencia de datos y operaciones son una fuente clásica de fricción: el científico entrega un notebook, operaciones no lo puede reproducir, y el modelo tarda meses en salir. El nivel 0 de más arriba es justamente ese traspaso manual.\n\n**Entornos.** Según la guía, la mayoría de las organizaciones tiene al menos un entorno de prueba antes de producción, y nombra cuatro: **desarrollo**, **prueba**, **staging** y **producción**, cada uno con su propio cómputo, acceso a datos y servicios:\n\n- **Desarrollo** (o experimentación): donde se escribe código y se prueba con datos de muestra. Se puede romper sin consecuencias.\n- **Prueba y staging**: los pipelines se prueban con **un subconjunto de los datos de producción** y con la misma infraestructura que van a tener en producción. Acá corre la CI y se mide latencia y compatibilidad.\n- **Producción**: el entrenamiento a escala completa y el servicio real. Solo llega lo que pasó las compuertas.\n\n**Cómo se pasa de uno a otro.** Lo que se **promueve** de un entorno al siguiente no es un archivo copiado a mano: es una **versión del registro de modelos** (C-2204) con su linaje (datos, código, parámetros). Cada salto tiene una compuerta: pruebas en desarrollo, métricas y latencia en staging contra la versión de producción en los mismos datos, y una aprobación del dueño del modelo cuando hay gobierno. La guía describe, además, que el despliegue suele ser **progresivo** (canary, azul-verde o en sombra) y que, si un pipeline nuevo no produce un modelo desplegable, el servicio **vuelve** a la versión actual. El juguete de abajo implementa esa cadena de compuertas.\n\n**Errores típicos de entornos**: entrenar en staging con todos los datos de producción (cuesta y no prueba nada distinto), que desarrollo lea la base de producción con permisos de escritura, y que la configuración (nombres de tablas, umbrales, claves) esté escrita en el código en lugar de en variables de entorno o archivos por entorno (E-028)."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Roles, entornos y qué se entrega en cada salto",
+      "columnas": [
+        "Entorno",
+        "Quién trabaja ahí",
+        "Con qué datos",
+        "Compuerta para salir"
+      ],
+      "filas": [
+        [
+          "Desarrollo",
+          "científicos de datos, ingenieros de ML",
+          "muestras o datos anonimizados",
+          "pruebas unitarias, de datos y de convergencia (CI)"
+        ],
+        [
+          "Prueba y staging",
+          "ingenieros de ML y de plataforma",
+          "subconjunto de producción, misma infraestructura",
+          "métricas no peores que producción en los mismos datos, latencia y compatibilidad"
+        ],
+        [
+          "Producción",
+          "ingenieros de ML, dueño del modelo, operaciones",
+          "todos los datos, tráfico real",
+          "aprobación del dueño, despliegue progresivo y monitoreo; vuelta atrás a la versión anterior"
+        ]
+      ]
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Juguete que corre: promover una versión de desarrollo a staging y a producción",
+      "lenguaje": "python",
+      "codigo": "# Promover una versión de modelo de desarrollo a staging y a producción, con compuertas y vuelta atrás\nregistro = {\"v7\": {\"entorno\": \"produccion\", \"mae_staging\": 41.0}}\n\ndef promover(version, pruebas_ok, mae_staging, p95_ms, aprobado_por=None, limite_ms=200):\n    pasos = []\n    if not pruebas_ok:                                     # CI en desarrollo: unitarias, de datos, que converja\n        return pasos + [\"desarrollo: fallan las pruebas -> no sale de desarrollo\"]\n    pasos.append(\"desarrollo: pruebas OK -> se registra como candidata\")\n    actual = next(v for v, d in registro.items() if d[\"entorno\"] == \"produccion\")\n    if mae_staging > registro[actual][\"mae_staging\"] or p95_ms > limite_ms:   # staging: datos reales parciales, misma infraestructura\n        return pasos + [f\"staging: MAE {mae_staging} contra {registro[actual]['mae_staging']} de {actual}, p95 {p95_ms} ms -> queda en staging\"]\n    pasos.append(f\"staging: MAE {mae_staging} <= {registro[actual]['mae_staging']} y p95 {p95_ms} ms <= {limite_ms} ms\")\n    if aprobado_por is None:                               # gobierno: alguien responsable firma\n        return pasos + [\"producción: falta la aprobación del dueño del modelo -> espera\"]\n    registro[version] = {\"entorno\": \"produccion\", \"mae_staging\": mae_staging}\n    registro[actual][\"entorno\"] = \"archivada (vuelta atrás disponible)\"\n    return pasos + [f\"producción: {version} reemplaza a {actual}, aprobó {aprobado_por}\"]\n\nfor caso in [(\"v8\", False, 39.0, 120, None), (\"v9\", True, 44.5, 110, None),\n             (\"v10\", True, 38.2, 140, None), (\"v10\", True, 38.2, 140, \"responsable del modelo\")]:\n    print(caso[0], \"->\", \" | \".join(promover(*caso)))\nprint({v: d[\"entorno\"] for v, d in registro.items()})\n",
+      "pie": "Cada versión pasa por tres compuertas: pruebas en desarrollo, métricas y latencia en staging contra la versión de producción, y una aprobación. La versión reemplazada queda archivada para poder volver atrás.",
+      "salida": "v8 -> desarrollo: fallan las pruebas -> no sale de desarrollo\nv9 -> desarrollo: pruebas OK -> se registra como candidata | staging: MAE 44.5 contra 41.0 de v7, p95 110 ms -> queda en staging\nv10 -> desarrollo: pruebas OK -> se registra como candidata | staging: MAE 38.2 <= 41.0 y p95 140 ms <= 200 ms | producción: falta la aprobación del dueño del modelo -> espera\nv10 -> desarrollo: pruebas OK -> se registra como candidata | staging: MAE 38.2 <= 41.0 y p95 140 ms <= 200 ms | producción: v10 reemplaza a v7, aprobó responsable del modelo\n{'v7': 'archivada (vuelta atrás disponible)', 'v10': 'produccion'}"
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes, costos y límites",
+      "md": "**Errores que vas a ver (y que aparecen en el examen):**\n\n- **Reentrenar sin compuerta.** Tarde o temprano publica un modelo entrenado con un lote roto.\n- **Duplicar el preprocesamiento.** Una versión en el notebook, otra en la API y otra en el pipeline de datos: tres fuentes de sesgo entrenamiento-servicio.\n- **Caché engañosa.** Si un componente lee \"la tabla de ventas\" por nombre y no por fecha o versión, la caché puede devolverte el resultado de ayer. Pasá la fecha o la versión como parámetro.\n- **Pipelines que nadie mira.** Las Reglas de ML cuentan que Google Play tuvo una vez una tabla **6 meses desactualizada**, y que solo refrescarla subió un **2 % la tasa de instalaciones**. Fue una falla silenciosa: nada se rompió, simplemente nadie lo notó. Alertá cuando un pipeline no corre, cuando un dato no se actualiza y cuando el modelo desplegado tiene más de N días.\n\n**Costos.** En pipelines pagás los recursos de cada componente (la caché ahorra en pasos de datos caros); Airflow administrado mantiene un entorno encendido aunque esté ocioso; un clúster de Ray con GPU cuesta mientras está prendido. Consultá las páginas de precios en lugar de memorizar números.\n\n**Límites del enfoque.** La automatización no reemplaza el análisis: en el nivel 2 de Google, el análisis de datos y de modelos sigue siendo manual. Y CT solo es tan bueno como sus etiquetas: si la verdad tarda meses, el lazo es lento y dependés del monitoreo de distribuciones, que es justamente el tema del módulo siguiente."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Proyecto guiado: CT para la demanda de un depósito",
+      "md": "Vas a armar, en tu computadora y sin nube, la versión mínima de un pipeline con entrenamiento continuo para predecir pedidos diarios, y después a escribir los archivos para llevarlo a Google Cloud.",
+      "pasos": [
+        "Copiá el primer juguete y agregá un componente `registrar(modelo, mae)` que guarde en un diccionario `REGISTRO` la versión (número correlativo), el MAE, la fecha y la huella de los datos.",
+        "Agregá a `validar_datos` dos reglas nuevas: mínimo 300 filas y máximo 2 % de nulos en `pedidos`. Probá un lote de 250 filas y uno con 5 % de nulos: los dos tienen que frenar el pipeline con un mensaje claro.",
+        "Cambiá la compuerta para que, además de mejorar 1 % en promedio, el candidato no empeore más de 5 % en los días con promoción. Calculá el MAE por segmento (`promo == 1` y `promo == 0`).",
+        "Con el segundo juguete, probá umbrales de disparo de 20, 25 y 35 pedidos. Anotá para cada uno: MAE medio, semanas malas y reentrenos.",
+        "Escribí un `pipeline.py` con Kubeflow Pipelines y un `cloudbuild.yaml` que corra `pytest`, construya la imagen con `$SHORT_SHA` y lance el pipeline.",
+        "Escribí dos pruebas de CI: que `preprocesar` dé el mismo resultado con los parámetros guardados (regla 37) y que el entrenamiento no produzca NaN.",
+        "Con el juguete de entornos, agregá una compuerta de **equidad**: en staging, el MAE de los días con promoción no puede empeorar más de 5 % respecto de producción. Probá una versión que mejora el promedio pero empeora ese segmento, y escribí en una tabla qué rol aprueba cada salto en tu depósito."
+      ],
+      "listo": "Está bien si: los lotes inválidos frenan antes de entrenar; una corrida repetida con los mismos datos sale entera de la caché y no despliega; el registro guarda versiones correlativas solo para modelos que pasaron la compuerta; con umbral 35 obtenés menos reentrenos que con 20 pero más semanas malas; y tu `cloudbuild.yaml` tiene los pasos encadenados con `waitFor`, sin ninguna clave escrita.",
+      "solucion": "- **Registro**: `REGISTRO.append({\"version\": len(REGISTRO) + 1, \"mae\": mae})` solo si `desplegar` es verdadero.\n- **Reglas**: `if len(datos[\"pedidos\"]) < 300: raise ValueError(...)` y `if np.isnan(datos[\"pedidos\"]).mean() > 0.02: raise ValueError(...)` al principio de `validar_datos`.\n- **Compuerta por segmento**: calculá `mae_seg(w, X, y, mascara) = mean(abs(X[m] @ w - y[m]))` para candidato y producción con `mascara = prueba[\"promo\"] == 1`, y agregá `and mae_seg_nuevo <= 1.05 * mae_seg_prod` a la condición.\n- **Umbrales**: un umbral más bajo reentrena más y deja menos semanas malas; uno más alto ahorra corridas pero reacciona tarde al salto de la semana 30.\n- **Prueba de la regla 37**: `assert np.array_equal(preprocesar(datos=d, media=m, escala=e), preprocesar(datos=d, media=m, escala=e))` usando los parámetros guardados como artefacto, no recalculados.\n- **Sin NaN**: `assert not np.isnan(entrenar(X=X, y=y)).any()`.\n- **Compuerta por segmento en el juguete de entornos**: agregá un parámetro `mae_promo` y la condición `mae_promo > 1.05 * registro[actual]['mae_promo']` en el bloque de staging; la versión que mejora el promedio pero no el segmento queda en staging con su motivo. En la tabla, el ingeniero de ML promueve de desarrollo a staging y el dueño del modelo aprueba el paso a producción."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "En producción no se entrega un modelo: se entrega **la fábrica de modelos**. Un pipeline versionado, con **compuertas** de datos y de modelo, **metadatos** de cada corrida y el **mismo preprocesamiento** al entrenar y al servir, convierte \"el modelo de marzo\" en algo repetible y auditable. Encima van dos lazos: **CI/CD**, que se dispara cuando cambia el código (Cloud Build), y **CT**, que se dispara cuando cambian los datos según una política que elegís mirando cuánto cuesta un modelo viejo, cuándo llegan las etiquetas y cuánto cuesta reentrenar. Agent Platform Pipelines orquesta el ML, Airflow orquesta el resto del día y Ray pone músculo donde un paso no entra en una máquina."
     }
-   },
-   "pie": "Calculado con el juguete de arriba (salida real, una muestra cada 4 semanas). Datos sintéticos e ilustrativos. Fijate el pico de la política por calendario en la semana 32: el salto de la semana 30 la agarra entre dos reentrenos, mientras que la política por desempeño reacciona a la semana siguiente."
-  },
-  {
-   "tipo": "pasos",
-   "titulo": "Ejemplo resuelto a mano: compuerta de validación y costo de la política",
-   "md": "Dos cuentas que tenés que poder hacer sin computadora. La compuerta compara el error del candidato y el de producción **en el mismo conjunto de prueba** y exige una mejora mínima: desplegar si $MAE_{nuevo} < (1 - m) \\cdot MAE_{prod}$, con $m$ la mejora mínima (acá 1 %). En palabras: el modelo nuevo tiene que ganarle al actual por un margen, no por ruido.",
-   "pasos": [
-    "Conjunto de prueba de 5 días con pedidos reales: 420, 380, 510, 460, 400.",
-    "Predicciones del modelo en producción: 400, 400, 470, 470, 430. Errores absolutos: 20, 20, 40, 10, 30. Suma 120; MAE de producción = 120 / 5 = 24.",
-    "Predicciones del candidato: 415, 390, 495, 455, 410. Errores: 5, 10, 15, 5, 10. Suma 45; MAE del candidato = 45 / 5 = 9.",
-    "Compuerta: (1 − 0,01) × 24 = 23,76. Como 9 < 23,76, el candidato pasa. Si hubiera dado 23,9, no pasaba: mejora de 0,4 %, que puede ser ruido de 5 días.",
-    "Ahora el costo de la política, con los resultados del juguete. Por calendario: 6 reentrenos × US$ 40 = US$ 240 y 6 semanas con error mayor a 25. Por desempeño: 4 × 40 = US$ 160 y 4 semanas malas.",
-    "Si cada semana con error mayor a 25 te cuesta (ilustrativo) US$ 300 en personal mal dimensionado: calendario = 240 + 6 × 300 = US$ 2.040; desempeño = 160 + 4 × 300 = US$ 1.360; nunca reentrenar = 0 + 38 × 300 = US$ 11.400.",
-    "Conclusión: el reentrenamiento por desempeño es el más barato acá porque las etiquetas llegan al día siguiente. Si las etiquetas tardaran meses, no podrías usarlo y tendrías que disparar por calendario o por cambios en la distribución de los datos."
-   ]
-  },
-  {
-   "tipo": "texto",
-   "titulo": "CI, CD y CT: tres lazos distintos",
-   "md": "En software, **CI** (integración continua) significa probar cada cambio de código apenas se integra, y **CD** (entrega continua) significa que lo probado se despliega de forma automática y repetible. Google explica que en ML las dos cambian y aparece una tercera:\n\n- **CI** ya no prueba solo código: también **datos, esquemas de datos y modelos**.\n- **CD** ya no despliega un paquete de software, sino **un pipeline de entrenamiento** que, a su vez, despliega el servicio de predicción.\n- **CT** (entrenamiento continuo) es una propiedad **nueva y propia de ML**: reentrenar y servir modelos de forma automática.\n\n**CI/CD** se dispara cuando **cambia el código**; **CT**, cuando **cambian los datos**; y el **monitoreo** cierra el círculo alimentando los disparadores de CT.\n\nLas seis etapas del nivel 2 que describe Google son: (1) desarrollo y experimentación, cuyo resultado es código fuente en un repositorio; (2) **integración continua del pipeline**, que construye y prueba; (3) **entrega continua del pipeline**, que despliega los artefactos (el pipeline compilado y sus imágenes); (4) **disparo automático** del pipeline en producción; (5) **entrega continua del modelo** al servicio de predicción; y (6) **monitoreo**. El análisis de datos y el análisis del modelo siguen siendo manuales.\n\n**Qué prueba la CI en ML.** Google da ejemplos: pruebas unitarias de la ingeniería de features, que el entrenamiento **converja**, que no aparezcan **NaN**, que cada componente produzca sus artefactos y pruebas de integración entre componentes.\n\n**Cloud Build** es el servicio de Google que ejecuta esa CI/CD. Lee un **archivo de configuración** (YAML o JSON) con una lista de **pasos**; cada paso corre en un **contenedor** (el campo `name` es la imagen), con sus argumentos (`args`), y opcionalmente un `entrypoint`, un `id` y `waitFor` para definir dependencias entre pasos. Los pasos pueden compartir datos por una red local de Docker llamada `cloudbuild`. Las builds se lanzan a mano con `gcloud` o la API, o con **disparadores** que reaccionan a cambios en repositorios (GitHub, Bitbucket y otros), a eventos de Pub/Sub o a webhooks.\n\nLas **sustituciones** parametrizan la build. Hay valores por defecto para todas las builds (`$PROJECT_ID`, `$BUILD_ID`, `$PROJECT_NUMBER`, `$LOCATION`) y otros solo cuando la build la lanza un disparador (`$COMMIT_SHA`, `$SHORT_SHA`, `$BRANCH_NAME`, `$TAG_NAME` y más). Las tuyas tienen que empezar con guion bajo y usar mayúsculas y números, como `_REGION`. Etiquetar la imagen con `$SHORT_SHA` es lo que te da **trazabilidad**: cada modelo apunta a la imagen y esta, al commit exacto."
-  },
-  {
-   "tipo": "diagrama",
-   "titulo": "CI/CD/CT con Cloud Build y Agent Platform Pipelines",
-   "mermaid": "flowchart TB\n  A[\"Commit en el repositorio\"] --> B[\"Disparador de Cloud Build\"]\n  B --> C[\"Pruebas unitarias y de datos\"]\n  C --> D{\"¿Pasan todas?\"}\n  D -- no --> E[\"Build fallida: nada se publica\"]\n  D -- sí --> F[\"Construir y subir imagen con el SHA\"]\n  F --> G[\"Compilar el pipeline a IR YAML\"]\n  G --> H[\"Pipeline de entrenamiento en Agent Platform\"]\n  I[\"Calendario, datos nuevos o alerta del monitoreo\"] --> H\n  H --> J{\"¿El modelo supera al de producción?\"}\n  J -- no --> K[\"Registrar métricas y descartar\"]\n  J -- sí --> L[\"Registrar versión y desplegar en canario\"]\n  L --> M[\"Monitoreo en producción\"]\n  M -.-> I",
-   "pie": "Las etapas siguen el nivel 2 de MLOps de Google Cloud. El lazo de la izquierda es CI/CD (se dispara por código); el de la derecha es CT (se dispara por datos o por el monitoreo)."
-  },
-  {
-   "tipo": "codigo",
-   "titulo": "cloudbuild.yaml: probar, construir, publicar y lanzar el pipeline",
-   "lenguaje": "yaml",
-   "codigo": "# cloudbuild.yaml  -- lo ejecuta un disparador ante cada push a main\nsubstitutions:\n  _REGION: us-central1\n\nsteps:\n- id: pruebas\n  name: python:3.12\n  entrypoint: bash\n  args: [\"-c\", \"pip install -r requirements.txt && pytest -q tests/\"]\n\n- id: construir\n  name: gcr.io/cloud-builders/docker\n  args: [\"build\", \"-t\", \"${_REGION}-docker.pkg.dev/${PROJECT_ID}/ml/entrenador:${SHORT_SHA}\", \".\"]\n  waitFor: [\"pruebas\"]\n\n- id: publicar\n  name: gcr.io/cloud-builders/docker\n  args: [\"push\", \"${_REGION}-docker.pkg.dev/${PROJECT_ID}/ml/entrenador:${SHORT_SHA}\"]\n  waitFor: [\"construir\"]\n\n- id: compilar-y-lanzar\n  name: python:3.12\n  entrypoint: bash\n  args: [\"-c\", \"pip install -r requirements.txt && python lanzar_pipeline.py --imagen=${_REGION}-docker.pkg.dev/${PROJECT_ID}/ml/entrenador:${SHORT_SHA} --commit=${SHORT_SHA}\"]\n  waitFor: [\"publicar\"]\n\nimages: [\"${_REGION}-docker.pkg.dev/${PROJECT_ID}/ml/entrenador:${SHORT_SHA}\"]\ntimeout: 3600s",
-   "pie": "Campos `steps`, `name`, `args`, `entrypoint`, `id`, `waitFor`, `substitutions`, `images` y `timeout` según el esquema del archivo de configuración de Cloud Build; las sustituciones `$PROJECT_ID` y `$SHORT_SHA` según su página de variables (`$SHORT_SHA` existe solo en builds lanzadas por un disparador). `lanzar_pipeline.py` sería tu script que compila y envía el `PipelineJob` como en el primer código. No se ejecutó acá."
-  },
-  {
-   "tipo": "texto",
-   "titulo": "Quién hace qué y dónde corre: roles y entornos del ciclo de vida",
-   "md": "Los niveles de madurez dicen **cuánto** está automatizado. Falta decir **quién** participa y **en qué entorno** corre cada cosa, que es lo que pide, por ejemplo, la materia Operaciones de aprendizaje automático I de la CEIA de la FIUBA. La guía de Google para quienes practican MLOps (*Practitioners guide to MLOps*) nombra los roles y los entornos con este reparto:\n\n**Roles.** No son necesariamente personas distintas: en un equipo chico una misma persona cubre varios, pero las responsabilidades existen igual.\n\n- **Científicos de datos e investigadores de ML**: exploran los datos, prototipan modelos y corren experimentos en el entorno de desarrollo.\n- **Ingenieros de datos**: arman y mantienen los datos curados que usan los modelos (las capas y las compuertas de C-3633).\n- **Ingenieros de ML**: convierten el prototipo en un pipeline, lo despliegan con configuración y CI/CD, y lo operan.\n- **Ingenieros de infraestructura o de plataforma**: aprovisionan cada entorno, con su cómputo, su acceso a datos y sus servicios, típicamente con infraestructura como código (Terraform, por ejemplo).\n- **Dueño del modelo** (*model owner*): explica las predicciones, responde a las alertas del monitoreo y aprueba lo que sale a producción.\n- **Gestión de riesgo y auditoría**: revisan decisiones y linaje cuando hay gobierno (en un banco o en salud, siempre).\n\nLa guía señala que los traspasos entre ciencia de datos y operaciones son una fuente clásica de fricción: el científico entrega un notebook, operaciones no lo puede reproducir, y el modelo tarda meses en salir. El nivel 0 de más arriba es justamente ese traspaso manual.\n\n**Entornos.** Según la guía, la mayoría de las organizaciones tiene al menos un entorno de prueba antes de producción, y nombra cuatro: **desarrollo**, **prueba**, **staging** y **producción**, cada uno con su propio cómputo, acceso a datos y servicios:\n\n- **Desarrollo** (o experimentación): donde se escribe código y se prueba con datos de muestra. Se puede romper sin consecuencias.\n- **Prueba y staging**: los pipelines se prueban con **un subconjunto de los datos de producción** y con la misma infraestructura que van a tener en producción. Acá corre la CI y se mide latencia y compatibilidad.\n- **Producción**: el entrenamiento a escala completa y el servicio real. Solo llega lo que pasó las compuertas.\n\n**Cómo se pasa de uno a otro.** Lo que se **promueve** de un entorno al siguiente no es un archivo copiado a mano: es una **versión del registro de modelos** (C-2204) con su linaje (datos, código, parámetros). Cada salto tiene una compuerta: pruebas en desarrollo, métricas y latencia en staging contra la versión de producción en los mismos datos, y una aprobación del dueño del modelo cuando hay gobierno. La guía describe, además, que el despliegue suele ser **progresivo** (canary, azul-verde o en sombra) y que, si un pipeline nuevo no produce un modelo desplegable, el servicio **vuelve** a la versión actual. El juguete de abajo implementa esa cadena de compuertas.\n\n**Errores típicos de entornos**: entrenar en staging con todos los datos de producción (cuesta y no prueba nada distinto), que desarrollo lea la base de producción con permisos de escritura, y que la configuración (nombres de tablas, umbrales, claves) esté escrita en el código en lugar de en variables de entorno o archivos por entorno (E-028)."
-  },
-  {
-   "tipo": "tabla",
-   "titulo": "Roles, entornos y qué se entrega en cada salto",
-   "columnas": [
-    "Entorno",
-    "Quién trabaja ahí",
-    "Con qué datos",
-    "Compuerta para salir"
-   ],
-   "filas": [
-    [
-     "Desarrollo",
-     "científicos de datos, ingenieros de ML",
-     "muestras o datos anonimizados",
-     "pruebas unitarias, de datos y de convergencia (CI)"
-    ],
-    [
-     "Prueba y staging",
-     "ingenieros de ML y de plataforma",
-     "subconjunto de producción, misma infraestructura",
-     "métricas no peores que producción en los mismos datos, latencia y compatibilidad"
-    ],
-    [
-     "Producción",
-     "ingenieros de ML, dueño del modelo, operaciones",
-     "todos los datos, tráfico real",
-     "aprobación del dueño, despliegue progresivo y monitoreo; vuelta atrás a la versión anterior"
-    ]
-   ]
-  },
-  {
-   "tipo": "codigo",
-   "titulo": "Juguete que corre: promover una versión de desarrollo a staging y a producción",
-   "lenguaje": "python",
-   "codigo": "# Promover una versión de modelo de desarrollo a staging y a producción, con compuertas y vuelta atrás\nregistro = {\"v7\": {\"entorno\": \"produccion\", \"mae_staging\": 41.0}}\n\ndef promover(version, pruebas_ok, mae_staging, p95_ms, aprobado_por=None, limite_ms=200):\n    pasos = []\n    if not pruebas_ok:                                     # CI en desarrollo: unitarias, de datos, que converja\n        return pasos + [\"desarrollo: fallan las pruebas -> no sale de desarrollo\"]\n    pasos.append(\"desarrollo: pruebas OK -> se registra como candidata\")\n    actual = next(v for v, d in registro.items() if d[\"entorno\"] == \"produccion\")\n    if mae_staging > registro[actual][\"mae_staging\"] or p95_ms > limite_ms:   # staging: datos reales parciales, misma infraestructura\n        return pasos + [f\"staging: MAE {mae_staging} contra {registro[actual]['mae_staging']} de {actual}, p95 {p95_ms} ms -> queda en staging\"]\n    pasos.append(f\"staging: MAE {mae_staging} <= {registro[actual]['mae_staging']} y p95 {p95_ms} ms <= {limite_ms} ms\")\n    if aprobado_por is None:                               # gobierno: alguien responsable firma\n        return pasos + [\"producción: falta la aprobación del dueño del modelo -> espera\"]\n    registro[version] = {\"entorno\": \"produccion\", \"mae_staging\": mae_staging}\n    registro[actual][\"entorno\"] = \"archivada (vuelta atrás disponible)\"\n    return pasos + [f\"producción: {version} reemplaza a {actual}, aprobó {aprobado_por}\"]\n\nfor caso in [(\"v8\", False, 39.0, 120, None), (\"v9\", True, 44.5, 110, None),\n             (\"v10\", True, 38.2, 140, None), (\"v10\", True, 38.2, 140, \"responsable del modelo\")]:\n    print(caso[0], \"->\", \" | \".join(promover(*caso)))\nprint({v: d[\"entorno\"] for v, d in registro.items()})\n",
-   "pie": "Cada versión pasa por tres compuertas: pruebas en desarrollo, métricas y latencia en staging contra la versión de producción, y una aprobación. La versión reemplazada queda archivada para poder volver atrás.",
-   "salida": "v8 -> desarrollo: fallan las pruebas -> no sale de desarrollo\nv9 -> desarrollo: pruebas OK -> se registra como candidata | staging: MAE 44.5 contra 41.0 de v7, p95 110 ms -> queda en staging\nv10 -> desarrollo: pruebas OK -> se registra como candidata | staging: MAE 38.2 <= 41.0 y p95 140 ms <= 200 ms | producción: falta la aprobación del dueño del modelo -> espera\nv10 -> desarrollo: pruebas OK -> se registra como candidata | staging: MAE 38.2 <= 41.0 y p95 140 ms <= 200 ms | producción: v10 reemplaza a v7, aprobó responsable del modelo\n{'v7': 'archivada (vuelta atrás disponible)', 'v10': 'produccion'}"
-  },
-  {
-   "tipo": "texto",
-   "titulo": "Errores comunes, costos y límites",
-   "md": "**Errores que vas a ver (y que aparecen en el examen):**\n\n- **Reentrenar sin compuerta.** Tarde o temprano publica un modelo entrenado con un lote roto.\n- **Duplicar el preprocesamiento.** Una versión en el notebook, otra en la API y otra en el pipeline de datos: tres fuentes de sesgo entrenamiento-servicio.\n- **Caché engañosa.** Si un componente lee \"la tabla de ventas\" por nombre y no por fecha o versión, la caché puede devolverte el resultado de ayer. Pasá la fecha o la versión como parámetro.\n- **Pipelines que nadie mira.** Las Reglas de ML cuentan que Google Play tuvo una vez una tabla **6 meses desactualizada**, y que solo refrescarla subió un **2 % la tasa de instalaciones**. Fue una falla silenciosa: nada se rompió, simplemente nadie lo notó. Alertá cuando un pipeline no corre, cuando un dato no se actualiza y cuando el modelo desplegado tiene más de N días.\n\n**Costos.** En pipelines pagás los recursos de cada componente (la caché ahorra en pasos de datos caros); Airflow administrado mantiene un entorno encendido aunque esté ocioso; un clúster de Ray con GPU cuesta mientras está prendido. Consultá las páginas de precios en lugar de memorizar números.\n\n**Límites del enfoque.** La automatización no reemplaza el análisis: en el nivel 2 de Google, el análisis de datos y de modelos sigue siendo manual. Y CT solo es tan bueno como sus etiquetas: si la verdad tarda meses, el lazo es lento y dependés del monitoreo de distribuciones, que es justamente el tema del módulo siguiente."
-  },
-  {
-   "tipo": "ejercicio",
-   "titulo": "Proyecto guiado: CT para la demanda de un depósito",
-   "md": "Vas a armar, en tu computadora y sin nube, la versión mínima de un pipeline con entrenamiento continuo para predecir pedidos diarios, y después a escribir los archivos para llevarlo a Google Cloud.",
-   "pasos": [
-    "Copiá el primer juguete y agregá un componente `registrar(modelo, mae)` que guarde en un diccionario `REGISTRO` la versión (número correlativo), el MAE, la fecha y la huella de los datos.",
-    "Agregá a `validar_datos` dos reglas nuevas: mínimo 300 filas y máximo 2 % de nulos en `pedidos`. Probá un lote de 250 filas y uno con 5 % de nulos: los dos tienen que frenar el pipeline con un mensaje claro.",
-    "Cambiá la compuerta para que, además de mejorar 1 % en promedio, el candidato no empeore más de 5 % en los días con promoción. Calculá el MAE por segmento (`promo == 1` y `promo == 0`).",
-    "Con el segundo juguete, probá umbrales de disparo de 20, 25 y 35 pedidos. Anotá para cada uno: MAE medio, semanas malas y reentrenos.",
-    "Escribí un `pipeline.py` con Kubeflow Pipelines y un `cloudbuild.yaml` que corra `pytest`, construya la imagen con `$SHORT_SHA` y lance el pipeline.",
-    "Escribí dos pruebas de CI: que `preprocesar` dé el mismo resultado con los parámetros guardados (regla 37) y que el entrenamiento no produzca NaN.",
-    "Con el juguete de entornos, agregá una compuerta de **equidad**: en staging, el MAE de los días con promoción no puede empeorar más de 5 % respecto de producción. Probá una versión que mejora el promedio pero empeora ese segmento, y escribí en una tabla qué rol aprueba cada salto en tu depósito."
-   ],
-   "listo": "Está bien si: los lotes inválidos frenan antes de entrenar; una corrida repetida con los mismos datos sale entera de la caché y no despliega; el registro guarda versiones correlativas solo para modelos que pasaron la compuerta; con umbral 35 obtenés menos reentrenos que con 20 pero más semanas malas; y tu `cloudbuild.yaml` tiene los pasos encadenados con `waitFor`, sin ninguna clave escrita.",
-   "solucion": "- **Registro**: `REGISTRO.append({\"version\": len(REGISTRO) + 1, \"mae\": mae})` solo si `desplegar` es verdadero.\n- **Reglas**: `if len(datos[\"pedidos\"]) < 300: raise ValueError(...)` y `if np.isnan(datos[\"pedidos\"]).mean() > 0.02: raise ValueError(...)` al principio de `validar_datos`.\n- **Compuerta por segmento**: calculá `mae_seg(w, X, y, mascara) = mean(abs(X[m] @ w - y[m]))` para candidato y producción con `mascara = prueba[\"promo\"] == 1`, y agregá `and mae_seg_nuevo <= 1.05 * mae_seg_prod` a la condición.\n- **Umbrales**: un umbral más bajo reentrena más y deja menos semanas malas; uno más alto ahorra corridas pero reacciona tarde al salto de la semana 30.\n- **Prueba de la regla 37**: `assert np.array_equal(preprocesar(datos=d, media=m, escala=e), preprocesar(datos=d, media=m, escala=e))` usando los parámetros guardados como artefacto, no recalculados.\n- **Sin NaN**: `assert not np.isnan(entrenar(X=X, y=y)).any()`.\n- **Compuerta por segmento en el juguete de entornos**: agregá un parámetro `mae_promo` y la condición `mae_promo > 1.05 * registro[actual]['mae_promo']` en el bloque de staging; la versión que mejora el promedio pero no el segmento queda en staging con su motivo. En la tabla, el ingeniero de ML promueve de desarrollo a staging y el dueño del modelo aprueba el paso a producción."
-  },
-  {
-   "tipo": "idea",
-   "titulo": "La idea clave",
-   "md": "En producción no se entrega un modelo: se entrega **la fábrica de modelos**. Un pipeline versionado, con **compuertas** de datos y de modelo, **metadatos** de cada corrida y el **mismo preprocesamiento** al entrenar y al servir, convierte \"el modelo de marzo\" en algo repetible y auditable. Encima van dos lazos: **CI/CD**, que se dispara cuando cambia el código (Cloud Build), y **CT**, que se dispara cuando cambian los datos según una política que elegís mirando cuánto cuesta un modelo viejo, cuándo llegan las etiquetas y cuánto cuesta reentrenar. Agent Platform Pipelines orquesta el ML, Airflow orquesta el resto del día y Ray pone músculo donde un paso no entra en una máquina."
-  }
- ],
- "resumen": [
-  "Google describe tres niveles de **MLOps**: manual (0), pipeline automatizado con **entrenamiento continuo** (1) y CI/CD del propio pipeline (2).",
-  "Un pipeline es un **DAG** de componentes en contenedores que intercambian **artefactos**, registran **metadatos y linaje** y reutilizan resultados con **caché**.",
-  "Dos compuertas lo protegen: **validación de datos** (frena ante desvíos de esquema) y **validación del modelo** (compara contra producción en los mismos datos antes de desplegar).",
-  "El **sesgo entrenamiento-servicio** se evita reutilizando el mismo código de preprocesamiento, guardando sus parámetros con el modelo y midiendo que un ejemplo dé igual en ambos lados.",
-  "**Agent Platform Pipelines** orquesta flujos de ML, **Airflow administrado** orquesta procesos de datos generales y **Ray** distribuye cómputo pesado en Python.",
-  "La **política de reentrenamiento** combina disparadores (calendario, datos nuevos, desempeño, distribución) y se automatiza con **Cloud Build** para CI/CD y con el pipeline para CT.",
-  "Roles: ciencia de datos e investigación, ingeniería de datos, ingeniería de ML, plataforma, dueño del modelo y auditoría. Entornos: desarrollo, prueba y staging (con un subconjunto de datos de producción) y producción; se promueve una versión del registro con compuertas y vuelta atrás."
- ],
- "glosario": [
-  {
-   "es": "Pipeline de ML",
-   "en": "ML pipeline",
-   "def": "Secuencia automatizada y versionada de pasos (validar, preprocesar, entrenar, evaluar, desplegar) organizada como un grafo acíclico dirigido."
-  },
-  {
-   "es": "Entrenamiento continuo",
-   "en": "continuous training (CT)",
-   "def": "Propiedad propia de los sistemas de ML: reentrenar y servir modelos de forma automática cuando se cumple un disparador."
-  },
-  {
-   "es": "Caché de ejecución",
-   "en": "execution caching",
-   "def": "Reutilización de la salida de un paso que ya corrió con las mismas entradas y el mismo código, en lugar de recalcularlo."
-  },
-  {
-   "es": "Validación de modelo",
-   "en": "model validation",
-   "def": "Compuerta que compara el modelo candidato contra el de producción o una línea de base antes de desplegarlo, offline y luego con canario o A/B."
-  },
-  {
-   "es": "Política de reentrenamiento",
-   "en": "retraining policy",
-   "def": "Regla que define cuándo y con qué datos se reentrena un modelo: a pedido, por calendario, por datos nuevos, por caída de desempeño o por cambios en la distribución."
-  },
-  {
-   "es": "Sesgo entrenamiento-servicio",
-   "en": "training-serving skew",
-   "def": "Diferencia entre el desempeño al entrenar y al servir, causada por procesar distinto los datos, por cambios en los datos o por realimentación."
-  },
-  {
-   "es": "Representación intermedia del pipeline",
-   "en": "pipeline IR YAML",
-   "def": "Archivo YAML que genera el compilador de Kubeflow Pipelines: describe el grafo completo y es lo que se envía al servicio para ejecutar."
-  },
-  {
-   "es": "Cloud Build",
-   "en": "Cloud Build",
-   "def": "Servicio de Google Cloud que ejecuta builds como una serie de pasos en contenedores, definidos en un archivo YAML o JSON y lanzados a mano o por disparadores."
-  }
- ],
- "quiz": [
-  {
-   "pregunta": "Una analista entrena en un notebook, exporta el modelo y otro equipo lo publica en una API dos veces por año, sin monitoreo. ¿En qué nivel de MLOps está, según Google?",
-   "opciones": [
-    "Nivel 0: proceso manual",
-    "Nivel 1: pipeline automatizado",
-    "Nivel 2: CI/CD del pipeline",
-    "No es MLOps porque usa una API"
-   ],
-   "correcta": 0,
-   "explicacion": "Pasos manuales, entrega entre equipos, pocas versiones por año y sin monitoreo son las características que Google asigna al **nivel 0**."
-  },
-  {
-   "pregunta": "El sistema de origen empieza a mandar la temperatura en décimas de grado (250 en lugar de 25). ¿Qué debería hacer el pipeline?",
-   "opciones": [
-    "Reentrenar, porque cambió la distribución",
-    "Desplegar igual y esperar al monitoreo",
-    "Frenar en la validación de datos y avisar, porque es un desvío de esquema o de rango",
-    "Desactivar la caché"
-   ],
-   "correcta": 2,
-   "explicacion": "Es un dato inválido, no un cambio real del mundo: la validación de datos tiene que **frenar** el pipeline. Los desvíos de valores legítimos, en cambio, sugieren reentrenar."
-  },
-  {
-   "pregunta": "Tenés que encadenar la carga nocturna del ERP a BigQuery, un pipeline de ML y el envío de un reporte, con horarios y dependencias externas. ¿Qué combinación es más razonable?",
-   "opciones": [
-    "Solo Ray",
-    "Cloud Build programado cada noche",
-    "Un notebook con un cron en una VM",
-    "Airflow administrado que orquesta el proceso y dispara el pipeline de Agent Platform Pipelines"
-   ],
-   "correcta": 3,
-   "explicacion": "Airflow es un orquestador general con conectores y programación madura; el paso de ML conviene que lo corra **Agent Platform Pipelines**, con sus metadatos y caché."
-  },
-  {
-   "pregunta": "En el ejemplo resuelto, producción tiene MAE 24 y el candidato 23,9 en el mismo conjunto de prueba, con una mejora mínima exigida de 1 %. ¿Se despliega?",
-   "opciones": [
-    "Sí, porque 23,9 es menor que 24",
-    "No, porque 23,9 no es menor que 23,76",
-    "Sí, porque la diferencia es positiva",
-    "No se puede saber sin el AUC"
-   ],
-   "correcta": 1,
-   "explicacion": "La compuerta pide MAE nuevo < 0,99 × 24 = **23,76**. Una mejora de 0,4 % puede ser ruido y no justifica el riesgo de desplegar."
-  },
-  {
-   "pregunta": "Querés que cada push a main corra las pruebas, construya la imagen etiquetada con el commit y lance el pipeline. ¿Qué usás y qué sustitución te da el commit?",
-   "opciones": [
-    "Cloud Build con un disparador y $SHORT_SHA",
-    "Airflow con $BUILD_ID",
-    "Ray con $PROJECT_ID",
-    "Agent Platform Pipelines con create_schedule"
-   ],
-   "correcta": 0,
-   "explicacion": "Es **CI/CD**: lo hace Cloud Build con un disparador de repositorio. `$SHORT_SHA` existe en builds lanzadas por disparador y vincula la imagen con el commit."
-  }
- ],
- "fuentes": [
-  {
-   "nombre": "Google Cloud: Professional Machine Learning Engineer (certificación)",
-   "url": "https://cloud.google.com/learn/certification/machine-learning-engineer"
-  },
-  {
-   "nombre": "Guía oficial del examen Professional ML Engineer (PDF, junio de 2026)",
-   "url": "https://services.google.com/fh/files/misc/professional_machine_learning_engineer_exam_guide_english_new.pdf"
-  },
-  {
-   "nombre": "Google Cloud Architecture Center: MLOps, continuous delivery and automation pipelines in machine learning",
-   "url": "https://docs.cloud.google.com/architecture/mlops-continuous-delivery-and-automation-pipelines-in-machine-learning"
-  },
-  {
-   "nombre": "Kubeflow Pipelines: Compile a pipeline",
-   "url": "https://www.kubeflow.org/docs/components/pipelines/user-guides/core-functions/compile-a-pipeline/"
-  },
-  {
-   "nombre": "Apache Airflow: tutorial de la API TaskFlow",
-   "url": "https://airflow.apache.org/docs/apache-airflow/stable/tutorial/taskflow.html"
-  },
-  {
-   "nombre": "Ray Core: guía de inicio",
-   "url": "https://docs.ray.io/en/latest/ray-core/walkthrough.html"
-  },
-  {
-   "nombre": "Cloud Build: sustituciones de variables",
-   "url": "https://docs.cloud.google.com/build/docs/configuring-builds/substitute-variable-values"
-  },
-  {
-   "nombre": "Google for Developers: Rules of Machine Learning",
-   "url": "https://developers.google.com/machine-learning/guides/rules-of-ml"
-  },
-  {
-   "nombre": "Google Cloud. Practitioners guide to MLOps: A framework for continuous delivery and automation of machine learning (PDF)",
-   "url": "https://services.google.com/fh/files/misc/practitioners_guide_to_mlops_whitepaper.pdf"
-  }
- ],
- "verificado": "2026-12-25",
- "videos": [
-  {
-   "titulo": "End-to-end MLOps with Vertex AI",
-   "url": "https://www.youtube.com/watch?v=1ykDWsnL2LE",
-   "idioma": "en",
-   "tema": "MLOps de punta a punta en Google Cloud",
-   "verificado": "2026-12-17",
-   "canal": "Google Cloud Tech",
-   "vistas": 84345,
-   "medido": "2026-12-25",
-   "me_gusta": 940,
-   "suscriptores": 1510000
-  },
-  {
-   "titulo": "Simplifying MLOps with Kubeflow (Metadata and Artifacts) in GCP",
-   "url": "https://www.youtube.com/watch?v=UFzz4IskDoI",
-   "idioma": "en",
-   "tema": "Metadatos y artefactos de pipelines",
-   "verificado": "2026-12-17",
-   "canal": "Nodematic Tutorials",
-   "vistas": 1067,
-   "medido": "2026-12-25",
-   "me_gusta": 27,
-   "suscriptores": 5390
-  },
-  {
-   "titulo": "Running Pipelines on Vertex AI",
-   "url": "https://www.youtube.com/watch?v=hy5Klt7TsAo",
-   "idioma": "en",
-   "tema": "Ejecutar pipelines en Vertex AI (hoy Agent Platform Pipelines)",
-   "verificado": "2026-12-17",
-   "canal": "Backyard Techmu by Adrianus Yoga",
-   "vistas": 360,
-   "medido": "2026-12-25",
-   "me_gusta": 6,
-   "suscriptores": 3340
-  }
- ],
- "videos_elegidos": "2026-12-17",
- "elegidos_con": "api"
+  ],
+  "resumen": [
+    "Google describe tres niveles de **MLOps**: manual (0), pipeline automatizado con **entrenamiento continuo** (1) y CI/CD del propio pipeline (2).",
+    "Un pipeline es un **DAG** de componentes en contenedores que intercambian **artefactos**, registran **metadatos y linaje** y reutilizan resultados con **caché**.",
+    "Dos compuertas lo protegen: **validación de datos** (frena ante desvíos de esquema) y **validación del modelo** (compara contra producción en los mismos datos antes de desplegar).",
+    "El **sesgo entrenamiento-servicio** se evita reutilizando el mismo código de preprocesamiento, guardando sus parámetros con el modelo y midiendo que un ejemplo dé igual en ambos lados.",
+    "**Agent Platform Pipelines** orquesta flujos de ML, **Airflow administrado** orquesta procesos de datos generales y **Ray** distribuye cómputo pesado en Python.",
+    "La **política de reentrenamiento** combina disparadores (calendario, datos nuevos, desempeño, distribución) y se automatiza con **Cloud Build** para CI/CD y con el pipeline para CT.",
+    "Roles: ciencia de datos e investigación, ingeniería de datos, ingeniería de ML, plataforma, dueño del modelo y auditoría. Entornos: desarrollo, prueba y staging (con un subconjunto de datos de producción) y producción; se promueve una versión del registro con compuertas y vuelta atrás."
+  ],
+  "glosario": [
+    {
+      "es": "Pipeline de ML",
+      "en": "ML pipeline",
+      "def": "Secuencia automatizada y versionada de pasos (validar, preprocesar, entrenar, evaluar, desplegar) organizada como un grafo acíclico dirigido."
+    },
+    {
+      "es": "Entrenamiento continuo",
+      "en": "continuous training (CT)",
+      "def": "Propiedad propia de los sistemas de ML: reentrenar y servir modelos de forma automática cuando se cumple un disparador."
+    },
+    {
+      "es": "Caché de ejecución",
+      "en": "execution caching",
+      "def": "Reutilización de la salida de un paso que ya corrió con las mismas entradas y el mismo código, en lugar de recalcularlo."
+    },
+    {
+      "es": "Validación de modelo",
+      "en": "model validation",
+      "def": "Compuerta que compara el modelo candidato contra el de producción o una línea de base antes de desplegarlo, offline y luego con canario o A/B."
+    },
+    {
+      "es": "Política de reentrenamiento",
+      "en": "retraining policy",
+      "def": "Regla que define cuándo y con qué datos se reentrena un modelo: a pedido, por calendario, por datos nuevos, por caída de desempeño o por cambios en la distribución."
+    },
+    {
+      "es": "Sesgo entrenamiento-servicio",
+      "en": "training-serving skew",
+      "def": "Diferencia entre el desempeño al entrenar y al servir, causada por procesar distinto los datos, por cambios en los datos o por realimentación."
+    },
+    {
+      "es": "Representación intermedia del pipeline",
+      "en": "pipeline IR YAML",
+      "def": "Archivo YAML que genera el compilador de Kubeflow Pipelines: describe el grafo completo y es lo que se envía al servicio para ejecutar."
+    },
+    {
+      "es": "Cloud Build",
+      "en": "Cloud Build",
+      "def": "Servicio de Google Cloud que ejecuta builds como una serie de pasos en contenedores, definidos en un archivo YAML o JSON y lanzados a mano o por disparadores."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Una analista entrena en un notebook, exporta el modelo y otro equipo lo publica en una API dos veces por año, sin monitoreo. ¿En qué nivel de MLOps está, según Google?",
+      "opciones": [
+        "Nivel 0: proceso manual",
+        "Nivel 1: pipeline automatizado",
+        "Nivel 2: CI/CD del pipeline",
+        "No es MLOps porque usa una API"
+      ],
+      "correcta": 0,
+      "explicacion": "Pasos manuales, entrega entre equipos, pocas versiones por año y sin monitoreo son las características que Google asigna al **nivel 0**."
+    },
+    {
+      "pregunta": "El sistema de origen empieza a mandar la temperatura en décimas de grado (250 en lugar de 25). ¿Qué debería hacer el pipeline?",
+      "opciones": [
+        "Reentrenar, porque cambió la distribución",
+        "Desplegar igual y esperar al monitoreo",
+        "Frenar en la validación de datos y avisar, porque es un desvío de esquema o de rango",
+        "Desactivar la caché"
+      ],
+      "correcta": 2,
+      "explicacion": "Es un dato inválido, no un cambio real del mundo: la validación de datos tiene que **frenar** el pipeline. Los desvíos de valores legítimos, en cambio, sugieren reentrenar."
+    },
+    {
+      "pregunta": "Tenés que encadenar la carga nocturna del ERP a BigQuery, un pipeline de ML y el envío de un reporte, con horarios y dependencias externas. ¿Qué combinación es más razonable?",
+      "opciones": [
+        "Solo Ray",
+        "Cloud Build programado cada noche",
+        "Un notebook con un cron en una VM",
+        "Airflow administrado que orquesta el proceso y dispara el pipeline de Agent Platform Pipelines"
+      ],
+      "correcta": 3,
+      "explicacion": "Airflow es un orquestador general con conectores y programación madura; el paso de ML conviene que lo corra **Agent Platform Pipelines**, con sus metadatos y caché."
+    },
+    {
+      "pregunta": "En el ejemplo resuelto, producción tiene MAE 24 y el candidato 23,9 en el mismo conjunto de prueba, con una mejora mínima exigida de 1 %. ¿Se despliega?",
+      "opciones": [
+        "Sí, porque 23,9 es menor que 24",
+        "No, porque 23,9 no es menor que 23,76",
+        "Sí, porque la diferencia es positiva",
+        "No se puede saber sin el AUC"
+      ],
+      "correcta": 1,
+      "explicacion": "La compuerta pide MAE nuevo < 0,99 × 24 = **23,76**. Una mejora de 0,4 % puede ser ruido y no justifica el riesgo de desplegar."
+    },
+    {
+      "pregunta": "Querés que cada push a main corra las pruebas, construya la imagen etiquetada con el commit y lance el pipeline. ¿Qué usás y qué sustitución te da el commit?",
+      "opciones": [
+        "Cloud Build con un disparador y $SHORT_SHA",
+        "Airflow con $BUILD_ID",
+        "Ray con $PROJECT_ID",
+        "Agent Platform Pipelines con create_schedule"
+      ],
+      "correcta": 0,
+      "explicacion": "Es **CI/CD**: lo hace Cloud Build con un disparador de repositorio. `$SHORT_SHA` existe en builds lanzadas por disparador y vincula la imagen con el commit."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Google Cloud: Professional Machine Learning Engineer (certificación)",
+      "url": "https://cloud.google.com/learn/certification/machine-learning-engineer"
+    },
+    {
+      "nombre": "Guía oficial del examen Professional ML Engineer (PDF, junio de 2026)",
+      "url": "https://services.google.com/fh/files/misc/professional_machine_learning_engineer_exam_guide_english_new.pdf"
+    },
+    {
+      "nombre": "Google Cloud Architecture Center: MLOps, continuous delivery and automation pipelines in machine learning",
+      "url": "https://docs.cloud.google.com/architecture/mlops-continuous-delivery-and-automation-pipelines-in-machine-learning"
+    },
+    {
+      "nombre": "Kubeflow Pipelines: Compile a pipeline",
+      "url": "https://www.kubeflow.org/docs/components/pipelines/user-guides/core-functions/compile-a-pipeline/"
+    },
+    {
+      "nombre": "Apache Airflow: tutorial de la API TaskFlow",
+      "url": "https://airflow.apache.org/docs/apache-airflow/stable/tutorial/taskflow.html"
+    },
+    {
+      "nombre": "Ray Core: guía de inicio",
+      "url": "https://docs.ray.io/en/latest/ray-core/walkthrough.html"
+    },
+    {
+      "nombre": "Cloud Build: sustituciones de variables",
+      "url": "https://docs.cloud.google.com/build/docs/configuring-builds/substitute-variable-values"
+    },
+    {
+      "nombre": "Google for Developers: Rules of Machine Learning",
+      "url": "https://developers.google.com/machine-learning/guides/rules-of-ml"
+    },
+    {
+      "nombre": "Google Cloud. Practitioners guide to MLOps: A framework for continuous delivery and automation of machine learning (PDF)",
+      "url": "https://services.google.com/fh/files/misc/practitioners_guide_to_mlops_whitepaper.pdf"
+    }
+  ],
+  "verificado": "2026-12-25",
+  "videos": [
+    {
+      "titulo": "End-to-end MLOps with Vertex AI",
+      "url": "https://www.youtube.com/watch?v=1ykDWsnL2LE",
+      "idioma": "en",
+      "tema": "MLOps de punta a punta en Google Cloud",
+      "verificado": "2026-12-17",
+      "canal": "Google Cloud Tech",
+      "vistas": 84356,
+      "medido": "2026-12-26",
+      "me_gusta": 940,
+      "suscriptores": 1520000
+    },
+    {
+      "titulo": "Simplifying MLOps with Kubeflow (Metadata and Artifacts) in GCP",
+      "url": "https://www.youtube.com/watch?v=UFzz4IskDoI",
+      "idioma": "en",
+      "tema": "Metadatos y artefactos de pipelines",
+      "verificado": "2026-12-17",
+      "canal": "Nodematic Tutorials",
+      "vistas": 1067,
+      "medido": "2026-12-26",
+      "me_gusta": 27,
+      "suscriptores": 5390
+    },
+    {
+      "titulo": "Running Pipelines on Vertex AI",
+      "url": "https://www.youtube.com/watch?v=hy5Klt7TsAo",
+      "idioma": "en",
+      "tema": "Ejecutar pipelines en Vertex AI (hoy Agent Platform Pipelines)",
+      "verificado": "2026-12-17",
+      "canal": "Backyard Techmu by Adrianus Yoga",
+      "vistas": 360,
+      "medido": "2026-12-26",
+      "me_gusta": 6,
+      "suscriptores": 3340
+    }
+  ],
+  "videos_elegidos": "2026-12-17",
+  "elegidos_con": "api"
 }
