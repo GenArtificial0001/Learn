@@ -10,6 +10,12 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [2.3.0] - 2026-12-26
+
+### Agregado
+- **Programa de Estudio Learn: todos los temas del Máster AI Engineering de LIDR adentro.** Pedido del responsable. 16 temas del máster apuntaban a lecciones que no estaban en el Programa de Estudio Learn: ahora enlazan lecciones que sí están, y se sumaron tres que faltaban: E-006 (hablar con un LLM por API: mensajes, motivo de parada, errores y streaming) al módulo D01, y E-001 (qué hace un AI Engineer) y E-002 (los seis perfiles del AI Engineer) al módulo D11. 2 preguntas nuevas en el examen final del bloque D.
+- **La Maestría Learn recopila también el Máster de LIDR** (16 maestrías): dos temas nuevos, "Productos con LLM en producción: arquitectura CAG, wrappers de modelos y productos sin prompts" (materia 13) y "Datos para IA generativa: auditoría de datos, chunking, embeddings y bases vectoriales" (materia 9), con las lecciones C-6203 a C-6208, L-644 y L-645; las materias de agentes y de producción nombran a LIDR. 2 preguntas nuevas en su examen final.
+
 ## [2.2.0] - 2026-12-26
 
 ### Agregado
