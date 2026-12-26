@@ -533,6 +533,19 @@
       "md": "- **Confundir autocodificador con VAE.** Un autocodificador común reconstruye bien pero no sirve para generar: su espacio latente tiene huecos. Lo que hace generativo al VAE es la KL y el muestreo de z.\n- **Pensar que la difusión «dibuja» en un paso.** La red solo estima ruido; la imagen sale de encadenar cientos de pasos. Por eso generar es caro (en el paper, 300 segundos por lote de 128 imágenes de 256×256) y por eso existen métodos como DDIM.\n- **Medir una GAN solo mirando las mejores muestras.** El colapso de modos no se ve en una imagen linda; se ve en la **diversidad**. Por eso se usan métricas sobre miles de muestras, como el FID (distancia de Fréchet entre estadísticas de imágenes reales y generadas: más bajo es mejor), que es el número que reportan DDPM y sus sucesores.\n- **Creer que los datos sintéticos son gratis.** Un generador entrenado con pocos ejemplos reproduce sus sesgos y puede copiar casos del entrenamiento. En el caso médico de arriba, la mejora se midió contra un conjunto de prueba con lesiones reales: esa es la única validación que vale.\n\n**Cuándo no conviene**: si solo necesitás clasificar o predecir, un modelo discriminativo es más simple y barato. Si necesitás generar en tiempo real en un dispositivo chico, la difusión de muchos pasos puede no entrar en el presupuesto; un VAE o una GAN generan en una pasada. Y si lo que necesitás es la probabilidad de un dato (por ejemplo, para detectar anomalías), la GAN no te la da: no tiene codificador ni una verosimilitud explícita."
     },
     {
+      "tipo": "texto",
+      "titulo": "Un VAE que entrena de verdad, y su parentesco con PCA",
+      "md": "La fórmula de arriba se entiende mejor viéndola bajar. El código siguiente entrena el VAE más chico posible: datos de 2 dimensiones, un latente z de 1 dimensión, codificador y decodificador **lineales**, verosimilitud gaussiana con varianza aprendida y la KL en fórmula cerrada. La reparametrización es literal: z = μ(x) + σ·ε con un ε fijo por dato.\n\nPara no escribir las derivadas a mano, el gradiente sale por **diferencias centradas** (lento pero imposible de equivocar; la verificación del gradiente de L-168 usa la misma cuenta). En un VAE real ese trabajo lo hace la retropropagación de L-034.\n\nEl resultado conecta con L-023: Lucas, Tucker, Grosse y Norouzi mostraron que un VAE **lineal** es exactamente el **PCA probabilístico**, y que su ELBO no agrega máximos locales falsos: entrenado bien, recupera las **direcciones principales**. Por eso el decodificador aprendido apunta igual que la primera componente principal, y lo que genera tiene la misma covarianza que los datos. Un VAE con redes profundas es la versión no lineal de esa misma compresión: en vez de un subespacio, aprende una superficie curva donde viven los datos."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "VAE lineal en NumPy: ELBO, reparametrización y comparación con PCA",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\nrng = np.random.default_rng(0)\n# Datos 2D alargados: casi toda la variación va por una dirección\nN = 400\nX = rng.normal(size=(N, 2)) @ np.array([[2.0, 1.2], [-0.3, 0.5]])\nX -= X.mean(0)\neps = rng.normal(size=(N, 1))           # ruido fijo de la reparametrización (números aleatorios comunes)\n\ndef desarmar(t):\n    return t[0:2], t[2], t[3], t[4:6], t[6:8], t[8]   # w_e, b_e, log σ²_z, w_d, b_d, log σ²_x\n\ndef perdida(t):\n    \"\"\"−ELBO medio: reconstrucción gaussiana + KL(q(z|x) ‖ N(0, 1)), z de dimensión 1.\"\"\"\n    w_e, b_e, lv_z, w_d, b_d, lv_x = desarmar(t)\n    mu = X @ w_e + b_e                                  # codificador lineal\n    z = mu[:, None] + np.exp(0.5 * lv_z) * eps          # truco de reparametrización\n    x_hat = z * w_d + b_d                               # decodificador lineal\n    rec = 0.5 * (((X - x_hat) ** 2).sum(1) / np.exp(lv_x) + 2 * lv_x + 2 * np.log(2 * np.pi))\n    kl = 0.5 * (mu ** 2 + np.exp(lv_z) - 1 - lv_z)\n    return (rec + kl).mean()\n\ndef gradiente(t, h=1e-5):                               # diferencias centradas: lento pero sin errores\n    g = np.zeros_like(t)\n    for i in range(len(t)):\n        e = np.zeros_like(t); e[i] = h\n        g[i] = (perdida(t + e) - perdida(t - e)) / (2 * h)\n    return g\n\nt = 0.1 * rng.normal(size=9)\nfor paso in range(3001):\n    t -= 0.02 * gradiente(t)\n    if paso in (0, 300, 1000, 3000):\n        print(f\"paso {paso:4d}: −ELBO = {perdida(t):.4f}\")\n\nw_e, b_e, lv_z, w_d, b_d, lv_x = desarmar(t)\npc1 = np.linalg.svd(X, full_matrices=False)[2][0]       # primera componente principal\ncoseno = abs(w_d @ pc1) / np.linalg.norm(w_d)\nprint(f\"coseno entre la dirección del decodificador y la 1.ª componente principal: {coseno:.4f}\")\nprint(f\"varianza que explica la 1.ª componente: {np.linalg.svd(X, compute_uv=False)[0]**2 / (X**2).sum():.3f}\")\n\n# Generar: z ~ N(0, 1) → decodificador (+ ruido de observación)\nz = rng.normal(size=(20000, 1))\nnuevos = z * w_d + b_d + np.exp(0.5 * lv_x) * rng.normal(size=(20000, 2))\nprint(\"covarianza de los datos:   \", np.round(np.cov(X.T).ravel(), 2))\nprint(\"covarianza de lo generado: \", np.round(np.cov(nuevos.T).ravel(), 2))",
+      "salida": "paso    0: −ELBO = 4.6615\npaso  300: −ELBO = 3.3734\npaso 1000: −ELBO = 3.0710\npaso 3000: −ELBO = 3.0616\ncoseno entre la dirección del decodificador y la 1.ª componente principal: 1.0000\nvarianza que explica la 1.ª componente: 0.942\ncovarianza de los datos:    [4.11 2.27 2.27 1.71]\ncovarianza de lo generado:  [4.06 2.23 2.23 1.67]",
+      "pie": "−ELBO medio por punto, con 400 datos y 3000 pasos de descenso por gradiente con tasa 0,02. Coseno 1,0000: la dirección del decodificador coincide con la primera componente principal (que explica el 94,2 % de la varianza). La covarianza de 20.000 puntos generados con z ~ N(0, 1) reproduce la de los datos."
+    },
+    {
       "tipo": "ejercicio",
       "titulo": "Manos a la obra: más ruido y otra KL",
       "md": "Usá el gráfico del cronograma y las fórmulas de la lección.",
@@ -561,7 +574,8 @@
     "La **difusión** ensucia los datos con ruido en T pasos y entrena una red para predecir ese ruido; generar es deshacer el ensuciado desde ruido puro.",
     "La **difusión latente** combina autocodificador + difusión + atención cruzada con texto: es la base de los generadores de imágenes actuales.",
     "Con un codificador normal, **KL = ½·(μ² + σ² − 1 − ln σ²)**: con μ = 1 y σ = 0,5 da 0,818.",
-    "Generar con DDPM cuesta **cientos de pasos**; DDIM generó entre 10 y 50 veces más rápido. Las GAN ya mostraron valor medido: en tomografías de hígado subieron la sensibilidad de 78,6 % a 85,7 %."
+    "Generar con DDPM cuesta **cientos de pasos**; DDIM generó entre 10 y 50 veces más rápido. Las GAN ya mostraron valor medido: en tomografías de hígado subieron la sensibilidad de 78,6 % a 85,7 %.",
+    "Un VAE lineal es PCA probabilístico: entrenado con la ELBO, su decodificador aprende la dirección principal de los datos y genera con su misma covarianza."
   ],
   "glosario": [
     {
@@ -725,9 +739,13 @@
     {
       "nombre": "Stanford CS236, clase 15: Evaluating Generative Models",
       "url": "https://deepgenerativemodels.github.io/assets/slides/lecture15.pdf"
+    },
+    {
+      "nombre": "Lucas, J., Tucker, G., Grosse, R. y Norouzi, M. (2019). Don't Blame the ELBO! A Linear VAE Perspective on Posterior Collapse",
+      "url": "https://arxiv.org/abs/1911.02469"
     }
   ],
-  "verificado": "2026-12-24",
+  "verificado": "2026-12-26",
   "videos": [
     {
       "titulo": "Cómo funciona la IA que GENERA IMÁGENES - EXPLICACIÓN FÁCIL",

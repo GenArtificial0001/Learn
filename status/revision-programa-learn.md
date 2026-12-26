@@ -25,19 +25,19 @@ Se revisa tema por tema, por tandas de hasta 40 temas de un mismo programa (data
 
 ## Avance
 
-Temas a revisar: 3897 (más 67 requisitos administrativos que no se revisan). Revisados: 1517.
+Temas a revisar: 3897 (más 67 requisitos administrativos que no se revisan). Revisados: 1651.
 
 | Escalón | Temas | Revisados |
 |---|---|---|
 | maestrias | 496 | 496 |
 | posgrados | 456 | 456 |
 | doctorado | 237 | 237 |
-| universitario | 747 | 298 |
+| universitario | 747 | 432 |
 | certificaciones | 223 | 10 |
 | terciario | 218 | 10 |
 | cursos | 1520 | 10 |
 
-Resultados: completo: 678, superficial: 301, mal_vinculado: 512, sin_leccion: 26.
+Resultados: completo: 748, superficial: 314, mal_vinculado: 563, sin_leccion: 26.
 
 ## Tandas
 
@@ -98,13 +98,13 @@ Resultados: completo: 678, superficial: 301, mal_vinculado: 512, sin_leccion: 26
 | universitario-05 | stanford-cs336 | 40 | hecha | Claude Duet |
 | universitario-06 | stanford-cs336 | 40 | hecha | Claude Duet |
 | universitario-07 | stanford-cs336 | 29 | hecha | Claude Duet |
-| universitario-08 | stanford-cme295 | 40 | en curso | Claude Duet |
+| universitario-08 | stanford-cme295 | 40 | hecha | Claude Duet |
 | universitario-09 | stanford-cme295 | 9 | hecha | Claude Duet |
 | universitario-10 | cmu-11-868-llm-systems | 36 | hecha | Claude Duet |
 | universitario-11 | berkeley-agentic-ai | 14 | hecha | Claude Duet |
-| universitario-12 | cmu-bs-ai | 40 | en curso | Claude Duet |
-| universitario-13 | cmu-bs-ai | 40 | en curso | Claude Duet |
-| universitario-14 | cmu-bs-ai | 14 | en curso | Claude Duet |
+| universitario-12 | cmu-bs-ai | 40 | hecha | Claude Duet |
+| universitario-13 | cmu-bs-ai | 40 | hecha | Claude Duet |
+| universitario-14 | cmu-bs-ai | 14 | hecha | Claude Duet |
 | universitario-15 | mit-6-4-ai-decision-making | 35 | pendiente |  |
 | universitario-16 | tsinghua-clase-ia | 40 | pendiente |  |
 | universitario-17 | edinburgh-bsc-ai | 22 | pendiente |  |
@@ -288,6 +288,7 @@ Las lecciones nuevas de esta revisión usan los ids L-500 a L-999 (tipo temario)
 ## Repetidos para unir (cada tema tiene que quedar escrito una sola vez)
 
 - Cuantización de producto e IVF: están en C-1602 (ampliación de CMU) y en L-645 (bases vectoriales por dentro); la cuantización con rescoring también en L-667. Dejar el desarrollo en L-645 y remitir desde C-1602 y L-667.
+- Arrepentimiento y equilibrios en juegos: L-503 (Hedge, pesos multiplicativos en juegos de suma cero) y L-824 (arrepentimiento externo y de intercambio, equilibrio correlacionado). Revisar que no repitan Hedge y remitir.
 
 ## Decisiones del responsable
 

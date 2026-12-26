@@ -1,0 +1,521 @@
+{
+  "id": "L-823",
+  "titulo": "Planificar mientras el robot se mueve: A* ponderado, ARA* anytime, D* Lite incremental, LRTA* en tiempo real y varios robots con CBS",
+  "subtitulo": "Vas a poder elegir y programar el planificador de búsqueda que necesita un robot que replanifica todo el tiempo: rápido con cota de calidad, mejorable, incremental, en tiempo real o para un equipo.",
+  "modulo": "Robótica, control y autonomía",
+  "minutos": 50,
+  "nivel": "avanzado",
+  "objetivos": [
+    "Elegir la **representación del grafo** (grilla, retícula de estados, grafo implícito) según el robot",
+    "Demostrar la cota **costo ≤ ε·C\\*** del **A\\* ponderado** y medir cuánto ahorra",
+    "Explicar y programar **ARA\\***: valores v y g, estados sobreconsistentes y el conjunto INCONS",
+    "Replanificar con **D\\* Lite**: búsqueda hacia atrás, rhs, estados sub y sobreconsistentes",
+    "Usar **LRTA\\*** cuando hay un presupuesto fijo de cómputo por paso y entender por qué converge",
+    "Coordinar varios robots con **planificación priorizada** y **Conflict-Based Search**, y saber cuándo conviene cada una"
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en esta lección",
+      "md": "En L-003 viste A*: con una heurística admisible encuentra el camino más barato. Pero un robot real no planifica una vez y listo. Arranca con un mapa incompleto, el sensor le descubre una puerta cerrada, la rueda patina, la persona que tenía al lado se mueve. Tiene que **volver a planificar muchas veces por segundo**, y cada plan tiene que estar listo antes de que el robot choque.\n\nLa materia **16-350 Planning Techniques for Robotics** de Carnegie Mellon (Maxim Likhachev) dedica a eso un bloque entero, *Interleaving Planning and Execution*, y otro a la planificación con varios robots. Esta lección cubre esa parte, que no estaba en Learn:\n\n1. **Cómo se arma el grafo**: grillas, retículas de estados y grafos implícitos.\n2. **A\\* ponderado**: inflar la heurística para planificar más rápido, con una cota demostrada de cuánto peor puede salir el camino.\n3. **ARA\\***: un planificador *anytime* que entrega un camino enseguida y lo va mejorando sin rehacer el trabajo.\n4. **D\\* Lite**: replanificar de manera **incremental** cuando cambia el mapa.\n5. **LRTA\\***: búsqueda **en tiempo real**, cuando solo podés pensar unos pocos pasos antes de moverte.\n6. **Varios robots**: espacio conjunto, planificación priorizada y **Conflict-Based Search (CBS)**.\n\nLos planificadores por muestreo para espacios continuos (PRM, RRT y RRT\\*) están en C-12102 y C-12204; la planificación bajo incertidumbre con MDP y POMDP, en L-014 y L-620; la planificación simbólica con PDDL, en L-007. Acá todo corre en Python puro sobre el mismo mapa de 12 × 20 celdas."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Primero, el grafo: grillas, retículas y grafos implícitos",
+      "md": "Ningún algoritmo de búsqueda trabaja sobre el mundo: trabaja sobre un **grafo** que lo representa. La clase de representaciones de 16-350 distingue tres familias:\n\n- **Grafos de esqueleto**: pocos nodos en lugares clave (por ejemplo, el grafo de visibilidad entre las esquinas de los obstáculos). Son chicos, pero cuesta construirlos en espacios de muchas dimensiones.\n- **Grillas**: dividís el espacio en celdas y conectás cada una con 4 u 8 vecinas. Son simples y es fácil marcar una celda como ocupada cuando el sensor la ve; por eso las usamos en esta lección. Su defecto: el camino sale en escalones que un auto no puede seguir.\n- **Retículas de estados** (*state lattices*): el estado incluye la orientación (y a veces la velocidad), y las aristas son **primitivas de movimiento** precalculadas que el vehículo sí puede ejecutar (avanzar recto, girar con radio mínimo, retroceder). Todo camino del grafo es ejecutable.\n\nAdemás, el grafo casi nunca se guarda entero: es **implícito**. Se generan los sucesores de un estado recién cuando el algoritmo lo expande. Con un brazo de 7 articulaciones discretizadas en 100 valores cada una hay 100⁷ = 10¹⁴ estados: nadie los guarda en memoria, pero A* puede recorrer los que necesita.\n\nUna última decisión de modelado que usa todo el bloque: la **suposición de espacio libre** (*freespace assumption*). Lo que el robot todavía no vio se considera transitable hasta que un sensor diga lo contrario. Así se puede planificar desde el primer segundo, a cambio de replanificar cada vez que aparece algo."
+    },
+    {
+      "tipo": "analogia",
+      "titulo": "El GPS que recalcula",
+      "md": "Cuando te equivocás de salida en la autopista, el GPS no vuelve a calcular el viaje desde tu casa: ya sabe casi todo lo que necesita y recalcula solo lo que cambió. Y si el viaje es largo, primero te dice \"seguí derecho\" y mientras manejás afina la ruta. **D\\* Lite** es el recálculo que reusa lo sabido; **ARA\\*** es el \"seguí derecho que ya te digo algo mejor\"."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Planificar, ejecutar y replanificar",
+      "mermaid": "flowchart TD\n  A[\"Mapa actual: lo visto y espacio libre supuesto\"] --> B{\"¿Cuánto tiempo hay para pensar?\"}\n  B -- poco --> C[\"LRTA*: unos pasos de búsqueda y moverse\"]\n  B -- algo --> D[\"ARA*: primer camino con ε grande, después mejorarlo\"]\n  B -- el mapa cambia seguido --> E[\"D* Lite: reusar la búsqueda anterior\"]\n  C --> F[\"Ejecutar un tramo\"]\n  D --> F\n  E --> F\n  F --> G[\"Sensores: celdas nuevas ocupadas o libres\"]\n  G --> A",
+      "pie": "El ciclo de 16-350: el plan nunca es definitivo, y cada algoritmo responde a una restricción distinta de tiempo o de cambio."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "A* ponderado: cambiar calidad por tiempo",
+      "md": "A* ordena por f(s) = g(s) + h(s), donde g es lo ya recorrido y h lo que estimás que falta. Con una heurística admisible expande, en el peor caso, todo estado con f menor que el costo óptimo C\\*: en un mapa grande, muchísimos.\n\nEl **A\\* ponderado** (*weighted A\\**) multiplica la heurística por un factor ε ≥ 1. Un estado cerca de la meta (h chica) pasa adelante de uno barato pero lejano, así que la búsqueda corre más derecho hacia la meta, como una búsqueda voraz. Con ε = 1 es A\\*; con ε muy grande se parece a la búsqueda voraz de L-003.\n\nLo valioso es que no se pierde el control: **si h es consistente, el camino que devuelve cuesta como mucho ε veces el óptimo**. La idea de la demostración: sea s\\* el primer estado del camino óptimo que sigue en ABIERTOS cuando sale la meta. Ese estado tiene g(s\\*) igual a su costo óptimo, así que su clave cumple g(s\\*) + ε·h(s\\*) ≤ ε·(g(s\\*) + h(s\\*)) ≤ ε·C\\*. La meta salió antes que s\\*, de modo que su g (que es su clave, porque h(meta) = 0) es menor o igual que esa cantidad: g(meta) ≤ ε·C\\*.\n\nLa cota es un techo, no una predicción: en la práctica el camino suele salir bastante mejor que ε·C\\*. Lo que sí cae fuerte es la cantidad de expansiones."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "Clave del A* ponderado y su cota",
+      "tex": "f_\\varepsilon(s) = g(s) + \\varepsilon\\, h(s), \\quad \\varepsilon \\ge 1 \\qquad\\Longrightarrow\\qquad \\text{costo}(\\pi_\\varepsilon) \\;\\le\\; \\varepsilon \\cdot C^{*} \\quad (h \\text{ consistente})",
+      "pie": "C* es el costo del camino óptimo. Con ε = 1 se recupera A* y su garantía de optimalidad."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: por qué ε cambia el orden",
+      "md": "Dos estados esperan en ABIERTOS. X ya recorrió g = 12 y le faltan h = 4; Y recorrió g = 6 y le faltan h = 8.",
+      "pasos": [
+        "**Con ε = 1 (A\\*).** f(X) = 12 + 4 = 16 y f(Y) = 6 + 8 = 14. Sale primero Y: es el que promete el camino total más barato.",
+        "**Con ε = 2,5.** f(X) = 12 + 2,5·4 = 22 y f(Y) = 6 + 2,5·8 = 26. Ahora sale primero X, el que está más cerca de la meta aunque haya gastado más.",
+        "**Qué ganamos.** Si X lleva a la meta por un camino razonable, la búsqueda termina sin abrir todo lo que hay alrededor de Y.",
+        "**Qué arriesgamos.** Si por Y se llegaba en 6 + 8 = 14 y por X en 16, aceptamos un camino 16/14 ≈ 1,14 veces el óptimo. La cota garantiza que nunca va a pasar de 2,5 veces.",
+        "**Chequeo con el mapa de la lección.** El óptimo cuesta 32. Con ε = 1,5 la cota permite hasta 48; el código de abajo encuentra 36 (1,12 veces el óptimo) expandiendo 129 celdas en lugar de 151."
+      ]
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "A* ponderado sobre el mismo mapa con cuatro valores de ε",
+      "lenguaje": "python",
+      "codigo": "import heapq\nMAPA = [\n    \"...#.......#..###..#\",\n    \"##..#.#....###....#.\",\n    \".##.........#.......\",\n    \"....#.........##.###\",\n    \"S.#...###.#......#..\",\n    \"......#.###.....#...\",\n    \"....#...#.#..#.#..#.\",\n    \"#.##....#....#..##.#\",\n    \"..#....##.#.#...#.#.\",\n    \"..........#.#.#.#..G\",\n    \"#.....#......#...#..\",\n    \"#......##.....#.....\",\n]\nS = next((f, c) for f, fila in enumerate(MAPA) for c, ch in enumerate(fila) if ch == \"S\")\nG = next((f, c) for f, fila in enumerate(MAPA) for c, ch in enumerate(fila) if ch == \"G\")\nBLOQ = set()\n\ndef vecinos(p):\n    f, c = p\n    for df, dc in ((1, 0), (-1, 0), (0, 1), (0, -1)):\n        t = (f + df, c + dc)\n        if 0 <= t[0] < len(MAPA) and 0 <= t[1] < len(MAPA[0]) and MAPA[t[0]][t[1]] != \"#\" and t not in BLOQ:\n            yield t, 1\n\ndef manhattan(p, q):\n    return abs(p[0] - q[0]) + abs(p[1] - q[1])\n\ndef a_ponderado(eps):\n    g = {S: 0}\n    abiertos = [(eps * manhattan(S, G), S)]\n    cerrados = set()\n    while abiertos:\n        _, s = heapq.heappop(abiertos)\n        if s in cerrados:\n            continue\n        cerrados.add(s)\n        if s == G:\n            return g[G], len(cerrados)\n        for t, costo in vecinos(s):\n            if g[s] + costo < g.get(t, float(\"inf\")):\n                g[t] = g[s] + costo\n                heapq.heappush(abiertos, (g[t] + eps * manhattan(t, G), t))\n\noptimo, _ = a_ponderado(1.0)\nprint(\"eps  costo  expansiones  costo/óptimo\")\nfor eps in (1.0, 1.5, 2.5, 5.0):\n    costo, exp = a_ponderado(eps)\n    print(f\"{eps:3.1f}  {costo:5d}  {exp:11d}  {costo / optimo:12.2f}  (cota: {eps})\")",
+      "salida": "eps  costo  expansiones  costo/óptimo\n1.0     32          151          1.00  (cota: 1.0)\n1.5     36          129          1.12  (cota: 1.5)\n2.5     38           62          1.19  (cota: 2.5)\n5.0     38           54          1.19  (cota: 5.0)",
+      "pie": "Grilla 4-conectada con costo 1 por paso y heurística de Manhattan, que es consistente. Las cuatro filas respetan la cota costo ≤ ε·32."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Expansiones y costo del camino según ε",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "ε = 1",
+            "ε = 1,5",
+            "ε = 2,5",
+            "ε = 5"
+          ],
+          "datasets": [
+            {
+              "label": "Celdas expandidas",
+              "data": [
+                151,
+                129,
+                62,
+                54
+              ]
+            },
+            {
+              "label": "Costo del camino",
+              "data": [
+                32,
+                36,
+                38,
+                38
+              ]
+            }
+          ]
+        },
+        "options": {
+          "plugins": {
+            "legend": {
+              "position": "bottom"
+            }
+          }
+        }
+      },
+      "pie": "Calculado con el código anterior. Con ε = 2,5 la búsqueda expande menos de la mitad de las celdas y el camino sale apenas 19 % más largo; subir ε a 5 casi no ahorra más."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "ARA*: un camino ya, y mejor si hay tiempo",
+      "md": "Si el robot tiene que moverse ya, conviene un ε grande; si le sobra tiempo, uno chico. Un planificador **anytime** resuelve el dilema: entrega una solución enseguida y la mejora mientras le dejen pensar.\n\nLa versión ingenua (el \"hombre de paja\" de la clase) corre A\\* ponderado con ε = 2,5, después con 1,5, después con 1, cada vez desde cero. Funciona, pero repite casi todo el trabajo. **ARA\\*** (Likhachev, Gordon y Thrun, NeurIPS 2003) reusa lo calculado. Para eso cada estado guarda dos valores:\n\n- **g(s)**: el mejor costo conocido para llegar a s.\n- **v(s)**: el valor que tenía g(s) la última vez que s se expandió (infinito si nunca se expandió).\n\nUn estado es **sobreconsistente** cuando v(s) > g(s): encontramos un camino mejor hacia él y todavía no se lo contamos a sus vecinos. A\\* puede reescribirse como \"expandir estados sobreconsistentes en orden de f\". ARA\\* hace eso con tres conjuntos:\n\n1. **ABIERTOS**: los sobreconsistentes que se pueden expandir en esta vuelta, ordenados por g + ε·h.\n2. **CERRADOS**: los ya expandidos en esta vuelta. Cada estado se expande **una sola vez por vuelta**; eso mantiene la cota de ε.\n3. **INCONS**: estados que se volvieron sobreconsistentes después de expandirse en esta vuelta. No se reabren ahora, pero no se olvidan.\n\nCada vuelta termina cuando la clave de la meta ya no supera la menor clave de ABIERTOS, publica el camino (garantizado ε-subóptimo), baja ε y arranca la siguiente con ABIERTOS ∪ INCONS. Los g de todos los demás estados siguen valiendo, y por eso las vueltas siguientes son baratas. En el ejemplo de la clase, la serie ingenua suma 48 expansiones y ARA\\* 23, con los mismos caminos."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "ARA* contra repetir A* ponderado desde cero",
+      "lenguaje": "python",
+      "codigo": "import heapq\nMAPA = [\n    \"...#.......#..###..#\",\n    \"##..#.#....###....#.\",\n    \".##.........#.......\",\n    \"....#.........##.###\",\n    \"S.#...###.#......#..\",\n    \"......#.###.....#...\",\n    \"....#...#.#..#.#..#.\",\n    \"#.##....#....#..##.#\",\n    \"..#....##.#.#...#.#.\",\n    \"..........#.#.#.#..G\",\n    \"#.....#......#...#..\",\n    \"#......##.....#.....\",\n]\nS = next((f, c) for f, fila in enumerate(MAPA) for c, ch in enumerate(fila) if ch == \"S\")\nG = next((f, c) for f, fila in enumerate(MAPA) for c, ch in enumerate(fila) if ch == \"G\")\nBLOQ = set()\n\ndef vecinos(p):\n    f, c = p\n    for df, dc in ((1, 0), (-1, 0), (0, 1), (0, -1)):\n        t = (f + df, c + dc)\n        if 0 <= t[0] < len(MAPA) and 0 <= t[1] < len(MAPA[0]) and MAPA[t[0]][t[1]] != \"#\" and t not in BLOQ:\n            yield t, 1\n\ndef manhattan(p, q):\n    return abs(p[0] - q[0]) + abs(p[1] - q[1])\nINF = float(\"inf\")\nh = lambda s: manhattan(s, G)\n\ndef a_ponderado(eps):  # el \"hombre de paja\": cada corrida arranca de cero\n    g, abiertos, cerrados = {S: 0}, [(eps * h(S), S)], set()\n    while abiertos:\n        _, s = heapq.heappop(abiertos)\n        if s in cerrados:\n            continue\n        cerrados.add(s)\n        if s == G:\n            return g[G], len(cerrados)\n        for t, c in vecinos(s):\n            if g[s] + c < g.get(t, INF):\n                g[t] = g[s] + c\n                heapq.heappush(abiertos, (g[t] + eps * h(t), t))\n\ndef ara(epsilons):\n    g, v = {S: 0}, {}          # v(s): el g que tenía s la última vez que se expandió\n    abiertos = {S}             # estados sobreconsistentes: v(s) > g(s)\n    resultados = []\n    for eps in epsilons:\n        cerrados, incons, exp = set(), set(), 0\n        clave = lambda s: g.get(s, INF) + eps * h(s)\n        heap = [(clave(s), s) for s in abiertos]\n        heapq.heapify(heap)\n        # ComputePathWithReuse: seguir mientras f(G) > el menor f de ABIERTOS\n        while heap and g.get(G, INF) > heap[0][0]:\n            k, s = heapq.heappop(heap)\n            if s not in abiertos or k != clave(s):\n                continue                       # entrada vieja del heap\n            abiertos.discard(s)\n            v[s] = g[s]\n            cerrados.add(s)\n            exp += 1\n            for t, c in vecinos(s):\n                if g[s] + c < g.get(t, INF):\n                    g[t] = g[s] + c\n                    if t not in cerrados:\n                        abiertos.add(t)\n                        heapq.heappush(heap, (clave(t), t))\n                    else:\n                        incons.add(t)          # ya expandido en esta vuelta: queda para la próxima\n        resultados.append((eps, g[G], exp))\n        abiertos |= incons\n    return resultados\n\neps_seq = (2.5, 1.5, 1.0)\ntotal_paja = 0\nprint(\"eps   paja: costo exp   ARA*: costo exp\")\nfor (eps, costo_ara, exp_ara) in ara(eps_seq):\n    costo_paja, exp_paja = a_ponderado(eps)\n    total_paja += exp_paja\n    print(f\"{eps:3.1f}         {costo_paja:3d} {exp_paja:4d}         {costo_ara:3d} {exp_ara:4d}\")\nprint(\"total de expansiones: paja\", total_paja, \"| ARA*\", sum(r[2] for r in ara(eps_seq)))",
+      "salida": "eps   paja: costo exp   ARA*: costo exp\n2.5          38   62          38   61\n1.5          36  129          38   47\n1.0          32  151          32   81\ntotal de expansiones: paja 342 | ARA* 189",
+      "pie": "El heap puede tener entradas viejas (un estado cuya g bajó después de insertarlo); se descartan al sacarlas comparando la clave. En la vuelta de ε = 1,5 ARA* se queda con el camino de 38, que respeta la cota (≤ 48); en la de ε = 1 llega al óptimo de 32."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "D* Lite: replanificar reusando la búsqueda anterior",
+      "md": "Ahora el problema es otro: el mapa cambia. El robot avanza, el láser le muestra una celda ocupada y el plan deja de servir. Rehacer A\\* desde cero cada vez desperdicia trabajo, porque casi todos los costos siguen iguales. La **búsqueda heurística incremental** corrige solo lo que el cambio afecta.\n\n**D\\* Lite** (Koenig y Likhachev, AAAI 2002) tiene dos ideas:\n\n1. **Buscar hacia atrás, desde la meta hacia el robot.** Así los valores g son distancias *hasta la meta*, que no cambian cuando el robot se mueve. Lo único que cambia al moverse es la heurística, y se corrige con un acumulador km sin reordenar la cola.\n2. **Dos estimaciones por estado.** g(s) es la que se usó la última vez; **rhs(s)** es la que miran sus vecinos ahora, a un paso: rhs(s) = mín sobre los sucesores s' de c(s, s') + g(s'). Si g = rhs, el estado es **consistente**. Si g > rhs, es **sobreconsistente** (apareció un camino mejor): se fija g = rhs. Si g < rhs, es **subconsistente** (el costo subió, por ejemplo porque se cerró una puerta): se pone g = ∞ y se propaga.\n\nCuando una celda se ocupa, solo se recalcula rhs en ella y en sus vecinas; esos estados entran a la cola y la búsqueda arregla la parte del árbol que pasaba por ahí. Lo que no dependía de esa celda no se toca. La cola se ordena con una clave de dos números (abajo) y el ciclo termina cuando la posición del robot queda consistente y nada en la cola puede mejorarla.\n\n¿Cuándo gana más? Cuando el cambio está **cerca del robot**, que es justamente donde lo ven los sensores: los estados afectados son pocos porque la búsqueda viene desde la meta. En las pruebas del paper, D\\* Lite expandió más de siete veces menos vértices que A\\* desde cero en grillas uniformes."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "Las dos estimaciones de D* Lite y la clave de la cola",
+      "tex": "rhs(s) = \\min_{s' \\in \\mathrm{Succ}(s)} \\big( c(s, s') + g(s') \\big), \\qquad k(s) = \\Big[\\, \\min\\big(g(s), rhs(s)\\big) + h(s_{\\text{robot}}, s) + k_m \\;;\\; \\min\\big(g(s), rhs(s)\\big) \\Big]",
+      "pie": "rhs(meta) = 0. Las claves se comparan en orden lexicográfico. k_m suma la heurística entre la posición vieja y la nueva del robot cada vez que se mueve (con el robot quieto vale 0)."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "D* Lite con el robot quieto: tres celdas que aparecen ocupadas",
+      "lenguaje": "python",
+      "codigo": "import heapq\nMAPA = [\n    \"...#.......#..###..#\",\n    \"##..#.#....###....#.\",\n    \".##.........#.......\",\n    \"....#.........##.###\",\n    \"S.#...###.#......#..\",\n    \"......#.###.....#...\",\n    \"....#...#.#..#.#..#.\",\n    \"#.##....#....#..##.#\",\n    \"..#....##.#.#...#.#.\",\n    \"..........#.#.#.#..G\",\n    \"#.....#......#...#..\",\n    \"#......##.....#.....\",\n]\nS = next((f, c) for f, fila in enumerate(MAPA) for c, ch in enumerate(fila) if ch == \"S\")\nG = next((f, c) for f, fila in enumerate(MAPA) for c, ch in enumerate(fila) if ch == \"G\")\nBLOQ = set()\n\ndef vecinos(p):\n    f, c = p\n    for df, dc in ((1, 0), (-1, 0), (0, 1), (0, -1)):\n        t = (f + df, c + dc)\n        if 0 <= t[0] < len(MAPA) and 0 <= t[1] < len(MAPA[0]) and MAPA[t[0]][t[1]] != \"#\" and t not in BLOQ:\n            yield t, 1\n\ndef manhattan(p, q):\n    return abs(p[0] - q[0]) + abs(p[1] - q[1])\nINF = float(\"inf\")\n\nclass DStarLiteSinMover:\n    \"\"\"D* Lite con el robot quieto (km = 0): busca desde la meta hacia el robot.\"\"\"\n    def __init__(self, robot, meta):\n        self.robot, self.meta = robot, meta\n        self.g, self.rhs = {}, {meta: 0}\n        self.heap, self.exp = [], 0\n        heapq.heappush(self.heap, (self.clave(meta), meta))\n\n    def G(self, s): return self.g.get(s, INF)\n    def RHS(self, s): return self.rhs.get(s, INF)\n    def clave(self, s):\n        m = min(self.G(s), self.RHS(s))\n        return (m + manhattan(self.robot, s), m)\n\n    def actualizar(self, u):\n        if u != self.meta:   # rhs: lo mejor que ofrecen los vecinos, mirando un paso\n            self.rhs[u] = INF if u in BLOQ else min((self.G(t) + c for t, c in vecinos(u)), default=INF)\n        if self.G(u) != self.RHS(u):            # inconsistente: a la cola\n            heapq.heappush(self.heap, (self.clave(u), u))\n\n    def calcular(self):\n        while self.heap and (self.heap[0][0] < self.clave(self.robot) or self.RHS(self.robot) != self.G(self.robot)):\n            k, u = heapq.heappop(self.heap)\n            if self.G(u) == self.RHS(u) or k != self.clave(u):\n                continue                        # entrada vieja\n            self.exp += 1\n            if self.G(u) > self.RHS(u):         # sobreconsistente: fijar g\n                self.g[u] = self.RHS(u)\n                for t, _ in vecinos(u):\n                    self.actualizar(t)\n            else:                               # subconsistente: el costo subió, abrir g y propagar\n                self.g[u] = INF\n                for t, _ in list(vecinos(u)) + [(u, 0)]:\n                    self.actualizar(t)\n\n    def camino(self):\n        s, ruta = self.robot, [self.robot]\n        while s != self.meta:\n            s = min(vecinos(s), key=lambda tc: self.G(tc[0]) + tc[1])[0]\n            ruta.append(s)\n        return ruta\n\ndef a_estrella_desde_cero():\n    g, abiertos, cerrados = {S: 0}, [(manhattan(S, G), S)], set()\n    while abiertos:\n        _, s = heapq.heappop(abiertos)\n        if s in cerrados: continue\n        cerrados.add(s)\n        if s == G: return g[G], len(cerrados)\n        for t, c in vecinos(s):\n            if g[s] + c < g.get(t, INF):\n                g[t] = g[s] + c\n                heapq.heappush(abiertos, (g[t] + manhattan(t, G), t))\n\nplan = DStarLiteSinMover(S, G)\nplan.calcular()\nruta = plan.camino()\nprint(\"plan inicial: costo\", plan.G(S), \"| expansiones\", plan.exp)\n\nfor k, celda in enumerate([(4, 4), (3, 11), (7, 9)], 1):   # celdas que el sensor descubre ocupadas\n    plan.exp = 0\n    vecinas = [t for t, _ in vecinos(celda)]\n    BLOQ.add(celda)                             # el sensor descubre un obstáculo\n    for u in [celda] + vecinas:\n        plan.actualizar(u)\n    plan.calcular()\n    costo_cero, exp_cero = a_estrella_desde_cero()\n    nuevo = DStarLiteSinMover(S, G)\n    nuevo.calcular()\n    print(f\"obstáculo {k} en {celda}: costo {plan.G(S)} | reusando: {plan.exp} exp. | \"\n          f\"misma búsqueda de cero: {nuevo.exp} | A* de cero: {exp_cero} (costo {costo_cero})\")\n    ruta = plan.camino()",
+      "salida": "plan inicial: costo 32 | expansiones 76\nobstáculo 1 en (4, 4): costo 32 | reusando: 3 exp. | misma búsqueda de cero: 75 | A* de cero: 150 (costo 32)\nobstáculo 2 en (3, 11): costo 36 | reusando: 73 exp. | misma búsqueda de cero: 86 | A* de cero: 140 (costo 36)\nobstáculo 3 en (7, 9): costo 38 | reusando: 80 exp. | misma búsqueda de cero: 92 | A* de cero: 139 (costo 38)",
+      "pie": "La primera celda queda pegada al robot y el arreglo cuesta 3 expansiones; las otras dos suben el costo del camino (de 32 a 36 y a 38) y reusar sigue ahorrando frente a la misma búsqueda desde cero. La comparación justa es con la columna del medio, que busca en la misma dirección; A* desde cero va hacia adelante y expande más en este mapa."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Búsqueda en tiempo real: LRTA*",
+      "md": "A veces ni siquiera hay tiempo para un plan completo: el robot tiene un presupuesto fijo de cómputo por paso (un videojuego con cientos de personajes, un dron chico). La **búsqueda heurística en tiempo real** planifica unos pocos estados, se mueve y repite.\n\n**LRTA\\*** (*Learning Real-Time A\\**, de Korf) hace, en cada paso:\n\n1. **Expandir** N estados alrededor del robot (con N = 1, solo mirar sus vecinos).\n2. **Actualizar** la heurística de lo expandido: h(s) ← mín sobre los vecinos de c(s, s') + h(s'). Es una cuenta de programación dinámica, la misma idea que la iteración de valores de L-014.\n3. **Moverse** hacia el estado más prometedor y repetir.\n\nEl paso 2 es el que **aprende**: si el robot entra a un callejón sin salida, las h del callejón suben hasta que deja de ser atractivo. Las h siguen siendo admisibles y consistentes y solo crecen. Con costos positivos, grafo finito, acciones reversibles y la meta alcanzable, el robot llega en una cantidad finita de pasos; y si repetís el viaje conservando las h, termina yendo por el camino óptimo.\n\nEl precio: el primer viaje puede ser muy largo (el robot oscila mientras \"llena\" los pozos de la heurística). Con N más grande cada paso piensa más y el recorrido mejora. La variante RTAA\\* evita la programación dinámica y actualiza todo en una pasada, más rápido pero con una heurística menos informada."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "LRTA* con N = 1: sesenta viajes por el mismo mapa",
+      "lenguaje": "python",
+      "codigo": "MAPA = [\n    \"...#.......#..###..#\",\n    \"##..#.#....###....#.\",\n    \".##.........#.......\",\n    \"....#.........##.###\",\n    \"S.#...###.#......#..\",\n    \"......#.###.....#...\",\n    \"....#...#.#..#.#..#.\",\n    \"#.##....#....#..##.#\",\n    \"..#....##.#.#...#.#.\",\n    \"..........#.#.#.#..G\",\n    \"#.....#......#...#..\",\n    \"#......##.....#.....\",\n]\nS = next((f, c) for f, fila in enumerate(MAPA) for c, ch in enumerate(fila) if ch == \"S\")\nG = next((f, c) for f, fila in enumerate(MAPA) for c, ch in enumerate(fila) if ch == \"G\")\nBLOQ = set()\n\ndef vecinos(p):\n    f, c = p\n    for df, dc in ((1, 0), (-1, 0), (0, 1), (0, -1)):\n        t = (f + df, c + dc)\n        if 0 <= t[0] < len(MAPA) and 0 <= t[1] < len(MAPA[0]) and MAPA[t[0]][t[1]] != \"#\" and t not in BLOQ:\n            yield t, 1\n\ndef manhattan(p, q):\n    return abs(p[0] - q[0]) + abs(p[1] - q[1])\n\nh = {}                                   # lo aprendido: arranca en Manhattan\nH = lambda s: h.get(s, manhattan(s, G))\n\ndef un_viaje(limite=10_000):\n    s, pasos = S, 0\n    while s != G and pasos < limite:\n        # mirar un paso: el mejor vecino según costo + h\n        mejor, f = min(((t, c + H(t)) for t, c in vecinos(s)), key=lambda x: x[1])\n        h[s] = max(H(s), f)              # actualizar: h(s) = min_t c(s,t) + h(t)\n        s, pasos = mejor, pasos + 1\n    return pasos\n\npasos = [un_viaje() for _ in range(60)]\nfor v in (1, 2, 3, 5, 10, 20, 30, 40, 50, 60):\n    print(f\"viaje {v:2d}: {pasos[v - 1]:3d} pasos (óptimo 32)\")\nult = max(i for i, p in enumerate(pasos) if p != 32) + 2\nprint(\"desde el viaje\", ult, \"va siempre por el óptimo; h(S) aprendida =\", H(S), \"(Manhattan daba\", manhattan(S, G), \")\")",
+      "salida": "viaje  1: 100 pasos (óptimo 32)\nviaje  2:  60 pasos (óptimo 32)\nviaje  3:  52 pasos (óptimo 32)\nviaje  5:  68 pasos (óptimo 32)\nviaje 10:  56 pasos (óptimo 32)\nviaje 20:  38 pasos (óptimo 32)\nviaje 30:  40 pasos (óptimo 32)\nviaje 40:  32 pasos (óptimo 32)\nviaje 50:  32 pasos (óptimo 32)\nviaje 60:  32 pasos (óptimo 32)\ndesde el viaje 40 va siempre por el óptimo; h(S) aprendida = 32 (Manhattan daba 24 )",
+      "pie": "Cada viaje conserva las h aprendidas en los anteriores. El primero da 100 pasos para un camino óptimo de 32; desde el viaje 40 sigue siempre el óptimo y h(S) llega a 32, el costo real."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Pasos por viaje de LRTA* mientras aprende la heurística",
+      "chart": {
+        "type": "line",
+        "data": {
+          "labels": [
+            "1",
+            "2",
+            "3",
+            "5",
+            "10",
+            "20",
+            "30",
+            "40",
+            "50",
+            "60"
+          ],
+          "datasets": [
+            {
+              "label": "Pasos de LRTA*",
+              "data": [
+                100,
+                60,
+                52,
+                68,
+                56,
+                38,
+                40,
+                32,
+                32,
+                32
+              ]
+            },
+            {
+              "label": "Camino óptimo",
+              "data": [
+                32,
+                32,
+                32,
+                32,
+                32,
+                32,
+                32,
+                32,
+                32,
+                32
+              ]
+            }
+          ]
+        },
+        "options": {
+          "plugins": {
+            "legend": {
+              "position": "bottom"
+            }
+          }
+        }
+      },
+      "pie": "Calculado con el código anterior (viajes elegidos). No baja de forma monótona: aprender en un lugar puede hacer que el robot explore otro, pero la heurística solo crece y el recorrido converge al óptimo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Varios robots: espacio conjunto, prioridades y CBS",
+      "md": "Con N robots en el mismo depósito, cada uno con su camino más corto, lo más probable es que choquen. Hay tres maneras de encararlo:\n\n- **Espacio conjunto.** Un estado es la posición de *todos* los robots y una acción mueve a todos a la vez. A\\* sobre ese grafo da el plan óptimo, pero el tamaño explota: con V celdas hay V^N estados y, en una grilla con 4 movimientos más esperar, 5^N acciones por estado. Sirve para 2 o 3 robots.\n- **Planificación priorizada.** Se ordenan los robots; cada uno planifica en el espacio (celda, tiempo) esquivando los caminos ya fijados de los anteriores. Es rápida y muy usada, pero no es completa ni óptima: el resultado depende del orden, y con un orden malo puede no encontrar nada.\n- **Conflict-Based Search (CBS)** (Sharon, Stern, Felner y Sturtevant, *Artificial Intelligence*, 2015). Tiene dos niveles. Abajo, cada robot planifica solo, ignorando a los demás pero respetando sus **restricciones** (\"el robot A no puede estar en la celda v en el tiempo t\"). Arriba, un **árbol de restricciones**: la raíz no tiene ninguna; se toma el nodo de menor costo total, se busca el primer **conflicto** (dos robots en la misma celda al mismo tiempo, o intercambiando lugares) y se abren dos hijos, uno que le prohíbe ese lugar a un robot y otro que se lo prohíbe al otro. Solo se recalcula el camino del robot restringido.\n\nComo el árbol se recorre de menor a mayor costo y cada nodo es una cota inferior de lo que hay debajo, el primer nodo sin conflictos es **óptimo** para la suma de costos. CBS brilla en mapas con **cuellos de botella** (pocos conflictos que se resuelven rápido) y sufre en espacios abiertos con muchos robots, donde los conflictos se multiplican: en el ejemplo abierto del paper CBS necesita 54 expansiones de bajo nivel contra 8 nodos de A\\*."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Cuánto crece el espacio conjunto (grilla de 100 celdas libres)",
+      "columnas": [
+        "Robots N",
+        "Estados V^N",
+        "Acciones por estado 5^N"
+      ],
+      "filas": [
+        [
+          "1",
+          "100",
+          "5"
+        ],
+        [
+          "2",
+          "10.000",
+          "25"
+        ],
+        [
+          "3",
+          "1.000.000",
+          "125"
+        ],
+        [
+          "5",
+          "10.000.000.000",
+          "3.125"
+        ],
+        [
+          "10",
+          "10²⁰",
+          "9.765.625"
+        ]
+      ],
+      "pie": "Calculado: V = 100 y 5 movimientos por robot (cuatro direcciones y esperar). Por eso el espacio conjunto queda para equipos muy chicos."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Dos robots en un pasillo con un bolsillo: priorizado contra CBS",
+      "lenguaje": "python",
+      "codigo": "import heapq, itertools\n\nMAPA = [\"......\",\n        \"##.###\"]          # un pasillo con un solo bolsillo, abajo de la columna 2\nINICIO = {\"A\": (0, 0), \"B\": (0, 5)}\nMETA = {\"A\": (0, 5), \"B\": (0, 0)}\nHORIZONTE = 20\n\ndef movs(p):\n    f, c = p\n    for df, dc in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)):   # (0, 0) = esperar\n        t = (f + df, c + dc)\n        if 0 <= t[0] < len(MAPA) and 0 <= t[1] < len(MAPA[0]) and MAPA[t[0]][t[1]] != \"#\":\n            yield t\n\ndef bajo_nivel(agente, restr):\n    \"\"\"Camino más corto en (celda, tiempo) que respeta las restricciones del agente.\"\"\"\n    ini, meta = INICIO[agente], META[agente]\n    vert = {(c, t) for (a, c, t) in restr if a == agente and not isinstance(c[0], tuple)}\n    aris = {(c, t) for (a, c, t) in restr if a == agente and isinstance(c[0], tuple)}\n    ultima = max([t for (_, t) in vert if _ == meta] + [0])\n    cola, visto = [(0, ini, [ini])], {(ini, 0)}\n    while cola:\n        t, p, camino = heapq.heappop(cola)\n        if p == meta and t >= ultima:\n            return camino\n        if t >= HORIZONTE:\n            continue\n        for q in movs(p):\n            if (q, t + 1) in vert or ((p, q), t + 1) in aris or (q, t + 1) in visto:\n                continue\n            visto.add((q, t + 1))\n            heapq.heappush(cola, (t + 1, q, camino + [q]))\n    return None\n\npos = lambda camino, t: camino[min(t, len(camino) - 1)]   # al llegar, se queda en la meta\ncosto = lambda sol: sum(len(c) - 1 for c in sol.values())\n\ndef primer_conflicto(sol):\n    for a, b in itertools.combinations(sol, 2):\n        for t in range(max(len(sol[a]), len(sol[b]))):\n            if pos(sol[a], t) == pos(sol[b], t):\n                return (\"vértice\", a, b, pos(sol[a], t), t)\n            if t > 0 and pos(sol[a], t) == pos(sol[b], t - 1) and pos(sol[b], t) == pos(sol[a], t - 1):\n                return (\"arista\", a, b, (pos(sol[a], t - 1), pos(sol[a], t)), t)\n    return None\n\ndef cbs():\n    raiz = {a: bajo_nivel(a, set()) for a in INICIO}\n    abiertos, contador, nodos = [(costo(raiz), 0, set(), raiz)], itertools.count(1), 0\n    while abiertos:\n        c, _, restr, sol = heapq.heappop(abiertos)\n        nodos += 1\n        conf = primer_conflicto(sol)\n        if conf is None:\n            return sol, nodos\n        tipo, a, b, lugar, t = conf\n        for agente in (a, b):          # dos hijos: le prohibimos el lugar a uno o al otro\n            if tipo == \"vértice\":\n                nueva = restr | {(agente, lugar, t)}\n            else:\n                arista = lugar if agente == a else (lugar[1], lugar[0])\n                nueva = restr | {(agente, arista, t)}\n            camino = bajo_nivel(agente, nueva)\n            if camino:\n                hijo = dict(sol, **{agente: camino})\n                heapq.heappush(abiertos, (costo(hijo), next(contador), nueva, hijo))\n    return None, nodos\n\ndef priorizado(orden):\n    \"\"\"Cada agente esquiva los caminos (en el tiempo) de los anteriores.\"\"\"\n    restr, sol = set(), {}\n    for agente in orden:\n        camino = bajo_nivel(agente, restr)\n        if camino is None:\n            return None, agente\n        sol[agente] = camino\n        for otro in INICIO:\n            if otro in sol: continue\n            for t in range(HORIZONTE + 1):\n                restr.add((otro, pos(camino, t), t))\n                if t > 0:\n                    restr.add((otro, (pos(camino, t), pos(camino, t - 1)), t))\n    return sol, None\n\nfor orden in ((\"A\", \"B\"), (\"B\", \"A\")):\n    sol, falla = priorizado(orden)\n    if falla:\n        print(\"priorizado\", \"→\".join(orden) + \": falla, el agente\", falla, \"no encuentra camino\")\n    else:\n        print(\"priorizado\", \"→\".join(orden) + \": costo total\", costo(sol))\n\nsol, nodos = cbs()\nprint(\"CBS: costo total\", costo(sol), \"| nodos del árbol de restricciones expandidos:\", nodos)\nfor a, c in sol.items():\n    print(\" \", a, \" → \".join(f\"{p[0]}{p[1]}\" for p in c))",
+      "salida": "priorizado A→B: falla, el agente B no encuentra camino\npriorizado B→A: costo total 12\nCBS: costo total 12 | nodos del árbol de restricciones expandidos: 8\n  A 00 → 01 → 02 → 12 → 02 → 03 → 04 → 05\n  B 05 → 04 → 03 → 02 → 01 → 00",
+      "pie": "El bajo nivel es una búsqueda en (celda, tiempo) con la acción de esperar. Con el orden A→B la planificación priorizada falla; con B→A funciona. CBS encuentra la solución óptima (A se mete en el bolsillo y deja pasar a B) sin depender de ningún orden."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Qué algoritmo usar",
+      "columnas": [
+        "Situación",
+        "Algoritmo",
+        "Qué garantiza"
+      ],
+      "filas": [
+        [
+          "Mapa conocido, tiempo de sobra",
+          "A* con heurística consistente",
+          "Camino óptimo"
+        ],
+        [
+          "Hay que responder ya",
+          "A* ponderado con ε > 1",
+          "Costo ≤ ε·C*"
+        ],
+        [
+          "Tiempo variable, plan mejorable",
+          "ARA*",
+          "Cada camino publicado ≤ ε·C*, y óptimo al final"
+        ],
+        [
+          "El mapa cambia mientras el robot avanza",
+          "D* Lite",
+          "Óptimo con el mapa actual, reusando la búsqueda"
+        ],
+        [
+          "Presupuesto fijo y chico por paso",
+          "LRTA*",
+          "Llega a la meta; converge al óptimo en viajes repetidos"
+        ],
+        [
+          "Espacio continuo de muchas dimensiones",
+          "PRM, RRT, RRT* (C-12102)",
+          "Completitud probabilística; RRT* asintóticamente óptimo"
+        ],
+        [
+          "Varios robots",
+          "CBS (o priorizado si alcanza)",
+          "CBS: óptimo en suma de costos; priorizado: sin garantías"
+        ]
+      ]
+    },
+    {
+      "tipo": "texto",
+      "titulo": "En robots de verdad",
+      "md": "El paper de ARA\\* lo probó en dos problemas que hoy siguen siendo los de la materia: un brazo robótico simulado, donde el espacio de configuraciones es enorme, y la planificación dinámica de un vehículo todo terreno al aire libre, que tiene que replanificar mientras se mueve. El paper de D\\* Lite remarca que D\\*, su antecesor, ya se usaba en robots reales, y por eso compara los dos en simulación. 16-350 cierra cada bloque con un caso de estudio (conducción autónoma, manipuladores móviles, cobertura y mapeo) donde estas mismas piezas se combinan: retículas de estados con primitivas de movimiento, búsqueda anytime para el tiempo real y replanificación incremental con la suposición de espacio libre.\n\nLa misma familia aparece en otros lugares de Learn: la búsqueda en tiempo real se parece a cómo juega un agente con MCTS limitado por tiempo (L-161), y los conflictos de CBS son el mismo problema de coordinación que la IA multiagente de L-116, resuelto de forma centralizada."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Errores comunes",
+      "columnas": [
+        "Error",
+        "Qué pasa",
+        "Cómo evitarlo"
+      ],
+      "filas": [
+        [
+          "Usar una heurística inconsistente con A* ponderado o ARA*",
+          "La cota ε·C* deja de valer",
+          "Usar distancias que respeten la desigualdad triangular (Manhattan en 4-conectada, octil en 8-conectada)"
+        ],
+        [
+          "Reabrir estados ya expandidos en una vuelta de ARA*",
+          "Se pierde la eficiencia y el análisis de la cota",
+          "Mandarlos a INCONS y reabrirlos en la vuelta siguiente"
+        ],
+        [
+          "Buscar hacia adelante con D* Lite",
+          "Cada paso del robot invalida los g",
+          "Buscar desde la meta: el robot solo cambia la heurística"
+        ],
+        [
+          "Replanificar por cada lectura ruidosa",
+          "El plan parpadea y el robot no avanza",
+          "Filtrar las celdas antes de declararlas ocupadas o libres"
+        ],
+        [
+          "Esperar el óptimo de LRTA* en el primer viaje",
+          "El primer recorrido puede ser varias veces más largo",
+          "Usar más expansiones por paso o conservar h entre viajes"
+        ],
+        [
+          "Planificación priorizada con un orden fijo",
+          "Puede no encontrar solución aunque exista",
+          "Probar órdenes, o usar CBS cuando importa la completitud"
+        ]
+      ]
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: el depósito que cambia",
+      "md": "Usá los códigos de la lección.",
+      "pasos": [
+        "En el código de A* ponderado probá ε = 1,2 y ε = 2. Para cada uno anotá costo, expansiones y verificá la cota.",
+        "Calculá a mano: si C* = 40 y corrés A* ponderado con ε = 1,25, ¿cuál es el peor costo posible?",
+        "En ARA*, cambiá la secuencia a (5, 3, 2, 1,5, 1). ¿Cuántas expansiones totales suma contra repetir A* ponderado desde cero?",
+        "En D* Lite agregá como cuarto obstáculo una celda que deje a la meta sin camino. ¿Qué valor queda en g del robot y qué debería hacer el robot?",
+        "En LRTA*, explicá con tus palabras por qué h(S) no puede pasar de 32.",
+        "En CBS, agregá un segundo bolsillo en la columna 4 y fijate si cambia el costo óptimo y la cantidad de nodos del árbol."
+      ]
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Solución del ejercicio",
+      "md": "Lo que tenés que encontrar:",
+      "pasos": [
+        "Cualquier ε da un costo entre 32 y ε·32; las expansiones bajan a medida que ε crece, aunque no siempre de forma pareja porque dependen de los empates.",
+        "El peor caso es 1,25 · 40 = 50.",
+        "ARA* tiene que sumar bastante menos que la serie desde cero: la primera vuelta cuesta lo mismo y las siguientes reusan los g. Corré el código para el número exacto.",
+        "g(robot) queda en infinito: no hay camino. El robot debería avisar o esperar a que el mapa cambie, nunca moverse a ciegas.",
+        "Porque LRTA* nunca sube una h por encima de c(s, s') + h(s') de algún vecino, y partiendo de valores admisibles eso mantiene cada h por debajo del costo real; el costo real desde S es 32.",
+        "El costo óptimo no puede subir (solo hay más lugares); puede bajar si alguno de los robots se desvía menos. Contá los nodos del árbol y fijate cuál de los dos bolsillos usa la solución."
+      ]
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Un robot no planifica una vez: planifica todo el tiempo. Por eso importa tanto **cuánto cuesta cada plan** como cuán bueno es. A\\* ponderado y ARA\\* cambian calidad por tiempo con una cota demostrada, D\\* Lite reusa la búsqueda cuando cambia el mapa, LRTA\\* se mueve con presupuesto fijo y aprende la heurística, y CBS coordina varios robots resolviendo solo los conflictos que aparecen."
+    }
+  ],
+  "resumen": [
+    "Un robot replanifica todo el tiempo porque el mapa es incompleto y cambia; el costo de planificar importa tanto como la calidad del plan.",
+    "El grafo puede ser una grilla, una retícula de estados con primitivas de movimiento o un grafo implícito que se genera al expandir.",
+    "El A* ponderado ordena por g + ε·h; con h consistente el camino cuesta como mucho ε veces el óptimo y se expanden muchos menos estados.",
+    "ARA* corre vueltas con ε decreciente y reusa los g; cada estado se expande una vez por vuelta y los que se desordenan van a INCONS.",
+    "D* Lite busca desde la meta, compara g con rhs y corrige solo lo que el cambio afecta; gana sobre todo cuando el cambio está cerca del robot.",
+    "LRTA* piensa unos pasos, actualiza la heurística por programación dinámica y se mueve; en viajes repetidos converge al óptimo.",
+    "Con varios robots, el espacio conjunto explota, la planificación priorizada depende del orden y CBS es óptimo resolviendo conflictos con restricciones."
+  ],
+  "glosario": [
+    {
+      "es": "Heurística consistente",
+      "en": "consistent heuristic",
+      "def": "Heurística que cumple h(s) ≤ c(s, s') + h(s') para todo vecino; garantiza las cotas de A*, A* ponderado y ARA*."
+    },
+    {
+      "es": "A* ponderado",
+      "en": "weighted A*",
+      "def": "A* con la heurística multiplicada por ε ≥ 1: expande menos y devuelve un camino que cuesta como mucho ε veces el óptimo."
+    },
+    {
+      "es": "ARA*",
+      "en": "Anytime Repairing A*",
+      "def": "Planificador anytime que publica caminos con ε decreciente reusando la búsqueda anterior."
+    },
+    {
+      "es": "D* Lite",
+      "en": "D* Lite",
+      "def": "Algoritmo de replanificación incremental que busca desde la meta y corrige solo los estados afectados por un cambio del mapa."
+    },
+    {
+      "es": "LRTA*",
+      "en": "Learning Real-Time A*",
+      "def": "Búsqueda en tiempo real que mira unos pasos, actualiza la heurística y se mueve; aprende h en viajes repetidos."
+    },
+    {
+      "es": "Conflict-Based Search",
+      "en": "Conflict-Based Search (CBS)",
+      "def": "Algoritmo óptimo para varios agentes que resuelve conflictos agregando restricciones en un árbol de búsqueda de dos niveles."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Con heurística consistente, C* = 30 y ε = 2, ¿qué garantiza el A* ponderado?",
+      "opciones": [
+        "Que el camino cuesta exactamente 60",
+        "Que el camino cuesta como mucho 60",
+        "Que expande la mitad de estados que A*",
+        "Que el camino cuesta como mucho 32"
+      ],
+      "correcta": 1,
+      "explicacion": "La cota es un techo: costo ≤ ε·C* = 60. No promete un costo exacto ni una cantidad de expansiones."
+    },
+    {
+      "pregunta": "¿Para qué sirve el conjunto INCONS en ARA*?",
+      "opciones": [
+        "Guarda los estados bloqueados por obstáculos",
+        "Guarda la heurística aprendida en cada vuelta",
+        "Guarda estados ya expandidos que mejoraron, para la vuelta siguiente",
+        "Guarda los caminos publicados en cada vuelta"
+      ],
+      "correcta": 2,
+      "explicacion": "Un estado se expande una vez por vuelta. Si después baja su g, queda sobreconsistente en INCONS y vuelve a ABIERTOS cuando baja ε."
+    },
+    {
+      "pregunta": "¿Por qué D* Lite busca desde la meta hacia el robot?",
+      "opciones": [
+        "Porque así los g no cambian cuando el robot se mueve",
+        "Porque la meta siempre tiene menos vecinos",
+        "Porque hacia atrás la heurística es exacta",
+        "Porque así evita los estados subconsistentes"
+      ],
+      "correcta": 0,
+      "explicacion": "Los g son distancias hasta la meta, que no dependen de dónde está el robot; al moverse solo cambia la heurística, corregida con k_m."
+    },
+    {
+      "pregunta": "En LRTA*, ¿qué hace que el robot salga de un callejón sin salida?",
+      "opciones": [
+        "Un reinicio aleatorio del recorrido",
+        "Que la h del callejón sube al actualizarse",
+        "Que el robot recuerda el camino completo",
+        "Que ε se reduce en cada paso del robot"
+      ],
+      "correcta": 1,
+      "explicacion": "La actualización h(s) ← mín c + h(s') sube las h del callejón hasta que otro camino se vuelve más atractivo."
+    },
+    {
+      "pregunta": "¿Qué hace CBS cuando encuentra que dos robots chocan en la celda v en el tiempo t?",
+      "opciones": [
+        "Replanifica a todos en el espacio conjunto",
+        "Le da prioridad fija al robot con id menor",
+        "Abre dos hijos, cada uno prohíbe v en t a un robot",
+        "Descarta el nodo y sigue con el siguiente"
+      ],
+      "correcta": 2,
+      "explicacion": "Cada hijo agrega una restricción a uno de los dos robots y recalcula solo ese camino; el árbol se recorre por costo total y el primer nodo sin conflictos es óptimo."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "Carnegie Mellon University: Bachelor of Science in Artificial Intelligence, currículum",
+      "url": "https://www.cs.cmu.edu/bs-in-artificial-intelligence/curriculum"
+    },
+    {
+      "nombre": "Likhachev, M.: 16-350 Planning Techniques for Robotics (CMU, primavera 2026), programa y diapositivas",
+      "url": "https://www.cs.cmu.edu/~maxim/classes/robotplanning"
+    },
+    {
+      "nombre": "Likhachev, M.: 16-350, clase Anytime Heuristic Search (diapositivas)",
+      "url": "https://www.cs.cmu.edu/~maxim/classes/robotplanning/lectures/anytimesearch_16350_sp26.pdf"
+    },
+    {
+      "nombre": "Likhachev, M.: 16-350, clase Real-time Heuristic Search (diapositivas)",
+      "url": "https://www.cs.cmu.edu/~maxim/classes/robotplanning/lectures/realtimesearch_16350_sp26.pdf"
+    },
+    {
+      "nombre": "Likhachev, M., Gordon, G. y Thrun, S. (2003). ARA*: Anytime A* with Provable Bounds on Sub-Optimality. NeurIPS 16",
+      "url": "https://proceedings.neurips.cc/paper/2003/hash/ee8fe9093fbbb687bef15a38facc44d2-Abstract.html"
+    },
+    {
+      "nombre": "Koenig, S. y Likhachev, M. (2002). D* Lite. AAAI-02",
+      "url": "https://cdn.aaai.org/AAAI/2002/AAAI02-072.pdf"
+    },
+    {
+      "nombre": "Sharon, G., Stern, R., Felner, A. y Sturtevant, N. (2015). Conflict-based search for optimal multi-agent pathfinding. Artificial Intelligence 219",
+      "url": "https://people.engr.tamu.edu/guni/pistar/Papers/CBS-AIJ15.pdf"
+    }
+  ],
+  "verificado": "2026-12-26"
+}

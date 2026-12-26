@@ -10,6 +10,13 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [2.1.0] - 2026-12-26
+
+### Agregado
+- **Revisión del Programa de Estudio Learn, grado (segunda parte)**: revisados 134 temas de CME295 de Stanford y de la Licenciatura en IA de CMU. Más de 50 temas que apuntaban a lecciones equivocadas o incompletas ahora enlazan las que los desarrollan.
+- **4 lecciones nuevas del Programa de Estudio Learn**: algoritmos paralelos: trabajo y profundidad, teorema de Brent y scan (L-801), planificación de caminos: A* ponderado, ARA*, D* Lite y multirrobot (L-823), aprendizaje, juegos y optimización: arrepentimiento, equilibrio correlacionado, Stackelberg (L-824) y visión física: radiometría, estéreo fotométrico y forma a partir del sombreado (L-825).
+- **Lecciones ampliadas**: L-072 (diagnóstico de regresión), L-079, L-081, L-087 (inducción estructural e inferencia de tipos), L-040 (VAE lineal), L-055 (I-JEPA y RT-2), L-033, L-043 y L-101. 14 preguntas nuevas en el examen final y 18 términos nuevos en el diccionario.
+
 ## [2.0.2] - 2026-12-26
 
 ### Agregado

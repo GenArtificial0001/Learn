@@ -299,6 +299,30 @@
       "md": "- **Composicionalidad**: CLIP confunde «una taza en el pasto» con «pasto en una taza». Las descripciones a nivel de imagen entera son una supervisión débil.\n- **Alucinaciones visuales**: un VLM puede describir con total seguridad algo que no está en la imagen (lo mismo que viste para texto). Para leer etiquetas o números de serie, verificá.\n- **Costo**: cada imagen son cientos o miles de tokens (lo calculaste arriba).\n- **Datos**: la curación importa tanto como la escala.\n\nEl campo avanza hacia modelos **nativamente multimodales** y «omni», que manejan texto, audio y video en un mismo modelo, y que además de entender **generan** imágenes. Para tus proyectos, lo práctico hoy: un VLM ya entrenado más un buen prompt (L-044) resuelve muchísimas tareas de visión sin entrenar nada, y CLIP sigue siendo la navaja suiza para buscar imágenes por texto.\n\n**Cuándo no usar un VLM general.** Si la tarea es siempre la misma y medible (por ejemplo, aprobar o rechazar piezas en una línea con cámara fija), una CNN o un ViT chico ajustado con tus propias fotos (L-035, L-038) suele ser más barato, más rápido y más fácil de validar. Si necesitás posiciones exactas en píxeles, conviene un modelo de detección o segmentación (L-057). El VLM brilla cuando el pedido cambia de una vez a la otra y está expresado en lenguaje.\n\n**Conexión con el resto del curso.** Los agentes que usan una computadora (L-050 y la carrera de AI Engineer) le pasan capturas de pantalla a un VLM en cada paso: la cuenta de tokens por imagen de esta lección define cuántos pasos entran en el contexto y cuánto cuesta cada uno. Y la búsqueda de imágenes por texto en un sistema RAG usa exactamente los embeddings alineados de CLIP."
     },
     {
+      "tipo": "texto",
+      "titulo": "JEPA: predecir el significado de lo que falta, no los píxeles",
+      "md": "CLIP aprende a ver comparando imágenes con textos. Otra familia aprende **solo de imágenes**: tapa una parte y pide adivinarla. Si se adivinan los **píxeles** (como un autocodificador enmascarado), el modelo gasta capacidad en detalles imposibles de predecir: la textura exacta del pasto, el ruido del sensor. La **arquitectura predictiva de embeddings conjuntos** (*Joint-Embedding Predictive Architecture*, JEPA), propuesta por Yann LeCun, cambia el objetivo: predecir la **representación** de la parte tapada.\n\n**I-JEPA** (Assran y otros, ICCV 2023) lo hace así:\n\n1. De una imagen se elige un **bloque de contexto** grande (entre 85 % y 100 % del área, sin las zonas objetivo) y **4 bloques objetivo** (cada uno entre 15 % y 20 % del área).\n2. Un **codificador de contexto** (un ViT, como los parches de arriba) procesa solo el contexto.\n3. Un **codificador objetivo** procesa la imagen entera y se recortan las representaciones de los bloques objetivo. Sus pesos **no se entrenan por gradiente**: son una media móvil exponencial (EMA) de los del codificador de contexto, con momento que sube de 0,996 a 1.\n4. Un **predictor** (un ViT angosto) recibe el contexto más un token de máscara con la posición de cada parche objetivo y predice su representación.\n5. La pérdida es la **distancia L2 media** entre lo predicho y lo que dio el codificador objetivo.\n\nNo usa aumentaciones hechas a mano (recortes, cambios de color) como el aprendizaje contrastivo, y es eficiente: un ViT-Huge/14 se entrenó en ImageNet en menos de 72 horas con 16 GPU A100. En una ablación del paper, con objetivos en el espacio de representaciones la clasificación lineal con 1 % de ImageNet llegó a 66,9 % de acierto top-1, contra 40,7 % prediciendo píxeles.\n\n¿Por qué el codificador objetivo va por EMA? Porque si se entrenara libre, la solución trivial es que todo dé el mismo vector: la predicción sería perfecta y la representación no serviría para nada. Es el **colapso** que estudia L-585 con BYOL y VICReg, que usan el mismo truco."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "La pérdida de I-JEPA",
+      "tex": "\\mathcal{L} = \\frac{1}{M} \\sum_{i=1}^{M} \\sum_{j \\in B_i} \\big\\| \\hat{s}_{y_j} - s_{y_j} \\big\\|_2^2, \\qquad \\hat{s}_{y_j} = g_\\phi\\big(f_\\theta(x_{\\text{ctx}}),\\, m_j\\big), \\qquad \\bar\\theta \\leftarrow \\tau \\bar\\theta + (1 - \\tau)\\, \\theta",
+      "pie": "B_i son los parches del bloque objetivo i (M = 4), s_y la salida del codificador objetivo con pesos θ̄, f_θ el codificador de contexto, g_φ el predictor y m_j el token de máscara con la posición del parche j. Solo θ y φ se entrenan por gradiente."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "Por qué conviene predecir representaciones: un juguete lineal",
+      "lenguaje": "python",
+      "codigo": "import numpy as np\n\nrng = np.random.default_rng(0)\nn, d = 5000, 10\ns = rng.normal(size=(n, 2))                        # lo que importa: 2 factores compartidos\nA, B = rng.normal(size=(2, d)), rng.normal(size=(2, d))\ncontexto = s @ A + 0.1 * rng.normal(size=(n, d))   # la parte visible de la imagen\ntextura = 1.5 * rng.normal(size=(n, d))            # detalle imposible de adivinar desde el contexto\nobjetivo = s @ B + textura                         # el bloque tapado, en \"píxeles\"\n\ndef r2(pred, real):\n    return 1 - ((real - pred) ** 2).sum() / ((real - real.mean(0)) ** 2).sum()\n\ndef ajustar(X, Y):                                  # predictor lineal por mínimos cuadrados\n    W = np.linalg.lstsq(X, Y, rcond=None)[0]\n    return X @ W\n\n# 1) Predecir los píxeles del bloque tapado (estilo generativo)\nprint(f\"predecir píxeles:        R² = {r2(ajustar(contexto, objetivo), objetivo):.3f}\")\n\n# 2) Predecir la representación del bloque: un codificador objetivo que se queda con\n#    lo que el bloque comparte con el contexto (acá, proyectar sobre la dirección de los factores)\ncodif = np.linalg.pinv(B)                           # d x 2: de píxeles a 2 números\nemb = objetivo @ codif\nprint(f\"predecir representación: R² = {r2(ajustar(contexto, emb), emb):.3f}\")\n\n# 3) El peligro: si el codificador objetivo se entrena libre, colapsar a una constante da pérdida 0\ncolapsado = np.zeros((n, 2))\nprint(f\"pérdida con codificador colapsado: {((ajustar(contexto, colapsado) - colapsado) ** 2).mean():.3f}  ← por eso I-JEPA lo actualiza por EMA\")",
+      "salida": "predecir píxeles:        R² = 0.430\npredecir representación: R² = 0.785\npérdida con codificador colapsado: 0.000  ← por eso I-JEPA lo actualiza por EMA",
+      "pie": "El bloque tapado comparte 2 factores con el contexto y además trae una textura que el contexto no permite adivinar. Predecir los píxeles deja la textura como error irreducible (R² = 0,43); predecir una representación que se queda con lo compartido sube a 0,785. La última línea es el colapso: un codificador que devuelve siempre cero da pérdida cero."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Del modelo que mira al robot que actúa: visión-lenguaje-acción",
+      "md": "Un paso más allá de los modelos de lenguaje y visión están los modelos **visión-lenguaje-acción** (VLA): miran la cámara del robot, leen una orden y devuelven **acciones**. RT-2 (2023) partió de un modelo de lenguaje y visión ya entrenado, escribió las acciones del robot como **tokens de texto** y lo ajustó a la vez con trayectorias de robots y con tareas de visión y lenguaje de internet. Así un solo modelo pasa de la imagen a la acción sin perder lo aprendido de la web: en 6.000 pruebas generalizó a objetos nuevos y siguió órdenes que no estaban en los datos del robot, como poner un objeto sobre un número o elegir el más chico. Cómo se integra un VLA en la arquitectura de un robot (junto con SayCan y el control de bajo nivel) lo ves en L-114."
+    },
+    {
       "tipo": "ejercicio",
       "titulo": "Ejercicio: presupuesto de tokens para un agente que mira la pantalla",
       "md": "Un agente toma una captura de 896×896 por paso y su codificador usa parches de 14 píxeles. El contexto disponible para imágenes es de 100.000 tokens.",
@@ -322,7 +346,9 @@
     "**CLIP** (Radford y colegas, 2021) aprende con 400 millones de pares una **pérdida contrastiva** en las dos direcciones; en el lote de ejemplo, con τ = 0,5, da 0,473, y una **temperatura** chica castiga mucho más a los negativos.",
     "La **clasificación zero-shot** compara la imagen con textos como «una foto de un …»; **SigLIP** cambia la softmax por una sigmoide y llegó a 84,5 % en ImageNet con cuatro TPUv4 en dos días.",
     "Un VLM estilo **LLaVA** une codificador, **proyector** y LLM; en ScienceQA llegó a 92,53 % combinado con GPT-4. Flamingo intercala imágenes y texto; Chameleon y Transfusion usan **fusión temprana**.",
-    "Persisten límites de composicionalidad, alucinaciones visuales y costo en tokens; para tareas fijas y medibles, una CNN o un detector ajustado suelen convenir más."
+    "Persisten límites de composicionalidad, alucinaciones visuales y costo en tokens; para tareas fijas y medibles, una CNN o un detector ajustado suelen convenir más.",
+    "I-JEPA aprende sin texto prediciendo la representación de bloques tapados, no sus píxeles, con un codificador objetivo por media móvil para evitar el colapso.",
+    "Los modelos visión-lenguaje-acción como RT-2 escriben las acciones del robot como tokens y aprenden de trayectorias y de datos de la web a la vez."
   ],
   "glosario": [
     {
@@ -466,9 +492,21 @@
     {
       "nombre": "MIT, curso Multimodal AI (Paul Liang, primavera 2026), clase 5.1: Large Multimodal Models (slides)",
       "url": "https://mit-mi.github.io/mmai-course/spring2026/schedule/lec5.1%20-%20large%20multimodal%20models.pdf"
+    },
+    {
+      "nombre": "Assran, M. y otros (2023). Self-Supervised Learning from Images with a Joint-Embedding Predictive Architecture. ICCV 2023",
+      "url": "https://arxiv.org/abs/2301.08243"
+    },
+    {
+      "nombre": "RT-2: Vision-Language-Action Models Transfer Web Knowledge to Robotic Control (arXiv 2307.15818, 2023)",
+      "url": "https://arxiv.org/abs/2307.15818"
+    },
+    {
+      "nombre": "Carnegie Mellon University: 07-380 AI & ML II, programa de otoño 2026 (clase 18, Multimodal Learning)",
+      "url": "https://www.cs.cmu.edu/~07380/index.html"
     }
   ],
-  "verificado": "2026-12-15",
+  "verificado": "2026-12-26",
   "videos": [
     {
       "titulo": "Introduction to Vision Language Models (VLM)",
