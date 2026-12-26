@@ -10,6 +10,11 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [2.4.2] - 2026-12-26
+
+### Cambiado
+- **Menú: el desplegable del Programa Completo Learn ya no queda siempre abierto.** Se comporta como los demás: cerrado de entrada, se abre al tocar la flecha o solo cuando estás en el Programa Completo, en una de sus lecciones o en un escalón de adentro. Pedido del responsable.
+
 ## [2.4.1] - 2026-12-26
 
 ### Cambiado
