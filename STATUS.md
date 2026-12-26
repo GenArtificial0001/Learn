@@ -2,7 +2,7 @@
 
 Este archivo es para retomar el proyecto sin contexto previo, sea una persona o una IA. Dice qué es Learn, cómo está hoy, qué se decidió y por qué, qué falta decidir y qué sigue. Se actualiza con cada subida a `main`, igual que [CHANGELOG.md](CHANGELOG.md).
 
-**Última actualización:** 25/12/2026 21:39 (Argentina) · versión 2.0.0
+**Última actualización:** 26/12/2026 00:31 (Argentina) · versión 2.0.1
 
 ## Cómo retomar (leé esto primero)
 

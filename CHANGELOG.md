@@ -10,6 +10,11 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [2.0.1] - 2026-12-26
+
+### Agregado
+- **Revisión del Programa de Estudio Learn, grado (Stanford CS336)**: revisados 147 temas del curso de modelos de lenguaje desde cero; 144 ya estaban completos en sus lecciones. C-1210 suma la atención comprimida de DeepSeek V4 para reducir la caché KV, y los temas de GPTQ y de poda y destilación enlazan las lecciones que los desarrollan.
+
 ## [2.0.0] - 2026-12-25
 
 ### Cambiado
