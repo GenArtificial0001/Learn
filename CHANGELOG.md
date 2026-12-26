@@ -10,6 +10,12 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [2.4.1] - 2026-12-26
+
+### Cambiado
+- **Menú: Programa Completo Learn con el birrete de egresado**, el mismo ícono que llevan los escalones que tiene adentro, en lugar de la estrella. Pedido del responsable.
+- **Programa Completo Learn ya no aparece siempre seleccionado.** El borde y el fondo rojos se ven solo cuando estás en el Programa Completo, en uno de sus módulos o en una de sus lecciones; en Inicio, en un escalón o en cualquier otra sección se ve como los demás ítems. Pedido del responsable. El desplegable sigue abierto para que se vean los escalones.
+
 ## [2.4.0] - 2026-12-26
 
 ### Agregado

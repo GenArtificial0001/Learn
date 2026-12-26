@@ -133,7 +133,8 @@
       // en "«Estudiá en Learn los programas de»" cada escalón se abre solo si adentro está la página que estás viendo
       if (si) { let det = a.closest("details"); while (det) { det.open = true; det = det.parentElement && det.parentElement.closest("details"); } }
     });
-    document.querySelectorAll("#menu details.m-esc, #menu details.m-cat").forEach((x) => x.classList.toggle("activo", !!x.querySelector("a.active")));
+    // Programa Completo Learn se marca solo en su propia página (temario y sus lecciones), no cuando estás en un escalón de adentro (2.4.1)
+    document.querySelectorAll("#menu details.m-esc, #menu details.m-cat").forEach((x) => x.classList.toggle("activo", !!x.querySelector(x.id === "menu-cat-learn" ? ":scope > summary a.active" : "a.active")));
   }
 
   // ---------- «Estudiá en Learn los programas de»: los 7 escalones ----------
