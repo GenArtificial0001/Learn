@@ -945,7 +945,7 @@
       ${tarjetaContinuar(d)}
       <div class="inicio-actualidad"><h2>Tu plan de estudios</h2><a href="#/temario/mapa">Mapa de conocimientos →</a></div>
       <div class="inicio-avance" aria-label="Áreas del programa"></div>
-      <details class="card" id="inicio-origenes"><summary>Programas de origen · ${origenes} planes y ${practica.rutas.length} rutas prácticas</summary>
+      <details class="card" id="inicio-origenes"><summary>Programas de origen<small>${origenes} planes y ${practica.rutas.length} rutas prácticas</small></summary>
         <div class="btn-row">${carreras.escalones.map(e=>`<a class="btn secondary" href="#/${esc(e.id)}">${esc(e.titulo)}</a>`).join("")}<a class="btn secondary" href="#/practica">Empresas</a></div>
       </details>
       <div class="inicio-actualidad"><h2>Al día en Learn</h2><a href="#/noticias">${(noticias.noticias || []).length} novedades →</a></div>

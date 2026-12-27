@@ -2,13 +2,15 @@
 
 Este archivo es para retomar el proyecto sin contexto previo, sea una persona o una IA. Dice qué es Learn, cómo está hoy, qué se decidió y por qué, qué falta decidir y qué sigue. Se actualiza con cada subida a `main`, igual que [CHANGELOG.md](CHANGELOG.md).
 
-**Última actualización:** 27/12/2026 · versión 2.8.3
+**Última actualización:** 27/12/2026 · versión 2.8.4
 
 ## Cómo retomar (leé esto primero)
 
 Esta sección se actualiza al terminar cada paso, aunque sea chico, y se sube a `main` en el momento.
 
-**Último commit de trabajo:** 2.8.3 sobre f7b681c. Selector de diseño del certificado y sello dorado en ambos estilos. Ver decisión 0026. Próximo control en impresión física.
+**Último commit de trabajo:** 2.8.4 sobre 0bccfc0. Grilla adaptable de programas de origen. Probada entre 320 y 1920 px. Ver decisión 0027. Si cambia el número de categorías, revisar la distribución.
+
+**Historial:** 2.8.3 sobre f7b681c. Selector de diseño del certificado y sello dorado en ambos estilos. Ver decisión 0026. Próximo control en impresión física.
 
 **Historial:** 2.8.2 sobre 3a24b5c. Se actualizó la redacción del certificado integral en diploma(). Ver la decisión 0026. Próximo control en celular e impresión.
 

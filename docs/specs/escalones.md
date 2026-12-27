@@ -127,3 +127,8 @@ Pedido del responsable (19/12/2026): en una materia con desarrollo + "Estudialo 
 ## Navegación vigente desde 2.6.0
 
 El Programa Unificado de IA organiza las lecciones por tema en cinco áreas numeradas. Los programas de origen permiten consultar otras agrupaciones. AI Engineer y Ciencia de Datos son planes de Learn visibles en Universitario, sin atribuirlos a una universidad. Trayectos Learn y Ciclo Básico salen del menú principal. Sus enlaces previos siguen disponibles. El buscador del programa reconoce los nombres de los planes y del Ciclo Básico.
+
+
+### 2.8.4 · 27/12/2026
+
+Los accesos de origen se alinean por columnas según el ancho de la tarjeta. Ver [decisión 0027](../decisiones/0027-grilla-origenes.md).

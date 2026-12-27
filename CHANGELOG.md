@@ -10,6 +10,12 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [2.8.4] - 2026-12-27
+
+### Cambiado
+
+- Botones de igual tamaño en Programas de origen y los planes universitarios propios. El ancho disponible determina cuántas columnas se muestran. El recuento de planes y rutas queda debajo del título.
+
 ## [2.8.3] - 2026-12-27
 
 ### Cambiado
