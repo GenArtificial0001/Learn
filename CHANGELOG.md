@@ -10,6 +10,12 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [2.8.1] - 2026-12-27
+
+### Cambiado
+
+- La muestra y el PDF de certificación comparten un diseño centrado con marca de agua IA Learn, tipografía caligráfica y sello propio. Se mantienen los requisitos y la verificación.
+
 ## [2.8.0] - 2026-12-27
 
 ### Cambiado

@@ -2462,65 +2462,72 @@
     });
   }
   const rangoIA="Doctor Experto en Arquitectura de Inteligencia Artificial";
+  // La muestra y el PDF usan el mismo lienzo A4. Las fuentes se cargan solo al emitir.
+  let tipografiaCert;
+  function fuentesCertificado(){
+    if(!tipografiaCert) tipografiaCert=Promise.all([
+      ["pinyon-script",400,"CaligrafiaLearn"], ...[300,400,600].map(w=>["jost",w,"GeometricaLearn"])
+    ].map(async ([archivo,peso,familia])=>{
+      const fuente=new FontFace(familia,"url(assets/fonts/"+archivo+"-latin-"+peso+"-normal.woff2)",{weight:String(peso)});
+      document.fonts.add(await fuente.load());
+    })).catch(()=>{tipografiaCert=null});
+    return tipografiaCert;
+  }
   async function diploma(c,cert,muestra=false){
-    const emisor=await cargar("data/emisor.json").catch(()=>({}));
-    await Promise.all(["700 52px Space","500 32px Space","500 20px Plex"].map(f=>document.fonts.load(f).catch(()=>[])));
+    const [emisor]=await Promise.all([cargar("data/emisor.json").catch(()=>({})),fuentesCertificado()]);
     const out=document.createElement("canvas");out.width=2970;out.height=2100;
     const g=out.getContext("2d");g.scale(1.5,1.5);
-    const tinta="#0a2031",azul="#15374b",verde="#00695c",aqua="#76ffe0",oro="#c69d5f";
-    function rect(x,y,w,h,c){g.fillStyle=c;g.fillRect(x,y,w,h)}
-    function txt(s,x,y,size,color=tinta,font="500 Space",max=1300){
-      const [peso,familia]=font.split(" ");g.font=peso+" "+size+"px "+familia+", sans-serif";
-      g.fillStyle=color;g.fillText(String(s),x,y,max)
+    const tinta="#132f40",verde="#00675f",gris="#405665",papel="#fcfaf3",cx=990;
+    const sans="GeometricaLearn, sans-serif",pluma="CaligrafiaLearn, cursive";
+    function texto(s,x,y,tam,peso=400,color=tinta,max=1820,familia=sans){
+      g.textAlign="center";g.fillStyle=color;
+      g.font=peso+" "+tam+"px "+familia;
+      const ancho=g.measureText(s).width;
+      if(ancho>max)g.font=peso+" "+tam*max/ancho+"px "+familia;
+      g.fillText(s,x,y);
     }
-    rect(0,0,1980,1400,"#f8f9f6");rect(0,0,456,1400,tinta);
-    rect(456,0,6,1400,oro);rect(520,76,1380,2,tinta);
-    g.save();g.beginPath();g.rect(0,0,456,1400);g.clip();
-    for(let i=0;i<64;i++){
-      g.beginPath();g.strokeStyle="rgba(91,219,207,.29)";g.lineWidth=1.4;
-      for(let k=0;k<=250;k++){
-        const x=k*2,y=632+156*Math.sin(k*.023+i*.034)+i*4.3+75*Math.sin(k*.039-i*.03);
-        g.lineTo(x,y)
-      }g.stroke()
+    function marca(y,escala,opacidad){
+      g.save();g.translate(cx,y);g.scale(escala,escala);g.globalAlpha=opacidad;
+      g.fillStyle=verde;g.beginPath();g.roundRect(-226,-57,114,114,22);g.fill();
+      g.save();g.beginPath();g.rect(-226,-57,114,114);g.clip();g.globalAlpha=1;
+      texto("IA",-169,26,78,600,papel);g.restore();
+      texto("Learn",70,43,130,600,tinta);
+      g.restore();
     }
-    g.translate(228,585);
-    for(let i=0;i<54;i++){g.rotate(Math.PI/27);g.beginPath();g.strokeStyle=i%3?aqua:oro;g.lineWidth=1.3;g.ellipse(44,0,130,63,0,0,Math.PI*2);g.stroke()}
-    g.restore();
-    txt("Learn",58,152,90,"#ffffff","700 Space");txt("I N T E L I G E N C I A",63,207,21,aqua,"500 Plex");txt("A R T I F I C I A L",63,242,21,aqua,"500 Plex");
-    txt("L E A R N    /    I A",59,1218,22,aqua,"500 Plex");
-    txt(muestra?"MUESTRA":cert.codigo,59,1287,26,"#fff","500 Plex",330);
-    const x=545;
-    txt(c.integral?"DISTINCIÓN INTERNA   /   LEARN":"CERTIFICADO DE FINALIZACIÓN   /   LEARN",x,160,28,verde,"500 Plex");
-    txt(muestra?"EJEMPLO SIN VALIDEZ":"CREDENCIAL DIGITAL",1510,160,24,verde,"500 Plex",378);
-    if(c.integral){
-      txt("Doctor Experto en Arquitectura",x,262,80,tinta,"700 Space",1330);
-      txt("de Inteligencia Artificial",x,350,80,tinta,"700 Space",1330);
-    }else txt("Certificado de finalización",x,338,100,tinta,"700 Space",1330);
-    rect(x,386,119,7,oro);
-    txt(c.integral?"Learn otorga esta distinción a":"Learn certifica que",x,490,38,azul);
-    txt(cert.nombre,x,609,81,verde,"700 Space",1310);
-    txt(c.integral?"por haber aprobado las cinco áreas del":"completó y aprobó el curso",x,709,35,azul);
-    const curso=c.integral?"Programa Unificado de IA":c.titulo;
-    g.font="700 50px Space";let lineas=[""];
-    for(const palabra of curso.split(" ")){
+    g.fillStyle=papel;g.fillRect(0,0,1980,1400);
+    marca(142,1,1);
+    texto("I N T E L I G E N C I A   A R T I F I C I A L",cx,247,23,400,verde);
+    texto("REPÚBLICA ARGENTINA",cx,335,39,600);
+    marca(739,3.25,.078);
+    texto("La dirección académica de IA Learn certifica que",cx,467,68,400,tinta,1720,pluma);
+    texto(cert.nombre,cx,598,94,400,verde,1690);
+    texto(c.integral?"ha aprobado las cinco áreas del Programa Unificado de IA":"ha completado y aprobado los estudios correspondientes al curso",cx,705,59,400,tinta,1660,pluma);
+    texto(c.integral?"y recibe la distinción interna de":"de",cx,776,55,400,tinta,1450,pluma);
+    const titulo=c.integral?rangoIA:c.titulo;
+    g.font="300 86px "+sans;
+    const lineas=c.integral?["Doctor Experto en Arquitectura","de Inteligencia Artificial"]:[""];
+    if(!c.integral) for(const palabra of titulo.split(/\s+/)){
       const j=lineas.length-1,prueba=(lineas[j]+" "+palabra).trim();
-      if(g.measureText(prueba).width>1290&&j<1)lineas.push(palabra);else lineas[j]=prueba;
+      if(lineas[j] && j<1 && g.measureText(prueba).width>1510)lineas.push(palabra);
+      else lineas[j]=prueba;
     }
-    lineas.forEach((s,i)=>txt(s,x,793+58*i,50,tinta,"700 Space"));
-    txt(c.integral?"Distinción interna de Learn sin equivalencia a un doctorado universitario.":"Cuestionarios, evaluaciones de módulo y examen final aprobados.",x,922,32,azul);
-    rect(x,971,1335,2,"#b7c9c7");
+    lineas.forEach((s,i)=>texto(s,cx,(lineas.length===1?920:875)+i*92,86,300,tinta,1540));
+    // Sello propio de Learn. El espacio de firma permanece libre.
+    g.save();g.translate(192,1104);g.strokeStyle=verde;
+    for(const r of [108,101,84]){g.lineWidth=r===108?4:1.8;g.beginPath();g.arc(0,0,r,0,Math.PI*2);g.stroke()}
+    texto("IA",0,9,69,600,verde);texto("L E A R N",0,45,22,600,verde);
+    g.restore();
     const f=emisor.firmante||{};
-    for(const [dx,etiqueta,valor] of [[0,"FECHA",fechaLarga(cert.fecha)],[475,c.integral?"PROMEDIO FINAL":"EXAMEN FINAL",cert.nota+" %"],[876,"RESPONSABLE",f.nombre||"Learn"]]){
-      txt(etiqueta,x+dx,1045,23,verde,"500 Plex");
-      txt(valor,x+dx,1101,32,tinta,"700 Space",447)
+    const columnas=[[575,fechaLarga(cert.fecha),"FECHA DE EMISIÓN"],[1060,f.nombre||"Learn",(f.titulo_profesional||"RESPONSABLE").toUpperCase()],[1550,cert.nota+" %",c.integral?"PROMEDIO FINAL":"EXAMEN FINAL"]];
+    for(const [x,valor,etiqueta] of columnas){
+      texto(valor,x,1118,32,400,tinta,412);g.fillStyle=verde;g.fillRect(x-204,1137,408,1.6);
+      texto(etiqueta,x,1177,22,400,gris,410);
     }
-    txt(f.titulo_profesional||"",x+876,1143,25,azul);
-    rect(x,1190,1335,2,"#b7c9c7");
-    txt(LEYENDA_CERT+(emisor.empresa?" Learn es una marca de "+emisor.empresa+".":""),x,1243,25,azul);
-    txt("Prototipo generado en el navegador. La emisión requiere que el código figure en Verificar de Learn.",x,1284,24,azul);
-    const url=Rutas.url("#/verificar/"+cert.codigo);
-    txt(muestra?"MUESTRA   /   SIN VALIDEZ":url.startsWith("file:")?"Verificar en Learn · "+cert.codigo:url,x,1331,21,verde,"500 Plex");
-    return out
+    texto("— "+String(cert.fecha).slice(0,4)+" —",cx,1256,38,300,verde);
+    texto(LEYENDA_CERT+(c.integral?" No equivale a un doctorado universitario.":"")+(emisor.empresa?" Learn es una marca de "+emisor.empresa+".":""),cx,1301,23,400,gris);
+    texto(muestra?"MUESTRA  ·  SIN VALIDEZ":"Prototipo generado en el navegador. Solo se considera emitido si figura en Verificar de Learn.  ·  Código "+cert.codigo,cx,1341,23,600,verde);
+    g.fillStyle=verde;g.beginPath();g.moveTo(335,1400);g.lineTo(370,1376);g.lineTo(1980,1376);g.lineTo(1980,1400);g.fill();
+    return out;
   }
   async function descargarCertificacion(c,cert){
     await cargarScript(JSPDF);
@@ -2528,7 +2535,7 @@
     const doc=new window.jspdf.jsPDF({orientation:"landscape",unit:"mm",format:"a4"});
     doc.addImage(canvas.toDataURL("image/jpeg",.97),"JPEG",0,0,297,210);
     const url=Rutas.url("#/verificar/"+cert.codigo);
-    if(/^https?:/.test(url))doc.link(80,192,192,10,{url});
+    if(/^https?:/.test(url))doc.link(12,196,273,7,{url});
     doc.save("Learn-"+c.id+".pdf")
   }
   async function panelDiploma(cs){
