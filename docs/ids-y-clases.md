@@ -135,3 +135,20 @@ Ponele id o clase con este esquema a cada grupo nuevo y sumalo a esta lista. No 
 ## Registro
 
 - 25/12/2026 (1.92.0): primera versión, con el modo ids y los nombres automáticos. Pedido del responsable de Learn.
+
+### Estudio · 2.5.0
+- Cabecera y diálogo de búsqueda: `#buscar-global`, `#busqueda-learn`, `#busqueda-lista`, `#asis-boton` y `#asis-panel`.
+- Portada: `.inicio-texto`, `.inicio-marca`, `.inicio-pie`, `.inicio-areas`, `.inicio-actualidad` y `.inicio-avance`.
+- Programa: `#temario-filtros`, `#temario-saltos`, `#temario-resultados` y `#temario-opciones`.
+
+## Navegación vigente desde 2.6.0
+
+Menú `#menu-plan`, `#menu-mapa`, `#menu-origen`. Mapa `#temario-mapa`, `.mapa-modulos`. Fuentes `#inicio-origenes`. Planes `#universitario-planes`.
+
+## 2.7.0
+
+Se retiran #menu-plan, #menu-mapa y #menu-origen. Se agregan #btn-estilo, #estilo-aviso, #btn-proyectar, #abrir-aventura y #orbita.
+
+## 2.8.0
+
+Se retiran #abrir-aventura, #orbita y #temario-saltos. .area-learn, .tema-directo, .rp-inicio, #diploma-integral y #modelo identifican las nuevas vistas.

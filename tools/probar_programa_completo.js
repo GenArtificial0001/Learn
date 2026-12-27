@@ -27,7 +27,11 @@ vm.runInContext([
 const ids = Array.from(ctx.idsProgramaCompleto(d.temario));
 const orden = Array.from(ctx.ordenProgramaCompleto(d));
 const publicadas = new Set(d.indice.lecciones.map(l => l.id));
-assert.equal(ids.length, new Set(ids).size);
+const referencias = d.temario.bloques.flatMap(b => b.modulos.flatMap(m => m.lecciones.map(l => l.id)));
+assert.equal(ids.length, referencias.length, "Hay referencias duplicadas en el temario");
+const planes = escuela.carreras.flatMap(c => c.modulos.flatMap(m => m.estudialo || [m.leccion]));
+const basico = d.carreras.modulos.flatMap(m => m.lecciones.map(l => l.id));
+for (const id of [...planes, ...basico]) assert(ids.includes(id), "Falta integrar " + id);
 assert.deepEqual(orden.map(l => l.id), ids.filter(id => publicadas.has(id)));
 for (const prefijo of ["L-", "C-", "E-", "P-", "N-"]) assert(orden.some(l => l.id.startsWith(prefijo)), prefijo);
 assert.equal(ctx.siguienteLearn(d).id, orden[0].id);

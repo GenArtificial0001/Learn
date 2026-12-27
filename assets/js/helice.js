@@ -1,109 +1,108 @@
-/* Learn · hélice 3D del inicio
-   Dos hebras de puntos que giran en 3D, unidas por peldaños, en rojo neón y naranja.
-   Una hebra lleva letras y la otra bits: la idea de que la IA aprende de texto convertido en números.
-   Se dibuja en un <canvas>, se pausa cuando no está en pantalla y queda quieta si el sistema pide menos movimiento. */
+// Learn · cintas de puntos sobre un nudo toroidal, proyectadas con profundidad.
 (function () {
   "use strict";
-  const LETRAS = "INTELIGENCIAARTIFICIAL";
-  const quieto = () => window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-
+  let limpiar;
   function iniciar(canvas) {
-    if (!canvas || canvas.dataset.helice) return;
-    const ctx = canvas.getContext && canvas.getContext("2d");
+    limpiar?.();
+    const ctx = canvas?.getContext("2d");
     if (!ctx) return;
-    canvas.dataset.helice = "1";
-    let ancho = 0, alto = 0, dpr = 1, t = 0, raf = 0, visible = true, ultimo = 0;
-
-    function medir() {
-      const r = canvas.getBoundingClientRect();
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
-      ancho = Math.max(200, r.width); alto = Math.max(80, r.height);
-      canvas.width = Math.round(ancho * dpr); canvas.height = Math.round(alto * dpr);
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const movimiento = matchMedia("(prefers-reduced-motion: reduce)");
+    let visible = true, raf = 0, ultimo = 0, fase = 0, lado = 0;
+    const tau = Math.PI * 2;
+    // Composiciones a escala independiente de la densidad de píxeles.
+    function ilustrar(estilo,claro){
+      const c=ctx,t=fase;
+      c.save();c.scale(lado/400,lado/400);c.translate(200,200);
+      const neon=claro?'#00512e':'#71ffad',mid=claro?'#057348':'#14ec76';
+      c.font='bold 12px monospace';c.textAlign='center';
+      const glyphs="10ヲアイウエオカキクケコサシスセソタナニホミルレ";
+      for(let i=0;i<31;i++)for(let j=0;j<28;j++){
+        const x=i*12-180,y=j*13-173,d=(Math.floor(t*(4+i%7))+i*17-j+56)%28;
+        c.globalAlpha=(.09+.83*Math.exp(-d/6))*(1-(Math.abs(y)/191)**4)*(Math.hypot(x,y)<126?.31:1);
+        c.fillStyle=d?mid:neon;c.fillText(glyphs[(i*41+j*17+Math.floor(t*1.7))%glyphs.length],x,y);
+      }
+      const angle=.42*Math.sin(t*.56),co=Math.cos(angle),si=Math.sin(angle);
+      // Una red de puntos en dos hemisferios, con proyección y profundidad.
+      for(const side of [-1,1]){
+        let prev=[];
+        for(let j=0;j<=19;j++){
+          const v=j*Math.PI/19,row=[];
+          for(let i=0;i<=26;i++){
+            const u=i*tau/26,s=Math.sin(v),r=1+.075*Math.sin(5*u+7*v)*Math.cos(8*v);
+            const x=side*(55+49*s*Math.cos(u)*r),y=94*Math.cos(v)*r,z=121*s*Math.sin(u)*r;
+            const q=z*co-x*si,scale=360/(400-q);
+            const X=(x*co+z*si)*scale,Y=(y-.25*q)*scale;
+            row.push([X,Y]);c.globalAlpha=.26+.62*(q+150)/300;c.strokeStyle=mid;c.lineWidth=.72;
+            for(const p of [row[i-1],prev[i],(i+j)%3===0?prev[i-1]:null])if(p){
+              c.beginPath();c.moveTo(...p);c.lineTo(X,Y);c.stroke()
+            }
+            c.fillStyle=neon;c.beginPath();c.arc(X,Y,scale*((i+j)%6?1:2.5),0,tau);c.fill()
+          }
+          prev=row
+        }
+      }
+      c.globalAlpha=.85;c.strokeStyle=neon;c.lineWidth=1.8;
+      for(const a of [-1,1])for(const b of [-1,1]){
+        c.beginPath();c.moveTo(a*161,b*141);c.lineTo(a*161,b*161);c.lineTo(a*141,b*161);c.stroke()
+      }
+      c.globalAlpha=.5;c.fillStyle=mid;c.fillRect(-157,Math.sin(t*.9)*130,314,1);c.restore()
     }
-
-    function colores() {
-      const cs = getComputedStyle(document.documentElement);
+    function pintar() {
       const claro = document.documentElement.dataset.tema === "claro";
-      return {
-        a: cs.getPropertyValue("--accent").trim() || "#ff2d55",
-        b: cs.getPropertyValue("--accent-2").trim() || "#ff7a45",
-        peldano: claro ? "20,22,29" : "232,234,240",
-        letra: claro ? "#ffffff" : "#0b0c12",
-        claro,
-      };
-    }
-
-    function dibujar() {
-      const c = colores();
-      ctx.clearRect(0, 0, ancho, alto);
-      const n = Math.max(16, Math.min(34, Math.round(ancho / 26)));
-      const margen = 18, dx = (ancho - 2 * margen) / (n - 1);
-      const cy = alto / 2, amp = alto * 0.32, base = Math.max(4.5, Math.min(8, alto / 17));
-      const puntos = [];
-      for (let i = 0; i < n; i++) {
-        const ang = i * 0.48 + t;
-        const x = margen + i * dx;
-        // la hélice se inclina un poco para dar profundidad
-        for (const h of [0, 1]) {
-          const a = ang + h * Math.PI;
-          const z = Math.cos(a);
-          puntos.push({ i, h, x: x + z * 3, y: cy + Math.sin(a) * amp, z });
+      ctx.clearRect(0, 0, lado, lado);
+      if(document.documentElement.dataset.estilo) return ilustrar(document.documentElement.dataset.estilo,claro);
+      const giro = fase * .18, c = Math.cos(giro), s = Math.sin(giro);
+      const escala = lado * .163;
+      for (let i = 0; i < 210; i++) {
+        const u = tau * i / 210 + fase * .035;
+        const a = 2*u, b = 3*u + fase * .22;
+        const ca = Math.cos(a), sa = Math.sin(a);
+        for (let j = 0; j < 22; j++) {
+          const v = tau*j/22 + 4*u - fase*.4;
+          const r = 1.65 + .77*Math.cos(b) + .39*Math.cos(v);
+          const x = r*ca, y = r*sa, z = .94*Math.sin(b) + .39*Math.sin(v);
+          const h = .78*y - .626*z, profundidad = (.626*y + .78*z + 2.8)/5.6;
+          const radio = escala*(.011+.016*profundidad);
+          ctx.fillStyle = 'hsla('+ (340+39*j/22) + ',96%,' + ((claro?34:49)+26*profundidad) + '%, '+(.31+.68*profundidad)+')';
+          ctx.beginPath();
+          ctx.arc(lado/2+escala*(x*c-h*s), lado/2+escala*(x*s+h*c), radio, 0, tau);
+          ctx.fill();
         }
       }
-      // peldaños: primero, para que queden detrás de los puntos
-      for (let i = 0; i < n; i++) {
-        const p = puntos[2 * i], q = puntos[2 * i + 1];
-        const g = ctx.createLinearGradient(p.x, p.y, q.x, q.y);
-        g.addColorStop(0, `rgba(${c.peldano},${0.08 + 0.22 * (p.z + 1) / 2})`);
-        g.addColorStop(1, `rgba(${c.peldano},${0.08 + 0.22 * (q.z + 1) / 2})`);
-        ctx.strokeStyle = g; ctx.lineWidth = 1.2;
-        ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(q.x, q.y); ctx.stroke();
-      }
-      // las dos hebras como líneas suaves
-      for (const h of [0, 1]) {
-        ctx.beginPath();
-        puntos.filter((p) => p.h === h).forEach((p, k) => (k ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
-        ctx.strokeStyle = h ? c.b : c.a; ctx.globalAlpha = 0.28; ctx.lineWidth = 1.4; ctx.stroke(); ctx.globalAlpha = 1;
-      }
-      // puntos de atrás hacia adelante
-      puntos.sort((p, q) => p.z - q.z);
-      ctx.textAlign = "center"; ctx.textBaseline = "middle";
-      for (const p of puntos) {
-        const f = (p.z + 1) / 2; // 0 atrás, 1 adelante
-        const r = base * (0.55 + 0.6 * f);
-        const col = p.h ? c.b : c.a;
-        ctx.globalAlpha = 0.35 + 0.65 * f;
-        if (f > 0.55) { ctx.shadowColor = col; ctx.shadowBlur = c.claro ? 6 : 14 * f; }
-        ctx.fillStyle = col;
-        ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.fill();
-        ctx.shadowBlur = 0;
-        if (f > 0.72 && r > 6.5) {
-          ctx.fillStyle = c.letra; ctx.globalAlpha = 0.9;
-          ctx.font = `700 ${Math.round(r * 1.05)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
-          ctx.fillText(p.h ? String((p.i * 7 + 3) % 2) : LETRAS[p.i % LETRAS.length], p.x, p.y + 0.5);
-        }
-        ctx.globalAlpha = 1;
-      }
     }
-
-    function cuadro(ahora) {
-      raf = 0;
-      if (!visible || document.hidden) return;
-      if (ahora - ultimo > 30) { t += 0.014 * Math.min(3, (ahora - ultimo) / 16.7 || 1); ultimo = ahora; dibujar(); }
-      raf = requestAnimationFrame(cuadro);
+    function cuadro(t) {
+      if (!canvas.isConnected) return limpiar();
+      if (t-ultimo >= 40) {
+        fase += Math.min(70,t-ultimo)/1000;
+        ultimo=t;
+        pintar();
+      }
+      raf=requestAnimationFrame(cuadro);
     }
-    const arrancar = () => { if (!raf && !quieto() && visible && !document.hidden && canvas.isConnected) { ultimo = performance.now(); raf = requestAnimationFrame(cuadro); } };
-
-    medir(); dibujar();
-    if ("ResizeObserver" in window) new ResizeObserver(() => { medir(); dibujar(); }).observe(canvas);
-    if ("IntersectionObserver" in window) {
-      new IntersectionObserver((es) => { visible = es[0].isIntersecting; if (visible) arrancar(); }).observe(canvas);
+    function actualizar() {
+      cancelAnimationFrame(raf);
+      if (visible && !document.hidden && !movimiento.matches) raf=requestAnimationFrame(cuadro);
     }
-    document.addEventListener("visibilitychange", arrancar);
-    window.addEventListener("learn:tema", () => { if (canvas.isConnected) dibujar(); });
-    arrancar();
+    const tam = new ResizeObserver(() => {
+      lado=canvas.clientWidth;
+      const ratio=Math.min(devicePixelRatio,2);
+      canvas.width=canvas.height=Math.round(lado*ratio);
+      ctx.setTransform(ratio,0,0,ratio,0,0);
+      pintar();
+    });
+    const vista=new IntersectionObserver(([e]) => { visible=e.isIntersecting; actualizar(); });
+    tam.observe(canvas); vista.observe(canvas);
+    movimiento.addEventListener("change", actualizar);
+    document.addEventListener("visibilitychange", actualizar);
+    window.addEventListener("learn:tema", pintar);
+    limpiar=() => {
+      cancelAnimationFrame(raf);
+      tam.disconnect(); vista.disconnect();
+      movimiento.removeEventListener("change", actualizar);
+      document.removeEventListener("visibilitychange", actualizar);
+      window.removeEventListener("learn:tema", pintar);
+      limpiar=null;
+    };
   }
-
-  window.LearnHelice = { iniciar };
+  window.LearnHelice={ iniciar, detener:()=>limpiar?.() };
 })();

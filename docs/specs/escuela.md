@@ -27,3 +27,11 @@ La página la dibuja `vistaEscuela` en `app.js`. El avance cuenta las lecciones 
 - 25/12/2026: 2.0.0, se reubican bajo Universitario como vistas del Programa Completo, sin modificar datos ni identificadores.
 
 - 19/12/2026: hecha (1.49.0).
+
+### Navegación de estudio · 26/12/2026 · 2.5.0 implementada
+La portada enlaza los cuatro recorridos y cuenta las lecciones estudiadas de cada bloque con los mismos ids de progreso. La barra inferior mide el total global. La lupa y Ctrl/Cmd + K abren un diálogo de búsqueda por sección, lección o programa. Enter abre el primer resultado y Escape cierra el diálogo. El temario abre inicialmente un módulo, respeta enlaces directos y recupera el estado de apertura al borrar los filtros. La animación se detiene al navegar o salir de pantalla.
+En pantallas angostas, las acciones de inicio y temario se apilan con el mismo ancho y un alto mínimo de 48 px.
+
+## Navegación vigente desde 2.6.0
+
+El Programa Unificado de IA organiza las lecciones por tema en cinco áreas numeradas. Los programas de origen permiten consultar otras agrupaciones. AI Engineer y Ciencia de Datos son planes de Learn visibles en Universitario, sin atribuirlos a una universidad. Trayectos Learn y Ciclo Básico salen del menú principal. Sus enlaces previos siguen disponibles. El buscador del programa reconoce los nombres de los planes y del Ciclo Básico.

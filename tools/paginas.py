@@ -17,7 +17,7 @@ RAIZ = pathlib.Path(__file__).resolve().parent.parent
 
 # carpeta → (título, descripción). Tienen que coincidir con SECCIONES de assets/js/rutas.js
 PAGINAS = {
-    "temario": ("Programa de Estudio Learn", "Programa de Estudio Learn: Reúne en un solo lugar todos los temas oficiales de los 89 programas de doctorado, maestría, posgrado, grado, terciario, certificaciones y cursos que Learn sigue. Ningún tema de esos programas queda sin su lección."),
+    "temario": ("Programa Unificado de IA", "Estudiá IA en un solo lugar con lecciones compartidas de universidades y empresas."),
     "practica": ("Programa de Empresas", "Rutas prácticas para usar Claude, ChatGPT, Gemini, Codex, Antigravity, n8n y APIs de IA, paso a paso."),
     "carreras": ("Carrera de AI Engineer", "La carrera de AI Engineer de Learn: perfiles, stack y 40 lecciones en orden para trabajar construyendo con IA."),
     "programa": ("Programa", "Un programa de estudio módulo por módulo: los temas oficiales de cada módulo y la lección que los desarrolla."),

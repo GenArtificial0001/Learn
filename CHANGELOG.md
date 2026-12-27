@@ -10,6 +10,45 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [2.8.0] - 2026-12-27
+
+### Cambiado
+
+- Original y Matrix con proyección y modos claro y oscuro. Retiramos el videojuego de la escuela.
+- Estudio directo desde cada plan y porcentajes personales por área y tema. Las tablas se desplazan dentro de la lección en el celular.
+- Barra de voz compacta con reinicio y reanudación en el navegador.
+- Diploma Doctor Experto en Arquitectura de Inteligencia Artificial por aprobar las cinco áreas y nueva presentación de los certificados individuales.
+
+## [2.7.0] - 2026-12-26
+
+### Agregado
+
+- Cuatro diseños con modo claro y oscuro, selector junto al de luminosidad y opción de proyección en Holográfico.
+- Órbita Learn, aventura 3D de diez misiones introductorias, dos por área. Las estrellas se guardan aparte del avance académico.
+
+### Cambiado
+
+- Se recuperó la estructura del menú 2.5 sin el grupo Trayectos Learn y sus tres enlaces.
+
+## [2.6.0] - 2026-12-26
+
+### Cambiado
+
+- Programa Unificado de IA en portada, con cinco áreas numeradas, mapa de módulos y acceso a los programas de origen.
+- AI Engineer y Ciencia de Datos se consultan en Universitario como planes de Learn. El Ciclo Básico conserva su enlace y sus lecciones dentro del programa.
+- Se integraron 20 lecciones existentes al temario. Las marcas de estudio se conservan y el porcentaje se calcula sobre el nuevo total.
+
+## [2.5.0] - 2026-12-26
+
+### Cambiado
+- Inicio muestra el Programa Completo, el progreso personal por bloque y accesos al Ciclo básico, Ciencia de Datos, AI Engineer y Empresas. Las lecciones compartidas se ofrecen una sola vez al retomar.
+- Los botones de estudio y programa comparten ancho y alto, y se apilan cuando falta espacio.
+- La animación de la portada respeta la preferencia de movimiento reducido. El asistente pasa a la cabecera para dejar libres los controles de lectura.
+
+### Agregado
+- Buscador de secciones, lecciones y programas desde cualquier página con la lupa o Ctrl/Cmd + K.
+- Saltos por bloque y filtro sin tildes en el temario. Al limpiar los filtros se recuperan los módulos abiertos.
+
 ## [2.4.2] - 2026-12-26
 
 ### Cambiado

@@ -35,3 +35,49 @@
 
   window.LearnTema = { actual, poner };
 })();
+
+// El diseño y la luminosidad se recuerdan por separado.
+(() => {
+  const root=document.documentElement, boton=document.querySelector("#btn-estilo"),
+    proy=document.querySelector("#btn-proyectar"), aviso=document.querySelector("#estilo-aviso");
+  const nombres={original:"Original",matrix:"Matrix"};
+  const lista=Object.keys(nombres);
+  const actual=()=>root.dataset.estilo||"original";
+  const siguiente=()=>lista[(lista.indexOf(actual())+1)%lista.length];
+  let timer, propia=false;
+  function mostrar(texto){
+    clearTimeout(timer);
+    aviso.textContent=texto;
+    timer=setTimeout(()=>aviso.textContent="",2100);
+  }
+  function actualizar(){
+    boton.title="Diseño "+nombres[actual()]+". Cambiar a "+nombres[siguiente()];
+    boton.setAttribute("aria-label",boton.title);
+    document.querySelector('meta[name="theme-color"]').content=getComputedStyle(root).getPropertyValue("--bg").trim();
+  }
+  function proyectar(si){
+    root.classList.toggle("proyeccion",si);
+    proy.setAttribute("aria-pressed",String(si));
+    proy.title=si?"Salir de proyección":"Proyectar en pantalla grande";
+    proy.setAttribute("aria-label",proy.title);
+    proy.querySelector("span").textContent=si?"Salir":"Proyectar";
+    if(!si && propia && document.fullscreenElement) document.exitFullscreen().catch(()=>{});
+    propia=false;
+    if(si && !document.fullscreenElement && root.requestFullscreen){
+      propia=true;
+      root.requestFullscreen().catch(()=>{propia=false});
+    }
+  }
+  proy.onclick=()=>proyectar(!root.classList.contains("proyeccion"));
+  document.addEventListener("fullscreenchange",()=>{if(propia&&!document.fullscreenElement)proyectar(false)});
+  document.addEventListener("keydown",e=>{if(e.key==="Escape"&&root.classList.contains("proyeccion"))proyectar(false)});
+  boton.onclick=()=>{
+    const id=siguiente();
+    if(id==="original")delete root.dataset.estilo;else root.dataset.estilo=id;
+    try{localStorage.setItem("learn.estilo",id)}catch{}
+    mostrar((lista.indexOf(id)+1)+" / 2  ·  "+nombres[id]);
+    window.dispatchEvent(new CustomEvent("learn:tema",{detail:{tema:LearnTema.actual(),estilo:id}}));
+  };
+  window.addEventListener("learn:tema",actualizar);
+  actualizar();proyectar(false);
+})();

@@ -120,6 +120,30 @@
   let segsVoz = [];
   let lista = [], i = 0, sonando = false, token = 0, info = {}, resaltado = null, wakeLock = null;
 
+  // El índice de palabra solo está disponible en algunos motores de voz.
+  let letra=0, firma="";
+  function punto(id){
+    try{return JSON.parse(localStorage.getItem("learn.escucha."+id))||null}catch{return null}
+  }
+  function grabarPunto(){
+    if(info.tipo!=="leccion"||!info.id||modo!=="voz"||!lista[i])return;
+    const parte=lista[i];
+    try{localStorage.setItem("learn.escucha."+info.id, JSON.stringify({
+      i, letra, firma, seg:parte.seg, total:segsVoz.length, texto:parte.texto.slice(letra,letra+66),
+      bloque:parte.el?.closest(".bloque-l")?.id||"", fecha:Date.now()
+    }))}catch{}
+  }
+  function olvidarPunto(){
+    if(info.tipo==="leccion")try{localStorage.removeItem("learn.escucha."+info.id)}catch{}
+  }
+  window.addEventListener("pagehide",grabarPunto);
+  document.addEventListener("visibilitychange",()=>{if(document.hidden)grabarPunto()});
+  function reiniciar(){
+    if(modo==="audio"&&aud){aud.currentTime=0;seguir();return}
+    if(!lista.length)return;
+    pausar();i=0;letra=0;olvidarPunto();seguir();
+  }
+
   function resaltar(el) {
     if (resaltado) resaltado.classList.remove("leyendo");
     resaltado = el && document.body.contains(el) ? el : null;
@@ -309,23 +333,31 @@
 
   // ================= voz del navegador =================
   function hablar() {
+    if(!sonando||modo!=="voz")return;
     const mio = ++token;
     if (i >= lista.length) { terminar(); return; }
     const t = lista[i];
     resaltar(t.el);
     pintarEstado();
-    const u = new SpeechSynthesisUtterance(t.texto);
+    const base=letra;
+    const u = new SpeechSynthesisUtterance(t.texto.slice(base));
+    grabarPunto();
+    u.onboundary=e=>{
+      if(mio!==token||!sonando||!Number.isInteger(e.charIndex)||e.charIndex<0||base+e.charIndex>=t.texto.length)return;
+      letra=base+e.charIndex;
+      grabarPunto();
+    };
     const v = vozElegida();
     if (v) { u.voice = v; u.lang = v.lang; } else u.lang = esIOS ? idiomaSistema() : "es-AR";
     u.rate = cfg.vel;
     u.onstart = () => { arranco = true; desbloquear.hecho = true; fallos = 0; };
-    u.onend = () => { if (mio !== token || !sonando) return; i++; hablar(); };
+    u.onend = () => { if (mio !== token || !sonando) return; letra=0; i++; hablar(); };
     u.onerror = (e) => {
       if (mio !== token || !sonando) return;
       if (e.error === "interrupted" || e.error === "canceled") return;
       if (v) { vozMala = v.voiceURI; if (!esIOS) cfg.voz = ""; hablar(); return; } // la voz elegida no anda: se repite la frase con la del sistema
       if (++fallos >= 2) { token++; sonando = false; pantallaPrendida(false); modoReproduccion(false); pintarEstado(); estadoTexto("La voz del navegador falló (" + (e.error || "sin código") + "). Tocá ▶ para reintentar."); return; }
-      i++; hablar();
+      letra=0; i++; hablar();
     };
     hablar.actual = u; // guardar una referencia evita que algunos navegadores corten la lectura
     if (esIOS) try { sintesis.resume(); } catch (e) { /* nada */ } // en iPhone la voz puede quedar en pausa y tragarse lo que se le pide
@@ -396,15 +428,24 @@
     info = Object.assign({}, opciones);
     delete info.pausado; delete info.desde;
     segsVoz = segmentos;
-    i = 0; sonando = true;
+    i=0;letra=0;sonando=true;
+    firma=huella(segmentos);
+    if(info.tipo==="leccion" && opciones.desde==null){
+      const pos=punto(info.id);
+      if(opciones.inicio)olvidarPunto();
+      else if(pos && pos.firma===firma && lista[pos.i]){
+        i=pos.i;letra=Math.max(0,Math.min(lista[i].texto.length-1,pos.letra||0));
+      }else if(pos && pos.seg>0)i=Math.max(0,lista.findIndex(t=>t.seg===pos.seg));
+    }
     if (opciones.desde > 0) { const k = lista.findIndex((t) => t.seg >= opciones.desde); if (k > 0) i = k; }
-    mostrarBarra(true);
+    mostrarBarra(true,opciones.pausado);
     if (opciones.pausado) { sonando = false; resaltar(lista[i].el); pintarEstado(); return; }
     pantallaPrendida(true);
     arrancar();
   }
 
   function pausar() {
+    grabarPunto();
     if (modo === "audio") { if (aud) aud.pause(); return; }
     if (!sonando) return;
     sonando = false; token++;
@@ -424,6 +465,7 @@
     }
     if (sonando || !lista.length) return;
     if (i >= lista.length) i = 0;
+    if(info.tipo==="leccion"&&cfg.lectura!==false&&!salioLectura)modoLectura(true);
     sonando = true; pantallaPrendida(true);
     arrancar();
   }
@@ -450,10 +492,11 @@
     else { const prevSeg = lista.slice(0, i).reverse().find((t) => t.seg < segAct); destino = prevSeg ? lista.findIndex((t) => t.seg === prevSeg.seg) : 0; }
     if (destino < 0) destino = lista.length;
     token++; sintesis.cancel();
-    i = destino;
+    i = destino;letra=0;grabarPunto();
     if (sonando) arrancar(); else { resaltar(lista[i] && lista[i].el); pintarEstado(); }
   }
   function detener(ocultar = true) {
+    grabarPunto();
     token++;
     sonando = false;
     if (hayHabla && (!esIOS || sintesis.speaking || sintesis.pending)) sintesis.cancel();
@@ -468,6 +511,7 @@
     if (ocultar) { salioLectura = false; modoLectura(false); mostrarBarra(false); }
   }
   function terminar() {
+    olvidarPunto();letra=0;
     sonando = false;
     resaltar(null);
     pintarEstado();
@@ -496,11 +540,12 @@
       <div class="rp-fila">
         <div class="rp-info"><b class="rp-titulo">Escuchando</b><span class="rp-estado small muted"></span></div>
         <div class="rp-botones">
+          <button type="button" class="rp-btn rp-inicio" title="Reproducir desde el inicio" aria-label="Reproducir desde el inicio"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2 7M3 4v7h7"/></svg></button>
           <button type="button" class="rp-btn rp-prev" aria-label="Párrafo anterior" title="Párrafo anterior">${Ico("anterior")}</button>
           <button type="button" class="rp-btn rp-play" aria-label="Pausar" title="Pausar / seguir">${Ico("pausa")}</button>
           <button type="button" class="rp-btn rp-next" aria-label="Párrafo siguiente" title="Párrafo siguiente">${Ico("siguiente")}</button>
           <button type="button" class="rp-btn rp-chico rp-lectura" aria-label="Pantalla completa" aria-pressed="false" title="Pantalla completa para seguir el texto">${Ico("expandir")}</button>
-          <button type="button" class="rp-btn rp-chico rp-cfg" aria-label="Velocidad, voz y opciones" aria-expanded="false" title="Velocidad, voz y opciones">${Ico("ajustes")}</button>
+          <button type="button" class="rp-btn rp-chico rp-cfg" aria-label="Expandir o contraer reproductor" aria-expanded="false" title="Expandir o contraer reproductor">${Ico("ajustes")}</button>
           <button type="button" class="rp-btn rp-stop" aria-label="Detener y cerrar" title="Detener">${Ico("cerrar")}</button>
         </div>
       </div>
@@ -514,6 +559,7 @@
       </div>
       <div class="rp-aviso small" hidden>En iPhone y iPad la voz del navegador no suena con el modo silencio activado (el sistema la trata como un aviso, no como música): sacá el silencio para escuchar. También se corta si se bloquea la pantalla o cambiás de app.</div>`;
     document.body.appendChild(barra);
+    barra.querySelector(".rp-inicio").onclick=reiniciar;
     barra.querySelector(".rp-play").onclick = () => (sonando ? pausar() : seguir());
     barra.querySelector(".rp-prev").onclick = () => saltar(-1);
     barra.querySelector(".rp-next").onclick = () => saltar(1);
@@ -627,12 +673,14 @@
     // si saliste de la pantalla completa del navegador (tecla Esc o gesto), también se sale del modo
     if (!document.fullscreenElement && pidioPantalla) { pidioPantalla = false; salioLectura = true; modoLectura(false); }
   });
-  function mostrarBarra(si) {
+  function mostrarBarra(si,espera=false) {
     crearBarra();
     barra.hidden = !si;
+    if(si){barra.classList.remove("ajustes-abiertos");barra.querySelector(".rp-cfg").setAttribute("aria-expanded","false")}
+    barra.querySelector(".rp-inicio").hidden=info.tipo!=="leccion";
     document.body.classList.toggle("con-reproductor", si);
     document.documentElement.style.setProperty("--alto-rp", (si ? barra.offsetHeight : 0) + "px");
-    if (si && info.tipo !== "termino" && cfg.lectura !== false && !salioLectura) modoLectura(true);
+    if (si && !espera && info.tipo !== "termino" && cfg.lectura !== false && !salioLectura) modoLectura(true);
     barra.querySelector(".rp-seguir-l").hidden = info.tipo !== "leccion";
     pintarVoces();
     pintarEstado();
@@ -739,7 +787,7 @@
   function alCerrarModal() { if (info.tipo === "termino" && lista.length) detener(true); }
 
   const Voz = (window.Voz = {
-    soportado, esIOS, segmentosDe, huella, reproducir, desbloquear, pausar, seguir, detener, alNavegar, alMostrar, alCerrarModal, tieneAudio, cargaAudio, pendiente: null,
+    punto, reiniciar, soportado, esIOS, segmentosDe, huella, reproducir, desbloquear, pausar, seguir, detener, alNavegar, alMostrar, alCerrarModal, tieneAudio, cargaAudio, pendiente: null,
     get seguirLecciones() { return !!cfg.seguir; },
     set seguirLecciones(v) { cfg.seguir = !!v; guardarCfg(); if (barra) barra.querySelector(".rp-seguir").checked = !!v; },
     get sonando() { return sonando; },

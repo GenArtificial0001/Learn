@@ -631,7 +631,7 @@ ${datos.catalogo}`;
     lista.addEventListener("click", (e) => { if (e.target.closest("a[data-ruta], a[href^='#/']") && window.matchMedia("(max-width: 640px)").matches) abrir(false); });
 
     document.body.appendChild(panel);
-    document.body.appendChild(boton);
+    (document.querySelector(".topbar .inner") || document.body).appendChild(boton);
   }
 
   if (document.body) crear(); else document.addEventListener("DOMContentLoaded", crear);
