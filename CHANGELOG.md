@@ -10,6 +10,12 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [2.8.3] - 2026-12-27
+
+### Cambiado
+
+- Elegí Marfil y petróleo u Original Learn para la certificación y el PDF. Ambos estilos llevan sello dorado y marca de agua IA Learn. El navegador recuerda la elección.
+
 ## [2.8.2] - 2026-12-27
 
 ### Cambiado

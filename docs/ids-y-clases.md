@@ -152,3 +152,8 @@ Se retiran #menu-plan, #menu-mapa y #menu-origen. Se agregan #btn-estilo, #estil
 ## 2.8.0
 
 Se retiran #abrir-aventura, #orbita y #temario-saltos. .area-learn, .tema-directo, .rp-inicio, #diploma-integral y #modelo identifican las nuevas vistas.
+
+
+### Certificación 2.8.3
+
+La clase .cert-estilo identifica el selector de color del certificado y #modelo contiene la muestra integral.

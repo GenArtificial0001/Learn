@@ -57,3 +57,8 @@ Con la web estática las respuestas están en el repositorio público y el avanc
 ### 27/12/2026 · 2.8.1
 
 La vista previa y el PDF usan la misma composición con marca de agua propia. Ver [decisión 0026](../decisiones/0026-diploma.md). Sin cambios en las condiciones de aprobación, los códigos ni los datos del emisor.
+
+
+### 2.8.3 · 27/12/2026
+
+El selector de paleta se muestra en el modelo integral y al descargar certificados de curso. Cambiar el diseño mantiene el código, la nota y la fecha.

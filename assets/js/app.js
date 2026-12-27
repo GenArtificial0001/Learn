@@ -2473,11 +2473,29 @@
     })).catch(()=>{tipografiaCert=null});
     return tipografiaCert;
   }
-  async function diploma(c,cert,muestra=false){
+  const claveEstiloCert="learn.estiloCertificado";
+  let estiloCertificado=leer(claveEstiloCert).estilo==="original"?"original":"marfil";
+  function selectorCertificado(){
+    return `<fieldset class="cert-estilo"><legend>Diseño del certificado</legend>
+      ${[["marfil","Marfil y petróleo"],["original","Original Learn"]].map(([id,nombre])=>
+        `<label><input type="radio" name="cert-estilo" value="${id}" ${id===estiloCertificado?"checked":""}><span aria-hidden="true"></span>${nombre}</label>`).join("")}
+    </fieldset>`;
+  }
+  function activarEstiloCertificado(contenedor,actualizar){
+    contenedor.querySelector(".cert-estilo")?.addEventListener("change",evento=>{
+      estiloCertificado=evento.target.value;
+      guardar(claveEstiloCert,{estilo:estiloCertificado});
+      actualizar?.();
+    });
+  }
+  async function diploma(c,cert,muestra=false,estilo=estiloCertificado){
     const [emisor]=await Promise.all([cargar("data/emisor.json").catch(()=>({})),fuentesCertificado()]);
     const out=document.createElement("canvas");out.width=2970;out.height=2100;
     const g=out.getContext("2d");g.scale(1.5,1.5);
-    const tinta="#132f40",verde="#00675f",gris="#405665",papel="#fcfaf3",cx=990;
+    const original=estilo==="original",cx=990;
+    const tinta=original?"#101010":"#132f40",acento=original?"#e8113f":"#00675f";
+    const gris=original?"#101010":"#405665",papel=original?"#fff":"#fcfaf3";
+    const destacado=original?tinta:acento;
     const sans="GeometricaLearn, sans-serif",pluma="CaligrafiaLearn, cursive";
     function texto(s,x,y,tam,peso=400,color=tinta,max=1820,familia=sans){
       g.textAlign="center";g.fillStyle=color;
@@ -2488,7 +2506,7 @@
     }
     function marca(y,escala,opacidad){
       g.save();g.translate(cx,y);g.scale(escala,escala);g.globalAlpha=opacidad;
-      g.fillStyle=verde;g.beginPath();g.roundRect(-226,-57,114,114,22);g.fill();
+      g.fillStyle=acento;g.beginPath();g.roundRect(-226,-57,114,114,22);g.fill();
       g.save();g.beginPath();g.rect(-226,-57,114,114);g.clip();g.globalAlpha=1;
       texto("IA",-169,26,78,600,papel);g.restore();
       texto("Learn",70,43,130,600,tinta);
@@ -2496,11 +2514,11 @@
     }
     g.fillStyle=papel;g.fillRect(0,0,1980,1400);
     marca(142,1,1);
-    texto("I N T E L I G E N C I A   A R T I F I C I A L",cx,247,23,400,verde);
+    texto("I N T E L I G E N C I A   A R T I F I C I A L",cx,247,23,400,destacado);
     texto("REPÚBLICA ARGENTINA",cx,335,39,600);
     marca(739,3.25,.078);
     texto("La dirección académica de IA Learn certifica que",cx,467,68,400,tinta,1720,pluma);
-    texto(cert.nombre,cx,598,94,400,verde,1690);
+    texto(cert.nombre,cx,598,94,400,destacado,1690);
     if(c.integral){
       const frases=[
         "ha aprobado el Programa Unificado de Learn, que reúne los contenidos de",
@@ -2522,25 +2540,28 @@
     }
     lineas.forEach((s,i)=>texto(s,cx,(lineas.length===1?920:875)+i*92,86,300,tinta,1540));
     // Sello propio de Learn. El espacio de firma permanece libre.
-    g.save();g.translate(192,1104);g.strokeStyle=verde;
+    g.save();g.translate(192,1104);
+    const oro=g.createLinearGradient(-95,-95,95,95);
+    ["#855308","#c19434","#98630b","#d3a53e","#825102"].forEach((color,i)=>oro.addColorStop(i/4,color));
+    g.strokeStyle=oro;
     for(const r of [108,101,84]){g.lineWidth=r===108?4:1.8;g.beginPath();g.arc(0,0,r,0,Math.PI*2);g.stroke()}
-    texto("IA",0,9,69,600,verde);texto("L E A R N",0,45,22,600,verde);
+    texto("IA",0,9,69,600,oro);texto("L E A R N",0,45,22,600,oro);
     g.restore();
     const f=emisor.firmante||{};
     const columnas=[[575,fechaLarga(cert.fecha),"FECHA DE EMISIÓN"],[1060,f.nombre||"Learn",(f.titulo_profesional||"RESPONSABLE").toUpperCase()],[1550,cert.nota+" %",c.integral?"PROMEDIO FINAL":"EXAMEN FINAL"]];
     for(const [x,valor,etiqueta] of columnas){
-      texto(valor,x,1118,32,400,tinta,412);g.fillStyle=verde;g.fillRect(x-204,1137,408,1.6);
+      texto(valor,x,1118,32,400,tinta,412);g.fillStyle=acento;g.fillRect(x-204,1137,408,1.6);
       texto(etiqueta,x,1177,22,400,gris,410);
     }
-    texto("— "+String(cert.fecha).slice(0,4)+" —",cx,1256,38,300,verde);
+    texto("— "+String(cert.fecha).slice(0,4)+" —",cx,1256,38,300,destacado);
     texto(LEYENDA_CERT+(c.integral?" Distinción interna de Learn sin equivalencia a un doctorado universitario.":"")+(emisor.empresa?" Learn es una marca de "+emisor.empresa+".":""),cx,1301,23,400,gris);
-    texto(muestra?"MUESTRA  ·  SIN VALIDEZ":"Prototipo generado en el navegador. Solo se considera emitido si figura en Verificar de Learn.  ·  Código "+cert.codigo,cx,1341,23,600,verde);
-    g.fillStyle=verde;g.beginPath();g.moveTo(335,1400);g.lineTo(370,1376);g.lineTo(1980,1376);g.lineTo(1980,1400);g.fill();
+    texto(muestra?"MUESTRA  ·  SIN VALIDEZ":"Prototipo generado en el navegador. Solo se considera emitido si figura en Verificar de Learn.  ·  Código "+cert.codigo,cx,1341,23,600,destacado);
+    g.fillStyle=acento;g.beginPath();g.moveTo(335,1400);g.lineTo(370,1376);g.lineTo(1980,1376);g.lineTo(1980,1400);g.fill();
     return out;
   }
-  async function descargarCertificacion(c,cert){
+  async function descargarCertificacion(c,cert,estilo=estiloCertificado){
     await cargarScript(JSPDF);
-    const canvas=await diploma(c,cert);
+    const canvas=await diploma(c,cert,false,estilo);
     const doc=new window.jspdf.jsPDF({orientation:"landscape",unit:"mm",format:"a4"});
     doc.addImage(canvas.toDataURL("image/jpeg",.97),"JPEG",0,0,297,210);
     const url=Rutas.url("#/verificar/"+cert.codigo);
@@ -2555,10 +2576,18 @@
     const ejemplo={fecha:"2026-12-27",codigo:"MUESTRA",nota:96,nombre:"Alex Rivera"};
     const listo=areas.length===5&&aprobados.length===5;
     cont.innerHTML=`<h2>${rangoIA}</h2><p>Distinción interna de Learn por aprobar las cinco áreas del Programa Unificado de IA. No equivale a un doctorado universitario.</p><b>${aprobados.length} de 5 áreas aprobadas</b>
+      ${selectorCertificado()}
       <details><summary>Ver modelo de diploma</summary><div id="modelo"></div></details>
       ${listo?'<label>Nombre completo <input id="nombre-integral" maxlength="90"></label><button class="btn" id="emitir-integral">Descargar diploma</button>':""}`;
     const modelo=cont.querySelector("#modelo");
-    modelo.append(await diploma(curso,ejemplo,true));
+    let revision=0;
+    async function mostrarModelo(){
+      const turno=++revision;
+      const lienzo=await diploma(curso,ejemplo,true);
+      if(turno===revision)modelo.replaceChildren(lienzo);
+    }
+    activarEstiloCertificado(cont,()=>{modelo.parentElement.open=true;mostrarModelo()});
+    await mostrarModelo();
     if(!listo)return;
     const descargar=cont.querySelector("#emitir-integral"),campo=cont.querySelector("#nombre-integral");
     const anterior=leer(LS_CERTIFICADOS)[curso.id];if(anterior){campo.value=anterior.nombre;campo.readOnly=true}
@@ -2612,6 +2641,7 @@
     else if (e.finOk) paso4 = `<p>Escribí tu nombre tal como querés que aparezca. Después no se puede cambiar en este navegador.</p>
       <p><input id="cert-nombre" class="campo" maxlength="80" autocomplete="name" placeholder="Nombre y apellido" aria-label="Nombre y apellido"> <button class="btn generar-cert" disabled>Generar la Certificación (PDF)</button></p>`;
     else paso4 = `<p class="muted">Se habilita cuando apruebes el examen final.</p>`;
+    if(e.cert||e.finOk)paso4=selectorCertificado()+paso4;
     app.innerHTML = `
       <p class="small"><a href="#/certificacion">← Todos los cursos</a></p>
       <h1>${esc(c.titulo)}</h1>
@@ -2643,6 +2673,7 @@
       if (!preguntas) { cont.innerHTML = `<p class="aviso">El examen final de este curso todavía no está escrito. Se agrega cuando se completen sus módulos.</p>`; return; }
       rendirExamen(cont, { clave: c.id + ":final", titulo: `Examen final: ${c.titulo}`, preguntas, alTerminar: recargar });
     });
+    activarEstiloCertificado(app);
     const inp = document.getElementById("cert-nombre"), bg = app.querySelector(".generar-cert");
     if (inp && bg) {
       inp.addEventListener("input", () => { bg.disabled = inp.value.trim().length < 3; });

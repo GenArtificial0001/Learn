@@ -13,3 +13,8 @@
 ## 2.8.2 · 27/12/2026
 
 El texto caligráfico del certificado integral menciona las cinco procedencias de los contenidos y termina en «necesarios para consagrarse como». La persona aprueba el programa de Learn. Conservá la aclaración de distinción interna en el pie. Los certificados de curso y requisitos siguen iguales.
+
+
+## 2.8.3 · 27/12/2026
+
+Se amplía la paleta anterior. Ambos estilos llevan sello dorado y la misma marca de agua. Original Learn lleva fondo blanco, acentos rojos y texto negro. Marfil y petróleo se mantiene como predeterminado. La preferencia local learn.estiloCertificado es independiente del tema de la web y de la identidad del certificado. Probar el cambio en ambos sentidos, recargar y comparar los PDF.
