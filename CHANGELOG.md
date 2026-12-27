@@ -10,6 +10,12 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [2.8.2] - 2026-12-27
+
+### Cambiado
+
+- El certificado integral describe los estudios de los que Learn reúne contenidos y presenta la distinción con la frase «necesarios para consagrarse como».
+
 ## [2.8.1] - 2026-12-27
 
 ### Cambiado

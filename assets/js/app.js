@@ -2501,8 +2501,17 @@
     marca(739,3.25,.078);
     texto("La dirección académica de IA Learn certifica que",cx,467,68,400,tinta,1720,pluma);
     texto(cert.nombre,cx,598,94,400,verde,1690);
-    texto(c.integral?"ha aprobado las cinco áreas del Programa Unificado de IA":"ha completado y aprobado los estudios correspondientes al curso",cx,705,59,400,tinta,1660,pluma);
-    texto(c.integral?"y recibe la distinción interna de":"de",cx,776,55,400,tinta,1450,pluma);
+    if(c.integral){
+      const frases=[
+        "ha aprobado el Programa Unificado de Learn, que reúne los contenidos de",
+        "doctorados, maestrías, carreras de grado, posgrados y cursos",
+        "necesarios para consagrarse como"
+      ];
+      frases.forEach((frase,i)=>texto(frase,cx,672+i*59,51,400,tinta,1740,pluma));
+    }else{
+      texto("ha completado y aprobado los estudios correspondientes al curso",cx,705,59,400,tinta,1660,pluma);
+      texto("de",cx,776,55,400,tinta,1450,pluma);
+    }
     const titulo=c.integral?rangoIA:c.titulo;
     g.font="300 86px "+sans;
     const lineas=c.integral?["Doctor Experto en Arquitectura","de Inteligencia Artificial"]:[""];
@@ -2524,7 +2533,7 @@
       texto(etiqueta,x,1177,22,400,gris,410);
     }
     texto("— "+String(cert.fecha).slice(0,4)+" —",cx,1256,38,300,verde);
-    texto(LEYENDA_CERT+(c.integral?" No equivale a un doctorado universitario.":"")+(emisor.empresa?" Learn es una marca de "+emisor.empresa+".":""),cx,1301,23,400,gris);
+    texto(LEYENDA_CERT+(c.integral?" Distinción interna de Learn sin equivalencia a un doctorado universitario.":"")+(emisor.empresa?" Learn es una marca de "+emisor.empresa+".":""),cx,1301,23,400,gris);
     texto(muestra?"MUESTRA  ·  SIN VALIDEZ":"Prototipo generado en el navegador. Solo se considera emitido si figura en Verificar de Learn.  ·  Código "+cert.codigo,cx,1341,23,600,verde);
     g.fillStyle=verde;g.beginPath();g.moveTo(335,1400);g.lineTo(370,1376);g.lineTo(1980,1376);g.lineTo(1980,1400);g.fill();
     return out;
