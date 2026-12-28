@@ -25,19 +25,19 @@ Se revisa tema por tema, por tandas de hasta 40 temas de un mismo programa (data
 
 ## Avance
 
-Temas a revisar: 4235 (más 67 requisitos administrativos que no se revisan). Revisados: 2244.
+Temas a revisar: 4235 (más 67 requisitos administrativos que no se revisan). Revisados: 2304.
 
 | Escalón | Temas | Revisados |
 |---|---|---|
 | maestrias | 496 | 496 |
 | posgrados | 456 | 456 |
 | doctorado | 237 | 237 |
-| universitario | 747 | 687 |
+| universitario | 747 | 747 |
 | certificaciones | 223 | 10 |
 | terciario | 218 | 10 |
 | cursos | 1858 | 348 |
 
-Resultados: completo: 1114, superficial: 362, mal_vinculado: 732, sin_leccion: 36.
+Resultados: completo: 1124, superficial: 370, mal_vinculado: 774, sin_leccion: 36.
 
 ## Tandas
 
@@ -114,8 +114,8 @@ Resultados: completo: 1114, superficial: 362, mal_vinculado: 732, sin_leccion: 3
 | universitario-20 | hitotsubashi-social-data-science | 25 | hecha | Claude Duet |
 | universitario-21 | uba-lic-ciencias-de-datos | 23 | hecha | Claude Duet |
 | universitario-22 | utn-lic-inteligencia-artificial | 40 | hecha | Claude Duet |
-| universitario-23 | utn-lic-inteligencia-artificial | 40 | en curso | Claude Duet |
-| universitario-24 | utn-lic-inteligencia-artificial | 23 | en curso | Claude Duet |
+| universitario-23 | utn-lic-inteligencia-artificial | 40 | hecha | Claude Duet |
+| universitario-24 | utn-lic-inteligencia-artificial | 23 | hecha | Claude Duet |
 | certificaciones-01 | aws-aip-c01 | 20 | pendiente |  |
 | certificaciones-02 | microsoft-ai-103 | 14 | pendiente |  |
 | certificaciones-03 | google-cloud-pmle | 14 | pendiente |  |

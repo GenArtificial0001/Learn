@@ -10,6 +10,13 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [2.12.0] - 2026-12-28
+
+### Agregado
+- **Revisión del Programa de Estudio Learn: grado terminado**. Con las dos últimas tandas de la Licenciatura en IA de la UTN (60 temas) quedan revisadas las 24 tandas de grado.
+- **4 lecciones nuevas del Programa de Estudio Learn**: aprendizaje semisupervisado (L-981), espacio escalar y detección de manchas (L-982), transformada de Hough y componentes conexas (L-983) y bases del procesamiento del lenguaje con segmentación de oraciones (L-984).
+- **Lecciones ampliadas**: L-060 (algoritmo hacia atrás y Baum-Welch) y L-059 (extracción de relaciones por dependencias). 10 preguntas nuevas en el examen final y 6 términos nuevos en el diccionario.
+
 ## [2.11.0] - 2026-12-28
 
 ### Agregado
