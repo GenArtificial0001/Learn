@@ -10,6 +10,18 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [2.15.0] - 2026-12-28
+
+### Cambiado
+
+- **Módulo único D14 · Diseño Multimedial, Marketing Digital y Creatividad e Innovación** (pedido del responsable). Reúne en un solo módulo del bloque D las 181 lecciones de los 28 programas de creación audiovisual, publicidad, marketing digital, creatividad, innovación e IA para negocios de 07. Cursos y de la diplomatura de la UTN BA. Cada lección aparece una sola vez, ordenada en 16 secciones: de los fundamentos de la IA generativa y la creatividad al design thinking, la innovación, la estrategia con IA, la imagen, el guion, el video, el sonido, los VFX, los deepfakes, la publicidad, el marketing, la búsqueda y la carrera.
+- El viejo D15 (Marketing, publicidad y creatividad con IA) queda dentro de D14, y las 6 lecciones de la UTN BA pasan de D04, D11 y D12 al módulo nuevo.
+- Las lecciones de un módulo grande se muestran agrupadas por sección en el Programa de Estudio.
+
+### Agregado
+
+- 16 preguntas nuevas en el examen del bloque D, sobre creatividad, design thinking, innovación e IA en la empresa.
+
 ## [2.14.0] - 2026-12-28
 
 ### Agregado

@@ -1039,11 +1039,13 @@
               ${m.nota ? `<p class="small muted">${esc(m.nota)}</p>` : ""}
               ${(m.de || []).length ? `<p class="small muted pm-de">Sale de: ${m.de.map((x) => { const q = ((d.carreras && d.carreras.programas) || []).find((y) => y.id === x); return q ? `<a href="#/programa/${esc(q.id)}">${esc(String(q.institucion).split(",")[0])}</a>` : ""; }).filter(Boolean).join(" · ")}</p>` : ""}
               <ul class="lista-lecciones">
-                ${m.lecciones.map((l) => {
+                ${m.lecciones.map((l, k) => {
                   const p = pub.has(l.id);
                   const ens = mapaEns.get(l.id) || [];
-                  const txt = [l.id, l.titulo, ...(perfiles.get(l.id)||[]), ...ens.map((e) => e.corta + " " + e.p.nombre)].join(" ").toLowerCase();
-                  return `<li class="${p ? "publicada" : "pendiente"}${est[l.id] ? " estudiada" : ""}" data-txt="${esc(txt)}">
+                  const txt = [l.id, l.titulo, l.seccion || "", ...(perfiles.get(l.id)||[]), ...ens.map((e) => e.corta + " " + e.p.nombre)].join(" ").toLowerCase();
+                  // un módulo grande puede ordenar sus lecciones en secciones (campo opcional "seccion" de cada lección)
+                  const sec = l.seccion && (k === 0 || m.lecciones[k - 1].seccion !== l.seccion) ? `<li class="seccion-mod"><b>${esc(l.seccion)}</b></li>` : "";
+                  return sec + `<li class="${p ? "publicada" : "pendiente"}${est[l.id] ? " estudiada" : ""}" data-txt="${esc(txt)}">
                     <span class="lid">${esc(l.id)}</span>
                     <span class="ltit">${p ? `<a href="#/leccion/${esc(l.id)}">${esc(l.titulo)}</a>` : esc(l.titulo)}
                       ${[...(perfiles.get(l.id)||[]), ...(l.fuentes || [])].map((f) => `<span class="chip">${esc(f)}</span>`).join("")}${ensenanCorto(ens)}</span>
@@ -1082,6 +1084,11 @@
           (f === "todas" || li.classList.contains(f.slice(0,-1)));
         li.classList.toggle("oculto", !coincide);
         if (coincide) cantidad++;
+      }
+      for (const sec of app.querySelectorAll("#bloques li.seccion-mod")) {
+        let x = sec.nextElementSibling, alguna = false;
+        while (x && !x.classList.contains("seccion-mod")) { if (!x.classList.contains("oculto")) { alguna = true; break; } x = x.nextElementSibling; }
+        sec.classList.toggle("oculto", !alguna);
       }
       for (const m of modulos) {
         m.hidden = activo && !m.querySelector("li[data-txt]:not(.oculto)");
