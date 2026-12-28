@@ -25,7 +25,7 @@ Se revisa tema por tema, por tandas de hasta 40 temas de un mismo programa (data
 
 ## Avance
 
-Temas a revisar: 4742 (más 67 requisitos administrativos que no se revisan). Revisados: 2811.
+Temas a revisar: 5350 (más 67 requisitos administrativos que no se revisan). Revisados: 2811.
 
 | Escalón | Temas | Revisados |
 |---|---|---|
@@ -35,7 +35,7 @@ Temas a revisar: 4742 (más 67 requisitos administrativos que no se revisan). Re
 | universitario | 747 | 747 |
 | certificaciones | 223 | 10 |
 | terciario | 218 | 10 |
-| cursos | 2365 | 855 |
+| cursos | 2973 | 855 |
 
 Resultados: completo: 1631, superficial: 370, mal_vinculado: 774, sin_leccion: 36.
 
@@ -222,6 +222,25 @@ Resultados: completo: 1631, superficial: 370, mal_vinculado: 774, sin_leccion: 3
 | cursos-81 | google-digital-marketing-ecommerce | 40 | hecha | Claude Duet |
 | cursos-82 | google-digital-marketing-ecommerce | 40 | hecha | Claude Duet |
 | cursos-83 | google-digital-marketing-ecommerce | 13 | hecha | Claude Duet |
+| cursos-84 | ideou-ai-design-thinking-certificate | 40 | en curso | Claude Duet |
+| cursos-85 | ideou-ai-design-thinking-certificate | 40 | en curso | Claude Duet |
+| cursos-86 | ideou-ai-design-thinking-certificate | 6 | en curso | Claude Duet |
+| cursos-87 | hbs-online-design-thinking-innovation | 40 | en curso | Claude Duet |
+| cursos-88 | hbs-online-design-thinking-innovation | 6 | en curso | Claude Duet |
+| cursos-89 | imperial-creative-thinking-tools | 40 | en curso | Claude Duet |
+| cursos-90 | imperial-creative-thinking-tools | 40 | en curso | Claude Duet |
+| cursos-91 | imperial-creative-thinking-tools | 40 | en curso | Claude Duet |
+| cursos-92 | imperial-creative-thinking-tools | 35 | en curso | Claude Duet |
+| cursos-93 | pennstate-creativity-innovation-transformation | 39 | en curso | Claude Duet |
+| cursos-94 | palermo-innovacion-empresarial | 20 | en curso | Claude Duet |
+| cursos-95 | hbs-online-ai-essentials-for-business | 30 | en curso | Claude Duet |
+| cursos-96 | mit-sloan-ai-business-strategy | 32 | en curso | Claude Duet |
+| cursos-97 | wharton-ai-for-business-specialization | 40 | en curso | Claude Duet |
+| cursos-98 | wharton-ai-for-business-specialization | 40 | en curso | Claude Duet |
+| cursos-99 | wharton-ai-for-business-specialization | 40 | en curso | Claude Duet |
+| cursos-100 | wharton-ai-for-business-specialization | 26 | en curso | Claude Duet |
+| cursos-101 | esade-ia-en-los-negocios | 14 | en curso | Claude Duet |
+| cursos-102 | palermo-planificacion-estrategica-ia | 40 | en curso | Claude Duet |
 
 ## Incompletos (numerados)
 
