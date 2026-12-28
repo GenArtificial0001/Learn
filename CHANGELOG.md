@@ -10,6 +10,21 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [2.11.0] - 2026-12-28
+
+### Agregado
+
+- 07. Cursos suma 6 programas de creación audiovisual, marketing y creatividad con IA, pedidos por el responsable, cada uno con todos sus módulos desarrollados y examen final:
+  - AI Filmmaking de Curious Refuge (pp 130): 9 lecciones, C-13001 a C-13009 (guion, dirección de arte, prompts y dirección, storyboard, montaje, sonido y voz, fotografía y VFX, distribución y flujo de trabajo).
+  - AI VFX de Curious Refuge (pp 136): 9 lecciones, C-13601 a C-13609 (composición, entornos, simulación, captura de movimiento, captura facial y lip-sync, color, tracking y multitudes).
+  - Deepfake Literacy del proyecto Erasmus+ DeepTech (pp 137): 6 lecciones, C-13702 a C-13707 (tipos de deepfake, confianza, alfabetización, detección, ética y Ley de IA de la UE, casos) y una sesión con Estudialo.
+  - AI for Creative Work de la University of Michigan (pp 138): 10 lecciones, C-13801 a C-13810, sobre creatividad con IA, método SIFT, ética y colaboración creativa.
+  - Máster en IA Generativa Audiovisual de IEBS (pp 139): 5 lecciones (narrativa, audio generativo, video generativo, flujos con nodos y Global Project) y una asignatura con Estudialo.
+  - Carrera de AI Marketing de Coderhouse (pp 160): 25 módulos, 11 con lección propia (contenido, coherencia visual, voz y avatares, video, UGC sintético y ads, SEO para IA y GEO) y 14 con Estudialo.
+- Dos módulos nuevos en el bloque D del Programa de Estudio Learn: D14, Creación audiovisual con IA, y D15, Marketing, publicidad y creatividad con IA, con estas 50 lecciones, y 7 preguntas nuevas en el examen del bloque D.
+- 223 términos nuevos en el diccionario.
+- Precios de las páginas oficiales en el contador de Dinero ahorrado (IEBS publica en euros y DeepTech no publica precio: quedan en la nota).
+
 ## [2.10.0] - 2026-12-28
 
 ### Agregado

@@ -25,7 +25,7 @@ Se revisa tema por tema, por tandas de hasta 40 temas de un mismo programa (data
 
 ## Avance
 
-Temas a revisar: 4017 (más 67 requisitos administrativos que no se revisan). Revisados: 2026.
+Temas a revisar: 4235 (más 67 requisitos administrativos que no se revisan). Revisados: 2244.
 
 | Escalón | Temas | Revisados |
 |---|---|---|
@@ -35,9 +35,9 @@ Temas a revisar: 4017 (más 67 requisitos administrativos que no se revisan). Re
 | universitario | 747 | 687 |
 | certificaciones | 223 | 10 |
 | terciario | 218 | 10 |
-| cursos | 1640 | 130 |
+| cursos | 1858 | 348 |
 
-Resultados: completo: 896, superficial: 362, mal_vinculado: 732, sin_leccion: 36.
+Resultados: completo: 1114, superficial: 362, mal_vinculado: 732, sin_leccion: 36.
 
 ## Tandas
 
@@ -196,6 +196,14 @@ Resultados: completo: 896, superficial: 362, mal_vinculado: 732, sin_leccion: 36
 | cursos-55 | utn-frba-diplomatura-ia-marketing-publicidad | 40 | hecha | Claude Duet |
 | cursos-56 | utn-frba-diplomatura-ia-marketing-publicidad | 40 | hecha | Claude Duet |
 | cursos-57 | utn-frba-diplomatura-ia-marketing-publicidad | 40 | hecha | Claude Duet |
+| cursos-58 | curious-refuge-ai-filmmaking | 9 | hecha | Claude Duet |
+| cursos-59 | curious-refuge-ai-vfx | 23 | hecha | Claude Duet |
+| cursos-60 | deeptech-deepfake-literacy | 34 | hecha | Claude Duet |
+| cursos-61 | umich-ai-for-creative-work | 40 | hecha | Claude Duet |
+| cursos-62 | umich-ai-for-creative-work | 30 | hecha | Claude Duet |
+| cursos-63 | iebs-master-ia-generativa-audiovisual | 22 | hecha | Claude Duet |
+| cursos-64 | coderhouse-carrera-ai-marketing | 40 | hecha | Claude Duet |
+| cursos-65 | coderhouse-carrera-ai-marketing | 20 | hecha | Claude Duet |
 
 ## Incompletos (numerados)
 

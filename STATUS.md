@@ -2,13 +2,15 @@
 
 Este archivo es para retomar el proyecto sin contexto previo, sea una persona o una IA. Dice qué es Learn, cómo está hoy, qué se decidió y por qué, qué falta decidir y qué sigue. Se actualiza con cada subida a `main`, igual que [CHANGELOG.md](CHANGELOG.md).
 
-**Última actualización:** 28/12/2026 (Argentina) · versión 2.10.0
+**Última actualización:** 28/12/2026 (Argentina) · versión 2.11.0
 
 ## Cómo retomar (leé esto primero)
 
 Esta sección se actualiza al terminar cada paso, aunque sea chico, y se sube a `main` en el momento.
 
-**Último commit de trabajo:** 2.9.0 (Claude Duet, 28/12): 07. Cursos suma la Diplomatura en IA para Marketing Digital y Publicidad de la UTN BA (pp 129, C-12901 a C-12906, examen final; tandas cursos-55 a 57 de la revisión cerradas como completas). Pendiente del responsable: elegir qué otros cursos de multimedia, cine, series, publicidad y marketing con IA se suman (lista en la tarea de Claude Duet); no se subió ninguno más.
+**Último commit de trabajo:** 2.11.0 (Claude Duet, 28/12): 07. Cursos suma 6 de los 17 cursos de multimedia, cine, publicidad, marketing y creatividad con IA que eligió el responsable (pp 130, 136, 137, 138, 139 y 160), con lecciones C-, examen final y módulos D14 y D15 del bloque D. Faltan 11 (Micro Dramas, Screenwriting y AI Advertising de Curious Refuge, UCLA Hybrid AI Filmmaking, Miami Ad School, Adobe Create and Enhance Visuals, 4As, eCornell, UCLA AI Marketing, IBM y Google), en pp 131–135 y 161–166; los está haciendo Claude Duet.
+
+**Historial:** 2.9.0 (Claude Duet, 28/12): 07. Cursos suma la Diplomatura en IA para Marketing Digital y Publicidad de la UTN BA (pp 129, C-12901 a C-12906, examen final; tandas cursos-55 a 57 de la revisión cerradas como completas). Pendiente del responsable: elegir qué otros cursos de multimedia, cine, series, publicidad y marketing con IA se suman (lista en la tarea de Claude Duet); no se subió ninguno más.
 
 **Historial:** 2.8.4 sobre 0bccfc0. Grilla adaptable de programas de origen. Probada entre 320 y 1920 px. Ver decisión 0027. Si cambia el número de categorías, revisar la distribución.
 
