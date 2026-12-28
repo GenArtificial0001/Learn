@@ -10,6 +10,11 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [2.9.1] - 2026-12-28
+
+### Cambiado
+- **Repetidos unidos en el Programa de Estudio Learn**: la aritmética modular y RSA estaban desarrollados en tres lecciones y las series de Fourier en dos. Ahora la teoría de números queda completa en L-882 (con el teorema chino del resto, cuadrados repetidos y dos RSA a mano) y las series de Fourier en L-909. L-843 se queda con máquinas de estado, invariantes y emparejamiento estable; L-868 con la seguridad de RSA y las firmas; L-883 con la transformada de Laplace y las ecuaciones en derivadas parciales. Cada una remite a la que desarrolla el tema.
+
 ## [2.9.0] - 2026-12-28
 
 ### Agregado

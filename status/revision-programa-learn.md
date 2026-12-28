@@ -296,8 +296,6 @@ Las lecciones nuevas de esta revisión usan los ids L-500 a L-999 (tipo temario)
 
 - Cuantización de producto e IVF: están en C-1602 (ampliación de CMU) y en L-645 (bases vectoriales por dentro); la cuantización con rescoring también en L-667. Dejar el desarrollo en L-645 y remitir desde C-1602 y L-667.
 - Arrepentimiento y equilibrios en juegos: L-503 (Hedge, pesos multiplicativos en juegos de suma cero) y L-824 (arrepentimiento externo y de intercambio, equilibrio correlacionado). Revisar que no repitan Hedge y remitir.
-- Aritmética modular y RSA escritos tres veces: L-843 (Euclides extendido, congruencias, Fermat, teorema chino del resto, RSA, invariantes, Gale-Shapley), L-882 (Euclides, Bézout, Fermat, RSA, complejos, polinomios) y L-868 (RSA y firmas dentro de criptografía). Dejar el desarrollo de teoría de números en L-882, que L-843 conserve máquinas de estado, invariantes y emparejamiento remitiendo a L-882, y que L-868 remita para la aritmética.
-- Series de Fourier escritas dos veces: L-883 (series de Fourier, Laplace y ecuaciones en derivadas parciales) y L-909 (series de Fourier, Gibbs, Parseval, espacios de Hilbert). Dejar el desarrollo de las series en L-909 y que L-883 remita y se quede con Laplace y las ecuaciones.
 
 ## Decisiones del responsable
 
@@ -308,6 +306,8 @@ Las lecciones nuevas de esta revisión usan los ids L-500 a L-999 (tipo temario)
 - 25/12/2026: maestrías (372 temas) y posgrados (456 temas) revisados y escritos por completo (1.85.0 a 1.91.0). Sigue doctorado.
 - 25/12/2026: doctorado (237 temas) revisado y escrito por completo (1.93.0 y 1.94.0). Sigue universitario cuando el responsable lo pida.
 - 25/12/2026: se unieron los 6 temas repetidos (L-862, L-820, L-603, L-604, L-771 y C-3636 quedan con el desarrollo; las otras remiten). Se revisó el Máster AI Engineering de LIDR que sumó la otra IA (1.95.0). Sigue grado.
+- 26/12/2026, resuelto (2.4.3): Aritmética modular y RSA escritos tres veces. Teoría de números en L-882 y series de Fourier en L-909; L-843, L-868 y L-883 remiten.
+- 26/12/2026, resuelto (2.4.3): Series de Fourier escritas dos veces. Teoría de números en L-882 y series de Fourier en L-909; L-843, L-868 y L-883 remiten.
 
 ## Espera decisión del responsable
 
