@@ -25,7 +25,7 @@ Se revisa tema por tema, por tandas de hasta 40 temas de un mismo programa (data
 
 ## Avance
 
-Temas a revisar: 3897 (más 67 requisitos administrativos que no se revisan). Revisados: 1801.
+Temas a revisar: 4017 (más 67 requisitos administrativos que no se revisan). Revisados: 1801.
 
 | Escalón | Temas | Revisados |
 |---|---|---|
@@ -35,7 +35,7 @@ Temas a revisar: 3897 (más 67 requisitos administrativos que no se revisan). Re
 | universitario | 747 | 582 |
 | certificaciones | 223 | 10 |
 | terciario | 218 | 10 |
-| cursos | 1520 | 10 |
+| cursos | 1640 | 10 |
 
 Resultados: completo: 755, superficial: 341, mal_vinculado: 676, sin_leccion: 29.
 
@@ -193,6 +193,9 @@ Resultados: completo: 755, superficial: 341, mal_vinculado: 676, sin_leccion: 29
 | maestrias-18 | lidr-master-ai-engineering | 40 | hecha | Claude Duet |
 | maestrias-19 | lidr-master-ai-engineering | 40 | hecha | Claude Duet |
 | maestrias-20 | lidr-master-ai-engineering | 4 | hecha | Claude Duet |
+| cursos-55 | utn-frba-diplomatura-ia-marketing-publicidad | 40 | en curso | Claude Duet |
+| cursos-56 | utn-frba-diplomatura-ia-marketing-publicidad | 40 | en curso | Claude Duet |
+| cursos-57 | utn-frba-diplomatura-ia-marketing-publicidad | 40 | en curso | Claude Duet |
 
 ## Incompletos (numerados)
 
@@ -312,4 +315,4 @@ Las lecciones nuevas de esta revisión usan los ids L-500 a L-999 (tipo temario)
 
 ## Próximo paso
 
-Tomar la tanda universitario-24 con `python3 tools/revision_programa.py tomar universitario-24 --por "<nombre>"`, subir solo el status, y revisar y escribir sus temas como dice el método. Al terminar: `cargar` los resultados, validar, subir y dejar este archivo actualizado.
+Tomar la tanda universitario-19 con `python3 tools/revision_programa.py tomar universitario-19 --por "<nombre>"`, subir solo el status, y revisar y escribir sus temas como dice el método. Al terminar: `cargar` los resultados, validar, subir y dejar este archivo actualizado.
