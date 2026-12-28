@@ -10,6 +10,15 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [2.8.5] - 2026-12-28
+
+### Agregado
+
+- 4 novedades: Google DeepMind prohíbe usar Gemini para debilitar la criptografía de uso masivo; OpenAI publica manuscritos que dicen probar la forma fuerte de la conjetura de Birch y Swinnerton-Dyer; un estudio en Science muestra que los chatbots abandonan un consejo médico seguro cuando el paciente insiste; y Tencent presenta Hy World 3, mundos 3D que se recorren y se editan.
+- Lección N-013: Mundos 3D generados por IA: de una foto a una escena que se recorre y se edita (mallas, NeRF, Gaussian splatting, composición alfa y agentes que arman la escena con código).
+- 7 términos en el diccionario: Gaussian splatting, NeRF, malla 3D, composición alfa, síntesis de vistas nuevas, panorama equirectangular y Hy World.
+- 2 preguntas del examen del bloque N que integran N-013 con N-010 y N-008.
+
 ## [2.8.4] - 2026-12-27
 
 ### Cambiado
