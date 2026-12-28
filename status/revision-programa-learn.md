@@ -25,7 +25,7 @@ Se revisa tema por tema, por tandas de hasta 40 temas de un mismo programa (data
 
 ## Avance
 
-Temas a revisar: 4235 (más 67 requisitos administrativos que no se revisan). Revisados: 2304.
+Temas a revisar: 4742 (más 67 requisitos administrativos que no se revisan). Revisados: 2811.
 
 | Escalón | Temas | Revisados |
 |---|---|---|
@@ -35,9 +35,9 @@ Temas a revisar: 4235 (más 67 requisitos administrativos que no se revisan). Re
 | universitario | 747 | 747 |
 | certificaciones | 223 | 10 |
 | terciario | 218 | 10 |
-| cursos | 1858 | 348 |
+| cursos | 2365 | 855 |
 
-Resultados: completo: 1124, superficial: 370, mal_vinculado: 774, sin_leccion: 36.
+Resultados: completo: 1631, superficial: 370, mal_vinculado: 774, sin_leccion: 36.
 
 ## Tandas
 
@@ -204,6 +204,24 @@ Resultados: completo: 1124, superficial: 370, mal_vinculado: 774, sin_leccion: 3
 | cursos-63 | iebs-master-ia-generativa-audiovisual | 22 | hecha | Claude Duet |
 | cursos-64 | coderhouse-carrera-ai-marketing | 40 | hecha | Claude Duet |
 | cursos-65 | coderhouse-carrera-ai-marketing | 20 | hecha | Claude Duet |
+| cursos-66 | curious-refuge-ai-for-microdramas | 16 | hecha | Claude Duet |
+| cursos-67 | curious-refuge-ai-screenwriting | 20 | hecha | Claude Duet |
+| cursos-68 | ucla-extension-hybrid-ai-filmmaking | 27 | hecha | Claude Duet |
+| cursos-69 | miami-ad-school-ai-for-creatives | 32 | hecha | Claude Duet |
+| cursos-70 | adobe-create-and-enhance-visuals-with-ai | 40 | hecha | Claude Duet |
+| cursos-71 | adobe-create-and-enhance-visuals-with-ai | 40 | hecha | Claude Duet |
+| cursos-72 | adobe-create-and-enhance-visuals-with-ai | 13 | hecha | Claude Duet |
+| cursos-73 | curious-refuge-ai-advertising | 22 | hecha | Claude Duet |
+| cursos-74 | 4as-genai-certification-advertising | 36 | hecha | Claude Duet |
+| cursos-75 | ecornell-marketing-ai | 40 | hecha | Claude Duet |
+| cursos-76 | ecornell-marketing-ai | 8 | hecha | Claude Duet |
+| cursos-77 | ucla-extension-ai-marketing-implementation | 19 | hecha | Claude Duet |
+| cursos-78 | ibm-generative-ai-for-digital-marketing | 40 | hecha | Claude Duet |
+| cursos-79 | ibm-generative-ai-for-digital-marketing | 40 | hecha | Claude Duet |
+| cursos-80 | ibm-generative-ai-for-digital-marketing | 21 | hecha | Claude Duet |
+| cursos-81 | google-digital-marketing-ecommerce | 40 | hecha | Claude Duet |
+| cursos-82 | google-digital-marketing-ecommerce | 40 | hecha | Claude Duet |
+| cursos-83 | google-digital-marketing-ecommerce | 13 | hecha | Claude Duet |
 
 ## Incompletos (numerados)
 

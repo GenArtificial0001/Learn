@@ -10,6 +10,23 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [2.13.0] - 2026-12-28
+
+### Agregado
+
+- 07. Cursos suma los últimos 11 de los 17 cursos de creación audiovisual, publicidad, marketing y creatividad con IA que eligió el responsable, cada uno con todos sus módulos desarrollados y examen final:
+  - AI for Micro Dramas (pp 131), AI Screenwriting (132) y AI Advertising (161) de Curious Refuge.
+  - Foundations of Hybrid AI Filmmaking (133) y AI Marketing Implementation (164) de UCLA Extension.
+  - AI for Creatives Boot Camp de Miami Ad School (134).
+  - Create and Enhance Visuals With AI de Adobe en Coursera (135).
+  - GenAI Certification for Advertising de la 4As (162).
+  - Marketing AI Certificate de eCornell (163).
+  - Generative AI for Digital Marketing de IBM en Coursera (165).
+  - Google Digital Marketing & E-commerce en Coursera (166).
+- 60 lecciones nuevas (C-131xx a C-166xx) en los módulos D14 y D15 del Programa de Estudio Learn; los demás módulos usan desarrollo propio y Estudialo con lecciones ya publicadas.
+- 12 preguntas nuevas en el examen del bloque D y 260 términos nuevos en el diccionario.
+- Precios de las páginas oficiales en el contador de Dinero ahorrado.
+
 ## [2.12.0] - 2026-12-28
 
 ### Agregado

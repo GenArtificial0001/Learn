@@ -103,6 +103,7 @@ Pedido del responsable (19/12/2026): en una materia con desarrollo + "Estudialo 
 
 ## Registro
 
+- 28/12/2026: 07. Cursos suma los pp 131 a 135 y 161 a 166 (2.13.0): con la 2.9.0 y la 2.11.0 quedan los 17 cursos de multimedia, cine, publicidad, marketing y creatividad con IA que pidió el responsable, más la diplomatura de la UTN BA. Libres en Cursos: 167 a 169.
 - 28/12/2026: 07. Cursos suma AI Filmmaking (pp 130), AI VFX (136), Deepfake Literacy (137), AI for Creative Work (138), Máster IEBS (139) y Carrera de AI Marketing de Coderhouse (160) (2.11.0). El rango 120–139 de Cursos queda completo (el 128 sin usar, porque sus órdenes 13801–13806 los usan lecciones L- de la revisión) y Cursos sigue en 160–169.
 - 28/12/2026: 07. Cursos suma la Diplomatura en IA para Marketing Digital y Publicidad de la UTN BA (pp 129), 6 módulos con lección propia (C-12901 a C-12906) y examen final (2.9.0). El pp 128 quedó sin usar porque los órdenes 13801 a 13806 del índice ya los usan lecciones L- de la revisión.
 - 25/12/2026: 2.0.0, reorganización del menú, portada y temario central; trayectos dentro de Universitario y trazabilidad de aportes. Decisión [0022](../decisiones/0022-programa-completo-central.md).
