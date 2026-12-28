@@ -10,6 +10,23 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [2.14.0] - 2026-12-28
+
+### Agregado
+
+- 07. Cursos suma 10 cursos de creatividad, innovación e IA para negocios que eligió el responsable, cada uno con todos sus módulos desarrollados y examen final:
+  - AI x Design Thinking Certificate de IDEO U (pp 167).
+  - Design Thinking and Innovation (168) y AI Essentials for Business (202) de Harvard Business School Online.
+  - Creative Thinking Tools for Success and Leadership del Imperial College London en Coursera (169).
+  - Creativity, Innovation and Transformation de Penn State en Coursera (200).
+  - Innovación Empresarial (201) y Planificación Estratégica con IA en las organizaciones (206) de la Universidad de Palermo.
+  - Artificial Intelligence: Implications for Business Strategy de MIT Sloan y MIT CSAIL (203), con las fechas de 2027.
+  - AI For Business Specialization de Wharton en Coursera (204).
+  - La Inteligencia Artificial en los Negocios de Esade (205).
+- 65 lecciones nuevas (C-167xx a C-206xx). Quedan fuera del Programa de Estudio Learn hasta la unificación que pidió el responsable; los demás módulos usan desarrollo propio y Estudialo con lecciones ya publicadas.
+- 242 términos nuevos en el diccionario.
+- Precios de las páginas oficiales en el contador de Dinero ahorrado (Esade y los dos de Palermo no publican precio en pesos o dólares).
+
 ## [2.13.0] - 2026-12-28
 
 ### Agregado

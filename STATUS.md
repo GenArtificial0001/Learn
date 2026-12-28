@@ -2,13 +2,13 @@
 
 Este archivo es para retomar el proyecto sin contexto previo, sea una persona o una IA. Dice qué es Learn, cómo está hoy, qué se decidió y por qué, qué falta decidir y qué sigue. Se actualiza con cada subida a `main`, igual que [CHANGELOG.md](CHANGELOG.md).
 
-**Última actualización:** 28/12/2026 (Argentina) · versión 2.13.0
+**Última actualización:** 28/12/2026 (Argentina) · versión 2.14.0
 
 ## Cómo retomar (leé esto primero)
 
 Esta sección se actualiza al terminar cada paso, aunque sea chico, y se sube a `main` en el momento.
 
-**Último commit de trabajo:** 2.13.0 (Claude Duet, 28/12): terminados los 17 cursos de multimedia, cine, publicidad, marketing y creatividad con IA que eligió el responsable (07. Cursos, pp 130–139 y 160–166, más la diplomatura UTN BA pp 129), con lecciones en D14 y D15 del bloque D. Libres en Cursos: pp 167–169.
+**Último commit de trabajo:** 2.14.0 (Claude Duet, 28/12): 10 cursos de creatividad, innovación e IA para negocios en 07. Cursos (pp 167–169 y 200–206). Sus lecciones están en `lecciones_fuera` del temario hasta que el responsable pida unificar todo en un módulo de Diseño Multimedial y Marketing Digital. Cursos sigue en pp 207–299; Terciario queda en 177–199.
 
 **Historial:** 2.11.0 (Claude Duet, 28/12): 07. Cursos suma 6 de los 17 cursos de multimedia, cine, publicidad, marketing y creatividad con IA que eligió el responsable (pp 130, 136, 137, 138, 139 y 160), con lecciones C-, examen final y módulos D14 y D15 del bloque D. Faltan 11 (Micro Dramas, Screenwriting y AI Advertising de Curious Refuge, UCLA Hybrid AI Filmmaking, Miami Ad School, Adobe Create and Enhance Visuals, 4As, eCornell, UCLA AI Marketing, IBM y Google), en pp 131–135 y 161–166; los está haciendo Claude Duet.
 
