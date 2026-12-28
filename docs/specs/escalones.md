@@ -103,6 +103,7 @@ Pedido del responsable (19/12/2026): en una materia con desarrollo + "Estudialo 
 
 ## Registro
 
+- 28/12/2026: 07. Cursos suma la Diplomatura en IA para Marketing Digital y Publicidad de la UTN BA (pp 129), 6 módulos con lección propia (C-12901 a C-12906) y examen final (2.9.0). El pp 128 quedó sin usar porque los órdenes 13801 a 13806 del índice ya los usan lecciones L- de la revisión.
 - 25/12/2026: 2.0.0, reorganización del menú, portada y temario central; trayectos dentro de Universitario y trazabilidad de aportes. Decisión [0022](../decisiones/0022-programa-completo-central.md).
 
 - 25/12/2026: 02 Maestrías suma el Máster AI Engineering de LIDR (pp 62): 17 materias con desarrollo + estudialo, 8 con lección propia (C-6203 a C-6208, C-6211, C-6214) para los temas que Learn no cubría (1.95.0).

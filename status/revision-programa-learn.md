@@ -25,7 +25,7 @@ Se revisa tema por tema, por tandas de hasta 40 temas de un mismo programa (data
 
 ## Avance
 
-Temas a revisar: 4017 (más 67 requisitos administrativos que no se revisan). Revisados: 1801.
+Temas a revisar: 4017 (más 67 requisitos administrativos que no se revisan). Revisados: 1921.
 
 | Escalón | Temas | Revisados |
 |---|---|---|
@@ -35,9 +35,9 @@ Temas a revisar: 4017 (más 67 requisitos administrativos que no se revisan). Re
 | universitario | 747 | 582 |
 | certificaciones | 223 | 10 |
 | terciario | 218 | 10 |
-| cursos | 1640 | 10 |
+| cursos | 1640 | 130 |
 
-Resultados: completo: 755, superficial: 341, mal_vinculado: 676, sin_leccion: 29.
+Resultados: completo: 875, superficial: 341, mal_vinculado: 676, sin_leccion: 29.
 
 ## Tandas
 
@@ -193,9 +193,9 @@ Resultados: completo: 755, superficial: 341, mal_vinculado: 676, sin_leccion: 29
 | maestrias-18 | lidr-master-ai-engineering | 40 | hecha | Claude Duet |
 | maestrias-19 | lidr-master-ai-engineering | 40 | hecha | Claude Duet |
 | maestrias-20 | lidr-master-ai-engineering | 4 | hecha | Claude Duet |
-| cursos-55 | utn-frba-diplomatura-ia-marketing-publicidad | 40 | en curso | Claude Duet |
-| cursos-56 | utn-frba-diplomatura-ia-marketing-publicidad | 40 | en curso | Claude Duet |
-| cursos-57 | utn-frba-diplomatura-ia-marketing-publicidad | 40 | en curso | Claude Duet |
+| cursos-55 | utn-frba-diplomatura-ia-marketing-publicidad | 40 | hecha | Claude Duet |
+| cursos-56 | utn-frba-diplomatura-ia-marketing-publicidad | 40 | hecha | Claude Duet |
+| cursos-57 | utn-frba-diplomatura-ia-marketing-publicidad | 40 | hecha | Claude Duet |
 
 ## Incompletos (numerados)
 

@@ -10,6 +10,16 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [2.9.0] - 2026-12-28
+
+### Agregado
+
+- 07. Cursos suma la Diplomatura en Inteligencia Artificial para Marketing Digital y Publicidad de la UTN BA (pp 129), con el programa académico oficial: 6 módulos y 120 temas, cada módulo con su lección propia desarrollada completa (C-12901 a C-12906): community management con IA, edición de video con CapCut e IA, avatares e influencers virtuales, campañas de paid media con IA, automatización de marketing y analítica de datos para paid media.
+- Examen final de 15 preguntas integradoras de la diplomatura.
+- Las seis lecciones entran al Programa de Estudio Learn: C-12901 a C-12904 en D11, C-12905 en D04 y C-12906 en D12.
+- 35 términos en el diccionario, entre ellos buyer persona, calendario editorial, relación de aspecto, B-roll, influencer virtual, etiquetado de contenido sintético, ROAS, fatiga creativa, lead scoring, CRM, parámetros UTM y frecuencia publicitaria.
+- Precio de la página oficial en el contador de Dinero ahorrado: $612.000 ARS.
+
 ## [2.8.5] - 2026-12-28
 
 ### Agregado
