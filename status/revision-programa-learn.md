@@ -115,7 +115,7 @@ Resultados: completo: 896, superficial: 362, mal_vinculado: 732, sin_leccion: 36
 | universitario-21 | uba-lic-ciencias-de-datos | 23 | hecha | Claude Duet |
 | universitario-22 | utn-lic-inteligencia-artificial | 40 | hecha | Claude Duet |
 | universitario-23 | utn-lic-inteligencia-artificial | 40 | en curso | Claude Duet |
-| universitario-24 | utn-lic-inteligencia-artificial | 23 | pendiente |  |
+| universitario-24 | utn-lic-inteligencia-artificial | 23 | en curso | Claude Duet |
 | certificaciones-01 | aws-aip-c01 | 20 | pendiente |  |
 | certificaciones-02 | microsoft-ai-103 | 14 | pendiente |  |
 | certificaciones-03 | google-cloud-pmle | 14 | pendiente |  |
@@ -329,4 +329,4 @@ Las lecciones nuevas de esta revisión usan los ids L-500 a L-999 (tipo temario)
 
 ## Próximo paso
 
-Tomar la tanda universitario-24 con `python3 tools/revision_programa.py tomar universitario-24 --por "<nombre>"`, subir solo el status, y revisar y escribir sus temas como dice el método. Al terminar: `cargar` los resultados, validar, subir y dejar este archivo actualizado.
+Tomar la tanda certificaciones-01 con `python3 tools/revision_programa.py tomar certificaciones-01 --por "<nombre>"`, subir solo el status, y revisar y escribir sus temas como dice el método. Al terminar: `cargar` los resultados, validar, subir y dejar este archivo actualizado.
