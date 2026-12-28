@@ -1,0 +1,374 @@
+{
+  "id": "L-962",
+  "titulo": "El SGBD por dentro: arquitectura de tres niveles, componentes, páginas, gestor de buffer e índices con su costo en lecturas de disco",
+  "subtitulo": "Vas a entender cómo un sistema de gestión de bases de datos separa lo que ves de cómo se guarda, y a calcular cuántas páginas lee cada forma de llegar a los datos.",
+  "modulo": "Bases de Datos",
+  "minutos": 45,
+  "nivel": "intermedio",
+  "objetivos": [
+    "Explicar la **arquitectura de tres niveles** (externo, conceptual e interno) y distinguir la **independencia lógica** de la **física**.",
+    "Nombrar los **componentes** de un SGBD y seguir el recorrido de una consulta desde la conexión hasta el disco.",
+    "Describir cómo se guardan las filas: **páginas**, archivo *heap*, **página con ranuras** e identificador de registro.",
+    "Simular un **gestor de buffer** con LRU y CLOCK y reconocer la **inundación secuencial**.",
+    "Comparar **recorrido completo**, **índice agrupado**, **índice secundario** y **hash** contando lecturas de páginas, y calcular cuándo conviene cada uno.",
+    "Relacionar estas ideas con lo que usa la IA: bases vectoriales, Parquet y la carga de datos de entrenamiento."
+  ],
+  "bloques": [
+    {
+      "tipo": "texto",
+      "titulo": "Qué ves en esta lección",
+      "md": "La Licenciatura en Inteligencia Artificial de la UTN (Ordenanza 2188) pide en **Bases de Datos**, de tercer año, dos contenidos mínimos que el resto de Learn tocaba de costado: **Arquitectura de los Sistemas de Bases de Datos** y **Almacenamiento y acceso a los datos**. En L-093 viste qué es un SGBD, el modelo relacional, la normalización y que un índice acelera una búsqueda sin cambiar la consulta; en L-094, el álgebra relacional, SQL y los algoritmos de *join*; en L-095, transacciones y concurrencia; en C-5802, la división de un árbol B+ y la recuperación con el registro de escritura anticipada.\n\nAcá abrimos la caja: cómo está organizado el software por dentro, cómo quedan los bytes en el disco y cuánto **cuesta**, en lecturas de páginas, cada camino para llegar a una fila. Esa cuenta es la que hace el optimizador de consultas cada vez que elige un plan, y es la misma que vas a hacer vos cuando una consulta de tu sistema de IA tarde diez minutos en lugar de diez milisegundos."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Tres niveles y dos independencias",
+      "md": "En **1975** el grupo de estudio ANSI/X3/SPARC propuso describir una base de datos en **tres niveles**, para que cada uno pueda cambiar sin romper a los otros:\n\n- **Nivel externo**: lo que ve cada usuario o aplicación. Puede haber muchos esquemas externos; en SQL se arman con **vistas** y permisos. El sistema de turnos ve «turnos de hoy con nombre del paciente», y el de facturación ve «prestaciones por obra social».\n- **Nivel conceptual (o lógico)**: la descripción global de todos los datos, sus relaciones y sus restricciones de integridad. Uno por base: las tablas, claves y reglas de L-093.\n- **Nivel interno (o físico)**: cómo se guardan de verdad: archivos, páginas, orden de las filas, índices, compresión. También uno por base.\n\nEntre nivel y nivel hay una **correspondencia** (*mapping*) que mantiene el SGBD. De ahí salen dos garantías:\n\n- **Independencia física**: cambiar el nivel interno (agregar un índice, reorganizar el archivo, pasar a un disco más rápido) sin tocar el esquema conceptual ni las aplicaciones. Es la que viste funcionar en L-093: la misma consulta pasa de recorrer la tabla a usar el índice.\n- **Independencia lógica**: cambiar el esquema conceptual (partir una tabla en dos, sumar una columna) sin romper los esquemas externos, porque una vista puede seguir mostrando lo de antes. Es más difícil de lograr que la física.\n\nUna aclaración honesta: el modelo ANSI/SPARC nunca llegó a ser un estándar formal y ningún SGBD comercial lo sigue al pie de la letra; casi ninguno logra independencia física total ni impide que los usuarios trabajen directo sobre el nivel conceptual. Lo que sí quedó en todos es la idea: **separar qué datos hay de cómo se guardan**."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "La arquitectura de tres niveles",
+      "mermaid": "flowchart TD\n  E1[\"Vista de turnos: turnos de hoy, nombre del paciente\"] --> C[\"Esquema conceptual: tablas, claves, restricciones\"]\n  E2[\"Vista de facturación: prestaciones por obra social\"] --> C\n  E3[\"Vista del modelo de IA: historial anonimizado\"] --> C\n  C -- \"correspondencia conceptual-interna\" --> I[\"Esquema interno: archivos, páginas, índices\"]\n  I --> D[(\"Disco o SSD\")]",
+      "pie": "Ejemplo ilustrativo de un hospital. Las flechas de arriba son la correspondencia externa-conceptual (independencia lógica); la de abajo, la conceptual-interna (independencia física)."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Los componentes de un SGBD y el viaje de una consulta",
+      "md": "El trabajo de Hellerstein, Stonebraker y Hamilton *Architecture of a Database System* (2007), que se lee en las materias de sistemas de bases de datos de CMU y Washington, divide un SGBD relacional en **cinco componentes**:\n\n1. **Gestor de comunicaciones con el cliente**: atiende la conexión, autentica y recibe el texto SQL.\n2. **Gestor de procesos**: le asigna un hilo o proceso a cada pedido y decide si lo corre ya o lo hace esperar (control de admisión, el mismo problema de planificación de L-105).\n3. **Procesador de consultas relacional**: verifica permisos, analiza el SQL (análisis léxico, sintáctico y semántico, como en L-092), lo reescribe, el **optimizador** elige un plan y el **ejecutor** lo corre como un árbol de operadores (los de L-094).\n4. **Gestor de almacenamiento transaccional**: los **métodos de acceso** (recorrido, índices), el **gestor de buffer**, el **gestor de bloqueos** y el **registro** (*log*) que garantizan ACID (L-095).\n5. **Componentes compartidos**: el **catálogo** (el diccionario de datos con las tablas, columnas, índices y estadísticas), el manejo de memoria y las utilidades de administración (copias, carga masiva, estadísticas).\n\nEl recorrido de una consulta es: conexión → hilo asignado → análisis y plan → operadores que piden filas a los métodos de acceso → páginas que el gestor de buffer trae del disco → resultados que vuelven por el mismo camino.\n\n**Un ejemplo concreto: SQLite.** Su documentación de arquitectura muestra las mismas capas en un programa chico: un **tokenizador** y un **analizador sintáctico** (generado con Lemon), un **generador de código** que incluye el planificador de consultas y produce *bytecode*, una **máquina virtual** que lo ejecuta, una capa de **árbol B** donde cada tabla y cada índice es su propio árbol dentro del mismo archivo, el **paginador** (*pager*), que lee, escribe y guarda en caché páginas de tamaño fijo (4096 bytes por defecto, cualquier potencia de 2 entre 512 y 65.536) y además da commit atómico, rollback y bloqueo del archivo, y abajo de todo una interfaz con el sistema operativo (VFS)."
+    },
+    {
+      "tipo": "diagrama",
+      "titulo": "Dónde vive cada componente",
+      "mermaid": "flowchart TD\n  A[\"Aplicación: SELECT ... WHERE patente = 'AB123CD'\"] --> CC[\"Comunicaciones: conexión y autenticación\"]\n  CC --> PM[\"Gestor de procesos: hilo y admisión\"]\n  PM --> QP[\"Procesador de consultas: análisis, optimizador, ejecutor\"]\n  QP --> AM[\"Métodos de acceso: recorrido, árbol B+, hash\"]\n  AM --> BM[\"Gestor de buffer: páginas en memoria\"]\n  BM --> DK[(\"Archivos de datos y del registro en disco\")]\n  QP -.-> CAT[\"Catálogo y estadísticas\"]\n  AM -.-> LK[\"Bloqueos y registro (log)\"]",
+      "pie": "Basado en los cinco componentes de Hellerstein, Stonebraker y Hamilton (2007). Las líneas punteadas son componentes que consultan los demás."
+    },
+    {
+      "tipo": "analogia",
+      "titulo": "La biblioteca con depósito",
+      "md": "Pensá en una biblioteca grande. El **mostrador** atiende a cada lector (comunicaciones). El **bibliotecario de referencia** entiende lo que pedís y decide si conviene buscar en el fichero o ir estante por estante (optimizador). El **depósito** es el disco: enorme y lento. La **mesa de la sala** es el buffer: tiene lugar para pocos libros, y si el que pediste ya está sobre la mesa te lo dan al instante. El **fichero** ordenado por autor es un índice: no tiene los libros, tiene dónde está cada uno. Y si pedís «todos los libros de la biblioteca», usar el fichero es peor que recorrer los estantes en orden: eso es exactamente lo que vas a calcular más abajo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Del disco a la página",
+      "md": "Las notas de **CMU 15-445** (Database Systems) arrancan por el hardware. La memoria es **volátil** (se pierde al cortar la luz) y direccionable byte a byte; el disco, sea HDD o SSD, es **no volátil** y se lee de a bloques. En el disco, **el acceso aleatorio casi siempre es más lento que el secuencial**, así que el SGBD trata de leer en orden siempre que puede.\n\n**Páginas.** El SGBD reparte el archivo en **páginas** de tamaño fijo. Las notas distinguen la página del hardware (en general 4 KB), la del sistema operativo (4 KB) y la de la base (entre 1 y 16 KB); los sistemas que más leen tienden a páginas más grandes y los que más escriben, más chicas. Un detalle que importa para la recuperación: el dispositivo solo garantiza escrituras atómicas del tamaño de **su** página, así que una página de la base más grande puede quedar escrita a medias si se corta la luz, y el SGBD necesita protecciones extra.\n\n**Archivo heap.** La forma más simple de guardar una tabla es un **archivo heap**: un conjunto de páginas sin orden, con un **directorio de páginas** que dice dónde está cada una y cuánto lugar libre tiene.\n\n**Página con ranuras** (*slotted page*). Adentro de la página, un encabezado lleva un **arreglo de ranuras** que crece desde el principio, y las filas se guardan desde el final hacia atrás. La página está llena cuando los dos se encuentran. Así se pueden borrar filas y guardar filas de largo variable sin correr todo.\n\n**Identificador de registro** (*record id*). Cada fila se ubica por un identificador interno, típicamente (archivo, página, ranura), de 4 a 10 bytes. Es lo que guarda un índice secundario para saber dónde está la fila. Es interno: una aplicación no debe usarlo como clave, porque el SGBD puede mover la fila.\n\nSQLite lo hace un poco distinto: no tiene archivo heap; cada tabla es un **árbol B cuya clave es el rowid** y las filas viven en las hojas, y cada índice es otro árbol B cuya clave es la columna indexada seguida del rowid. El código de abajo lo comprueba leyendo el archivo byte por byte."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "pagina_por_pagina.py: el archivo de SQLite por dentro",
+      "lenguaje": "python",
+      "codigo": "# Mirar por dentro un archivo de SQLite: encabezado, páginas, tipos de página y altura de los árboles\nimport os, sqlite3, struct, tempfile\n\nruta = os.path.join(tempfile.mkdtemp(), \"taller.db\")\ncon = sqlite3.connect(ruta)\ncon.execute(\"CREATE TABLE service(id INTEGER PRIMARY KEY, patente TEXT, km INTEGER, obs TEXT)\")\ncon.executemany(\"INSERT INTO service(patente, km, obs) VALUES (?, ?, ?)\",\n                [(f\"P{i % 5000:05d}\", i, \"cambio de aceite y filtro\") for i in range(100_000)])\ncon.execute(\"CREATE INDEX idx_patente ON service(patente)\")\ncon.commit()\n\nmiles = lambda n: f\"{n:,}\".replace(\",\", \".\")\ntam = con.execute(\"PRAGMA page_size\").fetchone()[0]\npaginas = con.execute(\"PRAGMA page_count\").fetchone()[0]\nprint(f\"página de {tam} bytes; {paginas} páginas; archivo de {miles(os.path.getsize(ruta))} bytes\")\nraices = dict(con.execute(\"SELECT name, rootpage FROM sqlite_master\"))\ncon.close()\n\nTIPOS = {2: \"interna de índice\", 5: \"interna de tabla\", 10: \"hoja de índice\", 13: \"hoja de tabla\"}\nwith open(ruta, \"rb\") as f:\n    def pagina(p):\n        f.seek((p - 1) * tam)               # acceso directo: la página p empieza en el byte (p - 1) x tamaño\n        datos = f.read(tam)\n        return datos[100:] if p == 1 else datos   # la página 1 arranca después del encabezado de 100 bytes\n    f.seek(0); cab = f.read(100)\n    print(\"firma:\", cab[:16], \"| tamaño de página según el encabezado:\", struct.unpack(\">H\", cab[16:18])[0])\n    cuenta = {}\n    for p in range(2, paginas + 1):\n        t = TIPOS.get(pagina(p)[0], \"otra\")\n        cuenta[t] = cuenta.get(t, 0) + 1\n    for k, v in sorted(cuenta.items(), key=lambda x: -x[1]):\n        print(f\"  {k:18s} {v:5d} páginas\")\n\n    def altura(raiz):\n        \"\"\"Baja por el puntero al hijo de más a la derecha (bytes 8 a 11 de una página interna) hasta una hoja.\"\"\"\n        niveles, p = 1, raiz\n        while pagina(p)[0] in (2, 5):\n            p = struct.unpack(\">I\", pagina(p)[8:12])[0]\n            niveles += 1\n        return niveles\n    for nombre in (\"service\", \"idx_patente\"):\n        print(f\"altura del árbol de {nombre}: {altura(raices[nombre])} niveles\")\nprint(f\"filas por hoja de tabla: {100_000 / cuenta['hoja de tabla']:.0f}\")",
+      "salida": "página de 4096 bytes; 1464 páginas; archivo de 5.996.544 bytes\nfirma: b'SQLite format 3\\x00' | tamaño de página según el encabezado: 4096\n  hoja de tabla       1098 páginas\n  hoja de índice       358 páginas\n  interna de tabla       4 páginas\n  interna de índice      3 páginas\naltura del árbol de service: 3 niveles\naltura del árbol de idx_patente: 3 niveles\nfilas por hoja de tabla: 91",
+      "pie": "La firma, el tamaño de página en el byte 16 y los códigos de tipo de página (2, 5, 10 y 13) son los de la documentación del formato de archivo de SQLite. Las cantidades exactas pueden variar con la versión de SQLite. Leer la página p con seek((p − 1) × tamaño) es el acceso directo a registros de largo fijo de L-086."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "El gestor de buffer: la mesa chica frente al depósito",
+      "md": "Ninguna consulta lee el disco directamente: le pide la página al **gestor de buffer** (*buffer pool*). Según las notas de 15-445:\n\n- El buffer es un arreglo de **marcos** (*frames*) del tamaño de una página.\n- Una **tabla de páginas** (una tabla hash en memoria) dice qué página está en qué marco.\n- Por cada página se guarda un **contador de fijación** (*pin count*): mientras algún hilo la está usando, no se puede desalojar.\n- Y una **marca de sucia** (*dirty flag*): si la página se modificó, hay que escribirla en disco antes de desalojarla. Muchos sistemas además escriben páginas sucias en segundo plano.\n\nCuando hace falta lugar, una **política de reemplazo** elige a quién sacar:\n\n- **LRU** (*least recently used*): la que hace más tiempo que nadie usa, la misma idea que la memoria virtual de L-106.\n- **CLOCK**: una aproximación barata a LRU. Cada página tiene un **bit de referencia** que se prende al usarla; una aguja recorre los marcos en círculo, apaga los bits prendidos (segunda oportunidad) y desaloja el primero que encuentra apagado.\n- **LRU-K**: recuerda los últimos K accesos de cada página y estima cuándo volverá a usarse.\n\nEl problema clásico de LRU y CLOCK es la **inundación secuencial** (*sequential flooding*): un recorrido completo de una tabla grande pasa por el buffer, empuja afuera las páginas que todos usan (la raíz y los nodos internos de los índices) y deja páginas que nadie va a volver a pedir. Las defensas son **LRU-K**, la **localización** (cada consulta desaloja sus propias páginas) y las **pistas de prioridad** (el ejecutor avisa que una página viene de un recorrido). Por eso, además, muchos SGBD esquivan la caché del sistema operativo con E/S directa: no quieren dos copias de cada página ni dos políticas de desalojo peleándose (PostgreSQL es la excepción conocida, que sí usa la caché del sistema)."
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "buffer.py: LRU, CLOCK y la inundación secuencial",
+      "lenguaje": "python",
+      "codigo": "# Un gestor de buffer de juguete: LRU contra CLOCK, y el problema del recorrido secuencial\nfrom collections import OrderedDict\nimport random\n\ndef lru(refs, marcos):\n    cache, aciertos = OrderedDict(), 0\n    for p, _ in refs:\n        if p in cache:\n            aciertos += 1\n            cache.move_to_end(p)                 # pasa a ser la más reciente\n        else:\n            if len(cache) == marcos:\n                cache.popitem(last=False)        # desaloja la menos reciente\n            cache[p] = True\n    return aciertos / len(refs)\n\ndef clock(refs, marcos):\n    marco, bit, donde, aguja, aciertos = [None] * marcos, [0] * marcos, {}, 0, 0\n    for p, _ in refs:\n        if p in donde:\n            aciertos += 1\n            bit[donde[p]] = 1                    # solo prende el bit de referencia\n            continue\n        while bit[aguja]:                        # la aguja da segundas oportunidades\n            bit[aguja] = 0\n            aguja = (aguja + 1) % marcos\n        if marco[aguja] is not None:\n            del donde[marco[aguja]]\n        marco[aguja], bit[aguja], donde[p] = p, 1, aguja\n        aguja = (aguja + 1) % marcos\n    return aciertos / len(refs)\n\ndef lru_con_aviso(refs, marcos):\n    \"\"\"LRU, pero las páginas que llegan por un recorrido entran como 'las primeras en salir' (una pista de prioridad).\"\"\"\n    cache, aciertos = OrderedDict(), 0\n    for p, recorrido in refs:\n        if p in cache:\n            aciertos += 1\n            if not recorrido:\n                cache.move_to_end(p)\n            continue\n        if len(cache) == marcos:\n            cache.popitem(last=False)\n        cache[p] = True\n        if recorrido:\n            cache.move_to_end(p, last=False)     # queda al frente de la fila de desalojo\n    return aciertos / len(refs)\n\nrandom.seed(0)\ncalientes = [f\"idx{i}\" for i in range(30)]           # raíz y nodos internos de índices: se leen todo el tiempo\nrefs = []\nfor ronda in range(20):\n    refs += [(random.choice(calientes), False) for _ in range(300)]   # búsquedas puntuales\n    if ronda % 4 == 3:\n        refs += [(f\"tabla{i}\", True) for i in range(200)]               # un recorrido completo de 200 páginas\nprint(\"referencias:\", len(refs))\nprint(\"marcos |  LRU  | CLOCK | LRU con aviso de recorrido\")\nfor m in (20, 40, 80, 160):\n    print(f\"{m:6d} | {lru(refs, m):.3f} | {clock(refs, m):.3f} | {lru_con_aviso(refs, m):.3f}\")",
+      "salida": "referencias: 7000\nmarcos |  LRU  | CLOCK | LRU con aviso de recorrido\n    20 | 0.557 | 0.559 | 0.562\n    40 | 0.836 | 0.836 | 0.858\n    80 | 0.836 | 0.836 | 0.881\n   160 | 0.836 | 0.836 | 0.927",
+      "pie": "Carga ilustrativa: 30 páginas calientes (nodos de índices) leídas al azar y, cada cuatro rondas, un recorrido de 200 páginas de una tabla. Con 40 marcos las 30 calientes entrarían, pero cada recorrido las desaloja con LRU y con CLOCK; con la pista de prioridad se quedan."
+    },
+    {
+      "tipo": "grafico",
+      "titulo": "Tasa de aciertos del buffer según la política y la cantidad de marcos",
+      "chart": {
+        "type": "bar",
+        "data": {
+          "labels": [
+            "20 marcos",
+            "40 marcos",
+            "80 marcos",
+            "160 marcos"
+          ],
+          "datasets": [
+            {
+              "label": "LRU",
+              "data": [
+                0.557,
+                0.836,
+                0.836,
+                0.836
+              ]
+            },
+            {
+              "label": "CLOCK",
+              "data": [
+                0.559,
+                0.836,
+                0.836,
+                0.836
+              ]
+            },
+            {
+              "label": "LRU con aviso de recorrido",
+              "data": [
+                0.562,
+                0.858,
+                0.881,
+                0.927
+              ]
+            }
+          ]
+        },
+        "options": {
+          "scales": {
+            "y": {
+              "min": 0.5,
+              "max": 1
+            }
+          },
+          "plugins": {
+            "legend": {
+              "position": "bottom"
+            }
+          }
+        }
+      },
+      "pie": "Calculado con buffer.py sobre la carga ilustrativa. Con LRU y CLOCK, agregar marcos de 40 a 160 no mejora nada: el recorrido de 200 páginas inunda el buffer igual. Con la pista de prioridad, cada marco extra se aprovecha."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Organizaciones de archivo e índices",
+      "md": "Un **método de acceso** es la forma de llegar a las filas. Los cuatro que vas a ver en cualquier SGBD:\n\n- **Recorrido completo** (*sequential scan*) del archivo heap: lee todas las páginas, en orden. Es lo único posible sin índice y es imbatible cuando necesitás casi todas las filas, porque la lectura es secuencial.\n- **Árbol B+**: según las notas de 15-445, es un árbol de búsqueda de **M vías perfectamente balanceado** (todas las hojas a la misma profundidad), donde todo nodo interno salvo la raíz está al menos **medio lleno**; al insertar en una hoja llena se divide y se copia una clave al padre (los detalles de la división están en C-5802). Cada nodo ocupa una página, así que tiene cientos de hijos: el **abanico** (*fan-out*) es enorme y la altura, chiquita. Sirve para igualdad y para **rangos**, porque las hojas están ordenadas.\n- **Índice hash**: una función de hash lleva la clave al balde (una o pocas páginas) donde está. Una búsqueda por igualdad cuesta del orden de una lectura, pero **no sirve para rangos** ni para ordenar.\n- **Índice agrupado frente a secundario.** En un índice **agrupado** (*clustered*) las filas mismas están guardadas en el orden de la clave (o directamente en las hojas del árbol): las que cumplen un rango están **juntas** en pocas páginas. Una tabla tiene a lo sumo uno. Un índice **secundario** guarda en sus hojas la clave y el identificador de registro: encuentra rápido **dónde** están las filas, pero cada fila puede estar en una página distinta, así que cada fila puede costar una lectura más. En SQLite la tabla es agrupada por rowid y los demás índices son secundarios (guardan la clave seguida del rowid, como viste arriba)."
+    },
+    {
+      "tipo": "formula",
+      "titulo": "Altura del árbol y lecturas de cada camino",
+      "tex": "h = 1 + \\left\\lceil \\log_{F}\\!\\left(\\frac{N}{K}\\right) \\right\\rceil \\qquad C_{\\text{recorrido}} = P \\qquad C_{\\text{agrupado}} \\approx h + \\left\\lceil \\frac{sN}{R} \\right\\rceil \\qquad C_{\\text{secundario}} \\approx h + \\left\\lceil \\frac{sN}{K} \\right\\rceil + sN",
+      "pie": "N filas, R filas por página de datos, P = N/R páginas de datos, K entradas por hoja, F hijos por nodo interno, s la fracción de filas que cumplen la condición (selectividad). El último término del índice secundario es el peor caso: una página de datos distinta por fila."
+    },
+    {
+      "tipo": "pasos",
+      "titulo": "Ejemplo resuelto a mano: ¿índice o recorrido?",
+      "md": "Una tabla de turnos con **1.000.000** de filas, **50 filas por página** de datos, un árbol B+ con **100 hijos** por nodo interno y **100 entradas** por hoja.",
+      "pasos": [
+        "**Páginas de datos.** P = 1.000.000 / 50 = **20.000** páginas. Un recorrido completo lee las 20.000, en orden.",
+        "**Altura del índice.** Hojas = 1.000.000 / 100 = 10.000. Con 100 hijos por nodo, dos niveles internos alcanzan para 100² = 10.000 hojas: h = 2 + 1 = **3** lecturas para llegar a una hoja.",
+        "**Una paciente, 20 turnos.** Con índice **agrupado** por paciente, los 20 turnos están juntos: 3 + ⌈20/50⌉ = **4** páginas. Con índice **secundario**: 3 + 1 hoja + hasta 20 páginas de datos = **24**. Contra 20.000 del recorrido, los dos ganan por mucho.",
+        "**Todos los turnos de enero: el 5 % de la tabla (50.000 filas).** Agrupado por fecha: 3 + 50.000/50 = **1.003** páginas. Secundario: 3 + 500 hojas + hasta 50.000 páginas = **50.503**: ¡más del doble que el recorrido completo de 20.000, y además con lecturas aleatorias!",
+        "**El punto de corte del secundario.** Conviene mientras h + s·N/K + s·N < P, o sea s < (P − h) / (N·(1 + 1/K)) = 19.997 / 1.010.000 ≈ **1,98 %**. Por encima de eso, el optimizador hace bien en ignorar el índice. Por eso la regla práctica es que un índice secundario sirve para condiciones **muy selectivas**."
+      ]
+    },
+    {
+      "tipo": "codigo",
+      "titulo": "costos.py: el mismo cálculo para 10 millones de filas",
+      "lenguaje": "python",
+      "codigo": "# Cuántas páginas lee cada camino de acceso: recorrido, índice agrupado e índice secundario\nimport math\n\nN = 10_000_000          # filas de la tabla\nFILAS_PAG = 100         # filas por página de datos\nABANICO = 200           # hijos por nodo interno del árbol B+\nCLAVES_HOJA = 200       # entradas por hoja del índice\n\nP = N // FILAS_PAG                                          # páginas de datos\nhojas = math.ceil(N / CLAVES_HOJA)\nh = 1 + math.ceil(math.log(hojas, ABANICO))                 # niveles: los internos más la hoja\nprint(f\"páginas de datos: {P:,}; hojas del índice: {hojas:,}; altura del árbol: {h}\".replace(\",\", \".\"))\n\ndef recorrido(sel):  return P\ndef agrupado(sel):   return h + math.ceil(sel * N / FILAS_PAG)   # las filas que sirven están juntas\ndef secundario(sel): return h + math.ceil(sel * N / CLAVES_HOJA) + math.ceil(sel * N)  # una página por fila (peor caso)\n\nprint(\"selectividad | recorrido | agrupado | secundario\")\nfor s in (1e-7, 1e-5, 1e-3, 0.01, 0.1):\n    print(f\"{s:>12g} | {recorrido(s):9,} | {agrupado(s):8,} | {secundario(s):10,}\".replace(\",\", \".\"))\n\n# ¿Desde qué fracción de filas conviene recorrer toda la tabla en vez de usar el índice secundario?\ns_corte = (P - h) / (N * (1 + 1 / CLAVES_HOJA))\nprint(f\"el índice secundario deja de convenir con más del {100 * s_corte:.2f} % de las filas\".replace(\".\", \",\"))",
+      "salida": "páginas de datos: 100.000; hojas del índice: 50.000; altura del árbol: 4\nselectividad | recorrido | agrupado | secundario\n       1e-07 |   100.000 |        5 |          6\n       1e-05 |   100.000 |        6 |        106\n       0.001 |   100.000 |      104 |     10.054\n        0.01 |   100.000 |    1.004 |    100.504\n         0.1 |   100.000 |   10.004 |  1.005.004\nel índice secundario deja de convenir con más del 0,99 % de las filas",
+      "pie": "Modelo de costo simplificado que cuenta páginas leídas, sin caché y con el peor caso para el índice secundario. Los optimizadores reales usan estadísticas del catálogo (cantidad de filas, valores distintos, histogramas y cuán ordenada está la tabla respecto del índice) para estimar s y el costo de cada plan."
+    },
+    {
+      "tipo": "tabla",
+      "titulo": "Qué organización conviene para cada acceso",
+      "columnas": [
+        "Acceso",
+        "Recorrido (heap)",
+        "Árbol B+ agrupado",
+        "Árbol B+ secundario",
+        "Hash"
+      ],
+      "filas": [
+        [
+          "Igualdad sobre la clave, pocas filas",
+          "P páginas",
+          "h + 1",
+          "h + 1 + filas",
+          "≈ 1 + filas"
+        ],
+        [
+          "Rango (entre dos fechas)",
+          "P páginas",
+          "h + páginas del rango",
+          "h + hojas + una por fila",
+          "no sirve"
+        ],
+        [
+          "Casi toda la tabla",
+          "P, secuencial",
+          "≈ P",
+          "mucho más que P",
+          "no sirve"
+        ],
+        [
+          "Insertar una fila",
+          "barato: al final o donde haya lugar",
+          "hay que ubicarla en orden (puede dividir una hoja)",
+          "una entrada más por índice",
+          "una entrada en su balde"
+        ],
+        [
+          "Ordenar por la clave",
+          "hay que ordenar (ordenamiento externo, L-086)",
+          "ya viene ordenado",
+          "ordenado, pero con lecturas aleatorias",
+          "no sirve"
+        ]
+      ],
+      "pie": "Costos en páginas leídas, con h la altura del árbol y P las páginas de la tabla. Cada índice acelera lecturas y encarece escrituras: hay que mantenerlo."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Errores comunes y límites",
+      "md": "- **Creer que un índice siempre ayuda.** El ejemplo resuelto muestra lo contrario: con un índice secundario y una condición poco selectiva, leer toda la tabla es más barato. Si `EXPLAIN` muestra un recorrido completo aunque haya índice, primero preguntate cuántas filas devuelve.\n- **Indexar todo.** Cada índice ocupa espacio y se actualiza en cada `INSERT`, `UPDATE` o `DELETE`. En una tabla que recibe millones de eventos por hora (los registros de un modelo en producción) demasiados índices frenan la carga.\n- **Confundir los niveles.** «Agregué un índice y tuve que cambiar la aplicación» es una señal de que algo está mal: el índice es del nivel interno.\n- **Usar el identificador interno de la fila como clave.** Es un detalle físico; si el SGBD reorganiza la tabla, cambia.\n- **Pensar que más memoria siempre arregla todo.** Como muestra el gráfico, con una política que se deja inundar por los recorridos, agregar marcos no mejora la tasa de aciertos.\n- **Límite del modelo de costo.** Contar páginas es una aproximación: en un SSD la diferencia entre aleatorio y secuencial es menor que en un disco rígido, y si la tabla entera entra en el buffer, el costo de E/S se vuelve casi irrelevante frente al de CPU. Los sistemas analíticos guardan por **columnas** (L-583, C-3631) y otros usan árboles LSM (C-5802), con otras cuentas."
+    },
+    {
+      "tipo": "texto",
+      "titulo": "Por qué te sirve para IA",
+      "md": "- **Bases vectoriales** (L-645, L-667): las mismas preguntas con otros nombres. Un índice IVF reparte los vectores en baldes como un hash por cercanía; HNSW es un grafo en lugar de un árbol; un filtro por metadatos (fecha, cliente) antes de la búsqueda por similitud es elegir entre índice y recorrido según la selectividad.\n- **Cargar datos de entrenamiento** (L-907): mezclar al azar (*shuffle*) un conjunto de datos guardado en disco convierte la lectura en aleatoria; por eso es común agrupar los ejemplos en fragmentos grandes que se leen en orden y mezclar dentro de un búfer en memoria: la misma lógica de páginas y lectura secuencial.\n- **Parquet y almacenes analíticos** (L-583, L-611): leer solo las columnas y los grupos de filas que hacen falta es un método de acceso; las estadísticas por bloque cumplen el papel del catálogo.\n- **RAG con texto a SQL** (L-646): un agente que genera consultas sin pensar en índices puede pedirle a la base un recorrido de una tabla gigante por cada pregunta. Saber leer un plan te deja poner límites y crear el índice correcto.\n- **El caché KV de un LLM** (L-106): vLLM guarda el caché en bloques de tamaño fijo y los asigna como páginas, la misma idea de páginas y marcos que acá."
+    },
+    {
+      "tipo": "ejercicio",
+      "titulo": "Ejercicio: el registro de inferencias de un modelo",
+      "md": "Un servicio de IA guarda cada predicción en una tabla con 20.000.000 de filas, 80 filas por página. El índice B+ tiene 250 hijos por nodo y 250 entradas por hoja.",
+      "pasos": [
+        "Calculá la cantidad de páginas de datos, la cantidad de hojas y la altura del árbol.",
+        "Una consulta pide las predicciones de un cliente: 400 filas. ¿Cuántas páginas lee con índice agrupado por cliente y cuántas con índice secundario?",
+        "Otra consulta pide las predicciones de la última semana: el 3 % de las filas. ¿Conviene el índice secundario por fecha o el recorrido completo? Calculá el punto de corte.",
+        "Corré buffer.py con 30 páginas calientes y recorridos de 400 páginas en lugar de 200. ¿Qué pasa con LRU con 160 marcos? ¿Y con el aviso de recorrido?",
+        "Escribí con tus palabras qué cambio sería de independencia física y cuál de independencia lógica si el equipo decide partir la tabla en una tabla por mes."
+      ],
+      "listo": "1) P = 20.000.000 / 80 = 250.000 páginas; hojas = 20.000.000 / 250 = 80.000; con 250 hijos, 250² = 62.500 < 80.000, así que hacen falta 3 niveles internos: h = 4. 2) Agrupado: 4 + ⌈400/80⌉ = 9 páginas. Secundario: 4 + ⌈400/250⌉ = 2 hojas + hasta 400 páginas de datos = 406. 3) s·N = 600.000 filas: secundario ≈ 4 + 2.400 + 600.000 = 602.404, más del doble del recorrido (250.000); el corte es (250.000 − 4) / (20.000.000 × 1,004) ≈ 1,25 %, y 3 % está por encima: conviene el recorrido (o un índice agrupado por fecha, que costaría 4 + 7.500). 4) Con recorridos más largos LRU sigue inundándose y no mejora al pasar de 40 a 160 marcos; con el aviso, las páginas calientes se quedan. 5) Partir la tabla por mes manteniendo una vista con la unión de todas es independencia lógica (las aplicaciones siguen viendo una tabla); si el SGBD particiona por fecha por dentro sin cambiar el esquema, es independencia física."
+    },
+    {
+      "tipo": "idea",
+      "titulo": "La idea clave",
+      "md": "Un SGBD separa en **tres niveles** lo que ve cada usuario, el esquema de todos los datos y cómo se guardan, y por eso podés cambiar el almacenamiento sin tocar las aplicaciones. Por dentro, todo termina en **páginas**: el **gestor de buffer** decide cuáles quedan en memoria y los **métodos de acceso** deciden cuántas hay que leer. Un árbol B+ llega a cualquier fila en tres o cuatro lecturas, pero un índice secundario con una condición poco selectiva lee más que el recorrido completo: contar páginas es la forma de saber qué camino conviene."
+    }
+  ],
+  "resumen": [
+    "La arquitectura ANSI/SPARC (1975) separa nivel externo (vistas), conceptual (esquema global) e interno (almacenamiento); de ahí salen la independencia física y la lógica.",
+    "Un SGBD tiene cinco componentes: comunicaciones, gestor de procesos, procesador de consultas, gestor de almacenamiento transaccional y componentes compartidos como el catálogo.",
+    "Las tablas se guardan en páginas de tamaño fijo; un archivo heap usa páginas con ranuras y cada fila se ubica por un identificador de registro.",
+    "El gestor de buffer guarda páginas en marcos con contador de fijación y marca de sucia; LRU y CLOCK sufren la inundación secuencial, que se evita con LRU-K, localización o pistas de prioridad.",
+    "Un árbol B+ tiene altura 1 + ⌈log_F(N/K)⌉; un índice agrupado lee las filas juntas y uno secundario puede pagar una página por fila.",
+    "Un índice secundario conviene solo con condiciones muy selectivas: por encima de un punto de corte (en el ejemplo, cerca del 2 %), el recorrido completo es más barato."
+  ],
+  "glosario": [
+    {
+      "es": "Sistema de gestión de bases de datos",
+      "en": "database management system (DBMS)",
+      "def": "Software que define, guarda, consulta y protege una base de datos."
+    },
+    {
+      "es": "Arquitectura ANSI/SPARC",
+      "en": "ANSI/SPARC architecture",
+      "def": "Descripción de una base en tres niveles (externo, conceptual e interno) que da independencia física y lógica de los datos."
+    },
+    {
+      "es": "Gestor de buffer",
+      "en": "buffer pool manager",
+      "def": "Componente que guarda en memoria las páginas leídas del disco y decide cuál desalojar cuando falta lugar."
+    },
+    {
+      "es": "Algoritmo LRU",
+      "en": "least recently used",
+      "def": "Política de reemplazo que desaloja la página que hace más tiempo que no se usa."
+    },
+    {
+      "es": "Árbol B+",
+      "en": "B+ tree",
+      "def": "Índice balanceado de muchas vías, con las claves ordenadas en las hojas, que llega a cualquier clave en pocas lecturas."
+    },
+    {
+      "es": "Índice de base de datos",
+      "en": "database index",
+      "def": "Estructura auxiliar que permite encontrar filas sin recorrer toda la tabla."
+    }
+  ],
+  "quiz": [
+    {
+      "pregunta": "Agregás un índice a una tabla y ninguna aplicación tiene que cambiar. ¿Qué propiedad de la arquitectura de tres niveles lo permite?",
+      "opciones": [
+        "La independencia lógica entre vistas y esquema",
+        "La independencia física entre esquema y almacenamiento",
+        "El control de concurrencia del gestor de bloqueos",
+        "La normalización del esquema hasta la tercera forma normal"
+      ],
+      "correcta": 1,
+      "explicacion": "Un índice es del **nivel interno**. Cambiarlo sin tocar el esquema conceptual ni las aplicaciones es **independencia física**."
+    },
+    {
+      "pregunta": "¿Qué indica el contador de fijación (pin count) de una página en el buffer?",
+      "opciones": [
+        "Cuántas veces se modificó la página desde que se leyó del disco",
+        "En qué marco del buffer quedó guardada la página",
+        "Cuántas filas libres le quedan a la página con ranuras",
+        "Cuántos hilos la están usando y por eso no se puede desalojar"
+      ],
+      "correcta": 3,
+      "explicacion": "Mientras el contador es mayor que cero, algún hilo usa la página y el gestor **no puede desalojarla**. La marca de sucia es otra cosa: dice si hay que escribirla antes de sacarla."
+    },
+    {
+      "pregunta": "Con LRU, un recorrido completo de una tabla enorme hace que fallen búsquedas que antes acertaban. ¿Cómo se llama el problema?",
+      "opciones": [
+        "Inundación secuencial del buffer",
+        "Anomalía de Belady del reemplazo FIFO",
+        "Interbloqueo entre dos transacciones",
+        "Fragmentación de la página con ranuras"
+      ],
+      "correcta": 0,
+      "explicacion": "Es la **inundación secuencial**: el recorrido llena el buffer de páginas que no se van a volver a usar y desaloja las calientes. Se combate con LRU-K, localización o pistas de prioridad."
+    },
+    {
+      "pregunta": "Tabla de 20.000 páginas, índice secundario de altura 3 y una condición que cumplen 50.000 filas. ¿Qué plan conviene en el peor caso?",
+      "opciones": [
+        "El índice secundario, porque baja el árbol en 3 lecturas",
+        "Un índice hash, porque sirve igual de bien para los rangos de valores",
+        "El recorrido, porque el índice podría leer 50.503 páginas",
+        "Cualquiera, porque el costo es el mismo en los dos"
+      ],
+      "correcta": 2,
+      "explicacion": "El secundario puede leer una página por fila: 3 + 500 hojas + 50.000 ≈ 50.503, contra **20.000** del recorrido. Con condiciones poco selectivas conviene recorrer."
+    },
+    {
+      "pregunta": "¿Para qué consulta NO sirve un índice hash?",
+      "opciones": [
+        "Buscar un cliente por su número exacto de CUIT",
+        "Traer los turnos entre el 1 y el 15 de marzo",
+        "Comprobar si una patente ya está cargada",
+        "Encontrar un pedido por su código exacto"
+      ],
+      "correcta": 1,
+      "explicacion": "El hash desordena las claves: sirve para **igualdad**, no para **rangos**. Para un rango de fechas se usa un árbol B+, cuyas hojas están ordenadas."
+    }
+  ],
+  "fuentes": [
+    {
+      "nombre": "UTN, Licenciatura en Inteligencia Artificial, Ordenanza 2188: diseño curricular (PDF, FRLP)",
+      "url": "https://www.frlp.utn.edu.ar/sites/default/files/2188%20-%20LICENCIATURA%20EN%20INT%20ART.pdf"
+    },
+    {
+      "nombre": "Hellerstein, Stonebraker y Hamilton (2007), Architecture of a Database System, Foundations and Trends in Databases 1(2) (PDF, CMU 15-721)",
+      "url": "https://www.cs.cmu.edu/~15721-f25/papers/DBMS_Architecture.pdf"
+    },
+    {
+      "nombre": "CMU 15-445 Database Systems (primavera 2026), notas de la clase 3: Database Storage (PDF)",
+      "url": "https://15445.courses.cs.cmu.edu/spring2026/notes/03-storage1.pdf"
+    },
+    {
+      "nombre": "CMU 15-445 Database Systems (primavera 2024), notas de la clase 6: Buffer Pools (PDF)",
+      "url": "https://15445.courses.cs.cmu.edu/spring2024/notes/06-bufferpool.pdf"
+    },
+    {
+      "nombre": "CMU 15-445 Database Systems (otoño 2019), notas de la clase 7: Tree Indexes (PDF)",
+      "url": "https://15445.courses.cs.cmu.edu/fall2019/notes/07-trees1.pdf"
+    },
+    {
+      "nombre": "SQLite: Architecture of SQLite",
+      "url": "https://www.sqlite.org/arch.html"
+    },
+    {
+      "nombre": "SQLite: Database File Format",
+      "url": "https://www.sqlite.org/fileformat.html"
+    },
+    {
+      "nombre": "Wikipedia: ANSI-SPARC Architecture",
+      "url": "https://en.wikipedia.org/wiki/ANSI-SPARC_Architecture"
+    }
+  ],
+  "verificado": "2026-12-28"
+}

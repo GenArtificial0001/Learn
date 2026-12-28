@@ -10,6 +10,14 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [2.10.0] - 2026-12-28
+
+### Agregado
+- **Revisión del Programa de Estudio Learn, grado (cuarta parte)**: revisados 105 temas de la Licenciatura en Ciencia de Datos Social de Hitotsubashi y de la primera parte de la Licenciatura en IA de la UTN. Más de 60 temas que apuntaban a lecciones equivocadas ahora enlazan las que los desarrollan.
+- **11 lecciones nuevas del Programa de Estudio Learn**: macroeconomía y estadística oficial (L-922), ciencia del marketing con valor de vida del cliente y modelos de mezcla de medios (L-923), datos espaciales e inmobiliarios (L-924), psicometría (L-925), estadística bayesiana jerárquica y diagnóstico de MCMC (L-946), análisis factorial y correlación canónica (L-947), datos de mercados financieros y riesgo (L-948), análisis de datos cualitativos (L-949), epidemiología (L-950), desarrollo sostenible y pobreza (L-951) y arquitectura interna de un motor de bases de datos (L-962).
+- **Lecciones ampliadas**: L-086 (archivos, corte de control, apareo y ordenamiento externo), L-107 (codificación, modulación, multiplexación y CRC) y C-3703 (procedimientos y pasaje de parámetros). 24 preguntas nuevas en el examen final y 32 términos nuevos en el diccionario.
+- **Quedan esperando la decisión de Gen** 12 temas de Hitotsubashi marcados para omitir (introducciones a administración, contabilidad, derecho, sociología, historia y similares).
+
 ## [2.9.1] - 2026-12-28
 
 ### Cambiado

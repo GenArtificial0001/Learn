@@ -25,19 +25,19 @@ Se revisa tema por tema, por tandas de hasta 40 temas de un mismo programa (data
 
 ## Avance
 
-Temas a revisar: 4017 (más 67 requisitos administrativos que no se revisan). Revisados: 1921.
+Temas a revisar: 4017 (más 67 requisitos administrativos que no se revisan). Revisados: 2026.
 
 | Escalón | Temas | Revisados |
 |---|---|---|
 | maestrias | 496 | 496 |
 | posgrados | 456 | 456 |
 | doctorado | 237 | 237 |
-| universitario | 747 | 582 |
+| universitario | 747 | 687 |
 | certificaciones | 223 | 10 |
 | terciario | 218 | 10 |
 | cursos | 1640 | 130 |
 
-Resultados: completo: 875, superficial: 341, mal_vinculado: 676, sin_leccion: 29.
+Resultados: completo: 896, superficial: 362, mal_vinculado: 732, sin_leccion: 36.
 
 ## Tandas
 
@@ -110,10 +110,10 @@ Resultados: completo: 875, superficial: 341, mal_vinculado: 676, sin_leccion: 29
 | universitario-16 | tsinghua-clase-ia | 40 | hecha | Claude Duet |
 | universitario-17 | edinburgh-bsc-ai | 22 | hecha | Claude Duet |
 | universitario-18 | jku-bsc-ai | 33 | hecha | Claude Duet |
-| universitario-19 | hitotsubashi-social-data-science | 40 | en curso | Claude Duet |
-| universitario-20 | hitotsubashi-social-data-science | 25 | en curso | Claude Duet |
+| universitario-19 | hitotsubashi-social-data-science | 40 | hecha | Claude Duet |
+| universitario-20 | hitotsubashi-social-data-science | 25 | hecha | Claude Duet |
 | universitario-21 | uba-lic-ciencias-de-datos | 23 | hecha | Claude Duet |
-| universitario-22 | utn-lic-inteligencia-artificial | 40 | en curso | Claude Duet |
+| universitario-22 | utn-lic-inteligencia-artificial | 40 | hecha | Claude Duet |
 | universitario-23 | utn-lic-inteligencia-artificial | 40 | en curso | Claude Duet |
 | universitario-24 | utn-lic-inteligencia-artificial | 23 | pendiente |  |
 | certificaciones-01 | aws-aip-c01 | 20 | pendiente |  |
@@ -287,6 +287,18 @@ Estado: **hecho** (se escribió o amplió la lección), **espera decisión** (qu
 | 82 | edinburgh-bsc-ai | Informatics 2D - Reasoning and Agents | superficial | a_medias | pendiente | Agentes, búsqueda, restricciones, memoización, lógica de primer orden con unificación y resolución, STRIPS, PDDL y orden parcial, redes bayesianas, HMM, redes bayesianas dinámicas y MDP están en L-001 |
 | 83 | uba-lic-ciencias-de-datos | Introducción al Conocimiento de la Sociedad y el Estado | sin_leccion | omitir | espera decisión | Es la materia común de la UBA sobre sociedad, Estado e historia política argentina; ninguna lección de Learn la enseña y las enlazadas (L-073 y L-080) no son del tema. No hace falta para ser experto e |
 | 84 | uba-lic-ciencias-de-datos | Álgebra Lineal Computacional | superficial | a_medias | pendiente | Espacios vectoriales, normas y productos internos (L-075), LU, QR y Cholesky (L-130), descomposición espectral y SVD (L-076, L-130), métodos iterativos (L-129, L-821) y cuadrados mínimos están cubiert |
+| 85 | hitotsubashi-social-data-science | Introduction to Social Science: Business Administration (社会科学入門（経営学）) | superficial | omitir | espera decisión | L-102 y L-099 tratan la organización como sistema y el modelado del negocio; C-6101 describe MGMT en un párrafo. La administración de empresas (estrategia, estructura organizacional, gestión de person |
+| 86 | hitotsubashi-social-data-science | Introduction to Social Science: Marketing (社会科学入門（マーケティング）) | superficial | omitir | espera decisión | L-102 y L-099 no tratan marketing; C-6101 describe MKTG (segmentación, mezcla) en un bloque. La dirección de marketing no se desarrolla; es ajena a la IA. La parte analítica está en L-923, C-6102 y L- |
+| 87 | hitotsubashi-social-data-science | Introduction to Social Science: Accounting (社会科学入門（会計学）) | superficial | omitir | espera decisión | L-102 y L-099 no tratan contabilidad; C-3708 da comprobantes, circuitos y costo de ventas por PPP y PEPS, y C-6101 un bloque con los tres estados y la partida doble. Falta la contabilidad financiera ( |
+| 88 | hitotsubashi-social-data-science | Introduction to Social Science: Finance (社会科学入門（金融）) | superficial | omitir | espera decisión | L-102 y L-099 no tratan finanzas; C-6101 desarrolla VPN, TIR y recupero y C-5904 el valor del dinero en el tiempo. Mercados financieros, riesgo e instituciones no se desarrollan como introducción. Es  |
+| 89 | hitotsubashi-social-data-science | Introduction to Social Science: Economics (社会科学入門（経済学）) | superficial | omitir | espera decisión | L-102 y L-099 no tratan economía; C-6101 desarrolla microeconomía (estimar demanda, precio óptimo, Cournot, paquetes) y describe la macro. Oferta y demanda, elasticidad, mercados y la macroeconomía in |
+| 90 | hitotsubashi-social-data-science | Introduction to Social Science: Law (社会科学入門（法学）) | sin_leccion | omitir | espera decisión | L-102 y L-099 no tratan derecho; ninguna lección enseña las bases del derecho y del sistema jurídico. El derecho aplicado a la computación y a la IA está en L-126. Es ajeno a la IA. |
+| 91 | hitotsubashi-social-data-science | Introduction to Social Science: Sociology (社会科学入門（社会学）) | sin_leccion | omitir | espera decisión | L-102 y L-099 no tratan sociología; ninguna lección enseña grupos, instituciones y desigualdad. El análisis de redes sociales está en L-137. Es ajena a la IA. |
+| 92 | hitotsubashi-social-data-science | Introduction to Social Science: History (社会科学入門（歴史学）) | sin_leccion | omitir | espera decisión | L-102 y L-099 no tratan historia; ninguna lección enseña el método histórico. Es ajena a la IA (la historia de la propia IA está en L-863). |
+| 93 | hitotsubashi-social-data-science | Business Strategy and Data Science (経営戦略論とデータサイエンス) | superficial | omitir | espera decisión | L-029 y L-071 no tratan estrategia; C-6103 (MGMT 7310) y C-1903 (cuadro de mando, océano azul) la tocan en párrafos. El análisis estratégico con datos (cuota de mercado, cinco fuerzas, ventaja competi |
+| 94 | hitotsubashi-social-data-science | Administrative Law and Data Science (行政法とデータサイエンス) | superficial | omitir | espera decisión | L-029 y L-033 no tratan derecho administrativo. El acto y el procedimiento administrativo, la transparencia y el acceso a la información pública no se enseñan. Es derecho, ajeno a la IA; el uso de dat |
+| 95 | hitotsubashi-social-data-science | International Politics and Data Science (国際政治とデータサイエンス) | sin_leccion | omitir | espera decisión | L-029 no trata relaciones internacionales. Los datos propios del campo (comercio con el modelo de gravedad, conflictos, votaciones en la ONU) no se enseñan; los métodos generales están en L-137 (redes |
+| 96 | hitotsubashi-social-data-science | Management of Technology (技術経営論) | superficial | omitir | espera decisión | C-1903 da desarrollo de productos, Stage-Gate, propiedad intelectual y tecnología; C-6103 la idea de crear y capturar valor en ecosistemas. Gestión de la innovación, curvas S, estándares y disrupción  |
 
 ## Ids reservados
 
@@ -296,6 +308,8 @@ Las lecciones nuevas de esta revisión usan los ids L-500 a L-999 (tipo temario)
 
 - Cuantización de producto e IVF: están en C-1602 (ampliación de CMU) y en L-645 (bases vectoriales por dentro); la cuantización con rescoring también en L-667. Dejar el desarrollo en L-645 y remitir desde C-1602 y L-667.
 - Arrepentimiento y equilibrios en juegos: L-503 (Hedge, pesos multiplicativos en juegos de suma cero) y L-824 (arrepentimiento externo y de intercambio, equilibrio correlacionado). Revisar que no repitan Hedge y remitir.
+- Análisis factorial en L-925 (sección corta: Kaiser y varimax) y en L-947 (completo: máxima verosimilitud, análisis paralelo, varimax a mano). Dejar el desarrollo en L-947 y que L-925 remita.
+- Validación espacial por bloques en L-924 (desarrollada) y en L-951 (versión corta). Dejar el desarrollo en L-924 y que L-951 remita.
 
 ## Decisiones del responsable
 
