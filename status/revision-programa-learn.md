@@ -245,6 +245,7 @@ Resultados: completo: 2318, superficial: 370, mal_vinculado: 774, sin_leccion: 3
 | unificacion-02 | Separar D14 en Diseño Multimedial y Marketing Digital, y Creatividad, Innovación e IA en los Negocios (con D11); lecciones L-985 a L-990 y posgrado UCEMA (pp 207) | 0 | hecha | Claude Duet |
 | cursos-103 | ucema-gestion-estrategica-ia-automatizacion | 40 | hecha | Claude Duet |
 | cursos-104 | ucema-gestion-estrategica-ia-automatizacion | 39 | hecha | Claude Duet |
+| unificacion-03 | Recorte de los 12 temas repetidos de D14 y D16 (para_unir del 28/12): desarrollo en una lección y resumen con enlace en las demás | 0 | en curso | Claude Duet |
 
 ## Incompletos (numerados)
 
