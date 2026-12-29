@@ -25,7 +25,7 @@ Se revisa tema por tema, por tandas de hasta 40 temas de un mismo programa (data
 
 ## Avance
 
-Temas a revisar: 5429 (más 67 requisitos administrativos que no se revisan). Revisados: 3419.
+Temas a revisar: 5429 (más 67 requisitos administrativos que no se revisan). Revisados: 3498.
 
 | Escalón | Temas | Revisados |
 |---|---|---|
@@ -35,9 +35,9 @@ Temas a revisar: 5429 (más 67 requisitos administrativos que no se revisan). Re
 | universitario | 747 | 747 |
 | certificaciones | 223 | 10 |
 | terciario | 218 | 10 |
-| cursos | 3052 | 1463 |
+| cursos | 3052 | 1542 |
 
-Resultados: completo: 2239, superficial: 370, mal_vinculado: 774, sin_leccion: 36.
+Resultados: completo: 2318, superficial: 370, mal_vinculado: 774, sin_leccion: 36.
 
 ## Tandas
 
@@ -242,9 +242,9 @@ Resultados: completo: 2239, superficial: 370, mal_vinculado: 774, sin_leccion: 3
 | cursos-101 | esade-ia-en-los-negocios | 14 | hecha | Claude Duet |
 | cursos-102 | palermo-planificacion-estrategica-ia | 40 | hecha | Claude Duet |
 | unificacion-01 | Módulo único Diseño Multimedial, Marketing Digital y Creatividad e Innovación (D14 y D15 + 28 programas de 07. Cursos) | 0 | hecha | Claude Duet |
-| unificacion-02 | Separar D14 en Diseño Multimedial y Marketing Digital, y Creatividad, Innovación e IA en los Negocios (con D11); lecciones L-985 a L-990 y posgrado UCEMA (pp 207) | 0 | en curso | Claude Duet |
-| cursos-103 | ucema-gestion-estrategica-ia-automatizacion | 40 | en curso | Claude Duet |
-| cursos-104 | ucema-gestion-estrategica-ia-automatizacion | 39 | en curso | Claude Duet |
+| unificacion-02 | Separar D14 en Diseño Multimedial y Marketing Digital, y Creatividad, Innovación e IA en los Negocios (con D11); lecciones L-985 a L-990 y posgrado UCEMA (pp 207) | 0 | hecha | Claude Duet |
+| cursos-103 | ucema-gestion-estrategica-ia-automatizacion | 40 | hecha | Claude Duet |
+| cursos-104 | ucema-gestion-estrategica-ia-automatizacion | 39 | hecha | Claude Duet |
 
 ## Incompletos (numerados)
 
@@ -359,18 +359,18 @@ Las lecciones nuevas de esta revisión usan los ids L-500 a L-999 (tipo temario)
 - Arrepentimiento y equilibrios en juegos: L-503 (Hedge, pesos multiplicativos en juegos de suma cero) y L-824 (arrepentimiento externo y de intercambio, equilibrio correlacionado). Revisar que no repitan Hedge y remitir.
 - Análisis factorial en L-925 (sección corta: Kaiser y varimax) y en L-947 (completo: máxima verosimilitud, análisis paralelo, varimax a mano). Dejar el desarrollo en L-947 y que L-925 remita.
 - Validación espacial por bloques en L-924 (desarrollada) y en L-951 (versión corta). Dejar el desarrollo en L-924 y que L-951 remita.
-- D14 (28/12): qué es la IA generativa y sus tipos de modelos está en C-16201 (completo), C-13501, C-13801 y C-20202. Propuesta: dejar el desarrollo en C-16201 y que las otras remitan.
-- D14 (28/12): el lenguaje de cine para escribir prompts de video (planos, ángulos, movimientos) está en C-13003 (completo), C-16005, C-13103, C-13505 y C-13904. Dejar el desarrollo en C-13003 y remitir.
-- D14 (28/12): storyboard y lista de planos en C-13004 (completo), C-16005, C-13904 y C-13009. Dejar el desarrollo en C-13004 y remitir.
-- D14 (28/12): voces sintéticas, clonación de voz y música con IA en C-13903 (completo), C-13006 y C-16004; la mezcla y el ducking en C-13006 (completo), C-13903 y C-16004. Dejar cada desarrollo en su lección completa y remitir.
-- D14 (28/12): avatares y sincronización labial en C-12903 (completo), C-16004 y C-13702. Dejar el desarrollo en C-12903 y remitir.
-- D14 (28/12): color y etalonaje en C-13607 (completo) y en una sección de C-13007. Dejar el desarrollo en C-13607 y remitir.
-- D14 (28/12): dirección de arte, moodboard y referencias de estilo en C-13002 (completo), C-16003, C-13404 y C-16206. Dejar el desarrollo en C-13002 y remitir.
-- D14 (28/12): observar, entrevistar e insights en C-16702, C-16703 y C-16705 de IDEO U (completos), y otra vez en C-16801, C-16802 y C-16916. Dejar el desarrollo en las de IDEO U y remitir.
-- D14 (28/12): brainstorming y sus reglas en C-16903, C-16904 y C-16905 (completos), y otra vez en C-16803, C-16805, C-13406 y C-13802. Dejar el desarrollo en las de Imperial y remitir.
-- D14 (28/12): la fábrica de IA en C-20201 (completo) y en C-20502. Dejar el desarrollo en C-20201 y remitir.
-- D14 (28/12): hoja de ruta y priorización de iniciativas de IA en C-16208, C-20606 (completos), C-20306 y C-20507; madurez en C-20506 (completo) y C-16203. Dejar el desarrollo en las completas y remitir.
-- D14 (28/12): gobierno de la IA en C-16207 (completo) y en C-20507; mundo VICA en C-20103 (completo) y C-20004. Dejar el desarrollo en las completas y remitir.
+- D14 y D16 (28/12): qué es la IA generativa y sus tipos de modelos está en C-16201 (completo), C-13501, C-13801 y C-20202. Propuesta: dejar el desarrollo en C-16201 y que las otras remitan.
+- D14 y D16 (28/12): el lenguaje de cine para escribir prompts de video (planos, ángulos, movimientos) está en C-13003 (completo), C-16005, C-13103, C-13505 y C-13904. Dejar el desarrollo en C-13003 y remitir.
+- D14 y D16 (28/12): storyboard y lista de planos en C-13004 (completo), C-16005, C-13904 y C-13009. Dejar el desarrollo en C-13004 y remitir.
+- D14 y D16 (28/12): voces sintéticas, clonación de voz y música con IA en C-13903 (completo), C-13006 y C-16004; la mezcla y el ducking en C-13006 (completo), C-13903 y C-16004. Dejar cada desarrollo en su lección completa y remitir.
+- D14 y D16 (28/12): avatares y sincronización labial en C-12903 (completo), C-16004 y C-13702. Dejar el desarrollo en C-12903 y remitir.
+- D14 y D16 (28/12): color y etalonaje en C-13607 (completo) y en una sección de C-13007. Dejar el desarrollo en C-13607 y remitir.
+- D14 y D16 (28/12): dirección de arte, moodboard y referencias de estilo en C-13002 (completo), C-16003, C-13404 y C-16206. Dejar el desarrollo en C-13002 y remitir.
+- D14 y D16 (28/12): observar, entrevistar e insights en C-16702, C-16703 y C-16705 de IDEO U (completos), y otra vez en C-16801, C-16802 y C-16916. Dejar el desarrollo en las de IDEO U y remitir.
+- D14 y D16 (28/12): brainstorming y sus reglas en C-16903, C-16904 y C-16905 (completos), y otra vez en C-16803, C-16805, C-13406 y C-13802. Dejar el desarrollo en las de Imperial y remitir.
+- D14 y D16 (28/12): la fábrica de IA en C-20201 (completo) y en C-20502. Dejar el desarrollo en C-20201 y remitir.
+- D14 y D16 (28/12): hoja de ruta y priorización de iniciativas de IA en C-16208, C-20606 (completos), C-20306 y C-20507; madurez en C-20506 (completo) y C-16203. Dejar el desarrollo en las completas y remitir.
+- D14 y D16 (28/12): gobierno de la IA en C-16207 (completo) y en C-20507; mundo VICA en C-20103 (completo) y C-20004. Dejar el desarrollo en las completas y remitir.
 
 ## Decisiones del responsable
 

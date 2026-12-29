@@ -10,6 +10,19 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [2.16.0] - 2026-12-29
+
+### Cambiado
+
+- **El módulo único de la 2.15.0 se separa en dos** (pedido del responsable): **Diseño Multimedial y Marketing Digital** (109 lecciones en 11 secciones: IA generativa, imagen, guion, video, sonido, VFX, deepfakes, publicidad, marketing, búsqueda y carrera) y **Creatividad, Innovación e IA en los Negocios** (102 lecciones en 9 secciones: creatividad, sus herramientas, design thinking, innovación, estrategia con IA, IA por área de la empresa, emprendimiento, negocios con IA en el MBA y carrera).
+- El módulo IA en negocios, emprendimiento y carrera pasa entero al módulo nuevo de negocios, así que en el bloque 04 los módulos quedan numerados de 4.1 a 4.14.
+
+### Agregado
+
+- **6 lecciones nuevas del Programa de Estudio Learn** sobre temas que no cubría: experiencia del cliente con IA (L-985), experiencia del empleado y marca empleadora (L-986), pronóstico de demanda e inventarios (L-987), producción, distribución, rutas y robots (L-988), arquitectura de aplicaciones de IA en finanzas (L-989) y market making y gestión de carteras (L-990).
+- **07. Cursos suma el posgrado Gestión Estratégica de IA y Automatización Empresarial de la UCEMA** (pp 207): 11 módulos desarrollados, una lección propia sobre dirección de proyectos de IA (C-20705) y examen final. La UCEMA no publica el precio.
+- 9 preguntas nuevas en el examen del bloque D y 42 términos nuevos en el diccionario.
+
 ## [2.15.1] - 2026-12-29
 
 ### Agregado
