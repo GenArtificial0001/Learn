@@ -2201,7 +2201,7 @@
         </ul>
         <h3>Escuchar en vez de leer</h3>
         <p>Cada lección, novedad y concepto del diccionario tiene un botón <b>Escuchar</b>, gratis y sin instalar nada. Podés pausar, saltar de párrafo y cambiar la velocidad. Con <b>Escuchar las lecciones seguidas</b> pasa sola de una lección a la siguiente, ideal con auriculares.</p>
-        <p>Al escuchar, la página se pone en <b>pantalla completa</b> (sin menú ni cabecera) para seguir el texto resaltado. El botón ${Ico("expandir")} entra y sale, y en ${Ico("ajustes")} podés apagarlo, cambiar la velocidad y elegir la voz. Lo que elegís queda guardado en tu navegador.</p>
+        <p>En el celular, al escuchar, la página se pone en <b>pantalla completa</b> (sin menú ni cabecera) para seguir el texto resaltado. En la computadora la página queda como está, con el menú a la vista. En los dos, el botón ${Ico("expandir")} entra y sale de la pantalla completa, y en ${Ico("ajustes")} podés prender o apagar que se ponga sola, cambiar la velocidad y elegir la voz. Lo que elegís queda guardado en tu navegador.</p>
         <ul>
           <li>Se escucha con la <b>voz de tu dispositivo</b>: no descarga audio, así la web anda liviana también con datos del celular. En ${Ico("ajustes")} elegís la voz.</li>
           <li><b>En iPhone y iPad la voz se corta si se bloquea la pantalla o cambiás de app</b>; si se corta, tocá ${Ico("play")} para seguir donde quedó. En iPhone se suman voces en Ajustes › Accesibilidad › Contenido leído › Voces › Español.</li>

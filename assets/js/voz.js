@@ -14,10 +14,14 @@
   const soportado = hayHabla || (USAR_GRABADO && hayAudio);
   const esIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   // vel: velocidad · voz: voz del dispositivo elegida · fuente: "grabada" (audio grabado cuando lo hay) o "dispositivo" (siempre la voz del dispositivo)
-  // lectura: pantalla completa al escuchar · seguir: seguir con la próxima lección
-  const CFG0 = { vel: 1, voz: "", fuente: "grabada", lectura: true, seguir: false };
+  // lectura: pantalla completa al escuchar en el celular · lecturaPC: lo mismo en la computadora · seguir: seguir con la próxima lección
+  // En la computadora no se pone sola en pantalla completa (pedido del responsable, 29/12/2026): el menú y el diseño quedan como están.
+  const CFG0 = { vel: 1, voz: "", fuente: "grabada", lectura: true, lecturaPC: false, seguir: false };
   const leerCfg = () => { try { return Object.assign({}, CFG0, JSON.parse(localStorage.getItem(LS)) || {}); } catch (e) { return Object.assign({}, CFG0); } };
   const cfg = leerCfg();
+  // computadora: se maneja con mouse o touchpad. Celulares y tablets (pantalla táctil) siguen como siempre.
+  const esPC = () => !!(window.matchMedia && window.matchMedia("(hover: hover) and (pointer: fine)").matches);
+  const lecturaAuto = () => (esPC() ? cfg.lecturaPC === true : cfg.lectura !== false);
   const guardarCfg = () => { try { localStorage.setItem(LS, JSON.stringify(cfg)); } catch (e) { /* sin almacenamiento */ } };
 
   // ---------- de la página al texto ----------
@@ -465,7 +469,7 @@
     }
     if (sonando || !lista.length) return;
     if (i >= lista.length) i = 0;
-    if(info.tipo==="leccion"&&cfg.lectura!==false&&!salioLectura)modoLectura(true);
+    if(info.tipo==="leccion"&&lecturaAuto()&&!salioLectura)modoLectura(true);
     sonando = true; pantallaPrendida(true);
     arrancar();
   }
@@ -573,8 +577,11 @@
     const bCfg = barra.querySelector(".rp-cfg");
     bCfg.onclick = () => { const si = barra.classList.toggle("ajustes-abiertos"); bCfg.setAttribute("aria-expanded", String(si)); };
     const la = barra.querySelector(".rp-lectura-auto");
-    la.checked = cfg.lectura !== false;
-    la.onchange = () => { cfg.lectura = la.checked; guardarCfg(); };
+    // la casilla guarda la opción del aparato donde estás: celular (lectura) o computadora (lecturaPC)
+    const pintarLa = () => { la.checked = lecturaAuto(); };
+    pintarLa();
+    la.onchange = () => { if (esPC()) cfg.lecturaPC = la.checked; else cfg.lectura = la.checked; guardarCfg(); };
+    window.addEventListener("resize", pintarLa);
     // la altura del reproductor deja lugar abajo para que no tape el final del texto
     const medir = () => document.documentElement.style.setProperty("--alto-rp", (barra.hidden ? 0 : barra.offsetHeight) + "px");
     if (window.ResizeObserver) new ResizeObserver(medir).observe(barra);
@@ -680,7 +687,7 @@
     barra.querySelector(".rp-inicio").hidden=info.tipo!=="leccion";
     document.body.classList.toggle("con-reproductor", si);
     document.documentElement.style.setProperty("--alto-rp", (si ? barra.offsetHeight : 0) + "px");
-    if (si && !espera && info.tipo !== "termino" && cfg.lectura !== false && !salioLectura) modoLectura(true);
+    if (si && !espera && info.tipo !== "termino" && lecturaAuto() && !salioLectura) modoLectura(true);
     barra.querySelector(".rp-seguir-l").hidden = info.tipo !== "leccion";
     pintarVoces();
     pintarEstado();

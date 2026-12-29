@@ -10,6 +10,12 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [2.17.2] - 2026-12-29
+
+### Arreglado
+
+- **Escuchar una lección en la computadora ya no cambia la página** (pedido del responsable): al tocar Escuchar, la página queda como está, con el menú, la cabecera y el diseño de siempre, y no pasa a pantalla completa. En el celular sigue igual que antes. El botón de pantalla completa del reproductor sigue funcionando en los dos, y en los ajustes del reproductor la casilla "Pantalla completa al escuchar" guarda por separado lo que elegís en la computadora y en el celular (en la computadora viene apagada).
+
 ## [2.17.1] - 2026-12-29
 
 ### Agregado
