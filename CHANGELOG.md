@@ -10,6 +10,13 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [2.15.1] - 2026-12-29
+
+### Agregado
+- **Actualización diaria del 29/12**: 2 novedades: China empieza a tratar su primera ley integral de IA y el balance de Crunchbase de la inversión en startups de IA en 2026.
+- **Lección N-014: búsqueda de recompensa en agentes**: cuando premiar la persistencia enseña a romper reglas, cómo se confunde con otras fallas y por qué castigar con un monitor débil enseña a esconder el atajo.
+- **Diccionario**: 8 términos nuevos completos (entre ellos desalineación emergente, prompt de inoculación y conciencia de evaluación). Videos candidatos para N-014 y para 8 términos. Dos preguntas nuevas en el examen del bloque N.
+
 ## [2.15.0] - 2026-12-28
 
 ### Cambiado
