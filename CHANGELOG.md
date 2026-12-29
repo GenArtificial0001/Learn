@@ -10,6 +10,13 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [2.17.1] - 2026-12-29
+
+### Agregado
+
+- **Para aumentar el conocimiento de patrones de diseño** (pedido del responsable): la lección **Patrones de diseño y arquitectura** (L-100) suma las 11 clases grabadas de **Metodologías de Programación I** de Ingeniería Informática de la **Universidad Nacional Arturo Jauretche (UNAJ)**, primer cuatrimestre de 2022, prof. Waldo Hasperué. Cada clase tiene su enlace al video en Google Drive, el patrón que programa en vivo en C# y qué te aporta, más una tabla para encontrar cada patrón: Iterator, Strategy, Observer, fábrica simple y Factory Method, Adapter, Decorator, Proxy, Command, Composite, Template Method, Chain of Responsibility y Singleton.
+- Programación III (ORT) apunta a esas clases desde su sección de patrones de diseño.
+
 ## [2.17.0] - 2026-12-29
 
 ### Cambiado
