@@ -25,7 +25,7 @@ Se revisa tema por tema, por tandas de hasta 40 temas de un mismo programa (data
 
 ## Avance
 
-Temas a revisar: 5350 (más 67 requisitos administrativos que no se revisan). Revisados: 3419.
+Temas a revisar: 5429 (más 67 requisitos administrativos que no se revisan). Revisados: 3419.
 
 | Escalón | Temas | Revisados |
 |---|---|---|
@@ -35,7 +35,7 @@ Temas a revisar: 5350 (más 67 requisitos administrativos que no se revisan). Re
 | universitario | 747 | 747 |
 | certificaciones | 223 | 10 |
 | terciario | 218 | 10 |
-| cursos | 2973 | 1463 |
+| cursos | 3052 | 1463 |
 
 Resultados: completo: 2239, superficial: 370, mal_vinculado: 774, sin_leccion: 36.
 
@@ -243,6 +243,8 @@ Resultados: completo: 2239, superficial: 370, mal_vinculado: 774, sin_leccion: 3
 | cursos-102 | palermo-planificacion-estrategica-ia | 40 | hecha | Claude Duet |
 | unificacion-01 | Módulo único Diseño Multimedial, Marketing Digital y Creatividad e Innovación (D14 y D15 + 28 programas de 07. Cursos) | 0 | hecha | Claude Duet |
 | unificacion-02 | Separar D14 en Diseño Multimedial y Marketing Digital, y Creatividad, Innovación e IA en los Negocios (con D11); lecciones L-985 a L-990 y posgrado UCEMA (pp 207) | 0 | en curso | Claude Duet |
+| cursos-103 | ucema-gestion-estrategica-ia-automatizacion | 40 | en curso | Claude Duet |
+| cursos-104 | ucema-gestion-estrategica-ia-automatizacion | 39 | en curso | Claude Duet |
 
 ## Incompletos (numerados)
 
