@@ -2,13 +2,13 @@
 
 Este archivo es para retomar el proyecto sin contexto previo, sea una persona o una IA. Dice qué es Learn, cómo está hoy, qué se decidió y por qué, qué falta decidir y qué sigue. Se actualiza con cada subida a `main`, igual que [CHANGELOG.md](CHANGELOG.md).
 
-**Última actualización:** 29/12/2026 00:55 (Argentina) · versión 2.16.0
+**Última actualización:** 29/12/2026 00:55 (Argentina) · versión 2.17.0
 
 ## Cómo retomar (leé esto primero)
 
 Esta sección se actualiza al terminar cada paso, aunque sea chico, y se sube a `main` en el momento.
 
-**Último commit de trabajo:** 2.16.0 (Claude Duet, 29/12): el bloque D tiene dos módulos del tema: D14 · Diseño Multimedial y Marketing Digital (109 lecciones, 11 secciones) y D16 · Creatividad, Innovación e IA en los Negocios (102 lecciones, 9 secciones, con todo el ex D11). Lecciones nuevas L-985 a L-990 y posgrado UCEMA en Cursos (pp 207, C-20705). Próximo pp libre de Cursos: 208. Sigue pendiente la decisión del responsable sobre recortar los temas repetidos (`para_unir` del status).
+**Último commit de trabajo:** 2.17.0 (Claude Duet, 29/12): recorte de los 12 temas repetidos de D14 y D16 (46 lecciones). Cada tema queda completo en una lección con el bloque "De dónde sale este tema"; las demás lo resumen y enlazan. Próximo pp libre de Cursos: 208.
 
 **Historial:** 2.11.0 (Claude Duet, 28/12): 07. Cursos suma 6 de los 17 cursos de multimedia, cine, publicidad, marketing y creatividad con IA que eligió el responsable (pp 130, 136, 137, 138, 139 y 160), con lecciones C-, examen final y módulos D14 y D15 del bloque D. Faltan 11 (Micro Dramas, Screenwriting y AI Advertising de Curious Refuge, UCLA Hybrid AI Filmmaking, Miami Ad School, Adobe Create and Enhance Visuals, 4As, eCornell, UCLA AI Marketing, IBM y Google), en pp 131–135 y 161–166; los está haciendo Claude Duet.
 

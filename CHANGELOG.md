@@ -10,6 +10,14 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [2.17.0] - 2026-12-29
+
+### Cambiado
+
+- **Sin temas repetidos en Diseño Multimedial y Marketing Digital ni en Creatividad, Innovación e IA en los Negocios** (pedido del responsable). Los 12 temas que se explicaban en varios cursos (qué es la IA generativa, lenguaje de cine para prompts de video, storyboard, voces y música, mezcla de sonido, avatares y sincronización labial, color y etalonaje, dirección de arte, observar, entrevistar e insights, brainstorming, la fábrica de IA, hoja de ruta, priorización y madurez, gobierno de la IA y mundo VICA) quedan desarrollados completos en una sola lección cada uno, con lo que aportaba cada curso sumado a esa lección.
+- Cada lección completa tiene un bloque nuevo, **De dónde sale este tema**, con los cursos e instituciones que lo enseñan, qué suma cada uno y el enlace a cada lección.
+- En las demás lecciones, la parte repetida pasa a un resumen corto con el enlace a la lección completa. Ninguna lección ni ningún curso se borró; se ajustaron las preguntas de cuestionario que evaluaban lo que se movió.
+
 ## [2.16.0] - 2026-12-29
 
 ### Cambiado
