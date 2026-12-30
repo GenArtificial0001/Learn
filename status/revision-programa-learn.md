@@ -25,19 +25,19 @@ Se revisa tema por tema, por tandas de hasta 40 temas de un mismo programa (data
 
 ## Avance
 
-Temas a revisar: 5795 (más 67 requisitos administrativos que no se revisan). Revisados: 3864.
+Temas a revisar: 5793 (más 67 requisitos administrativos que no se revisan). Revisados: 3862.
 
 | Escalón | Temas | Revisados |
 |---|---|---|
-| maestrias | 665 | 665 |
+| maestrias | 666 | 666 |
 | posgrados | 456 | 456 |
 | doctorado | 237 | 237 |
 | universitario | 747 | 747 |
 | certificaciones | 223 | 10 |
 | terciario | 218 | 10 |
-| cursos | 3249 | 1739 |
+| cursos | 3246 | 1736 |
 
-Resultados: completo: 2684, superficial: 370, mal_vinculado: 774, sin_leccion: 36.
+Resultados: completo: 2682, superficial: 370, mal_vinculado: 774, sin_leccion: 36.
 
 ## Tandas
 
@@ -258,7 +258,9 @@ Resultados: completo: 2684, superficial: 370, mal_vinculado: 774, sin_leccion: 3
 | cursos-107 | salamanca-diplomado-automatizacion-agentes-ia | 40 | hecha | Claude |
 | cursos-108 | salamanca-diplomado-automatizacion-agentes-ia | 40 | hecha | Claude |
 | cursos-109 | salamanca-diplomado-automatizacion-agentes-ia | 24 | hecha | Claude |
-| cursos-110 | doinglobal-implementacion-gestion-agentes-ia | 37 | hecha | Claude |
+| cursos-110 | doinglobal-implementacion-gestion-agentes-ia | 29 | hecha | Claude |
+| maestrias-26 | ebis-master-ia-generativa | 1 | hecha | Claude |
+| cursos-111 | doinglobal-implementacion-gestion-agentes-ia | 5 | hecha | Claude |
 
 ## Incompletos (numerados)
 

@@ -10,6 +10,16 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [2.19.1] - 2026-12-30
+
+### Cambiado
+
+- Los planes de Siglo 21, doinGlobal y EBIS quedan igual que los planes oficiales que mandó el responsable:
+  - **doinGlobal:** el orden y los números del folleto: Módulo 0 (nivelación asincrónica), Módulo 1 (visión estratégica y los 3 niveles), Módulos 2 a 5 y Laboratorios 1 a 4, agrupados por nivel (Fundamentos, Nivel 1, Nivel 2 y Nivel 3). Los temas que estaban cortados o partidos ahora van completos, como en el folleto.
+  - **Siglo 21:** los cuatro bloques se llaman "Materia 1" a "Materia 4", como en la página, y los temas van sin punto final.
+  - **EBIS:** los temas van con el texto exacto de la página: los temas 6, 7 y 8 recuperan sus títulos genéricos (el desarrollo aclara el medio), el tema 11 y los temas 18 y 19 vuelven a su redacción original y el tema 12 suma "Make".
+- No cambia ningún desarrollo ni lección: todos los temas siguen enlazados a la lección que los enseña.
+
 ## [2.19.0] - 2026-12-30
 
 ### Agregado
