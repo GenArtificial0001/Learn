@@ -18,3 +18,7 @@ El texto caligráfico del certificado integral menciona las cinco procedencias d
 ## 2.8.3 · 27/12/2026
 
 Se amplía la paleta anterior. Ambos estilos llevan sello dorado y la misma marca de agua. Original Learn lleva fondo blanco, acentos rojos y texto negro. Marfil y petróleo se mantiene como predeterminado. La preferencia local learn.estiloCertificado es independiente del tema de la web y de la identidad del certificado. Probar el cambio en ambos sentidos, recargar y comparar los PDF.
+
+## 2.18.2 · 30/12/2026
+
+El certificado integral pasa a llamarse «Experto en Arquitectura de Inteligencia Artificial»: se quitó «Doctor» para que no parezca un título oficial (pedido del responsable). Cambia `rangoIA` y las dos líneas del título en diploma(); el resto del texto, la aclaración de distinción interna y el pie quedan iguales. No vuelvas a usar «Doctor», «Magíster», «Licenciado» ni otro grado académico en el nombre de una distinción de Learn.

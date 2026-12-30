@@ -10,6 +10,12 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [2.18.2] - 2026-12-30
+
+### Cambiado
+
+- El certificado integral de Learn se llama ahora «Experto en Arquitectura de Inteligencia Artificial»: se quitó «Doctor» para que no parezca un título oficial. Cambia en el diploma (muestra y PDF) y en el panel de la certificación.
+
 ## [2.18.1] - 2026-12-30
 
 ### Agregado

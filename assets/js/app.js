@@ -2487,7 +2487,7 @@
       document.head.appendChild(s);
     });
   }
-  const rangoIA="Doctor Experto en Arquitectura de Inteligencia Artificial";
+  const rangoIA="Experto en Arquitectura de Inteligencia Artificial";
   // La muestra y el PDF usan el mismo lienzo A4. Las fuentes se cargan solo al emitir.
   let tipografiaCert;
   function fuentesCertificado(){
@@ -2558,7 +2558,7 @@
     }
     const titulo=c.integral?rangoIA:c.titulo;
     g.font="300 86px "+sans;
-    const lineas=c.integral?["Doctor Experto en Arquitectura","de Inteligencia Artificial"]:[""];
+    const lineas=c.integral?["Experto en Arquitectura","de Inteligencia Artificial"]:[""];
     if(!c.integral) for(const palabra of titulo.split(/\s+/)){
       const j=lineas.length-1,prueba=(lineas[j]+" "+palabra).trim();
       if(lineas[j] && j<1 && g.measureText(prueba).width>1510)lineas.push(palabra);
