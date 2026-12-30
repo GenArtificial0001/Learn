@@ -816,6 +816,28 @@ def validar_paginas():
                 errores.append(f"{carpeta}/index.html no está al día con index.html (corré python3 tools/paginas.py)")
 
 
+def validar_compartir():
+    """Cada novedad tiene su página para compartir (novedades/<id>/index.html), armada por tools/compartir_novedades.py."""
+    import importlib.util, io, contextlib
+    spec = importlib.util.spec_from_file_location("compartir_novedades", os.path.join(RAIZ, "tools", "compartir_novedades.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    for n in mod.novedades():
+        nid = n["id"]
+        if not mod.ID_VALIDO.fullmatch(nid):
+            errores.append(f"novedad {nid!r}: el id solo puede tener letras, números y guiones (es parte de su dirección para compartir)")
+            continue
+        ruta = os.path.join(RAIZ, "novedades", nid, "index.html")
+        if not os.path.isfile(ruta):
+            errores.append(f"falta novedades/{nid}/index.html, la página para compartir la novedad (corré python3 tools/compartir_novedades.py)")
+            continue
+        with open(ruta, encoding="utf-8") as f:
+            if f.read() != mod.armar(n):
+                errores.append(f"novedades/{nid}/index.html no está al día con la novedad (corré python3 tools/compartir_novedades.py)")
+    if not os.path.isfile(os.path.join(RAIZ, "assets", "img", "compartir-learn.png")):
+        errores.append("falta assets/img/compartir-learn.png (imagen para compartir las novedades sin imagen propia)")
+
+
 def validar_asistente():
     """El asistente de IA: la clave queda vacía en el repo (la pone la acción Publicar) y los 3 scripts están en index.html."""
     import importlib.util
@@ -953,6 +975,7 @@ validar_fuentes()
 validar_charlas()
 validar_cambios()
 validar_paginas()
+validar_compartir()
 validar_asistente()
 for a in avisos:
     print("AVISO:", a)

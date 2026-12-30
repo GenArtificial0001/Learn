@@ -86,6 +86,7 @@ La actualización diaria no hace esta revisión, pero si agregás un programa nu
   8. Después de subir, abrí `https://genartificial0001.github.io/Learn/tools/imagenes-noticias.html`: carga de una vez todas las imágenes, como la web, y dice arriba cuáles **no cargan**. Si alguna no carga (hay sitios que no dejan mostrar sus imágenes desde otra web), buscá otra imagen de la misma publicación o pasala a `sin_imagen` con el motivo. Si una imagen vieja deja de cargar, la web oculta el recuadro sola, pero corregí el dato en la próxima corrida.
   
   `tools/validar.py` da error si una novedad no tiene `imagen` (con `url` https, `alt` y `credito`) ni `sin_imagen`. Spec: [docs/specs/imagen-noticias.md](docs/specs/imagen-noticias.md).
+- **Página para compartir** (pedido del responsable, 30/12/2026): cada novedad tiene un botón "Compartir en LinkedIn" que usa su dirección propia `…/Learn/novedades/<id>/`. Después de sumar o mover novedades, corré `python3 tools/compartir_novedades.py`: arma `novedades/<id>/index.html` con las etiquetas Open Graph (título, resumen e imagen) que lee LinkedIn. Por eso el `id` solo lleva letras, números y guiones. `tools/validar.py` da error si falta o quedó vieja alguna. Spec: [docs/specs/compartir-linkedin.md](docs/specs/compartir-linkedin.md).
 - Resumí con tus palabras: no copies párrafos de la fuente.
 
 **Siempre de la más nueva a la más vieja.** Las dos listas (`noticias.json` y `noticias-archivo.json`) se guardan ordenadas por `fecha`, de la más reciente a la más antigua, y el mismo día por `id` de mayor a menor. La web también las muestra así. El validador da error si el orden no es ese.
@@ -321,6 +322,7 @@ Usá `### Agregado`, `### Cambiado` o `### Arreglado` según corresponda. Si no 
 Cada sección tiene su propia dirección (`…/Learn/temario/`, `…/Learn/leccion/?id=L-001`, `…/Learn/diccionario/?termino=parametros`). Esas páginas son copias de `index.html` que arma `tools/paginas.py`. **Si cambiás `index.html`, corré `python3 tools/paginas.py`** antes de validar; si no, `validar.py` avisa qué página quedó vieja. Una sección nueva se suma en `SECCIONES` de `assets/js/rutas.js` y en `PAGINAS` de `tools/paginas.py`. En las plantillas los enlaces internos se siguen escribiendo como `#/temario` o `#/leccion/L-001`: la web los cambia sola por la dirección nueva.
 
 ```bash
+python3 tools/compartir_novedades.py   # páginas para compartir de las novedades nuevas
 python3 tools/validar.py
 ```
 
@@ -329,7 +331,7 @@ Tiene que terminar en `OK: datos válidos`. Revisa que los JSON sean válidos, q
 ## 6. Subir
 
 ```bash
-git add data/ CHANGELOG.md
+git add data/ novedades/ CHANGELOG.md
 git commit -m "Actualización AAAA-MM-DD HH hs: L-004, 3 novedades y 2 conceptos nuevos"
 git pull --rebase origin main   # por si alguien subió algo antes
 git push origin main

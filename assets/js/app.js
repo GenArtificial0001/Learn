@@ -1007,7 +1007,51 @@
       <div class="meta">Fuente: <a href="${esc(safeUrl(n.url))}" target="_blank" rel="noopener noreferrer">${esc(n.fuente)}</a>
         ${n.leccion ? ` · <a href="#/leccion/${esc(n.leccion)}">Lección relacionada</a>` : ""}
         ${hayVoz() ? ` · <button type="button" class="enlace-btn voz-noticia no-voz">${Ico("parlante")} Escuchar</button>` : ""}</div>
+      ${compartirNoticia(n)}
     </article>`;
+  }
+
+  // Compartir una novedad (spec docs/specs/compartir-linkedin.md). Cada novedad tiene su página novedades/<id>/ con
+  // las etiquetas Open Graph (la arma tools/compartir_novedades.py); LinkedIn lee esa página y muestra título,
+  // resumen e imagen. El botón usa el enlace público de LinkedIn para compartir: sin API, sin claves y sin cuentas.
+  function urlCompartirNoticia(id) {
+    const raiz = (window.Rutas && window.Rutas.raiz) || new URL(".", document.baseURI).href;
+    return raiz + "novedades/" + encodeURIComponent(id) + "/";
+  }
+  function compartirNoticia(n) {
+    if (!n.id) return "";
+    const u = urlCompartirNoticia(n.id);
+    return `<div class="n-compartir no-voz">
+        <a class="btn-compartir-li" href="https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(u)}" target="_blank" rel="noopener noreferrer" aria-label="Compartir en LinkedIn: ${esc(n.titulo)}">${Ico("compartir")} Compartir en LinkedIn</a>
+        <button type="button" class="btn-copiar-n" data-url="${esc(u)}">${Ico("enlace")} Copiar enlace</button>
+      </div>`;
+  }
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest && e.target.closest(".btn-copiar-n");
+    if (!b) return;
+    const u = b.dataset.url;
+    const listo = () => { b.innerHTML = `${Ico("check")} Enlace copiado`; setTimeout(() => { b.innerHTML = `${Ico("enlace")} Copiar enlace`; }, 2000); };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(u).then(listo, () => window.prompt("Copiá el enlace:", u));
+    else window.prompt("Copiá el enlace:", u);
+  });
+  // Al llegar desde un enlace compartido (novedades/#noticia-<id>), la página baja a esa novedad y la resalta.
+  // Si ya pasó al archivo, abre el archivo primero.
+  async function irANoticiaDelEnlace() {
+    const m = /^#noticia-([A-Za-z0-9-]+)$/.exec(location.hash || "");
+    if (!m) return;
+    const sel = "#noticia-" + m[1];
+    let card = document.querySelector("#lista-noticias " + sel);
+    if (!card) {
+      const arch = document.getElementById("archivo-noticias");
+      if (arch && !arch.open) {
+        arch.open = true;
+        for (let i = 0; i < 40 && !arch.querySelector(sel); i++) await new Promise((r) => setTimeout(r, 100));
+      }
+      card = document.querySelector(sel);
+    }
+    if (!card) return;
+    card.classList.add("n-destacada");
+    card.scrollIntoView({ block: "start", behavior: "smooth" });
   }
 
   async function vistaTemario(abrir) {
@@ -1879,6 +1923,7 @@
     await diccionario();
     pintar("Todas");
     seccionCharlas();
+    irANoticiaDelEnlace();
     const arch = document.getElementById("archivo-noticias");
     arch.addEventListener("toggle", async () => {
       if (!arch.open || arch.dataset.listo) return;

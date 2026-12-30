@@ -50,7 +50,9 @@
     codigo: '<path d="m16 18 6-6-6-6"/><path d="m8 6-6 6 6 6"/>',
     rombo: '<path d="M2.7 10.3a2.41 2.41 0 0 0 0 3.41l7.59 7.59a2.41 2.41 0 0 0 3.41 0l7.59-7.59a2.41 2.41 0 0 0 0-3.41L13.7 2.71a2.41 2.41 0 0 0-3.41 0z"/><path d="M12 8.5v4"/><path d="M12 15.5h.01"/>',
     nodo: '<rect x="3" y="3" width="18" height="18" rx="4"/><path d="M7.5 9h9"/><path d="M7.5 13h6"/><path d="M7.5 17h3"/>',
-    capas: '<path d="m12 2 10 5-10 5L2 7z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/>'
+    capas: '<path d="m12 2 10 5-10 5L2 7z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/>',
+    compartir: '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4"/><path d="m15.4 6.5-6.8 4"/>',
+    enlace: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>'
   };
   // ícono de cada ruta de "Aprendé a usar" (las rutas nuevas sin ícono propio usan "capas")
   const RUTA = { empezar: "brujula", claude: "chat", chatgpt: "globo", gemini: "gema", codex: "terminal", antigravity: "cohete",

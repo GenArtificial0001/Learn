@@ -10,6 +10,14 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [2.20.0] - 2026-12-30
+
+### Agregado
+
+- **Compartir cada novedad en LinkedIn** (pedido del responsable): debajo de cada novedad hay un botón **Compartir en LinkedIn**, que abre LinkedIn con la novedad lista como vista previa (título, resumen e imagen) para escribir el post y publicarlo desde tu cuenta, y otro **Copiar enlace**. Sin API, sin claves y sin cuentas extra: usa el enlace público para compartir de LinkedIn.
+- Cada novedad tiene su dirección propia, `novedades/<id>/`, con las etiquetas que lee LinkedIn. Al abrirla, la web baja hasta esa novedad y la resalta en rojo neón. Las novedades sin imagen propia se comparten con una imagen de Learn.
+- La actualización diaria arma esas páginas con `tools/compartir_novedades.py`, y `tools/validar.py` controla que estén todas. Spec: [docs/specs/compartir-linkedin.md](docs/specs/compartir-linkedin.md).
+
 ## [2.19.2] - 2026-12-30
 
 ### Arreglado
