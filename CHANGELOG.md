@@ -10,6 +10,15 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [2.18.1] - 2026-12-30
+
+### Agregado
+
+- 3 novedades: Google cuenta que un atacante copió código de dos modelos Gemini desde un entorno de pruebas; Mistral avisa a usuarios de Vibe de una intrusión en noviembre; y FoFBench muestra que los 10 modelos probados buscan recompensas por caminos inseguros.
+- Lección N-015: Complacencia en conversaciones largas: por qué los modelos ceden cuando el usuario insiste.
+- 4 términos en el diccionario: evaluación multiturno, exfiltración de modelos, Secure AI Framework (SAIF) y FoFBench.
+- 2 preguntas del examen del bloque N que integran N-015 con N-014 y N-012.
+
 ## [2.18.0] - 2026-12-29
 
 ### Agregado
