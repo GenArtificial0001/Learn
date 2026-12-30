@@ -14,8 +14,8 @@ Las fechas y horas son de Argentina (UTC-3).
 
 ### Agregado
 
-- **Cada novedad tiene su imagen** (pedido del responsable): las tarjetas de Novedades y las últimas novedades de la portada muestran la imagen de la publicación original, con el crédito de quien la publica, y tocarla abre la noticia. En el celular va arriba de la tarjeta; en la computadora, a la izquierda del texto. Son las imágenes de las fuentes (no se copian a Learn ni se generan con IA), se bajan solo cuando la tarjeta está por verse y, si alguna deja de cargar, la tarjeta queda solo con texto. De las 96 novedades, 94 tienen imagen; las otras 2 son publicaciones de OpenAI que no tienen ninguna y muestran un recuadro con su categoría.
-- La actualización diaria suma el paso de la imagen (UPDATE.md, sección 1) y `tools/validar.py` controla que cada novedad nueva la traiga. Spec: [docs/specs/imagen-noticias.md](docs/specs/imagen-noticias.md).
+- **Cada novedad tiene su imagen** (pedido del responsable): las tarjetas de Novedades y las últimas novedades de la portada muestran la imagen de la publicación original, con el crédito de quien la publica, y tocarla abre la noticia. En el celular va arriba de la tarjeta; en la computadora, a la izquierda del texto. Son las imágenes de las fuentes (no se copian a Learn ni se generan con IA), se bajan solo cuando la tarjeta está por verse y, si alguna deja de cargar, la tarjeta queda solo con texto. De las 96 novedades, 93 tienen imagen; las otras 3 (dos de OpenAI y el comunicado de EurekAlert!) no tienen una imagen propia en la fuente y muestran un recuadro con su categoría.
+- La actualización diaria suma el paso de la imagen (UPDATE.md, sección 1), `tools/validar.py` controla que cada novedad nueva la traiga y la página [tools/imagenes-noticias.html](tools/imagenes-noticias.html) dice qué imágenes no cargan. Spec: [docs/specs/imagen-noticias.md](docs/specs/imagen-noticias.md).
 
 ## [2.17.2] - 2026-12-29
 

@@ -44,4 +44,4 @@ El paso está en [UPDATE.md](../../UPDATE.md), sección 1, campo `imagen`.
 
 ## Registro
 
-- 29/12/2026 (2.18.0, Claude): primera versión. 96 novedades revisadas: 94 con la imagen de su fuente y 2 sin imagen porque la publicación original no tiene (las dos de OpenAI: 2026-12-23-05 y 2026-06-26-01). Algunas usan la imagen genérica que eligió la fuente (logos o tarjetas de EurekAlert!, arXiv, GOV.UK, DeepSeek y GitHub).
+- 29/12/2026 (2.18.0, Claude): primera versión. 96 novedades revisadas: 93 con la imagen de su fuente y 3 sin imagen propia en la fuente (2026-12-23-05 y 2026-06-26-01 de OpenAI, y 2026-12-24-01, el comunicado de EurekAlert!, que solo tiene el logo del sitio). Algunas usan la tarjeta genérica que eligió la fuente (arXiv, GOV.UK, DeepSeek, GitHub). Con el control, cargaron 92 de 93; la de 2026-12-08-05 (Meta AI) no se pudo comprobar porque el navegador de la revisión no abre ese sitio, y si no carga la web la oculta sola.
