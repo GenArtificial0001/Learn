@@ -261,7 +261,7 @@ Resultados: completo: 2682, superficial: 370, mal_vinculado: 774, sin_leccion: 3
 | cursos-110 | doinglobal-implementacion-gestion-agentes-ia | 29 | hecha | Claude |
 | maestrias-26 | ebis-master-ia-generativa | 1 | hecha | Claude |
 | cursos-111 | doinglobal-implementacion-gestion-agentes-ia | 5 | hecha | Claude |
-| anuncios-02 | Corrección de L-986: la reforma del Reglamento de IA de la UE (AI Omnibus) ya está en vigor (pedido del responsable) | 0 | en curso | Claude |
+| anuncios-02 | Corrección de L-986: la reforma del Reglamento de IA de la UE (AI Omnibus) ya está en vigor (pedido del responsable) | 0 | hecha | Claude |
 
 ## Incompletos (numerados)
 

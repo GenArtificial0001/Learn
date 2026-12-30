@@ -10,6 +10,12 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [2.19.2] - 2026-12-30
+
+### Arreglado
+
+- Lección L-986: decía que la reforma del Reglamento de IA de la UE (Digital Omnibus) estaba pendiente de aprobación. Ya rige: es el Reglamento (UE) 2026/1744, publicado el 24/07/2026 y en vigor desde el 27/07/2026, y pasa las reglas de alto riesgo del anexo III, entre ellas las de empleo, al 2 de diciembre de 2027 (pedido del responsable; fuente: EUR-Lex).
+
 ## [2.19.1] - 2026-12-30
 
 ### Cambiado
