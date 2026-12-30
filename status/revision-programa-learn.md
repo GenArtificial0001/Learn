@@ -247,6 +247,7 @@ Resultados: completo: 2318, superficial: 370, mal_vinculado: 774, sin_leccion: 3
 | cursos-104 | ucema-gestion-estrategica-ia-automatizacion | 39 | hecha | Claude Duet |
 | unificacion-03 | Recorte de los 12 temas repetidos de D14 y D16 (para_unir del 28/12): desarrollo en una lección y resumen con enlace en las demás | 0 | hecha | Claude Duet |
 | videos-unaj-01 | Videos de clases de la UNAJ (Metodologías de Programación I, 2022) sobre patrones de diseño: apartado 'Para aumentar el conocimiento de patrones de diseño' en L-100 (pedido del responsable, 29/12) | 0 | hecha | Claude Duet |
+| anuncios-01 | Cuatro programas de anuncios: Siglo 21 Certificado en Automatización de Procesos Empresariales con IA, Escuela de Posgrado de Salamanca Diplomado en Automatización de Agentes de IA, doinGlobal Professional Certificate en Implementación y Gestión de Agentes de IA y EBIS Máster en IA Generativa; temas nuevos al Programa de Estudio con lecciones L-504 a L-519 | 0 | en curso | Claude |
 
 ## Incompletos (numerados)
 
