@@ -124,6 +124,7 @@ Ejemplo: el precio de la ficha de CMU es `#ficha-cmu-phd-machine-learning .ficha
 | `#temario-bloque-<letra>` | Cada bloque del Programa de Estudio Learn (`#temario-bloque-a`…); cada módulo es `#mod-<id>` (por ejemplo `#mod-M01`) |
 | `#ruta-<id>` | Cada ruta del Programa de Empresas (`#ruta-claude`…) |
 | `#noticia-<id>` | Cada novedad (clase `noticia`); `#lista-noticias`, `#filtros`, `#charlas-n`, `#archivo-noticias` en Novedades |
+| `.n-imagen` | Imagen de cada novedad, con su crédito (`.n-sin-imagen` cuando la fuente no tiene imagen; `.contener` para logos; `.no-cargo` si no cargó) |
 | `#buscar`, `#filtro`, `#buscar-p`, `#filtro-nivel`, `#filtro-estado` | Buscadores y filtros del temario y del Programa de Empresas |
 
 Lo demás (Progreso, Diccionario, Fuentes, Acerca, Certificación, Carreras) usa los nombres automáticos de arriba: abrí la página con `?ids` para verlos.

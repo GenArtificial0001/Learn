@@ -979,8 +979,27 @@
     app.querySelector(".voz-ultimas")?.addEventListener("click", () => leerNoticias(document.getElementById("ultimas"), "Últimas novedades"));
   }
 
+  // Imagen de la novedad (data/noticias.json, campo "imagen"): la de la publicación original, enlazada desde su
+  // servidor, con carga diferida y crédito. Si no carga, se oculta (ver "error" más abajo). Spec: docs/specs/imagen-noticias.md
+  function imagenNoticia(n) {
+    const im = n.imagen;
+    if (!im || !safeUrl(im.url) || safeUrl(im.url) === "#") {
+      return `<div class="n-imagen n-sin-imagen no-voz" aria-hidden="true"><span>${esc(n.categoria || "Novedad")}</span></div>`;
+    }
+    return `<figure class="n-imagen no-voz${im.encuadre === "contener" ? " contener" : ""}">
+        <a href="${esc(safeUrl(n.url))}" target="_blank" rel="noopener noreferrer" tabindex="-1"><img src="${esc(safeUrl(im.url))}" alt="${esc(im.alt || "")}" loading="lazy" decoding="async" referrerpolicy="no-referrer" width="1200" height="630"></a>
+        <figcaption>Imagen: ${esc(im.credito || n.fuente || "")}</figcaption>
+      </figure>`;
+  }
+  // Si una imagen de novedad no carga (la fuente la movió o no deja mostrarla), la tarjeta queda sin imagen.
+  document.addEventListener("error", (e) => {
+    const img = e.target;
+    if (img && img.tagName === "IMG" && img.closest && img.closest(".n-imagen")) img.closest(".n-imagen").classList.add("no-cargo");
+  }, true);
+
   function tarjetaNoticia(n) {
     return `<article class="card noticia" id="noticia-${esc(n.id)}" data-id="${esc(n.id)}">
+      ${imagenNoticia(n)}
       <div class="meta"><span>${esc(fechaLarga(n.fecha))}</span><span class="chip">${esc(n.categoria)}</span>${n.origen ? `<span>${esc(n.origen)}</span>` : ""}</div>
       <h3>${esc(n.titulo)}</h3>
       <div class="n-resumen">${esc(n.resumen)}</div>

@@ -587,6 +587,7 @@ def main():
             errores.append(f"noticia {n.get('id')}: la URL debe ser https")
         if n.get("leccion") and n["leccion"] not in vistos:
             errores.append(f"noticia {n.get('id')}: la lección relacionada {n['leccion']} no está publicada")
+        validar_imagen_noticia(n, "noticia")
     validar_archivo_noticias(noticias, urls, nids)
     validar_diccionario(vistos, lecciones)
     validar_programas(vistos, lecciones)
@@ -650,6 +651,30 @@ def validar_archivo_noticias(noticias, urls, nids):
         if u in urls:
             errores.append(f"archivo: noticia repetida (url): {n.get('url')}")
         urls.add(u)
+        validar_imagen_noticia(n, "archivo, noticia")
+
+
+def validar_imagen_noticia(n, donde):
+    """Cada novedad lleva 'imagen' (la de la publicación original) o 'sin_imagen' con el motivo. Ver docs/specs/imagen-noticias.md."""
+    im, sin = n.get("imagen"), n.get("sin_imagen")
+    if im and sin:
+        errores.append(f"{donde} {n.get('id')}: tiene 'imagen' y 'sin_imagen'; dejá uno solo")
+    if not im and not (isinstance(sin, str) and sin.strip()):
+        errores.append(f"{donde} {n.get('id')}: falta 'imagen' (la de la publicación original) o 'sin_imagen' con el motivo")
+        return
+    if im:
+        if not isinstance(im, dict):
+            errores.append(f"{donde} {n.get('id')}: 'imagen' tiene que ser un objeto con url, alt y credito")
+            return
+        if not str(im.get("url", "")).startswith("https://"):
+            errores.append(f"{donde} {n.get('id')}: la URL de la imagen debe ser https")
+        for k in ("alt", "credito"):
+            if not str(im.get(k, "")).strip():
+                errores.append(f"{donde} {n.get('id')}: a la imagen le falta '{k}'")
+        if im.get("encuadre") not in (None, "contener"):
+            errores.append(f"{donde} {n.get('id')}: 'encuadre' de la imagen solo puede ser 'contener'")
+        if re.search(r"\.(mp4|webm|svg)(\?|$)", str(im.get("url", "")), re.I):
+            errores.append(f"{donde} {n.get('id')}: la imagen tiene que ser una foto o gráfico (jpg, png, webp), no video ni svg")
 
 def validar_audio(lecciones, noticias):
     """El audio grabado lo genera GitHub Actions (tools/audio). Acá solo se revisa que el índice no apunte a archivos que faltan."""

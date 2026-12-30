@@ -60,6 +60,11 @@ La actualización diaria no hace esta revisión, pero si agregás un programa nu
   "por_que_importa": "Una o dos oraciones: qué cambia y para quién.",
   "fuente": "Nombre de la fuente (por ejemplo, Blog de Google DeepMind)",
   "url": "https://… la página original que leíste",
+  "imagen": {
+    "url": "https://… la imagen principal de esa misma publicación",
+    "alt": "Qué se ve en la imagen, en español",
+    "credito": "Nombre de quien la publica (por ejemplo, Google DeepMind)"
+  },
   "origen": "Laboratorio",
   "leccion": "N-002"
 }
@@ -70,6 +75,17 @@ La actualización diaria no hace esta revisión, pero si agregás un programa nu
 - `categoria`, una de: `Modelos`, `Investigación`, `Seguridad`, `Ciencia`, `Imagen`, `Voz`, `Visión`, `Robótica`, `Matemática`, `Educación`, `Industria`, `Políticas`.
 - `origen`, uno de: `Laboratorio`, `Paper`, `Universidad`, `Gobierno`, `Organización` (fundaciones y consorcios, como la Linux Foundation), `Medio`.
 - `leccion` es opcional: solo si existe una lección **publicada** relacionada.
+- `imagen` (pedido del responsable, 29/12/2026): **cada novedad nueva trae su imagen.** Paso a paso:
+  1. En la misma página original que leíste, tomá la imagen que la publicación eligió para presentarse: la de `og:image` (o `twitter:image`) en los metadatos. Si la herramienta que usás no muestra metadatos, pedile la URL de `og:image` o la primera imagen grande del artículo. Si esa imagen es solo el logo genérico del sitio y el artículo tiene una foto o gráfico propio arriba de todo, usá esa.
+  2. Tiene que ser **de la fuente de la noticia** (o del comunicado oficial que cita): nunca una imagen de otra noticia, de un banco de fotos que elijas vos ni una que generes. **No uses fotos hechas con IA que parezcan reales**; una ilustración que la fuente publicó y se ve que es ilustración sí va, y en `alt` decí que es una ilustración.
+  3. `url`: la dirección **https** de la imagen, tal cual la publica la fuente (no la copies al repo: la web la muestra desde el servidor de la fuente, con carga diferida). Nada de video ni `.svg`.
+  4. `alt`: qué se ve, en español y en pocas palabras. Si no podés verla, usá "Imagen principal de la publicación de <fuente> sobre esta novedad". No describas lo que no viste.
+  5. `credito`: quién publica la imagen (la web muestra "Imagen: <credito>" sobre la imagen, y la imagen enlaza a la noticia).
+  6. Opcional: `"encuadre": "contener"` si la imagen es un logo o es cuadrada, para que se vea entera en vez de recortada.
+  7. Si la publicación original **no tiene ninguna imagen**, no pongas `imagen`: poné `"sin_imagen": "La publicación original no tiene imagen."` y la web muestra un recuadro con la categoría.
+  8. Si podés, abrí la URL de la imagen para confirmar que carga. Si después deja de cargar, la web oculta el recuadro sola, pero corregí el dato en la próxima corrida.
+  
+  `tools/validar.py` da error si una novedad no tiene `imagen` (con `url` https, `alt` y `credito`) ni `sin_imagen`. Spec: [docs/specs/imagen-noticias.md](docs/specs/imagen-noticias.md).
 - Resumí con tus palabras: no copies párrafos de la fuente.
 
 **Siempre de la más nueva a la más vieja.** Las dos listas (`noticias.json` y `noticias-archivo.json`) se guardan ordenadas por `fecha`, de la más reciente a la más antigua, y el mismo día por `id` de mayor a menor. La web también las muestra así. El validador da error si el orden no es ese.
