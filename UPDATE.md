@@ -83,7 +83,7 @@ La actualización diaria no hace esta revisión, pero si agregás un programa nu
   5. `credito`: quién publica la imagen (la web muestra "Imagen: <credito>" sobre la imagen, y la imagen enlaza a la noticia).
   6. Opcional: `"encuadre": "contener"` si la imagen es un logo o es cuadrada, para que se vea entera en vez de recortada.
   7. Si la publicación original **no tiene ninguna imagen**, no pongas `imagen`: poné `"sin_imagen": "La publicación original no tiene imagen."` y la web muestra un recuadro con la categoría.
-  8. Si podés, abrí la URL de la imagen para confirmar que carga. Si después deja de cargar, la web oculta el recuadro sola, pero corregí el dato en la próxima corrida.
+  8. Después de subir, abrí `https://genartificial0001.github.io/Learn/tools/imagenes-noticias.html`: carga de una vez todas las imágenes, como la web, y dice arriba cuáles **no cargan**. Si alguna no carga (hay sitios que no dejan mostrar sus imágenes desde otra web), buscá otra imagen de la misma publicación o pasala a `sin_imagen` con el motivo. Si una imagen vieja deja de cargar, la web oculta el recuadro sola, pero corregí el dato en la próxima corrida.
   
   `tools/validar.py` da error si una novedad no tiene `imagen` (con `url` https, `alt` y `credito`) ni `sin_imagen`. Spec: [docs/specs/imagen-noticias.md](docs/specs/imagen-noticias.md).
 - Resumí con tus palabras: no copies párrafos de la fuente.

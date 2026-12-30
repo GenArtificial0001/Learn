@@ -33,6 +33,7 @@ En `data/noticias.json` y `data/noticias-archivo.json`, cada novedad lleva, desp
 
 - `imagenNoticia()` en `assets/js/app.js`, dentro de `tarjetaNoticia()`. Estilos en `assets/css/style.css` (clases `.n-imagen`, `.n-sin-imagen`, `.contener`, `.no-cargo`).
 - **No se copia al repositorio**: la imagen se muestra desde el servidor de la fuente (así el repo no crece y el crédito queda claro). Para que no pese: `loading="lazy"` (solo se baja cuando la tarjeta está por verse), `decoding="async"`, `width` y `height` para que la página no salte, `referrerpolicy="no-referrer"`.
+- **Control**: [tools/imagenes-noticias.html](../../tools/imagenes-noticias.html), publicada en la web, carga todas las imágenes de una vez y dice cuáles no cargan.
 - **Si no carga** (la fuente la movió o no deja mostrarla), un manejador de `error` en app.js le pone `.no-cargo` y la tarjeta queda solo con texto, sin hueco.
 - Celular: la imagen va arriba de la tarjeta, a todo el ancho, en proporción 1200×630. Computadora (760 px o más): a la izquierda, hasta 300 px de ancho, y el texto a la derecha.
 - El crédito ("Imagen: …") va sobre la esquina de la imagen; la imagen enlaza a la noticia original. La voz del navegador no lee la imagen ni el crédito (`.no-voz`).
