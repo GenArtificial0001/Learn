@@ -10,6 +10,24 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [2.19.0] - 2026-12-30
+
+### Agregado
+
+- **Cuatro programas nuevos** que pidió el responsable a partir de anuncios, cada uno con su plan oficial, todas las materias desarrolladas por Learn (desarrollo + Estudialo en Learn) y examen final:
+  - 02. Maestrías: **Máster en Inteligencia Artificial Generativa de EBIS Business Techschool** (pp 63): 22 temas, las 3 masterclasses y el Trabajo Final de Máster (24 materias, examen de 16 preguntas).
+  - 07. Cursos: **Certificado en Automatización de Procesos Empresariales con IA de la Universidad Siglo 21** (pp 208, 4 módulos, examen de 12 preguntas), **Diplomado en Automatización de Agentes de IA de la Escuela de Posgrado de Salamanca** (pp 209, 18 módulos de n8n y agentes, examen de 15) y **Professional Certificate en Implementación y Gestión de Agentes de IA de doinGlobal** (pp 210, visión, 5 módulos y 4 laboratorios, examen de 15).
+- **Siete lecciones nuevas del Programa de Estudio Learn** con los temas de esos programas que ninguna lección enseñaba:
+  - L-504: Agentes que usan la computadora y el navegador (computer use, navegadores agénticos, agentes en segundo plano y cómo compararlos), en D03.
+  - L-505: Make y las plataformas de agentes (escenarios, documentación de flujos y constructores visuales), en D04.
+  - L-506: Técnicas de prompting que faltaban (priming, conocimiento generado, integración de conocimiento y prompting comparativo), en D01.
+  - L-507: IA en la oficina (Microsoft 365 Copilot, presentaciones automáticas y asistentes de reuniones), en D04.
+  - L-508: Startups de IA generativa: casos de éxito y de fracaso y qué enseñan, en D16.
+  - L-509: Hacia dónde va la regulación de la IA (calendario de aplicación, normas técnicas y regulación de agentes), en M28.
+  - L-510: n8n en detalle (organización, plantillas, expresiones, mensajería, bases de datos, respaldo y escala), en D04.
+- 7 preguntas nuevas en los exámenes de los bloques D y A que integran esas lecciones.
+- La Maestría Learn suma a EBIS en cinco materias, y el Curso Learn suma a Siglo 21, Salamanca y doinGlobal en las materias de automatización, agentes, RAG y prompting.
+
 ## [2.18.2] - 2026-12-30
 
 ### Cambiado

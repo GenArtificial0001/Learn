@@ -88,7 +88,7 @@ Pedido del responsable (19/12/2026): en una materia con desarrollo + "Estudialo 
 
 - 01 Doctorado: 12 programas (pp 38 a 49), hecho en 1.53.0. Se pueden sumar más con los mismos números libres del rango (no queda ninguno: 38–49 está completo; si hace falta, acordar otro rango).
 - 04 Universitario: solo materias sueltas (Stanford, CMU, Berkeley); faltan carreras de grado y pregrado.
-- 02 Maestrías: 15 programas (3 de antes y 12 nuevos, pp 50–61), hecho en 1.57.0. El Máster AI Engineering de LIDR usa el 62 (1.95.0); quedan libres 63–69. Síntesis Maestría Learn (pp 171) hecha en 1.72.0.
+- 02 Maestrías: 15 programas (3 de antes y 12 nuevos, pp 50–61), hecho en 1.57.0. El Máster AI Engineering de LIDR usa el 62 (1.95.0) y el Máster en IA Generativa de EBIS el 63 (2.19.0); quedan libres 64–69. Síntesis Maestría Learn (pp 171) hecha en 1.72.0.
 - 03 Posgrados: CMU más 6 posgrados en 1.58.0 (pp 71 a 76: Harvard Extension, Columbia, UW, ETH, NUS-ISS y FIUBA CEIA). Stanford (pp 70) entró en 1.66.0 con sus lecciones C-7015, C-7016, C-7017 y C-7021. ITBA (pp 77, Especialización en Ciencia de Datos) entró en 1.71.0; los exámenes de UW y Stanford en 1.70.1 y el Posgrado Learn (pp 172) en 1.72.0.
 - "Estudiá en Learn" (ciclo básico común y carrera de Ciencia de Datos): hecho en 1.49.0, ver [escuela.md](escuela.md).
 
@@ -103,6 +103,7 @@ Pedido del responsable (19/12/2026): en una materia con desarrollo + "Estudialo 
 
 ## Registro
 
+- 30/12/2026: 02. Maestrías suma el Máster en IA Generativa de EBIS Business Techschool (pp 63; libres 64–69) y 07. Cursos suma Siglo 21 (pp 208), Escuela de Posgrado de Salamanca (209) y doinGlobal (210); libres en Cursos: 211 a 299. Sus temas nuevos entran al Programa de Estudio como L-504 a L-510 (2.19.0).
 - 29/12/2026: el módulo único del 28/12 se separa en D14 · Diseño Multimedial y Marketing Digital y D16 · Creatividad, Innovación e IA en los Negocios, que también recibe todo el ex D11 (2.16.0). 07. Cursos suma el posgrado de la UCEMA (pp 207); libres en Cursos: 208 a 299. Un programa nuevo de estos temas suma sus lecciones a la sección que corresponda de D14 o D16.
 - 28/12/2026: las lecciones de los 28 programas de multimedia, publicidad, marketing, creatividad, innovación e IA para negocios (pp 129–139, 160–169 y 200–206) quedan en un solo módulo del Programa de Estudio, D14 · Diseño Multimedial, Marketing Digital y Creatividad e Innovación, en 16 secciones (2.15.0). Un programa nuevo de estos temas suma sus lecciones a la sección que corresponda de D14.
 - 28/12/2026: 07. Cursos suma 10 cursos de creatividad, innovación e IA para negocios (2.14.0): IDEO U AI x Design Thinking (pp 167), HBS Online Design Thinking and Innovation (168), Imperial Creative Thinking Tools (169), Penn State Creativity, Innovation and Transformation (200), Palermo Innovación Empresarial (201), HBS Online AI Essentials for Business (202), MIT Sloan AI: Implications for Business Strategy (203), Wharton AI For Business (204), Esade La IA en los Negocios (205) y Palermo Planificación Estratégica con IA (206). Con 160–169 lleno, Cursos sigue en 200–299 y Terciario queda en 177–199. Sus 65 lecciones (C-167xx a C-206xx) van en `lecciones_fuera` de data/temario.json, a pedido del responsable, hasta unificar todo en un módulo de Diseño Multimedial y Marketing Digital.

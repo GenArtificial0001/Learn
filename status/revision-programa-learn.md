@@ -25,19 +25,19 @@ Se revisa tema por tema, por tandas de hasta 40 temas de un mismo programa (data
 
 ## Avance
 
-Temas a revisar: 5429 (más 67 requisitos administrativos que no se revisan). Revisados: 3498.
+Temas a revisar: 5795 (más 67 requisitos administrativos que no se revisan). Revisados: 3864.
 
 | Escalón | Temas | Revisados |
 |---|---|---|
-| maestrias | 496 | 496 |
+| maestrias | 665 | 665 |
 | posgrados | 456 | 456 |
 | doctorado | 237 | 237 |
 | universitario | 747 | 747 |
 | certificaciones | 223 | 10 |
 | terciario | 218 | 10 |
-| cursos | 3052 | 1542 |
+| cursos | 3249 | 1739 |
 
-Resultados: completo: 2318, superficial: 370, mal_vinculado: 774, sin_leccion: 36.
+Resultados: completo: 2684, superficial: 370, mal_vinculado: 774, sin_leccion: 36.
 
 ## Tandas
 
@@ -247,7 +247,18 @@ Resultados: completo: 2318, superficial: 370, mal_vinculado: 774, sin_leccion: 3
 | cursos-104 | ucema-gestion-estrategica-ia-automatizacion | 39 | hecha | Claude Duet |
 | unificacion-03 | Recorte de los 12 temas repetidos de D14 y D16 (para_unir del 28/12): desarrollo en una lección y resumen con enlace en las demás | 0 | hecha | Claude Duet |
 | videos-unaj-01 | Videos de clases de la UNAJ (Metodologías de Programación I, 2022) sobre patrones de diseño: apartado 'Para aumentar el conocimiento de patrones de diseño' en L-100 (pedido del responsable, 29/12) | 0 | hecha | Claude Duet |
-| anuncios-01 | Cuatro programas de anuncios: Siglo 21 Certificado en Automatización de Procesos Empresariales con IA, Escuela de Posgrado de Salamanca Diplomado en Automatización de Agentes de IA, doinGlobal Professional Certificate en Implementación y Gestión de Agentes de IA y EBIS Máster en IA Generativa; temas nuevos al Programa de Estudio con lecciones L-504 a L-519 | 0 | en curso | Claude |
+| anuncios-01 | Cuatro programas de anuncios: Siglo 21 Certificado en Automatización de Procesos Empresariales con IA, Escuela de Posgrado de Salamanca Diplomado en Automatización de Agentes de IA, doinGlobal Professional Certificate en Implementación y Gestión de Agentes de IA y EBIS Máster en IA Generativa; temas nuevos al Programa de Estudio con lecciones L-504 a L-510 | 0 | hecha | Claude |
+| maestrias-21 | ebis-master-ia-generativa | 40 | hecha | Claude |
+| maestrias-22 | ebis-master-ia-generativa | 40 | hecha | Claude |
+| maestrias-23 | ebis-master-ia-generativa | 40 | hecha | Claude |
+| maestrias-24 | ebis-master-ia-generativa | 40 | hecha | Claude |
+| maestrias-25 | ebis-master-ia-generativa | 9 | hecha | Claude |
+| cursos-105 | siglo21-certificado-automatizacion-procesos-ia | 16 | hecha | Claude |
+| cursos-106 | salamanca-diplomado-automatizacion-agentes-ia | 40 | hecha | Claude |
+| cursos-107 | salamanca-diplomado-automatizacion-agentes-ia | 40 | hecha | Claude |
+| cursos-108 | salamanca-diplomado-automatizacion-agentes-ia | 40 | hecha | Claude |
+| cursos-109 | salamanca-diplomado-automatizacion-agentes-ia | 24 | hecha | Claude |
+| cursos-110 | doinglobal-implementacion-gestion-agentes-ia | 37 | hecha | Claude |
 
 ## Incompletos (numerados)
 
