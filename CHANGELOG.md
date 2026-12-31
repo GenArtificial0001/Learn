@@ -10,6 +10,16 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [2.23.0] - 2026-12-31
+
+### Cambiado
+
+- **Compartir en LinkedIn vuelve a ser un solo toque** (pedido del responsable): el botón **Compartir**, con el logo de LinkedIn, abre LinkedIn directamente con el post escrito, sin cuadro intermedio y sin resumen con IA. El post lleva la novedad completa: el título en negrita, el resumen, "Por qué importa" y la fuente, el lema en cursiva y al final "Entérate al instante de todas las últimas noticias de inteligencia artificial desde las novedades de Learn" con el enlace a la novedad en Novedades de Learn (LinkedIn muestra debajo la vista previa con la foto). El texto también se copia en silencio, por si LinkedIn no lo pone solo.
+
+### Quitado
+
+- El cuadro "Tu post para LinkedIn" con sus botones (Abrir LinkedIn, Copiar texto y Otro con IA), el resumen escrito por la IA y el campo `gancho` de las novedades.
+
 ## [2.22.1] - 2026-12-31
 
 ### Arreglado

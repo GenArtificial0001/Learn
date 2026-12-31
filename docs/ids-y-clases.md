@@ -125,7 +125,7 @@ Ejemplo: el precio de la ficha de CMU es `#ficha-cmu-phd-machine-learning .ficha
 | `#ruta-<id>` | Cada ruta del Programa de Empresas (`#ruta-claude`…) |
 | `#noticia-<id>` | Cada novedad (clase `noticia`); `#lista-noticias`, `#filtros`, `#charlas-n`, `#archivo-noticias` en Novedades |
 | `.n-imagen` | Imagen de cada novedad, con su crédito (`.n-sin-imagen` cuando la fuente no tiene imagen; `.contener` para logos; `.no-cargo` si no cargó) |
-| `.n-compartir` | Botones para compartir cada novedad: `.btn-compartir-li` (Compartir, con el logo de LinkedIn `.ico-li`) y `.btn-copiar-n` (Copiar texto del post y Copiar enlace); `.n-post` es el panel con el post para LinkedIn (`.n-post-texto`, `.n-post-estado`, `.n-post-abrir`, `.n-post-copiar`, `.n-post-ia`); `.n-destacada` es la novedad a la que se llegó por su enlace |
+| `.n-compartir` | Botones para compartir cada novedad: `.btn-compartir-li` (Compartir, con el logo de LinkedIn `.ico-li`) y `.btn-copiar-n` (Copiar enlace) |
 | `#buscar`, `#filtro`, `#buscar-p`, `#filtro-nivel`, `#filtro-estado` | Buscadores y filtros del temario y del Programa de Empresas |
 
 Lo demás (Progreso, Diccionario, Fuentes, Acerca, Certificación, Carreras) usa los nombres automáticos de arriba: abrí la página con `?ids` para verlos.

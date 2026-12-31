@@ -58,7 +58,6 @@ La actualización diaria no hace esta revisión, pero si agregás un programa nu
   "titulo": "Título claro en español, que diga qué pasó",
   "resumen": "Dos o tres oraciones con tus propias palabras: qué es y los datos clave.",
   "por_que_importa": "Una o dos oraciones: qué cambia y para quién.",
-  "gancho": "Dos o tres oraciones para el post de LinkedIn: lo justo para despertar interés y una intriga para entrar a Learn.",
   "fuente": "Nombre de la fuente (por ejemplo, Blog de Google DeepMind)",
   "url": "https://… la página original que leíste",
   "imagen": {
@@ -76,7 +75,6 @@ La actualización diaria no hace esta revisión, pero si agregás un programa nu
 - `categoria`, una de: `Modelos`, `Investigación`, `Seguridad`, `Ciencia`, `Imagen`, `Voz`, `Visión`, `Robótica`, `Matemática`, `Educación`, `Industria`, `Políticas`.
 - `origen`, uno de: `Laboratorio`, `Paper`, `Universidad`, `Gobierno`, `Organización` (fundaciones y consorcios, como la Linux Foundation), `Medio`.
 - `leccion` es opcional: solo si existe una lección **publicada** relacionada.
-- `gancho` (pedido del responsable, 31/12/2026): el texto que va en el post de LinkedIn al tocar Compartir. Dos o tres oraciones, 300 caracteres como máximo, en voseo: contá lo justo de la novedad y terminá con una intriga o una pregunta para que la gente entre al enlace. Solo datos que estén en la novedad. Podés marcar como máximo dos palabras clave con `**dos asteriscos**` (la web las pasa a negrita). Sin enlaces, hashtags ni emojis. Si falta, la web arma uno con la primera oración del resumen, y si el asistente tiene clave, la IA de Learn escribe otro al tocar el botón.
 - `imagen` (pedido del responsable, 29/12/2026): **cada novedad nueva trae su imagen.** Paso a paso:
   1. En la misma página original que leíste, tomá la imagen que la publicación eligió para presentarse: la de `og:image` (o `twitter:image`) en los metadatos. Si la herramienta que usás no muestra metadatos, pedile la URL de `og:image` o la primera imagen grande del artículo. Si esa imagen es solo el logo genérico del sitio y el artículo tiene una foto o gráfico propio arriba de todo, usá esa.
   2. Tiene que ser **de la fuente de la noticia** (o del comunicado oficial que cita): nunca una imagen de otra noticia, de un banco de fotos que elijas vos ni una que generes. **No uses fotos hechas con IA que parezcan reales**; una ilustración que la fuente publicó y se ve que es ilustración sí va, y en `alt` decí que es una ilustración.
