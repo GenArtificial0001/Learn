@@ -1020,8 +1020,9 @@
   }
   // Post para LinkedIn (pedidos del responsable, 31/12/2026). Un solo toque: el botón Compartir (logo de LinkedIn) abre
   // LinkedIn con el post ya escrito: la novedad completa (título, resumen, por qué importa y fuente), con formato, y al
-  // final "Entérate al instante..." con el enlace a la novedad en Novedades de Learn (LinkedIn muestra debajo la vista
-  // previa con su foto, que sale de novedades/<id>/). El texto también se copia en silencio, por si LinkedIn no lo pone.
+  // final "Entérate al instante..." con el enlace a la página de Novedades de Learn (pedido del responsable: el post ya
+  // trae todo el detalle; la vista previa sale de las etiquetas og de novedades/index.html, con la imagen de Learn).
+  // El texto también se copia en silencio, por si LinkedIn no lo pone.
   // Spec: docs/specs/compartir-linkedin.md
   const LEMA_LEARN = "Inteligencia Artesanal para Dominar la Era Artificial";
   // LinkedIn no acepta negrita ni cursiva: se usan letras Unicode de negrita y cursiva (sin serifa), con moderación
@@ -1036,12 +1037,13 @@
     }).normalize("NFC");
   }
   const negrita = (t) => letraUnicode(t, "b"), cursiva = (t) => letraUnicode(t, "i");
+  const urlNovedades = () => ((window.Rutas && window.Rutas.raiz) || new URL(".", document.baseURI).href) + "novedades/";
   function textoPostNoticia(n) {
     const partes = [negrita(n.titulo), n.resumen];
     if (n.por_que_importa) partes.push(negrita("Por qué importa:") + " " + n.por_que_importa);
     partes.push(negrita("Fuente:") + " " + n.fuente);
     partes.push(cursiva(LEMA_LEARN));
-    partes.push("Entérate al instante de todas las últimas noticias de inteligencia artificial desde las novedades de Learn:\n" + urlCompartirNoticia(n.id));
+    partes.push("Entérate al instante de todas las últimas noticias de inteligencia artificial desde las novedades de Learn:\n" + urlNovedades());
     return partes.filter(Boolean).join("\n\n");
   }
   // Logo "in" de LinkedIn dibujado en línea (sin cargar nada de afuera); toma el color del texto del botón

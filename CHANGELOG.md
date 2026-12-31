@@ -10,6 +10,13 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [2.23.1] - 2026-12-31
+
+### Cambiado
+
+- El enlace al final del post de LinkedIn ("Entérate al instante...") ahora lleva a la página de Novedades de Learn y no a la noticia, porque el post ya trae todo el detalle (pedido del responsable).
+- La página de Novedades tiene su vista previa para compartir: título, descripción y la imagen de Learn en negro y rojo neón, así LinkedIn muestra algo debajo del enlace. Las demás secciones también tienen título y descripción para compartir, sin imagen.
+
 ## [2.23.0] - 2026-12-31
 
 ### Cambiado

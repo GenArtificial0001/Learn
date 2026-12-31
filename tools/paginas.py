@@ -14,6 +14,7 @@ import re
 import sys
 
 RAIZ = pathlib.Path(__file__).resolve().parent.parent
+SITIO = "https://genartificial0001.github.io/Learn/"
 
 # carpeta → (título, descripción). Tienen que coincidir con SECCIONES de assets/js/rutas.js
 PAGINAS = {
@@ -50,6 +51,15 @@ def armar(base_html: str, carpeta: str) -> str:
     s = s.replace('<base href="./">', '<base href="../">', 1)
     s = re.sub(r"<title>.*?</title>", f"<title>{html.escape(titulo)} · Learn</title>", s, count=1, flags=re.S)
     s = re.sub(r'(<meta name="description" content=")[^"]*(")', lambda m: m.group(1) + html.escape(desc, quote=True) + m.group(2), s, count=1)
+    # vista previa al compartir: título, descripción y dirección de la sección. La imagen de Learn (que dice
+    # "Novedades de Inteligencia Artificial") queda solo en Novedades; las demás secciones van sin imagen.
+    titulo_og = "Novedades de IA · Learn" if carpeta == "novedades" else f"{titulo} · Learn"
+    s = re.sub(r'(<meta property="og:title" content=")[^"]*(")', lambda m: m.group(1) + html.escape(titulo_og, quote=True) + m.group(2), s, count=1)
+    s = re.sub(r'(<meta property="og:description" content=")[^"]*(")', lambda m: m.group(1) + html.escape(desc, quote=True) + m.group(2), s, count=1)
+    s = re.sub(r'(<meta property="og:url" content=")[^"]*(")', lambda m: m.group(1) + SITIO + carpeta + "/" + m.group(2), s, count=1)
+    if carpeta != "novedades":
+        s = re.sub(r'  <meta property="og:image[^\n]*\n', "", s)
+        s = s.replace('<meta name="twitter:card" content="summary_large_image">', '<meta name="twitter:card" content="summary">', 1)
     aviso = "<!-- Página armada por tools/paginas.py a partir de index.html: no la edites a mano. -->\n"
     return s.replace("<!DOCTYPE html>\n", "<!DOCTYPE html>\n" + aviso, 1)
 
