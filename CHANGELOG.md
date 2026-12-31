@@ -10,6 +10,15 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [2.22.0] - 2026-12-31
+
+### Cambiado
+
+- **El post de LinkedIn ahora es un resumen con intriga** (pedido del responsable): al tocar **Compartir en LinkedIn** se abre, debajo de la novedad, un panel con el post listo para revisar y cambiar. Lleva el título en negrita, un gancho que cuenta lo justo y deja una pregunta para entrar a Learn, la fuente, el lema en cursiva y, al final, el enlace para que LinkedIn muestre la vista previa con la foto.
+- **La IA de Learn escribe el gancho en el momento**: el mismo asistente de la web arma un resumen con intriga solo con los datos de la novedad. Mientras escribe, o si no responde, queda un gancho escrito (el campo `gancho` de la novedad o, si falta, la primera oración del resumen con una pregunta). El botón **Escribir otro con IA** pide uno nuevo.
+- Desde el panel: **Abrir LinkedIn con este texto** (también copia el texto, por si LinkedIn no lo pone solo) y **Copiar texto del post**.
+- La actualización diaria puede escribir el `gancho` de cada novedad nueva (UPDATE.md); `validar.py` controla que no pase los 400 caracteres ni lleve enlaces.
+
 ## [2.21.0] - 2026-12-31
 
 ### Cambiado

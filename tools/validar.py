@@ -827,6 +827,14 @@ def validar_compartir():
         if not mod.ID_VALIDO.fullmatch(nid):
             errores.append(f"novedad {nid!r}: el id solo puede tener letras, números y guiones (es parte de su dirección para compartir)")
             continue
+        g = n.get("gancho")
+        if g is not None:
+            if not isinstance(g, str) or not g.strip():
+                errores.append(f"novedad {nid}: 'gancho' tiene que ser un texto")
+            elif len(re.sub(r"\*\*", "", g)) > 400:
+                errores.append(f"novedad {nid}: el 'gancho' para LinkedIn pasa los 400 caracteres")
+            elif re.search(r"https?://", g):
+                errores.append(f"novedad {nid}: el 'gancho' no lleva enlaces (el enlace lo pone la web al final del post)")
         ruta = os.path.join(RAIZ, "novedades", nid, "index.html")
         if not os.path.isfile(ruta):
             errores.append(f"falta novedades/{nid}/index.html, la página para compartir la novedad (corré python3 tools/compartir_novedades.py)")

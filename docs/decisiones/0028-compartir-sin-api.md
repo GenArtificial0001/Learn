@@ -7,3 +7,5 @@ Motivo: la API de LinkedIn para publicar pide una app registrada, inicio de sesi
 Spec: [docs/specs/compartir-linkedin.md](../specs/compartir-linkedin.md).
 
 31/12/2026: para que el post lleve el texto (pedido del responsable), el botón usa `linkedin.com/feed/?shareActive=true&text=`, que no está documentado; si LinkedIn lo deja de aceptar, el texto igual queda copiado al tocar el botón. Sigue sin API ni claves.
+
+31/12/2026 (2.22.0): el texto del post es un gancho con intriga. Base: el gancho escrito (campo `gancho` o la primera oración del resumen), así el botón anda siempre. Opcional: la IA de Learn escribe uno al tocar el botón, por la misma capa del asistente; el responsable lo ve y lo puede cambiar antes de abrir LinkedIn.
