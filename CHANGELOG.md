@@ -10,6 +10,12 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [2.22.1] - 2026-12-31
+
+### Arreglado
+
+- Los botones para compartir cada novedad quedan parejos, uno al lado del otro y del mismo ancho, también en el celular (pedido del responsable): **Compartir**, con el logo de LinkedIn, y **Copiar enlace**. Los tres botones del panel del post también van del mismo ancho (Abrir LinkedIn, Copiar texto y Otro con IA). El ícono del botón rojo pasa a blanco para que se vea.
+
 ## [2.22.0] - 2026-12-31
 
 ### Cambiado

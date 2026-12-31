@@ -1049,6 +1049,8 @@
     return [negrita(n.titulo), gancho, negrita("Fuente:") + " " + n.fuente, cursiva(LEMA_LEARN),
       "→ Leé la novedad completa en Learn:\n" + urlCompartirNoticia(n.id)].filter(Boolean).join("\n\n");
   }
+  // Logo "in" de LinkedIn dibujado en línea (sin cargar nada de afuera); toma el color del texto del botón
+  const LOGO_LI = '<svg class="ico-li" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="1.5" y="1.5" width="21" height="21" rx="4" fill="currentColor"/><g class="ico-li-letras"><rect x="5.6" y="9.6" width="3.2" height="9"/><circle cx="7.2" cy="6.6" r="1.85"/><path d="M10.9 9.6h3.05v1.35c.45-.85 1.55-1.6 3.15-1.6 2.6 0 3.3 1.7 3.3 4v5.25h-3.2v-4.6c0-1.15-.25-2.1-1.45-2.1-1.25 0-1.65.9-1.65 2.1v4.6h-3.2z"/></g></svg>';
   const hrefLinkedIn = (texto) => "https://www.linkedin.com/feed/?shareActive=true&text=" + encodeURIComponent(texto);
   async function ganchoConIA(n) {
     if (!window.LearnIA || window.LearnIA.modo() === "sin-clave") throw new Error("sin-clave");
@@ -1069,8 +1071,8 @@
     NOTICIAS_POST.set(n.id, n);
     const u = urlCompartirNoticia(n.id);
     return `<div class="n-compartir no-voz" data-id="${esc(n.id)}">
-        <button type="button" class="btn-compartir-li" aria-expanded="false" aria-label="Compartir en LinkedIn: ${esc(n.titulo)}">${Ico("compartir")} Compartir en LinkedIn</button>
-        <button type="button" class="btn-copiar-n" data-copiar="${esc(u)}" data-nombre="enlace">${Ico("enlace")} Copiar enlace</button>
+        <button type="button" class="btn-compartir-li" aria-expanded="false" aria-label="Compartir en LinkedIn: ${esc(n.titulo)}">${LOGO_LI} Compartir</button>
+        <button type="button" class="btn-copiar-n" data-copiar="${esc(u)}" data-nombre="enlace" aria-label="Copiar enlace de la novedad">${Ico("enlace")} Copiar enlace</button>
       </div>`;
   }
   function copiarTexto(t) {
@@ -1086,9 +1088,9 @@
         <textarea id="post-${esc(n.id)}" class="n-post-texto" rows="12"></textarea>
         <p class="n-post-estado small muted" aria-live="polite"></p>
         <div class="n-post-botones">
-          <a class="btn-compartir-li n-post-abrir" href="#" target="_blank" rel="noopener noreferrer">${Ico("externo")} Abrir LinkedIn con este texto</a>
-          <button type="button" class="btn-copiar-n n-post-copiar" data-nombre="texto">${Ico("copiar")} Copiar texto del post</button>
-          <button type="button" class="btn-copiar-n n-post-ia">${Ico("brillo")} Escribir otro con IA</button>
+          <a class="btn-compartir-li n-post-abrir" href="#" target="_blank" rel="noopener noreferrer" aria-label="Abrir LinkedIn con este texto">${LOGO_LI} Abrir LinkedIn</a>
+          <button type="button" class="btn-copiar-n n-post-copiar" data-nombre="texto" aria-label="Copiar texto del post">${Ico("copiar")} Copiar texto</button>
+          <button type="button" class="btn-copiar-n n-post-ia" aria-label="Escribir otro resumen con IA">${Ico("brillo")} Otro con IA</button>
         </div>
       </div>`);
     panel = caja.querySelector(".n-post");
