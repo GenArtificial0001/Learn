@@ -1,6 +1,6 @@
 # Compartir cada novedad en LinkedIn
 
-**Estado:** hecha · 2.20.0 (30/12/2026)
+**Estado:** hecha · 2.20.0 (30/12/2026), arreglo 2.20.3 (31/12/2026)
 
 ## Qué es
 
@@ -28,7 +28,7 @@ LinkedIn no ejecuta JavaScript: para armar la vista previa lee las etiquetas Ope
 - `novedades/<id>/index.html` → `https://genartificial0001.github.io/Learn/novedades/<id>/`
 - Lleva `og:title` (título de la novedad), `og:description` (el resumen, cortado a unos 200 caracteres), `og:image` (la imagen de la novedad, la de la publicación original; ver [imagen-noticias.md](imagen-noticias.md)), `og:url`, `og:type` `article` y las mismas etiquetas para X/Twitter.
 - Si la novedad no tiene imagen propia (`sin_imagen`), usa `assets/img/compartir-learn.png` (1200×627, negro y rojo neón, con el lema "Inteligencia Artesanal para Dominar la Era Artificial").
-- Quien abre esa dirección en el navegador pasa enseguida a `novedades/#noticia-<id>`: la web baja hasta esa novedad y la resalta con borde rojo neón (`irANoticiaDelEnlace()` en app.js). Si la novedad ya está en el Archivo, lo abre primero.
+- Quien abre esa dirección en el navegador pasa enseguida a `novedades/#noticia-<id>`: la web baja hasta esa novedad y la resalta con borde rojo neón (`irANoticiaDelEnlace()` en app.js, que se llama después de que la navegación ubica la página, para que no la vuelva arriba). Si la novedad ya está en el Archivo, lo abre primero.
 
 Las páginas las arma **`tools/compartir_novedades.py`** a partir de `data/noticias.json` y `data/noticias-archivo.json`. No se editan a mano. `tools/validar.py` (función `validar_compartir`) da error si falta la página de alguna novedad, si quedó vieja o si un id tiene caracteres que no sirven para una dirección (solo letras, números y guiones).
 
@@ -49,3 +49,4 @@ Después de sumar novedades, correr `python3 tools/compartir_novedades.py` y sub
 ## Registro
 
 - 30/12/2026 (2.20.0, Claude): primera versión. 99 páginas para compartir (97 novedades y 2 del archivo).
+- 31/12/2026 (2.20.3, Claude): revisado en la web publicada: el botón y Copiar enlace aparecen en cada novedad y el enlace propio lleva a Novedades, pero la página volvía arriba (la restauración de posición corría después). Ahora la novedad se ubica después de esa restauración.

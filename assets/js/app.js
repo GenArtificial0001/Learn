@@ -1051,7 +1051,16 @@
     }
     if (!card) return;
     card.classList.add("n-destacada");
-    card.scrollIntoView({ block: "start", behavior: "smooth" });
+    // las imágenes y el gráfico terminan de dibujarse después y empujan la página: se vuelve a ubicar si no te moviste
+    let ultimo = null;
+    const ir = () => {
+      if (ultimo !== null && Math.abs(window.scrollY - ultimo) > 2) return;
+      card.scrollIntoView({ block: "start" });
+      ultimo = window.scrollY;
+    };
+    ir();
+    setTimeout(ir, 400);
+    setTimeout(ir, 1200);
   }
 
   async function vistaTemario(abrir) {
@@ -1923,7 +1932,6 @@
     await diccionario();
     pintar("Todas");
     seccionCharlas();
-    irANoticiaDelEnlace();
     const arch = document.getElementById("archivo-noticias");
     arch.addEventListener("toggle", async () => {
       if (!arch.open || arch.dataset.listo) return;
@@ -2855,6 +2863,7 @@
     if (lect) restaurarLectura(lect);
     else restaurarPos(volviendo ? posiciones[marca.k] : null);
     if(r==="temario"&&param&&!volviendo) document.getElementById("mod-"+param)?.scrollIntoView();
+    if (r === "noticias" && !volviendo) irANoticiaDelEnlace(); // llegaste desde el enlace de una novedad (#noticia-<id>)
     if(lid&&!vozLleva&&!lect&&!volviendo){
       const bloque=window.Voz?.punto(lid)?.bloque;
       if(bloque)document.getElementById(bloque)?.scrollIntoView({block:"center"});

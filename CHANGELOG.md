@@ -10,6 +10,12 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [2.20.3] - 2026-12-31
+
+### Arreglado
+
+- Al abrir el enlace de una novedad (el que se comparte en LinkedIn o con Copiar enlace), la página ahora baja hasta esa novedad y la resalta. Antes la novedad quedaba resaltada pero la página volvía arriba de todo.
+
 ## [2.20.2] - 2026-12-31
 
 ### Cambiado
