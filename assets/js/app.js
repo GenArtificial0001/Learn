@@ -1019,7 +1019,7 @@
     return raiz + "novedades/" + encodeURIComponent(id) + "/";
   }
   // Post para LinkedIn (pedidos del responsable, 31/12/2026). Un solo toque: el botón Compartir (logo de LinkedIn) abre
-  // LinkedIn con el post ya escrito: la novedad completa (título, resumen, por qué importa y fuente), con formato, y al
+  // LinkedIn con el post ya escrito (en el celular, por el menú Compartir del teléfono; ver el manejador de clics): la novedad completa (título, resumen, por qué importa y fuente), con formato, y al
   // final "Entérate al instante..." con el enlace a la página de Novedades de Learn (pedido del responsable: el post ya
   // trae todo el detalle; la vista previa sale de las etiquetas og de novedades/index.html, con la imagen de Learn).
   // El texto también se copia en silencio, por si LinkedIn no lo pone.
@@ -1063,7 +1063,19 @@
   }
   document.addEventListener("click", (e) => {
     const li = e.target.closest && e.target.closest(".btn-compartir-li[data-texto]");
-    if (li) { copiarTexto(li.dataset.texto).catch(() => {}); return; } // respaldo en silencio; el enlace abre LinkedIn
+    if (li) {
+      // En el celular la app de LinkedIn abre el enlace pero no toma el texto (el parámetro text solo lo lee la web).
+      // Ahí se usa el menú Compartir del teléfono, que sí le pasa el texto a la app: elegís LinkedIn y el post aparece
+      // escrito. En la computadora sigue el enlace a linkedin.com. En los dos casos el texto queda copiado de respaldo.
+      const texto = li.dataset.texto;
+      copiarTexto(texto).catch(() => {});
+      const celular = window.matchMedia && window.matchMedia("(hover: none) and (pointer: coarse)").matches;
+      if (celular && navigator.share) {
+        e.preventDefault();
+        navigator.share({ text: texto }).catch(() => {}); // si lo cancelás no pasa nada: el texto ya está copiado
+      }
+      return;
+    }
     const b = e.target.closest && e.target.closest(".btn-copiar-n[data-copiar]");
     if (!b) return;
     const t = b.dataset.copiar;

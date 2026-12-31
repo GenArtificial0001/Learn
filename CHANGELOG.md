@@ -10,6 +10,12 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [2.23.2] - 2026-12-31
+
+### Arreglado
+
+- **Compartir en el celular:** la app de LinkedIn se abría sin el post, porque solo la web de LinkedIn toma el texto del enlace. Ahora, en el celular, Compartir abre el menú Compartir del teléfono con el post ya armado: elegís LinkedIn y el texto aparece en el cuadro de publicación. En la computadora sigue abriendo linkedin.com con el texto. En los dos casos el texto queda copiado, por si hay que pegarlo (pedido del responsable).
+
 ## [2.23.1] - 2026-12-31
 
 ### Cambiado
