@@ -1019,7 +1019,7 @@
     return raiz + "novedades/" + encodeURIComponent(id) + "/";
   }
   // Post para LinkedIn (pedidos del responsable, 31/12/2026). Un solo toque: el botón Compartir (logo de LinkedIn) abre
-  // LinkedIn con el post ya escrito (en el celular, por el menú Compartir del teléfono; ver el manejador de clics): la novedad completa (título, resumen, por qué importa y fuente), con formato, y al
+  // LinkedIn con el post ya escrito (en el celular, con un enlace más liviano; ver el manejador de clics): la novedad completa (título, resumen, por qué importa y fuente), con formato, y al
   // final "Entérate al instante..." con el enlace a la página de Novedades de Learn (pedido del responsable: el post ya
   // trae todo el detalle; la vista previa sale de las etiquetas og de novedades/index.html, con la imagen de Learn).
   // El texto también se copia en silencio, por si LinkedIn no lo pone.
@@ -1038,11 +1038,14 @@
   }
   const negrita = (t) => letraUnicode(t, "b"), cursiva = (t) => letraUnicode(t, "i");
   const urlNovedades = () => ((window.Rutas && window.Rutas.raiz) || new URL(".", document.baseURI).href) + "novedades/";
-  function textoPostNoticia(n) {
-    const partes = [negrita(n.titulo), n.resumen];
-    if (n.por_que_importa) partes.push(negrita("Por qué importa:") + " " + n.por_que_importa);
-    partes.push(negrita("Fuente:") + " " + n.fuente);
-    partes.push(cursiva(LEMA_LEARN));
+  // simple = sin letras Unicode de negrita y cursiva: cada una pesa 12 caracteres en el enlace, y en el celular el post
+  // tiene que entrar en un enlace corto para que la app de LinkedIn lo cargue (ver el manejador de clics)
+  function textoPostNoticia(n, simple) {
+    const b = simple ? (t) => t : negrita, i = simple ? (t) => t : cursiva;
+    const partes = [b(n.titulo), n.resumen];
+    if (n.por_que_importa) partes.push(b("Por qué importa:") + " " + n.por_que_importa);
+    partes.push(b("Fuente:") + " " + n.fuente);
+    partes.push(i(LEMA_LEARN));
     partes.push("Entérate al instante de todas las últimas noticias de inteligencia artificial desde las novedades de Learn:\n" + urlNovedades());
     return partes.filter(Boolean).join("\n\n");
   }
@@ -1053,7 +1056,7 @@
     const u = urlCompartirNoticia(n.id);
     const texto = textoPostNoticia(n);
     return `<div class="n-compartir no-voz">
-        <a class="btn-compartir-li" href="https://www.linkedin.com/feed/?shareActive=true&text=${encodeURIComponent(texto)}" target="_blank" rel="noopener noreferrer" data-texto="${esc(texto)}" aria-label="Compartir en LinkedIn: ${esc(n.titulo)}">${LOGO_LI} Compartir</a>
+        <a class="btn-compartir-li" href="https://www.linkedin.com/feed/?shareActive=true&text=${encodeURIComponent(texto)}" target="_blank" rel="noopener noreferrer" data-texto="${esc(texto)}" data-movil="https://www.linkedin.com/feed/?shareActive=true&text=${encodeURIComponent(textoPostNoticia(n, true))}" aria-label="Compartir en LinkedIn: ${esc(n.titulo)}">${LOGO_LI} Compartir</a>
         <button type="button" class="btn-copiar-n" data-copiar="${esc(u)}" aria-label="Copiar enlace de la novedad">${Ico("enlace")} Copiar enlace</button>
       </div>`;
   }
@@ -1064,16 +1067,13 @@
   document.addEventListener("click", (e) => {
     const li = e.target.closest && e.target.closest(".btn-compartir-li[data-texto]");
     if (li) {
-      // En el celular la app de LinkedIn abre el enlace pero no toma el texto (el parámetro text solo lo lee la web).
-      // Ahí se usa el menú Compartir del teléfono, que sí le pasa el texto a la app: elegís LinkedIn y el post aparece
-      // escrito. En la computadora sigue el enlace a linkedin.com. En los dos casos el texto queda copiado de respaldo.
-      const texto = li.dataset.texto;
-      copiarTexto(texto).catch(() => {});
+      // En el celular el enlace abre la app de LinkedIn. La app cargó el post cuando el enlace era corto (2.22, ~2.600
+      // caracteres) y no cuando era largo (2.23.0 y 2.23.1, la novedad completa con negrita y cursiva, 3.700 a 4.500).
+      // Por eso en el celular va el mismo texto completo sin esas letras especiales, que pesan 12 caracteres cada una:
+      // el enlace queda cerca del tamaño que funcionó. El texto con formato queda copiado, por si hay que pegarlo.
+      copiarTexto(li.dataset.texto).catch(() => {});
       const celular = window.matchMedia && window.matchMedia("(hover: none) and (pointer: coarse)").matches;
-      if (celular && navigator.share) {
-        e.preventDefault();
-        navigator.share({ text: texto }).catch(() => {}); // si lo cancelás no pasa nada: el texto ya está copiado
-      }
+      if (celular && li.dataset.movil) li.href = li.dataset.movil;
       return;
     }
     const b = e.target.closest && e.target.closest(".btn-copiar-n[data-copiar]");

@@ -10,6 +10,12 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [2.23.3] - 2026-12-31
+
+### Arreglado
+
+- **Compartir en el celular, otra vez directo a LinkedIn:** el responsable contó que una prueba de hoy sí publicó en la app de LinkedIn. Fue la del botón Abrir LinkedIn de la 2.22, con un post corto. Desde la 2.23 el post completo, con negritas y cursivas, armaba un enlace mucho más largo y la app lo abría sin el texto. Ahora, en el celular, Compartir vuelve a abrir LinkedIn directo con la novedad completa, pero sin negritas ni cursivas, así el enlace queda del tamaño del que funcionó. En la computadora sigue igual, con formato. El texto con formato queda copiado, por si hay que pegarlo.
+
 ## [2.23.2] - 2026-12-31
 
 ### Arreglado
