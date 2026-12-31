@@ -10,6 +10,14 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [2.21.0] - 2026-12-31
+
+### Cambiado
+
+- **Compartir en LinkedIn ahora arma el post completo** (pedido del responsable): abre el cuadro de publicación de LinkedIn con el texto de la novedad ya escrito (título, resumen, por qué importa, fuente y el lema de Learn) y el enlace al final, para que LinkedIn muestre debajo la vista previa con la foto de la novedad.
+- El texto sale con formato: el título y los rótulos en negrita y el lema en cursiva, con letras Unicode, porque LinkedIn no tiene negrita ni cursiva propias. El enlace queda sin formato.
+- Al tocar Compartir en LinkedIn el texto también se copia, por si LinkedIn no lo muestra solo (ese enlace de LinkedIn no está documentado). Nuevo botón **Copiar texto del post**.
+
 ## [2.20.3] - 2026-12-31
 
 ### Arreglado

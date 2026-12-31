@@ -1,6 +1,6 @@
 # Compartir cada novedad en LinkedIn
 
-**Estado:** hecha · 2.20.0 (30/12/2026), arreglo 2.20.3 (31/12/2026)
+**Estado:** hecha · 2.20.0 (30/12/2026), arreglo 2.20.3 y post con texto 2.21.0 (31/12/2026)
 
 ## Qué es
 
@@ -50,3 +50,4 @@ Después de sumar novedades, correr `python3 tools/compartir_novedades.py` y sub
 
 - 30/12/2026 (2.20.0, Claude): primera versión. 99 páginas para compartir (97 novedades y 2 del archivo).
 - 31/12/2026 (2.20.3, Claude): revisado en la web publicada: el botón y Copiar enlace aparecen en cada novedad y el enlace propio lleva a Novedades, pero la página volvía arriba (la restauración de posición corría después). Ahora la novedad se ubica después de esa restauración.
+- 31/12/2026 (2.21.0, Claude): pedido del responsable: "no tienen que ir solamente el enlace, sino que tiene que ir también el texto y debajo del enlace que traiga la foto", con palabras en negrita y cursiva. El botón pasa a `https://www.linkedin.com/feed/?shareActive=true&text=<texto>` (abre el cuadro de publicación con el texto; no está documentado por LinkedIn y no se pudo probar desde el navegador de la sesión). El texto lo arma `textoPostNoticia()`: título en negrita, resumen, "Por qué importa:" y "Fuente:" en negrita, el lema en cursiva y, al final, el enlace `novedades/<id>/` (LinkedIn pone la vista previa con la foto debajo del texto). Negrita y cursiva con letras Unicode sin serifa (`letraUnicode()`), solo en título, rótulos y lema: los lectores de pantalla y el buscador de LinkedIn no leen bien esas letras. Al tocar el botón el texto también se copia (aviso debajo), y hay un botón Copiar texto del post.

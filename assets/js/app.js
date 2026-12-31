@@ -1018,21 +1018,64 @@
     const raiz = (window.Rutas && window.Rutas.raiz) || new URL(".", document.baseURI).href;
     return raiz + "novedades/" + encodeURIComponent(id) + "/";
   }
+  // Texto del post (pedido del responsable, 31/12/2026: el post lleva el texto de la novedad, y debajo el enlace con su
+  // foto). El enlace va al final: LinkedIn arma debajo del texto la vista previa con la imagen de novedades/<id>/.
+  const LEMA_LEARN = "Inteligencia Artesanal para Dominar la Era Artificial";
+  // LinkedIn no acepta negrita ni cursiva: se usan letras Unicode de negrita y cursiva (sin serifa), con moderación
+  // (título, rótulos y lema), nunca en el enlace. Las tildes y la ñ quedan como marca combinada sobre la letra.
+  function letraUnicode(texto, estilo) {
+    const may = estilo === "b" ? 0x1D5D4 : 0x1D608, min = estilo === "b" ? 0x1D5EE : 0x1D622;
+    return String(texto || "").normalize("NFD").replace(/[A-Za-z0-9]/g, (c) => {
+      const k = c.charCodeAt(0);
+      if (k >= 65 && k <= 90) return String.fromCodePoint(may + k - 65);
+      if (k >= 97 && k <= 122) return String.fromCodePoint(min + k - 97);
+      return estilo === "b" ? String.fromCodePoint(0x1D7EC + k - 48) : c;
+    }).normalize("NFC");
+  }
+  const negrita = (t) => letraUnicode(t, "b"), cursiva = (t) => letraUnicode(t, "i");
+  function textoPostNoticia(n) {
+    const partes = [negrita(n.titulo), n.resumen];
+    if (n.por_que_importa) partes.push(negrita("Por qué importa:") + " " + n.por_que_importa);
+    partes.push(negrita("Fuente:") + " " + n.fuente);
+    partes.push(cursiva(LEMA_LEARN));
+    partes.push("→ Leé la novedad completa en Learn:\n" + urlCompartirNoticia(n.id));
+    return partes.filter(Boolean).join("\n\n");
+  }
   function compartirNoticia(n) {
     if (!n.id) return "";
     const u = urlCompartirNoticia(n.id);
+    const texto = textoPostNoticia(n);
+    // feed/?shareActive=true&text= abre el cuadro de publicación de LinkedIn con el texto ya escrito. No es un enlace
+    // documentado por LinkedIn: por eso, al tocarlo, el texto también se copia, para pegarlo si LinkedIn no lo pone.
     return `<div class="n-compartir no-voz">
-        <a class="btn-compartir-li" href="https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(u)}" target="_blank" rel="noopener noreferrer" aria-label="Compartir en LinkedIn: ${esc(n.titulo)}">${Ico("compartir")} Compartir en LinkedIn</a>
-        <button type="button" class="btn-copiar-n" data-url="${esc(u)}">${Ico("enlace")} Copiar enlace</button>
+        <a class="btn-compartir-li" href="https://www.linkedin.com/feed/?shareActive=true&text=${encodeURIComponent(texto)}" target="_blank" rel="noopener noreferrer" data-texto="${esc(texto)}" aria-label="Compartir en LinkedIn: ${esc(n.titulo)}">${Ico("compartir")} Compartir en LinkedIn</a>
+        <button type="button" class="btn-copiar-n" data-copiar="${esc(texto)}" data-nombre="texto">${Ico("copiar")} Copiar texto del post</button>
+        <button type="button" class="btn-copiar-n" data-copiar="${esc(u)}" data-nombre="enlace">${Ico("enlace")} Copiar enlace</button>
+        <p class="n-compartir-aviso small muted" hidden></p>
       </div>`;
   }
+  function copiarTexto(t) {
+    if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(t);
+    return Promise.reject(new Error("sin portapapeles"));
+  }
   document.addEventListener("click", (e) => {
+    const li = e.target.closest && e.target.closest(".btn-compartir-li");
+    if (li) {
+      // no se frena el enlace: LinkedIn se abre en otra pestaña y el texto queda copiado por las dudas
+      const aviso = li.parentElement.querySelector(".n-compartir-aviso");
+      copiarTexto(li.dataset.texto || "").then(() => {
+        if (aviso) { aviso.textContent = "También copié el texto del post: si LinkedIn no lo muestra, pegalo en el cuadro de publicación."; aviso.hidden = false; }
+      }, () => {});
+      return;
+    }
     const b = e.target.closest && e.target.closest(".btn-copiar-n");
     if (!b) return;
-    const u = b.dataset.url;
-    const listo = () => { b.innerHTML = `${Ico("check")} Enlace copiado`; setTimeout(() => { b.innerHTML = `${Ico("enlace")} Copiar enlace`; }, 2000); };
-    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(u).then(listo, () => window.prompt("Copiá el enlace:", u));
-    else window.prompt("Copiá el enlace:", u);
+    const t = b.dataset.copiar, nombre = b.dataset.nombre || "enlace";
+    const antes = b.innerHTML;
+    copiarTexto(t).then(() => {
+      b.innerHTML = `${Ico("check")} ${nombre === "texto" ? "Texto copiado" : "Enlace copiado"}`;
+      setTimeout(() => { b.innerHTML = antes; }, 2000);
+    }, () => window.prompt(nombre === "texto" ? "Copiá el texto del post:" : "Copiá el enlace:", t));
   });
   // Al llegar desde un enlace compartido (novedades/#noticia-<id>), la página baja a esa novedad y la resalta.
   // Si ya pasó al archivo, abre el archivo primero.
