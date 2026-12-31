@@ -10,6 +10,13 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [2.20.1] - 2026-12-31
+
+### Agregado
+- **Actualización diaria del 31/12**: 4 novedades: SpaceX habría entrenado a Grok con respuestas de Claude, Anthropic apaga una prueba antifraude de Claude Desktop, la empresa MiniMax rehace su ciberseguridad y el Congreso de EE. UU. convoca a los jefes de las empresas de IA.
+- **Lección N-016: proteger los pesos y el código de un modelo**: exfiltración, destilación no autorizada, control de egreso y los niveles de seguridad SL1 a SL5.
+- **Diccionario**: 10 términos nuevos completos (entre ellos destilación no autorizada, control de egreso y amenaza interna). Videos candidatos para N-016 y para 11 términos. Dos preguntas nuevas en el examen del bloque N.
+
 ## [2.20.0] - 2026-12-30
 
 ### Agregado
