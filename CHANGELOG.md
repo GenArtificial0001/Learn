@@ -10,6 +10,11 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [2.20.2] - 2026-12-31
+
+### Cambiado
+- La novedad del 08/12 de Meta AI pasa a mostrarse sin imagen, porque su imagen original no carga desde otra web.
+
 ## [2.20.1] - 2026-12-31
 
 ### Agregado
