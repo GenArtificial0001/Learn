@@ -10,6 +10,14 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [2.23.8] - 2027-01-01
+
+### Agregado
+
+- 3 novedades: la FCA del Reino Unido pide no darles a los agentes de IA la clave del banco; 1X entrega los primeros robots humanoides NEO y quita la teleoperación; y Moore Threads presenta sus chips MTT S6000 y MTT T1000.
+- Lección N-017: Agentes que actúan con tu plata y tus cuentas: permisos, topes y aprobación humana.
+- 3 términos en el diccionario: 1X Technologies, Moore Threads y Financial Conduct Authority (FCA).
+- 2 preguntas del examen del bloque N que integran N-017 con N-007 y N-016.
 ## [2.23.7] - 2027-01-01
 
 ### Arreglado
