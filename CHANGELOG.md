@@ -10,6 +10,12 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [2.23.7] - 2027-01-01
+
+### Arreglado
+
+- **El post copiado para LinkedIn mantiene los saltos de línea:** al pegarlo en LinkedIn desde el iPhone quedaba todo en un solo párrafo (pedido del responsable con captura). Ahora Compartir copia el post también como párrafos, con una línea en blanco entre el título, el resumen, "Por qué importa", la fuente, el lema y "Entérate al instante..." con el enlace. Vale en el celular y en la computadora.
+
 ## [2.23.6] - 2027-01-01
 
 ### Cambiado

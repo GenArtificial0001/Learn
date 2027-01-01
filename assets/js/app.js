@@ -1065,10 +1065,26 @@
         <button type="button" class="btn-copiar-n" data-copiar="${esc(u)}" aria-label="Copiar enlace de la novedad">${Ico("enlace")} Copiar enlace</button>
       </div>`;
   }
-  // Copia sin esperar: el toque tiene que seguir abriendo LinkedIn en el mismo gesto. Si no hay portapapeles moderno,
-  // copia con un cuadro de texto oculto (funciona en Safari del iPhone).
-  function copiarTexto(t) {
-    if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(t);
+  // Post en HTML para el portapapeles: cada parte es un párrafo y entre partes va un párrafo vacío, que es la línea en
+  // blanco. El cuadro de publicar de LinkedIn en el celular junta los saltos del texto plano al pegar (probado en iPhone
+  // el 01/01/2027); con párrafos HTML los respeta. El texto plano va igual, con sus \n\n, para donde no se pega HTML.
+  function htmlDelPost(t) {
+    return String(t).split("\n\n").map((p) => "<p>" + esc(p).replace(/\n/g, "<br>") + "</p>").join("<p><br></p>");
+  }
+  // Copia sin esperar: el toque tiene que seguir abriendo LinkedIn en el mismo gesto. Con `rico`, copia texto plano y
+  // HTML juntos. Si no hay portapapeles moderno, copia con un cuadro de texto oculto (funciona en Safari del iPhone).
+  function copiarTexto(t, rico) {
+    const c = navigator.clipboard;
+    if (rico && c && c.write && window.ClipboardItem) {
+      try {
+        const item = new ClipboardItem({
+          "text/plain": new Blob([t], { type: "text/plain" }),
+          "text/html": new Blob([htmlDelPost(t)], { type: "text/html" }),
+        });
+        return c.write([item]).catch(() => copiarTexto(t));
+      } catch (e) { /* sigue con texto plano */ }
+    }
+    if (c && c.writeText) return c.writeText(t);
     try {
       const ta = document.createElement("textarea");
       ta.value = t; ta.setAttribute("readonly", ""); ta.style.cssText = "position:fixed;top:0;left:0;opacity:0";
@@ -1094,7 +1110,7 @@
     const li = e.target.closest && e.target.closest(".btn-compartir-li[data-texto]");
     if (li) {
       // el post completo con formato queda copiado; en el celular hay que pegarlo en el cuadro de LinkedIn
-      const p = copiarTexto(li.dataset.texto);
+      const p = copiarTexto(li.dataset.texto, true);
       if (li.dataset.movil) {
         // En el celular el aviso se ve antes de ir a LinkedIn: se muestra, y después de un momento LinkedIn se abre en
         // esta misma pestaña (una pestaña nueva abierta con demora la bloquea el navegador). Se vuelve con Atrás.
