@@ -10,6 +10,13 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [2.23.6] - 2027-01-01
+
+### Cambiado
+
+- **Compartir lleva la foto de la noticia:** el enlace al final del post vuelve a ser el de la novedad, que muestra la foto de esa noticia en la vista previa de LinkedIn y lleva a la novedad en Novedades. Sigue la frase "Entérate al instante de todas las últimas noticias de inteligencia artificial desde las novedades de Learn" antes del enlace (pedido del responsable).
+- **En el celular, el aviso se ve antes de ir a LinkedIn:** al tocar Compartir aparece "Texto copiado: pegalo en LinkedIn", más grande y en el medio de la pantalla, y LinkedIn se abre en la misma pestaña un momento después, con el enlace y la foto de la noticia. Lo copiado es el detalle completo de la novedad, la frase y el enlace: se pega en el cuadro de LinkedIn. Se vuelve a Learn con Atrás.
+
 ## [2.23.5] - 2026-12-31
 
 ### Cambiado
