@@ -10,6 +10,12 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [2.23.4] - 2026-12-31
+
+### Arreglado
+
+- **Compartir en el celular, con el post corto que publicó en la app:** la 2.23.3 tampoco publicó en la app de LinkedIn del iPhone. La única prueba que publicó fue el botón Abrir LinkedIn de la 2.22, con un post corto (de 380 a 830 letras). Con la novedad completa (de 650 a 1.600 letras, con o sin negritas) la app se abre sin el texto. Ahora, en el celular, Compartir arma el mismo post corto de la 2.22: el título en negrita, la primera oración de la novedad, la fuente, el lema en cursiva y al final "Entérate al instante de todas las últimas noticias de inteligencia artificial desde las novedades de Learn" con el enlace a Novedades. Como en la 2.22, el enlace ya está armado antes de tocar. La novedad completa con formato queda copiada, para pegarla si la querés entera. En la computadora sigue la novedad completa.
+
 ## [2.23.3] - 2026-12-31
 
 ### Arreglado

@@ -1038,25 +1038,35 @@
   }
   const negrita = (t) => letraUnicode(t, "b"), cursiva = (t) => letraUnicode(t, "i");
   const urlNovedades = () => ((window.Rutas && window.Rutas.raiz) || new URL(".", document.baseURI).href) + "novedades/";
-  // simple = sin letras Unicode de negrita y cursiva: cada una pesa 12 caracteres en el enlace, y en el celular el post
-  // tiene que entrar en un enlace corto para que la app de LinkedIn lo cargue (ver el manejador de clics)
-  function textoPostNoticia(n, simple) {
-    const b = simple ? (t) => t : negrita, i = simple ? (t) => t : cursiva;
-    const partes = [b(n.titulo), n.resumen];
-    if (n.por_que_importa) partes.push(b("Por qué importa:") + " " + n.por_que_importa);
-    partes.push(b("Fuente:") + " " + n.fuente);
-    partes.push(i(LEMA_LEARN));
-    partes.push("Entérate al instante de todas las últimas noticias de inteligencia artificial desde las novedades de Learn:\n" + urlNovedades());
+  const FINAL_POST = "Entérate al instante de todas las últimas noticias de inteligencia artificial desde las novedades de Learn:";
+  // Post completo: el de la computadora (linkedin.com toma el texto entero) y el que se copia.
+  function textoPostNoticia(n) {
+    const partes = [negrita(n.titulo), n.resumen];
+    if (n.por_que_importa) partes.push(negrita("Por qué importa:") + " " + n.por_que_importa);
+    partes.push(negrita("Fuente:") + " " + n.fuente, cursiva(LEMA_LEARN), FINAL_POST + "\n" + urlNovedades());
     return partes.filter(Boolean).join("\n\n");
   }
+  // Post corto del celular: la misma forma y el mismo tamaño que el botón Abrir LinkedIn de la 2.22, el único que la app
+  // de LinkedIn publicó (383 a 829 caracteres). Con la novedad completa (650 a 1.600, con o sin negritas) la app se abre
+  // sin el texto. Título en negrita, primera oración del resumen, fuente, lema y el final con el enlace a Novedades.
+  function textoPostCorto(n) {
+    let primera = (String(n.resumen || "").match(/^.*?[.!?](?=\s|$)/) || [String(n.resumen || "")])[0].trim();
+    if (primera.length > 320) primera = primera.slice(0, 317).replace(/\s+\S*$/, "") + "…";
+    return [negrita(n.titulo), primera, negrita("Fuente:") + " " + n.fuente, cursiva(LEMA_LEARN),
+      FINAL_POST + "\n" + urlNovedades()].filter(Boolean).join("\n\n");
+  }
+  const enlaceLinkedIn = (t) => "https://www.linkedin.com/feed/?shareActive=true&text=" + encodeURIComponent(t);
+  const esCelular = () => !!(window.matchMedia && window.matchMedia("(hover: none) and (pointer: coarse)").matches);
   // Logo "in" de LinkedIn dibujado en línea (sin cargar nada de afuera); toma el color del texto del botón
   const LOGO_LI = '<svg class="ico-li" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="1.5" y="1.5" width="21" height="21" rx="4" fill="currentColor"/><g class="ico-li-letras"><rect x="5.6" y="9.6" width="3.2" height="9"/><circle cx="7.2" cy="6.6" r="1.85"/><path d="M10.9 9.6h3.05v1.35c.45-.85 1.55-1.6 3.15-1.6 2.6 0 3.3 1.7 3.3 4v5.25h-3.2v-4.6c0-1.15-.25-2.1-1.45-2.1-1.25 0-1.65.9-1.65 2.1v4.6h-3.2z"/></g></svg>';
   function compartirNoticia(n) {
     if (!n.id) return "";
     const u = urlCompartirNoticia(n.id);
     const texto = textoPostNoticia(n);
+    // como en la 2.22, el enlace ya está armado antes del toque (no se cambia al tocar)
+    const href = enlaceLinkedIn(esCelular() ? textoPostCorto(n) : texto);
     return `<div class="n-compartir no-voz">
-        <a class="btn-compartir-li" href="https://www.linkedin.com/feed/?shareActive=true&text=${encodeURIComponent(texto)}" target="_blank" rel="noopener noreferrer" data-texto="${esc(texto)}" data-movil="https://www.linkedin.com/feed/?shareActive=true&text=${encodeURIComponent(textoPostNoticia(n, true))}" aria-label="Compartir en LinkedIn: ${esc(n.titulo)}">${LOGO_LI} Compartir</a>
+        <a class="btn-compartir-li" href="${esc(href)}" target="_blank" rel="noopener noreferrer" data-texto="${esc(texto)}" aria-label="Compartir en LinkedIn: ${esc(n.titulo)}">${LOGO_LI} Compartir</a>
         <button type="button" class="btn-copiar-n" data-copiar="${esc(u)}" aria-label="Copiar enlace de la novedad">${Ico("enlace")} Copiar enlace</button>
       </div>`;
   }
@@ -1067,13 +1077,8 @@
   document.addEventListener("click", (e) => {
     const li = e.target.closest && e.target.closest(".btn-compartir-li[data-texto]");
     if (li) {
-      // En el celular el enlace abre la app de LinkedIn. La app cargó el post cuando el enlace era corto (2.22, ~2.600
-      // caracteres) y no cuando era largo (2.23.0 y 2.23.1, la novedad completa con negrita y cursiva, 3.700 a 4.500).
-      // Por eso en el celular va el mismo texto completo sin esas letras especiales, que pesan 12 caracteres cada una:
-      // el enlace queda cerca del tamaño que funcionó. El texto con formato queda copiado, por si hay que pegarlo.
+      // el post completo con formato queda copiado, por si hay que pegarlo (en el celular va el corto)
       copiarTexto(li.dataset.texto).catch(() => {});
-      const celular = window.matchMedia && window.matchMedia("(hover: none) and (pointer: coarse)").matches;
-      if (celular && li.dataset.movil) li.href = li.dataset.movil;
       return;
     }
     const b = e.target.closest && e.target.closest(".btn-copiar-n[data-copiar]");
