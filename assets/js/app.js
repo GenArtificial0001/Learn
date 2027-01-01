@@ -1038,12 +1038,21 @@
   }
   const negrita = (t) => letraUnicode(t, "b"), cursiva = (t) => letraUnicode(t, "i");
   const FINAL_POST = "Entérate al instante de todas las últimas noticias de inteligencia artificial desde las novedades de Learn:";
+  // Hashtags del post: los generales de Learn y el de la categoría de la novedad.
+  const HASHTAG_CATEGORIA = { Modelos: "ModelosDeIA", Imagen: "ImágenesConIA", Voz: "VozConIA", Seguridad: "Ciberseguridad", Políticas: "RegulaciónDeLaIA" };
+  function hashtagsNoticia(n) {
+    const cat = n.categoria ? HASHTAG_CATEGORIA[n.categoria] || String(n.categoria).replace(/[^\p{L}\p{N}]/gu, "") : "";
+    return ["InteligenciaArtificial", "IA", cat, "Learn"].filter(Boolean).map((h) => "#" + h).join(" ");
+  }
   // Post completo: el de la computadora (linkedin.com toma el texto entero) y el que se copia. El enlace final es el de
   // la novedad (novedades/<id>/), que trae la foto de la noticia en la vista previa y lleva a esa novedad en Novedades.
-  function textoPostNoticia(n) {
+  // sinEnlace: el que se copia en el celular, donde LinkedIn ya pone el enlace de la novedad en el cuadro; termina con la
+  // frase "Entérate al instante..." y el enlace queda el de LinkedIn (pedido del responsable, 01/01/2027).
+  function textoPostNoticia(n, sinEnlace) {
     const partes = [negrita(n.titulo), n.resumen];
     if (n.por_que_importa) partes.push(negrita("Por qué importa:") + " " + n.por_que_importa);
-    partes.push(negrita("Fuente:") + " " + n.fuente, cursiva(LEMA_LEARN), FINAL_POST + "\n" + urlCompartirNoticia(n.id));
+    partes.push(negrita("Fuente:") + " " + n.fuente, cursiva(LEMA_LEARN), hashtagsNoticia(n),
+      sinEnlace ? FINAL_POST : FINAL_POST + "\n" + urlCompartirNoticia(n.id));
     return partes.filter(Boolean).join("\n\n");
   }
   const enlaceLinkedIn = (t) => "https://www.linkedin.com/feed/?shareActive=true&text=" + encodeURIComponent(t);
@@ -1057,19 +1066,22 @@
   function compartirNoticia(n) {
     if (!n.id) return "";
     const u = urlCompartirNoticia(n.id);
-    const texto = textoPostNoticia(n);
     const movil = esCelular();
+    const texto = textoPostNoticia(n, movil);
     const href = movil ? enlaceLinkedInMovil(n.id) : enlaceLinkedIn(texto);
     return `<div class="n-compartir no-voz">
         <a class="btn-compartir-li" href="${esc(href)}" target="_blank" rel="noopener noreferrer" data-texto="${esc(texto)}"${movil ? ' data-movil="1"' : ""} aria-label="Compartir en LinkedIn: ${esc(n.titulo)}">${LOGO_LI} Compartir</a>
         <button type="button" class="btn-copiar-n" data-copiar="${esc(u)}" aria-label="Copiar enlace de la novedad">${Ico("enlace")} Copiar enlace</button>
       </div>`;
   }
-  // Post en HTML para el portapapeles: cada parte es un párrafo y entre partes va un párrafo vacío, que es la línea en
-  // blanco. El cuadro de publicar de LinkedIn en el celular junta los saltos del texto plano al pegar (probado en iPhone
-  // el 01/01/2027); con párrafos HTML los respeta. El texto plano va igual, con sus \n\n, para donde no se pega HTML.
+  // Post para el portapapeles. En el iPhone, al pegar en LinkedIn se perdían todos los saltos (captura del responsable,
+  // 01/01/2027), aunque el texto copiado los tenía. Dos refuerzos: 1) además del texto plano va el mismo post en HTML, con
+  // cada parte en su párrafo, porque el cuadro de LinkedIn arma los párrafos con lo que pega en HTML; 2) la línea en
+  // blanco entre partes lleva un espacio invisible (U+200B), porque LinkedIn borra las líneas vacías al pegar.
+  const INVISIBLE = "\u200B";
+  const textoParaPegar = (t) => String(t).replace(/\n\n/g, "\n" + INVISIBLE + "\n");
   function htmlDelPost(t) {
-    return String(t).split("\n\n").map((p) => "<p>" + esc(p).replace(/\n/g, "<br>") + "</p>").join("<p><br></p>");
+    return String(t).split("\n\n").map((p) => "<p>" + esc(p).replace(/\n/g, "<br>") + "</p>").join("<p>" + INVISIBLE + "</p>");
   }
   // Copia sin esperar: el toque tiene que seguir abriendo LinkedIn en el mismo gesto. Con `rico`, copia texto plano y
   // HTML juntos. Si no hay portapapeles moderno, copia con un cuadro de texto oculto (funciona en Safari del iPhone).
@@ -1078,12 +1090,13 @@
     if (rico && c && c.write && window.ClipboardItem) {
       try {
         const item = new ClipboardItem({
-          "text/plain": new Blob([t], { type: "text/plain" }),
+          "text/plain": new Blob([textoParaPegar(t)], { type: "text/plain" }),
           "text/html": new Blob([htmlDelPost(t)], { type: "text/html" }),
         });
-        return c.write([item]).catch(() => copiarTexto(t));
+        return c.write([item]).catch(() => copiarTexto(textoParaPegar(t)));
       } catch (e) { /* sigue con texto plano */ }
     }
+    if (rico) t = textoParaPegar(t);
     if (c && c.writeText) return c.writeText(t);
     try {
       const ta = document.createElement("textarea");

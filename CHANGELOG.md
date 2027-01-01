@@ -10,6 +10,16 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [2.23.9] - 2027-01-01
+
+### Cambiado
+
+- **El post para LinkedIn suma hashtags y, en el celular, no repite el enlace:** antes de "Entérate al instante..." van los hashtags #InteligenciaArtificial, #IA, el de la categoría de la novedad y #Learn. En el celular, lo copiado termina con "Entérate al instante de todas las últimas noticias de inteligencia artificial desde las novedades de Learn:", porque LinkedIn ya pone el enlace de la noticia en el cuadro (pedido del responsable). En la computadora el post sigue terminando con el enlace.
+
+### Arreglado
+
+- **Saltos de línea al pegar en LinkedIn desde el iPhone, reforzados:** cada línea en blanco entre partes lleva ahora un espacio invisible, porque LinkedIn borra las líneas vacías al pegar. Se mantiene la copia en párrafos de la 2.23.7.
+
 ## [2.23.8] - 2027-01-01
 
 ### Agregado
