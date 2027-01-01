@@ -11,6 +11,7 @@ Un **diccionario de IA completo**: todas las palabras, conceptos, modelos, herra
 ## Qué hace la web
 
 - En lecciones y novedades, cada palabra del diccionario se marca sola y, al tocarla, abre una ventana con la explicación sin salir de la página.
+- La búsqueda de las palabras (`buscarTerminos()` en app.js) va por la primera letra y los largos de las variantes que empiezan con ella: en cada lugar del texto prueba de la variante más larga a la más corta, y solo si no tiene letra, número ni `_` pegados antes o después. Da lo mismo que la expresión regular única que se usaba hasta la 2.23.10, que con más de 20.000 variantes tardaba decenas de segundos en marcar Novedades. La expresión regular queda solo para textos con letras que cambian de largo al pasar a minúscula.
 - La página `#/diccionario` tiene búsqueda (sin importar tildes ni mayúsculas, en español o en inglés), filtro por **tipo** (concepto, modelo, herramienta, empresa u organización) y filtro por **tema** (`categoria`).
 - La ventana de cada término muestra: nombre, nombre en inglés, tema, tipo, estado (si no está activo, con la nota y el botón al término que lo reemplaza), definición corta, visuales, explicación, analogía, relacionados, **videos como enlace** (título, canal, vistas e idioma), **"Aparece en estas lecciones"** (hasta 8, primero las del temario) y la fecha de la última revisión.
 
@@ -69,3 +70,4 @@ Ninguna.
 - 15/12/2026: diccionario con marcado automático en lecciones y novedades. Hecha.
 - 18/12/2026: AG2 y BeeAI con la tabla "Tecnologías utilizadas" (1.41.1).
 - 18/12/2026: pasa a **en curso**: objetivo de diccionario completo, tipo, estado, fecha de revisión, lecciones donde aparece, videos por término, cola de pendientes y listado alfabético (1.42.0).
+- 01/01/2027: búsqueda de palabras rápida, sin la expresión regular única (2.24.0).

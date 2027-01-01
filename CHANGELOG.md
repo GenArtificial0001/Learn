@@ -10,6 +10,16 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [2.24.0] - 2027-01-01
+
+### Agregado
+
+- **Cartel de carga al abrir Novedades:** al tocar Novedades aparece en el medio de la pantalla un cartel negro con borde rojo neón y una barra que avanza con lo que va llegando (las novedades y el diccionario, por bytes) y después con las novedades ya preparadas. Muestra el porcentaje, los MB que llegaron y cuántos segundos faltan, calculados con la velocidad de la conexión. Se va solo cuando la página termina de cargar. Si los datos ya estaban bajados y la carga tarda menos de un cuarto de segundo, no aparece (pedido del responsable).
+
+### Cambiado
+
+- **Novedades carga mucho más rápido:** lo lento era subrayar las palabras del diccionario: una sola expresión regular con más de 20.000 variantes tardaba decenas de segundos en recorrer el texto de las novedades. Ahora la búsqueda va por la primera letra de cada palabra y da exactamente lo mismo (probado con 3.489 textos de novedades y lecciones: mismas 8.529 palabras marcadas) en medio segundo en vez de 313. Se nota también en las lecciones y en la ventana de cada término. Además, Novedades ya no espera a que baje data/carreras.json (3 MB), que no usa.
+
 ## [2.23.10] - 2027-01-01
 
 ### Cambiado

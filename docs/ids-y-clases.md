@@ -124,6 +124,7 @@ Ejemplo: el precio de la ficha de CMU es `#ficha-cmu-phd-machine-learning .ficha
 | `#temario-bloque-<letra>` | Cada bloque del Programa de Estudio Learn (`#temario-bloque-a`…); cada módulo es `#mod-<id>` (por ejemplo `#mod-M01`) |
 | `#ruta-<id>` | Cada ruta del Programa de Empresas (`#ruta-claude`…) |
 | `#noticia-<id>` | Cada novedad (clase `noticia`); `#lista-noticias`, `#filtros`, `#charlas-n`, `#archivo-noticias` en Novedades |
+| `#carga-novedades` | Cartel de carga de Novedades (clase `carga-fondo`): `.carga-cartel`, `.carga-titulo`, `.carga-barra` con `.carga-relleno`, `.carga-pct` y `.carga-detalle` (2.24.0) |
 | `.n-imagen` | Imagen de cada novedad, con su crédito (`.n-sin-imagen` cuando la fuente no tiene imagen; `.contener` para logos; `.no-cargo` si no cargó) |
 | `.n-compartir` | Botones para compartir cada novedad: `.btn-compartir-li` (Compartir, con el logo de LinkedIn `.ico-li`) y `.btn-copiar-n` (Copiar enlace) |
 | `#n-aviso-copiado` (`.n-aviso`) | Aviso breve abajo de la pantalla al tocar Compartir en el celular: "Texto copiado: pegalo en LinkedIn"; se cierra solo |

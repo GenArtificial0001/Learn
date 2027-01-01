@@ -59,12 +59,49 @@
     return new Date(Date.UTC(y, m - 1, d, 12)).toLocaleDateString("es-AR", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
   };
 
-  async function cargar(ruta) {
-    if (cache[ruta]) return cache[ruta];
+  // Baja un JSON de /data una sola vez (queda en cache). Si se pasa alAvanzar(recibidos, total), avisa los bytes que van
+  // llegando, para la barra de carga (cartel de Novedades), y al final llama alAvanzar(true). Si dos partes piden el mismo archivo a la vez, se baja una vez.
+  // GitHub Pages lo manda comprimido: el largo que informa no es el del archivo, así que el total sale del tamaño que tuvo
+  // la vez anterior (guardado en el navegador) o se estima (el JSON comprimido suele ocupar entre 3 y 4 veces menos).
+  const enCurso = {};
+  const LS_TAM = "learn.tamanos";
+  async function bajarJSON(ruta, avisar) {
     const r = await fetch(ruta, { cache: "no-cache" });
     if (!r.ok) throw new Error(`No se pudo cargar ${ruta} (${r.status})`);
-    cache[ruta] = await r.json();
-    return cache[ruta];
+    if (!r.body || !r.body.getReader || !window.TextDecoder) return r.json();
+    const largo = Number(r.headers.get("content-length")) || 0;
+    const comprimido = !!r.headers.get("content-encoding");
+    const tams = leer(LS_TAM);
+    let total = tams[ruta] || (largo && !comprimido ? largo : largo ? largo * 3.6 : 0);
+    const lector = r.body.getReader(), partes = [];
+    let recibidos = 0;
+    for (;;) {
+      const { done, value } = await lector.read();
+      if (done) break;
+      partes.push(value);
+      recibidos += value.length;
+      if (total && recibidos > total * 0.97) total = recibidos / 0.97; // el archivo creció desde la última vez
+      avisar(recibidos, total);
+    }
+    const todo = new Uint8Array(recibidos);
+    let p = 0;
+    for (const x of partes) { todo.set(x, p); p += x.length; }
+    tams[ruta] = recibidos;
+    guardar(LS_TAM, tams);
+    return JSON.parse(new TextDecoder("utf-8").decode(todo));
+  }
+  async function cargar(ruta, alAvanzar) {
+    if (cache[ruta]) { if (alAvanzar) alAvanzar(true); return cache[ruta]; }
+    const e = enCurso[ruta] || (enCurso[ruta] = { oyentes: new Set() });
+    if (alAvanzar) e.oyentes.add(alAvanzar);
+    if (!e.promesa) {
+      e.promesa = bajarJSON(ruta, (rec, tot) => e.oyentes.forEach((f) => f(rec, tot)))
+        .then((j) => (cache[ruta] = j))
+        .finally(() => { delete enCurso[ruta]; });
+    }
+    const j = await e.promesa;
+    if (alAvanzar) alAvanzar(true);
+    return j;
   }
   const datos = () => Promise.all([
     cargar("data/temario.json"),
@@ -644,9 +681,9 @@
   // data/diccionario.json: cada término tiene "variantes" (las formas en que aparece en el texto).
   // Al mostrar una lección o una novedad, se buscan esas variantes y se convierten en botones que abren la ventana del término.
   let dicc = null;
-  async function diccionario() {
-    if (dicc) return dicc;
-    const d = await cargar("data/diccionario.json").catch(() => ({ terminos: [] }));
+  async function diccionario(alAvanzar) {
+    if (dicc) { if (alAvanzar) alAvanzar(true); return dicc; }
+    const d = await cargar("data/diccionario.json", alAvanzar).catch(() => ({ terminos: [] }));
     const porId = new Map(), porVariante = new Map();
     for (const t of d.terminos || []) {
       porId.set(t.id, t);
@@ -655,15 +692,63 @@
         if (!porVariante.has(k)) porVariante.set(k, t);
       }
     }
-    const variantes = [...porVariante.keys()].sort((a, b) => b.length - a.length);
-    const escRe = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    let re = null;
-    if (variantes.length) {
-      try { re = new RegExp(`(?<![\\p{L}\\p{N}_])(?:${variantes.map(escRe).join("|")})(?![\\p{L}\\p{N}_])`, "giu"); }
-      catch (e) { re = new RegExp(`(?:^|\\b)(?:${variantes.map(escRe).join("|")})(?=\\b|$)`, "gi"); }
+    // Para buscar rápido: por cada primera letra, los largos de las variantes que empiezan con ella, de mayor a menor.
+    // Antes era una sola expresión regular con más de 20.000 variantes: en las pruebas tardaba decenas de segundos en marcar las
+    // novedades en el celular. Esta búsqueda da lo mismo (la variante más larga, sin letra, número ni _ pegados antes
+    // o después) en milésimas. La expresión regular queda solo para textos raros (ver buscarTerminos).
+    const largos = new Map();
+    for (const k of porVariante.keys()) {
+      if (!k) continue;
+      if (!largos.has(k[0])) largos.set(k[0], new Set());
+      largos.get(k[0]).add(k.length);
     }
-    dicc = { terminos: d.terminos || [], porId, porVariante, re };
+    for (const [c, xs] of largos) largos.set(c, [...xs].sort((a, b) => b - a));
+    let reLenta = null;
+    const re = () => {
+      if (reLenta) return reLenta;
+      const variantes = [...porVariante.keys()].sort((a, b) => b.length - a.length);
+      const escRe = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      try { reLenta = new RegExp(`(?<![\\p{L}\\p{N}_])(?:${variantes.map(escRe).join("|")})(?![\\p{L}\\p{N}_])`, "giu"); }
+      catch (e) { reLenta = new RegExp(`(?:^|\\b)(?:${variantes.map(escRe).join("|")})(?=\\b|$)`, "gi"); }
+      return reLenta;
+    };
+    dicc = { terminos: d.terminos || [], porId, porVariante, largos, re, hay: porVariante.size > 0 };
     return dicc;
+  }
+
+  // Devuelve las apariciones de términos en un texto, en orden: [{ index, txt }].
+  const LETRA = /[\p{L}\p{N}_]/u;
+  function buscarTerminos(texto) {
+    const bajo = texto.toLowerCase();
+    const res = [];
+    if (bajo.length !== texto.length) { // alguna letra cambia de largo al pasar a minúscula: se usa la expresión regular
+      const re = dicc.re();
+      re.lastIndex = 0;
+      let m;
+      while ((m = re.exec(texto))) res.push({ index: m.index, txt: m[0] });
+      return res;
+    }
+    const n = texto.length, letra = new Uint8Array(n + 1);
+    for (let i = 0; i < n;) {
+      const cp = texto.codePointAt(i), w = cp > 0xffff ? 2 : 1;
+      const es = LETRA.test(String.fromCodePoint(cp)) ? 1 : 0;
+      letra[i] = es;
+      if (w === 2) letra[i + 1] = es;
+      i += w;
+    }
+    for (let i = 0; i < n;) {
+      const ls = (i === 0 || !letra[i - 1]) && dicc.largos.get(bajo[i]);
+      let hallado = 0;
+      if (ls) {
+        for (const L of ls) {
+          if (i + L > n || (i + L < n && letra[i + L])) continue;
+          if (dicc.porVariante.has(bajo.substr(i, L))) { hallado = L; break; }
+        }
+      }
+      if (hallado) { res.push({ index: i, txt: texto.substr(i, hallado) }); i += hallado; }
+      else i++;
+    }
+    return res;
   }
 
   const NO_MARCAR = "a, button, code, pre, kbd, h1, input, select, textarea, label, script, style, svg, canvas, .mermaid, .katex, .formula, .widget, .termino, .chart-box, .no-terminos, .editor, .n-imagen";
@@ -671,7 +756,7 @@
   // Convierte en botones los términos del diccionario dentro de cada contenedor.
   // Marca solo la primera aparición de cada término por contenedor, para no llenar el texto de subrayados.
   function marcarTerminos(contenedores, ambito, excluir) {
-    if (!dicc || !dicc.re) return;
+    if (!dicc || !dicc.hay) return;
     const lista = contenedores && contenedores.nodeType === 1 ? [contenedores] : [...(contenedores || [])];
     for (const raiz of lista) {
       const vistos = new Set(excluir ? [excluir] : []);
@@ -682,12 +767,11 @@
       while (walker.nextNode()) nodos.push(walker.currentNode);
       for (const nodo of nodos) {
         const texto = nodo.nodeValue;
-        dicc.re.lastIndex = 0;
-        let m, ultimo = 0;
+        let ultimo = 0;
         const frag = document.createDocumentFragment();
         let cambio = false;
-        while ((m = dicc.re.exec(texto))) {
-          const t = dicc.porVariante.get(m[0].toLowerCase());
+        for (const m of buscarTerminos(texto)) {
+          const t = dicc.porVariante.get(m.txt.toLowerCase());
           if (!t || vistos.has(t.id) || (t.ambito && ambito && !t.ambito.includes(ambito))) continue;
           vistos.add(t.id);
           frag.appendChild(document.createTextNode(texto.slice(ultimo, m.index)));
@@ -696,9 +780,9 @@
           btn.className = "termino";
           btn.dataset.t = t.id;
           btn.title = `${t.termino}: ${t.corto}`;
-          btn.textContent = m[0];
+          btn.textContent = m.txt;
           frag.appendChild(btn);
-          ultimo = m.index + m[0].length;
+          ultimo = m.index + m.txt.length;
           cambio = true;
         }
         if (cambio) {
@@ -1984,8 +2068,72 @@
     }));
   }
 
+  // Cartel de carga de Novedades (pedido del responsable, 01/01/2027): en el medio de la pantalla, con una barra que
+  // avanza según los datos que llegan y las novedades ya preparadas, cuánto falta, y se va solo al terminar.
+  // Aparece solo si la carga tarda más de un cuarto de segundo: si los datos ya estaban bajados, no aparece.
+  function cartelCarga(titulo) {
+    let el = null, pct = 0, detalle = "Empezando…", cerrado = false;
+    const pintar = () => {
+      if (!el) return;
+      el.querySelector(".carga-relleno").style.width = pct.toFixed(1) + "%";
+      el.querySelector(".carga-pct").textContent = Math.floor(pct) + " %";
+      el.querySelector(".carga-detalle").textContent = detalle;
+      el.querySelector(".carga-barra").setAttribute("aria-valuenow", String(Math.floor(pct)));
+    };
+    const espera = setTimeout(() => {
+      if (cerrado) return;
+      el = document.createElement("div");
+      el.id = "carga-novedades";
+      el.className = "carga-fondo";
+      el.innerHTML = `<div class="carga-cartel" role="dialog" aria-modal="true" aria-labelledby="carga-titulo">
+        <p class="carga-titulo" id="carga-titulo">${esc(titulo)}</p>
+        <div class="carga-barra" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-labelledby="carga-titulo"><span class="carga-relleno"></span></div>
+        <p class="carga-linea"><b class="carga-pct">0 %</b><span class="carga-detalle" aria-live="polite"></span></p>
+      </div>`;
+      document.body.appendChild(el);
+      pintar();
+    }, 250);
+    return {
+      avance(p, texto) { pct = Math.max(pct, Math.min(100, p)); if (texto) detalle = texto; pintar(); },
+      cerrar() {
+        cerrado = true;
+        clearTimeout(espera);
+        if (!el) return;
+        const x = el;
+        el = null;
+        x.classList.add("carga-sale");
+        setTimeout(() => x.remove(), 220);
+      },
+    };
+  }
+  const megas = (b) => (b / 1048576).toLocaleString("es-AR", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+
   async function vistaNoticias() {
-    const { noticias } = await datos();
+    // Lo que necesita la página: las novedades y el diccionario (para subrayar los términos). El 88 % de la barra es la
+    // bajada (por bytes) y el 12 % restante, marcar los términos novedad por novedad.
+    const cartel = cartelCarga("Cargando novedades");
+    const archivos = { "data/noticias.json": { rec: 0, tot: 150000 }, "data/diccionario.json": { rec: 0, tot: 5300000 } };
+    const inicio = performance.now();
+    const alAvanzar = (ruta) => (rec, tot) => {
+      const a = archivos[ruta];
+      if (rec === true) a.rec = a.tot; // terminó (o ya estaba bajado)
+      else { if (tot) a.tot = tot; a.rec = rec; }
+      let r = 0, t = 0;
+      for (const x of Object.values(archivos)) { r += x.rec; t += x.tot; }
+      const seg = (performance.now() - inicio) / 1000;
+      const falta = r > 0 && seg > 0.4 ? (t - r) / (r / seg) + 0.3 : null;
+      const cuanto = falta == null ? "" : falta < 1 ? " · falta menos de 1 s" : ` · faltan unos ${Math.ceil(falta)} s`;
+      cartel.avance((r / t) * 88, `${megas(r)} de ${megas(t)} MB${cuanto}`);
+    };
+    try {
+      const [noticias] = await Promise.all([cargar("data/noticias.json", alAvanzar("data/noticias.json")), diccionario(alAvanzar("data/diccionario.json"))]);
+      await armarNoticias(noticias, (f) => cartel.avance(88 + f * 12, "Preparando las novedades…"));
+    } finally {
+      cartel.cerrar();
+    }
+  }
+
+  async function armarNoticias(noticias, avisar) {
     const corte = corteNovedades();
     const todas = (noticias.noticias || []).slice().sort(masNuevaPrimero);
     const lista = todas.filter((n) => n.fecha >= corte);
@@ -2006,17 +2154,23 @@
         <summary><b>Archivo:</b> novedades de antes del ${esc(fechaLarga(corte))}</summary>
         <div class="archivo-cuerpo"><p class="muted">Se abre cuando lo tocás.</p></div>
       </details>`;
-    const pintar = (c) => {
+    const pintar = async (c, avisar) => {
       const filtradas = lista.filter((n) => c === "Todas" || n.categoria === c);
       document.getElementById("lista-noticias").innerHTML = porMes(filtradas) || '<p class="aviso">No hay novedades en esta categoría.</p>';
-      marcarTerminos(document.querySelectorAll("#lista-noticias .noticia"), "noticias");
+      const tarjetas = [...document.querySelectorAll("#lista-noticias .noticia")];
+      if (!avisar) { marcarTerminos(tarjetas, "noticias"); return; }
+      // de a 10 novedades, dejando que la barra se dibuje entre tanda y tanda
+      for (let i = 0; i < tarjetas.length; i += 10) {
+        marcarTerminos(tarjetas.slice(i, i + 10), "noticias");
+        avisar(Math.min(1, (i + 10) / tarjetas.length));
+        await new Promise((r) => setTimeout(r, 0));
+      }
     };
     document.querySelectorAll("#filtros button").forEach((b) => b.addEventListener("click", () => {
       document.querySelectorAll("#filtros button").forEach((x) => x.classList.toggle("on", x === b));
       pintar(b.dataset.c);
     }));
-    await diccionario();
-    pintar("Todas");
+    await pintar("Todas", avisar);
     seccionCharlas();
     const arch = document.getElementById("archivo-noticias");
     arch.addEventListener("toggle", async () => {
