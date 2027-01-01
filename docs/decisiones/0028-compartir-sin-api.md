@@ -11,3 +11,5 @@ Spec: [docs/specs/compartir-linkedin.md](../specs/compartir-linkedin.md).
 31/12/2026 (2.22.0): el texto del post es un gancho con intriga. Base: el gancho escrito (campo `gancho` o la primera oración del resumen), así el botón anda siempre. Opcional: la IA de Learn escribe uno al tocar el botón, por la misma capa del asistente; el responsable lo ve y lo puede cambiar antes de abrir LinkedIn.
 
 31/12/2026 (2.23.0): el responsable prefirió un solo toque sin cuadro ni IA: el botón abre LinkedIn con la novedad completa y la línea para entrar a Novedades de Learn. Lo de 2.22.0 queda sin efecto.
+
+**Agregado 31/12/2026 (2.23.5):** la app de LinkedIn del iPhone no toma el texto de ningún enlace (el responsable probó cinco formas). En el celular el botón copia el post y abre el cuadro de publicar para pegarlo. Publicar con la API (inicio de sesión de LinkedIn) se descartó: necesita un servidor y el responsable no quiere servidor ni cuenta en Cloudflare. Esta decisión sigue en pie.
