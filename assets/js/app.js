@@ -1046,16 +1046,10 @@
     partes.push(negrita("Fuente:") + " " + n.fuente, cursiva(LEMA_LEARN), FINAL_POST + "\n" + urlNovedades());
     return partes.filter(Boolean).join("\n\n");
   }
-  // Post corto del celular: la misma forma y el mismo tamaño que el botón Abrir LinkedIn de la 2.22, el único que la app
-  // de LinkedIn publicó (383 a 829 caracteres). Con la novedad completa (650 a 1.600, con o sin negritas) la app se abre
-  // sin el texto. Título en negrita, primera oración del resumen, fuente, lema y el final con el enlace a Novedades.
-  function textoPostCorto(n) {
-    let primera = (String(n.resumen || "").match(/^.*?[.!?](?=\s|$)/) || [String(n.resumen || "")])[0].trim();
-    if (primera.length > 320) primera = primera.slice(0, 317).replace(/\s+\S*$/, "") + "…";
-    return [negrita(n.titulo), primera, negrita("Fuente:") + " " + n.fuente, cursiva(LEMA_LEARN),
-      FINAL_POST + "\n" + urlNovedades()].filter(Boolean).join("\n\n");
-  }
   const enlaceLinkedIn = (t) => "https://www.linkedin.com/feed/?shareActive=true&text=" + encodeURIComponent(t);
+  // En el celular la app de LinkedIn no toma el texto de ningún enlace (probado en iPhone el 31/12 con cinco formas):
+  // el toque copia el post completo y abre el cuadro de publicar con el método oficial (solo el enlace a Novedades).
+  const enlaceLinkedInMovil = () => "https://www.linkedin.com/sharing/share-offsite/?url=" + encodeURIComponent(urlNovedades());
   const esCelular = () => !!(window.matchMedia && window.matchMedia("(hover: none) and (pointer: coarse)").matches);
   // Logo "in" de LinkedIn dibujado en línea (sin cargar nada de afuera); toma el color del texto del botón
   const LOGO_LI = '<svg class="ico-li" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="1.5" y="1.5" width="21" height="21" rx="4" fill="currentColor"/><g class="ico-li-letras"><rect x="5.6" y="9.6" width="3.2" height="9"/><circle cx="7.2" cy="6.6" r="1.85"/><path d="M10.9 9.6h3.05v1.35c.45-.85 1.55-1.6 3.15-1.6 2.6 0 3.3 1.7 3.3 4v5.25h-3.2v-4.6c0-1.15-.25-2.1-1.45-2.1-1.25 0-1.65.9-1.65 2.1v4.6h-3.2z"/></g></svg>';
@@ -1063,22 +1057,45 @@
     if (!n.id) return "";
     const u = urlCompartirNoticia(n.id);
     const texto = textoPostNoticia(n);
-    // como en la 2.22, el enlace ya está armado antes del toque (no se cambia al tocar)
-    const href = enlaceLinkedIn(esCelular() ? textoPostCorto(n) : texto);
+    const movil = esCelular();
+    const href = movil ? enlaceLinkedInMovil() : enlaceLinkedIn(texto);
     return `<div class="n-compartir no-voz">
-        <a class="btn-compartir-li" href="${esc(href)}" target="_blank" rel="noopener noreferrer" data-texto="${esc(texto)}" aria-label="Compartir en LinkedIn: ${esc(n.titulo)}">${LOGO_LI} Compartir</a>
+        <a class="btn-compartir-li" href="${esc(href)}" target="_blank" rel="noopener noreferrer" data-texto="${esc(texto)}"${movil ? ' data-movil="1"' : ""} aria-label="Compartir en LinkedIn: ${esc(n.titulo)}">${LOGO_LI} Compartir</a>
         <button type="button" class="btn-copiar-n" data-copiar="${esc(u)}" aria-label="Copiar enlace de la novedad">${Ico("enlace")} Copiar enlace</button>
       </div>`;
   }
+  // Copia sin esperar: el toque tiene que seguir abriendo LinkedIn en el mismo gesto. Si no hay portapapeles moderno,
+  // copia con un cuadro de texto oculto (funciona en Safari del iPhone).
   function copiarTexto(t) {
     if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(t);
-    return Promise.reject(new Error("sin portapapeles"));
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = t; ta.setAttribute("readonly", ""); ta.style.cssText = "position:fixed;top:0;left:0;opacity:0";
+      document.body.appendChild(ta); ta.select(); ta.setSelectionRange(0, t.length);
+      const ok = document.execCommand("copy"); ta.remove();
+      return ok ? Promise.resolve() : Promise.reject(new Error("sin portapapeles"));
+    } catch (e) { return Promise.reject(e); }
+  }
+  // Aviso breve abajo de la pantalla, que se cierra solo
+  let avisoTimer = 0;
+  function avisoBreve(texto) {
+    let el = document.getElementById("n-aviso-copiado");
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "n-aviso-copiado"; el.className = "n-aviso"; el.setAttribute("role", "status");
+      document.body.appendChild(el);
+    }
+    el.textContent = texto; el.classList.add("visible");
+    clearTimeout(avisoTimer);
+    avisoTimer = setTimeout(() => el.classList.remove("visible"), 5000);
   }
   document.addEventListener("click", (e) => {
     const li = e.target.closest && e.target.closest(".btn-compartir-li[data-texto]");
     if (li) {
-      // el post completo con formato queda copiado, por si hay que pegarlo (en el celular va el corto)
-      copiarTexto(li.dataset.texto).catch(() => {});
+      // el post completo con formato queda copiado; en el celular hay que pegarlo en el cuadro de LinkedIn
+      const p = copiarTexto(li.dataset.texto);
+      if (li.dataset.movil) p.then(() => avisoBreve("Texto copiado: pegalo en LinkedIn"), () => avisoBreve("No se pudo copiar el texto"));
+      else p.catch(() => {});
       return;
     }
     const b = e.target.closest && e.target.closest(".btn-copiar-n[data-copiar]");

@@ -126,6 +126,7 @@ Ejemplo: el precio de la ficha de CMU es `#ficha-cmu-phd-machine-learning .ficha
 | `#noticia-<id>` | Cada novedad (clase `noticia`); `#lista-noticias`, `#filtros`, `#charlas-n`, `#archivo-noticias` en Novedades |
 | `.n-imagen` | Imagen de cada novedad, con su crédito (`.n-sin-imagen` cuando la fuente no tiene imagen; `.contener` para logos; `.no-cargo` si no cargó) |
 | `.n-compartir` | Botones para compartir cada novedad: `.btn-compartir-li` (Compartir, con el logo de LinkedIn `.ico-li`) y `.btn-copiar-n` (Copiar enlace) |
+| `#n-aviso-copiado` (`.n-aviso`) | Aviso breve abajo de la pantalla al tocar Compartir en el celular: "Texto copiado: pegalo en LinkedIn"; se cierra solo |
 | `#buscar`, `#filtro`, `#buscar-p`, `#filtro-nivel`, `#filtro-estado` | Buscadores y filtros del temario y del Programa de Empresas |
 
 Lo demás (Progreso, Diccionario, Fuentes, Acerca, Certificación, Carreras) usa los nombres automáticos de arriba: abrí la página con `?ids` para verlos.

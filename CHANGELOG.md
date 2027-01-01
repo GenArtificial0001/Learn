@@ -10,6 +10,12 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [2.23.5] - 2026-12-31
+
+### Cambiado
+
+- **Compartir en el celular copia el post y abre LinkedIn para pegarlo:** el responsable probó cinco formas en el iPhone y la app de LinkedIn no escribe el texto con ninguna. Ahora, con un solo toque, Compartir copia el post completo (la novedad entera con negritas y cursivas, el lema y "Entérate al instante de todas las últimas noticias de inteligencia artificial desde las novedades de Learn" con el enlace a Novedades) y abre el cuadro de publicar de LinkedIn con el enlace a Novedades. Un aviso breve, "Texto copiado: pegalo en LinkedIn", se cierra solo. En la computadora sigue igual: linkedin.com abre con el texto ya escrito.
+
 ## [2.23.4] - 2026-12-31
 
 ### Arreglado
