@@ -1044,22 +1044,21 @@
     const cat = n.categoria ? HASHTAG_CATEGORIA[n.categoria] || String(n.categoria).replace(/[^\p{L}\p{N}]/gu, "") : "";
     return ["InteligenciaArtificial", "IA", cat, "Learn"].filter(Boolean).map((h) => "#" + h).join(" ");
   }
-  // Post completo: el de la computadora (linkedin.com toma el texto entero) y el que se copia. El enlace final es el de
-  // la novedad (novedades/<id>/), que trae la foto de la noticia en la vista previa y lleva a esa novedad en Novedades.
-  // sinEnlace: el que se copia en el celular, donde LinkedIn ya pone el enlace de la novedad en el cuadro; termina con la
-  // frase "Entérate al instante..." y el enlace queda el de LinkedIn (pedido del responsable, 01/01/2027).
-  function textoPostNoticia(n, sinEnlace) {
+  // Post completo, con el enlace de la novedad al final (novedades/<id>/: trae la foto de la noticia en la vista previa y
+  // lleva a esa novedad en Novedades). En la computadora va escrito en linkedin.com; en el celular se copia para pegarlo.
+  function textoPostNoticia(n) {
     const partes = [negrita(n.titulo), n.resumen];
     if (n.por_que_importa) partes.push(negrita("Por qué importa:") + " " + n.por_que_importa);
-    partes.push(negrita("Fuente:") + " " + n.fuente, cursiva(LEMA_LEARN), hashtagsNoticia(n),
-      sinEnlace ? FINAL_POST : FINAL_POST + "\n" + urlCompartirNoticia(n.id));
+    partes.push(negrita("Fuente:") + " " + n.fuente, cursiva(LEMA_LEARN), hashtagsNoticia(n), FINAL_POST + "\n" + urlCompartirNoticia(n.id));
     return partes.filter(Boolean).join("\n\n");
   }
   const enlaceLinkedIn = (t) => "https://www.linkedin.com/feed/?shareActive=true&text=" + encodeURIComponent(t);
-  // En el celular la app de LinkedIn no toma el texto de ningún enlace (probado en iPhone el 31/12 con cinco formas):
-  // el toque copia el post completo y abre el cuadro de publicar con el método oficial (solo el enlace de la novedad,
-  // con su foto). Ese enlace lo abre el navegador, no la app.
-  const enlaceLinkedInMovil = (id) => "https://www.linkedin.com/sharing/share-offsite/?url=" + encodeURIComponent(urlCompartirNoticia(id));
+  // En el celular la app de LinkedIn no toma el texto de ningún enlace (probado en iPhone el 31/12 con cinco formas) y el
+  // cuadro de LinkedIn en el navegador (share-offsite) junta todos los párrafos al pegar y al publicar (capturas del
+  // responsable, 01/01/2027, con texto plano en la 2.23.6 y con HTML en la 2.23.7 y 2.23.9). Por eso en el celular el
+  // toque copia el post completo, con el enlace, y abre la app de LinkedIn (este enlace lo abre la app, no el navegador),
+  // donde se pega en el cuadro de publicar.
+  const ENLACE_LINKEDIN_APP = "https://www.linkedin.com/feed/?shareActive=true";
   const esCelular = () => !!(window.matchMedia && window.matchMedia("(hover: none) and (pointer: coarse)").matches);
   // Logo "in" de LinkedIn dibujado en línea (sin cargar nada de afuera); toma el color del texto del botón
   const LOGO_LI = '<svg class="ico-li" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="1.5" y="1.5" width="21" height="21" rx="4" fill="currentColor"/><g class="ico-li-letras"><rect x="5.6" y="9.6" width="3.2" height="9"/><circle cx="7.2" cy="6.6" r="1.85"/><path d="M10.9 9.6h3.05v1.35c.45-.85 1.55-1.6 3.15-1.6 2.6 0 3.3 1.7 3.3 4v5.25h-3.2v-4.6c0-1.15-.25-2.1-1.45-2.1-1.25 0-1.65.9-1.65 2.1v4.6h-3.2z"/></g></svg>';
@@ -1067,36 +1066,17 @@
     if (!n.id) return "";
     const u = urlCompartirNoticia(n.id);
     const movil = esCelular();
-    const texto = textoPostNoticia(n, movil);
-    const href = movil ? enlaceLinkedInMovil(n.id) : enlaceLinkedIn(texto);
+    const texto = textoPostNoticia(n);
+    const href = movil ? ENLACE_LINKEDIN_APP : enlaceLinkedIn(texto);
     return `<div class="n-compartir no-voz">
         <a class="btn-compartir-li" href="${esc(href)}" target="_blank" rel="noopener noreferrer" data-texto="${esc(texto)}"${movil ? ' data-movil="1"' : ""} aria-label="Compartir en LinkedIn: ${esc(n.titulo)}">${LOGO_LI} Compartir</a>
         <button type="button" class="btn-copiar-n" data-copiar="${esc(u)}" aria-label="Copiar enlace de la novedad">${Ico("enlace")} Copiar enlace</button>
       </div>`;
   }
-  // Post para el portapapeles. En el iPhone, al pegar en LinkedIn se perdían todos los saltos (captura del responsable,
-  // 01/01/2027), aunque el texto copiado los tenía. Dos refuerzos: 1) además del texto plano va el mismo post en HTML, con
-  // cada parte en su párrafo, porque el cuadro de LinkedIn arma los párrafos con lo que pega en HTML; 2) la línea en
-  // blanco entre partes lleva un espacio invisible (U+200B), porque LinkedIn borra las líneas vacías al pegar.
-  const INVISIBLE = "\u200B";
-  const textoParaPegar = (t) => String(t).replace(/\n\n/g, "\n" + INVISIBLE + "\n");
-  function htmlDelPost(t) {
-    return String(t).split("\n\n").map((p) => "<p>" + esc(p).replace(/\n/g, "<br>") + "</p>").join("<p>" + INVISIBLE + "</p>");
-  }
-  // Copia sin esperar: el toque tiene que seguir abriendo LinkedIn en el mismo gesto. Con `rico`, copia texto plano y
-  // HTML juntos. Si no hay portapapeles moderno, copia con un cuadro de texto oculto (funciona en Safari del iPhone).
-  function copiarTexto(t, rico) {
+  // Copia sin esperar: el toque tiene que seguir abriendo LinkedIn en el mismo gesto. Solo texto plano, con sus saltos de
+  // línea reales. Si no hay portapapeles moderno, copia con un cuadro de texto oculto (funciona en Safari del iPhone).
+  function copiarTexto(t) {
     const c = navigator.clipboard;
-    if (rico && c && c.write && window.ClipboardItem) {
-      try {
-        const item = new ClipboardItem({
-          "text/plain": new Blob([textoParaPegar(t)], { type: "text/plain" }),
-          "text/html": new Blob([htmlDelPost(t)], { type: "text/html" }),
-        });
-        return c.write([item]).catch(() => copiarTexto(textoParaPegar(t)));
-      } catch (e) { /* sigue con texto plano */ }
-    }
-    if (rico) t = textoParaPegar(t);
     if (c && c.writeText) return c.writeText(t);
     try {
       const ta = document.createElement("textarea");
@@ -1123,15 +1103,11 @@
     const li = e.target.closest && e.target.closest(".btn-compartir-li[data-texto]");
     if (li) {
       // el post completo con formato queda copiado; en el celular hay que pegarlo en el cuadro de LinkedIn
-      const p = copiarTexto(li.dataset.texto, true);
+      const p = copiarTexto(li.dataset.texto);
       if (li.dataset.movil) {
-        // En el celular el aviso se ve antes de ir a LinkedIn: se muestra, y después de un momento LinkedIn se abre en
-        // esta misma pestaña (una pestaña nueva abierta con demora la bloquea el navegador). Se vuelve con Atrás.
-        e.preventDefault();
+        // el enlace se abre en el mismo toque (si se demora, el teléfono no abre la app); el aviso queda a la vuelta
         avisoBreve("Texto copiado: pegalo en LinkedIn");
         p.catch(() => avisoBreve("No se pudo copiar el texto"));
-        const destino = li.href;
-        setTimeout(() => { location.href = destino; }, 1600);
       } else p.catch(() => {});
       return;
     }

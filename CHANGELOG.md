@@ -10,6 +10,12 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [2.23.10] - 2027-01-01
+
+### Cambiado
+
+- **Compartir en el celular abre la app de LinkedIn para pegar el post:** el cuadro de LinkedIn en el navegador del iPhone juntaba todos los párrafos al pegar y al publicar, probado con texto plano y con párrafos (capturas del responsable). Ahora, en el celular, Compartir copia el post completo como texto plano, con sus saltos de línea: la novedad, los hashtags, "Entérate al instante..." y el enlace a la novedad. Después abre la app de LinkedIn para pegarlo en el cuadro de publicar. El enlace vuelve al final del texto, porque la app no lo pone sola, y así muestra la foto de la noticia. En la computadora sigue igual.
+
 ## [2.23.9] - 2027-01-01
 
 ### Cambiado
