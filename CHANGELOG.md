@@ -10,6 +10,13 @@ Usamos versiones de tres números, `MAYOR.MENOR.ARREGLO` (versionado semántico)
 
 Las fechas y horas son de Argentina (UTC-3).
 
+## [2.24.1] - 2027-01-02
+
+### Agregado
+- **Actualización diaria del 02/01**: 2 novedades: Nueva York e Illinois obligan desde el 1/1 a reportar incidentes graves de modelos de frontera en 72 horas, y la auditoría del MIT de una prueba anónima sobre parte del programa de Langlands.
+- **Lección N-018: auditar una demostración gigante hecha por máquina**: archivo desafío, axiomas permitidos, deriva del enunciado, vacuidad y trucos contra el verificador, con el caso de la prueba anónima sobre el programa de Langlands.
+- **Diccionario**: 11 términos nuevos completos (entre ellos programa de Langlands, deriva del enunciado, ley RAISE y desarrollador de frontera). Videos candidatos para N-018 y para 7 términos. Dos preguntas nuevas en el examen del bloque N.
+
 ## [2.24.0] - 2027-01-01
 
 ### Agregado
